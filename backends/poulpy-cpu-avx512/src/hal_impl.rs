@@ -580,11 +580,15 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let n = a.n();
         poulpy_hal::layouts::check_degree::<Self>(module.n(), n);
         assert_eq!(res.n(), n, "vec_znx_idft_normalize: res.n():{} != a.n():{n}", res.n());
+        if let Some(witness) = &witness {
+            poulpy_hal::layouts::assert_rounding_witness(witness, a.n(), a.size());
+        }
         let arena = scratch.borrow();
         let (tmp, _) = take_host_typed::<Self, u64>(arena, 4 * n);
         crate::ntt4x30_avx512::vec_znx_dft::idft_compact_in_place(module, a, a_col, tmp);
@@ -602,8 +606,8 @@ where
         }
         let big_ref: poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> =
             poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), a_shape);
-        poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<Self, Rg>(
-            res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col,
+        poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_witness_portable::<Self, Rg>(
+            res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col, witness,
         );
     }
     fn vec_znx_dft_apply(
@@ -1024,12 +1028,16 @@ mod ifma_impl {
             a_col: usize,
             a_base2k: usize,
             addend: Option<(&poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
+            witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
             let n = a.n();
+            if let Some(witness) = &witness {
+                poulpy_hal::layouts::assert_rounding_witness(witness, n, a.size());
+            }
             let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
             crate::ntt3x42_ifma::vec_znx_dft::idft_normalize_ifma::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, tmp,
+                module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, tmp,
             );
         }
         fn vec_znx_dft_apply(

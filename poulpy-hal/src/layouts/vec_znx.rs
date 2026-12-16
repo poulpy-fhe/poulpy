@@ -94,13 +94,33 @@ impl VecZnxShape {
     /// build: a wrapped offset would land inside the allocation and read the wrong
     /// coefficients silently.
     pub const fn block_index(self, col: usize, limb: usize) -> usize {
-        const MSG: &str = "VecZnxShape::block_index: block index overflows usize";
-        let limb_row = limb
-            .checked_mul(self.limb_step)
-            .expect(MSG)
-            .checked_add(self.limb_offset)
-            .expect(MSG);
-        limb_row.checked_mul(self.cols).expect(MSG).checked_add(col).expect(MSG)
+        self.checked_block_index(col, limb)
+            .expect("VecZnxShape::block_index: block index overflows usize")
+    }
+
+    const fn checked_block_index(self, col: usize, limb: usize) -> Option<usize> {
+        let Some(row) = limb.checked_mul(self.limb_step) else {
+            return None;
+        };
+        let Some(row) = row.checked_add(self.limb_offset) else {
+            return None;
+        };
+        let Some(start) = row.checked_mul(self.cols) else {
+            return None;
+        };
+        start.checked_add(col)
+    }
+
+    /// The scalar offset of a block, or `None` if computing the offset overflows.
+    /// The caller checks the visible column and limb indices separately.
+    pub const fn checked_scalar_offset(self, col: usize, limb: usize) -> Option<usize> {
+        let Some(block) = self.checked_block_index(col, limb) else {
+            return None;
+        };
+        let Some(start) = block.checked_mul(self.n_full) else {
+            return None;
+        };
+        start.checked_add(self.coeff_offset)
     }
 
     /// Scalar offset of visible coefficient 0 of the `(col, limb)` block.
@@ -109,12 +129,8 @@ impl VecZnxShape {
     ///
     /// Panics if the offset overflows `usize` (see [`Self::block_index`]).
     pub const fn scalar_offset(self, col: usize, limb: usize) -> usize {
-        const MSG: &str = "VecZnxShape::scalar_offset: scalar offset overflows usize";
-        self.block_index(col, limb)
-            .checked_mul(self.n_full)
-            .expect(MSG)
-            .checked_add(self.coeff_offset)
-            .expect(MSG)
+        self.checked_scalar_offset(col, limb)
+            .expect("VecZnxShape::scalar_offset: scalar offset overflows usize")
     }
 
     /// Restricts the view to coefficients `offset..offset + len` of every visible limb.
@@ -907,6 +923,14 @@ mod window_shape_tests {
     fn window_limbs_rejects_wrapping_offset() {
         // (count - 1) * step + offset wraps to 0 < size without checked arithmetic.
         let _ = VecZnxShape::new(8, 1, 2).window_limbs(usize::MAX, 1, 2);
+    }
+
+    #[test]
+    fn checked_scalar_offset_covers_windows_and_overflow() {
+        let shape = VecZnxShape::new(16, 3, 5).window_limbs(1, 2, 2).window_coeffs(3, 4);
+        assert_eq!(shape.checked_scalar_offset(2, 1), Some((3 * 3 + 2) * 16 + 3));
+        assert_eq!(VecZnxShape::new(8, usize::MAX, 3).checked_scalar_offset(0, 2), None);
+        assert_eq!(VecZnxShape::new(usize::MAX, 2, 2).checked_scalar_offset(1, 1), None);
     }
 
     #[test]

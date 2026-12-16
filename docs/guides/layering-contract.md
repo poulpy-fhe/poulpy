@@ -25,6 +25,14 @@ also calls (a check, a size, a placement) lives outside it, refusal checks in
 `layouts/validation.rs` (`layouts/validate.rs` in poulpy-blas), and
 `reference` imports it.
 
+poulpy-vhe dispatches through the same API, delegate and OEP layers on two
+handles of its own, `Prover<P>` and `Verifier<P>`, where `P: ProverBackend` is
+a proof system as `BE: Backend` is an arithmetic: an OEP method takes the
+handle, then the API method's parameters, the arithmetic `module` first. It
+has no reference layer: the contract blocks of `poulpy_vhe::api` define its
+operations, each proof system defines its own bytes, and the transparent
+poulpy-vhe-oracle defines which statements hold.
+
 poulpy-hal has no reference layer. The contract blocks of `poulpy_hal::api`
 define its basis operations, poulpy-cpu-portable implements them and the
 independent poulpy-cpu-oracle checks them. Its derived bodies are
@@ -122,3 +130,11 @@ macro is named after its OEP family (`GLWEAddImpl`:
 | poulpy-gbfv | the API name; hooks without a reference, defined by their contract blocks: encoding `gbfv_encoding_plans_create`, `gbfv_encoding_with_plan_tmp_bytes`, `gbfv_{encode,decode}_slots_with_plan` | `GBFV<Family>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_gbfv_reference_full!` |
 | poulpy-mhe | the API name | `MHE<Thing>ProtocolReference<BE>`, `MHE<Pat>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_mhe_reference_full!` |
 | poulpy-blas | the API name; hooks `blas_<hook>` | `BlasMat<Family>Reference<BE, Rg>`, `BlasJklsReference<BE, Rg>`, `BlasEncodingReference<BE, Rg>` | `pub(crate) fn blas_<op>_derived` | `impl_<family>_reference_full!`, `impl_blas_reference_full!` |
+
+**Reference selection.**
+Declare a core or CKKS family with `reference_family!` and a binary FHE family with `bin_family!`.
+The declaration emits both the explicit backend macro and the implementation for `poulpy_core::oep::ReferenceCompositions`.
+List lower operations in the declaration and put conditional module predicates on the implementation.
+Keep the marker methodless and sealed in core.
+Only the capturing wrapper opts in, so ordinary backends can keep selecting their own overrides.
+A kernel contract, including support for contiguous partial DFT windows, needs independent evidence.

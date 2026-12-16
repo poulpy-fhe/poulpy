@@ -52,6 +52,7 @@ mod tests;
 pub use backend::{FFT64Oracle, Handle, NTT4x30Oracle, Oracle};
 pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
+pub use normalize::{centered_digits, round_ties_even};
 pub use ntt::{Ntt4x30, Primes30};
 pub use ring::OracleRing;
 pub use sampling::gaussian_thresholds;

@@ -55,3 +55,15 @@ suite do not constrain the operation contracts or paired execution interface.
 references against selected operations on one backend, from the same seeds. It
 requires the reference bodies' lower-layer capabilities; replacement
 backends can use the paired suite without these extra requirements.
+
+**Capture and replay.**
+All 23 OEP families select their reference algorithms and scratch queries through the core marker.
+Enable `capture` for the numeric CGGI switch observer.
+Key generation projects each scalar from the same private secret and prepares signed monomials by public exponent.
+Regenerate internal masks from the agreed public seeds in key, row and column order.
+The optional bridge secret is a private ternary column whose support is checked without disclosing a seed or proving randomness.
+
+Rebuild tables and bootstrap plans from the agreed mode, domain, precision, row spacing, direction and extension.
+For objects built outside the run, call `declare` on the transferred table or plan before use and reproduce its final polynomial order and drift on the verifier.
+For in-run setup the factory declares each upload before normalization.
+Regenerate the public word with `encode_word_host` for packed encryption or `reference::bdd::for_each_word_bit` for prepared encryption.

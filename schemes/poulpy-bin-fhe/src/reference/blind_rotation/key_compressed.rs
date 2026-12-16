@@ -5,7 +5,7 @@ use poulpy_core::{
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
 };
 use poulpy_hal::{
-    layouts::{Backend, Module, ScalarZnx, ScratchArena},
+    layouts::{Backend, Module, ScratchArena},
     source::{PublicSeed, Source},
 };
 
@@ -58,23 +58,20 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
     }
 
     {
-        let sk_lwe = sk_lwe.to_backend_ref();
-
-        let mut source_xa: Source = Source::new(*seed_xa.as_bytes());
-
-        let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
-        let sk_ref = sk_lwe.data();
-        let mut sk_host = vec![0u8; BE::scalar_znx_bytes_of(sk_ref.n(), sk_ref.cols())];
-        BE::copy_view_to_host(&BE::region_ref(&sk_ref.data, 0, sk_host.len()), &mut sk_host);
-        let mut pt_host = vec![0u8; BE::scalar_znx_bytes_of(pt.n(), pt.cols())];
-
-        for (i, ggsw) in res.keys.iter_mut().enumerate() {
-            let word_bytes = core::mem::size_of::<i64>();
-            pt_host[..word_bytes].copy_from_slice(&sk_host[i * word_bytes..(i + 1) * word_bytes]);
-            BE::copy_from_host(&mut pt.data, &pt_host);
-            let mut scratch_iter = scratch.borrow();
-            module.ggsw_compressed_encrypt_sk(ggsw, &pt, sk_glwe, source_xa.new_public_seed(), source_xe, &mut scratch_iter);
-        }
+        let mut source_xa = Source::new(*seed_xa.as_bytes());
+        let secret = sk_lwe.to_backend_ref();
+        let mut rows = res.keys.iter_mut();
+        super::key::project_secret(module, secret.data(), |pt| {
+            let ggsw = rows.next().expect("checked key dimension");
+            module.ggsw_compressed_encrypt_sk(
+                ggsw,
+                pt,
+                sk_glwe,
+                source_xa.new_public_seed(),
+                source_xe,
+                &mut scratch.borrow(),
+            );
+        });
     }
     res.dist = *sk_lwe.dist();
 

@@ -45,6 +45,9 @@ rand_chacha = {workspace = true}
 itertools = {workspace = true}
 # Independent arithmetic for the direct and blas parity tests.
 poulpy-cpu-oracle = {workspace = true, features = ["enable-core", "enable-blas"]}
+# The capturing backend and the operations of `poulpy-core` on it, for their suites.
+poulpy-hal = {workspace = true, features = ["capture"]}
+poulpy-core = {workspace = true, features = ["capture"]}
 # Shared test helpers and portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
@@ -52,7 +55,7 @@ poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true, features = ["test-utils"]}
 poulpy-bin-fhe = {workspace = true}
-poulpy-bench = {workspace = true}
+poulpy-bench = {workspace = true, features = ["vhe"]}
 criterion = {workspace = true}
 anyhow = {workspace = true}
 
@@ -86,6 +89,11 @@ required-features = ["enable-avx512f"]
 
 [[bench]]
 name = "encrypt_pk"
+harness = false
+required-features = ["enable-avx512f"]
+
+[[bench]]
+name = "captured"
 harness = false
 required-features = ["enable-avx512f"]
 

@@ -50,16 +50,19 @@ pub unsafe trait BlindRotationExecuteImpl<BRA: BlindRotationAlgo>: Backend {
         L: LWEToBackendRef<Self> + LWEInfos;
 }
 
-/// Selects the reference implementation of `BlindRotationExecuteImpl<CGGI>` for the backend.
-#[macro_export]
-macro_rules! impl_blind_rotation_execute_reference_full {
-    ($backend:ty) => {
+bin_family! {
+    /// Selects the reference implementation of `BlindRotationExecuteImpl<CGGI>` for the backend.
+    impl_blind_rotation_execute_reference_full
+    ($backend:ty $(, [$($bounds:tt)*])?) => {
         const _: () = {
             use ::poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, LWEInfos, LWEToBackendRef};
             use ::poulpy_hal::layouts::{Module, ScratchArena};
             use $crate::blind_rotation::{BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, LookupTable};
 
-            unsafe impl $crate::oep::BlindRotationExecuteImpl<$crate::blind_rotation::CGGI> for $backend {
+            unsafe impl $(<$($bounds)*>)? $crate::oep::BlindRotationExecuteImpl<$crate::blind_rotation::CGGI> for $backend
+            where
+                ::poulpy_hal::layouts::Module<$backend>: $crate::reference::blind_rotation::BlindRotationExecuteReference<$crate::blind_rotation::CGGI, $backend>
+            {
                 fn blind_rotation_execute_tmp_bytes<G, B>(
                     module: &Module<Self>,
                     block_size: usize,
@@ -129,10 +132,10 @@ pub unsafe trait BlindRotationKeyEncryptSkImpl<BRA: BlindRotationAlgo>: Backend 
         S1: GLWESecretPreparedToBackendRef<Self> + GLWEInfos;
 }
 
-/// Selects the reference implementation of `BlindRotationKeyEncryptSkImpl<CGGI>` for the backend.
-#[macro_export]
-macro_rules! impl_blind_rotation_key_encrypt_sk_reference_full {
-    ($backend:ty) => {
+bin_family! {
+    /// Selects the reference implementation of `BlindRotationKeyEncryptSkImpl<CGGI>` for the backend.
+    impl_blind_rotation_key_encrypt_sk_reference_full
+    ($backend:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
             use ::poulpy_core::{
                 GetDistribution,
@@ -144,7 +147,10 @@ macro_rules! impl_blind_rotation_key_encrypt_sk_reference_full {
             };
             use $crate::blind_rotation::{BlindRotationKey, CGGI};
 
-            unsafe impl $crate::oep::BlindRotationKeyEncryptSkImpl<$crate::blind_rotation::CGGI> for $backend {
+            unsafe impl $(<$($bounds)+>)? $crate::oep::BlindRotationKeyEncryptSkImpl<$crate::blind_rotation::CGGI> for $backend
+            where
+                ::poulpy_hal::layouts::Module<$backend>: $crate::reference::blind_rotation::BlindRotationKeyEncryptSkReference<$crate::blind_rotation::CGGI, $backend>
+            {
                 fn blind_rotation_key_encrypt_sk_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
                 where
                     A: GGSWInfos,
@@ -203,10 +209,10 @@ pub unsafe trait BlindRotationKeyCompressedEncryptSkImpl<BRA: BlindRotationAlgo>
         S1: GLWESecretPreparedToBackendRef<Self> + GLWEInfos;
 }
 
-/// Selects the reference implementation of `BlindRotationKeyCompressedEncryptSkImpl<CGGI>` for the backend.
-#[macro_export]
-macro_rules! impl_blind_rotation_key_compressed_encrypt_sk_reference_full {
-    ($backend:ty) => {
+bin_family! {
+    /// Selects the reference implementation of `BlindRotationKeyCompressedEncryptSkImpl<CGGI>` for the backend.
+    impl_blind_rotation_key_compressed_encrypt_sk_reference_full
+    ($backend:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
             use ::poulpy_core::{
                 GetDistribution,
@@ -218,7 +224,10 @@ macro_rules! impl_blind_rotation_key_compressed_encrypt_sk_reference_full {
             };
             use $crate::blind_rotation::{BlindRotationKeyCompressed, CGGI};
 
-            unsafe impl $crate::oep::BlindRotationKeyCompressedEncryptSkImpl<$crate::blind_rotation::CGGI> for $backend {
+            unsafe impl $(<$($bounds)+>)? $crate::oep::BlindRotationKeyCompressedEncryptSkImpl<$crate::blind_rotation::CGGI> for $backend
+            where
+                ::poulpy_hal::layouts::Module<$backend>: $crate::reference::blind_rotation::BlindRotationKeyCompressedEncryptSkReference<$crate::blind_rotation::CGGI, $backend>
+            {
                 fn blind_rotation_key_compressed_encrypt_sk_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
                 where
                     A: GGSWInfos,
@@ -271,15 +280,18 @@ pub unsafe trait BlindRotationKeyPreparedFactoryImpl<BRA: BlindRotationAlgo>: Ba
     );
 }
 
-/// Selects the reference implementation of `BlindRotationKeyPreparedFactoryImpl<CGGI>` for the backend.
-#[macro_export]
-macro_rules! impl_blind_rotation_key_prepared_factory_reference_full {
-    ($backend:ty) => {
+bin_family! {
+    /// Selects the reference implementation of `BlindRotationKeyPreparedFactoryImpl<CGGI>` for the backend.
+    impl_blind_rotation_key_prepared_factory_reference_full
+    ($backend:ty $(, [$($bounds:tt)*])?) => {
         const _: () = {
             use ::poulpy_hal::layouts::{Module, ScratchArena};
             use $crate::blind_rotation::{BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI};
 
-            unsafe impl $crate::oep::BlindRotationKeyPreparedFactoryImpl<$crate::blind_rotation::CGGI> for $backend {
+            unsafe impl $(<$($bounds)*>)? $crate::oep::BlindRotationKeyPreparedFactoryImpl<$crate::blind_rotation::CGGI> for $backend
+            where
+                ::poulpy_hal::layouts::Module<$backend>: $crate::reference::blind_rotation::BlindRotationKeyPreparedFactoryReference<$crate::blind_rotation::CGGI, $backend>
+            {
                 fn blind_rotation_key_prepare_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
                 where
                     A: BlindRotationKeyInfos,
@@ -338,11 +350,15 @@ pub unsafe trait BlindRotationKeyDecompressImpl<BRA: BlindRotationAlgo>: Backend
         scratch: &mut ScratchArena<'_, Self>,
     );
 }
-/// Selects the canonical host staging boundary.
-#[macro_export]
-macro_rules! impl_blind_rotation_mod_switch_reference_full {
-    ($backend:ty) => {
-        unsafe impl $crate::oep::BlindRotationModSwitchImpl for $backend {
+bin_family! {
+    /// Selects the canonical host staging boundary.
+    impl_blind_rotation_mod_switch_reference_full observe SwitchObserver
+    ($backend:ty $(, [$($bounds:tt)*])? $(, observe $observer:path)?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::BlindRotationModSwitchImpl for $backend
+            where
+                ::poulpy_hal::layouts::Module<$backend>: $crate::reference::blind_rotation::BlindRotationModSwitchReference<$backend>,
+                $($backend: $observer,)?
+            {
             fn blind_rotation_mod_switch<L: ::poulpy_core::layouts::LWEToBackendRef<Self> + ::poulpy_core::layouts::LWEInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 modulus: usize,
@@ -352,16 +368,20 @@ macro_rules! impl_blind_rotation_mod_switch_reference_full {
             ) {
                 <::poulpy_hal::layouts::Module<$backend> as $crate::reference::blind_rotation::BlindRotationModSwitchReference<
                     $backend,
-                >>::blind_rotation_mod_switch_reference(module, modulus, direction, res, lwe)
+                >>::blind_rotation_mod_switch_reference(module, modulus, direction, res, lwe);
+                $(<$backend as $observer>::observe_switch(module, modulus, res, lwe);)?
             }
         }
     };
 }
-/// Selects coefficient-domain decompression through core operations.
-#[macro_export]
-macro_rules! impl_blind_rotation_key_decompress_reference_full {
-    ($backend:ty) => {
-        unsafe impl $crate::oep::BlindRotationKeyDecompressImpl<$crate::blind_rotation::CGGI> for $backend {
+bin_family! {
+    /// Selects coefficient-domain decompression through core operations.
+    impl_blind_rotation_key_decompress_reference_full
+    ($backend:ty $(, [$($bounds:tt)+])?) => {
+        unsafe impl $(<$($bounds)+>)? $crate::oep::BlindRotationKeyDecompressImpl<$crate::blind_rotation::CGGI> for $backend
+            where
+                ::poulpy_hal::layouts::Module<$backend>: $crate::reference::blind_rotation::BlindRotationKeyDecompressReference<$crate::blind_rotation::CGGI, $backend>
+            {
             fn blind_rotation_key_decompress_tmp_bytes<A: $crate::blind_rotation::BlindRotationKeyInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 infos: &A,
@@ -387,12 +407,19 @@ macro_rules! impl_blind_rotation_key_decompress_reference_full {
 #[macro_export]
 macro_rules! impl_blind_rotation_reference_full {
     ($backend:ty) => {
+        $crate::impl_blind_rotation_mod_switch_reference_full!($backend);
         $crate::impl_blind_rotation_execute_reference_full!($backend);
+        $crate::impl_blind_rotation_reference_full!(@setup $backend);
+    };
+    (@setup $backend:ty) => {
         $crate::impl_blind_rotation_key_encrypt_sk_reference_full!($backend);
         $crate::impl_blind_rotation_key_compressed_encrypt_sk_reference_full!($backend);
         $crate::impl_blind_rotation_key_prepared_factory_reference_full!($backend);
-        $crate::impl_blind_rotation_mod_switch_reference_full!($backend);
         $crate::impl_blind_rotation_key_decompress_reference_full!($backend);
         $crate::impl_lookup_table_factory_reference_full!($backend);
     };
+}
+
+pub(crate) trait SwitchObserver: Backend<ZnxWord = i64> {
+    fn observe_switch<L: LWEToBackendRef<Self> + LWEInfos>(module: &Module<Self>, modulus: usize, res: &[i64], lwe: &L);
 }

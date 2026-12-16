@@ -49,7 +49,8 @@ where
 fn encrypt<BE, M, S>(module: &M, a: &mut Uint<BE>, value: u32, sk: &S, source_xe: &mut Source, source_xa: &mut Source)
 where
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
-    M: GLWEPlaintextBytesOf<BE>
+    M: std::borrow::Borrow<Module<BE>>
+        + GLWEPlaintextBytesOf<BE>
         + GLWEPlaintextAlloc
         + poulpy_core::GLWEBytesOf<BE>
         + poulpy_hal::api::ModuleLogN

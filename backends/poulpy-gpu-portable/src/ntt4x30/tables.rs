@@ -22,7 +22,7 @@
 use poulpy_hal::layouts::Ring;
 
 use super::primes::{MAX_LOG_N, Q, companion, inv_mod, mul_mod, omega_pow2};
-use crate::runtime::{GpuBuf, GpuRuntime};
+use crate::runtime::{Binding, GpuBuf, GpuRuntime};
 
 /// Smallest degree with tables: `Backend::MIN_DEGREE`, which module construction checks.
 pub(crate) const MIN_LOG_N: u32 = 3;
@@ -148,5 +148,16 @@ impl<'a, RT: GpuRuntime> RingTables<'a, RT> {
     /// Whether the tables are of the conjugate-invariant ring.
     pub(crate) fn invariant(&self) -> bool {
         self.invariant
+    }
+
+    /// What a launch over residues of degree `n` binds where its kernel takes the basis change: the table over
+    /// the conjugate-invariant ring, the one ring whose kernels read it, and `unread`, a buffer the launch binds
+    /// with the same word, over the standard ring. Each buffer a launch binds costs.
+    pub(crate) fn basis_or(&self, n: usize, unread: &Binding) -> Binding {
+        if self.invariant {
+            self.of(n).basis.view().binding().expect("transform tables hold storage")
+        } else {
+            unread.clone()
+        }
     }
 }

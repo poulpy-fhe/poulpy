@@ -75,35 +75,82 @@ where
     Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
-    if branch.shift == 0 {
-        return paco_bootstrap_branch_validated_into::<BE, F, K, _, _>(
-            module,
-            output,
-            input,
-            context,
-            keys,
-            branch.output_meta,
-            scratch,
-        );
+    let beta = paco_branch_encodings(module, input, context, branch.shift, scratch)?;
+    paco_bootstrap_branch_validated_into::<BE, F, K, _, _>(
+        module,
+        output,
+        input,
+        context,
+        keys,
+        &beta,
+        branch.output_meta,
+        scratch,
+    )?;
+    if branch.shift != 0 {
+        module.glwe_rotate_assign(branch.shift, output, scratch);
     }
-
-    {
-        let (mut shifted, mut scratch_rest) = scratch.borrow().take_ckks_ciphertext_like_scratch(input);
-        // Copy first: it normalizes a non-canonical `input` the rotate would truncate.
-        module.ckks_copy(&mut shifted, input, &mut scratch_rest.borrow())?;
-        module.glwe_rotate_assign(-branch.shift, &mut shifted, &mut scratch_rest.borrow());
-        paco_bootstrap_branch_validated_into::<BE, F, K, _, _>(
-            module,
-            output,
-            &shifted,
-            context,
-            keys,
-            branch.output_meta,
-            &mut scratch_rest,
-        )?;
-    }
-    module.glwe_rotate_assign(branch.shift, output, scratch);
     Ok(())
+}
+
+impl<BE: Backend, F: CKKSPaCoScalar> PaCoContext<BE, F> {
+    /// Monomial shifts of the branches, in the order of the four encodings per branch.
+    pub fn branch_shifts(&self, log_sparsity: usize) -> Result<impl ExactSizeIterator<Item = i64>> {
+        let (count, stride) = branch_schedule("PaCoContext::branch_shifts", self, log_sparsity)?;
+        checked_branch_shift(count - 1, stride)?;
+        Ok((0..count).map(move |branch| (branch * stride) as i64))
+    }
+}
+
+/// Encodes the four public plaintexts of a branch from its original ciphertext and agreed monomial shift.
+/// The verifier uses the same normalization, rotation, and scalar-precision encoder as the evaluation.
+/// Size its workspace with [`super::paco_branch_encodings_tmp_bytes`].
+pub fn paco_branch_encodings<BE, F, Src>(
+    module: &Module<BE>,
+    input: &Src,
+    context: &PaCoContext<BE, F>,
+    shift: i64,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<[crate::layouts::CKKSPlaintextOwned<BE>; 4]>
+where
+    BE: crate::oep::CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    Src: GLWEToBackendRef<BE> + CKKSCtBounds,
+    F: CKKSPaCoScalar,
+{
+    BE::ckks_paco_branch_coeff_encodings(module, input, context, shift, scratch)
+}
+
+/// Runs a backend encoder after the scheduled branch rotation, using the original view at shift zero.
+pub fn with_paco_branch<BE, F, Src, T>(
+    module: &Module<BE>,
+    input: &Src,
+    context: &PaCoContext<BE, F>,
+    shift: i64,
+    scratch: &mut ScratchArena<'_, BE>,
+    encode: impl FnOnce(&crate::layouts::CKKSCiphertextViewRef<'_, BE>, &mut ScratchArena<'_, BE>) -> Result<T>,
+) -> Result<T>
+where
+    BE: crate::oep::CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    Src: GLWEToBackendRef<BE> + CKKSCtBounds,
+    F: CKKSPaCoScalar,
+{
+    use crate::layouts::CKKSCiphertextViewRef;
+    ckks_ensure!(
+        scratch.available() >= super::paco_branch_encodings_tmp_bytes(module, input, context, shift != 0)?,
+        "PaCo branch encoding: scratch below its query"
+    );
+    if shift == 0 {
+        return encode(&CKKSCiphertextViewRef::of(&input.to_backend_ref()), scratch);
+    }
+    let (count, stride) = branch_schedule("ckks_paco_coeff_encodings", context, input.log_sparsity())?;
+    ckks_ensure!(
+        shift > 0 && (shift as usize).is_multiple_of(stride) && (shift as usize) / stride < count,
+        "PaCo shift is outside the branch schedule"
+    );
+
+    let (mut rotated, mut rest) = scratch.borrow().take_ckks_ciphertext_like_scratch(input);
+    module.ckks_copy(&mut rotated, input, &mut rest.borrow())?;
+    module.glwe_rotate_assign(-shift, &mut rotated, &mut rest.borrow());
+    encode(&CKKSCiphertextViewRef::of(&rotated.to_backend_ref()), &mut rest)
 }
 
 fn set_recombined_sparsity<BE: Backend, F: CKKSPaCoScalar>(
@@ -320,10 +367,6 @@ where
     // The caller thread evaluates branch zero while the remaining execution
     // contexts each receive their own Module and scratch arena.
     let background_workers = workers.len().min(schedule.kappa.saturating_sub(1));
-    if background_workers == 0 {
-        return paco_bootstrap_direct_validated_into::<BE, F, K, _>(module, output, input, context, keys, schedule, scratch);
-    }
-
     // Validate every borrowed execution context before any branch can mutate
     // the output or caller scratch. Scratch is queried on the worker's own
     // module because backend handles may have configuration-specific bounds.
@@ -339,6 +382,10 @@ where
             worker_required,
             worker_available,
         );
+    }
+
+    if BE::ORDERED_BRANCHES || background_workers == 0 {
+        return paco_bootstrap_direct_validated_into::<BE, F, K, _>(module, output, input, context, keys, schedule, scratch);
     }
 
     // Per-worker one-slot channels keep peak branch-result storage

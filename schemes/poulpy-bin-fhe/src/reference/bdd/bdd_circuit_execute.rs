@@ -108,7 +108,15 @@ where
     type Prepared = ScalarZnx<BE::OwnedBuf, i64>;
 
     fn prepare_bdd_trivial_one<R: GLWEInfos>(&self, infos: &R) -> Self::Prepared {
-        trivial_one_scalar::<BE, _>(infos)
+        let mut one = trivial_one_scalar::<BE, _>(infos);
+        BE::declare_encoded(
+            self,
+            EncodedRole::Constant,
+            infos.base2k().as_usize(),
+            &mut ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(&mut one),
+            0,
+        );
+        one
     }
 
     fn set_bdd_trivial_one<R>(&self, res: &mut R, prepared: &Self::Prepared)

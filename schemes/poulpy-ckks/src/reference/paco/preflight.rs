@@ -101,6 +101,59 @@ where
         .map_err(Into::into)
 }
 
+/// Scratch for one public branch encoding, including the rotated ciphertext when its shift is nonzero.
+pub fn paco_branch_encodings_tmp_bytes<BE, F, Src>(
+    module: &Module<BE>,
+    input: &Src,
+    context: &PaCoContext<BE, F>,
+    shifted: bool,
+) -> Result<usize>
+where
+    BE: crate::oep::CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    Src: CKKSCtBounds,
+    F: CKKSPaCoScalar,
+{
+    BE::ckks_paco_branch_coeff_encodings_tmp_bytes(module, input, context, shifted)
+}
+
+pub(crate) fn branch_encoding_bytes<BE, F, Src>(
+    module: &Module<BE>,
+    input: &Src,
+    context: &PaCoContext<BE, F>,
+    shifted: bool,
+) -> Result<usize>
+where
+    BE: crate::oep::CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    Src: CKKSCtBounds,
+    F: CKKSPaCoScalar,
+{
+    let encode = BE::ckks_paco_coeff_encodings_tmp_bytes::<F, _>(module, context, input)?;
+    if !shifted {
+        return Ok(encode);
+    }
+    Ok(BE::scratch_aligned(module.glwe_bytes_of_from_infos(input))
+        .checked_add(
+            encode
+                .max(module.ckks_copy_tmp_bytes(input, input))
+                .max(module.glwe_rotate_tmp_bytes()),
+        )
+        .context("PaCo encoding scratch size overflows usize")?)
+}
+
+fn encoding_bound(query: impl Fn(bool) -> Result<usize>) -> Result<usize> {
+    Ok(query(false)?.max(query(true)?))
+}
+
+#[test]
+fn test_paco_encoding_bound() {
+    for larger in [false, true] {
+        assert_eq!(
+            encoding_bound(|shifted| Ok(if shifted == larger { 128 } else { 64 })).unwrap(),
+            128
+        );
+    }
+}
+
 /// Computes a conservative scratch bound for one shifted branch on `input` after
 /// the common runtime layouts have been validated: the shifted input, the
 /// accumulator and the temporary it carves, and its largest stage.
@@ -214,10 +267,7 @@ where
         .max(module.ckks_add_tmp_bytes(branch_layout.size()))
         .max(module.ckks_sub_tmp_bytes(branch_layout.size()))
         .max(module.ckks_copy_tmp_bytes(&branch_layout, &branch_layout))
-        .max(module.ckks_copy_tmp_bytes(output, &branch_layout))
-        .max(module.ckks_copy_tmp_bytes(input, input))
-        .max(module.ckks_copy_tmp_bytes(&structured, &structured))
-        .max(module.glwe_rotate_tmp_bytes());
+        .max(module.ckks_copy_tmp_bytes(output, &branch_layout));
 
     // The transforms run through `ckks_linear_transformation_eval_self_assign`, each on its own schedule, with a
     // key per rotation.
@@ -255,25 +305,17 @@ where
             ));
         }
     }
-    required = required
-        .max(BE::ckks_paco_coeff_encodings_tmp_bytes::<F, _>(module, context, input)?)
-        .max(BE::ckks_paco_coeff_encodings_tmp_bytes::<F, _>(module, context, &structured)?);
-
-    // The shifted input, the accumulator and the temporary coexist through the whole branch.
-    let work = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&branch_work_layout(
-        context.plan().n(),
-        canonical.base2k(),
-        working_k,
-    )?));
-    let shifted = module
-        .glwe_bytes_of_from_infos(input)
-        .max(module.glwe_bytes_of_from_infos(&structured));
-    BE::scratch_aligned(shifted)
-        .checked_add(work)
-        .and_then(|bytes| bytes.checked_add(work))
+    // The branch holds its shifted input only until the four encodings are ready.
+    let encode = encoding_bound(|shifted| paco_branch_encodings_tmp_bytes(module, input, context, shifted))?.max(encoding_bound(
+        |shifted| paco_branch_encodings_tmp_bytes(module, &structured, context, shifted),
+    )?);
+    let work =
+        BE::scratch_aligned(module.glwe_bytes_of_from_infos(&branch_work_layout(plan.n(), canonical.base2k(), working_k)?));
+    let evaluate = work
+        .checked_mul(2)
         .and_then(|bytes| bytes.checked_add(required))
-        .context("PaCo branch scratch size overflows usize")
-        .map_err(Into::into)
+        .context("PaCo branch scratch size overflows usize")?;
+    Ok(encode.max(evaluate))
 }
 
 /// [`branch_tmp_bytes_validated`] of the sequential driver, which carves its branch output, of `output`'s layout,

@@ -1,0 +1,114 @@
+//! Verifier bindings for public encodings made during setup or evaluation.
+
+use std::cell::Cell;
+
+use poulpy_hal::{
+    capture::{Capturing, ColumnEvent, Tap, capture_pair},
+    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnxBackendRef, vec_znx_backend_ref_from_ref},
+    oep::HalVecZnxImpl,
+};
+
+use crate::{
+    ByRing, ChainBindings, RingFeed,
+    capture::{ChainReplayPlan, ReplayEvent},
+    error::{Result, VHEError},
+};
+
+struct Declarations<'a, 'chain, BE: Backend> {
+    bindings: &'a mut ChainBindings<'chain, BE>,
+    plan: &'a ChainReplayPlan,
+    order: std::slice::Iter<'a, usize>,
+    next: &'a Cell<Option<(usize, ReplayEvent)>>,
+    invalid: bool,
+}
+
+impl<BE> Declarations<'_, '_, BE>
+where
+    BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
+{
+    fn advance(&mut self) {
+        self.next.set(self.order.find_map(|&block| {
+            let local = &mut self.bindings.positions[block];
+            let event = self.plan.plans[block].events[*local];
+            *local += 1;
+            event.declaration().then_some((block, event))
+        }));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bind(&mut self, m: &Module<BE>, kind: ColumnEvent, ring: u8, n: usize, size: usize, source: RingFeed<'_, BE>) {
+        let (ColumnEvent::Encoded { base2k, .. } | ColumnEvent::Uniform { base2k, .. }) = kind else {
+            return;
+        };
+        let accepted = self.next.get().is_some_and(|(block, event)| {
+            (ring, kind, n, size) == (event.ring, event.kind, event.n, event.size)
+                && event
+                    .value
+                    .is_some_and(|v| self.bindings.write(m, block, v, base2k, source).is_ok())
+        });
+        self.invalid |= !accepted;
+        self.advance();
+    }
+}
+
+macro_rules! sink {
+    ($ring:ty, $variant:ident) => {
+        impl<BE> Tap<BE, $ring> for Declarations<'_, '_, BE>
+        where
+            BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
+        {
+            fn column(&mut self, m: &Module<BE>, kind: ColumnEvent, a: &VecZnxBackendRef<'_, BE, $ring>, col: usize) {
+                let source = ByRing::$variant((vec_znx_backend_ref_from_ref::<BE, $ring>(a), col));
+                self.bind(m, kind, <$ring>::WIRE_TAG, a.n(), a.size(), source);
+            }
+        }
+    };
+}
+sink!(Standard, Standard);
+sink!(ConjugateInvariant, Invariant);
+
+/// Binds the encoded columns in declaration order from the verifier's own public setup and encoders.
+/// Regenerate internal masks in key order from the original public seed, omitting masks exported as outputs.
+/// For a ciphertext-dependent encoding the callback supplies the verifier-held ciphertext to the agreed encoder.
+/// The callback can inspect the next expected declaration until it returns.
+/// The bindings reuse their block cursors and destination markers across calls.
+/// Invalid, unsupported or duplicate destinations fail before the callback. Missing, extra or incompatible
+/// declarations return [`VHEError::Circuit`]. The caller must preserve order among declarations
+/// with identical events, rings and layouts, which the callback cannot distinguish by content.
+/// Discard partially written bindings on error.
+pub fn bind_encodings<BE, T>(
+    module: &Module<BE>,
+    plan: &ChainReplayPlan,
+    bindings: &mut ChainBindings<BE>,
+    encode: impl FnOnce(&Module<Capturing<BE>>, &dyn Fn() -> Option<ReplayEvent>) -> T,
+) -> Result<T>
+where
+    BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant> + 'static,
+{
+    if !bindings.check_declarations(module, plan) {
+        return Err(VHEError::Circuit);
+    }
+    let positions = &mut bindings.positions;
+    positions.fill(0);
+    for &block in &plan.order {
+        *positions.get_mut(block).ok_or(VHEError::Circuit)? += 1;
+    }
+    if positions.iter().zip(&plan.plans).any(|(&n, p)| n != p.events.len()) {
+        return Err(VHEError::Circuit);
+    }
+    positions.fill(0);
+    let next = Cell::new(None);
+    let mut sink = Declarations {
+        bindings,
+        plan,
+        order: plan.order.iter(),
+        next: &next,
+        invalid: false,
+    };
+    sink.advance();
+    let result = capture_pair::<BE, _>(&mut sink, || encode(module.reinterpret(), &|| next.get().map(|(_, e)| e)));
+    if sink.invalid || next.get().is_some() {
+        return Err(VHEError::Circuit);
+    }
+    Ok(result)
+}

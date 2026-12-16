@@ -363,7 +363,19 @@ fn finish_giant(
     {
         let (mut small, mut work) = arena.borrow().take_vec_znx_scratch(module.n(), 1, mask_size);
         for col in 1..acc.cols() {
-            module.vec_znx_idft_normalize(&mut small, base, mask_size * base, 0, 0, prod, col, base, None, &mut work);
+            module.vec_znx_idft_normalize(
+                &mut small,
+                base,
+                mask_size * base,
+                0,
+                0,
+                prod,
+                col,
+                base,
+                None,
+                None,
+                &mut work,
+            );
             gglwe_gadget_dft_apply(
                 module,
                 &mut a_dft,
@@ -465,6 +477,7 @@ fn consume(
         &mut a,
         a_col,
         base,
+        None,
         None,
         tmp,
     );

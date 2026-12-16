@@ -1,0 +1,1030 @@
+use poulpy_hal::{
+    Wipe,
+    layouts::{Backend, BigWord, Data, Ring, Standard, VecZnx, VecZnxBig, ZnxWord},
+};
+
+use crate::{
+    api::{ProofArenaAlloc, ProverNew, VerifierNew},
+    layouts::{Circuit, CircuitChain, CircuitChainBlock, CircuitChainOperand, CircuitValue, CircuitValueKind, Digest},
+};
+
+/// What a session of a proof system is fed of a node that has a product, beside the values of its block: what its
+/// proof of the rounding of the node is made from.
+///
+/// The product of a node is rounded from its accumulator ([`Circuit::accumulator`]), a sum no proof system
+/// computes: the computation being proven rounds it, and hands the sum or the carry of its rounding to the tap of
+/// its run ([`trace_run`](crate::capture::trace_run)), which keeps it in a [`Trace`](crate::layouts::Trace). It is
+/// also what a trace keeps of each such node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Rounding {
+    /// Nothing: the proof system proves a rounding from the values of the block. A trace then keeps the internal
+    /// value a node with a product writes, and nothing of a node that writes an operand.
+    Values,
+    /// The accumulator of the node: the sum, before its rounding, limb for limb.
+    Sum,
+    /// The carry of the node, a few limbs in place of the sum: the quotient of its rounding
+    /// ([`CircuitChain::quotient`]) and, when the rounding drops bits, its remainder ([`Circuit::remainder`]).
+    Carry,
+}
+
+impl Rounding {
+    /// Whether a session is fed something of a node that has a product, beside the values of its block.
+    pub const fn reads_sums(self) -> bool {
+        !matches!(self, Self::Values)
+    }
+}
+
+/// What a public anchor discloses about the columns in addition to its law and layouts.
+/// This is independent of the zero-knowledge property of subsequent proofs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AnchorDisclosure {
+    /// Only the law and layouts are public. Fresh commitments hide equality of the columns.
+    Hiding,
+    /// The anchor exposes a deterministic hash. Equal columns at the same layout can be linked
+    /// across commitments, and a verifier can test guesses of the columns.
+    DeterministicHash,
+    /// The verifier may see the columns themselves, as in a transparent proof oracle.
+    PublicColumns,
+}
+
+/// A proof system and one implementation of it, as a [`Backend`](poulpy_hal::layouts::Backend) is one
+/// implementation of the arithmetic.
+///
+/// Implementations sharing a [`WIRE_TAG`](Self::WIRE_TAG) are implementations of one proof system: from the same
+/// inputs and seeds they write the same proofs and anchors, byte for byte, and they accept the same ones.
+pub trait ProverBackend: Sized + Send + Sync + 'static {
+    /// Number naming the proof system in a serialized proof or anchor, a stable part of their formats.
+    const WIRE_TAG: u32;
+
+    /// What a session of the proof system is fed, beside the values of a block, of each of its nodes that has a
+    /// product.
+    const ROUNDING: Rounding;
+
+    /// Disclosure of this system's anchors. Assume public columns unless the backend promises more.
+    const ANCHOR_DISCLOSURE: AnchorDisclosure = AnchorDisclosure::PublicColumns;
+
+    /// Parameters of the proof system that a handle is built from.
+    type Params;
+    /// State of a [`Prover`], built whole at construction.
+    type ProverHandle: Send + Sync + 'static;
+    /// State of a [`Verifier`], built whole at construction.
+    type VerifierHandle: Send + Sync + 'static;
+    /// What a prover precomputes from a circuit.
+    type ProverCircuit: Send + Sync + 'static;
+    /// What a verifier precomputes from a circuit.
+    type VerifierCircuit: Send + Sync + 'static;
+    /// What a prover keeps of an anchor, the state of an [`Opening`](crate::layouts::Opening). Its default is the
+    /// value a commitment overwrites.
+    type Opening: Default + Wipe + Send + Sync + 'static;
+    /// Working memory of the proof system, on the host or on the device it runs on, the state of a
+    /// [`ProofArena`]. Its erasure is of what the operations wrote in it.
+    type Arena: Wipe + Send + 'static;
+    /// What a prover holds of a proof in progress, on the host or on the device it runs on: the state of a
+    /// [`ProverSession`].
+    type Session: Wipe + Send + 'static;
+}
+
+/// Working memory of the proof system `P`, the counterpart of
+/// [`ScratchOwned`](poulpy_hal::layouts::ScratchOwned) for what a proof system computes outside the arithmetic
+/// backend.
+///
+/// The caller owns it: it allocates one of the bytes the `_arena_bytes` queries of its operations return, and lends
+/// it to each. It lives where the proof backend runs, on the host or on a device, and what an operation leaves in
+/// it is not secret: an operation erases what it wrote of a secret before it returns, and a session, which works
+/// in its arena for as long as it lives, erases it when it is dropped.
+pub struct ProofArena<P: ProverBackend> {
+    bytes: usize,
+    data: P::Arena,
+}
+
+impl<P: ProverBackend> ProofArena<P> {
+    /// Returns working memory of `bytes` bytes for the proof system.
+    pub fn alloc(bytes: usize) -> Self
+    where
+        Self: ProofArenaAlloc<P>,
+    {
+        ProofArenaAlloc::proof_arena_alloc(bytes)
+    }
+
+    /// An arena of `bytes` bytes owning the memory `data`, which its backend allocated.
+    pub fn from_data(bytes: usize, data: P::Arena) -> Self {
+        Self { bytes, data }
+    }
+
+    /// Bytes the arena was allocated with.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Checks the byte count promised by the caller before borrowing backend storage.
+    /// Alignment padding does not count towards the query.
+    ///
+    /// # Panics
+    ///
+    /// If the arena is smaller than the operation requires.
+    pub fn assert_capacity(&self, required: usize) {
+        assert!(
+            self.bytes >= required,
+            "the proof arena is smaller than the operation requires"
+        );
+    }
+
+    /// The backend's memory.
+    pub fn data_mut(&mut self) -> &mut P::Arena {
+        &mut self.data
+    }
+}
+
+/// The handle proving operations are dispatched through, the counterpart of
+/// [`Module`](poulpy_hal::layouts::Module) for the proving side of the proof system `P`.
+///
+/// It is immutable and owned by the caller.
+pub struct Prover<P: ProverBackend> {
+    handle: P::ProverHandle,
+}
+
+impl<P: ProverBackend> Prover<P> {
+    /// Returns the prover of the proof system at `params`.
+    pub fn new(params: &P::Params) -> Self
+    where
+        Self: ProverNew<P>,
+    {
+        ProverNew::prover_new(params)
+    }
+
+    /// A prover owning the state `handle`, which its backend built.
+    pub fn from_handle(handle: P::ProverHandle) -> Self {
+        Self { handle }
+    }
+
+    /// The backend's state.
+    pub fn handle(&self) -> &P::ProverHandle {
+        &self.handle
+    }
+}
+
+/// The handle verifying operations are dispatched through, the counterpart of
+/// [`Module`](poulpy_hal::layouts::Module) for the verifying side of the proof system `P`.
+///
+/// It is immutable, owned by the caller, and holds none of the prover's state.
+pub struct Verifier<P: ProverBackend> {
+    handle: P::VerifierHandle,
+}
+
+impl<P: ProverBackend> Verifier<P> {
+    /// Returns the verifier of the proof system at `params`.
+    pub fn new(params: &P::Params) -> Self
+    where
+        Self: VerifierNew<P>,
+    {
+        VerifierNew::verifier_new(params)
+    }
+
+    /// A verifier owning the state `handle`, which its backend built.
+    pub fn from_handle(handle: P::VerifierHandle) -> Self {
+        Self { handle }
+    }
+
+    /// The backend's state.
+    pub fn handle(&self) -> &P::VerifierHandle {
+        &self.handle
+    }
+}
+
+/// A [`Circuit`] prepared by a [`Prover`]: the circuit, its digest and what the proof system precomputed to prove
+/// it. It stays with the backend that made it and does not serialize.
+pub struct ProverCircuitPrepared<P: ProverBackend, Rg: Ring = Standard> {
+    circuit: Circuit<Rg>,
+    digest: Digest,
+    data: P::ProverCircuit,
+}
+
+impl<P: ProverBackend, Rg: Ring> ProverCircuitPrepared<P, Rg> {
+    /// The prepared form of `circuit`, which its backend built with the digest it names the circuit by.
+    pub fn from_data(circuit: Circuit<Rg>, digest: Digest, data: P::ProverCircuit) -> Self {
+        Self { circuit, digest, data }
+    }
+
+    pub fn circuit(&self) -> &Circuit<Rg> {
+        &self.circuit
+    }
+
+    pub fn digest(&self) -> &Digest {
+        &self.digest
+    }
+
+    /// The backend's precomputation.
+    pub fn data(&self) -> &P::ProverCircuit {
+        &self.data
+    }
+}
+
+/// A [`Circuit`] prepared by a [`Verifier`]: the circuit, its digest and what the proof system precomputed to
+/// verify proofs of it. It stays with the backend that made it and does not serialize.
+pub struct VerifierCircuitPrepared<P: ProverBackend, Rg: Ring = Standard> {
+    circuit: Circuit<Rg>,
+    digest: Digest,
+    data: P::VerifierCircuit,
+}
+
+impl<P: ProverBackend, Rg: Ring> VerifierCircuitPrepared<P, Rg> {
+    /// The prepared form of `circuit`, which its backend built with the digest it names the circuit by.
+    pub fn from_data(circuit: Circuit<Rg>, digest: Digest, data: P::VerifierCircuit) -> Self {
+        Self { circuit, digest, data }
+    }
+
+    pub fn circuit(&self) -> &Circuit<Rg> {
+        &self.circuit
+    }
+
+    pub fn digest(&self) -> &Digest {
+        &self.digest
+    }
+
+    /// The backend's precomputation.
+    pub fn data(&self) -> &P::VerifierCircuit {
+        &self.data
+    }
+}
+
+/// A proof in progress: a chain of circuits a [`Prover`] is fed the values of, block by block.
+///
+/// The session proves the blocks of its chain in order, and waits only for what the block in progress lacks: its
+/// values, as the computation being proven produced them, those the nodes write included, less the ones a wire
+/// brings from a block before, the columns of the keys and of the constants the session already holds, and the
+/// anchored ones. An anchored value is never fed: the [`Opening`](crate::layouts::Opening) the session was opened
+/// with carries its columns, so a prover holds an anchored key or secret for the proof system once, whatever the
+/// number of its sessions. A proof system evaluates no circuit: what lies between the operands of a block is fed
+/// as any value, by hand or by [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive), which
+/// computes it on the arithmetic backend. When the block lacks no value it is complete: the prover
+/// proves it, absorbing the proof of the blocks before, and the session waits for the values of the next. It can
+/// absorb that proof while it waits, and keeps of the blocks it proved the values a later block takes
+/// ([`CircuitChain::live`]). [`pending`](Self::pending) names what it waits for. Closing the session after
+/// its last block gives the proof of the chain.
+///
+/// A session of a proof system that asks for more than the values ([`ProverBackend::ROUNDING`]) also waits, per
+/// block, for the accumulator or for the carry of each node that has a product:
+/// [`pending_accumulators`](Self::pending_accumulators) and [`pending_carries`](Self::pending_carries) name them,
+/// and the block is complete when it lacks neither a value, nor an accumulator, nor a carry.
+///
+/// The prover may run on another device than the arithmetic: feeding moves a column there and returns, and only
+/// closing the session waits for the proof. The session borrows its prepared circuits, its chain and the arena it
+/// works in, and is secret: it has no `Debug`, does not serialize, and its state and its arena are erased with
+/// [`Wipe::wipe`] when it is dropped.
+pub struct ProverSession<'a, P: ProverBackend, Rg: Ring = Standard> {
+    circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
+    chain: &'a CircuitChain<Rg>,
+    arena: &'a mut ProofArena<P>,
+    /// The block in progress: the blocks before it are complete.
+    block: usize,
+    /// Per value of the block in progress, whether the session holds it.
+    fed: Vec<bool>,
+    remaining: usize,
+    /// Per node of the block in progress, whether the session holds what its proof system asks of it, its
+    /// accumulator or its carry, or waits for neither.
+    summed: Vec<bool>,
+    /// Per value of the block in progress the blocks share, its index in `shared`, as
+    /// [`CircuitChain::shared_columns`] gives it.
+    slots: Vec<Option<usize>>,
+    /// Per column of the keys of the chain, then of its constants, then of its secrets, whether the session was
+    /// fed it.
+    shared: Vec<bool>,
+    data: P::Session,
+}
+
+impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
+    /// A session on `chain`, whose circuits are prepared as `circuits`, working in `arena`, waiting for every value
+    /// of its first block, and owning the state `data`, which its backend built.
+    pub fn from_data(
+        circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
+        chain: &'a CircuitChain<Rg>,
+        arena: &'a mut ProofArena<P>,
+        data: P::Session,
+    ) -> Self {
+        let columns = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
+        let values = chain.circuits().iter().map(|c| c.values().len()).max().unwrap_or(0);
+        let nodes = chain.circuits().iter().map(|c| c.nodes().len()).max().unwrap_or(0);
+        let mut session = Self {
+            circuits,
+            chain,
+            arena,
+            block: 0,
+            fed: Vec::with_capacity(values),
+            remaining: 0,
+            summed: Vec::with_capacity(nodes),
+            slots: Vec::with_capacity(values),
+            shared: vec![false; columns(chain.keys()) + columns(chain.constants()) + columns(chain.secrets())],
+            data,
+        };
+        session.begin();
+        session
+    }
+
+    /// Sets what the block in progress waits for: its values that no wire brings, that are not anchored and that
+    /// are no column of a key or of a constant the session was fed, and the accumulators or the carries its proof
+    /// system asks for.
+    fn begin(&mut self) {
+        self.fed.clear();
+        self.summed.clear();
+        self.slots.clear();
+        if self.block == self.chain.blocks().len() {
+            return;
+        }
+        let circuit = self.chain.circuit(self.block);
+        self.summed.extend(
+            circuit
+                .nodes()
+                .iter()
+                .map(|node| !P::ROUNDING.reads_sums() || !node.has_product()),
+        );
+        self.chain.fill_shared_columns(self.block, &mut self.slots);
+        self.fed.extend(circuit.values().iter().zip(&self.slots).map(|(value, slot)| {
+            matches!(value.kind, CircuitValueKind::Anchored { .. }) || slot.is_some_and(|s| self.shared[s])
+        }));
+        for (wire, _) in self.chain.blocks()[self.block].incoming() {
+            self.fed[wire.to] = true;
+        }
+        self.remaining = self.fed.iter().chain(&self.summed).filter(|held| !**held).count();
+    }
+
+    /// Complete consecutive blocks with no pending feeds. The backend calls this at open and
+    /// after recording the last feed of a block, so transcripts are finalized in chain order.
+    pub fn drain_complete(&mut self, mut complete: impl FnMut(&mut Self)) {
+        while self.block < self.chain.blocks().len() && self.remaining == 0 {
+            complete(self);
+            self.block += 1;
+            self.begin();
+        }
+    }
+
+    /// The prepared circuits of the chain, in the order of [`CircuitChain::circuits`].
+    pub fn circuits(&self) -> &'a [&'a ProverCircuitPrepared<P, Rg>] {
+        self.circuits
+    }
+
+    pub fn chain(&self) -> &'a CircuitChain<Rg> {
+        self.chain
+    }
+
+    /// The block in progress, which is the number of complete blocks: the number of blocks of the chain once the
+    /// last is complete.
+    pub fn block(&self) -> usize {
+        self.block
+    }
+
+    // A feed can advance the session. A derivation must stay on the block it started with.
+    pub(crate) fn needs_value(&self, block: usize, value: usize) -> bool {
+        self.block == block && !self.fed[value]
+    }
+
+    pub(crate) fn needs_product(&self, block: usize, node: usize) -> bool {
+        self.block == block && !self.summed[node]
+    }
+
+    /// The values of the block in progress the session waits for, in the order of its circuit: none once the last
+    /// block is complete.
+    pub fn pending(&self) -> Vec<usize> {
+        (0..self.fed.len()).filter(|&value| !self.fed[value]).collect()
+    }
+
+    /// The nodes of the block in progress whose accumulator the session waits for, in the order of its circuit:
+    /// none for a proof system that asks for none, and none once the last block is complete.
+    pub fn pending_accumulators(&self) -> Vec<usize> {
+        self.pending_as(Rounding::Sum)
+    }
+
+    /// The nodes of the block in progress whose carry the session waits for, in the order of its circuit: none for
+    /// a proof system that asks for none, and none once the last block is complete.
+    pub fn pending_carries(&self) -> Vec<usize> {
+        self.pending_as(Rounding::Carry)
+    }
+
+    fn pending_as(&self, rounding: Rounding) -> Vec<usize> {
+        let waited = |node: &usize| P::ROUNDING == rounding && !self.summed[*node];
+        (0..self.summed.len()).filter(waited).collect()
+    }
+
+    /// Records that the accumulator of node `node` of the block in progress is fed column `a_col` of `a`, and
+    /// returns whether the block is then complete.
+    ///
+    /// Every implementation of `vhe_session_feed_accumulator` calls it before its first write.
+    ///
+    /// # Panics
+    ///
+    /// Unless `node` is a node of the block in progress whose accumulator the session waits for, and the column
+    /// has the degree and at least the limbs of [`Circuit::accumulator`], which are read first.
+    pub fn accept_accumulator<D: Data, W: BigWord, B: Backend<BigWord = W>>(
+        &mut self,
+        node: usize,
+        a: &VecZnxBig<D, W, B, Rg>,
+        a_col: usize,
+    ) -> bool {
+        self.accept_accumulator_column(node, a_col, a.cols(), a.n(), Some(a.size()))
+    }
+
+    /// Accepts a raw accumulator whose absent logical limbs are implicitly zero.
+    /// Implementations of `vhe_session_feed_accumulator_at` call this before writing
+    /// and use [`crate::oep::accumulator_window`] to align the raw limbs.
+    ///
+    /// # Panics
+    ///
+    /// Unless the session waits for this node's accumulator and the source column
+    /// exists at the accumulator's degree.
+    pub fn accept_padded_accumulator<D: Data, W: BigWord, B: Backend<BigWord = W>>(
+        &mut self,
+        node: usize,
+        a: &VecZnxBig<D, W, B, Rg>,
+        a_col: usize,
+    ) -> bool {
+        self.accept_accumulator_column(node, a_col, a.cols(), a.n(), None)
+    }
+
+    fn accept_accumulator_column(&mut self, node: usize, col: usize, cols: usize, n: usize, width: Option<usize>) -> bool {
+        assert!(
+            P::ROUNDING == Rounding::Sum && node < self.summed.len() && !self.summed[node],
+            "a session is fed an accumulator it does not wait for"
+        );
+        assert!(
+            self.chain
+                .circuit(self.block)
+                .accumulator(node)
+                .is_some_and(|layout| { col < cols && n == layout.n && width.is_none_or(|size| size >= layout.size) }),
+            "a session is fed a column that does not hold the accumulator of its node"
+        );
+        self.summed[node] = true;
+        self.advance()
+    }
+
+    /// Records that the carry of node `node` of the block in progress is fed column `quotient_col` of `quotient`
+    /// and, when its rounding drops bits, column `remainder.1` of `remainder.0`, and returns whether the block is
+    /// then complete.
+    ///
+    /// Every implementation of `vhe_session_feed_carry` calls it before its first write.
+    ///
+    /// # Panics
+    ///
+    /// Unless `node` is a node of the block in progress whose carry the session waits for, the first column is at
+    /// the layout of [`CircuitChain::quotient`], and the second at that of [`Circuit::remainder`], given exactly when
+    /// the node has one: the layouts are read first.
+    pub fn accept_carry<D: Data, E: Data, W: ZnxWord>(
+        &mut self,
+        node: usize,
+        quotient: &VecZnx<D, W, Rg>,
+        quotient_col: usize,
+        remainder: Option<(&VecZnx<E, W, Rg>, usize)>,
+    ) -> bool {
+        assert!(
+            P::ROUNDING == Rounding::Carry && node < self.summed.len() && !self.summed[node],
+            "a session is fed a carry it does not wait for"
+        );
+        let circuit: &Circuit<Rg> = self.chain.circuit(self.block);
+        let layout = self.chain.quotient(self.block, node);
+        assert!(
+            layout.is_some_and(|layout| {
+                quotient_col < quotient.cols() && quotient.n() == layout.n && quotient.size() == layout.size
+            }),
+            "a session is fed a column that is not at the layout of the quotient of its node"
+        );
+        let fits = match (circuit.remainder(node), remainder) {
+            (Some(layout), Some((a, a_col))) => a_col < a.cols() && a.n() == layout.n && a.size() == layout.size,
+            (None, None) => true,
+            _ => false,
+        };
+        assert!(
+            fits,
+            "a session is fed a remainder its node does not have, none for a node that has one, or one off its layout"
+        );
+        self.summed[node] = true;
+        self.advance()
+    }
+
+    /// Records that value `value` of the block in progress is fed column `a_col` of `a`, and returns whether the
+    /// block is then complete: the session then waits for the values of the next block.
+    ///
+    /// Every implementation of `vhe_session_feed` calls it before its first write.
+    ///
+    /// # Panics
+    ///
+    /// Unless `value` is a value of the block in progress the session waits for, so not an
+    /// [`Anchored`](CircuitValueKind::Anchored) one, that is not [`Sampled`](CircuitValueKind::Sampled), and the
+    /// column is at its layout.
+    pub fn accept<D: Data, W: ZnxWord>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize) -> bool {
+        self.accept_as(value, a, a_col, false)
+    }
+
+    /// As [`accept`](Self::accept), for a value fed with the seed it was drawn from.
+    ///
+    /// Every implementation of `vhe_session_feed_sampled` calls it before its first write.
+    ///
+    /// # Panics
+    ///
+    /// Unless `value` is a [`Sampled`](CircuitValueKind::Sampled) value of the block in progress the session waits
+    /// for and the column is at its layout.
+    pub fn accept_sampled<D: Data, W: ZnxWord>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize) -> bool {
+        self.accept_as(value, a, a_col, true)
+    }
+
+    fn accept_as<D: Data, W: ZnxWord>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize, sampled: bool) -> bool {
+        assert!(
+            value < self.fed.len(),
+            "a session is fed a value its block in progress does not have"
+        );
+        assert!(
+            !self.fed[value],
+            "a session is fed a value it holds: one it was fed, one a wire brings or an anchored one"
+        );
+        let CircuitValue { layout, kind } = self.chain.circuit(self.block).values()[value];
+        assert!(
+            matches!(kind, CircuitValueKind::Sampled { .. }) == sampled,
+            "a session is fed a sampled value without its seed, or a seed with a value that is not sampled"
+        );
+        assert!(
+            a_col < a.cols() && a.n() == layout.n && a.size() == layout.size,
+            "a session is fed a column that is not at the layout of its value"
+        );
+        self.fed[value] = true;
+        if let Some(slot) = self.slots[value] {
+            self.shared[slot] = true;
+        }
+        self.advance()
+    }
+
+    /// Moves to the next block when the block in progress lacks neither a value, nor an accumulator, nor a carry,
+    /// and returns whether it did.
+    fn advance(&mut self) -> bool {
+        self.remaining -= 1;
+        if self.remaining != 0 {
+            return false;
+        }
+        self.block += 1;
+        self.begin();
+        true
+    }
+
+    /// Panics unless the coins of the block in progress can be derived: it has coins, and the session holds every
+    /// [`Private`](CircuitValueKind::Private) value of its circuit.
+    ///
+    /// Every implementation of `vhe_session_coins` calls it before its first write.
+    pub fn assert_coins(&self) {
+        let coined = |block: &CircuitChainBlock| block.coins.is_some();
+        assert!(
+            self.chain.blocks().get(self.block).is_some_and(coined),
+            "a session derives the coins of a block that has none"
+        );
+        let mut values = self.chain.circuit(self.block).values().iter().zip(&self.fed);
+        assert!(
+            values.all(|(value, held)| *held || !matches!(value.kind, CircuitValueKind::Private { .. })),
+            "a session derives the coins of a block before it holds its private inputs"
+        );
+    }
+
+    /// Panics unless the session can be closed: the last block of its chain is complete.
+    ///
+    /// Every implementation of `vhe_session_finish` calls it before its first write.
+    pub fn assert_complete(&self) {
+        assert!(
+            self.block == self.chain.blocks().len(),
+            "a session is closed before the last block of its chain is complete"
+        );
+    }
+
+    /// The backend's state.
+    pub fn data(&self) -> &P::Session {
+        &self.data
+    }
+
+    /// The backend's state, mutably.
+    pub fn data_mut(&mut self) -> &mut P::Session {
+        &mut self.data
+    }
+
+    /// The arena the session works in.
+    pub fn arena_mut(&mut self) -> &mut ProofArena<P> {
+        self.arena
+    }
+
+    /// The backend's state and the arena the session works in, both mutably.
+    pub fn parts_mut(&mut self) -> (&mut P::Session, &mut ProofArena<P>) {
+        (&mut self.data, self.arena)
+    }
+}
+
+impl<P: ProverBackend, Rg: Ring> Drop for ProverSession<'_, P, Rg> {
+    fn drop(&mut self) {
+        self.data.wipe();
+        self.arena.data.wipe();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::Cell,
+        panic::{AssertUnwindSafe, catch_unwind},
+    };
+
+    use poulpy_hal::layouts::{HostBytesBackend, VecZnxOwned, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_ref};
+
+    use super::*;
+    use crate::layouts::{
+        CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput, CircuitTerm,
+        CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire,
+    };
+
+    thread_local! {
+        /// Number of session states the test of this thread erased so far.
+        static WIPED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A proof system whose session counts its erasures.
+    struct Counting;
+
+    struct CountingSession;
+
+    impl Wipe for CountingSession {
+        fn wipe(&mut self) {
+            WIPED.set(WIPED.get() + 1);
+        }
+    }
+
+    /// A proof system whose arena holds what its session wrote, until it is erased.
+    struct Keeping;
+
+    struct KeepingArena(Vec<u8>);
+
+    impl Wipe for KeepingArena {
+        fn wipe(&mut self) {
+            self.0.fill(0);
+        }
+    }
+
+    impl ProverBackend for Keeping {
+        const WIRE_TAG: u32 = 3;
+        const ROUNDING: Rounding = Rounding::Values;
+        type Params = ();
+        type ProverHandle = ();
+        type VerifierHandle = ();
+        type ProverCircuit = ();
+        type VerifierCircuit = ();
+        type Opening = ();
+        type Arena = KeepingArena;
+        type Session = KeepingSession;
+    }
+
+    struct KeepingSession(u8);
+
+    impl Wipe for KeepingSession {
+        fn wipe(&mut self) {
+            self.0 = 0;
+        }
+    }
+
+    /// The same proof system, asking for accumulators.
+    struct Accumulating;
+
+    impl ProverBackend for Accumulating {
+        const WIRE_TAG: u32 = 1;
+        const ROUNDING: Rounding = Rounding::Sum;
+        type Params = ();
+        type ProverHandle = ();
+        type VerifierHandle = ();
+        type ProverCircuit = ();
+        type VerifierCircuit = ();
+        type Opening = ();
+        type Arena = ();
+        type Session = CountingSession;
+    }
+
+    /// The same proof system, asking for carries.
+    struct Carrying;
+
+    impl ProverBackend for Carrying {
+        const WIRE_TAG: u32 = 2;
+        const ROUNDING: Rounding = Rounding::Carry;
+        type Params = ();
+        type ProverHandle = ();
+        type VerifierHandle = ();
+        type ProverCircuit = ();
+        type VerifierCircuit = ();
+        type Opening = ();
+        type Arena = ();
+        type Session = CountingSession;
+    }
+
+    impl ProverBackend for Counting {
+        const WIRE_TAG: u32 = 0;
+        const ROUNDING: Rounding = Rounding::Values;
+        type Params = ();
+        type ProverHandle = ();
+        type VerifierHandle = ();
+        type ProverCircuit = ();
+        type VerifierCircuit = ();
+        type Opening = ();
+        type Arena = ();
+        type Session = CountingSession;
+    }
+
+    /// An input, a key of two limbs and an output, `v2 = canon(v0 * v1)`.
+    fn circuit() -> Circuit {
+        circuit_with(CircuitValueKind::Public)
+    }
+
+    /// As [`circuit`], its key of kind `key`.
+    fn circuit_with(key: CircuitValueKind) -> Circuit {
+        let value = |size: usize| CircuitValue {
+            layout: CircuitValueLayout { n: 8, base2k: 12, size },
+            kind: if size == 2 { key } else { CircuitValueKind::Public },
+        };
+        let operand = |role: CircuitOperandRole, start: usize| CircuitOperand { role, start, cols: 1 };
+        let factors = [0, 1].map(CircuitFactor::new).to_vec();
+        Circuit::new(
+            vec![value(1), value(2), value(1)],
+            vec![
+                operand(CircuitOperandRole::Input, 0),
+                operand(CircuitOperandRole::Key, 1),
+                operand(CircuitOperandRole::Output, 2),
+            ],
+            vec![CircuitNode {
+                terms: vec![CircuitTerm {
+                    coeff: 1,
+                    shift: 0,
+                    rotate: 0,
+                    factors,
+                }],
+                k: 12,
+                out: CircuitOutput::Value(2),
+            }],
+        )
+    }
+
+    #[test]
+    fn test_chain_preserves_circuit_identity() {
+        let product = circuit();
+        let mut node = product.nodes()[0].clone();
+        node.out = CircuitOutput::Limbs(2);
+        node.k = 0;
+        node.terms[0].factors.truncate(1);
+        node.terms[0].coeff = 1 << 30;
+        let source = Circuit::new(product.values().to_vec(), product.operands().to_vec(), vec![node]);
+        let wire = CircuitWire {
+            block: 0,
+            from: 2,
+            to: 0,
+        };
+        let single = |c: &Circuit| CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, c, vec![])]);
+        let chain = CircuitChain::new(
+            vec![source.clone(), product.clone()],
+            vec![
+                CircuitChainBlock::in_order(0, &source, vec![]),
+                CircuitChainBlock::in_order(1, &product, vec![wire]),
+            ],
+        );
+        let chained = chain.circuit(1);
+        assert_eq!(chained.encoding(), product.encoding());
+        assert_eq!(chained, &product);
+        assert!(chain.quotient(1, 0).unwrap().size > product.quotient(0).unwrap().size);
+        assert_eq!(single(chained), single(&product));
+        assert_eq!(single(chained).quotient(0, 0), product.quotient(0));
+        let mixed = crate::MixedChain::new(
+            chain.circuits().iter().cloned().map(crate::ByRing::Standard).collect(),
+            chain.blocks().to_vec(),
+        );
+        let crate::ByRing::Standard(local) = mixed.session_chain(1) else {
+            unreachable!()
+        };
+        assert_eq!(local.circuit(0), &product);
+        assert_eq!(local.quotient(0, 0), chain.quotient(1, 0));
+        let projected = local.encoding();
+        let base = single(&product).encoding();
+        assert_eq!(&base[..8], b"VHECHAI2");
+        assert_eq!(&projected[..8], b"VHEPROJ1");
+        assert_eq!(projected[8..16], (product.nodes().len() as u64).to_le_bytes());
+        assert_eq!(&projected[16 + 8 * product.nodes().len()..], base);
+        let prepared = [source, product].map(|c| ProverCircuitPrepared::<Carrying>::from_data(c, Digest::default(), ()));
+        crate::oep::assert_session_operands(&[&prepared[0], &prepared[1]], &chain, &[], &[]);
+    }
+
+    #[test]
+    fn a_session_waits_for_what_its_block_lacks_and_is_erased_when_dropped() {
+        // Two blocks, the output of the first the input of the second.
+        let wire = CircuitWire {
+            block: 0,
+            from: 2,
+            to: 0,
+        };
+        let blocks = vec![
+            CircuitChainBlock::in_order(0, &circuit(), Vec::new()),
+            CircuitChainBlock::in_order(0, &circuit(), vec![wire]),
+        ];
+        let chain: CircuitChain = CircuitChain::new(vec![circuit()], blocks);
+        let prepared: ProverCircuitPrepared<Counting> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
+        let circuits = [&prepared];
+        let column = |size: usize| -> VecZnxOwned<i64> { vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(8, 2, size) };
+        let (narrow, wide) = (column(1), column(2));
+        let (narrow, wide) = (
+            vec_znx_backend_ref::<HostBytesBackend, Standard>(&narrow),
+            vec_znx_backend_ref::<HostBytesBackend, Standard>(&wide),
+        );
+        let mut arena: ProofArena<Counting> = ProofArena::from_data(0, ());
+
+        // The first block waits for its input, the key and the output its node writes.
+        let mut session: ProverSession<'_, Counting> = ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        assert_eq!((session.block(), session.pending()), (0, vec![0, 1, 2]));
+        assert!(!session.accept(1, &wide, 1));
+        assert!(!session.accept(2, &narrow, 0));
+        assert_eq!(session.pending(), [0]);
+        assert!(catch_unwind(AssertUnwindSafe(|| session.assert_complete())).is_err());
+        assert!(session.accept(0, &narrow, 0));
+        // The second waits for its output alone: a wire brings its input, and the key is the session's.
+        assert_eq!((session.block(), session.pending()), (1, vec![2]));
+        assert!(catch_unwind(AssertUnwindSafe(|| session.assert_complete())).is_err());
+        assert!(session.accept(2, &narrow, 1));
+        assert_eq!((session.block(), session.pending()), (2, vec![]));
+        session.assert_complete();
+        assert_eq!(WIPED.get(), 0);
+        drop(session);
+        assert_eq!(WIPED.get(), 1);
+
+        // What a session refuses: a value out of range, a column off its layout, a value it holds, a value a wire
+        // brings, a key it holds, and a value past its last block.
+        let refused = |run: &dyn Fn(&mut ProverSession<'_, Counting>)| {
+            let mut arena: ProofArena<Counting> = ProofArena::from_data(0, ());
+            let mut session: ProverSession<'_, Counting> =
+                ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+            catch_unwind(AssertUnwindSafe(|| run(&mut session))).is_err()
+        };
+        let feed = |session: &mut ProverSession<'_, Counting>, value: usize, a: &VecZnx<&[u8], i64>, a_col: usize| {
+            session.accept(value, a, a_col);
+        };
+        let first = |session: &mut ProverSession<'_, Counting>| {
+            feed(session, 0, &narrow, 0);
+            feed(session, 1, &wide, 0);
+            feed(session, 2, &narrow, 0);
+        };
+        assert!(!refused(&|session| feed(session, 2, &narrow, 0)));
+        assert!(refused(&|session| feed(session, 3, &narrow, 0)));
+        assert!(refused(&|session| feed(session, 0, &wide, 0)));
+        assert!(refused(&|session| feed(session, 0, &narrow, 2)));
+        assert!(refused(&|session| {
+            feed(session, 0, &narrow, 0);
+            feed(session, 0, &narrow, 0);
+        }));
+        assert!(!refused(&first));
+        assert!(refused(&|session| {
+            first(session);
+            feed(session, 0, &narrow, 0);
+        }));
+        assert!(refused(&|session| {
+            first(session);
+            feed(session, 1, &wide, 0);
+        }));
+        assert!(refused(&|session| {
+            first(session);
+            feed(session, 2, &narrow, 0);
+            feed(session, 2, &narrow, 0);
+        }));
+
+        // An anchored key is the opening's: no block waits for it, and none is fed it.
+        let anchored: Circuit = circuit_with(CircuitValueKind::Anchored { anchor: 0, col: 0 });
+        let blocks = vec![
+            CircuitChainBlock::in_order(0, &anchored, Vec::new()),
+            CircuitChainBlock::in_order(0, &anchored, vec![wire]),
+        ];
+        let chain: CircuitChain = CircuitChain::new(vec![anchored.clone()], blocks);
+        let prepared: ProverCircuitPrepared<Counting> = ProverCircuitPrepared::from_data(anchored, Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<Counting> = ProofArena::from_data(0, ());
+        let mut session: ProverSession<'_, Counting> = ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        assert_eq!(session.pending(), [0, 2]);
+        assert!(catch_unwind(AssertUnwindSafe(|| session.accept(1, &wide, 0))).is_err());
+        assert!(!session.accept(0, &narrow, 0));
+        assert!(session.accept(2, &narrow, 0));
+        assert_eq!((session.block(), session.pending()), (1, vec![2]));
+    }
+
+    #[test]
+    fn a_session_reaches_its_state_with_its_arena_and_erases_the_arena_when_dropped() {
+        let chain: CircuitChain =
+            CircuitChain::new(vec![circuit()], vec![CircuitChainBlock::in_order(0, &circuit(), Vec::new())]);
+        let prepared: ProverCircuitPrepared<Keeping> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<Keeping> = ProofArena::from_data(4, KeepingArena(vec![0; 4]));
+        let mut session: ProverSession<'_, Keeping> = ProverSession::from_data(&circuits, &chain, &mut arena, KeepingSession(3));
+        let (state, arena_of) = session.parts_mut();
+        arena_of.data_mut().0.fill(state.0);
+        state.0 += 1;
+        assert_eq!(session.data().0, 4);
+        assert_eq!(session.arena_mut().data_mut().0, [3u8; 4]);
+        drop(session);
+        assert_eq!(arena.data_mut().0, [0u8; 4]);
+    }
+
+    #[test]
+    fn a_session_waits_for_the_accumulators_its_proof_system_asks_for() {
+        let chain: CircuitChain =
+            CircuitChain::new(vec![circuit()], vec![CircuitChainBlock::in_order(0, &circuit(), Vec::new())]);
+        let column = |size: usize| -> VecZnxOwned<i64> { vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(8, 2, size) };
+        let (narrow, wide) = (column(1), column(2));
+        // The product of one limb by two reaches limbs 1 and 2: the accumulator has three.
+        assert_eq!(circuit().accumulator(0).map(|layout| layout.size), Some(3));
+        let sum = |size: usize| -> VecZnxBig<Vec<u8>, i128, HostBytesBackend> {
+            VecZnxBig::from_shape(vec![0u8; 8 * 2 * size * 16], VecZnxShape::new(8, 2, size))
+        };
+
+        // A proof system that asks for none waits for none, and is fed none.
+        let prepared: ProverCircuitPrepared<Counting> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<Counting> = ProofArena::from_data(0, ());
+        let mut session: ProverSession<'_, Counting> = ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        assert!(session.pending_accumulators().is_empty());
+        assert!(catch_unwind(AssertUnwindSafe(|| session.accept_accumulator(0, &sum(3), 0))).is_err());
+
+        // One that asks completes a block once it holds its values and the sum of its one node.
+        let prepared: ProverCircuitPrepared<Accumulating> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<Accumulating> = ProofArena::from_data(0, ());
+        let mut session: ProverSession<'_, Accumulating> =
+            ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        assert_eq!(session.pending_accumulators(), [0]);
+        assert!(!session.accept(0, &narrow, 0));
+        assert!(!session.accept(1, &wide, 0));
+        assert!(!session.accept(2, &narrow, 0));
+        assert_eq!((session.block(), session.pending()), (0, vec![]));
+        // A node the circuit does not have, a column the vector does not have, and too few limbs.
+        assert!(catch_unwind(AssertUnwindSafe(|| session.accept_accumulator(1, &sum(3), 0))).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| session.accept_accumulator(0, &sum(3), 2))).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| session.accept_accumulator(0, &sum(2), 0))).is_err());
+        assert_eq!(session.pending_accumulators(), [0]);
+        assert!(session.accept_accumulator(0, &sum(4), 1));
+        assert_eq!((session.block(), session.pending_accumulators()), (1, vec![]));
+        session.assert_complete();
+    }
+
+    #[test]
+    fn a_session_waits_for_the_carries_its_proof_system_asks_for() {
+        let chain: CircuitChain =
+            CircuitChain::new(vec![circuit()], vec![CircuitChainBlock::in_order(0, &circuit(), Vec::new())]);
+        let column = |size: usize| -> VecZnxOwned<i64> { vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(8, 2, size) };
+        let (narrow, wide) = (column(1), column(2));
+        // The sum has three limbs of 12 bits and is rounded to 12: it drops 24, and its remainder holds 25. Its
+        // words are at most 8 * 2^22, on limbs 1 and 2, so the sum is at most 3 and its quotient at most 4: one
+        // limb.
+        let layout = |size: usize| CircuitValueLayout { n: 8, base2k: 12, size };
+        assert_eq!(
+            (circuit().quotient(0), circuit().remainder(0)),
+            (Some(layout(1)), Some(layout(3)))
+        );
+        let (quotient, remainder) = (column(1), column(3));
+        type Column<'a> = Option<(&'a VecZnxOwned<i64>, usize)>;
+
+        // A proof system that asks for sums waits for no carry, and is fed none.
+        let prepared: ProverCircuitPrepared<Accumulating> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<Accumulating> = ProofArena::from_data(0, ());
+        let mut session: ProverSession<'_, Accumulating> =
+            ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        assert!(session.pending_carries().is_empty());
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| session.accept_carry(
+                0,
+                &quotient,
+                0,
+                Some((&remainder, 0))
+            )))
+            .is_err()
+        );
+
+        // One that asks for carries waits for no sum, and completes a block once it holds its values and the
+        // carry of its one node.
+        let prepared: ProverCircuitPrepared<Carrying> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<Carrying> = ProofArena::from_data(0, ());
+        let mut session: ProverSession<'_, Carrying> = ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        assert_eq!((session.pending_carries(), session.pending_accumulators()), (vec![0], vec![]));
+        let sum: VecZnxBig<Vec<u8>, i128, HostBytesBackend> =
+            VecZnxBig::from_shape(vec![0u8; 8 * 2 * 3 * 16], VecZnxShape::new(8, 2, 3));
+        assert!(catch_unwind(AssertUnwindSafe(|| session.accept_accumulator(0, &sum, 0))).is_err());
+        assert!(!session.accept(0, &narrow, 0));
+        assert!(!session.accept(1, &wide, 0));
+        assert!(!session.accept(2, &narrow, 0));
+        assert_eq!((session.block(), session.pending()), (0, vec![]));
+        // A node the circuit does not have, a column the vector does not have, a quotient or a remainder off its
+        // limbs or of another degree, and a node with a remainder fed none.
+        let other = |size: usize| -> VecZnxOwned<i64> { vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(16, 2, size) };
+        let mut refused = |node: usize, q: &VecZnxOwned<i64>, q_col: usize, r: Column<'_>| {
+            catch_unwind(AssertUnwindSafe(|| session.accept_carry(node, q, q_col, r))).is_err()
+        };
+        assert!(refused(1, &quotient, 0, Some((&remainder, 0))));
+        assert!(refused(0, &quotient, 2, Some((&remainder, 0))));
+        assert!(refused(0, &quotient, 0, Some((&remainder, 2))));
+        assert!(refused(0, &remainder, 0, Some((&remainder, 0))));
+        assert!(refused(0, &quotient, 0, Some((&quotient, 0))));
+        assert!(refused(0, &other(1), 0, Some((&remainder, 0))));
+        assert!(refused(0, &quotient, 0, Some((&other(3), 0))));
+        assert!(refused(0, &quotient, 0, None));
+        assert_eq!(session.pending_carries(), [0]);
+        assert!(session.accept_carry(0, &quotient, 1, Some((&remainder, 1))));
+        assert_eq!((session.block(), session.pending_carries()), (1, vec![]));
+        session.assert_complete();
+    }
+}

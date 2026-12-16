@@ -183,6 +183,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
                 &res_big_tmp_ref,
                 s_base2k,
                 0,
+                None,
                 &mut scratch_norm.borrow(),
             );
         }
@@ -207,6 +208,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
                 &res_big_tmp_ref,
                 s_base2k,
                 0,
+                None,
                 &mut scratch_norm.borrow(),
             );
         }
@@ -271,6 +273,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
                 &res_big_tmp_ref,
                 s_base2k,
                 0,
+                None,
                 &mut scratch_norm.borrow(),
             );
         }
@@ -295,6 +298,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
                 &res_big_tmp_ref,
                 s_base2k,
                 0,
+                None,
                 &mut scratch_norm.borrow(),
             );
         }

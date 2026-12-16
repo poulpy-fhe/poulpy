@@ -74,7 +74,10 @@ pub trait LWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: LWESecretToBackendRef<BE, Rg>;
 }
 
-/// # Panics
+/// Secret-key GLWE encryption computes `canon(-sum_i a[i] * s[i] + m + e)`.
+/// The body is normalized once at the ciphertext precision, including for encryption of zero.
+/// The error `e` is the raw draw of [`crate::Noise::ENCRYPTION`] at that precision.
+////// # Panics
 ///
 /// When the encrypting secret has the `NONE` distribution, before any draw or write.
 pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {

@@ -1,9 +1,15 @@
 //! Backend contracts selected by the public CKKS API through delegates.
 //!
+//! # Reference selection
+//!
+//! Each family follows [core reference selection](poulpy_core::oep::ReferenceCompositions)
+//! with matching execution and scratch bounds.
+//! Working ring and scalar bounds stay with each family.
+//!
 //! Outputs follow the core [noise metadata rule](poulpy_core::oep#noise-metadata).
 //! Delegates only forward.
 //!
-//! A backend explicitly implements each `*Impl` family. The
+//! An unmarked backend explicitly implements each `*Impl` family. The
 //! `impl_<family>_reference_full!` macros wire lower-layer algorithms from
 //! [`crate::reference`]; a custom implementation can call those algorithms for
 //! unchanged methods and replace other methods independently.
@@ -80,6 +86,8 @@ pub use conjugate::impl_ckks_conjugate_reference_full;
 pub use copy::CKKSCopyImpl;
 pub use copy::impl_ckks_copy_reference_full;
 #[doc(hidden)]
+pub use derived::encoding::{validate_coefficients, validate_slots};
+#[doc(hidden)]
 pub use derived::polynomial_evaluation::{
     ckks_eval_poly_from_power_basis_derived, ckks_eval_poly_from_power_basis_tmp_bytes_derived,
 };
@@ -109,7 +117,7 @@ pub use replicated::{CKKSReplicatedImpl, impl_ckks_replicated_derived_full};
 pub use ring_map::{CKKSCIRingMapImpl, impl_ckks_ci_ring_map_reference_full};
 pub use rotate::CKKSRotateImpl;
 pub use rotate::impl_ckks_rotate_reference_full;
-pub use round::{CKKSRoundImpl, CKKSShapedRoundingImpl, impl_ckks_round_reference_full};
+pub use round::{CKKSRoundImpl, CKKSShapedRoundingImpl, CKKSShapedRoundingObserveImpl, impl_ckks_round_reference_full};
 pub use ship::{CKKSShipCoeffEncodingImpl, CKKSShipImpl, impl_ckks_ship_reference_full};
 pub use sub::CKKSSubImpl;
 pub use sub::impl_ckks_sub_reference_full;
@@ -123,7 +131,7 @@ pub use sub::impl_ckks_sub_reference_full;
 /// (`CKKSCIRingMapImpl`) and the fold of inputs of either ring into standard ciphertexts (`CKKSFoldLayoutImpl`,
 /// `CKKSFoldImpl<R>`). Also left out: the scalar-generic families (`CKKSEncodingImpl<F, Rg>`, which each backend
 /// implements for each scalar and each ring, and `CKKSDFTMatrixImpl<F>`, selected by its own macro) and the PaCo and
-/// SHIP coefficient encodings, which have no reference opt-in.
+/// SHIP coefficient encodings, selected separately through their staged host macros.
 ///
 /// The replicated conversions it selects (`CKKSReplicatedImpl`) take the rounding of the ring as a supertrait, which the
 /// backend registers beside this macro (`CKKSRoundImpl`, with its `CKKSShapedRoundingImpl`).
@@ -134,11 +142,15 @@ macro_rules! impl_ckks_reference_full {
         $crate::impl_ckks_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
     };
     ($be:ty, $ring:ty) => {
+        $crate::impl_ckks_reference_full!(@evaluation $be, $ring);
+        $crate::impl_ckks_encryption_reference_full!($be, $ring);
+    };
+    // A symbolic backend supplies its own encryption and decryption policy.
+    (@evaluation $be:ty, $ring:ty) => {
         $crate::impl_ckks_plaintext_vec_reference_full!($be, $ring);
         $crate::impl_ckks_copy_reference_full!($be, $ring);
         $crate::impl_ckks_add_reference_full!($be, $ring);
         $crate::impl_ckks_sub_reference_full!($be, $ring);
-        $crate::impl_ckks_encryption_reference_full!($be, $ring);
         $crate::impl_ckks_neg_reference_full!($be, $ring);
         $crate::impl_ckks_pow2_reference_full!($be, $ring);
         $crate::impl_ckks_rotate_reference_full!($be, $ring);

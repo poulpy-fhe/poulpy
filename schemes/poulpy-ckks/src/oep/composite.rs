@@ -263,15 +263,12 @@ pub unsafe trait CKKSMulSubImpl<Rg: Ring = Standard>: Backend + CKKSMulImpl<Rg> 
     }
 }
 
-/// Selects the reference implementation of `CKKSAddManyImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_add_many_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_add_many_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_add_many_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSAddManyImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSAddManyImpl` for `$be`.
+    crate::impl_ckks_add_many_reference_full<Rg>
+    [+ crate::oep::CKKSCopyImpl<Rg> + crate::oep::CKKSAddImpl<Rg> + poulpy_core::oep::GLWENormalizeImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSAddManyImpl<$ring> for $be {
             fn ckks_add_many_tmp_bytes<R, A>(module: &::poulpy_hal::layouts::Module<Self>, res: &R, a: &A) -> usize
             where
                 R: $crate::CKKSCtBounds,
@@ -305,43 +302,26 @@ macro_rules! impl_ckks_add_many_reference_full {
     };
 }
 
-/// Selects the derived defaults of `CKKSMulAddImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_mul_add_derived_full {
-    ($be:ty) => {
-        $crate::impl_ckks_mul_add_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_mul_add_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSMulAddImpl<$ring> for $be {}
+poulpy_core::reference_family! {
+    /// Selects the derived defaults of `CKKSMulAddImpl` for `$be`.
+    crate::impl_ckks_mul_add_derived_full<Rg> [+ crate::oep::CKKSAddImpl<Rg> + crate::oep::CKKSMulImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSMulAddImpl<$ring> for $be {}
     };
 }
 
-/// Selects the derived defaults of `CKKSAffineImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_affine_derived_full {
-    ($be:ty) => {
-        $crate::impl_ckks_affine_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_affine_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSAffineImpl<$ring> for $be {}
+poulpy_core::reference_family! {
+    /// Selects the derived defaults of `CKKSAffineImpl` for `$be`.
+    crate::impl_ckks_affine_derived_full<Rg> [+ crate::oep::CKKSAddImpl<Rg> + crate::oep::CKKSMulImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSAffineImpl<$ring> for $be {}
     };
 }
 
-/// Selects the derived defaults of `CKKSMulSubImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_mul_sub_derived_full {
-    ($be:ty) => {
-        $crate::impl_ckks_mul_sub_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_mul_sub_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSMulSubImpl<$ring> for $be {}
+poulpy_core::reference_family! {
+    /// Selects the derived defaults of `CKKSMulSubImpl` for `$be`.
+    crate::impl_ckks_mul_sub_derived_full<Rg> [+ crate::oep::CKKSMulImpl<Rg> + crate::oep::CKKSSubImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSMulSubImpl<$ring> for $be {}
     };
 }
-
-pub use crate::{
-    impl_ckks_add_many_reference_full, impl_ckks_affine_derived_full, impl_ckks_mul_add_derived_full,
-    impl_ckks_mul_sub_derived_full,
-};

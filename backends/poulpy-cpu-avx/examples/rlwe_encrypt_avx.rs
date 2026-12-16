@@ -150,7 +150,8 @@ fn main() {
         0, // Selects the first column of ct (ct[0])
         &buf_big.to_backend_ref(),
         base2k,
-        0, // Selects the first column of buf_big
+        0,
+        None, // Selects the first column of buf_big
         &mut scratch.borrow(),
     );
 
@@ -207,6 +208,7 @@ fn main() {
         &buf_big.to_backend_ref(),
         base2k,
         0,
+        None,
         &mut scratch.borrow(),
     );
 

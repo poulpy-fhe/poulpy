@@ -7,8 +7,8 @@ use poulpy_hal::api::{
 use poulpy_hal::layouts::{
     ConjugateInvariant, HostDataRef, Ring, ScratchOwned, Standard, SvpPPolOwned, VecZnxBigOwned, VecZnxDftOwned, VmpPMatOwned,
 };
-use poulpy_hal::prng::{ChaCha8, PRNGId};
-use poulpy_hal::test_suite::TestBackend;
+use poulpy_hal::prng::{ChaCha8, PRNGId, Poseidon2};
+use poulpy_hal::test_suite::{TestBackend, TestParams};
 use poulpy_hal::{AlignedBuf, backend_test_suite, cross_backend_test_suite};
 use poulpy_hal::{
     layouts::Module,
@@ -44,6 +44,40 @@ mod product_step_hooks;
 fn module_reports_its_prng() {
     assert_eq!(Module::<FFT64Portable>::new(64).prng(), PRNGId::ChaCha8);
     assert_eq!(Module::<FFT64Portable>::with_prng::<ChaCha8>(64).prng(), PRNGId::ChaCha8);
+    assert_eq!(Module::<FFT64Portable>::with_prng::<Poseidon2>(64).prng(), PRNGId::Poseidon2);
+}
+
+/// The sampling operations of modules under Poseidon2 follow the laws for its streams, and draw what the oracle
+/// draws: the suites of the sampling operations, which the modules of the suite macros run under ChaCha8.
+#[test]
+fn sampling_under_poseidon2_follows_the_laws_and_matches_the_oracle() {
+    use poulpy_hal::test_suite::sampling::{
+        test_scalar_znx_fill_distribution, test_scalar_znx_fill_distribution_matches_reference, test_vec_znx_add_noise,
+        test_vec_znx_add_noise_matches_reference, test_vec_znx_big_add_noise, test_vec_znx_big_add_noise_matches_reference,
+    };
+
+    macro_rules! run {
+        ($reference:ty, $tested:ty, $ring:ty, $base2k:expr) => {{
+            let n: usize = 1 << 11;
+            let params = TestParams {
+                size: n,
+                base2k: $base2k,
+                n,
+            };
+            let reference = Module::<$reference>::with_prng::<Poseidon2>(n as u64);
+            let tested = Module::<$tested>::with_prng::<Poseidon2>(n as u64);
+            test_scalar_znx_fill_distribution::<$tested, $ring>(&params, &tested);
+            test_vec_znx_add_noise::<$tested, $ring>(&params, &tested);
+            test_vec_znx_big_add_noise::<$tested, $ring>(&params, &tested);
+            test_scalar_znx_fill_distribution_matches_reference::<$reference, $tested, $ring>(&params, &reference, &tested);
+            test_vec_znx_add_noise_matches_reference::<$reference, $tested, $ring>(&params, &reference, &tested);
+            test_vec_znx_big_add_noise_matches_reference::<$reference, $tested, $ring>(&params, &reference, &tested);
+        }};
+    }
+
+    run!(poulpy_cpu_oracle::FFT64Oracle, FFT64Portable, Standard, 17);
+    run!(poulpy_cpu_oracle::FFT64Oracle, FFT64Portable, ConjugateInvariant, 17);
+    run!(poulpy_cpu_oracle::NTT4x30Oracle, NTT4x30Portable, Standard, 12);
 }
 
 /// A square's constant coefficient has mean `(2n - 1) * 2^(2K) / 12` on the conjugate-invariant ring: one radix past
@@ -531,6 +565,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
         test_vec_znx_big_sub_small_a => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a,
         test_vec_znx_big_sub_small_a_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a_assign,
@@ -560,6 +595,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
         test_vec_znx_big_sub_small_a => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a,
         test_vec_znx_big_sub_small_a_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a_assign,
@@ -1146,6 +1182,7 @@ where
                             &big.to_backend_ref(),
                             a_base2k,
                             0,
+                            None,
                             &mut scratch.arena(),
                         );
                         let bound: i64 = 1 << (res_base2k - 1);
@@ -1926,6 +1963,71 @@ mod ckks_noncanonical_compact_dst {
             op(&module, &mut dst, &src, &mut scratch);
             assert_eq!(limbs(&mut dst, &mut scratch), want, "{name}");
         }
+    }
+}
+
+/// The key switch and the encryption on the capturing backend, whose product step is the one of the backend.
+#[cfg(feature = "enable-core")]
+#[test]
+fn captured_core_fft64() {
+    use poulpy_hal::layouts::ConjugateInvariant;
+    let module = Module::<FFT64Portable>::new(64);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, Standard>(&module, 12);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, Standard>(&module, 12);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, ConjugateInvariant>(&module, 12);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, ConjugateInvariant>(&module, 12);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, Standard>(&module, 12);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&module, 12);
+}
+
+#[cfg(feature = "enable-core")]
+#[test]
+fn captured_core_ntt4x30() {
+    use poulpy_hal::layouts::ConjugateInvariant;
+    let module = Module::<NTT4x30Portable>::new(64);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, ConjugateInvariant>(&module, 50);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, ConjugateInvariant>(&module, 50);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&module, 50);
+}
+
+backend_test_suite! {
+    mod capture_fft64,
+    backend = crate::FFT64Portable,
+    params = TestParams { size: 16, base2k: 12, n: 8 },
+    tests = {
+        test_capture => poulpy_hal::test_suite::capture::test_capture,
+    }
+}
+
+backend_test_suite! {
+    mod capture_ci_fft64,
+    backend = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
+    params = TestParams { size: 16, base2k: 12, n: 8 },
+    tests = {
+        test_capture => poulpy_hal::test_suite::capture::test_capture,
+    }
+}
+
+backend_test_suite! {
+    mod capture_ntt4x30,
+    backend = crate::NTT4x30Portable,
+    params = TestParams { size: 16, base2k: 50, n: 8 },
+    tests = {
+        test_capture => poulpy_hal::test_suite::capture::test_capture,
+    }
+}
+
+backend_test_suite! {
+    mod capture_ci_ntt4x30,
+    backend = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
+    params = TestParams { size: 16, base2k: 50, n: 8 },
+    tests = {
+        test_capture => poulpy_hal::test_suite::capture::test_capture,
     }
 }
 

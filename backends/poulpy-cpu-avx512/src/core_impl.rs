@@ -93,6 +93,7 @@ trait RankOneTensorDft<Rg: Ring>: Backend {
             &big.to_backend_ref(),
             a_base2k,
             0,
+            None,
             &mut scratch,
         );
     }
@@ -150,6 +151,7 @@ macro_rules! ifma_tensor_finish {
                 &mut a,
                 a_col,
                 a_base2k,
+                None,
                 None,
                 tmp,
             );
@@ -867,6 +869,7 @@ macro_rules! impl_rank_one_tensoring {
                         i,
                         key.base2k().as_usize(),
                         Some((a.data(), i)),
+                        None,
                         &mut scratch,
                     );
                 }

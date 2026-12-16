@@ -221,6 +221,21 @@ impl ZnxNormalize for $rayon {
     ) {
         unsafe { <$base as ZnxNormalize>::znx_normalize_big(res, res_base2k, res_k, offset, a, a_base2k, len) }
     }
+    unsafe fn znx_normalize_big_carry(
+        res: LimbsMut<i64>,
+        res_base2k: usize,
+        res_k: usize,
+        offset: i64,
+        a: Limbs<<$base as Backend>::BigWord>,
+        a_base2k: usize,
+        len: usize,
+        quotient: LimbsMut<i64>,
+        remainder: Option<LimbsMut<i64>>,
+    ) {
+        unsafe {
+            <$base as ZnxNormalize>::znx_normalize_big_carry(res, res_base2k, res_k, offset, a, a_base2k, len, quotient, remainder)
+        }
+    }
 }
 
 impl ReimFFTExecute<ReimFFTTable<f64>, f64> for $rayon {
@@ -1163,7 +1178,7 @@ where
     }
 
     fn vec_znx_big_normalize(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -1172,8 +1187,36 @@ where
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if let Some(witness) = &witness {
+            $crate::__private::poulpy_hal::layouts::assert_normalize_witness(witness, $crate::__private::poulpy_hal::layouts::ZnxInfos::n(a));
+        }
+        match witness {
+            // The walk that normalizes writes the carry.
+            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    $crate::__private::poulpy_hal::layouts::RoundingCarry {
+                        quotient: carry.quotient,
+                        remainder: carry.remainder,
+                    },
+                    &base_big_ref(a),
+                    a_base2k,
+                    a_col,
+                );
+            }
+            // The sum is the source.
+            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                $crate::__private::poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
+            }
+            None => {}
+        }
         let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a.shape());
         $crate::normalize::vec_znx_normalize_par::<$base, $rayon, Rg>(
             res,
@@ -1186,6 +1229,16 @@ where
             a_col,
         );
     }
+
+    fn vec_znx_big_normalize_carry_tmp_bytes(
+        _module: &Module<Self>,
+        _res_size: usize,
+        _quotient_size: usize,
+        _remainder_size: usize,
+    ) -> usize {
+        0
+    }
+
 
     fn vec_znx_big_automorphism(
         module: &Module<Self>,
@@ -1256,10 +1309,14 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
         $crate::__private::poulpy_cpu_portable::kernels::fft64::vec_znx_dft::check_operand(res.n(), res, res_col);
         $crate::__private::poulpy_cpu_portable::kernels::fft64::vec_znx_dft::check_operand(res.n(), a, a_col);
+        if let Some(witness) = &witness {
+            $crate::__private::poulpy_hal::layouts::assert_rounding_witness(witness, a.n(), a.size());
+        }
         let n = a.n();
         $crate::__private::poulpy_hal::layouts::check_degree::<Self>(module.n(), n);
         let a_cols = a.cols();
@@ -1291,17 +1348,35 @@ where
                 add_col,
             );
         }
-        let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a_shape);
-        $crate::normalize::vec_znx_normalize_par::<$base, $rayon, Rg>(
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            res_col,
-            &a_vec,
-            a_base2k,
-            a_col,
-        );
+        let sum: VecZnxBigBackendRef<'_, $base, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
+        match witness.map($crate::normalize::base_witness::<$base, Self, Rg>) {
+            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                $crate::normalize::vec_znx_big_normalize_carry_par::<$base, $rayon, Rg>(
+                    res, res_base2k, res_k, res_offset, res_col, carry, &sum, a_base2k, a_col,
+                )
+            }
+            witness => {
+                let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a_shape);
+                $crate::normalize::vec_znx_normalize_par::<$base, $rayon, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &a_vec,
+                    a_base2k,
+                    a_col,
+                );
+                if let Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Sum(mut witness, witness_col)) = witness {
+                    $crate::__private::poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_idft_normalize_witness_portable(
+                        &mut witness,
+                        witness_col,
+                        &sum,
+                        a_col,
+                    );
+                }
+            }
+        }
     }
     fn vec_znx_dft_apply(
         module: &Module<Self>,

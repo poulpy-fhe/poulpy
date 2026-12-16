@@ -163,6 +163,11 @@ impl<Rg: Ring> ShapingProfile<Rg> {
         &self.coeffs[..self.len()]
     }
 
+    /// The shaping polynomial in the coefficient basis of its smallest ring.
+    pub fn polynomial(&self) -> &[i64] {
+        bytemuck::cast_slice(&self.shaping[..self.period()])
+    }
+
     /// The `2R` coefficients of `(Y^s*U)^(-1) mod 2^64`, invariant when `Y^s*U` is.
     pub fn inverse(&self) -> &[u64] {
         &self.inverse.get_or_init(|| inverse_mod_2_64(&self.shaping[..self.len()]))[..self.len()]

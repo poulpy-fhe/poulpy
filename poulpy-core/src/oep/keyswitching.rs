@@ -1,7 +1,10 @@
 #![allow(clippy::too_many_arguments)]
 
 use poulpy_hal::{
-    layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
+    layouts::{
+        Backend, Module, Ring, RoundingWitness, ScratchArena, Standard, VecZnxBackendMut, VecZnxDftBackendMut,
+        VecZnxDftBackendRef, VmpPMatBackendRef,
+    },
     oep::HalVecZnxDftImpl,
 };
 
@@ -24,6 +27,19 @@ pub fn gglwe_product_digit_output_size(res_size: usize, key_size: usize, dsize: 
         let omitted_limbs = dsize.saturating_sub(di.saturating_add(product_limbs));
         res_size.min(key_size.saturating_sub(omitted_limbs))
     }
+}
+
+/// The rounding of one column of a product step: it rounds that column of the destination it is handed, with
+/// the witness it is handed.
+pub type GGLWEProductRound<'a, B, Rg = Standard> =
+    dyn FnMut(&mut VecZnxBackendMut<'_, B, Rg>, Option<RoundingWitness<'_, B, Rg>>) + 'a;
+
+/// The witness of a product step, which takes what each of its roundings hands over:
+/// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] runs each of them through it.
+pub trait GGLWEProductRoundings<B: Backend, Rg: Ring = Standard> {
+    /// Runs `round` once, on `res` and with what is taken of the rounding of its column `col`: the witness
+    /// `vec_znx_idft_normalize` takes of that rounding, or none.
+    fn round(&mut self, res: &mut VecZnxBackendMut<'_, B, Rg>, col: usize, round: &mut GGLWEProductRound<'_, B, Rg>);
 }
 
 /// Backend implementation of the interleaved-digit GGLWE product.
@@ -181,10 +197,19 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
     /// - `res_base2k`, `res_k`, `res_offset` and `a_base2k` are the arguments of
     ///   `vec_znx_idft_normalize`, the same for every column.
     ///
+    /// - `witness` takes what each rounding hands over beside its output: with one, the rounding
+    ///   of column `col` runs inside `witness.round(res, col, ..)`, columns in order, with the
+    ///   witness it is handed there, as `vec_znx_idft_normalize` takes it, the sum on its column or
+    ///   the carry on its columns.
+    ///
     /// The reference, [`gglwe_product_idft_normalize_reference`](crate::reference::keyswitching::GGLWEProductDigitsStridedReference::gglwe_product_idft_normalize_reference),
     /// takes the product into `res_dft`, adds the addends there and calls `vec_znx_idft_normalize`
-    /// column by column. Overrides must reproduce it bit for bit within
-    /// [`Self::gglwe_product_idft_normalize_tmp_bytes`]; the caller records the metadata of `res`.
+    /// column by column, and [`gglwe_product_idft_normalize_witnessed_derived`](crate::oep::gglwe_product_idft_normalize_witnessed_derived)
+    /// is that composition with each of those calls run through a witness. Overrides must reproduce
+    /// them bit for bit, what each witness holds included, within
+    /// [`Self::gglwe_product_idft_normalize_tmp_bytes`] and, with a witness, what
+    /// `vec_znx_idft_normalize` asks for the carry of one rounding; the caller records the metadata
+    /// of `res`.
     #[allow(clippy::too_many_arguments)]
     fn gglwe_product_idft_normalize(
         module: &Module<Self>,
@@ -199,6 +224,7 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, Rg>, usize)>],
         body: Option<(&poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
         a_base2k: usize,
+        witness: Option<&mut dyn GGLWEProductRoundings<Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     );
 
@@ -315,14 +341,23 @@ macro_rules! impl_gglwe_product_digits_strided_reference {
             addends: &[Option<(&::poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>, usize)>],
             body: Option<(&::poulpy_hal::layouts::VecZnxBackendRef<'_, Self, $ring>, usize)>,
             a_base2k: usize,
+            witness: Option<&mut dyn $crate::oep::GGLWEProductRoundings<Self, $ring>>,
             scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
-            <::poulpy_hal::layouts::Module<Self> as $crate::reference::keyswitching::GGLWEProductDigitsStridedReference<
-                Self,
-                $ring,
-            >>::gglwe_product_idft_normalize_reference(
-                module, res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, scratch,
-            )
+            match witness {
+                None => {
+                    <::poulpy_hal::layouts::Module<Self> as $crate::reference::keyswitching::GGLWEProductDigitsStridedReference<
+                        Self,
+                        $ring,
+                    >>::gglwe_product_idft_normalize_reference(
+                        module, res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, scratch,
+                    )
+                }
+                Some(witness) => $crate::oep::gglwe_product_idft_normalize_witnessed_derived(
+                    module, res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, witness,
+                    scratch,
+                ),
+            }
         }
 
         fn gglwe_products_from_dft_tmp_bytes<K>(
@@ -692,17 +727,12 @@ pub unsafe trait LWEKeyswitchImpl: Backend {
 
 // === Convenience macros for full-reference opt-in ===
 
-/// Selects the portable HAL algorithms for this backend operation family.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_keyswitch_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_keyswitch_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_keyswitch_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEKeyswitchImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the portable HAL algorithms for this backend operation family.
+    crate::impl_glwe_keyswitch_reference_full<Rg>
+    [+ crate::oep::GGLWEProductDigitsStridedImpl<Rg> + crate::oep::ReferenceProducts<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEKeyswitchImpl<$ring> for $be {
             fn glwe_keyswitch_tmp_bytes<R, A, B>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res_infos: &R,
@@ -808,11 +838,15 @@ macro_rules! impl_glwe_keyswitch_reference_full {
     };
 }
 
-/// Selects the portable HAL algorithms for this standard-only backend operation family.
-#[macro_export]
-macro_rules! impl_lwe_keyswitch_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::LWEKeyswitchImpl for $be {
+crate::reference_family! {
+    /// Selects the portable HAL algorithms for this standard-only backend operation family.
+    impl_lwe_keyswitch_reference_full
+    [
+        <ZnxWord = i64> + crate::oep::GGLWEProductDigitsStridedImpl + poulpy_hal::oep::HalVmpImpl
+        + poulpy_hal::oep::HalVecZnxImpl
+    ]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::LWEKeyswitchImpl for $be {
             fn lwe_keyswitch_tmp_bytes<R, A, K>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res_infos: &R,
@@ -847,31 +881,19 @@ macro_rules! impl_lwe_keyswitch_reference_full {
     };
 }
 
-/// Selects the same-layer row composition for this backend.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_gglwe_keyswitch_derived_full {
-    ($be:ty) => {
-        $crate::impl_gglwe_keyswitch_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_gglwe_keyswitch_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GGLWEKeyswitchImpl<$ring> for $be {}
+crate::reference_family! {
+    /// Selects the same-layer row composition for this backend.
+    crate::impl_gglwe_keyswitch_derived_full<Rg> [+ crate::oep::GLWEKeyswitchImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGLWEKeyswitchImpl<$ring> for $be {}
     };
 }
 
-/// Selects the same-layer row composition for this backend.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_ggsw_keyswitch_derived_full {
-    ($be:ty) => {
-        $crate::impl_ggsw_keyswitch_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ggsw_keyswitch_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GGSWKeyswitchImpl<$ring> for $be {}
+crate::reference_family! {
+    /// Selects the same-layer row composition for this backend.
+    crate::impl_ggsw_keyswitch_derived_full<Rg> [+ crate::oep::GLWEKeyswitchImpl<Rg> + crate::oep::GGSWConversionImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGSWKeyswitchImpl<$ring> for $be {}
     };
 }
 

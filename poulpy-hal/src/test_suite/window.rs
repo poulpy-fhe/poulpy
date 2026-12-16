@@ -676,6 +676,7 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
                     &big_a.to_backend_ref().with_shape(shape),
                     base2k,
                     col,
+                    None,
                     &mut scratch.arena(),
                 );
                 module.vec_znx_big_normalize(
@@ -687,6 +688,7 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
                     &big_am.to_backend_ref(),
                     base2k,
                     col,
+                    None,
                     &mut scratch.arena(),
                 );
             }

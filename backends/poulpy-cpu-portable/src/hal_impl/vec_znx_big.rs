@@ -198,6 +198,15 @@ macro_rules! hal_impl_vec_znx_big_without_normalize {
             <Self as $defaults<$ring>>::vec_znx_big_normalize_tmp_bytes_default(module)
         }
 
+        fn vec_znx_big_normalize_carry_tmp_bytes(
+            module: &Module<Self>,
+            _res_size: usize,
+            _quotient_size: usize,
+            _remainder_size: usize,
+        ) -> usize {
+            <Self as $defaults<$ring>>::vec_znx_big_normalize_tmp_bytes_default(module)
+        }
+
         fn vec_znx_big_automorphism(
             module: &Module<Self>,
             k: i64,
@@ -247,6 +256,11 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
                         module, base2k, k, res, res_col, noise, seed,
                     )
                 }
+                ::poulpy_hal::prng::PRNGId::Poseidon2 => {
+                    <Self as ::poulpy_hal::oep::HalSamplingImpl<::poulpy_hal::prng::Poseidon2, $ring>>::vec_znx_big_add_noise(
+                        module, base2k, k, res, res_col, noise, seed,
+                    )
+                }
             }
         }
     };
@@ -266,9 +280,36 @@ macro_rules! hal_impl_vec_znx_big_normalize {
             a: &poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, $ring>,
             a_base2k: usize,
             a_col: usize,
+            witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, $ring>>,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
             let mut scratch = scratch.borrow();
+            if let Some(witness) = &witness {
+                poulpy_hal::layouts::assert_normalize_witness(witness, poulpy_hal::layouts::ZnxInfos::n(a));
+            }
+            match witness {
+                // The walk that normalizes writes the carry.
+                Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                    return <Self as $defaults<$ring>>::vec_znx_big_normalize_carry_default(
+                        module,
+                        &mut res,
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        res_col,
+                        carry,
+                        &a,
+                        a_base2k,
+                        a_col,
+                        &mut scratch,
+                    );
+                }
+                // The sum is the source.
+                Some(poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                    poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, $ring>(module, &mut sum, sum_col, a, a_col)
+                }
+                None => {}
+            }
             <Self as $defaults<$ring>>::vec_znx_big_normalize_default(
                 module,
                 &mut res,

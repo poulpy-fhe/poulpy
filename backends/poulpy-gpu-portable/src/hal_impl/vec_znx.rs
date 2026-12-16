@@ -10,6 +10,7 @@ use poulpy_hal::{
 };
 
 use super::operand::{automorphism_map, column_mut, column_ref, empty_like, permute_assign};
+use super::sampling::UNSAMPLED;
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
@@ -267,6 +268,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
+            PRNGId::Poseidon2 => unreachable!("{UNSAMPLED}"),
         }
     }
 }
@@ -356,6 +358,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalScalarZnxImpl<R> for NTT4x30Gpu<RT> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
             }
+            PRNGId::Poseidon2 => unreachable!("{UNSAMPLED}"),
         }
     }
 }

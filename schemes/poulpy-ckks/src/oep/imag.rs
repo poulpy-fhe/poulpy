@@ -59,11 +59,11 @@ pub unsafe trait CKKSImagImpl: Backend {
         Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos;
 }
 
-/// Selects the reference implementation of `CKKSImagImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_imag_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSImagImpl for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSImagImpl` for `$be`.
+    impl_ckks_imag_reference_full [+ poulpy_core::oep::GLWEShiftImpl + poulpy_core::oep::GLWERotateImpl]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSImagImpl for $be {
             fn ckks_mul_i_tmp_bytes(module: &::poulpy_hal::layouts::Module<Self>, res_size: usize) -> usize {
                 $crate::reference::imag::CKKSImagReference::ckks_mul_i_tmp_bytes_reference(module, res_size)
             }
@@ -122,4 +122,3 @@ macro_rules! impl_ckks_imag_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_imag_reference_full;

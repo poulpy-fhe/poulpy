@@ -3,12 +3,13 @@ use crate::{
         VecZnxBigAdd, VecZnxBigAddAssign, VecZnxBigAddNoise, VecZnxBigAddSmall, VecZnxBigAddSmallAssign, VecZnxBigAlloc,
         VecZnxBigAutomorphism, VecZnxBigAutomorphismAssign, VecZnxBigAutomorphismAssignTmpBytes, VecZnxBigBytesOf,
         VecZnxBigColWeightedSum, VecZnxBigFromSmall, VecZnxBigInnerSum, VecZnxBigNegate, VecZnxBigNegateAssign,
-        VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSub, VecZnxBigSubAssign,
-        VecZnxBigSubNegateAssign, VecZnxBigSubSmallA, VecZnxBigSubSmallAssign, VecZnxBigSubSmallB, VecZnxBigSubSmallNegateAssign,
+        VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSub,
+        VecZnxBigSubAssign, VecZnxBigSubNegateAssign, VecZnxBigSubSmallA, VecZnxBigSubSmallAssign, VecZnxBigSubSmallB,
+        VecZnxBigSubSmallNegateAssign,
     },
     layouts::{
-        Backend, Module, Ring, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
-        VecZnxBigBackendRef, VecZnxBigOwned,
+        Backend, Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
+        VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxBigOwned,
     },
     oep::HalVecZnxBigImpl,
     sampling::Noise,
@@ -296,9 +297,19 @@ impl_vec_znx_big_delegate!(
         a: &VecZnxBigBackendRef<'_, B, Rg>,
         a_base2k: usize,
         a_col: usize,
+        witness: Option<RoundingWitness<'_, B, Rg>>,
         scratch: &mut ScratchArena<'_, B>,
     ) {
-        B::vec_znx_big_normalize(self, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch);
+        B::vec_znx_big_normalize(
+            self, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+        );
+    }
+);
+
+impl_vec_znx_big_delegate!(
+    free VecZnxBigNormalizeCarryTmpBytes,
+    fn vec_znx_big_normalize_carry_tmp_bytes(&self, res_size: usize, quotient_size: usize, remainder_size: usize) -> usize {
+        B::vec_znx_big_normalize_carry_tmp_bytes(self, res_size, quotient_size, remainder_size)
     }
 );
 

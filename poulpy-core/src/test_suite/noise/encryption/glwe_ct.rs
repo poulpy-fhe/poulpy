@@ -36,6 +36,7 @@ use crate::{
 };
 
 fn assert_canonical<Rg: Ring>(ct: &GLWE<AlignedBuf, i64, Rg>) {
+    assert!(ct.is_canonical());
     let padding = ct.max_k().as_usize() - ct.k().as_usize();
     if padding == 0 {
         return;
@@ -994,6 +995,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                             &big.to_backend_ref(),
                             base2k,
                             0,
+                            None,
                             &mut scratch.borrow(),
                         );
                         for limb in 0..pt.size() {
@@ -1021,6 +1023,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch.borrow(),
                 );
             }

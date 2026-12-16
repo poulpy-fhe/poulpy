@@ -229,6 +229,7 @@ pub fn runner_vec_znx_idft_normalize<B: Backend<ZnxWord = i64>, M: Measurement>(
                 i,
                 base2k,
                 None,
+                None,
                 &mut scratch.borrow(),
             );
         }

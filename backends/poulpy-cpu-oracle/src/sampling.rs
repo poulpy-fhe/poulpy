@@ -314,8 +314,8 @@ fn noise_model<P: PRNG>(noise: Noise, seed: &PrivateSeed, n: usize) -> Vec<IBig>
     }
 }
 
-// The oracle draws with the model of the sampling laws, on big integers, and places each integer as balanced
-// digits. It shares no sampling code with the production kernels. Its arguments have passed `Noise::check_add`.
+// The oracle draws with the model of the sampling laws, on big integers, and places each integer
+// according to the limb rule of the law. Its arguments have passed `Noise::check_add`.
 fn add_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &PrivateSeed)
 where
     R::Scalar: Int,
@@ -326,6 +326,11 @@ where
     let half = &radix >> 1;
     for (coefficient, sample) in noise_model::<P>(noise, seed, res.n()).into_iter().enumerate() {
         let mut value = sample << padding;
+        if noise.binomial_in_last_limb(base2k, k) {
+            let dst = &mut res.at_mut(col, active - 1)[coefficient];
+            *dst = dst.add(R::Scalar::from(i64::try_from(value).unwrap()));
+            continue;
+        }
         for limb in (0..active).rev() {
             let carry = (&value + &half) >> base2k;
             let digit = i64::try_from(&value - &carry * &radix).unwrap();

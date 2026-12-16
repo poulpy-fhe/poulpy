@@ -79,7 +79,7 @@ where
                 if let Some(one) = cache.get(&key) {
                     return Ok(one.clone());
                 }
-                let one = Arc::new(ckks_plaintext_one::<_, _, R>(module, base2k, slot_layout, log_delta)?);
+                let one = Arc::new(ckks_plaintext_one::<_, R>(module, base2k, slot_layout, log_delta)?);
                 cache.insert(key, one.clone());
                 Ok(one)
             },

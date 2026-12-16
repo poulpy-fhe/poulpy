@@ -150,6 +150,7 @@ pub trait GLWEBlindRotationReference<BE: Backend> {
         fhe_uint: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
+        Self: GLWEBlindRotation<BE>,
         R: GLWEToBackendMut<BE> + GLWEInfos,
         A: GLWEToBackendRef<BE>,
         K: GetGGSWBit<BE>;
@@ -157,7 +158,7 @@ pub trait GLWEBlindRotationReference<BE: Backend> {
 
 impl<BE: Backend<ZnxWord = i64>> GLWEBlindRotationReference<BE> for Module<BE>
 where
-    Module<BE>: GLWEBytesOf<BE> + GLWECopy<BE> + GLWERotate<BE> + GLWECmux<BE> + GLWEBlindRotation<BE>,
+    Module<BE>: GLWEBytesOf<BE> + GLWECopy<BE> + GLWERotate<BE> + GLWECmux<BE>,
 {
     fn glwe_blind_rotation_tmp_bytes_reference<R, A, K>(&self, res_infos: &R, a_infos: &A, k_infos: &K) -> usize
     where
@@ -195,6 +196,7 @@ where
         fhe_uint: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
+        Self: GLWEBlindRotation<BE>,
         R: GLWEToBackendMut<BE> + GLWEInfos,
         A: GLWEToBackendRef<BE>,
         K: GetGGSWBit<BE>,

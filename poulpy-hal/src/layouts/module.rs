@@ -104,6 +104,43 @@ impl Ring for ConjugateInvariant {
     }
 }
 
+/// The binding of a column produced by a public encoder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EncodedRole {
+    /// Fixed by the evaluation program across inputs and keys.
+    Constant,
+    /// Supplied or recomputed by the verifier for one input.
+    Plaintext,
+}
+
+/// A coefficient map between columns of polynomial rings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ColumnMap {
+    #[default]
+    Identity,
+    SwitchDegree,
+    EmbedCI,
+    RelativeTrace,
+}
+
+impl ColumnMap {
+    /// Whether the source and destination rings and degrees admit this map.
+    pub fn applies(self, source: (u8, usize), destination: (u8, usize)) -> bool {
+        let ((src, n), (dst, m)) = (source, destination);
+        n.is_power_of_two()
+            && m.is_power_of_two()
+            && match self {
+                Self::Identity => source == destination,
+                Self::SwitchDegree => src == dst,
+                Self::EmbedCI => src == ConjugateInvariant::WIRE_TAG && dst == Standard::WIRE_TAG && n.checked_mul(2) == Some(m),
+                Self::RelativeTrace => {
+                    src == Standard::WIRE_TAG && dst == ConjugateInvariant::WIRE_TAG && m.checked_mul(2) == Some(n)
+                }
+            }
+    }
+}
+
 /// Core trait that every backend (CPU, GPU, FPGA, ...) must implement.
 ///
 /// Defines the word types used for the coefficient domain (`ZnxWord`),
@@ -173,6 +210,29 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     /// Residency of this backend's buffers — [`Host`](crate::layouts::Host)
     /// or [`Device`](crate::layouts::Device).
     type Location: Location;
+
+    /// Identifies a host-materialized scalar as coefficient zero of a zero-padded
+    /// projection of source column zero. Numeric storage already holds the result.
+    fn declare_coefficient(
+        _module: &Module<Self>,
+        _dst: &mut crate::layouts::ScalarZnxBackendMut<'_, Self>,
+        _src: &crate::layouts::ScalarZnxBackendRef<'_, Self>,
+        _index: usize,
+    ) {
+    }
+
+    /// Identifies the host-materialized scalar polynomial X^power in the negacyclic ring.
+    fn declare_monomial(_module: &Module<Self>, _dst: &mut crate::layouts::ScalarZnxBackendMut<'_, Self>, _power: usize) {}
+
+    /// Declares the encoded column before a computation reads or prepares it.
+    fn declare_encoded<Rg: Ring>(
+        _module: &Module<Self>,
+        _role: EncodedRole,
+        _base2k: usize,
+        _a: &mut crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        _col: usize,
+    ) {
+    }
 
     /// Allocates a backend-owned byte buffer of `len` bytes.
     fn alloc_bytes(len: usize) -> Self::OwnedBuf;

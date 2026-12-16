@@ -1,21 +1,21 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::layouts::{GLWEInfos, GLWELayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, LWEInfos, Rank};
-use poulpy_core::{ComponentNoise, FreshNoiseEstimate, GetDistribution};
-use poulpy_core::{GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWENormalize, ScratchArenaTakeGLWEPlaintext};
+use poulpy_core::{ComponentNoise, Distribution, FreshNoiseEstimate, GetDistribution};
+use poulpy_core::{GLWECopy, GLWEDecrypt, GLWEEncryptSk, ScratchArenaTakeGLWEPlaintext};
 use poulpy_hal::{
-    api::{ModuleN, VecZnxLshAdd, VecZnxLshTmpBytes, VecZnxRshAdd, VecZnxRshTmpBytes, VecZnxSwitchRing},
+    api::{ModuleN, VecZnxLshAdd, VecZnxLshTmpBytes, VecZnxRshAdd, VecZnxRshTmpBytes, VecZnxSwitchRing, VecZnxZero},
     layouts::{Backend, Ring, ScratchArena, Standard},
     source::Source,
 };
 
 use crate::GLWEToBackendRef;
 use crate::{
-    CKKSCompositionError, CKKSInfos, CKKSLayout, SetCKKSInfos, SlotLayout,
+    CKKSCompositionError, CKKSInfos, CKKSLayout, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotLayout,
     api::CKKSRoundOps,
     checked_log_budget_sub, ckks_ensure, ensure_base2k_match, ensure_plaintext_alignment, ensure_plaintext_operand,
     error::{SPARSE_DIVISOR, ensure_encryption_degrees},
-    layouts::ScratchArenaTakeCKKSCiphertext,
+    layouts::{ScratchArenaTakeCKKSCiphertext, ScratchArenaTakeCKKSPlaintext},
     shaping::{MAX_PASS_BITS, ShapingProfile},
 };
 
@@ -27,7 +27,7 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
     where
         A: GLWEInfos + CKKSInfos,
         Self: GLWEEncryptSk<BE, Rg>
-            + GLWENormalize<BE, Rg>
+            + GLWEPlaintextBytesOf<BE>
             + GLWEBytesOf<BE>
             + VecZnxLshTmpBytes
             + VecZnxRshAdd<BE, Rg>
@@ -35,10 +35,11 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
             + CKKSRoundOps<BE, Rg>,
     {
         let plain = |infos: &GLWELayout| {
-            self.glwe_encrypt_sk_tmp_bytes(infos)
-                .max(self.vec_znx_lsh_tmp_bytes(infos.size()))
-                .max(self.vec_znx_rsh_tmp_bytes(infos.size()))
-                .max(self.glwe_normalize_tmp_bytes())
+            BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(infos))
+                + self
+                    .glwe_encrypt_sk_tmp_bytes(infos)
+                    .max(self.vec_znx_lsh_tmp_bytes(infos.size()))
+                    .max(self.vec_znx_rsh_tmp_bytes(infos.size()))
         };
         let layout = CKKSLayout {
             glwe_layout: ct_infos.glwe_layout(),
@@ -69,8 +70,9 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
         Dpt: GLWEToBackendRef<BE, Rg> + CKKSInfos + IntPolyInfos,
         Self: ModuleN
             + GLWEEncryptSk<BE, Rg>
-            + GLWENormalize<BE, Rg>
+            + GLWEPlaintextBytesOf<BE>
             + GLWEBytesOf<BE>
+            + VecZnxZero<BE, Rg>
             + VecZnxLshAdd<BE, Rg>
             + VecZnxLshTmpBytes
             + VecZnxRshAdd<BE, Rg>
@@ -86,48 +88,60 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
         let log_budget = checked_log_budget_sub("ckks_encrypt_sk", ct.k().as_usize(), pt.log_delta())?;
         // The plaintext addition's checks at the budget the encryption stamps, before the first draw.
         ensure_plaintext_operand("ckks_encrypt_sk", ct.base2k().as_usize(), ct.n().as_usize(), log_budget, pt)?;
-        let SlotLayout::Replicated(layout) = pt.slot_layout() else {
-            ckks_ensure!(
-                scratch.available() >= self.ckks_encrypt_sk_tmp_bytes_reference(&*ct),
-                "ckks_encrypt_sk: scratch below its query"
-            );
-            encrypt_aligned(self, ct, pt, log_budget, pt.log_delta(), sk, source_xe, source_xa, scratch)?;
+        let profile = if let SlotLayout::Replicated(layout) = pt.slot_layout() {
+            let profile = ShapingProfile::<Rg>::for_op("ckks_encrypt_sk", &layout)?;
+            if profile.period() > ct.n().as_usize() {
+                return Err(CKKSCompositionError::InvalidOperand {
+                    op: "ckks_encrypt_sk",
+                    reason: format!("period 2^{} exceeds the ring", profile.log_r()),
+                }
+                .into());
+            }
+            Some(profile)
+        } else {
+            None
+        };
+        let tmp_bytes = self.ckks_encrypt_sk_tmp_bytes_reference(&*ct);
+        ckks_ensure!(scratch.available() >= tmp_bytes, "ckks_encrypt_sk: scratch below its query");
+        // Alignment writes the plaintext into scratch before core sees the secret.
+        let secret = sk.to_backend_ref();
+        assert!(
+            ct.rank() == secret.rank(),
+            "the ciphertext rank differs from the secret's rank"
+        );
+        assert!(
+            *secret.dist() != Distribution::NONE,
+            "glwe secret distribution is NONE (have you prepared the key?)"
+        );
+        let Some(profile) = profile else {
+            encrypt_aligned(self, ct, pt, pt.log_delta(), sk, source_xe, source_xa, scratch)?;
+            scratch.wipe(tmp_bytes);
             let noise =
                 ComponentNoise::from_secret_at(*sk.to_backend_ref().dist(), ct.k(), ct.to_backend_ref().rank().as_usize());
             ct.set_noise(Some(noise));
             return Ok(());
         };
-        // The checks of the shaped rounding, before the first draw.
-        let profile = ShapingProfile::<Rg>::for_op("ckks_encrypt_sk", &layout)?;
-        if profile.period() > ct.n().as_usize() {
-            return Err(CKKSCompositionError::InvalidOperand {
-                op: "ckks_encrypt_sk",
-                reason: format!("period 2^{} exceeds the ring", profile.log_r()),
-            }
-            .into());
-        }
-        ckks_ensure!(
-            scratch.available() >= self.ckks_encrypt_sk_tmp_bytes_reference(&*ct),
-            "ckks_encrypt_sk: scratch below its query"
-        );
         // Encrypting `λ` bits wider puts the fresh error under the bits that
         // shaped rounding then drops.
         let lambda = profile.max_pass_bits();
         let mut wide = ct.glwe_layout();
         wide.k = (wide.k.as_usize() + lambda).into();
-        let (mut tmp, mut scratch_1) = scratch.borrow().take_ckks_ciphertext_scratch(&wide, pt.meta());
-        encrypt_aligned(
-            self,
-            &mut tmp,
-            pt,
-            log_budget,
-            pt.log_delta() + lambda,
-            sk,
-            source_xe,
-            source_xa,
-            &mut scratch_1,
-        )?;
-        self.ckks_round(ct, &tmp, &mut scratch_1)?;
+        let result = {
+            let (mut tmp, mut scratch_1) = scratch.borrow().take_ckks_ciphertext_scratch(&wide, pt.meta());
+            encrypt_aligned(
+                self,
+                &mut tmp,
+                pt,
+                pt.log_delta() + lambda,
+                sk,
+                source_xe,
+                source_xa,
+                &mut scratch_1,
+            )?;
+            self.ckks_round(ct, &tmp, &mut scratch_1)
+        };
+        scratch.wipe(tmp_bytes);
+        result?;
         // The fresh error at the wide width, plus the shaped rounding's on every
         // component: `-g·h/2^λ` with `h` centered, about `||U||_2^2/12` per coefficient.
         let k = ct.k();
@@ -225,14 +239,12 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
 
 impl<BE: Backend, Rg: Ring> CKKSEncryptionReference<BE, Rg> for poulpy_hal::layouts::Module<BE> {}
 
-/// Encrypts `pt` into `ct` labelled `(log_budget, log_delta)`, the
-/// plaintext placed at `2^-log_budget`.
+/// Align the plaintext before encryption so its contribution is part of the one body rounding.
 #[allow(clippy::too_many_arguments)]
 fn encrypt_aligned<BE, Rg, M, Dct, Dpt, S>(
     module: &M,
     ct: &mut Dct,
     pt: &Dpt,
-    log_budget: usize,
     log_delta: usize,
     sk: &S,
     source_xe: &mut Source,
@@ -242,24 +254,21 @@ fn encrypt_aligned<BE, Rg, M, Dct, Dpt, S>(
 where
     BE: Backend,
     Rg: Ring,
-    M: GLWEEncryptSk<BE, Rg> + GLWENormalize<BE, Rg> + VecZnxLshAdd<BE, Rg> + VecZnxRshAdd<BE, Rg> + ?Sized,
+    M: GLWEEncryptSk<BE, Rg> + VecZnxZero<BE, Rg> + VecZnxLshAdd<BE, Rg> + VecZnxRshAdd<BE, Rg> + ?Sized,
     S: GLWESecretPreparedToBackendRef<BE, Rg>,
-    Dct: GLWEToBackendMut<BE, Rg> + CKKSInfos + SetCKKSInfos,
+    Dct: GLWEToBackendMut<BE, Rg> + GLWEInfos + CKKSInfos + SetCKKSInfos,
     Dpt: GLWEToBackendRef<BE, Rg> + CKKSInfos + IntPolyInfos,
 {
-    module.glwe_encrypt_zero_sk(ct, sk, source_xe, source_xa, scratch);
-    ct.set_log_budget(log_budget);
-    ct.set_log_delta(log_delta);
-    ct.set_slots(pt.slots());
-    ct.set_slot_layout(pt.slot_layout());
-    crate::reference::plaintext::add_pt_raw(module, "ckks_encrypt_sk", ct, pt, scratch)?;
-    // A plaintext is dense at its own degree.
-    ct.set_log_sparsity(ct.log_n() - pt.log_n());
-    // The raw limb-add above can leave digits one bit beyond the `base2k`
-    // normalized range; a fresh encryption is typed `Normalized`, so
-    // propagate the carries before returning (the crate's digit contract
-    // for every DFT-domain op).
-    module.glwe_normalize_assign(ct, scratch);
+    let meta = GLWEPlaintextMeta {
+        scale: Scale::Log(log_delta),
+        log_sparsity: ct.log_n() - pt.log_n(),
+        ..pt.meta()
+    };
+    let (mut message, mut work) = scratch.borrow().take_ckks_plaintext_scratch::<_, Rg>(ct, meta);
+    module.vec_znx_zero(message.to_backend_mut().data_mut(), 0);
+    crate::reference::plaintext::add_pt_raw(module, "ckks_encrypt_sk", &mut message, pt, &mut work)?;
+    module.glwe_encrypt_sk(ct, &message, sk, source_xe, source_xa, &mut work);
+    ct.set_meta(meta);
     Ok(())
 }
 

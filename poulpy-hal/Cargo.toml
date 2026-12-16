@@ -9,6 +9,10 @@ repository.workspace = true
 homepage.workspace = true
 documentation = "https://docs.rs/poulpy-hal"
 
+[features]
+# The capturing backend, `poulpy_hal::capture`.
+capture = []
+
 [dependencies]
 dashu-float = {workspace = true}
 dashu-int = {workspace = true}

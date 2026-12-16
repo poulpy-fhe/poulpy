@@ -116,6 +116,7 @@ where
             col,
             base2k,
             None,
+            None,
             &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(size, size)).arena(),
         );
     }

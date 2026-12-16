@@ -175,6 +175,11 @@ module.ggsw_automorphism(...);
 * `GLWE` trace
 * Noise analysis for `GLWE`, `GGLWE`, `GGSW`
 * Basic operations over `GLWE` ciphertexts and plaintexts
+* The sealed `oep::ReferenceCompositions` marker selects reference families under their individual lower bounds.
+Only `Capturing<B>` implements it with the `capture` feature.
+Ordinary backends keep their explicit macros and overrides.
+* Operations on the capturing backend of `poulpy-hal`, behind the `capture` feature: every operation of the crate runs on `Capturing<BE>` as it runs on `BE`, on the operands of `BE`, and reports its normalizations and its samplings to a tap
+* Proofs of the operations of the crate with `poulpy-vhe`, behind the `vhe` feature, which turns `capture` on: what a prover and a verifier need of a `GLWE` and of a `GGLWE` evaluation key, by role, and the circuits of the secret-key `GLWE` encryption and of the `GLWE` key switch, written by hand
 
 ---
 

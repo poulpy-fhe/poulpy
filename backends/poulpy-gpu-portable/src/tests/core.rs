@@ -138,3 +138,131 @@ fn conjugate_invariant_core_parity_n8192() {
         &params, &shapes, &reference, &module,
     );
 }
+
+/// The key switch on the capturing backend of the device, under taps that take nothing, the sums or the carries
+/// of its roundings, and into a trace of each kind: at a degree whose inverse transform is one launch, where the
+/// product step is its reference, and at one where the product runs the first launch of the inverse transform,
+/// where a witness is taken by the fused step of the device.
+#[test]
+fn glwe_keyswitch_captured_and_traced() {
+    for log_n in [8, 14] {
+        let module = Module::<Gpu>::new(1 << log_n);
+        poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<Gpu, Standard>(&module, 50);
+        poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<Gpu, Standard>(&module, 50);
+        poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<Gpu, ConjugateInvariant>(&module, 50);
+        poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<Gpu, ConjugateInvariant>(&module, 50);
+    }
+}
+
+/// The launches and the device allocations of a key switch of rank 1 at degree `2^14`: plain, then under a trace
+/// that keeps values, carries and sums.
+fn traced_launches<BE>() -> [(u64, u64); 4]
+where
+    BE: poulpy_core::capture::CaptureBase<Standard>,
+    Module<BE>: poulpy_hal::api::ModuleNew<BE>
+        + poulpy_hal::api::ModuleSynchronize<BE>
+        + poulpy_core::layouts::ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>
+        + poulpy_core::GLWEKeyswitch<BE>
+        + poulpy_core::api::GGLWEPreparedFactory<BE>
+        + poulpy_core::GLWEFill<BE>
+        + poulpy_hal::api::VecZnxBigAlloc<BE>,
+    Module<poulpy_hal::capture::Capturing<BE>>: poulpy_core::GLWEKeyswitch<poulpy_hal::capture::Capturing<BE>>,
+    poulpy_hal::layouts::ScratchOwned<BE>: poulpy_hal::api::ScratchOwnedAlloc<BE> + poulpy_hal::api::ScratchOwnedBorrow<BE>,
+{
+    use poulpy_bench::core::params::switching_key_dnum_k_aux;
+    use poulpy_core::{
+        GLWEFill, GLWEKeyswitch,
+        api::GGLWEPreparedFactory,
+        capture::{Captured, captured_key},
+        layouts::{
+            Base2K, Degree, Dnum, GGLWEAlloc, GGLWELayout, GLWEAlloc, GLWELayout, Rank, TorusPrecision, k_digit_of,
+            prepared::GGLWEPreparedToBackendRef,
+        },
+        test_suite::keys::fill_by_digit,
+        vhe::glwe_keyswitch_circuit,
+    };
+    use poulpy_hal::{
+        api::{ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
+        capture::Capturing,
+        layouts::ScratchOwned,
+        source::Source,
+    };
+    use poulpy_vhe::{
+        capture::trace_run,
+        layouts::{Circuit, Rounding, Trace},
+    };
+    let (n, base2k, k, dsize) = (1u32 << 14, 52u32, 324u32, 1u32);
+    let glwe = GLWELayout {
+        n: Degree(n),
+        base2k: Base2K(base2k),
+        k: TorusPrecision(k),
+        rank: Rank(1),
+    };
+    let (dnum, k_aux) = switching_key_dnum_k_aux(k, base2k, dsize);
+    let key_infos = GGLWELayout {
+        n: Degree(n),
+        base2k: Base2K(base2k),
+        k_aux: TorusPrecision(k_aux),
+        rank_in: Rank(1),
+        rank_out: Rank(1),
+        dnum: Dnum(dnum),
+        k_digit: k_digit_of(base2k, dsize),
+        k_offset: TorusPrecision(0),
+        stride: 1,
+    };
+    let module: Module<BE> = Module::<BE>::new(n as u64);
+    let captured: &Module<Capturing<BE>> = module.reinterpret::<Capturing<BE>>();
+    let mut source: Source = Source::new([0u8; 32]);
+    let mut ct_in = module.glwe_alloc_from_infos(&glwe);
+    let mut ct_out = module.glwe_alloc_from_infos(&glwe);
+    let mut key_coeffs = module.gglwe_alloc_from_infos(&key_infos);
+    module.glwe_fill_from_source(&mut ct_in, &mut source);
+    fill_by_digit(&module, &mut key_coeffs, 1, &mut source);
+    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
+        module
+            .gglwe_prepare_tmp_bytes(&key_infos)
+            .max(captured.glwe_keyswitch_tmp_bytes(&glwe, &glwe, &key_infos)),
+    );
+    let mut key = module.gglwe_prepared_alloc_from_infos(&key_infos);
+    module.gglwe_prepare(&mut key, &key_coeffs, &mut scratch.borrow());
+    let circuit: Circuit<Standard> = glwe_keyswitch_circuit(&glwe, &glwe, &key_infos, key_infos.k_digit, false);
+    let rounds: Vec<Option<usize>> = (0..=1).map(Some).collect();
+    let mut traces: [Trace<BE, Standard>; 3] =
+        [Rounding::Values, Rounding::Carry, Rounding::Sum].map(|kept| Trace::alloc(&module, &circuit, kept));
+    let mut counted = [(0, 0); 4];
+    for (variant, counted) in counted.iter_mut().enumerate() {
+        // The second run is counted: the first compiles kernels and sets buffers aside.
+        for _ in 0..2 {
+            crate::reset_launch_counters();
+            match variant {
+                0 => module.glwe_keyswitch(&mut ct_out, &ct_in, &key.to_backend_ref(), &mut scratch.borrow()),
+                kept => trace_run(&module, &mut traces[kept - 1], &rounds, |captured| {
+                    captured.glwe_keyswitch(
+                        &mut Captured::new(&mut ct_out),
+                        &Captured::new(&ct_in),
+                        &captured_key(&key.to_backend_ref()),
+                        &mut scratch.borrow().into_backend::<Capturing<BE>>(),
+                    )
+                }),
+            }
+            module.synchronize();
+        }
+        let counters = crate::launch_counters();
+        *counted = (counters.launches, counters.allocations);
+    }
+    counted
+}
+
+/// A key switch that leaves a trace is the launches of the plain one, whatever the trace keeps: the fused step
+/// of the device takes the witness of each rounding, and the launch that normalizes writes it, the carry or the
+/// sum. None allocates on the device.
+#[test]
+fn a_traced_key_switch_is_the_launches_of_the_plain_one() {
+    // The counters are those of the process: no other test launches meanwhile.
+    let _exclusive = crate::runtime::access::exclusive();
+    let [plain, values, carries, sums] = traced_launches::<Gpu>();
+    assert_eq!(values, plain, "a trace of values");
+    assert_eq!(carries, plain, "a trace of carries");
+    assert_eq!(sums, plain, "a trace of sums");
+    assert_eq!(plain.1, 0, "the plain key switch allocates on the device");
+}

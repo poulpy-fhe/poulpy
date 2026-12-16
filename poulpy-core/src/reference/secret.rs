@@ -216,6 +216,7 @@ where
                             &a_ij_big,
                             base2k,
                             0,
+                            None,
                             &mut scratch_4.borrow(),
                         );
                     }

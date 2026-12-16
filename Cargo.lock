@@ -3311,6 +3311,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "serde",
 ]
@@ -3367,6 +3368,7 @@ dependencies = [
  "itertools 0.15.0",
  "num-traits",
  "poulpy-hal",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_distr",
  "serde_json",
@@ -3562,6 +3564,7 @@ dependencies = [
  "poulpy-cpu-portable",
  "poulpy-gbfv",
  "poulpy-hal",
+ "poulpy-vhe",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
 ]
@@ -3634,6 +3637,41 @@ dependencies = [
  "poulpy-hal",
  "rand 0.10.3",
  "serde_json",
+]
+
+[[package]]
+name = "poulpy-vhe"
+version = "0.11.0"
+dependencies = [
+ "bumpalo",
+ "byteorder",
+ "dashu-int",
+ "poulpy-hal",
+]
+
+[[package]]
+name = "poulpy-vhe-oracle"
+version = "0.11.0"
+dependencies = [
+ "dashu-int",
+ "poulpy-cpu-oracle",
+ "poulpy-cpu-portable",
+ "poulpy-hal",
+ "poulpy-vhe",
+]
+
+[[package]]
+name = "poulpy-vhe-tracer"
+version = "0.11.0"
+dependencies = [
+ "poulpy-bin-fhe",
+ "poulpy-ckks",
+ "poulpy-core",
+ "poulpy-cpu-oracle",
+ "poulpy-cpu-portable",
+ "poulpy-hal",
+ "poulpy-vhe",
+ "poulpy-vhe-oracle",
 ]
 
 [[package]]

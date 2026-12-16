@@ -99,6 +99,10 @@ required-features = ["enable-blas"]
 
 [dev-dependencies]
 dashu-float = {workspace = true}
+# The capturing backend, for its suite.
+poulpy-hal = {workspace = true, features = ["capture"]}
+# The operations of the crate on the capturing backend and the traces they leave, for their suites.
+poulpy-core = {workspace = true, features = ["vhe"]}
 once_cell = {workspace = true}
 poulpy-cpu-oracle = {workspace = true, features = ["enable-ckks", "enable-bin-fhe", "enable-mhe", "enable-blas", "enable-gbfv"]}
 paste = {workspace = true}
@@ -109,7 +113,7 @@ poulpy-libm = {workspace = true, features = ["test-utils"]}
 poulpy-bin-fhe = {workspace = true}
 criterion = {workspace = true}
 # TODO: poulpy-bench's lib is currently #![cfg]-gated on its bench features
-poulpy-bench = {workspace = true} #  features = ["hal-bench", "bin-fhe-bench", "ckks-bench", "core-bench"]
+poulpy-bench = {workspace = true, features = ["vhe"]} #  features = ["hal-bench", "bin-fhe-bench", "ckks-bench", "core-bench"]
 
 [[bench]]
 name = "full"
@@ -138,6 +142,11 @@ required-features = ["enable-core"]
 [[bench]]
 name = "noise"
 harness = false
+
+[[bench]]
+name = "captured"
+harness = false
+required-features = ["enable-core"]
 
 [[bench]]
 name = "gbfv_bootstrapping"

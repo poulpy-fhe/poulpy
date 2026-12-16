@@ -54,18 +54,36 @@ pub unsafe trait CKKSShapedRoundingImpl<Rg: Ring = Standard>: Backend {
     );
 }
 
-/// Implements [`CKKSRoundImpl`] for `$be` by forwarding to
-/// [`CKKSRoundReference`](crate::reference::round::CKKSRoundReference), on both
-/// rings from `($be)` and on one from `($be, $ring)`; `$be` implements
-/// [`CKKSShapedRoundingImpl`] of each ring itself.
-#[macro_export]
-macro_rules! impl_ckks_round_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_round_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_round_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSRoundImpl<$ring> for $be {
+/// A shaping correction whose centered preimage and exact product can be observed before scratch reuse.
+///
+/// # Safety
+///
+/// The result and scratch contract are those of [`CKKSShapedRoundingImpl`].
+/// The observer receives the centered preimage and its exact product with the shaping polynomial once.
+pub unsafe trait CKKSShapedRoundingObserveImpl<Rg: Ring>: CKKSShapedRoundingImpl<Rg> {
+    fn ckks_shaped_round_observe(
+        module: &Module<Self>,
+        carry: &mut VecZnxBackendMut<'_, Self, Rg>,
+        h: &mut VecZnxBackendMut<'_, Self, Rg>,
+        low: &VecZnxBackendRef<'_, Self, Rg>,
+        profile: &crate::shaping::ShapingProfile<Rg>,
+        lambda: usize,
+        observe: impl FnOnce(VecZnxBackendRef<'_, Self, Rg>, VecZnxBackendRef<'_, Self, Rg>),
+    );
+}
+
+poulpy_core::reference_family! {
+    /// Implements [`CKKSRoundImpl`] for `$be` by forwarding to
+    /// [`CKKSRoundReference`](crate::reference::round::CKKSRoundReference), on both
+    /// rings from `($be)` and on one from `($be, $ring)`; `$be` implements
+    /// [`CKKSShapedRoundingImpl`] of each ring itself.
+    crate::impl_ckks_round_reference_full<Rg>
+    [
+        + crate::oep::CKKSShapedRoundingImpl<Rg> + poulpy_core::oep::GLWENormalizeImpl<Rg>
+        + poulpy_core::oep::ReferenceVectors<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSRoundImpl<$ring> for $be {
             fn ckks_round_tmp_bytes<R, A>(module: &::poulpy_hal::layouts::Module<Self>, res: &R, a: &A) -> usize
             where
                 R: $crate::CKKSCtBounds,
@@ -89,4 +107,3 @@ macro_rules! impl_ckks_round_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_round_reference_full;

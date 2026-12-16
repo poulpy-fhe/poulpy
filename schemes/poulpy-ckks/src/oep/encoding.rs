@@ -1,6 +1,6 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::IntPolyInfos;
-use poulpy_hal::layouts::{Backend, Module, ModulePlanCache, Ring, Standard};
+use poulpy_hal::layouts::{Backend, EncodedRole, Module, ModulePlanCache, Ring, Standard};
 
 use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, SetCKKSInfos,
@@ -116,6 +116,17 @@ pub unsafe trait CKKSEncodingImpl<F: CKKSEncodingScalar, Rg: Ring = Standard>: B
         ckks_encode_slots_into_derived(module, pt, slots)
     }
 
+    /// Calls the selected materializer for either role. Overrides must declare exactly once on success.
+    fn ckks_encode_slots_with_role<P, C>(module: &Module<Self>, pt: &mut P, slots: &mut C, role: EncodedRole) -> Result<()>
+    where
+        P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
+        C: CKKSEncodingBufferToBackendMut<Self, F>,
+    {
+        Self::ckks_encode_slots_into(module, pt, slots)?;
+        Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
+        Ok(())
+    }
+
     /// Default body: `ckks_decode_slots_into_derived`, the checks of [`Self::ckks_encode_slots_into`], then
     /// [`Self::ckks_decode_coeffs_into`] into the leading coefficients of the buffer and
     /// [`Self::ckks_encoding_buffer_coeffs_to_slots_assign`] on it.
@@ -135,6 +146,17 @@ pub unsafe trait CKKSEncodingImpl<F: CKKSEncodingScalar, Rg: Ring = Standard>: B
         C: CKKSEncodingBufferToBackendRef<Self, F>,
     {
         ckks_encode_coeffs_into_derived(module, pt, coeffs)
+    }
+
+    /// Calls the selected materializer for either role. Overrides must declare exactly once on success.
+    fn ckks_encode_coeffs_with_role<P, C>(module: &Module<Self>, pt: &mut P, coeffs: &C, role: EncodedRole) -> Result<()>
+    where
+        P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
+        C: CKKSEncodingBufferToBackendRef<Self, F>,
+    {
+        Self::ckks_encode_coeffs_into(module, pt, coeffs)?;
+        Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
+        Ok(())
     }
 
     /// Default body: `ckks_decode_coeffs_into_derived`, the checks of [`Self::ckks_encode_coeffs_into`], then

@@ -241,6 +241,24 @@ impl ZnxNormalize for NTT3x42IfmaRayon {
     ) {
         unsafe { <NTT3x42Ifma as ZnxNormalize>::znx_normalize_big(res, res_base2k, res_k, offset, a, a_base2k, len) }
     }
+
+    unsafe fn znx_normalize_big_carry(
+        res: LimbsMut<i64>,
+        res_base2k: usize,
+        res_k: usize,
+        offset: i64,
+        a: Limbs<<NTT3x42Ifma as poulpy_hal::layouts::Backend>::BigWord>,
+        a_base2k: usize,
+        len: usize,
+        quotient: LimbsMut<i64>,
+        remainder: Option<LimbsMut<i64>>,
+    ) {
+        unsafe {
+            <NTT3x42Ifma as ZnxNormalize>::znx_normalize_big_carry(
+                res, res_base2k, res_k, offset, a, a_base2k, len, quotient, remainder,
+            )
+        }
+    }
 }
 
 unsafe impl HalModuleImpl for NTT3x42IfmaRayon {
@@ -369,7 +387,7 @@ where
     poulpy_cpu_portable::hal_impl_vec_znx_big_without_normalize!(NTT4x30VecZnxBigDefault, Rg);
 
     fn vec_znx_big_normalize(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -378,8 +396,36 @@ where
         a: &poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
+        witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if let Some(witness) = &witness {
+            poulpy_hal::layouts::assert_normalize_witness(witness, poulpy_hal::layouts::ZnxInfos::n(a));
+        }
+        match witness {
+            // The walk that normalizes writes the carry.
+            Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_carry_par::<NTT3x42Ifma, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    poulpy_hal::layouts::RoundingCarry {
+                        quotient: carry.quotient,
+                        remainder: carry.remainder,
+                    },
+                    &base_big_ref::<Rg>(a),
+                    a_base2k,
+                    a_col,
+                );
+            }
+            // The sum is the source.
+            Some(poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
+            }
+            None => {}
+        }
         poulpy_cpu_rayon::normalize::vec_znx_big_normalize_par::<NTT3x42Ifma, Self, Rg>(
             res,
             res_base2k,
@@ -415,10 +461,14 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let n = a.n();
         poulpy_hal::layouts::check_degree::<NTT3x42Ifma>(module.n(), n);
+        if let Some(witness) = &witness {
+            poulpy_hal::layouts::assert_rounding_witness(witness, n, a.size());
+        }
         let workers = poulpy_cpu_rayon::workers_within(
             a.size().min(<Self as poulpy_hal::execution::ScratchWorkers>::IDFT),
             3 * n * size_of::<u64>(),
@@ -438,6 +488,7 @@ where
             a_col,
             a_base2k,
             add_base.as_ref().map(|(add, col)| (add, *col)),
+            witness.map(poulpy_cpu_rayon::normalize::base_witness::<NTT3x42Ifma, Self, Rg>),
             tmp,
         );
     }

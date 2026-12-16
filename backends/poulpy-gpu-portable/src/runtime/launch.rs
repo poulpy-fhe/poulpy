@@ -101,6 +101,12 @@ impl<const N: usize> BufferArgs<N> {
         }
     }
 
+    /// The buffers the launch binds: its arguments that alias no earlier one.
+    #[cfg(test)]
+    pub(crate) fn bound(&self) -> usize {
+        self.alias.iter().filter(|alias| alias.is_none()).count()
+    }
+
     /// The argument of the next buffer of the signature, which is `binding` bound as `T`.
     pub(crate) fn next<T>(&mut self, binding: &Binding) -> BufferArg {
         let position = self.next;
@@ -147,7 +153,11 @@ labels! {
     CrtToBigClearing => "crt.to_big_clearing",
     NormalizeLimbs => "normalize.limbs",
     NormalizeBig => "normalize.big",
+    NormalizeBigCarry => "normalize.big_carry",
+    NormalizeBigSum => "normalize.big_sum",
     NormalizeResidues => "normalize.residues",
+    NormalizeResiduesCarry => "normalize.residues_carry",
+    NormalizeResiduesSum => "normalize.residues_sum",
     #[cfg(feature = "enable-ckks")]
     ShapingPreimage => "ckks.shaping_preimage",
     #[cfg(feature = "enable-ckks")]
@@ -220,6 +230,9 @@ static TOTALS: [Totals; LABELS.len()] = [const {
 }; LABELS.len()];
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static REPLAYS: AtomicU64 = AtomicU64::new(0);
+/// The buffers the launches of each kernel bound.
+#[cfg(test)]
+static BUFFERS: [AtomicU64; LABELS.len()] = [const { AtomicU64::new(0) }; LABELS.len()];
 
 #[cfg(test)]
 #[allow(dead_code, reason = "read by the tests of an enabled runtime")]
@@ -245,6 +258,8 @@ pub struct KernelCounters {
     pub label: &'static str,
     pub launches: u64,
     pub bytes: u64,
+    /// The buffers those launches bound, an argument that aliases an earlier one counting for none.
+    pub buffers: u64,
 }
 
 #[cfg(test)]
@@ -271,10 +286,12 @@ pub fn launch_breakdown() -> Vec<KernelCounters> {
     let mut breakdown: Vec<KernelCounters> = TOTALS
         .iter()
         .zip(LABELS)
-        .map(|(totals, &label)| KernelCounters {
+        .zip(&BUFFERS)
+        .map(|((totals, &label), buffers)| KernelCounters {
             label,
             launches: totals.launches.load(Ordering::Relaxed),
             bytes: totals.bytes.load(Ordering::Relaxed),
+            buffers: buffers.load(Ordering::Relaxed),
         })
         .filter(|kernel| kernel.launches != 0)
         .collect();
@@ -348,6 +365,9 @@ pub fn reset_launch_counters() {
     }
     ALLOCATIONS.store(0, Ordering::Relaxed);
     REPLAYS.store(0, Ordering::Relaxed);
+    for buffers in &BUFFERS {
+        buffers.store(0, Ordering::Relaxed);
+    }
 }
 
 /// What a body did to the device besides launching kernels. None of it can
@@ -484,6 +504,12 @@ pub(crate) fn launched(label: Label, bytes: usize) {
     totals.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
 }
 
+/// Counts the `buffers` one launch of `label` bound.
+#[cfg(test)]
+pub(crate) fn bound(label: Label, buffers: usize) {
+    BUFFERS[label as usize].fetch_add(buffers as u64, Ordering::Relaxed);
+}
+
 /// Adds a launch to the trace open on this thread, if any: its label and a
 /// digest of its dispatch, the allocations bound, the scalar arguments and
 /// the compile-time arguments.
@@ -557,6 +583,8 @@ macro_rules! launch {
         let profiled = $crate::runtime::profile::start::<$rt>();
         #[allow(unused_mut)]
         let mut buffers = $crate::runtime::BufferArgs::new([$((&$binding, std::any::TypeId::of::<$word>())),*]);
+        #[cfg(test)]
+        $crate::runtime::bound($label, buffers.bound());
         // SAFETY: each launcher checks, before it launches, that the indices
         // its kernel forms from the scalar arguments lie inside the bound
         // views; views that may overlap are passed as one buffer.

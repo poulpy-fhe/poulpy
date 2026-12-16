@@ -10,7 +10,7 @@ use poulpy_core::{
         GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, assert_gglwe_product,
         assert_gglwe_product_from_dft, assert_gglwe_product_idft_normalize, prepared::GGLWEPreparedBackendRef,
     },
-    oep::GGLWEProductDigitsStridedImpl,
+    oep::{GGLWEProductDigitsStridedImpl, GGLWEProductRoundings, gglwe_product_idft_normalize_witnessed_derived},
     reference::keyswitching::{GGLWEProductDigitsStridedReference, glwe::gglwe_product_limbs},
 };
 use poulpy_hal::{
@@ -297,7 +297,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
 
     // At rank 1 and the kernel's radices, the product runs the first inverse launch of its
     // result and one launch the remaining ones of both columns; each column then takes the
-    // normalization.
+    // normalization, which hands over what a witness takes of its rounding in the same launch.
     fn gglwe_product_idft_normalize(
         module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, R>,
@@ -311,6 +311,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, R>, usize)>],
         body: Option<(&VecZnxBackendRef<'_, Self, R>, usize)>,
         a_base2k: usize,
+        mut witness: Option<&mut dyn GGLWEProductRoundings<Self, R>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         assert_gglwe_product_idft_normalize("gglwe_product_idft_normalize", res, res_dft, a, key, addends, body);
@@ -344,25 +345,30 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 [addend(0), addend(1)],
             );
         if !fused {
-            return module.gglwe_product_idft_normalize_reference(
-                res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, scratch,
-            );
+            return match witness {
+                None => module.gglwe_product_idft_normalize_reference(
+                    res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, scratch,
+                ),
+                Some(witness) => gglwe_product_idft_normalize_witnessed_derived(
+                    module, res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, witness,
+                    scratch,
+                ),
+            };
         }
         // The remaining inverse launches of both columns are one.
         crate::hal_impl::idft_tail(module, res_dft);
         for col in 0..res_dft.cols() {
-            crate::hal_impl::idft_normalize_after_tail(
-                module,
-                res,
-                res_base2k,
-                res_k,
-                res_offset,
-                col,
-                res_dft,
-                col,
-                a_base2k,
-                if col == 0 { body } else { None },
-            );
+            let body = if col == 0 { body } else { None };
+            match witness.as_deref_mut() {
+                None => crate::hal_impl::idft_normalize_after_tail(
+                    module, res, res_base2k, res_k, res_offset, col, res_dft, col, a_base2k, body, None,
+                ),
+                Some(witness) => witness.round(res, col, &mut |res, taken| {
+                    crate::hal_impl::idft_normalize_after_tail(
+                        module, res, res_base2k, res_k, res_offset, col, res_dft, col, a_base2k, body, taken,
+                    )
+                }),
+            }
         }
     }
 
@@ -454,6 +460,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                             col,
                             a_base2k,
                             if col == 0 { body[i] } else { None },
+                            None,
                         );
                     }
                 }
@@ -472,6 +479,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                         addend(i),
                         body[i],
                         a_base2k,
+                        None,
                         scratch,
                     );
                 }

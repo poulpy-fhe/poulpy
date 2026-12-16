@@ -584,6 +584,7 @@ pub(crate) fn idft_normalize_ifma<R: Ring, E: poulpy_hal::execution::TaskExecuto
     a_col: usize,
     a_base2k: usize,
     addend: Option<(&VecZnxBackendRef<'_, NTT3x42Ifma, R>, usize)>,
+    witness: Option<poulpy_hal::layouts::RoundingWitness<'_, NTT3x42Ifma, R>>,
     tmp: &mut [u64],
 ) where
     NTT3x42Ifma: Ntt3x42IfmaDFTExecute<Ntt3x42IfmaTable<Primes42, R>> + Ntt3x42IfmaDFTExecute<Ntt3x42IfmaTableInv<Primes42, R>>,
@@ -591,7 +592,7 @@ pub(crate) fn idft_normalize_ifma<R: Ring, E: poulpy_hal::execution::TaskExecuto
     #[cfg(feature = "enable-rayon")]
     if E::is_parallel() && poulpy_cpu_rayon::RayonTaskExecutor::should_serialize_inner() {
         return idft_normalize_ifma::<R, poulpy_hal::execution::SerialTaskExecutor>(
-            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, tmp,
+            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, tmp,
         );
     }
     let n = a.n();
@@ -612,12 +613,12 @@ pub(crate) fn idft_normalize_ifma<R: Ring, E: poulpy_hal::execution::TaskExecuto
         poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), shape);
     #[cfg(feature = "enable-rayon")]
     if E::is_parallel() {
-        return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_par::<NTT3x42Ifma, crate::NTT3x42IfmaRayon, R>(
-            res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col,
+        return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_witness_par::<NTT3x42Ifma, crate::NTT3x42IfmaRayon, R>(
+            res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness,
         );
     }
-    poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<NTT3x42Ifma, R>(
-        res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col,
+    poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_witness_portable::<NTT3x42Ifma, R>(
+        res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness,
     );
 }
 
@@ -1186,6 +1187,7 @@ mod finish_tests {
                             1,
                             base2k,
                             (add_size != 0).then_some((&add_ref, 0)),
+                            None,
                             &mut scratch.arena(),
                         );
                         poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<
@@ -1318,6 +1320,7 @@ mod finish_tests {
                                         1,
                                         base2k,
                                         (add_size != 0).then_some((&add_ref, 0)),
+                                        None,
                                         &mut vec![0; 3 * n * 5],
                                     );
                                     poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<

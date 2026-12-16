@@ -32,6 +32,8 @@ pub mod circuit_bootstrapping;
 pub mod test_suite;
 
 pub mod api;
+#[cfg(feature = "capture")]
+pub mod capture;
 mod delegates;
 pub mod oep;
 pub mod reference;

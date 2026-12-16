@@ -28,6 +28,12 @@ CKKS setup uses `CKKSFloat` and always selects portable math, including when tha
 Its storage and arithmetic interfaces stay the same.
 See [`Cargo.toml`](Cargo.toml) for the target conditions.
 
+CKKS families use the [sealed core reference selection](../../poulpy-core/README.md).
+Capture declares each fixed constant or verifier plaintext once after successful materialization, in execution order.
+Shaped rounding declares its polynomial once per ring and radix.
+For direct PaCo use `reference::paco::paco_branch_encodings` with the original verifier input and a scheduled shift.
+The paired scratch query includes the temporary ciphertext for a nonzero shift.
+
 ## Setup reproducibility and cost
 
 For the built-in `f32`, `f64` and `Quad` implementations, finite setup results are reproducible across supported targets for a fixed Poulpy version and resolved dependency set.

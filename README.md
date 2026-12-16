@@ -26,6 +26,7 @@ The basis crates sit at the root of the repository, and the other crates are gro
 - **`poulpy-hal`**: a crate providing layouts and a trait-based hardware acceleration layer with open extension points, matching the API and types of spqlios-arithmetic. This crate does not provide concrete implementations other than the layouts (e.g. `VecZnx`, `VmpPmat`).
 - **`poulpy-core`**: a backend-agnostic crate implementing scheme-agnostic Module-LWE arithmetic for LWE, GLWE, GGLWE, and GGSW ciphertexts using **`poulpy-hal`**. It can be instantiated with any backend crate (e.g. `poulpy-cpu-portable`, `poulpy-cpu-avx`).
 - **`poulpy-mhe`**: a backend-agnostic multiparty homomorphic encryption crate built on **`poulpy-core`** and **`poulpy-hal`**: collective public, switching, automorphism, tensor and GGSW keys, collective key switching, and conversions between encryptions and additive shares.
+- **`poulpy-vhe`**: a backend-agnostic verifiable homomorphic encryption crate built on **`poulpy-hal`**: circuits stating the arithmetic a computation runs, commitments to secrets, and the proving and verifying operations a proof system implements. It is not published to crates.io yet.
 
 ### [`schemes/`](schemes): FHE schemes on top of core
 
@@ -46,6 +47,8 @@ The basis crates sit at the root of the repository, and the other crates are gro
 - **`poulpy-cpu-avx`**: an AVX2/FMA accelerated CPU implementation of **`poulpy-hal`**, exposing `FFT64Avx`, `NTT4x30Avx`, and their optional Rayon-scheduled variants (`enable-rayon`).
 - **`poulpy-cpu-avx512`**: an AVX-512 accelerated CPU implementation of **`poulpy-hal`**, exposing `FFT64Avx512`, `NTT4x30Avx512`, and `NTT3x42Ifma` (`enable-ifma`), plus `FFT64Avx512Rayon` and `NTT4x30Avx512Rayon` (`enable-rayon`) and `NTT3x42IfmaRayon` (`enable-rayon` with `enable-ifma`).
 - **`poulpy-cpu-arm`**: a NEON/ASIMD accelerated CPU implementation of **`poulpy-hal`** for AArch64, exposing `FFT64Neon`, `NTT4x30Neon`, and their optional Rayon-scheduled variants (`enable-rayon`).
+- **`poulpy-vhe-oracle`**: an unpublished, transparent proof system for **`poulpy-vhe`**, whose proofs hold the values its sessions are fed and whose verifier evaluates the circuit in the arithmetic of **`poulpy-cpu-oracle`**. It defines the statements a proof system is tested against.
+- **`poulpy-vhe-tracer`**: an unpublished, symbolic implementation of **`poulpy-hal`** that computes nothing: a computation run on it renders the circuit a proof of it states.
 - **`poulpy-gpu-portable`**: a GPU implementation of **`poulpy-hal`** on CubeCL, exposing `NTT4x30Cuda` (`enable-cuda`), `NTT4x30Hip` (`enable-hip`) and `NTT4x30Wgpu` (`enable-metal`, `enable-vulkan`, `enable-wgpu`).
 
 ### [`tools/`](tools): workspace tooling
@@ -62,14 +65,15 @@ The basis crates sit at the root of the repository, and the other crates are gro
 
 ```
 poulpy-hal                  ← hardware abstraction: layouts and operation traits
-└── poulpy-core              ← scheme-agnostic Module-LWE arithmetic (LWE, GLWE, GGLWE, GGSW)
-    ├── poulpy-ckks           ← leveled CKKS evaluator
-    │   ├── poulpy-blas        ← encrypted matrix arithmetic (JKLS)
-    │   ├── poulpy-libm        ← CKKS math functions (libm-style)
-    │   └── poulpy-resnet20    ← encrypted ResNet-20 on CIFAR-10 (example)
-    ├── poulpy-bin-fhe        ← binary / gate-level FHE
-    ├── poulpy-gbfv           ← GBFV, BFV over a ring-element plaintext modulus
-    └── poulpy-mhe            ← multiparty HE
+├── poulpy-core              ← scheme-agnostic Module-LWE arithmetic (LWE, GLWE, GGLWE, GGSW)
+│   ├── poulpy-ckks           ← leveled CKKS evaluator
+│   │   ├── poulpy-blas        ← encrypted matrix arithmetic (JKLS)
+│   │   ├── poulpy-libm        ← CKKS math functions (libm-style)
+│   │   └── poulpy-resnet20    ← encrypted ResNet-20 on CIFAR-10 (example)
+│   ├── poulpy-bin-fhe        ← binary / gate-level FHE
+│   ├── poulpy-gbfv           ← GBFV, BFV over a ring-element plaintext modulus
+│   └── poulpy-mhe            ← multiparty HE
+└── poulpy-vhe               ← verifiable HE: circuits, commitments, proofs
 
 poulpy-cpu-portable         ← portable scalar backend
 poulpy-cpu-oracle           ← independent scalar oracle for correctness tests
@@ -78,6 +82,8 @@ poulpy-cpu-avx              ← AVX2/FMA-accelerated backend
 poulpy-cpu-avx512           ← AVX-512/IFMA-accelerated backend
 poulpy-cpu-arm              ← NEON/ASIMD-accelerated backend (AArch64)
 poulpy-gpu-portable         ← GPU backend (CUDA, HIP, Metal, Vulkan through CubeCL)
+poulpy-vhe-oracle           ← transparent proof system for correctness tests
+poulpy-vhe-tracer           ← symbolic backend that renders the circuit of a computation
 ```
 
 Backend crates (`poulpy-cpu-portable`, `poulpy-cpu-avx`, `poulpy-cpu-avx512`, `poulpy-cpu-arm`, …) implement the open extension points defined in `poulpy_hal::oep`. Core, CKKS, BLAS, binary-FHE and GBFV keep concrete backend wiring in backend crates. Each layer provides explicit operation contracts, reusable reference algorithms and caller-selected parity suites.

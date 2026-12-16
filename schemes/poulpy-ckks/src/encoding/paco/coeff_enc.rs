@@ -255,13 +255,7 @@ where
             *re_slot = value.re;
             *im_slot = value.im;
         }
-        let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(plan.half_n(), base2k, k_pt.into());
-        pt.set_meta_checked(GLWEPlaintextMeta {
-            scale: Scale::Log(log_delta),
-            slots: SlotsKind::Complex,
-            log_sparsity: 0,
-            slot_layout: SlotLayout::Full,
-        })?;
+        let mut pt = paco_beta_plaintext(module, plan, base2k)?;
         encoding_values[..re.len()].copy_from_slice(&re);
         encoding_values[re.len()..].copy_from_slice(&im);
         encoding_buffer.copy_from_host::<BE>(&encoding_values);
@@ -274,6 +268,23 @@ where
             values.len()
         )
     })
+}
+
+/// Allocates one dense public beta column at its branch scale and precision.
+pub fn paco_beta_plaintext<BE: Backend>(module: &Module<BE>, plan: &PaCoPlan, base2k: Base2K) -> Result<CKKSPlaintextOwned<BE>> {
+    let width = plan
+        .log_delta_bsk()
+        .checked_add(plan.log_beta_budget())
+        .context("PaCo beta precision overflow")?;
+    ensure!(u32::try_from(width).is_ok(), "PaCo beta precision exceeds the layout width");
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(plan.half_n(), base2k, width.into());
+    pt.set_meta_checked(GLWEPlaintextMeta {
+        scale: Scale::Log(plan.log_delta_bsk()),
+        slots: SlotsKind::Complex,
+        log_sparsity: 0,
+        slot_layout: SlotLayout::Full,
+    })?;
+    Ok(pt)
 }
 
 /// Reads column `col` of a host-accessible GLWE data buffer as balanced

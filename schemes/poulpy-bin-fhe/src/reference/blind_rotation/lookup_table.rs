@@ -118,6 +118,13 @@ where
 
     for a in res.data.iter_mut() {
         let mut a_data = <VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendMut<BE>>::to_backend_mut(a.data_mut());
+        BE::declare_encoded(
+            module,
+            poulpy_hal::layouts::EncodedRole::Constant,
+            res.base2k.into(),
+            &mut a_data,
+            0,
+        );
         module.vec_znx_normalize_assign(res.base2k.into(), res.k.as_usize(), 0, &mut a_data, 0, &mut scratch.borrow());
     }
 

@@ -81,9 +81,22 @@ This module provides a link between the open extension points and public API, fo
 
 ---------
 
+### **poulpy-hal/capture**
+
+Behind the opt-in `capture` feature. `Capturing<B>` is a backend with the storage, the module handle and the kernels of `B`: a computation generic over its backend runs on it step for step as on `B` and writes the same bits. Its normalizations, its gadget decomposition and its noise addition also report what they wrote to the `Tap` that `capture` installs for a run, so that a value inside a computation can be read where the computation holds it, with no change to the computation. A normalization of a sum on wide words first asks the tap what it takes of the rounding, the sum or its carry, into columns of the tap that the kernel of `B` writes. `poulpy-vhe` fills the trace of a proof this way, and `poulpy-core` runs its operations on it. The forwarding of the kernels is generated from the extension points by `tools/gen_capture_forwarding.py`.
+
+Encoders declare fixed setup as `EncodedRole::Constant` and verifier plaintexts as `EncodedRole::Plaintext`.
+Use `report_constant` for repeated public polynomials and `Tap::constants` to reuse their storage.
+Reports suspend both ring installations until they return or unwind.
+Both narrow noise paths notify `noised` once with a `sampled` fallback.
+Wide noise reports directly through `sampled`.
+
+
+---------
+
 ### **poulpy-hal/prng** and **poulpy-hal/sampling**
 
-`sampling` defines the laws of secrets (`Distribution`) and noise (`Noise`), with the checks every implementation of the sampling operations runs first (`Distribution::check_fill`, `Noise::check_add`). `prng` defines the `PRNG` trait the sampling laws read their streams from, the PRNG `ChaCha8`, and `STREAM_CHUNK`, the coefficients one stream serves. The laws themselves, the integers a PRNG, a seed, a law and a degree give, are part of the `api` documentation.
+`sampling` defines the laws of secrets (`Distribution`) and noise (`Noise`), with the checks every implementation of the sampling operations runs first (`Distribution::check_fill`, `Noise::check_add`). `prng` defines the `PRNG` trait the sampling laws read their streams from, the PRNGs `ChaCha8` and `Poseidon2`, the permutation of the second over the Goldilocks field (`prng::poseidon2`), and `STREAM_CHUNK`, the coefficients one stream serves. A `Source` draws under `ChaCha8`, or under the PRNG `Source::with_prng` names. The laws themselves, the integers a PRNG, a seed, a law and a degree give, are part of the `api` documentation.
 
 
 ---------

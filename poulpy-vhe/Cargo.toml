@@ -1,0 +1,16 @@
+[package]
+name = "poulpy-vhe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+readme = "README.md"
+description = "A backend-agnostic crate implementing verifiable homomorphic encryption"
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/poulpy-vhe"
+
+[dependencies]
+bumpalo = {workspace = true}
+dashu-int = {workspace = true}
+poulpy-hal = {workspace = true, features = ["capture"]}
+byteorder = {workspace = true}

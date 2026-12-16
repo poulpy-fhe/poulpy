@@ -5,8 +5,8 @@ use super::helpers::{
     assert_precision, assert_precision_for_log_delta, ckks_decrypt_decode, ckks_decrypt_with_prec, ckks_encrypt,
     ckks_encrypt_with_prec, ckks_spec, download_pt, gen_sk, quantized_slots, refused_before_scratch, test_vector_1,
 };
+use super::parity::helpers::snapshot;
 use super::parity::helpers::with_scratch;
-use super::parity::helpers::{Snapshot, snapshot};
 use super::parity::{
     helpers::{fixture_ciphertext, fixture_plaintext},
     layout,
@@ -740,8 +740,8 @@ pub fn test_encrypt_sk_rejects_plaintext_base2k_mismatch<BE, F, E>(
 }
 
 /// `ckks_encrypt_sk` refuses on its full query, which it leaves untouched, a plaintext of a degree the ciphertext's
-/// is not a multiple of, a plaintext wider than the budget aligns, an arena a byte short, then in the first
-/// encryption it makes a secret of another rank or an unset one, the ciphertext and both sources unchanged.
+/// is not a multiple of, a plaintext wider than the budget aligns, an arena a byte short,
+/// a secret of another rank or an unset one, the ciphertext and both sources unchanged.
 pub fn test_encrypt_sk_refuses_before_scratch<BE, F, E>(
     params: CKKSTestParams,
     module: &Module<BE>,
@@ -836,11 +836,7 @@ pub fn test_encrypt_sk_refuses_before_scratch<BE, F, E>(
         (&other_rank, "the ciphertext rank differs from the secret's rank"),
         (&unset, "glwe secret distribution is NONE (have you prepared the key?)"),
     ] {
-        // The core encryption's borrow of the ciphertext clears its estimate before refusing.
-        let before = Snapshot {
-            noise: None,
-            ..snapshot::<BE, _, Standard>(&ct)
-        };
+        let before = snapshot::<BE, _, Standard>(&ct);
         let (mut xe, mut xa) = sources();
         assert_refuses_before_scratch::<BE>(bytes, message, |s| {
             let _ = module.ckks_encrypt_sk(&mut ct, &pt, secret, &mut xe, &mut xa, s);

@@ -7,8 +7,8 @@
 
 use crate::layouts::{operand_degree, pairs};
 use crate::{
-    Distribution, GLWENormalize, GetDistribution, GetDistributionMut, Noise, ScratchArenaTakeGLWEPlaintext,
-    ScratchArenaTakeGLWESecretPrepared, ScratchArenaTakeGLWESecretTensor,
+    Distribution, GetDistribution, GetDistributionMut, Noise, ScratchArenaTakeGLWEPlaintext, ScratchArenaTakeGLWESecretPrepared,
+    ScratchArenaTakeGLWESecretTensor,
     api::{GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESecretTensorBytesOf},
     fresh_noise_model::{PublicKeyBodyNoise, public_key_encryption_noise, public_key_sample_precision},
     layouts::{
@@ -50,7 +50,7 @@ pub(crate) fn glwe_public_key_generate_tmp_bytes_derived<BE: EncryptionImpl<Rg>,
     infos: &A,
 ) -> usize {
     operand_degree(module.n(), &[infos.n()]);
-    BE::glwe_encrypt_sk_tmp_bytes(module, infos).max(module.glwe_normalize_tmp_bytes())
+    BE::glwe_encrypt_sk_tmp_bytes(module, infos)
 }
 
 pub(crate) fn glwe_public_key_generate_derived<BE, R, S, Rg: Ring>(
@@ -87,7 +87,6 @@ pub(crate) fn glwe_public_key_generate_derived<BE, R, S, Rg: Ring>(
         for l in 0..pk.rank().as_usize() {
             let mut entry = GLWEPublicKeyAtViewMut::<BE, Rg>::at_view_mut(&mut pk, l);
             BE::glwe_encrypt_zero_sk(module, &mut entry, sk, source_xe, source_xa, scratch);
-            module.glwe_normalize_assign(&mut entry, scratch);
         }
         scratch.wipe(tmp_bytes);
     }

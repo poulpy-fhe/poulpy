@@ -8,4 +8,11 @@ pub use linear_transformation::{
     ckks_linear_transformation_encode_tmp_bytes,
 };
 pub use paco::coeff_enc::ckks_paco_coeff_encodings_host;
+pub use paco::staged::{paco_coeff_encodings_staged_host, paco_coeff_encodings_staged_tmp_bytes};
 pub use ship::coeff_enc::ckks_ship_coeff_encodings_host;
+pub use ship::staged::{ship_coeff_encodings_staged_host, ship_coeff_encodings_staged_tmp_bytes};
+
+pub(crate) use linear_transformation::encode_diagonals_with_role;
+
+#[doc(hidden)]
+pub use paco::{coeff_enc::paco_beta_plaintext, staged::with_paco_coefficients};

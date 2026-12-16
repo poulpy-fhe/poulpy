@@ -1,0 +1,33 @@
+[package]
+name = "poulpy-vhe-tracer"
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+readme = "README.md"
+description = "Symbolic backend for Poulpy: runs a computation on layouts and renders the circuit a proof states"
+repository.workspace = true
+homepage.workspace = true
+
+[features]
+enable-core = ["dep:poulpy-core"]
+enable-ckks = ["enable-core", "dep:poulpy-ckks"]
+enable-bin-fhe = ["enable-core", "dep:poulpy-bin-fhe"]
+
+[dependencies]
+poulpy-bin-fhe = {workspace = true, optional = true}
+poulpy-ckks = {workspace = true, optional = true}
+poulpy-core = {workspace = true, optional = true}
+poulpy-hal = {workspace = true}
+poulpy-vhe = {workspace = true}
+
+[dev-dependencies]
+poulpy-bin-fhe = {workspace = true, features = ["capture"]}
+poulpy-ckks = {workspace = true, features = ["capture"]}
+poulpy-cpu-oracle = {workspace = true}
+poulpy-core = {workspace = true, features = ["vhe"]}
+poulpy-cpu-portable = {workspace = true, features = ["enable-ckks","enable-bin-fhe"]}
+poulpy-vhe-oracle = {workspace = true}
+
+[lib]
+doctest = false

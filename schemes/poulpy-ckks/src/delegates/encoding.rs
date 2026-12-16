@@ -1,6 +1,6 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::IntPolyInfos;
-use poulpy_hal::layouts::{Backend, Module, Ring};
+use poulpy_hal::layouts::{Backend, EncodedRole, Module, Ring};
 
 use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, SetCKKSInfos,
@@ -14,12 +14,12 @@ where
     BE: Backend + CKKSEncodingImpl<F, Rg>,
     F: CKKSEncodingScalar,
 {
-    fn ckks_encode_slots_into<P, C>(&self, pt: &mut P, slots: &mut C) -> Result<()>
+    fn ckks_encode_slots_with_role<P, C>(&self, pt: &mut P, slots: &mut C, role: EncodedRole) -> Result<()>
     where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
         C: CKKSEncodingBufferToBackendMut<BE, F>,
     {
-        BE::ckks_encode_slots_into(self, pt, slots)
+        BE::ckks_encode_slots_with_role(self, pt, slots, role)
     }
 
     fn ckks_decode_slots_into<P, C>(&self, pt: &P, slots: &mut C) -> Result<()>
@@ -30,12 +30,12 @@ where
         BE::ckks_decode_slots_into(self, pt, slots)
     }
 
-    fn ckks_encode_coeffs_into<P, C>(&self, pt: &mut P, coeffs: &C) -> Result<()>
+    fn ckks_encode_coeffs_with_role<P, C>(&self, pt: &mut P, coeffs: &C, role: EncodedRole) -> Result<()>
     where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
         C: CKKSEncodingBufferToBackendRef<BE, F>,
     {
-        BE::ckks_encode_coeffs_into(self, pt, coeffs)
+        BE::ckks_encode_coeffs_with_role(self, pt, coeffs, role)
     }
 
     fn ckks_decode_coeffs_into<P, C>(&self, pt: &P, coeffs: &mut C) -> Result<()>

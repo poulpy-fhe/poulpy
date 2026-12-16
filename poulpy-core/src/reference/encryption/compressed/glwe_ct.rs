@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use poulpy_hal::{
-    api::{VecZnxCopy, VecZnxNormalize},
+    api::VecZnxCopy,
     layouts::{Backend, Module, Ring, ScratchArena, Standard},
     source::{PublicSeed, Source},
 };
@@ -51,7 +51,7 @@ pub trait GLWECompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
 
 impl<BE: Backend, Rg: Ring> GLWECompressedEncryptSkReference<BE, Rg> for Module<BE>
 where
-    Self: GLWEEncryptSkInternal<BE, Rg> + GLWEEncryptSk<BE, Rg> + GLWEFill<BE, Rg> + VecZnxCopy<BE, Rg> + VecZnxNormalize<BE, Rg>,
+    Self: GLWEEncryptSkInternal<BE, Rg> + GLWEEncryptSk<BE, Rg> + GLWEFill<BE, Rg> + VecZnxCopy<BE, Rg>,
 {
     fn glwe_compressed_encrypt_sk_tmp_bytes_reference<A>(&self, infos: &A) -> usize
     where
@@ -140,7 +140,7 @@ where
 
             let tmp_bytes: usize = self.glwe_compressed_encrypt_sk_tmp_bytes_reference(&res_backend);
             {
-                let (base2k, size): (usize, usize) = (res_backend.base2k().into(), res_backend.size());
+                let base2k = res_backend.base2k().into();
                 let (mut full_ct, mut scratch_1) = scratch.borrow().take_glwe_scratch(&res_backend);
                 self.glwe_fill_mask_from_seed(&mut full_ct, seed_xa);
                 self.glwe_encrypt_sk_internal(
@@ -152,19 +152,7 @@ where
                     source_xe,
                     &mut scratch_1,
                 );
-                // Without a plaintext the internal leaves the body unnormalized.
-                let full_ct_ref = full_ct.to_backend_ref();
-                self.vec_znx_normalize(
-                    &mut res_backend.data,
-                    base2k,
-                    size * base2k,
-                    0,
-                    0,
-                    &full_ct_ref.data,
-                    base2k,
-                    0,
-                    &mut scratch_1,
-                );
+                self.vec_znx_copy(&mut res_backend.data, 0, &full_ct.to_backend_ref().data, 0);
             }
             scratch.wipe(tmp_bytes);
         }

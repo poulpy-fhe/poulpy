@@ -1,7 +1,7 @@
 use poulpy_hal::{
     layouts::{
-        Module, Ring, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
-        VecZnxBigBackendRef,
+        Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
+        VecZnxBigBackendMut, VecZnxBigBackendRef, assert_normalize_witness,
     },
     oep::{HalSamplingImpl, HalVecZnxBigImpl},
     prng::{ChaCha8, PRNGId},
@@ -10,12 +10,14 @@ use poulpy_hal::{
 };
 
 use super::operand::{
-    automorphism_map, big_column_mut, big_column_ref, column_mut, column_ref, empty_like, permute_assign, scalar_column,
+    TakenColumns, automorphism_map, big_column_mut, big_column_ref, column_mut, column_ref, empty_like, permute_assign,
+    scalar_column,
 };
+use super::sampling::UNSAMPLED;
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
-    znx::{Term, col_weighted_sum, inner_sum, lincomb, normalize, permute, scalar_product},
+    znx::{Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product},
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
@@ -219,6 +221,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         0
     }
 
+    /// The witness in the launch that normalizes: the kernel writes the output and, from the same walk of each
+    /// coefficient, the quotient and the remainder of a carry, or the limbs of the sum, which is the source.
     fn vec_znx_big_normalize(
         _module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, R>,
@@ -229,15 +233,39 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBigBackendRef<'_, Self, R>,
         a_base2k: usize,
         a_col: usize,
+        witness: Option<RoundingWitness<'_, Self, R>>,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let Some(res) = column_mut(res, res_col) else { return };
+        let Some(witness) = witness else {
+            let Some(res) = column_mut(res, res_col) else { return };
+            let a = big_column_ref(a, a_col).unwrap_or_else(|| {
+                let mut empty = empty_like(&res);
+                empty.words = 2;
+                empty
+            });
+            return normalize::<RT>(&res, res_base2k, res_k, res_offset, &a, a_base2k);
+        };
+        assert_normalize_witness(&witness, a.n());
+        assert!(res.n() == a.n(), "vec_znx_big_normalize: res.n() != a.n()");
+        assert!(res_col < res.cols(), "vec_znx_big_normalize: res_col out of range");
+        // A witness without storage has degree zero: there is no coefficient to round.
+        let Some(columns) = TakenColumns::of(&witness) else { return };
+        let res = column_mut(res, res_col).unwrap_or_else(|| columns.no_destination());
         let a = big_column_ref(a, a_col).unwrap_or_else(|| {
             let mut empty = empty_like(&res);
             empty.words = 2;
             empty
         });
-        normalize::<RT>(&res, res_base2k, res_k, res_offset, &a, a_base2k);
+        normalize_taking::<RT>(&res, res_base2k, res_k, res_offset, columns.taken(), &a, a_base2k);
+    }
+
+    fn vec_znx_big_normalize_carry_tmp_bytes(
+        _module: &Module<Self>,
+        _res_size: usize,
+        _quotient_size: usize,
+        _remainder_size: usize,
+    ) -> usize {
+        0
     }
 
     fn vec_znx_big_automorphism(
@@ -285,6 +313,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
+            PRNGId::Poseidon2 => unreachable!("{UNSAMPLED}"),
         }
     }
 }

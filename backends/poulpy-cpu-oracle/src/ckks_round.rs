@@ -7,6 +7,7 @@ pub(crate) fn shaped_round_correction<BE, Rg>(
     low: &VecZnxBackendRef<'_, BE, Rg>,
     profile: &ShapingProfile<Rg>,
     lambda: usize,
+    observe: impl FnOnce(VecZnxBackendRef<'_, BE, Rg>, VecZnxBackendRef<'_, BE, Rg>),
 ) where
     BE: Backend<ZnxWord = i64>,
     Rg: Ring,
@@ -24,6 +25,7 @@ pub(crate) fn shaped_round_correction<BE, Rg>(
         "ckks_shaped_round_correction: invalid shaping depth or degree"
     );
     let c = low.at(0, 0);
+    assert!(!c.contains(&i64::MIN), "shaping input cannot be negated");
     // The shift and the inverse, recomputed from `U` rather than read from the profile under test.
     let (coefficients, inverse) = shaping_and_inverse(profile);
     // The conjugate-invariant ring computes in `Z[X]/(X^(2n)+1)` on the
@@ -43,8 +45,7 @@ pub(crate) fn shaped_round_correction<BE, Rg>(
     let m = ambient_c.len();
     let stride = m / coefficients.len();
     let mask = (1u64 << lambda) - 1;
-    let h = h.at_mut(0, 0);
-    for (i, out) in h.iter_mut().enumerate() {
+    for (i, out) in h.at_mut(0, 0).iter_mut().enumerate() {
         let mut sum = 0u64;
         for (j, &coefficient) in inverse.iter().enumerate() {
             let shift = j * stride;
@@ -57,7 +58,7 @@ pub(crate) fn shaped_round_correction<BE, Rg>(
         }
         *out = ((sum & mask) as i64) << (64 - lambda) >> (64 - lambda);
     }
-    let ambient_h = unfold(h);
+    let ambient_h = unfold(h.at(0, 0));
     for (i, out) in carry.at_mut(0, 0).iter_mut().enumerate() {
         let mut product = 0i128;
         for (j, &coefficient) in coefficients.iter().enumerate() {
@@ -65,7 +66,14 @@ pub(crate) fn shaped_round_correction<BE, Rg>(
             let term = coefficient as i128 * ambient_h[(i + m - shift) % m] as i128;
             product += if i >= shift { term } else { -term };
         }
-        *out = ((c[i] as i128 - product) >> lambda) as i64;
+        *out = i64::try_from(product).expect("shaping product fits at the profile pass depth");
+    }
+    observe(
+        poulpy_hal::layouts::vec_znx_backend_ref_from_mut::<BE, Rg>(h),
+        poulpy_hal::layouts::vec_znx_backend_ref_from_mut::<BE, Rg>(carry).window_limbs(0, 1, 1),
+    );
+    for (out, &value) in carry.at_mut(0, 0).iter_mut().zip(c) {
+        *out = ((value as i128 - *out as i128) >> lambda) as i64;
     }
     for (out, &value) in carry.at_mut(0, 1).iter_mut().zip(c) {
         *out = -value;
@@ -183,4 +191,13 @@ mod tests {
         assert_eq!(coefficients, want, "{unit:?}, invariant = {invariant}");
         assert_eq!(inverse, profile.inverse(), "{unit:?}, invariant = {invariant}");
     }
+}
+
+#[test]
+fn ntt4x30_shaping_observer() {
+    use poulpy_ckks::test_suite::round::test_shaping_observer;
+    use poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
+    let m = Module::<crate::NTT4x30Oracle>::new(64);
+    test_shaping_observer::<_, Standard>(&m);
+    test_shaping_observer::<_, ConjugateInvariant>(&m);
 }

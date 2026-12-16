@@ -98,6 +98,8 @@ use std::ops::Neg;
 
 pub mod api;
 pub mod approximation;
+#[cfg(feature = "capture")]
+mod capture;
 pub(crate) mod cosine;
 mod delegates;
 pub mod reference;

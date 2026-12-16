@@ -74,7 +74,8 @@ pub fn test_glwe_packing<BE: crate::test_suite::noise::TestBackend + crate::oep:
         (module)
             .glwe_encrypt_sk_tmp_bytes(&glwe_out_infos)
             .max((module).glwe_automorphism_key_encrypt_sk_tmp_bytes(&key_infos))
-            .max(module.glwe_automorphism_key_prepare_tmp_bytes(&key_infos)),
+            .max(module.glwe_automorphism_key_prepare_tmp_bytes(&key_infos))
+            .max(module.glwe_noise_tmp_bytes(&glwe_out_infos)),
     );
 
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord> = module.glwe_secret_alloc_from_infos(&glwe_out_infos);

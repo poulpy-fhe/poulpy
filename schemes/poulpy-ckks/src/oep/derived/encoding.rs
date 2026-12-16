@@ -16,7 +16,8 @@ use crate::{
 /// Plan-cache key of the encoding plans at precision `F` on ring `Rg`.
 struct CKKSEncodingPlanKey<F, Rg>(std::marker::PhantomData<fn() -> (F, Rg)>);
 
-fn validate_coefficients<P: GLWEInfos>(op: &'static str, max_n: usize, pt: &P, coeff_count: usize) -> Result<()> {
+/// Checks a coefficient encoder destination before materialization.
+pub fn validate_coefficients<P: GLWEInfos>(op: &'static str, max_n: usize, pt: &P, coeff_count: usize) -> Result<()> {
     let n = pt.n().as_usize();
     ckks_ensure_operand!(op, pt.rank().as_usize() == 0, "CKKS plaintext encoding expects rank zero");
     ckks_ensure_operand!(op, n <= max_n, "plaintext degree {n} exceeds module capacity {max_n}");
@@ -42,6 +43,14 @@ fn validate_transform(op: &'static str, max_n: usize, len: usize) -> Result<()> 
     Ok(())
 }
 
+/// Checks a slot encoder destination and returns its coefficient count.
+pub fn validate_slots<BE: Backend, Rg: Ring>(module: &Module<BE>, pt: &impl GLWEInfos, len: usize) -> Result<usize> {
+    validate_transform("ckks_encode_slots_into", 2 * module.ckks_max_slots::<Rg>(), len)?;
+    let count = slot_coeff_count::<_, Rg>(module, len);
+    validate_coefficients("ckks_encode_slots_into", module.max_n(), pt, count)?;
+    Ok(count)
+}
+
 fn prefix<'a, BE: Backend + 'a, F>(
     buf: &'a mut CKKSEncodingBufferBackendMut<'_, BE, F>,
     len: usize,
@@ -60,9 +69,7 @@ where
     P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     C: CKKSEncodingBufferToBackendMut<BE, F>,
 {
-    validate_transform("ckks_encode_slots_into", 2 * module.ckks_max_slots::<Rg>(), slots.len())?;
-    let count = slot_coeff_count::<_, Rg>(module, slots.len());
-    validate_coefficients("ckks_encode_slots_into", module.max_n(), pt, count)?;
+    let count = validate_slots::<BE, Rg>(module, pt, slots.len())?;
     BE::ckks_encoding_buffer_slots_to_coeffs_assign(module, slots)?;
     BE::ckks_encode_coeffs_into(module, pt, &prefix(&mut slots.to_backend_mut(), count))
 }

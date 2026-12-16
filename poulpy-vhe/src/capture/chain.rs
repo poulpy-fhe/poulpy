@@ -1,0 +1,261 @@
+//! Replay of a computation that reports columns in both rings.
+
+use std::sync::Arc;
+
+use poulpy_hal::{
+    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
+    capture::{Capturing, ColumnEvent, RoundingShape, Tap, capture_pair},
+    layouts::{Backend, ConjugateInvariant, Module, RoundingWitness, ScratchOwned, Standard, VecZnxBackendRef},
+    oep::{HalVecZnxBigImpl, HalVecZnxImpl},
+    sampling::Noise,
+    source::PrivateSeed,
+};
+
+use crate::{
+    capture::{ChainReplayPlan, TraceTap},
+    layouts::{ByRing, CircuitChainBlock, MixedChain, Rounding, Trace},
+};
+
+/// The captured columns and rounding witnesses of a mixed-ring chain in block order.
+pub type BlockTrace<BE> = ByRing<Trace<BE, Standard>, Trace<BE, ConjugateInvariant>>;
+
+// Shared by exactly the blocks whose local plans and map pairings were checked together.
+pub(crate) struct ReplayRoute {
+    order: Vec<usize>,
+    pub(crate) blocks: Arc<[CircuitChainBlock]>,
+}
+
+pub(crate) fn checked_route<BE: Backend>(traces: &[BlockTrace<BE>]) -> Option<&ReplayRoute> {
+    let mut shared = None;
+    for (i, trace) in traces.iter().enumerate() {
+        let route = match trace {
+            ByRing::Standard(t) => &t.route,
+            ByRing::Invariant(t) => &t.route,
+        };
+        if let Some((block, route)) = route {
+            assert!(
+                *block == i && route.blocks.len() == traces.len(),
+                "wrong replay block position"
+            );
+            if i == 0 {
+                shared = Some(route);
+            }
+            assert!(
+                shared.is_some_and(|first| Arc::ptr_eq(first, route)),
+                "mixed replay allocations"
+            );
+        } else {
+            assert!(shared.is_none(), "mixed replay allocations");
+        }
+    }
+    shared.map(Arc::as_ref)
+}
+
+impl ChainReplayPlan {
+    fn allocate_checked<BE: Backend>(
+        &self,
+        chain: &MixedChain,
+        i: usize,
+        kept: Rounding,
+        route: Arc<ReplayRoute>,
+    ) -> BlockTrace<BE> {
+        let plan = &self.plans[i];
+        let mut trace = match chain.circuit(i) {
+            ByRing::Standard(c) => ByRing::Standard(Trace::allocate(c, chain.widths(i), kept, Some(plan))),
+            ByRing::Invariant(c) => ByRing::Invariant(Trace::allocate(c, chain.widths(i), kept, Some(plan))),
+        };
+        match &mut trace {
+            ByRing::Standard(t) => t.route = Some((i, route)),
+            ByRing::Invariant(t) => t.route = Some((i, route)),
+        }
+        trace
+    }
+
+    /// Allocates each block's trace at its raw product and replay layouts.
+    ///
+    /// # Panics
+    ///
+    /// If the block counts differ or any replay schedule or the routing of the chain is invalid.
+    pub fn allocate<BE: Backend>(&self, _module: &Module<BE>, chain: &MixedChain, kept: Rounding) -> Vec<BlockTrace<BE>> {
+        self.allocate_traces(chain, kept, None)
+    }
+
+    /// Like [`Self::allocate`], with one slice of manual internal value indices per block.
+    /// Each slice follows [`Trace::alloc_for_replay_with_manual`].
+    ///
+    /// # Panics
+    ///
+    /// If the block counts differ or any replay schedule or manual list is invalid.
+    pub fn allocate_with_manual<BE: Backend>(
+        &self,
+        _module: &Module<BE>,
+        chain: &MixedChain,
+        kept: Rounding,
+        manual: &[&[usize]],
+    ) -> Vec<BlockTrace<BE>> {
+        self.allocate_traces(chain, kept, Some(manual))
+    }
+
+    fn allocate_traces<BE: Backend>(
+        &self,
+        chain: &MixedChain,
+        kept: Rounding,
+        manual: Option<&[&[usize]]>,
+    ) -> Vec<BlockTrace<BE>> {
+        self.validate(chain, kept, manual);
+        let route = Arc::new(ReplayRoute {
+            order: self.order.clone(),
+            blocks: Arc::clone(chain.block_schedule()),
+        });
+        (0..self.plans.len())
+            .map(|i| self.allocate_checked(chain, i, kept, route.clone()))
+            .collect()
+    }
+}
+
+struct Routed<'a, BE: Backend> {
+    module: &'a Module<BE>,
+    traces: &'a mut [BlockTrace<BE>],
+    plan: &'a ChainReplayPlan,
+    position: usize,
+}
+
+impl<BE: Backend> Routed<'_, BE> {
+    fn block(&self) -> usize {
+        *self.plan.order.get(self.position).expect("unexpected mixed replay event")
+    }
+}
+
+macro_rules! route {
+    ($ring:ty, $variant:ident) => {
+        impl<BE: Backend + HalVecZnxImpl<$ring> + HalVecZnxBigImpl<$ring>> Tap<BE, $ring> for Routed<'_, BE>
+        where
+            Module<BE>: VecZnxBigAlloc<BE>,
+            ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+        {
+            fn constants(&mut self) -> Option<&mut poulpy_hal::capture::PublicConstants> {
+                // A polynomial can recur after crossing a block boundary within the same ring.
+                self.traces.iter_mut().find_map(|trace| match trace {
+                    ByRing::$variant(t) => Some(&mut t.constants),
+                    _ => None,
+                })
+            }
+            fn host_constant(&mut self, m: &Module<BE>, base2k: usize, words: &[i64])
+            where
+                BE: Backend<ZnxWord = i64>,
+            {
+                let i = self.block();
+                let ByRing::$variant(t) = &mut self.traces[i] else {
+                    panic!("wrong replay ring")
+                };
+                TraceTap::resume(self.module, t, &self.plan.plans[i]).host_constant(m, base2k, words);
+                self.position += 1;
+            }
+            fn host_column(&mut self, m: &Module<BE>, kind: ColumnEvent, n: usize, word: &dyn Fn(usize) -> i64)
+            where BE: Backend<ZnxWord = i64>,
+            {
+                let i = self.block();
+                let ByRing::$variant(t) = &mut self.traces[i] else {
+                    panic!("wrong replay ring")
+                };
+                TraceTap::resume(self.module, t, &self.plan.plans[i]).host_column(m, kind, n, word);
+                self.position += 1;
+            }
+            fn witnesses(&self) -> bool {
+                self.plan.order.get(self.position).is_some_and(|&i| {
+                    matches!(
+                        &self.traces[i],
+                        ByRing::$variant(t) if t.kept() != Rounding::Values && t.progress.remaining != 0
+                    )
+                })
+            }
+            fn witness(&mut self, shape: &RoundingShape) -> Option<RoundingWitness<'_, BE, $ring>> {
+                let i = self.block();
+                let ByRing::$variant(t) = &mut self.traces[i] else {
+                    panic!("wrong replay ring")
+                };
+                TraceTap::resume(self.module, t, &self.plan.plans[i]).into_witness(shape)
+            }
+            fn column(&mut self, m: &Module<BE>, kind: ColumnEvent, v: &VecZnxBackendRef<'_, BE, $ring>, col: usize) {
+                let i = self.block();
+                let ByRing::$variant(t) = &mut self.traces[i] else {
+                    panic!("wrong replay ring")
+                };
+                TraceTap::resume(self.module, t, &self.plan.plans[i]).column(m, kind, v, col);
+                self.position += 1;
+            }
+            fn sampled(&mut self, m: &Module<BE>, shape: (usize, usize), b: usize, k: usize, noise: Noise, seed: &PrivateSeed) {
+                let i = self.block();
+                let ByRing::$variant(t) = &mut self.traces[i] else {
+                    panic!("wrong replay ring")
+                };
+                TraceTap::resume(self.module, t, &self.plan.plans[i]).sampled(m, shape, b, k, noise, seed);
+                self.position += 1;
+            }
+        }
+    };
+}
+route!(Standard, Standard);
+route!(ConjugateInvariant, Invariant);
+
+/// Runs one program on the capturing module, checking the interleaved event order across both rings.
+/// Supply the entire set of traces from one [allocation](ChainReplayPlan::allocate) in block order.
+/// Drop any checkpoints holding the feeds of these traces before replay.
+///
+/// # Panics
+///
+/// Validates the route, schedule, module degree, sampling PRNG and exclusive access for every block before
+/// resetting any trace or entering `run`. The events of `run` must match the agreed order.
+pub fn replay_chain<BE, R>(
+    module: &Module<BE>,
+    traces: &mut [BlockTrace<BE>],
+    plan: &ChainReplayPlan,
+    run: impl FnOnce(&Module<Capturing<BE>>) -> R,
+) -> R
+where
+    BE: Backend
+        + HalVecZnxImpl<Standard>
+        + HalVecZnxBigImpl<Standard>
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxBigImpl<ConjugateInvariant>
+        + 'static,
+    Module<BE>: VecZnxBigAlloc<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    assert!(traces.len() == plan.plans.len(), "wrong replay block count");
+    assert!(
+        checked_route(traces).is_some_and(|route| route.order == plan.order),
+        "replay route differs from allocated trace"
+    );
+    for (trace, local) in traces.iter_mut().zip(&plan.plans) {
+        match trace {
+            ByRing::Standard(t) => TraceTap::check_replay(module, t, local),
+            ByRing::Invariant(t) => TraceTap::check_replay(module, t, local),
+        }
+    }
+    for (trace, local) in traces.iter_mut().zip(&plan.plans) {
+        match trace {
+            ByRing::Standard(t) => {
+                TraceTap::for_replay(module, t, local);
+            }
+            ByRing::Invariant(t) => {
+                TraceTap::for_replay(module, t, local);
+            }
+        }
+    }
+    let mut routed = Routed {
+        module,
+        traces,
+        plan,
+        position: 0,
+    };
+    let result = capture_pair::<BE, _>(&mut routed, || run(module.reinterpret()));
+    assert!(routed.position == plan.order.len(), "missing mixed replay event");
+    for (trace, local) in traces.iter_mut().zip(&plan.plans) {
+        match trace {
+            ByRing::Standard(t) => TraceTap::resume(module, t, local).finish(),
+            ByRing::Invariant(t) => TraceTap::resume(module, t, local).finish(),
+        }
+    }
+    result
+}

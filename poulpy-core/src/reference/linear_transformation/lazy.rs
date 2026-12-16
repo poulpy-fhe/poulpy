@@ -118,6 +118,7 @@ pub(super) fn glwe_normalize_big_into<BE, M, R, Rg: Ring>(
             a,
             a_base2k,
             col,
+            None,
             &mut scratch.borrow(),
         );
     }

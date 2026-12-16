@@ -105,6 +105,13 @@ pub mod api;
 mod aligned;
 pub use aligned::{AlignedBuf, AlignedVec};
 
+// The macros of this crate name it, and `capture` calls one of them.
+#[cfg(feature = "capture")]
+extern crate self as poulpy_hal;
+
+#[cfg(feature = "capture")]
+pub mod capture;
+
 /// Criterion-based benchmark harnesses, generic over any backend.
 /// Blanket implementations connecting [`api`] traits to [`oep`] traits on
 /// [`layouts::Module`].
@@ -131,7 +138,7 @@ pub mod layouts;
 /// [`doc::backend_safety`] for the safety contract.
 pub mod oep;
 
-/// Deterministic pseudorandom number generation based on ChaCha8.
+/// Deterministic pseudorandom number generation: a source of one seed, under ChaCha8 or under a PRNG it names.
 pub mod source;
 
 /// Families of byte streams that the sampling laws read.
@@ -329,6 +336,22 @@ pub fn alloc_aligned<T: Copy + bytemuck::Zeroable>(size: usize) -> AlignedVec<T>
         (size * size_of::<T>()).next_multiple_of(DEFAULTALIGN) / size_of::<T>(),
         DEFAULTALIGN,
     )
+}
+
+/// Erasure of what a value holds of a secret.
+///
+/// The owner of a secret holder erases it through this trait when it drops or overwrites it, whatever the holder
+/// is made of.
+pub trait Wipe {
+    /// Overwrites every secret the value holds, in host memory or on a device, with stores the compiler cannot
+    /// remove, so that none can be read from memory the value owns or has released. The value remains valid to
+    /// drop.
+    fn wipe(&mut self);
+}
+
+/// A value that holds nothing.
+impl Wipe for () {
+    fn wipe(&mut self) {}
 }
 
 /// Zeroes host bytes with volatile stores, which dead-store elimination keeps.

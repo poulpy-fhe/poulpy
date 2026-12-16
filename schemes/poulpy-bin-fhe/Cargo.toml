@@ -13,6 +13,7 @@ documentation = "https://docs.rs/poulpy-bin-fhe"
 # Kept as the historical opt-in switch used by the CI feature sets and by
 # downstream crates; the gate-level API itself is unconditional.
 enable-bin-fhe = []
+capture = ["poulpy-core/capture"]
 
 [dependencies]
 poulpy-hal = {workspace = true}

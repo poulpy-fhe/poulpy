@@ -36,6 +36,8 @@ doctest = false
 
 [dev-dependencies]
 once_cell = {workspace = true}
+# With the traces a run leaves, for the suite of a traced key switch: this backend derives the carry of a rounding.
+poulpy-core = {workspace = true, features = ["vhe"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}

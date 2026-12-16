@@ -213,7 +213,23 @@ macro_rules! impl_oracle_ckks {
                 profile: &::poulpy_ckks::shaping::ShapingProfile<Rg>,
                 lambda: usize,
             ) {
-                crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda);
+                crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda, |_, _| {});
+            }
+        }
+        unsafe impl<Rg: ::poulpy_hal::layouts::Ring> ::poulpy_ckks::oep::CKKSShapedRoundingObserveImpl<Rg> for $be {
+            fn ckks_shaped_round_observe(
+                _module: &::poulpy_hal::layouts::Module<Self>,
+                carry: &mut ::poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+                h: &mut ::poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+                low: &::poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+                profile: &::poulpy_ckks::shaping::ShapingProfile<Rg>,
+                lambda: usize,
+                observe: impl FnOnce(
+                    ::poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+                    ::poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+                ),
+            ) {
+                crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda, observe);
             }
         }
         ::poulpy_ckks::impl_ckks_round_reference_full!($be);

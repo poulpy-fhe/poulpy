@@ -24,6 +24,27 @@ pub struct CKKSPlaintext<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     pub(crate) inner: GLWEPlaintext<D, W, Rg>,
 }
 
+impl<Rg: Ring> CKKSPlaintext<AlignedBuf, i64, Rg> {
+    /// Uploads an encoded public plaintext and declares its integer column before preparation.
+    pub fn transfer_to<BE: poulpy_hal::layouts::HostStaged>(
+        &self,
+        module: &poulpy_hal::layouts::Module<BE>,
+    ) -> CKKSPlaintextOwned<BE, Rg> {
+        use poulpy_core::{api::TransferInto, layouts::GLWEPlaintextAlloc};
+        use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
+        let mut inner = module.glwe_plaintext_alloc_from_infos(&self.inner);
+        self.inner.transfer_into(&mut inner);
+        BE::declare_encoded(
+            module,
+            EncodedRole::Plaintext,
+            self.base2k().as_usize(),
+            &mut vec_znx_backend_mut::<BE, Rg>(inner.data_mut()),
+            0,
+        );
+        CKKSPlaintext::from_inner(inner, self.meta())
+    }
+}
+
 impl<D: Data, W: ZnxWord, Rg: Ring> CKKSPlaintext<D, W, Rg> {
     pub(crate) fn from_inner(inner: GLWEPlaintext<D, W, Rg>, meta: GLWEPlaintextMeta) -> Self {
         let mut pt = Self { inner };

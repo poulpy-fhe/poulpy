@@ -1,0 +1,427 @@
+//! The kernels of [`Capturing<B>`] that report to the installed [`Tap`](super::Tap): each runs the kernel of `B`,
+//! then reports what it wrote.
+
+use super::{Capturing, ColumnEvent, RoundingShape, Tap, report, retag};
+use crate::{
+    layouts::{
+        Backend, Module, Ring, RoundingWitness, ScalarZnxBackendMut, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
+        VecZnxBigBackendRef, VecZnxDftBackendMut, scalar_znx_as_vec_znx_backend_ref_from_mut, vec_znx_backend_ref_from_mut,
+    },
+    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
+    sampling::{Distribution, Noise},
+    source::PrivateSeed,
+};
+
+fn report_normalized<B: Backend + 'static, Rg: Ring>(
+    module: &Module<B>,
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    col: usize,
+    (res_base2k, res_k, res_offset): (usize, usize, i64),
+    (a_size, a_base2k): (usize, usize),
+) {
+    report::<B, Rg, _>(|tap| {
+        let shape = RoundingShape {
+            n: res.n(),
+            res_size: res.size(),
+            res_base2k,
+            res_k,
+            res_offset,
+            a_size,
+            a_base2k,
+        };
+        tap.column(
+            module,
+            ColumnEvent::Normalize(shape),
+            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+            col,
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn vec_znx_normalize<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    a: &VecZnxBackendRef<'_, B, Rg>,
+    a_base2k: usize,
+    a_col: usize,
+    scratch: &mut ScratchArena<'_, Capturing<B>>,
+) {
+    let module: &Module<B> = module.reinterpret::<B>();
+    B::vec_znx_normalize(
+        module,
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        res_col,
+        a,
+        a_base2k,
+        a_col,
+        &mut scratch.borrow().into_backend::<B>(),
+    );
+    report_normalized::<B, Rg>(module, res, res_col, (res_base2k, res_k, res_offset), (a.size(), a_base2k));
+}
+
+pub(super) fn vec_znx_normalize_assign<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    base2k: usize,
+    k: usize,
+    a_offset: i64,
+    a: &mut VecZnxBackendMut<'_, B, Rg>,
+    a_col: usize,
+    scratch: &mut ScratchArena<'_, Capturing<B>>,
+) {
+    let module = module.reinterpret::<B>();
+    B::vec_znx_normalize_assign(
+        module,
+        base2k,
+        k,
+        a_offset,
+        a,
+        a_col,
+        &mut scratch.borrow().into_backend::<B>(),
+    );
+    let size = a.size();
+    report_normalized::<B, Rg>(module, a, a_col, (base2k, k, a_offset), (size, base2k));
+}
+
+/// Covers the base in-place shift and the capture compositions that shift a temporary column.
+pub(super) fn vec_znx_lsh_tmp_bytes<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    res_size: usize,
+) -> usize {
+    crate::oep::vec_znx_lsh_tmp_bytes_derived::<Capturing<B>, Rg>(module, res_size)
+        .max(B::vec_znx_lsh_tmp_bytes(module.reinterpret::<B>(), res_size))
+}
+
+/// Reports the same normalization as the default shift, after the base kernel shifts in place.
+pub(super) fn vec_znx_lsh_assign<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    base2k: usize,
+    k: usize,
+    a: &mut VecZnxBackendMut<'_, B, Rg>,
+    a_col: usize,
+    scratch: &mut ScratchArena<'_, Capturing<B>>,
+) {
+    let module = module.reinterpret::<B>();
+    B::vec_znx_lsh_assign(module, base2k, k, a, a_col, &mut scratch.borrow().into_backend::<B>());
+    let size = a.size();
+    let k_total = size * base2k;
+    report_normalized::<B, Rg>(module, a, a_col, (base2k, k_total, k.min(k_total) as i64), (size, base2k));
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn vec_znx_gadget_decompose<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    res_col: usize,
+    a: &VecZnxBackendRef<'_, B, Rg>,
+    a_col: usize,
+    base2k: usize,
+    k_digit: usize,
+    scratch: &mut ScratchArena<'_, Capturing<B>>,
+) {
+    let module: &Module<B> = module.reinterpret::<B>();
+    report::<B, Rg, _>(|tap| tap.column(module, ColumnEvent::DecomposeInput { base2k, k: k_digit }, a, a_col));
+    B::vec_znx_gadget_decompose(
+        module,
+        res,
+        res_col,
+        a,
+        a_col,
+        base2k,
+        k_digit,
+        &mut scratch.borrow().into_backend::<B>(),
+    );
+    report::<B, Rg, _>(|tap| {
+        tap.column(
+            module,
+            ColumnEvent::Digits { base2k, k: k_digit },
+            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+            res_col,
+        )
+    });
+}
+
+pub(super) fn vec_znx_add_noise<B: Backend + 'static, Rg: Ring>(
+    module: &Module<B>,
+    res: &VecZnxBackendMut<'_, B, Rg>,
+    res_col: usize,
+    base2k: usize,
+    k: usize,
+    noise: Noise,
+    seed: &PrivateSeed,
+) {
+    report::<B, Rg, _>(|tap| {
+        tap.noised(
+            module,
+            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+            res_col,
+            base2k,
+            k,
+            noise,
+            seed,
+        )
+    });
+}
+
+pub(super) fn scalar_znx_fill_distribution<B: Backend + 'static, Rg: Ring>(
+    module: &Module<B>,
+    res: &ScalarZnxBackendMut<'_, B, Rg>,
+    col: usize,
+    dist: Distribution,
+) {
+    if matches!(dist, Distribution::TernaryProb(_)) {
+        report::<B, Rg, _>(|tap| {
+            tap.column(
+                module,
+                ColumnEvent::Ternary,
+                &scalar_znx_as_vec_znx_backend_ref_from_mut::<B, Rg>(res),
+                col,
+            );
+        });
+    }
+}
+
+pub(super) fn vec_znx_fill_uniform_source<B: Backend + 'static, Rg: Ring>(
+    module: &Module<B>,
+    res: &VecZnxBackendMut<'_, B, Rg>,
+    col: usize,
+    base2k: usize,
+    k: usize,
+) {
+    report::<B, Rg, _>(|tap| {
+        tap.column(
+            module,
+            ColumnEvent::Uniform { base2k, k },
+            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+            col,
+        );
+    });
+}
+
+/// What a rounding hands over: what the tap takes of it, or what its caller does.
+///
+/// # Panics
+///
+/// When both take a witness: a rounding hands over one.
+fn taken<'a, B: Backend, Rg: Ring>(
+    tap: &'a mut dyn Tap<B, Rg>,
+    rounding: &RoundingShape,
+    caller: Option<RoundingWitness<'a, B, Rg>>,
+) -> Option<RoundingWitness<'a, B, Rg>> {
+    let taken: Option<RoundingWitness<'a, B, Rg>> = tap.witness(rounding);
+    assert!(
+        taken.is_none() || caller.is_none(),
+        "a rounding hands over one witness: its caller takes one, and so does the tap of the capture"
+    );
+    taken.or(caller)
+}
+
+/// The kernel of `B`, with the witness the tap takes of the rounding, or the one of its caller: the operand,
+/// copied to the column of a sum, or the carry of the rounding.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn vec_znx_big_normalize<B: HalVecZnxBigImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    a: &VecZnxBigBackendRef<'_, Capturing<B>, Rg>,
+    a_base2k: usize,
+    a_col: usize,
+    witness: Option<RoundingWitness<'_, Capturing<B>, Rg>>,
+    scratch: &mut ScratchArena<'_, Capturing<B>>,
+) {
+    let module: &Module<B> = module.reinterpret::<B>();
+    let a: VecZnxBigBackendRef<'_, B, Rg> = retag::big_ref(a);
+    let mut scratch: ScratchArena<'_, B> = scratch.borrow().into_backend::<B>();
+    let mut witness: Option<RoundingWitness<'_, B, Rg>> = witness.map(retag::witness);
+    let rounding = RoundingShape {
+        n: a.n(),
+        res_size: res.size(),
+        res_base2k,
+        res_k,
+        res_offset,
+        a_size: a.size(),
+        a_base2k,
+    };
+    let reported: Option<()> = report::<B, Rg, _>(|tap| {
+        let witness: Option<RoundingWitness<'_, B, Rg>> = taken(tap, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
+        B::vec_znx_big_normalize(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            &a,
+            a_base2k,
+            a_col,
+            witness,
+            &mut scratch,
+        );
+        tap.column(
+            module,
+            ColumnEvent::Round(rounding),
+            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+            res_col,
+        );
+    });
+    if reported.is_none() {
+        B::vec_znx_big_normalize(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            &a,
+            a_base2k,
+            a_col,
+            witness,
+            &mut scratch,
+        );
+    }
+}
+
+/// The kernel of `B`, with the witness the tap takes of the rounding, or the one of its caller.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn vec_znx_idft_normalize<B: HalVecZnxDftImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    a: &mut VecZnxDftBackendMut<'_, Capturing<B>, Rg>,
+    a_col: usize,
+    a_base2k: usize,
+    addend: Option<(&VecZnxBackendRef<'_, B, Rg>, usize)>,
+    witness: Option<RoundingWitness<'_, Capturing<B>, Rg>>,
+    scratch: &mut ScratchArena<'_, Capturing<B>>,
+) {
+    let module: &Module<B> = module.reinterpret::<B>();
+    let mut a: VecZnxDftBackendMut<'_, B, Rg> = retag::dft_mut(a);
+    let mut scratch: ScratchArena<'_, B> = scratch.borrow().into_backend::<B>();
+    let mut witness: Option<RoundingWitness<'_, B, Rg>> = witness.map(retag::witness);
+    let rounding = RoundingShape {
+        n: a.n(),
+        res_size: res.size(),
+        res_base2k,
+        res_k,
+        res_offset,
+        a_size: a.size(),
+        a_base2k,
+    };
+    let reported: Option<()> = report::<B, Rg, _>(|tap| {
+        let witness: Option<RoundingWitness<'_, B, Rg>> = taken(tap, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
+        B::vec_znx_idft_normalize(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            &mut a,
+            a_col,
+            a_base2k,
+            addend,
+            witness,
+            &mut scratch,
+        );
+        tap.column(
+            module,
+            ColumnEvent::Round(rounding),
+            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+            res_col,
+        );
+    });
+    if reported.is_none() {
+        B::vec_znx_idft_normalize(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            &mut a,
+            a_col,
+            a_base2k,
+            addend,
+            witness,
+            &mut scratch,
+        );
+    }
+}
+
+/// Reports both endpoints while their views are live.
+fn mapped<B: Backend + 'static, Src: Ring, Dst: Ring>(
+    module: &Module<Capturing<B>>,
+    res: &mut VecZnxBackendMut<'_, B, Dst>,
+    res_col: usize,
+    a: &VecZnxBackendRef<'_, B, Src>,
+    a_col: usize,
+    map: crate::layouts::ColumnMap,
+    apply: impl FnOnce(&Module<B>, &mut VecZnxBackendMut<'_, B, Dst>, usize, &VecZnxBackendRef<'_, B, Src>, usize),
+) {
+    let module = module.reinterpret::<B>();
+    report::<B, Src, _>(|tap| tap.column(module, ColumnEvent::MapInput(map), a, a_col));
+    apply(module, res, res_col, a, a_col);
+    report::<B, Dst, _>(|tap| {
+        tap.column(
+            module,
+            ColumnEvent::MapOutput(map),
+            &vec_znx_backend_ref_from_mut::<B, Dst>(res),
+            res_col,
+        )
+    });
+}
+
+pub(super) fn vec_znx_switch_ring<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
+    module: &Module<Capturing<B>>,
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    res_col: usize,
+    a: &VecZnxBackendRef<'_, B, Rg>,
+    a_col: usize,
+) {
+    mapped::<B, Rg, Rg>(
+        module,
+        res,
+        res_col,
+        a,
+        a_col,
+        crate::layouts::ColumnMap::SwitchDegree,
+        B::vec_znx_switch_ring,
+    );
+}
+
+macro_rules! ci_map {
+    ($name:ident, $map:ident, $src:ident, $dst:ident) => {
+        pub(super) fn $name<B: crate::oep::HalVecZnxCIImpl + 'static>(
+            module: &Module<Capturing<B>>,
+            res: &mut VecZnxBackendMut<'_, B, crate::layouts::$dst>,
+            res_col: usize,
+            a: &VecZnxBackendRef<'_, B, crate::layouts::$src>,
+            a_col: usize,
+        ) {
+            mapped::<B, crate::layouts::$src, crate::layouts::$dst>(
+                module,
+                res,
+                res_col,
+                a,
+                a_col,
+                crate::layouts::ColumnMap::$map,
+                B::$name,
+            );
+        }
+    };
+}
+ci_map!(vec_znx_ci_embed, EmbedCI, ConjugateInvariant, Standard);
+ci_map!(vec_znx_ci_trace, RelativeTrace, Standard, ConjugateInvariant);

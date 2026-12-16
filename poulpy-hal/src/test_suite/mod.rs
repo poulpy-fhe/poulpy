@@ -13,6 +13,8 @@ use crate::layouts::{
 };
 use crate::oep::HalVecZnxImpl;
 
+#[cfg(feature = "capture")]
+pub mod capture;
 pub mod convolution;
 pub mod derived;
 pub mod embed;

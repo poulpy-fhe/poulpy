@@ -468,6 +468,7 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
                     &prod_col_big_ref,
                     prod_base2k.as_usize(),
                     0,
+                    None,
                     &mut scratch_phase.borrow(),
                 );
             }
@@ -615,6 +616,7 @@ fn glwe_eval_giant_tree<BE, R, H, Rg: Ring>(
                     &mut prod_backend,
                     col,
                     prod_base2k.as_usize(),
+                    None,
                     None,
                     &mut scratch_1.borrow(),
                 );
@@ -806,6 +808,7 @@ fn glwe_eval_giant_tree<BE, R, H, Rg: Ring>(
             &mut root_view,
             col,
             prod_base2k.as_usize(),
+            None,
             None,
             &mut arena.borrow(),
         );

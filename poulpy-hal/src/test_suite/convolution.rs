@@ -101,6 +101,7 @@ where
                 &res_big.to_backend_ref(),
                 base2k,
                 0,
+                None,
                 &mut scratch_setup.arena(),
             );
             let res_have = download_vec_znx::<BE, Rg>(&res_have_backend);
@@ -215,6 +216,7 @@ where
                     &big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch.arena(),
                 );
                 download_vec_znx::<BE, Rg>(&res_backend)
@@ -333,6 +335,7 @@ where
                     &res_big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch_setup.arena(),
                 );
                 let res_have = download_vec_znx::<BE, Rg>(&res_have_backend);
@@ -629,6 +632,7 @@ where
             &big_fused.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch_setup.arena(),
         );
         module.vec_znx_big_normalize(
@@ -640,6 +644,7 @@ where
             &big_ref.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch_setup.arena(),
         );
         let have = download_vec_znx::<BE, Rg>(&have_backend);
@@ -753,6 +758,7 @@ where
                     &res_big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch_setup.arena(),
                 );
                 let res_have = download_vec_znx::<BE, Rg>(&res_have_backend);
@@ -1196,6 +1202,7 @@ where
         &res_big.to_backend_ref(),
         base2k,
         0,
+        None,
         &mut poisoned_arena::<BE>(module.vec_znx_big_normalize_tmp_bytes()).arena(),
     );
     download_vec_znx::<BE, Rg>(&out)

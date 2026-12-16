@@ -9,12 +9,17 @@ homepage.workspace = true
 publish = false
 readme = "README.md"
 
+[features]
+# The cost of a trace of `poulpy-vhe`, on the capturing backend of `poulpy-hal`.
+vhe = ["dep:poulpy-vhe", "poulpy-core/vhe"]
+
 [dependencies]
 criterion = {workspace = true}
 rand = {workspace = true}
 serde = {workspace = true, features = ["derive"]}
 poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
+poulpy-vhe = {workspace = true, optional = true}
 poulpy-bin-fhe = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-gbfv = {workspace = true, features = ["test-utils"]}

@@ -84,6 +84,7 @@ pub fn lwe_matrix_decrypt_reference<BE, R, P, S, Rg: Ring>(
             &tmp.to_backend_ref(),
             res_base2k,
             0,
+            None,
             &mut scratch_2,
         );
 

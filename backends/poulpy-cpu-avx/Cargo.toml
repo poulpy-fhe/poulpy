@@ -39,6 +39,9 @@ itertools = {workspace = true}
 once_cell = {workspace = true}
 # Independent arithmetic for the blas parity tests.
 poulpy-cpu-oracle = {workspace = true, features = ["enable-blas"]}
+# The capturing backend and the operations of `poulpy-core` on it, for their suites.
+poulpy-hal = {workspace = true, features = ["capture"]}
+poulpy-core = {workspace = true, features = ["capture"]}
 # Shared test helpers and portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core"]}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}

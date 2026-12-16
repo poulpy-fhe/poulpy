@@ -269,3 +269,24 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
         self.drift = drift;
     }
 }
+
+impl<D: Data, W: ZnxWord> LookupTable<D, W> {
+    /// Import a table built before the run, in its final rotated order.
+    /// The verifier rebuilds it with the agreed layout, samples, direction and drift
+    /// before making the same declaration. Do not redeclare an in-run factory result.
+    pub fn declare<B: poulpy_hal::layouts::Backend<OwnedBuf = D, ZnxWord = W>>(
+        &mut self,
+        module: &poulpy_hal::layouts::Module<B>,
+    ) {
+        use poulpy_hal::layouts::{EncodedRole, VecZnxToBackendMut};
+        for poly in &mut self.data {
+            B::declare_encoded(
+                module,
+                EncodedRole::Constant,
+                self.base2k.into(),
+                &mut VecZnxToBackendMut::<B>::to_backend_mut(poly.data_mut()),
+                0,
+            );
+        }
+    }
+}

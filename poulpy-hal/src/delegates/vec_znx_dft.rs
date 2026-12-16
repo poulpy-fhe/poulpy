@@ -6,8 +6,8 @@ use crate::{
         VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
     },
     layouts::{
-        Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxDftBackendMut,
-        VecZnxDftBackendRef, VecZnxDftOwned,
+        Backend, Module, Ring, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
+        VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftOwned,
     },
     oep::HalVecZnxDftImpl,
 };
@@ -84,10 +84,11 @@ impl_vec_znx_dft_delegate!(
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, B, Rg>, usize)>,
+        witness: Option<RoundingWitness<'_, B, Rg>>,
         scratch: &mut ScratchArena<'_, B>,
     ) {
         B::vec_znx_idft_normalize(
-            self, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, scratch,
+            self, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch,
         );
     }
 );

@@ -13,6 +13,29 @@ use poulpy_core::{
 
 use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey, CGGI};
 
+// Read the secret once and reuse one zero-padded scalar for both key formats.
+// Each consumer sees the projection before it is overwritten by the next row.
+pub(super) fn project_secret<BE: Backend<ZnxWord = i64>>(
+    module: &Module<BE>,
+    src: &poulpy_hal::layouts::ScalarZnxBackendRef<'_, BE>,
+    mut encrypt: impl FnMut(&ScalarZnx<BE::OwnedBuf, i64>),
+) {
+    use poulpy_hal::layouts::ScalarZnxToBackendMut;
+    let mut pt = module.scalar_znx_alloc(module.n(), 1);
+    let mut secret = vec![0; BE::scalar_znx_bytes_of(src.n(), src.cols())];
+    BE::copy_view_to_host(&BE::region_ref(&src.data, 0, secret.len()), &mut secret);
+    let mut words = vec![0; BE::scalar_znx_bytes_of(module.n(), 1)];
+    for (i, word) in secret.chunks_exact(size_of::<i64>()).take(src.n()).enumerate() {
+        words[..word.len()].copy_from_slice(word);
+        BE::copy_from_host(&mut pt.data, &words);
+        BE::declare_coefficient(module, &mut ScalarZnxToBackendMut::<BE>::to_backend_mut(&mut pt), src, i);
+        encrypt(&pt);
+    }
+    BE::wipe_view(&mut BE::region_mut(&mut pt.data, 0, words.len()));
+    secret.fill(0);
+    words.fill(0);
+}
+
 /// Independently callable canonical implementation of
 /// [`BlindRotationKeyEncryptSk::blind_rotation_key_encrypt_sk_tmp_bytes`](crate::api::BlindRotationKeyEncryptSk::blind_rotation_key_encrypt_sk_tmp_bytes), selected by
 /// `impl_blind_rotation_key_encrypt_sk_reference_full!`.
@@ -59,20 +82,12 @@ pub fn blind_rotation_key_encrypt_sk_reference<BE, S0, S1>(
     }
 
     {
-        let sk_lwe = sk_lwe.to_backend_ref();
-
-        let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
-        let sk_ref = sk_lwe.data();
-        let mut sk_host = vec![0u8; BE::scalar_znx_bytes_of(sk_ref.n(), sk_ref.cols())];
-        BE::copy_view_to_host(&BE::region_ref(&sk_ref.data, 0, sk_host.len()), &mut sk_host);
-        let mut pt_host = vec![0u8; BE::scalar_znx_bytes_of(pt.n(), pt.cols())];
-
-        for (i, ggsw) in res.keys.iter_mut().enumerate() {
-            pt_host[..size_of::<i64>()].copy_from_slice(&sk_host[i * size_of::<i64>()..(i + 1) * size_of::<i64>()]);
-            BE::copy_from_host(&mut pt.data, &pt_host);
-            let mut scratch_iter = scratch.borrow();
-            module.ggsw_encrypt_sk(ggsw, &pt, sk_glwe, source_xe, source_xa, &mut scratch_iter);
-        }
+        let secret = sk_lwe.to_backend_ref();
+        let mut rows = res.keys.iter_mut();
+        super::key::project_secret(module, secret.data(), |pt| {
+            let ggsw = rows.next().expect("checked key dimension");
+            module.ggsw_encrypt_sk(ggsw, pt, sk_glwe, source_xe, source_xa, &mut scratch.borrow());
+        });
     }
     res.dist = *sk_lwe.dist();
 

@@ -549,6 +549,7 @@ fn binomial_kernel(
     first: u32,
     base2k: u32,
     shift: u32,
+    raw: u32,
     eta: u32,
     k0: u32,
     k1: u32,
@@ -576,14 +577,24 @@ fn binomial_kernel(
         let others = u32::cast_from((bits >> u64::cast_from(eta)) & mask).count_ones();
         let signed = ones - others;
         let extension = 0u32 - (signed >> 31u32);
-        let mut value = Array::<u32>::new(4usize);
-        value[0] = signed;
-        value[1] = extension;
-        value[2] = extension;
-        value[3] = extension;
-        add_wide_digits(
-            res, &mut value, i, res_base, res_stride, words, first, size, base2k, shift, 4usize,
-        );
+        if raw != 0u32 {
+            let sample = u64::cast_from(signed) | (u64::cast_from(extension) << 32u64);
+            add_digit(
+                res,
+                res_base + (size - 1u32) * res_stride + words * i,
+                words,
+                sample << u64::cast_from(shift),
+            );
+        } else {
+            let mut value = Array::<u32>::new(4usize);
+            value[0] = signed;
+            value[1] = extension;
+            value[2] = extension;
+            value[3] = extension;
+            add_wide_digits(
+                res, &mut value, i, res_base, res_stride, words, first, size, base2k, shift, 4usize,
+            );
+        }
     }
 }
 
@@ -1123,7 +1134,14 @@ pub(crate) fn add_uniform<RT: GpuRuntime>(res: &Column, place: &Placement, bits:
 }
 
 /// Adds a centered binomial of parameter `eta` to limbs `first..place.size` of `res`.
-pub(crate) fn add_binomial<RT: GpuRuntime>(res: &Column, place: &Placement, first: usize, eta: usize, seed: &[u8; 32]) {
+pub(crate) fn add_binomial<RT: GpuRuntime>(
+    res: &Column,
+    place: &Placement,
+    first: usize,
+    raw: bool,
+    eta: usize,
+    seed: &[u8; 32],
+) {
     let mut k = key(seed);
     let units = res.n;
     launch!(
@@ -1138,6 +1156,7 @@ pub(crate) fn add_binomial<RT: GpuRuntime>(res: &Column, place: &Placement, firs
             first as u32,
             place.base2k as u32,
             place.shift as u32,
+            u32::from(raw),
             eta as u32,
             k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];

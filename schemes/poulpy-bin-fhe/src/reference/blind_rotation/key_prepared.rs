@@ -8,7 +8,7 @@ use poulpy_hal::{
 use poulpy_core::{Distribution, api::GGSWPreparedFactory, layouts::LWEInfos};
 
 use crate::blind_rotation::{
-    BlindRotationAlgo, BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, utils::set_xai_plus_y,
+    BlindRotationAlgo, BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, utils::prepare_monomial,
 };
 
 /// Independently callable canonical implementation of
@@ -52,7 +52,7 @@ pub fn blind_rotation_key_prepare_reference<BE>(
             ScalarZnx::from_data(alloc_aligned::<u8>(ScalarZnx::<AlignedBuf, i64>::bytes_of(n, 1)), n, 1);
         (0..n << 1).for_each(|i| {
             let mut res: SvpPPolOwned<BE> = module.svp_ppol_alloc(module.n(), 1, PrepareHint::Reuse);
-            set_xai_plus_y(module, i, 0, &mut res, &mut buf);
+            prepare_monomial(module, i, &mut res, &mut buf);
             x_pow_a.push(res);
         });
         res.x_pow_a = Some(x_pow_a);

@@ -197,6 +197,7 @@ where
                     &res_big.to_backend_ref(),
                     ab_base2k,
                     0,
+                    None,
                     &mut scratch.borrow(),
                 );
             }
@@ -244,6 +245,7 @@ where
                 &res_big_ref,
                 ab_base2k,
                 0,
+                None,
                 &mut scratch_iter,
             );
         }
@@ -309,6 +311,7 @@ where
                     &res_big.to_backend_ref(),
                     ab_base2k,
                     0,
+                    None,
                     &mut scratch.borrow(),
                 );
             }
@@ -360,6 +363,7 @@ where
                 &res_big_ref,
                 ab_base2k,
                 0,
+                None,
                 &mut scratch_iter,
             );
         }
@@ -526,6 +530,7 @@ where
                         col,
                         base2k,
                         None,
+                        None,
                         &mut scratch.borrow(),
                     );
                     continue;
@@ -545,6 +550,7 @@ where
                     &big.to_backend_ref(),
                     base2k,
                     col,
+                    None,
                     &mut scratch,
                 );
             }
@@ -1194,6 +1200,7 @@ where
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch_iter,
             );
         }
@@ -2544,6 +2551,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
                     src_col,
                     base2k,
                     None,
+                    None,
                     &mut scratch.borrow(),
                 )
             };
@@ -2585,6 +2593,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
         diag,
         1,
         base2k,
+        None,
         None,
         &mut scratch.borrow(),
     );
@@ -2644,6 +2653,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
         &addends,
         None,
         base2k,
+        None,
         &mut scratch.borrow(),
     );
 }
@@ -2755,6 +2765,7 @@ fn glwe_tensor_columns<BE, M, R, AP, BP, Rg: Ring>(
             &big.to_backend_ref(),
             ab_base2k,
             0,
+            None,
             &mut scratch,
         );
     };
@@ -3978,17 +3989,12 @@ where
     }
 }
 
-/// Forwards every method of [`GLWEMulPlainReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_mul_plain_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_mul_plain_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_mul_plain_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEMulPlainImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWEMulPlainReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_mul_plain_reference_full<Rg>
+    [+ poulpy_hal::oep::HalCnvImpl<Rg> + poulpy_hal::oep::HalVecZnxDftImpl + crate::oep::ReferenceVectors<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEMulPlainImpl<$ring> for $be {
     fn glwe_mul_plain_tmp_bytes<R, A, B>(module: &::poulpy_hal::layouts::Module<$be>, res: &R, a: &A, b: &B) -> usize
     where
         R: $crate::layouts::GLWEInfos,
@@ -4031,17 +4037,11 @@ macro_rules! impl_glwe_mul_plain_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWEAddReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_add_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_add_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_add_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEAddImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWEAddReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_add_reference_full<Rg> [<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEAddImpl<$ring> for $be {
     fn glwe_add_into<R, A, B>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A, b: &B)
     where
         R: $crate::layouts::GLWEToBackendMut<$be, $ring>,
@@ -4060,17 +4060,11 @@ macro_rules! impl_glwe_add_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWESubReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_sub_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_sub_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_sub_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWESubImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWESubReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_sub_reference_full<Rg> [<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWESubImpl<$ring> for $be {
     fn glwe_sub<R, A, B>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A, b: &B)
     where
         R: $crate::layouts::GLWEToBackendMut<$be, $ring>,
@@ -4090,17 +4084,11 @@ macro_rules! impl_glwe_sub_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWENegateReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_negate_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_negate_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_negate_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWENegateImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWENegateReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_negate_reference_full<Rg> [<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWENegateImpl<$ring> for $be {
     fn glwe_negate<R, A>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A)
     where
         R: $crate::layouts::GLWEToBackendMut<$be, $ring>,
@@ -4117,17 +4105,11 @@ macro_rules! impl_glwe_negate_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWEZeroReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_zero_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_zero_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_zero_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEZeroImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWEZeroReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_zero_reference_full<Rg> [<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEZeroImpl<$ring> for $be {
     fn glwe_zero<R>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R)
     where
         R: $crate::layouts::GLWEToBackendMut<$be, $ring> {
@@ -4137,11 +4119,11 @@ macro_rules! impl_glwe_zero_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWERotateReference`] to its HAL-based reference implementation.
-#[macro_export]
-macro_rules! impl_glwe_rotate_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::GLWERotateImpl for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWERotateReference`] to its HAL-based reference implementation.
+    impl_glwe_rotate_reference_full [<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxMonomialImpl]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWERotateImpl for $be {
     fn glwe_rotate_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>) -> usize {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWERotateReference<$be>>::glwe_rotate_tmp_bytes_reference(module)
         }
@@ -4162,11 +4144,11 @@ macro_rules! impl_glwe_rotate_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWEMulXpMinusOneReference`] to its HAL-based reference implementation.
-#[macro_export]
-macro_rules! impl_glwe_mul_xp_minus_one_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::GLWEMulXpMinusOneImpl for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWEMulXpMinusOneReference`] to its HAL-based reference implementation.
+    impl_glwe_mul_xp_minus_one_reference_full [<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxMonomialImpl]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEMulXpMinusOneImpl for $be {
     fn glwe_mul_xp_minus_one_assign_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>, res_size: usize) -> usize {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWEMulXpMinusOneReference<$be>>::glwe_mul_xp_minus_one_assign_tmp_bytes_reference(module, res_size)
         }
@@ -4187,17 +4169,11 @@ macro_rules! impl_glwe_mul_xp_minus_one_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWECopyReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_copy_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_copy_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_copy_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWECopyImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWECopyReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_copy_reference_full<Rg> [+ crate::oep::ReferenceVectors<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWECopyImpl<$ring> for $be {
     fn glwe_copy_tmp_bytes<R: $crate::layouts::GLWEInfos, A: $crate::layouts::GLWEInfos>(module: &::poulpy_hal::layouts::Module<$be>, res: &R, a: &A) -> usize {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWECopyReference<$be, $ring>>::glwe_copy_tmp_bytes_reference::<R, A>(module, res, a)
         }
@@ -4223,17 +4199,11 @@ macro_rules! impl_glwe_copy_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWEShiftReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_shift_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_shift_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_shift_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEShiftImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWEShiftReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_shift_reference_full<Rg> [+ crate::oep::ReferenceVectors<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEShiftImpl<$ring> for $be {
     fn glwe_shift_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>, res_size: usize) -> usize {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWEShiftReference<$be, $ring>>::glwe_shift_tmp_bytes_reference(module, res_size)
         }
@@ -4274,17 +4244,11 @@ macro_rules! impl_glwe_shift_reference_full {
     };
 }
 
-/// Forwards every method of [`GLWENormalizeReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_normalize_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_normalize_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_normalize_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWENormalizeImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWENormalizeReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_normalize_reference_full<Rg> [+ crate::oep::ReferenceVectors<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWENormalizeImpl<$ring> for $be {
     fn glwe_normalize_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>) -> usize {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWENormalizeReference<$be, $ring>>::glwe_normalize_tmp_bytes_reference(module)
         }

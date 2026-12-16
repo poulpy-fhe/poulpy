@@ -19,6 +19,8 @@
 //! scheduled alone it is the unfused fast tail — one fused conj-rotate
 //! keyswitch and one μ-mask multiplication ([`PaCoPsiTailMaterial`]).
 
+use crate::api::EncodingHostRole;
+
 use crate::layouts::CKKSPlaintext;
 use std::marker::PhantomData;
 
@@ -31,7 +33,7 @@ use crate::SlotsKind;
 use crate::layouts::paco::factors::{PaCoPsiTail, paco_psi_c2s_factors, paco_stc_factors};
 use crate::{
     GLWEPlaintextMeta, Scale, SlotLayout,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSPaCoScalar, LinearTransformation},
+    api::{CKKSEncodingOps, CKKSPaCoScalar, LinearTransformation},
     layouts::{CKKSPlaintextAlloc, CKKSScalar},
 };
 
@@ -190,7 +192,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                 .log_delta()
                 .checked_add(dft.log_budget())
                 .context("PaCo factor torus width overflows usize")?;
-            crate::encoding::ckks_linear_transformation_encode_from_diagonals(
+            crate::encoding::encode_diagonals_with_role(
                 module,
                 base2k,
                 crate::CoeffsMeta {
@@ -206,6 +208,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                 diagonals,
                 poulpy_core::layouts::LinearTransformationStrategy::Bsgs { giant_step },
                 false,
+                poulpy_hal::layouts::EncodedRole::Constant,
                 scratch,
             )
             .context("cannot encode PaCo linear-transformation factor")
@@ -282,7 +285,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                     slot_layout: SlotLayout::Full,
                 })?;
                 module
-                    .ckks_encode_slots_host_into(&mut pt, &re, &im, scratch)
+                    .ckks_encode_all_slots_host_with_role(&mut pt, &re, &im, poulpy_hal::layouts::EncodedRole::Constant, scratch)
                     .context("cannot encode the PaCo ψ mask plaintext")?;
                 PaCoPsiTailMaterial::Mask {
                     mu: pt,

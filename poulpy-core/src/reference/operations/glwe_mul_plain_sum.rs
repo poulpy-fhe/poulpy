@@ -183,6 +183,7 @@ where
                 &res_big.to_backend_ref(),
                 base2k,
                 0,
+                None,
                 &mut scratch_2.borrow(),
             );
         }
@@ -275,6 +276,7 @@ where
                     0,
                     base2k,
                     Some((&addend.to_backend_ref(), 0)),
+                    None,
                     &mut scratch_2.borrow(),
                 );
             } else {
@@ -291,6 +293,7 @@ where
                     &mut res_dft.to_backend_mut(),
                     0,
                     base2k,
+                    None,
                     None,
                     &mut scratch_2.borrow(),
                 );
@@ -453,17 +456,12 @@ fn column_terms<'a, BE, AP, BP, Rg: Ring>(
     }));
 }
 
-/// Forwards every method of [`GLWEMulPreparedPlainSumReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_mul_prepared_plain_sum_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_mul_prepared_plain_sum_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_mul_prepared_plain_sum_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEMulPreparedPlainSumImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GLWEMulPreparedPlainSumReference`] to its HAL-based reference implementation.
+    crate::impl_glwe_mul_prepared_plain_sum_reference_full<Rg>
+    [+ poulpy_hal::oep::HalCnvImpl<Rg> + poulpy_hal::oep::HalVecZnxDftImpl + crate::oep::ReferenceVectors<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEMulPreparedPlainSumImpl<$ring> for $be {
             fn glwe_mul_prepared_plain_sum_tmp_bytes<R>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,

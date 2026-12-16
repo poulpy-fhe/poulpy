@@ -16,6 +16,19 @@ mod conjugate_invariant;
 mod derived_scratch;
 mod dft_embedding;
 
+/// The key switch on the capturing backend, and under the tap of `poulpy-vhe`. This backend derives the carry of
+/// a rounding from normalizations, on more scratch than a normalization takes: a trace of carries is filled by
+/// the tap, which takes each sum and derives its carry on buffers of the trace.
+#[cfg(feature = "enable-core")]
+#[test]
+fn captured_core_ntt4x30_oracle() {
+    let module: Module<NTT4x30Oracle> = Module::<NTT4x30Oracle>::new(64);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, ConjugateInvariant>(&module, 50);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&module, 50);
+}
+
 #[test]
 fn test_convolution_by_const_fft64_oracle() {
     let module: Module<FFT64Oracle> = Module::<FFT64Oracle>::new(64);
@@ -163,6 +176,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
         test_vec_znx_big_sub_small_a => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a,
         test_vec_znx_big_sub_small_a_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a_assign,
@@ -624,6 +638,7 @@ where
                             &big.to_backend_ref(),
                             a_base2k,
                             0,
+                            None,
                             &mut scratch.arena(),
                         );
                         let bound: i64 = 1 << (res_base2k - 1);
