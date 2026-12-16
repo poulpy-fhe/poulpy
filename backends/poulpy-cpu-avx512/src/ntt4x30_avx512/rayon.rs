@@ -3,7 +3,7 @@
 use std::mem::size_of;
 
 use poulpy_cpu_portable::kernels::ntt4x30::fused;
-use poulpy_cpu_rayon::RayonTaskExecutor;
+use poulpy_cpu_rayon::{NTT4x30PortableRayon, RayonTaskExecutor};
 use poulpy_hal::{
     execution::ScratchWorkers,
     layouts::{ConjugateInvariant, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
@@ -302,13 +302,12 @@ macro_rules! impl_digits_strided {
 impl_digits_strided!(Standard);
 impl_digits_strided!(ConjugateInvariant);
 
+/// The caps of [`NTT4x30PortableRayon`], so that the pool sets the workers at run time as it does there.
 impl ScratchWorkers for NTT4x30Avx512Rayon {
-    /// Six prepare workers, each holding a `4 * n`-word transform buffer: one per thread of the six-thread pools the
-    /// NTT4x30 bootstrap is run on.
-    const PREPARE: usize = 6;
-    const APPLY: usize = 8;
-    const VMP: usize = 8;
-    const IDFT: usize = 8;
+    const PREPARE: usize = <NTT4x30PortableRayon as ScratchWorkers>::PREPARE;
+    const APPLY: usize = <NTT4x30PortableRayon as ScratchWorkers>::APPLY;
+    const VMP: usize = <NTT4x30PortableRayon as ScratchWorkers>::VMP;
+    const IDFT: usize = <NTT4x30PortableRayon as ScratchWorkers>::IDFT;
 }
 
 impl poulpy_cpu_rayon::RayonTuning for NTT4x30Avx512Rayon {
