@@ -1,12 +1,12 @@
 //! PaCo bootstrapping: the sequential and parallel branch schedules over the selected CKKS and core operations, their
-//! preflight and scratch sizing, and the slot folds.
+//! preflight and scratch sizing, and the slot product.
 
 use std::borrow::Borrow;
 
 use crate::CKKSResult as Result;
 use poulpy_core::{
     layouts::{GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey},
-    oep::{AutomorphismImpl, GLWEKeyswitchImpl, GLWERotateImpl},
+    oep::{GLWEKeyswitchImpl, GLWERotateImpl},
 };
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
@@ -18,8 +18,8 @@ use crate::{
     api::CKKSPaCoScalar,
     layouts::{CKKSCiphertextOwned, PaCoContext, PaCoKeys, PaCoWorker},
     oep::{
-        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSEncodingImpl, CKKSLinearTransformationImpl, CKKSMulImpl,
-        CKKSPaCoCoeffEncodingImpl, CKKSPaCoImpl, CKKSRotateImpl, CKKSSubImpl,
+        CKKSAddImpl, CKKSConjugateImpl, CKKSCopyImpl, CKKSDotProductImpl, CKKSEncodingImpl, CKKSInnerSumImpl,
+        CKKSLinearTransformationImpl, CKKSMulImpl, CKKSPaCoCoeffEncodingImpl, CKKSPaCoImpl, CKKSRotateImpl, CKKSSubImpl,
     },
 };
 
@@ -33,6 +33,8 @@ pub(super) trait PaCoBackend:
     CKKSPaCoImpl
     + CKKSPaCoCoeffEncodingImpl
     + CKKSMulImpl
+    + CKKSDotProductImpl
+    + CKKSInnerSumImpl
     + CKKSAddImpl
     + CKKSSubImpl
     + CKKSConjugateImpl
@@ -47,6 +49,8 @@ impl<BE> PaCoBackend for BE where
     BE: CKKSPaCoImpl
         + CKKSPaCoCoeffEncodingImpl
         + CKKSMulImpl
+        + CKKSDotProductImpl
+        + CKKSInnerSumImpl
         + CKKSAddImpl
         + CKKSSubImpl
         + CKKSConjugateImpl
@@ -58,7 +62,7 @@ impl<BE> PaCoBackend for BE where
 }
 
 /// Reference bodies of [`CKKSPaCoImpl`], forwarded by `impl_ckks_paco_reference_full!`. The drivers reach the slot
-/// folds and their queries through the selected [`CKKSPaCoImpl`] hooks and the coefficient encoding through the selected
+/// product and its query through the selected [`CKKSPaCoImpl`] hook and the coefficient encoding through the selected
 /// [`CKKSPaCoCoeffEncodingImpl`].
 pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
     /// The runtime validation of the direct drivers, refusing as they do, then the branch output the sequential
@@ -77,6 +81,8 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
             + CKKSPaCoCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
+            + CKKSInnerSumImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSConjugateImpl
@@ -106,6 +112,8 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
             + CKKSPaCoCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
+            + CKKSInnerSumImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSConjugateImpl
@@ -124,8 +132,8 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
     /// holding the scratch the call needs) refuses before any write. Then branch 0 into `output`, and each later
     /// branch, in increasing order, into one branch output carved once and added to `output` with `ckks_add_assign`,
     /// the recombined sparsity recorded last. A branch is the selected `ckks_paco_coeff_encodings` of the input, the
-    /// blind rotation (`ckks_mul_pt_into` of the first bootstrapping ciphertext, `ckks_mul_pt_into` and
-    /// `ckks_add_assign` of the other three), the selected `ckks_slot_trace_assign`, each CoeffsToSlots factor by
+    /// blind rotation (`ckks_dot_product_pt` of the four bootstrapping ciphertexts by their encodings), the trace
+    /// `ckks_inner_sum_assign` from `N/2` slots down to the plan's, each CoeffsToSlots factor by
     /// `ckks_linear_transformation_eval_self_assign`, the psi tail (conjugation and two transforms added, or
     /// conjugate-rotate added and masked with `ckks_mul_pt_assign`), the selected `ckks_slot_product_assign`, the
     /// imaginary-part extraction (`ckks_conjugate_into`, `ckks_sub_assign`), each SlotsToCoeffs factor, the scale
@@ -144,6 +152,8 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
             + CKKSPaCoCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
+            + CKKSInnerSumImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSConjugateImpl
@@ -179,6 +189,8 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
             + CKKSPaCoCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
+            + CKKSInnerSumImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSConjugateImpl
@@ -221,6 +233,8 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
             + CKKSPaCoCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
+            + CKKSInnerSumImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSConjugateImpl
@@ -262,6 +276,8 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
             + CKKSPaCoCoeffEncodingImpl
             + CKKSEncodingImpl<F>
             + CKKSMulImpl
+            + CKKSDotProductImpl
+            + CKKSInnerSumImpl
             + CKKSAddImpl
             + CKKSSubImpl
             + CKKSConjugateImpl
@@ -279,37 +295,6 @@ pub trait CKKSPaCoReference<BE: Backend>: Borrow<Module<BE>> {
             crate::GLWEPlaintextInfos::slot_layout(input),
         )?;
         parallel::ckks_paco_bootstrap_parallel_into(self.borrow(), output, input, context, keys, workers, scratch)
-    }
-
-    /// poulpy-core's `glwe_automorphism_tmp_bytes` of `ct_infos` onto itself under `key_infos`.
-    fn ckks_slot_trace_assign_tmp_bytes_reference<C, K>(&self, ct_infos: &C, key_infos: &K) -> usize
-    where
-        BE: AutomorphismImpl,
-        C: CKKSCtBounds,
-        K: GGLWEInfos,
-    {
-        slot::ckks_slot_trace_assign_tmp_bytes(self.borrow(), ct_infos, key_infos)
-    }
-
-    /// A fold that is not a pair of powers of two with `b <= a` at most the slot count is `InvalidOperand`. Then the
-    /// automorphism key of every rotation of the fold schedule at `ct.k()` (`MissingAutomorphismKey` or `AutomorphismKeyTooNarrow`) and an arena of
-    /// [`Self::ckks_slot_trace_assign_tmp_bytes_reference`] at the widest key layout are checked before any write, and,
-    /// for each rotation, poulpy-core's `glwe_automorphism_add_assign`. This is `Tr_{a→b}` in place, slot `i` becoming
-    /// `Σ_j ct[i + j·b]` for `j ∈ [0, a/b)`, consuming no budget. The caller records metadata.
-    fn ckks_slot_trace_assign_reference<Dst, H>(
-        &self,
-        ct: &mut Dst,
-        a: usize,
-        b: usize,
-        keys: &H,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) -> Result<()>
-    where
-        BE: AutomorphismImpl,
-        Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-        H: GetAutomorphismKey<BE>,
-    {
-        slot::ckks_slot_trace_assign(self.borrow(), ct, a, b, keys, scratch)
     }
 
     /// The bytes of a rotated ciphertext shaped like `ct_infos` plus the larger of the selected `ckks_rotate_tmp_bytes`

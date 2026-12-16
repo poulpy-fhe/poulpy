@@ -26,7 +26,10 @@ use crate::layouts::paco::{
 };
 use crate::{
     CKKSCtBounds, CKKSInfos, CKKSLayout,
-    api::{CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSLinearTransformationOps, CKKSMulOps, CKKSPaCoScalar, CKKSSubOps},
+    api::{
+        CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSDotProductOps, CKKSInnerSumOps, CKKSLinearTransformationOps,
+        CKKSPaCoScalar, CKKSSubOps,
+    },
     oep::CKKSEncodingImpl,
 };
 
@@ -207,7 +210,7 @@ where
     let relinearization = relinearization_layout_for(keys.tensor_key(), working_precision)?;
     let bsk = canonical;
     let mut required = module
-        .ckks_mul_pt_tmp_bytes(&branch_layout, bsk, &beta_layout)
+        .ckks_dot_product_pt_tmp_bytes(&branch_layout, bsk, &beta_layout)
         .max(module.ckks_add_tmp_bytes(branch_layout.size()))
         .max(module.ckks_sub_tmp_bytes(branch_layout.size()))
         .max(module.ckks_copy_tmp_bytes(&branch_layout, &branch_layout))
@@ -233,7 +236,7 @@ where
     for &element in context.galois_elements() {
         let key = automorphism_layout_for::<BE, _>(keys.rotation_keys(), element, working_precision)?;
         required = required
-            .max(BE::ckks_slot_trace_assign_tmp_bytes(module, &branch_layout, &key))
+            .max(module.ckks_inner_sum_tmp_bytes(&branch_layout, &branch_layout, &key))
             .max(BE::ckks_slot_product_assign_tmp_bytes(
                 module,
                 &branch_layout,

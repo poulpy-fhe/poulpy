@@ -23,7 +23,6 @@
 use super::parity::helpers::with_scratch;
 use crate::Scale;
 use crate::api::CKKSEncodingOps;
-use poulpy_core::layouts::LWEInfos;
 use std::collections::HashMap;
 
 use poulpy_core::{
@@ -40,7 +39,7 @@ use poulpy_hal::{
 use crate::SlotsKind;
 use crate::{
     CKKSInfos, GLWEPlaintextMeta, SlotLayout,
-    api::{CKKSAddOps, CKKSLinearTransformationOps, CKKSMulOps},
+    api::{CKKSDotProductOps, CKKSInnerSumOps, CKKSLinearTransformationOps},
     encoding::paco::coeff_enc::glwe_column_residues,
     layouts::paco::factors::paco_c2s_factors,
     layouts::slots::fold_rotations,
@@ -264,25 +263,15 @@ where
 
     // ── Lines 4–7: blind rotation, trace, partial CoeffToSlot ──────────────
     let mut acc = alloc_ct(&params, &module, params.k);
-    with_scratch::<BE, _>(module.ckks_mul_pt_tmp_bytes(&acc, &bsk[0], &beta_pt[0]), |s| {
-        module.ckks_mul_pt_into(&mut acc, &bsk[0], &beta_pt[0], s)
+    let (bsk, beta_pt): (Vec<_>, Vec<_>) = (bsk.iter().collect(), beta_pt.iter().collect());
+    with_scratch::<BE, _>(module.ckks_dot_product_pt_tmp_bytes(&acc, bsk[0], beta_pt[0]), |s| {
+        module.ckks_dot_product_pt(&mut acc, &bsk, &beta_pt, s)
     })
     .unwrap();
-    let mut tmp = alloc_ct(&params, &module, params.k);
-    for t in 1..4 {
-        with_scratch::<BE, _>(module.ckks_mul_pt_tmp_bytes(&tmp, &bsk[t], &beta_pt[t]), |s| {
-            module.ckks_mul_pt_into(&mut tmp, &bsk[t], &beta_pt[t], s)
-        })
-        .unwrap();
-        with_scratch::<BE, _>(module.ckks_add_tmp_bytes(acc.max_size()), |s| {
-            module.ckks_add_assign(&mut acc, &tmp, s)
-        })
-        .unwrap();
-    }
-    with_scratch::<BE, _>(
-        BE::ckks_slot_trace_assign_tmp_bytes(&module, &acc, &params.atk_layout()),
-        |s| BE::ckks_slot_trace_assign(&module, &mut acc, m_full, n_paco, &atks, s),
-    )
+    let (log_batch, log_count) = (n_paco.ilog2() as usize, (m_full / n_paco).ilog2() as usize);
+    with_scratch::<BE, _>(module.ckks_inner_sum_tmp_bytes(&acc, &acc, &params.atk_layout()), |s| {
+        module.ckks_inner_sum_assign(log_batch, log_count, false, &mut acc, &atks, s)
+    })
     .unwrap();
     for lt in &lts {
         let bytes = pt_self_into_tmp_bytes(&module, true, &acc, &lt.index(), &params.atk_layout());

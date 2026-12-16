@@ -965,10 +965,6 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::paco_ops::test_slot_product_assign_rejects_missing_later_key
             );
             run_test!(
-                slot_trace_assign_rejects_missing_later_key,
-                $crate::test_suite::paco_ops::test_slot_trace_assign_rejects_missing_later_key
-            );
-            run_test!(
                 paco_partial_pipeline,
                 $crate::test_suite::paco_keys::test_paco_partial_pipeline
             );

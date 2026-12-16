@@ -1,17 +1,12 @@
-//! PaCo slot folds `Tr_{a→b}` (by addition) and `Pr_{a→b}` (by multiplication).
-//!
-//! The trace fold uses the fused primitive of the core trace cascade
-//! (`glwe_automorphism_add_assign`, `ct += σ(ct)`) but not `glwe_trace` itself:
-//! PaCo folds need an arbitrary upper bound `a` and the un-normalized sum.
+//! The PaCo slot fold `Pr_{a→b}` (by multiplication); the fold by addition `Tr_{a→b}` is `ckks_inner_sum_assign`.
 
 use crate::{CKKSResult as Result, ckks_ensure, operand_cyclotomic_order};
 use poulpy_core::{
-    GLWEAutomorphism, GLWEBytesOf,
+    GLWEBytesOf,
     layouts::{
         GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, LWEInfos, TorusPrecision,
         prepared::GLWEAutomorphismKeyPreparedBackendRef,
     },
-    oep::AutomorphismImpl,
 };
 use poulpy_hal::layouts::{CyclotomicOrder, Module, ScratchArena, Standard, galois_element};
 
@@ -23,45 +18,6 @@ use crate::{
     mul_ct_params_raw,
     oep::{CKKSMulImpl, CKKSRotateImpl},
 };
-
-pub(super) fn ckks_slot_trace_assign_tmp_bytes<BE, C, K>(module: &Module<BE>, ct_infos: &C, key_infos: &K) -> usize
-where
-    BE: AutomorphismImpl,
-    C: CKKSCtBounds,
-    K: GGLWEInfos,
-{
-    module.glwe_automorphism_tmp_bytes(ct_infos, ct_infos, key_infos)
-}
-
-pub(super) fn ckks_slot_trace_assign<BE, Dst, H>(
-    module: &Module<BE>,
-    ct: &mut Dst,
-    a: usize,
-    b: usize,
-    keys: &H,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<()>
-where
-    BE: AutomorphismImpl,
-    Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    H: GetAutomorphismKey<BE>,
-{
-    const OP: &str = "ckks_slot_trace_assign";
-    let n = ct.n().as_usize();
-    let rotations = checked_fold_rotations(OP, n, a, b)?;
-    let k = ct.k();
-    let mut bytes = 0;
-    for &rotation in &rotations {
-        let key = rotation_key(OP, module, n, keys, rotation, k)?;
-        bytes = bytes.max(ckks_slot_trace_assign_tmp_bytes(module, &*ct, &key));
-    }
-    ckks_ensure!(scratch.available() >= bytes, "{OP}: scratch below its query");
-    for rotation in rotations {
-        let key = rotation_key(OP, module, n, keys, rotation, k)?;
-        module.glwe_automorphism_add_assign(ct, &key, scratch);
-    }
-    Ok(())
-}
 
 pub(super) fn ckks_slot_product_assign_tmp_bytes<BE, C, K, T>(
     module: &Module<BE>,
