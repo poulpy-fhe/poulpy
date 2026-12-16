@@ -8,7 +8,7 @@
 use core::arch::x86_64::*;
 use poulpy_cpu_portable::kernels::{
     SendPtr,
-    ntt4x30::fused::{CENTERED_TERMS, LAZY, general_worker_words, spans},
+    ntt4x30::fused::{CENTERED_TERMS, LAZY, check_gadget_general, check_rank_one, general_worker_words, spans},
 };
 use poulpy_hal::execution::TaskExecutor;
 
@@ -251,11 +251,11 @@ pub(super) fn apply<E: TaskExecutor>(
     if !fast_shape(r, d) {
         return false;
     }
-    assert!(src.len() >= 4 * n * a && key.len() >= 8 * n * k * r && out.len() >= 8 * n * o);
+    check_rank_one(n, r, d, a, k, o, src, key, out);
     let a = a.min(d * r); // The key restricts the digit count in the reference too.
     let dst = SendPtr::new(out.as_mut_ptr());
-    // Each block writes 4 coefficients in each polynomial. All indices
-    // are bounded by a, 4*k*r key vectors per block pair, and 2*o. Join before return.
+    // SAFETY: `check_rank_one` bounds the input limbs, the key limbs every output reads and the outputs, and each block
+    // writes its four coefficients of every output column; `spans` joins before returning.
     spans::<E>(n / 4, |bp| unsafe {
         macro_rules! run {
             ($rows:expr) => {
@@ -300,13 +300,15 @@ pub(super) fn general<E: TaskExecutor>(
     k: usize,
     workers: &mut [u64],
 ) {
-    assert!(dsize > 0 && n.is_multiple_of(4) && digits.len() == 2 * dsize);
+    check_gadget_general(
+        n, out, res_cols, res_size, src, a_cols, a_size, dsize, digits, key, rows, cols_in, cols_out, k,
+    );
     let (nrows, ncols, res_flat) = (cols_in * rows, cols_out * k, res_cols * res_size);
     // In u64: block pair, then column, then plane, then row of four coefficients.
     let (col_stride, bp_stride) = (nrows * 8, ncols * nrows * 8);
-    assert!(src.len() >= 4 * n * a_size * a_cols && key.len() >= n / 4 * bp_stride && out.len() >= 4 * n * res_flat);
     let dst = SendPtr::new(out.as_mut_ptr());
-    // Each task writes the four coefficients of its block in every output column.
+    // SAFETY: `check_gadget_general` bounds every digit's key columns, key rows and input limbs, and the outputs; each
+    // task writes the four coefficients of its block in every output column.
     E::for_each_chunked(n / 4, workers, general_worker_words(a_cols, a_size), |x, bp| unsafe {
         let primes = Primes::new();
         // Each input takes 16 words, two registers.

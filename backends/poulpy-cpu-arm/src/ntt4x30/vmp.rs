@@ -407,8 +407,8 @@ pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>
     pmat: &VmpPMatBackendRef<'_, NTT4x30Neon, R>,
     tmp: &mut [u64],
 ) {
-    check_gadget_product(res, a, pmat);
     assert_ne!(dsize, 0);
+    check_gadget_product(res, a, pmat);
     let n = res.n();
     assert!(n >= 4 && n.is_power_of_two());
     let (cols_in, cols_out) = (pmat.cols_in(), pmat.cols_out());

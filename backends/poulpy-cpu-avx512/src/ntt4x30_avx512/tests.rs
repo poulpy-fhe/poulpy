@@ -2,10 +2,13 @@ use std::mem::size_of;
 
 use poulpy_hal::{backend_test_suite, cross_backend_test_suite};
 use poulpy_hal::{
-    layouts::{Backend, Module, PrepareHint, Standard},
-    test_suite::convolution::{
-        test_convolution, test_convolution_add, test_convolution_by_const, test_convolution_by_const_add,
-        test_convolution_pairwise,
+    layouts::{Backend, MAX_RING_DEGREE, Module, PrepareHint, Standard},
+    test_suite::{
+        TestParams,
+        convolution::{
+            test_convolution, test_convolution_add, test_convolution_by_const, test_convolution_by_const_add,
+            test_convolution_pairwise,
+        },
     },
 };
 
@@ -433,7 +436,17 @@ fn bound_extremes() {
 
 #[test]
 fn split_parity() {
-    poulpy_cpu_portable::test_suite::fused::test_fused_split_transform::<NTT4x30Avx512>();
+    // Emulated CI stops at 2^13, which still runs the radix-2 pass and the passes over several subtrees.
+    let degree = MAX_RING_DEGREE as usize;
+    let params = crate::tests::bounded_emulation_params(
+        TestParams {
+            size: degree,
+            base2k: 50,
+            n: degree,
+        },
+        1 << 13,
+    );
+    poulpy_cpu_portable::test_suite::fused::test_fused_split_transform::<NTT4x30Avx512>(params.n);
 }
 
 #[test]
@@ -447,4 +460,22 @@ fn gadget_product_rejects_shape_mismatch_rayon() {
     poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_shape_mismatch(
         &Module::<crate::NTT4x30Avx512Rayon>::new(64),
     );
+}
+
+#[test]
+fn gadget_product_rejects_zero_dsize() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_zero_dsize(&Module::<NTT4x30Avx512>::new(64));
+}
+
+#[cfg(feature = "enable-rayon")]
+#[test]
+fn gadget_product_rejects_zero_dsize_rayon() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_zero_dsize(
+        &Module::<crate::NTT4x30Avx512Rayon>::new(64),
+    );
+}
+
+#[test]
+fn kernels_reject_out_of_bounds_shapes() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_kernels_reject_out_of_bounds_shapes::<NTT4x30Avx512>();
 }

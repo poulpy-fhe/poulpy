@@ -211,6 +211,31 @@ pub struct SplitPlan<'a> {
     pub undo: &'a [[u64; 4]],
 }
 
+impl SplitPlan<'_> {
+    /// Asserts that the plan holds the tables of degree `n`, a power of two from 8, the conjugate-invariant twists
+    /// included with `CI`, as [`SplitTables::plan`] builds them.
+    pub fn check<const CI: bool>(&self, n: usize) {
+        assert!(
+            n.is_power_of_two()
+                && n >= 8
+                && self.root.len() >= n
+                && self.inv.len() >= n
+                && (!CI || (self.basis.len() >= n && self.undo.len() >= n)),
+            "split transform: the plan holds no tables of this degree"
+        );
+    }
+}
+
+/// The product of `factors`, or `None` past `usize`.
+fn words(factors: &[usize]) -> Option<usize> {
+    factors.iter().try_fold(1usize, |product, &f| product.checked_mul(f))
+}
+
+/// Whether a slice of `len` words holds the product of `factors`.
+fn holds(len: usize, factors: &[usize]) -> bool {
+    words(factors).is_some_and(|w| len >= w)
+}
+
 /// The largest centred twiddle word, `(q - 1) / 2`, over the four primes.
 const HALF_Q: u64 = (Q_VEC[0] - 1) / 2;
 
@@ -318,15 +343,18 @@ const _: () = {
 ///
 /// # Safety
 ///
-/// Each kernel reads and writes only within the slices it is given and the ranges its doc names, after checking at its
-/// entry the lengths its doc requires, and returns the values its doc defines.
+/// Each safe kernel asserts at its entry every bound it reads and writes within, through the check its doc names or a
+/// length check of its own, so that no argument makes it access memory outside its slices. Each unsafe kernel accesses
+/// only the memory its `# Safety` section states. Every kernel returns the values its doc defines.
 pub unsafe trait FusedKernels {
     /// The forward transform of `src` read at degree `n` under `X -> X^(n / src.len())`, into the `4 * n` words of
     /// `tmp`, each residue within [`FORWARD`] of zero; with `CI`, through the conjugate-invariant twist of `plan`.
+    /// Checks `plan` with [`SplitPlan::check`].
     fn forward<const CI: bool>(plan: &SplitPlan<'_>, n: usize, src: &[i64], tmp: &mut [u64]);
 
     /// The inverse transform of a packed limb of `src.len() / 4` coefficients into `tmp`, scaled by `n^-1` and the CRT
     /// weights, each residue biased into `[0, q * 2^33)`; with `CI`, through the conjugate-invariant twist of `plan`.
+    /// Checks `plan` with [`SplitPlan::check`].
     fn inverse<const CI: bool>(plan: &SplitPlan<'_>, src: &[u32], tmp: &mut [u64]);
 
     /// Reduces the `n` forward outputs of `src` and packs them at `dst` by groups of eight coefficients, `stride` limbs
@@ -344,7 +372,8 @@ pub unsafe trait FusedKernels {
     fn reconstruct(tmp: &[u64], dst: &mut [i128]);
 
     /// The rank-one gadget product of a single-column input against a key of `rows` rows and two output columns, on a
-    /// shape [`rank_one_fits`] accepts; false, before any write, for the key shapes it does not take.
+    /// shape [`rank_one_fits`] accepts; false, before any write, for the key shapes it does not take. Checks the
+    /// shapes it takes with [`check_rank_one`].
     #[allow(clippy::too_many_arguments)]
     fn gadget_rank_one<E: TaskExecutor>(
         n: usize,
@@ -361,7 +390,7 @@ pub unsafe trait FusedKernels {
     /// The gadget product of any shape on canonical operands: output `f` sums, for each digit `di` with `f` below
     /// `digits[2 * di]`, its first `digits[2 * di + 1]` rows, row `r` reading input limb
     /// `dsize - 1 - di + (r / a_cols) * dsize` of column `r % a_cols` against key column `f + di * cols_out`.
-    /// `workers` holds [`general_worker_words`] per worker.
+    /// `workers` holds [`general_worker_words`] per worker. Checks its arguments with [`check_gadget_general`].
     #[allow(clippy::too_many_arguments)]
     fn gadget_general<E: TaskExecutor>(
         n: usize,
@@ -386,7 +415,10 @@ pub unsafe trait FusedKernels {
     ///
     /// # Safety
     ///
-    /// `res` holds `res_cols * res_size` limbs of `4 * n` words and no other thread writes them.
+    /// `res` holds `res_cols * res_size` limbs of `4 * n` words and no other thread writes them. Each term's `a0` and
+    /// `a1` hold `a_size` limbs of degree `n` and its `b0` and `b1` `b_size` limbs of the right operand's degree, `read`
+    /// is the read of that degree into `n` that [`right_read_ntt`] builds and `lanes` its lane table, as
+    /// [`cnv_apply_dft_sum`] and [`convolve`] build the terms.
     #[allow(clippy::too_many_arguments)]
     unsafe fn sum<E: TaskExecutor, const PAIR: bool, const ACC: bool>(
         n: usize,
@@ -405,7 +437,8 @@ pub unsafe trait FusedKernels {
     /// # Safety
     ///
     /// `dst` is group `g` of limb 0 of a column of `cols * o` limbs of `4 * n` words, and no other thread writes group
-    /// `g`.
+    /// `g`. `g` is below `n / 8`, each of the first `T` `inputs[t].0` holds `o` limbs of degree `n`, and four words from
+    /// each offset of `at[t]` lie within `inputs[t].1`.
     #[allow(clippy::too_many_arguments)]
     unsafe fn diag<const T: usize>(
         n: usize,
@@ -420,6 +453,7 @@ pub unsafe trait FusedKernels {
 
     /// The first `min_size` limbs of column `col` of `out` get `a (x) b` from limb `offset`, `a` of `al` limbs and `b`
     /// of `bl` limbs in reverse order, each at most [`CENTERED_TERMS`]; with `PAIR`, `a0 + a1` against `b0 + b1`.
+    /// Checks its arguments with [`check_dense`].
     #[allow(clippy::too_many_arguments)]
     fn dense<E: TaskExecutor, const PAIR: bool>(
         n: usize,
@@ -523,6 +557,111 @@ pub fn check_gadget_product<BE: Backend, Rg: Ring>(
     );
 }
 
+/// Asserts that [`FusedKernels::gadget_rank_one`] reads and writes within its operands on a shape it takes: a key of
+/// at least `dsize` limbs that covers the outputs past the digits an input of `a_size` limbs leaves absent, as
+/// [`rank_one_fits`] requires, an input of `a_size` limbs, a key of `rows` rows and two output columns, and two
+/// output columns of `res_size` limbs.
+#[allow(clippy::too_many_arguments)]
+pub fn check_rank_one(
+    n: usize,
+    rows: usize,
+    dsize: usize,
+    a_size: usize,
+    key_size: usize,
+    res_size: usize,
+    src: &[u32],
+    key: &[u32],
+    out: &[u32],
+) {
+    assert!(
+        dsize <= key_size
+            && res_size <= key_size - dsize.saturating_sub(a_size)
+            && holds(src.len(), &[4, n, a_size])
+            && holds(key.len(), &[8, n, key_size, rows])
+            && holds(out.len(), &[8, n, res_size]),
+        "gadget product: the operands do not hold the rank-one kernel's shape"
+    );
+}
+
+/// Asserts that [`FusedKernels::gadget_general`] reads and writes within its operands: slices of the shapes its
+/// arguments state, and for each digit outputs on the key's columns and rows on the key's rows and on the input's
+/// limbs, as [`gadget_product`] plans them.
+#[allow(clippy::too_many_arguments)]
+pub fn check_gadget_general(
+    n: usize,
+    out: &[u32],
+    res_cols: usize,
+    res_size: usize,
+    src: &[u32],
+    a_cols: usize,
+    a_size: usize,
+    dsize: usize,
+    digits: &[u64],
+    key: &[u64],
+    rows: usize,
+    cols_in: usize,
+    cols_out: usize,
+    key_size: usize,
+) {
+    let (nrows, ncols, res_flat) = (
+        words(&[cols_in, rows]),
+        words(&[cols_out, key_size]),
+        words(&[res_cols, res_size]),
+    );
+    let digit_fits = |di: usize, digit: &[u64]| {
+        let (reach, row_end) = ((digit[0] as usize).min(res_flat.unwrap_or(0)), digit[1] as usize);
+        let rows_read = words(&[a_cols, a_size.saturating_add(di) / dsize]);
+        let room = words(&[di, cols_out]).and_then(|first| ncols?.checked_sub(first));
+        (reach == 0 || room.is_some_and(|room| reach <= room))
+            && nrows.is_some_and(|nrows| row_end <= nrows)
+            && rows_read.is_some_and(|rows_read| row_end <= rows_read)
+    };
+    assert!(
+        dsize > 0
+            && n.is_multiple_of(4)
+            && digits.len() == 2 * dsize
+            && holds(src.len(), &[4, n, a_size, a_cols])
+            && ncols
+                .zip(nrows)
+                .is_some_and(|(ncols, nrows)| holds(key.len(), &[8, n / 4, ncols, nrows]))
+            && res_flat.is_some_and(|res_flat| holds(out.len(), &[4, n, res_flat]))
+            && digits.chunks_exact(2).enumerate().all(|(di, digit)| digit_fits(di, digit)),
+        "gadget product: the operands do not hold the general kernel's shape"
+    );
+}
+
+/// Asserts that [`FusedKernels::dense`] reads and writes within its operands: degree a multiple of 8, `col` below
+/// `rcols`, at most [`CENTERED_TERMS`] limbs on each side, a result of `min_size > 0` limbs within the product from
+/// `offset`, operands of `al` and `bl` limbs and an output of `rcols * min_size` limbs.
+#[allow(clippy::too_many_arguments)]
+pub fn check_dense(
+    n: usize,
+    rcols: usize,
+    col: usize,
+    min_size: usize,
+    offset: usize,
+    a0: &[u32],
+    a1: &[u32],
+    al: usize,
+    b0: &[u32],
+    b1: &[u32],
+    bl: usize,
+    out: &[u32],
+) {
+    assert!(
+        n.is_multiple_of(8)
+            && col < rcols
+            && al <= CENTERED_TERMS
+            && bl <= CENTERED_TERMS
+            && min_size > 0
+            && offset.checked_add(min_size).is_some_and(|end| end < al + bl)
+            && [a0, a1].iter().all(|a| holds(a.len(), &[4, n, al]))
+            && [b0, b1].iter().all(|b| holds(b.len(), &[4, n, bl]))
+            && holds(out.len(), &[4, n, rcols, min_size]),
+        "convolution: the operands do not hold the dense kernel's shape"
+    );
+}
+
 /// Words one worker of [`FusedKernels::gadget_general`] holds: the four-lane inputs of a block of four coefficients,
 /// one per input limb.
 pub fn general_worker_words(a_cols: usize, a_size: usize) -> usize {
@@ -558,8 +697,8 @@ pub fn rank_one_fits(n: usize, dsize: usize, a_size: usize, key_size: usize, res
 }
 
 /// `gglwe_product_digits_strided` through [`FusedKernels::gadget_rank_one`] for the rank-one shapes it takes, else
-/// through [`FusedKernels::gadget_general`] on `tmp`, of [`gadget_product_tmp_bytes`]. `dsize == 0` leaves `res`
-/// unchanged.
+/// through [`FusedKernels::gadget_general`] on `tmp`, of [`gadget_product_tmp_bytes`]. Refuses `dsize == 0`, then the
+/// shapes [`check_gadget_product`] refuses, before any write.
 pub fn gadget_product<K, E, Rg, BE>(
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     a: &VecZnxDftBackendRef<'_, BE, Rg>,
@@ -575,10 +714,8 @@ pub fn gadget_product<K, E, Rg, BE>(
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
+    assert_ne!(dsize, 0);
     check_gadget_product(res, a, pmat);
-    if dsize == 0 {
-        return;
-    }
     let n = res.n();
     let (rows, a_size, key_size, res_size) = (pmat.rows(), a.size(), pmat.size(), res.size());
     let (res_cols, a_cols) = (res.cols(), a.cols());

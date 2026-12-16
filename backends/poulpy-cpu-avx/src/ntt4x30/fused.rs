@@ -7,9 +7,10 @@ use poulpy_hal::execution::TaskExecutor;
 
 use super::{NTT4x30Avx, center, dot, split};
 
-// SAFETY: every kernel checks at its entry the lengths it reads and writes. Its outputs are those `FusedKernels`
-// documents, which `test_fused_split_transform`, hal's convolution suites and core's `test_gglwe_product_digits_strided`
-// check.
+// SAFETY: every safe kernel asserts its bounds at entry, the transforms through `SplitPlan::check`, the gadget products
+// through `check_rank_one` and `check_gadget_general`, `dense` through `check_dense` and the others by length, and the
+// unsafe ones take the bounds their trait docs state. Their outputs are those `FusedKernels` documents, which
+// `test_fused_split_transform`, hal's convolution suites and core's `test_gglwe_product_digits_strided` check.
 unsafe impl FusedKernels for NTT4x30Avx {
     fn forward<const CI: bool>(plan: &SplitPlan<'_>, n: usize, src: &[i64], tmp: &mut [u64]) {
         split::forward::<CI>(plan, n, src, tmp)

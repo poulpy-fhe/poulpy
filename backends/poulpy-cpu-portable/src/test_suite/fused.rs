@@ -1,8 +1,12 @@
 //! Checks of the fused NTT4x30 kernels of the SIMD backends, against the portable NTT and against the arithmetic their
 //! bounds state.
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use bytemuck::{cast_slice, cast_slice_mut};
 use poulpy_core::oep::GGLWEProductDigitsStridedImpl;
 use poulpy_hal::{
     api::{ModuleN, ScratchOwnedAlloc, VecZnxDftAlloc, VmpPMatAlloc},
+    execution::SerialTaskExecutor,
     layouts::{
         Backend, ConjugateInvariant, HostDataMut, HostDataRef, MAX_RING_DEGREE, Module, PrepareHint, Ring, ScratchOwned,
         Standard, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VmpPMatOwned, VmpPMatToBackendRef, ZnxView,
@@ -38,15 +42,15 @@ fn random(count: usize) -> impl Iterator<Item = u64> {
     })
 }
 
-fn split_transform<K: FusedKernels, R: Ring>()
+fn split_transform<K: FusedKernels, R: Ring>(max_degree: usize)
 where
     NTT4x30Portable: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     NttPlan<Primes30, R>: NttPlanNew,
 {
     let mut state = 0x2545_f491_4f6c_dd1d;
     // One table set serves every degree, as a module of the largest degree does.
-    let tables = SplitTables::new(8, MAX_RING_DEGREE as usize);
-    for log_n in 3..=MAX_RING_DEGREE.trailing_zeros() {
+    let tables = SplitTables::new(8, max_degree);
+    for log_n in 3..=max_degree.trailing_zeros() {
         let n = 1usize << log_n;
         let plan = NttPlan::<Primes30, R>::new(n);
         let (forward, inverse) = (plan.ntt(), plan.intt());
@@ -93,11 +97,16 @@ where
     }
 }
 
-/// The split transform of `K` against the portable NTT at every degree it takes, on both rings: the forward residues,
-/// the forward of an embedded input, and the coefficients the inverse reconstructs.
-pub fn test_fused_split_transform<K: FusedKernels>() {
-    split_transform::<K, Standard>();
-    split_transform::<K, ConjugateInvariant>();
+/// The split transform of `K` against the portable NTT at every degree from 8 to `max_degree`, a power of two up to
+/// [`MAX_RING_DEGREE`], on both rings: the forward residues, the forward of an embedded input, and the coefficients the
+/// inverse reconstructs.
+pub fn test_fused_split_transform<K: FusedKernels>(max_degree: usize) {
+    assert!(
+        max_degree.is_power_of_two() && (8..=MAX_RING_DEGREE as usize).contains(&max_degree),
+        "split transform: degrees from 8 to 2^17"
+    );
+    split_transform::<K, Standard>(max_degree);
+    split_transform::<K, ConjugateInvariant>(max_degree);
 }
 
 /// The lane identities the bounds of [`fused`](crate::kernels::ntt4x30::fused) rest on, at the ends of their input
@@ -183,6 +192,68 @@ pub fn test_fused_bounds(
     }
 }
 
+/// The panic message of `run`, which must panic.
+fn panic_message(run: impl FnOnce(), what: &str) -> String {
+    let payload = catch_unwind(AssertUnwindSafe(run)).expect_err(what);
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
+/// The message of `BE`'s gadget product refusing `a` and `dsize` against `pmat`, after checking that the refusal left
+/// a poisoned `res` unchanged.
+fn gadget_product_refusal<BE>(
+    module: &Module<BE>,
+    res: &mut VecZnxDftOwned<BE, Standard>,
+    a: &VecZnxDftOwned<BE, Standard>,
+    dsize: usize,
+    pmat: &VmpPMatOwned<BE, Standard>,
+    what: &str,
+) -> String
+where
+    BE: Backend + GGLWEProductDigitsStridedImpl<Standard>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    for (i, w) in cast_slice_mut::<_, u8>(res.to_backend_mut().raw_mut()).iter_mut().enumerate() {
+        *w = i as u8 ^ 0x55;
+    }
+    let before = cast_slice::<_, u8>(res.to_backend_ref().raw()).to_vec();
+    let bytes = BE::gglwe_product_digits_strided_tmp_bytes(
+        module,
+        res.size(),
+        a.cols(),
+        a.size(),
+        dsize,
+        pmat.rows(),
+        pmat.cols_in(),
+        pmat.cols_out(),
+        pmat.size(),
+    );
+    let mut scratch = ScratchOwned::<BE>::alloc(bytes);
+    let message = panic_message(
+        || {
+            BE::gglwe_product_digits_strided(
+                module,
+                &mut res.to_backend_mut(),
+                &a.to_backend_ref(),
+                dsize,
+                0,
+                &pmat.to_backend_ref(),
+                &mut scratch.arena(),
+            )
+        },
+        what,
+    );
+    assert!(
+        cast_slice::<_, u8>(res.to_backend_ref().raw()) == before,
+        "{what}: res written before the refusal"
+    );
+    message
+}
+
 /// The fused gadget product of `BE` refuses, before any write and with the message of
 /// [`check_gadget_product`](crate::kernels::ntt4x30::fused::check_gadget_product), a destination or an input whose
 /// columns or degree differ from the key's.
@@ -201,40 +272,78 @@ where
     for (res_n, res_cols, a_n, a_cols) in shapes.into_iter().filter(|s| s.0.min(s.2) >= BE::MIN_DEGREE) {
         let mut res: VecZnxDftOwned<BE, Standard> = module.vec_znx_dft_alloc(res_n, res_cols, size);
         let a: VecZnxDftOwned<BE, Standard> = module.vec_znx_dft_alloc(a_n, a_cols, size);
-        for (i, w) in bytemuck::cast_slice_mut::<_, u8>(res.to_backend_mut().raw_mut())
-            .iter_mut()
-            .enumerate()
-        {
-            *w = i as u8 ^ 0x55;
-        }
-        let before = bytemuck::cast_slice::<_, u8>(res.to_backend_ref().raw()).to_vec();
-        let bytes = BE::gglwe_product_digits_strided_tmp_bytes(module, size, a_cols, size, dsize, rows, 1, 2, size);
-        let mut scratch = ScratchOwned::<BE>::alloc(bytes);
-        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            BE::gglwe_product_digits_strided(
-                module,
-                &mut res.to_backend_mut(),
-                &a.to_backend_ref(),
-                dsize,
-                0,
-                &pmat.to_backend_ref(),
-                &mut scratch.arena(),
-            )
-        }));
-        let payload = refused.expect_err("a shape off the key's was accepted");
-        let message = payload
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_default();
         let shape = format!("res {res_n}x{res_cols}, a {a_n}x{a_cols}");
         assert_eq!(
-            message, "gadget product: a and res must have the degree of pmat, and its input and output columns",
+            gadget_product_refusal(module, &mut res, &a, dsize, &pmat, &shape),
+            "gadget product: a and res must have the degree of pmat, and its input and output columns",
             "{shape}"
         );
-        assert!(
-            bytemuck::cast_slice::<_, u8>(res.to_backend_ref().raw()) == before,
-            "{shape}: res written before the refusal"
-        );
     }
+}
+
+/// The fused gadget product of `BE` refuses `dsize == 0` before any write, with the panic of the reference's
+/// `assert_ne!(dsize, 0)`.
+pub fn test_fused_gadget_product_rejects_zero_dsize<BE>(module: &Module<BE>)
+where
+    BE: Backend + GGLWEProductDigitsStridedImpl<Standard>,
+    Module<BE>: ModuleN + VecZnxDftAlloc<BE> + VmpPMatAlloc<BE>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    let (n, rows, size) = (module.n(), 2, 4);
+    let pmat: VmpPMatOwned<BE, Standard> = module.vmp_pmat_alloc(n, rows, 1, 2, size, PrepareHint::Reuse);
+    let mut res: VecZnxDftOwned<BE, Standard> = module.vec_znx_dft_alloc(n, 2, size);
+    let a: VecZnxDftOwned<BE, Standard> = module.vec_znx_dft_alloc(n, 1, size);
+    let dsize = 0usize;
+    let want = panic_message(|| assert_ne!(dsize, 0), "assert_ne!(0, 0) passed");
+    assert_eq!(
+        gadget_product_refusal(module, &mut res, &a, dsize, &pmat, "dsize == 0 was accepted"),
+        want
+    );
+}
+
+/// The safe kernels of `K` refuse, before any write and with the messages of the checks of
+/// [`fused`](crate::kernels::ntt4x30::fused), arguments past the memory they are given: a plan of a smaller degree,
+/// a rank-one key shorter than its digits, a digit reaching past the key's columns and a dense result past the
+/// product.
+pub fn test_fused_kernels_reject_out_of_bounds_shapes<K: FusedKernels>() {
+    let tables = SplitTables::new(8, 16);
+    let plan = tables.plan(8);
+    let transform = "split transform: the plan holds no tables of this degree";
+    let mut tmp = vec![0u64; 64];
+    let message = panic_message(|| K::forward::<false>(&plan, 16, &[0; 16], &mut tmp), "forward past its plan");
+    assert_eq!(message, transform);
+    let message = panic_message(|| K::inverse::<true>(&plan, &[0; 64], &mut tmp), "inverse past its plan");
+    assert_eq!(message, transform);
+
+    // Each case poisons the output and checks that the refusal left it unchanged.
+    let refuses = |out: &mut [u32], run: &dyn Fn(&mut [u32]), want: &str| {
+        out.iter_mut().enumerate().for_each(|(i, w)| *w = i as u32 ^ 0x5555);
+        let before = out.to_vec();
+        assert_eq!(panic_message(|| run(out), want), want);
+        assert!(out == before, "{want}: output written before the refusal");
+    };
+    // Sixteen digits against a key of one limb.
+    let (src, key) = (vec![0u32; 4 * 64 * 16], vec![0u32; 512]);
+    refuses(
+        &mut [0u32; 512],
+        &|out| {
+            K::gadget_rank_one::<SerialTaskExecutor>(64, 1, 16, 16, 1, 1, &src, &key, out);
+        },
+        "gadget product: the operands do not hold the rank-one kernel's shape",
+    );
+    // One digit reaching two output limbs of a key of one limb.
+    let (src, key) = (vec![0u32; 32], vec![0u64; 16]);
+    refuses(
+        &mut [0u32; 64],
+        &|out| K::gadget_general::<SerialTaskExecutor>(8, out, 1, 2, &src, 1, 1, 1, &[2, 1], &key, 1, 1, 1, 1, &mut [0; 16]),
+        "gadget product: the operands do not hold the general kernel's shape",
+    );
+    // Two limbs from offset 1 of a product of two limbs.
+    let (a, b) = (vec![0u32; 32], vec![0u32; 64]);
+    refuses(
+        &mut [0u32; 64],
+        &|out| K::dense::<SerialTaskExecutor, false>(8, 1, 0, 2, 1, &a, &a, 1, &b, &b, 2, out),
+        "convolution: the operands do not hold the dense kernel's shape",
+    );
 }

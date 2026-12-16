@@ -2,7 +2,7 @@
 //! register. All inputs are in the packed layout.
 use poulpy_cpu_portable::kernels::{
     SendPtr,
-    ntt4x30::fused::{CENTERED_TERMS, LAZY, Term, spans},
+    ntt4x30::fused::{CENTERED_TERMS, LAZY, Term, check_dense, spans},
 };
 use poulpy_hal::execution::TaskExecutor;
 use std::arch::x86_64::*;
@@ -229,19 +229,10 @@ pub(super) fn dense<E: TaskExecutor, const PAIR: bool>(
     bl: usize,
     out: &mut [u32],
 ) {
-    assert!(
-        n.is_multiple_of(8)
-            && col < rcols
-            && al <= CENTERED_TERMS
-            && bl <= CENTERED_TERMS
-            && min_size > 0
-            && offset + min_size < al + bl
-    );
-    assert!(a0.len() >= 4 * n * al && a1.len() >= 4 * n * al && b0.len() >= 4 * n * bl && b1.len() >= 4 * n * bl);
-    assert!(out.len() >= 4 * n * rcols * min_size);
+    check_dense(n, rcols, col, min_size, offset, a0, a1, al, b0, b1, bl, out);
     let dst = SendPtr::new(out.as_mut_ptr());
-    // Output groups are disjoint. The checked slices hold 32*u32
-    // per limb of each group. RHS limb order is already reversed.
+    // SAFETY: `check_dense` bounds the operands and the output, the groups are disjoint, and the right operand is
+    // stored in reverse limb order.
     spans::<E>(n / 8, |g| unsafe {
         conv8::<PAIR>(
             n,

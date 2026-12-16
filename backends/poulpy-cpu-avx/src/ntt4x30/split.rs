@@ -160,6 +160,7 @@ unsafe fn run<const INV: bool>(x: *mut V, n: usize, tw: *const W, block: usize) 
 /// The forward transform of `src` read at degree `n` under `X -> X^(n / src.len())`, in signed q120b: each
 /// residue within `FORWARD` of zero, which [`pack`] and [`canonicalize`] reduce.
 pub(super) fn forward<const CI: bool>(p: &SplitPlan<'_>, n: usize, src: &[i64], tmp: &mut [u64]) {
+    p.check::<CI>(n);
     assert!(
         tmp.len() >= 4 * n && !src.is_empty() && n.is_multiple_of(src.len()),
         "split transform: the input degree must divide the transform's"
@@ -241,6 +242,7 @@ pub(super) unsafe fn pack(dst: *mut u32, src: &[u64], n: usize, stride: usize) {
 /// biased into `[0, q * 2^33)` for [`reconstruct`].
 pub(super) fn inverse<const CI: bool>(p: &SplitPlan<'_>, src: &[u32], tmp: &mut [u64]) {
     let n = src.len() / 4;
+    p.check::<CI>(n);
     assert!(tmp.len() >= 4 * n, "split transform: scratch below 4 * n words");
     // SAFETY: `src` and `tmp` hold `4 * n` words, and the twists `n` vectors each.
     unsafe {
@@ -312,7 +314,7 @@ const _: () = assert!(BLOCK.is_power_of_two() && BLOCK.trailing_zeros().is_multi
 
 /// Reduces the `n` forward outputs of `x`, each within the forward bound, to canonical residues in place.
 pub(super) fn canonicalize(x: &mut [u64], n: usize) {
-    assert!(x.len() >= 4 * n);
+    assert!(n.checked_mul(4).is_some_and(|words| x.len() >= words));
     // SAFETY: `x` holds n vectors of four lanes.
     unsafe {
         let q = load(&Q_VEC);
