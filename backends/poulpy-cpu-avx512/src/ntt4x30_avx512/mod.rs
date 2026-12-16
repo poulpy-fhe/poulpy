@@ -37,19 +37,23 @@
 //! # Scalar types
 //!
 //! - `DftWord = CrtWord<Primes30, u32>` — NTT-domain coefficients (4 × u32, 16 bytes/coeff).
-//!   Their residues are canonical: every kernel that writes them leaves each below its prime,
-//!   and the bounds of the kernels that read them, checked by the build, rest on it.
+//!   Their residues are canonical, as the fused kernels of
+//!   [`fused`](poulpy_cpu_portable::kernels::ntt4x30::fused) require.
 //! - `BigWord  = i128` — CRT-reconstructed large coefficients.
 
 pub(crate) mod arithmetic_avx512;
+mod center;
 mod conjugate_invariant;
 pub(crate) mod convolution;
+mod dot;
+mod fused;
 pub(crate) mod mat_vec_avx512;
 mod module;
 use module::split_tables;
 mod prim;
 #[cfg(feature = "enable-rayon")]
 pub(crate) mod rayon;
+mod split;
 mod standard;
 pub(crate) mod svp;
 mod vec_znx_big;
@@ -90,9 +94,3 @@ pub struct NTT4x30Avx512Rayon;
 mod rayon_tests;
 #[cfg(test)]
 mod tests;
-
-pub(crate) mod center;
-
-mod split;
-
-pub(crate) mod dot;

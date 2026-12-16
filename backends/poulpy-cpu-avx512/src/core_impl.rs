@@ -25,12 +25,13 @@ use poulpy_core::{
 };
 use poulpy_cpu_portable::kernels::{
     ntt4x30::{
-        NttDFTExecute,
+        NttDFTExecute, fused,
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
     },
     znx::ZnxAutomorphism,
 };
+use poulpy_hal::execution::SerialTaskExecutor;
 #[cfg(feature = "enable-rayon")]
 use poulpy_hal::layouts::{CnvPVecL, CnvPVecR, DataView};
 #[cfg(any(feature = "enable-ifma", feature = "enable-rayon"))]
@@ -1313,7 +1314,7 @@ where
         _pmat_cols_out: usize,
         _pmat_size: usize,
     ) -> usize {
-        super::ntt4x30_avx512::center::gadget_product_tmp_bytes(a_cols, a_size, dsize, 1)
+        fused::gadget_product_tmp_bytes(a_cols, a_size, dsize, 1)
     }
 
     fn gglwe_product_digits_strided(
@@ -1326,17 +1327,9 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = module;
-        let words =
-            super::ntt4x30_avx512::center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) / std::mem::size_of::<u64>();
+        let words = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) / std::mem::size_of::<u64>();
         let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), words);
-        super::ntt4x30_avx512::center::gadget_product::<poulpy_hal::execution::SerialTaskExecutor, R, Self>(
-            res,
-            a,
-            dsize,
-            product_limbs,
-            pmat,
-            tmp,
-        );
+        fused::gadget_product::<NTT4x30Avx512, SerialTaskExecutor, R, Self>(res, a, dsize, product_limbs, pmat, tmp);
     }
 
     ::poulpy_core::impl_gglwe_product_digits_strided_reference!(R);

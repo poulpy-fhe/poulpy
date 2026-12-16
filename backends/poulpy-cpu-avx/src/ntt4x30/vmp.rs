@@ -14,7 +14,9 @@ use core::arch::x86_64::{
     _mm256_set_epi64x, _mm256_storeu_si256,
 };
 
-use poulpy_cpu_portable::kernels::ntt4x30::{NttDFTExecute, mat_vec::BbcMeta, primes::Primes30, vec_znx_dft::NttMetaHandle};
+use poulpy_cpu_portable::kernels::ntt4x30::{
+    NttDFTExecute, fused, mat_vec::BbcMeta, primes::Primes30, vec_znx_dft::NttMetaHandle,
+};
 use poulpy_cpu_portable::kernels::vmp_select::assert_extractable_portable;
 use poulpy_hal::execution::TaskExecutor;
 use poulpy_hal::layouts::{
@@ -83,7 +85,7 @@ pub(crate) fn vmp_pmat_prepare_avx_pm<R: Ring>(
         for col_i in 0..ncols {
             let pos = n * (row_i * ncols + col_i);
 
-            super::split::dft_limb_canonical::<R>(super::split_tables(module), n, tmp_b, &mat_i64[pos..pos + n]);
+            fused::dft_limb_canonical::<NTT4x30Avx, R>(super::split_tables(module), n, tmp_b, &mat_i64[pos..pos + n]);
 
             for bp in 0..n_block_pairs {
                 let coeff_base = 16 * bp;

@@ -1,22 +1,16 @@
-//! The gadget product `gglwe_product_digits_strided` on packed operands, on 512-bit registers: [`apply`] for the
-//! rank-one keys of a few rows, [`general`] for every other shape. Both give the outputs of the gadget product of
-//! `NTT4x30Portable`, which `portable_parity` compares them with.
+//! The AVX-512 kernels of the gadget product `gglwe_product_digits_strided` on packed operands: [`apply`] for the
+//! rank-one keys of a few rows, [`general`] for every other shape.
 //!
 //! A register holds four coefficients of primes 0 and 2 in its two halves, or of primes 1 and 3, and one key register
 //! the key's two packed planes for the same four coefficients. [`apply`] centres its inputs and reads the prepared key
 //! unchanged, unsigned: a multiple of each prime, precomputed per digit and added to every dot product, keeps the
 //! centred sums non-negative.
-use std::mem::size_of;
-
 use core::arch::x86_64::*;
-use poulpy_cpu_portable::kernels::{SendPtr, ntt4x30::primes::Primes30};
-use poulpy_hal::{
-    execution::TaskExecutor,
-    layouts::{
-        Backend, CrtWord, HostDataMut, HostDataRef, Ring, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef, ZnxView,
-        ZnxViewMut,
-    },
+use poulpy_cpu_portable::kernels::{
+    SendPtr,
+    ntt4x30::fused::{CENTERED_TERMS, LAZY, general_worker_words, spans},
 };
+use poulpy_hal::execution::TaskExecutor;
 
 use super::arithmetic_avx512::{BARRETT_MU, POW32, Q_VEC, canonical};
 
@@ -24,29 +18,16 @@ type Z = __m512i;
 /// Accumulators or inputs of primes (0, 2) and (1, 3).
 type Pair = [Z; 2];
 
-/// Products a centred sum takes before its one reduction, in [`apply`] and the dense convolution.
-pub(super) const CENTERED_TERMS: usize = 32;
-/// Products of canonical residues a sum takes between two reductions.
-pub(super) const LAZY: usize = 15;
 /// Accumulator columns per pass of [`apply`]: sixteen of the thirty-two zmm registers, which leaves the inputs and
 /// key loads of seven rows in registers.
 const TILE: usize = 8;
 
-// The bounds the sums rest on, checked by the build for each prime. Inputs are canonical.
-const _: () = {
-    let max = u64::MAX as u128;
-    let mut p = 0;
-    while p < 4 {
-        let q = Q_VEC[p] as u128;
-        // Centred sums: each x * y - floor(x / 2) * q, |x| <= (q - 1) / 2 and y < q (or |y| <= (q - 1) / 2,
-        // without the q term), is within q^2 / 4 + q / 4, so the total stays within u64 about q * 2^33.
-        let span = CENTERED_TERMS as u128 * (q * q / 4 + q);
-        assert!(span <= q << 33 && (q << 33) + span <= max);
-        // Lazy sums: a canonical value and LAZY products of canonical residues.
-        assert!((q - 1) + LAZY as u128 * (q - 1) * (q - 1) <= max);
-        p += 1;
-    }
-};
+/// Key rows [`apply`] takes: one kernel is built per row count.
+const MAX_ROWS: usize = 7;
+/// Digits [`apply`] takes: the length of its table of per-digit biases, less one.
+const MAX_DIGITS: usize = 16;
+/// Digits below which [`general`] is faster than [`apply`] on keys of several rows.
+const MIN_DIGITS: usize = 4;
 
 /// Per-lane constants of primes (0, 2) and (1, 3).
 struct Primes {
@@ -175,7 +156,7 @@ unsafe fn columns<const R: usize, const A: usize, const T: usize>(
     stride: usize,
 ) {
     unsafe {
-        let mut bias = [[_mm512_setzero_si512(); 2]; 17];
+        let mut bias = [[_mm512_setzero_si512(); 2]; MAX_DIGITS + 1];
         bias[0] = primes.q.map(|q| _mm512_slli_epi64::<33>(q));
         for di in 0..d {
             let mut z = bias[di];
@@ -244,13 +225,17 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
     }
 }
 
-/// The key shapes [`apply`] takes. [`general`] is faster on keys of several rows below four limbs per digit.
-pub(crate) fn fast_shape(rows: usize, dsize: usize) -> bool {
-    (1..=7).contains(&rows) && (1..=16).contains(&dsize) && rows * dsize <= CENTERED_TERMS && (rows == 1 || dsize >= 4)
+/// The key shapes [`apply`] takes. [`general`] is faster on keys of several rows below [`MIN_DIGITS`] limbs per digit.
+fn fast_shape(rows: usize, dsize: usize) -> bool {
+    (1..=MAX_ROWS).contains(&rows)
+        && (1..=MAX_DIGITS).contains(&dsize)
+        && rows * dsize <= CENTERED_TERMS
+        && (rows == 1 || dsize >= MIN_DIGITS)
 }
 
-/// False for the shapes it does not take, which [`general`] computes. Operands, the prepared key included, hold
-/// canonical residues.
+/// The rank-one gadget product of [`FusedKernels::gadget_rank_one`](poulpy_cpu_portable::kernels::ntt4x30::fused::FusedKernels::gadget_rank_one),
+/// on canonical operands, the prepared key included; false for the shapes it does not take, which [`general`]
+/// computes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply<E: TaskExecutor>(
     n: usize,
@@ -259,20 +244,11 @@ pub(super) fn apply<E: TaskExecutor>(
     a: usize,
     k: usize,
     o: usize,
-    spill: usize,
     src: &[u32],
     key: &[u32],
     out: &mut [u32],
 ) -> bool {
-    if !fast_shape(r, d)
-        || !n.is_multiple_of(4)
-        || n < 4
-        || a == 0
-        || k < d
-        || k > 33
-        || o > k - d.saturating_sub(spill)
-        || o > k - d.saturating_sub(a)
-    {
+    if !fast_shape(r, d) {
         return false;
     }
     assert!(src.len() >= 4 * n * a && key.len() >= 8 * n * k * r && out.len() >= 8 * n * o);
@@ -280,7 +256,7 @@ pub(super) fn apply<E: TaskExecutor>(
     let dst = SendPtr::new(out.as_mut_ptr());
     // Each block writes 4 coefficients in each polynomial. All indices
     // are bounded by a, 4*k*r key vectors per block pair, and 2*o. Join before return.
-    super::dot::spans::<E>(n / 4, |bp| unsafe {
+    spans::<E>(n / 4, |bp| unsafe {
         macro_rules! run {
             ($rows:expr) => {
                 if a <= d {
@@ -304,31 +280,10 @@ pub(super) fn apply<E: TaskExecutor>(
     true
 }
 
-/// Words one worker of [`general`] holds: the four-lane inputs of a block of four coefficients, one per input limb.
-fn general_worker_words(a_cols: usize, a_size: usize) -> usize {
-    a_cols
-        .checked_mul(a_size)
-        .and_then(|limbs| limbs.checked_mul(16))
-        .expect("gadget product: scratch size overflows usize")
-        .max(16)
-}
-
-/// Scratch bytes of [`gadget_product`] on `workers` workers: two bounds per digit, then each worker's inputs.
-pub(crate) fn gadget_product_tmp_bytes(a_cols: usize, a_size: usize, dsize: usize, workers: usize) -> usize {
-    workers
-        .checked_mul(general_worker_words(a_cols, a_size))
-        .and_then(|words| words.checked_add(dsize.checked_mul(2)?))
-        .and_then(|words| words.checked_mul(size_of::<u64>()))
-        .expect("gadget product: scratch size overflows usize")
-}
-
-/// `gglwe_product_digits_strided` for any shape, as the reference product computes it: digit `di` reads
-/// input limb `dsize - 1 - di + (r / a_cols) * dsize`, column `r % a_cols`, against key row `r`, and its
-/// output column `f` reads key column `f + di * cols_out`, over the digit's active output size.
-/// Canonical operands: the sums reduce every [`LAZY`] products. `tmp` holds two words per digit, then the
-/// [`general_worker_words`] of each worker.
+/// The gadget product of any shape of [`FusedKernels::gadget_general`](poulpy_cpu_portable::kernels::ntt4x30::fused::FusedKernels::gadget_general),
+/// on canonical operands: the sums reduce every [`LAZY`] products.
 #[allow(clippy::too_many_arguments)]
-fn general<E: TaskExecutor>(
+pub(super) fn general<E: TaskExecutor>(
     n: usize,
     out: &mut [u32],
     res_cols: usize,
@@ -337,29 +292,19 @@ fn general<E: TaskExecutor>(
     a_cols: usize,
     a_size: usize,
     dsize: usize,
-    product_limbs: usize,
+    digits: &[u64],
     key: &[u64],
     rows: usize,
     cols_in: usize,
     cols_out: usize,
     k: usize,
-    tmp: &mut [u64],
+    workers: &mut [u64],
 ) {
-    assert!(dsize > 0 && n.is_multiple_of(4));
+    assert!(dsize > 0 && n.is_multiple_of(4) && digits.len() == 2 * dsize);
     let (nrows, ncols, res_flat) = (cols_in * rows, cols_out * k, res_cols * res_size);
     // In u64: block pair, then column, then plane, then row of four coefficients.
     let (col_stride, bp_stride) = (nrows * 8, ncols * nrows * 8);
     assert!(src.len() >= 4 * n * a_size * a_cols && key.len() >= n / 4 * bp_stride && out.len() >= 4 * n * res_flat);
-    assert!(tmp.len() >= 2 * dsize, "gadget product: scratch below its query");
-    let (digits, workers) = tmp.split_at_mut(2 * dsize);
-    // Per digit: the output columns it reaches and the rows it reads.
-    for (di, digit) in digits.chunks_exact_mut(2).enumerate() {
-        let digit_limbs = ((a_size + di) / dsize).min(rows);
-        let active = poulpy_core::oep::gglwe_product_digit_output_size(res_size, k, dsize, di, product_limbs);
-        digit[0] = ncols.saturating_sub(di * cols_out).min(res_cols * active) as u64;
-        digit[1] = (a_cols * digit_limbs).min(nrows) as u64;
-    }
-    let digits = &*digits;
     let dst = SendPtr::new(out.as_mut_ptr());
     // Each task writes the four coefficients of its block in every output column.
     E::for_each_chunked(n / 4, workers, general_worker_words(a_cols, a_size), |x, bp| unsafe {
@@ -398,63 +343,4 @@ fn general<E: TaskExecutor>(
             primes.store(dst.get().add(f * 4 * n + 16 * bp), z);
         }
     });
-}
-
-/// `gglwe_product_digits_strided` through [`apply`] for the rank-one shapes it takes, else through
-/// [`general`] on `tmp`, of [`gadget_product_tmp_bytes`]. `dsize == 0` leaves `res` unchanged.
-pub(crate) fn gadget_product<E, Rg, BE>(
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    a: &VecZnxDftBackendRef<'_, BE, Rg>,
-    dsize: usize,
-    product_limbs: usize,
-    pmat: &VmpPMatBackendRef<'_, BE, Rg>,
-    tmp: &mut [u64],
-) where
-    E: TaskExecutor,
-    Rg: Ring,
-    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
-    for<'a> BE::BufRef<'a>: HostDataRef,
-    for<'a> BE::BufMut<'a>: HostDataMut,
-{
-    let n = res.n();
-    assert!(
-        a.n() == n && pmat.n() == n,
-        "gadget product: a.n() {} and pmat.n() {} must equal res.n() {n}",
-        a.n(),
-        pmat.n()
-    );
-    if dsize == 0 {
-        return;
-    }
-    let (rows, a_size, k, o) = (pmat.rows(), a.size(), pmat.size(), res.size());
-    let (res_cols, a_cols) = (res.cols(), a.cols());
-    let (cols_in, cols_out) = (pmat.cols_in(), pmat.cols_out());
-    let src: &[u32] = bytemuck::cast_slice(a.raw());
-    let key: &[u32] = bytemuck::cast_slice(pmat.raw());
-    let out: &mut [u32] = bytemuck::cast_slice_mut(res.raw_mut());
-    if res_cols == 2
-        && cols_out == 2
-        && cols_in == 1
-        && a_cols == 1
-        && apply::<E>(n, rows, dsize, a_size, k, o, product_limbs, src, key, out)
-    {
-        return;
-    }
-    general::<E>(
-        n,
-        out,
-        res_cols,
-        o,
-        src,
-        a_cols,
-        a_size,
-        dsize,
-        product_limbs,
-        bytemuck::cast_slice(key),
-        rows,
-        cols_in,
-        cols_out,
-        k,
-        tmp,
-    );
 }

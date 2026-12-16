@@ -38,22 +38,14 @@ use core::arch::x86_64::{
     _mm256_sub_epi64, _mm256_unpackhi_epi64, _mm256_unpacklo_epi64, _mm256_xor_si256,
 };
 
-use poulpy_cpu_portable::kernels::ntt4x30::{
-    mat_vec::BbbMeta,
-    primes::{PrimeSet, PrimeSetCrt4, Primes30},
+pub(crate) use poulpy_cpu_portable::kernels::ntt4x30::fused::{
+    CRT_VEC, POW32, Q_VEC, QM_HI, QM_LO, QM_MID, TOTAL_Q, TOTAL_Q_MULT,
 };
+use poulpy_cpu_portable::kernels::ntt4x30::{mat_vec::BbbMeta, primes::Primes30};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Primes30-specific compile-time constants
 // ─────────────────────────────────────────────────────────────────────────────
-
-/// `Q[k]` as `u64`, one per prime, for use in AVX2 lanes.
-pub(crate) const Q_VEC: [u64; 4] = [
-    Primes30::Q[0] as u64,
-    Primes30::Q[1] as u64,
-    Primes30::Q[2] as u64,
-    Primes30::Q[3] as u64,
-];
 
 /// `oq[k] = Q[k] - (2^63 mod Q[k])`.
 ///
@@ -83,29 +75,6 @@ pub(crate) const BARRETT_MU: [u64; 4] = {
     }
     mu
 };
-
-/// `pow32[k] = 2^32 mod Q[k]`.
-///
-/// Used in `c_from_b_avx2` and `b_to_znx128_avx2`:
-/// - Combines `x_hi_r * pow32 + x_lo` to reduce a 63-bit q120b value.
-/// - Computes `r_shift = r * pow32 mod Q[k]` (i.e., `r * 2^32 mod Q[k]`).
-pub(crate) const POW32: [u64; 4] = {
-    let mut p = [0u64; 4];
-    let mut k = 0usize;
-    while k < 4 {
-        p[k] = ((1u128 << 32) % Q_VEC[k] as u128) as u64;
-        k += 1;
-    }
-    p
-};
-
-/// `CRT_CST[k]` as u64, for `b_to_znx128_avx2`.
-pub(crate) const CRT_VEC: [u64; 4] = [
-    Primes30::CRT_CST[0] as u64,
-    Primes30::CRT_CST[1] as u64,
-    Primes30::CRT_CST[2] as u64,
-    Primes30::CRT_CST[3] as u64,
-];
 
 /// `pow32_crt[k] = (pow32[k] * CRT_CST[k]) mod Q[k]`.
 ///
@@ -137,61 +106,6 @@ pub(crate) const POW16_CRT: [u64; 4] = {
     }
     r
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CRT accumulation constants
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// `qm[k] = total_q / Q[k]` as u128 (product of the three complementary primes).
-const QM: [u128; 4] = {
-    let q0 = Primes30::Q[0] as u128;
-    let q1 = Primes30::Q[1] as u128;
-    let q2 = Primes30::Q[2] as u128;
-    let q3 = Primes30::Q[3] as u128;
-    [q1 * q2 * q3, q0 * q2 * q3, q0 * q1 * q3, q0 * q1 * q2]
-};
-
-/// High 64-bit limb of `qm[k]`: `QM_HI[k] = qm[k] >> 64`.
-///
-/// `qm[k] < (2^30)^3 = 2^90`, so `QM_HI[k] < 2^26` — fits in 32 bits,
-/// enabling `_mm256_mul_epu32(t, QM_HI_VEC)` without overflow.
-pub(crate) const QM_HI: [u64; 4] = [
-    (QM[0] >> 64) as u64,
-    (QM[1] >> 64) as u64,
-    (QM[2] >> 64) as u64,
-    (QM[3] >> 64) as u64,
-];
-
-/// Middle 32-bit limb of `qm[k]`: `(qm[k] >> 32) & 0xFFFF_FFFF`.
-pub(crate) const QM_MID: [u64; 4] = [
-    ((QM[0] >> 32) & 0xFFFF_FFFF) as u64,
-    ((QM[1] >> 32) & 0xFFFF_FFFF) as u64,
-    ((QM[2] >> 32) & 0xFFFF_FFFF) as u64,
-    ((QM[3] >> 32) & 0xFFFF_FFFF) as u64,
-];
-
-/// Low 32-bit limb of `qm[k]`: `qm[k] & 0xFFFF_FFFF`.
-pub(crate) const QM_LO: [u64; 4] = [
-    (QM[0] & 0xFFFF_FFFF) as u64,
-    (QM[1] & 0xFFFF_FFFF) as u64,
-    (QM[2] & 0xFFFF_FFFF) as u64,
-    (QM[3] & 0xFFFF_FFFF) as u64,
-];
-
-/// `total_q = Q[0] * Q[1] * Q[2] * Q[3]` as u128.
-pub(crate) const TOTAL_Q: u128 = {
-    let q0 = Primes30::Q[0] as u128;
-    let q1 = Primes30::Q[1] as u128;
-    let q2 = Primes30::Q[2] as u128;
-    let q3 = Primes30::Q[3] as u128;
-    q0 * q1 * q2 * q3
-};
-
-/// `[0, total_q, 2·total_q, 3·total_q]` — lookup table for table-based modular reduction.
-///
-/// Replaces 3 conditional subtracts with 1 shift + 1 table load + 1 unconditional subtract
-/// + at most 1 correction subtract (proved: `q_real - q_approx ≤ 1` for Primes30).
-pub(crate) const TOTAL_Q_MULT: [u128; 4] = [0, TOTAL_Q, TOTAL_Q * 2, TOTAL_Q * 3];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AVX2 helpers

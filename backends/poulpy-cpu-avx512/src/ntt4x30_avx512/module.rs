@@ -12,6 +12,7 @@
 use std::ptr::NonNull;
 
 use poulpy_cpu_portable::kernels::ntt4x30::{
+    fused::SplitTables,
     mat_vec::{BbbMeta, BbcMeta},
     primes::Primes30,
     vec_znx_dft::{NttHandleFactory, NttMetaProvider},
@@ -21,7 +22,7 @@ use poulpy_hal::{
     layouts::{Backend, CrtWord, Module, Ring},
 };
 
-use super::{NTT4x30Avx512, split::SplitTables};
+use super::NTT4x30Avx512;
 
 /// Opaque handle for the [`NTT4x30Avx512`](super::NTT4x30Avx512) backend.
 ///

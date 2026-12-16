@@ -10,7 +10,7 @@ use bytemuck::{cast_slice, cast_slice_mut};
 use core::arch::aarch64::{uint32x4_t, vld1q_u32, vst1q_u32};
 use poulpy_cpu_portable::kernels::vmp_select::assert_extractable_portable;
 
-use poulpy_cpu_portable::kernels::ntt4x30::{NttDFTExecute, primes::Primes30};
+use poulpy_cpu_portable::kernels::ntt4x30::{NttDFTExecute, fused::check_gadget_product, primes::Primes30};
 use poulpy_hal::{
     execution::TaskExecutor,
     layouts::{
@@ -407,10 +407,7 @@ pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>
     pmat: &VmpPMatBackendRef<'_, NTT4x30Neon, R>,
     tmp: &mut [u64],
 ) {
-    assert_eq!(res.n(), pmat.n());
-    assert_eq!(a.n(), pmat.n());
-    assert_eq!(res.cols(), pmat.cols_out());
-    assert_eq!(a.cols(), pmat.cols_in());
+    check_gadget_product(res, a, pmat);
     assert_ne!(dsize, 0);
     let n = res.n();
     assert!(n >= 4 && n.is_power_of_two());

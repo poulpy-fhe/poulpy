@@ -5,7 +5,7 @@ use core::arch::x86_64::{
 };
 use poulpy_cpu_portable::kernels::ntt4x30::ntt::{NttTable, NttTableInv};
 use poulpy_cpu_portable::kernels::ntt4x30::{
-    NttDFTExecute,
+    NttDFTExecute, fused,
     primes::{PrimeSet, Primes30},
     vec_znx_dft::NttAutomorphismPlan,
 };
@@ -72,7 +72,7 @@ pub(crate) unsafe fn unpack_limb_q120(n: usize, dst: &mut [u64], src: &[u32]) {
 /// The packed forward transform of a limb, or zeros without a source.
 pub(crate) fn dft_limb<R: Ring>(module: &Module<NTT4x30Avx512>, n: usize, dst: &mut [u32], src: Option<&[i64]>) {
     match src {
-        Some(src) => super::split::dft_limb::<R>(super::split_tables(module), n, dst, src),
+        Some(src) => fused::dft_limb::<NTT4x30Avx512, R>(super::split_tables(module), n, dst, src),
         None => dst.fill(0),
     }
 }
@@ -222,7 +222,7 @@ pub(crate) fn vec_znx_idft_apply<R: Ring>(
     let a_cols = a.cols();
     let a_data: &[u32] = cast_slice(a.data());
     for limb in 0..min_size {
-        super::split::idft_limb::<R>(
+        fused::idft_limb::<NTT4x30Avx512, R>(
             super::split_tables(module),
             n,
             res.at_mut(res_col, limb),
@@ -250,7 +250,7 @@ pub(crate) fn idft_compact_in_place<R: Ring>(
     let size = a.size();
     let data: &mut [u32] = cast_slice_mut(a.data_mut());
     for limb in 0..size {
-        super::split::idft_limb_compact::<R>(
+        fused::idft_limb_compact::<NTT4x30Avx512, R>(
             super::split_tables(module),
             n,
             packed_limb_mut(data, n, cols, a_col, limb),

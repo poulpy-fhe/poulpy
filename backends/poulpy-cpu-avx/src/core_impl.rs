@@ -5,6 +5,7 @@ use poulpy_core::{impl_gglwe_product_digits_strided_reference_full, impl_glwe_te
 use poulpy_cpu_portable::kernels::{
     ntt4x30::{
         NttDFTExecute,
+        fused::{gadget_product, gadget_product_tmp_bytes},
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
     },
@@ -16,10 +17,7 @@ use poulpy_hal::{
 };
 use std::mem::size_of;
 
-use crate::{
-    hal_impl::take_host_typed,
-    ntt4x30::center::{gadget_product, gadget_product_tmp_bytes},
-};
+use crate::hal_impl::take_host_typed;
 
 impl_glwe_tensoring_reference_full!(FFT64Avx);
 impl_glwe_tensoring_reference_full!(NTT4x30Avx);
@@ -61,7 +59,7 @@ where
         let _ = module;
         let words = gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) / size_of::<u64>();
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), words);
-        gadget_product::<SerialTaskExecutor, Rg, Self>(res, a, dsize, product_limbs, pmat, tmp);
+        gadget_product::<NTT4x30Avx, SerialTaskExecutor, Rg, Self>(res, a, dsize, product_limbs, pmat, tmp);
     }
 
     ::poulpy_core::impl_gglwe_product_digits_strided_reference!(Rg);

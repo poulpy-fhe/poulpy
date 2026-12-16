@@ -11,6 +11,7 @@ use poulpy_cpu_portable::kernels::{
     ntt4x30::{
         NttDFTExecute,
         convolution::{ntt4x30_cnv_by_const_apply_add_portable, ntt4x30_cnv_by_const_apply_portable},
+        fused,
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
     },
@@ -357,7 +358,7 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, false, false>(
+        fused::convolve::<NTT4x30Avx, Rg, Self, SerialTaskExecutor, false, false>(
             module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
         );
     }
@@ -386,7 +387,7 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, false, true>(
+        fused::convolve::<NTT4x30Avx, Rg, Self, SerialTaskExecutor, false, true>(
             module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
         );
     }
@@ -400,7 +401,7 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        super::ntt4x30::dot::cnv_apply_dft_sum::<Rg, Self, SerialTaskExecutor>(module, cnv_offset, res, res_col, terms);
+        fused::cnv_apply_dft_sum::<NTT4x30Avx, Rg, Self, SerialTaskExecutor>(module, cnv_offset, res, res_col, terms);
     }
 
     fn cnv_pairwise_apply_dft_tmp_bytes(
@@ -427,11 +428,11 @@ where
     ) {
         let _ = scratch;
         if i != j {
-            super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, true, false>(
+            fused::convolve::<NTT4x30Avx, Rg, Self, SerialTaskExecutor, true, false>(
                 module, cnv_offset, res, res_col, a, i, j, b, i, j, 1,
             )
         } else {
-            super::ntt4x30::dot::convolve::<Rg, Self, SerialTaskExecutor, false, false>(
+            fused::convolve::<NTT4x30Avx, Rg, Self, SerialTaskExecutor, false, false>(
                 module, cnv_offset, res, res_col, a, i, i, b, i, i, 1,
             )
         }

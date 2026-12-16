@@ -208,7 +208,7 @@ poulpy_core::core_parity_test_suite! {
 #[cfg(feature = "enable-rayon")]
 poulpy_core::core_parity_test_suite! {
     mod core_parity_ntt4x30_full_degree_rayon,
-    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
+    backend_ref = crate::NTT4x30Avx512,
     backend_test = crate::NTT4x30Avx512Rayon,
     params = TestParams { size: 1<<16, base2k: 50, n: 1<<16 },
     tests = {

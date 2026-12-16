@@ -3,7 +3,7 @@ use core::arch::x86_64::{
     __m256i, _mm256_castsi256_si128, _mm256_cvtepu32_epi64, _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_mul_epu32,
     _mm256_storeu_si256,
 };
-use poulpy_cpu_portable::kernels::ntt4x30::NttDFTExecute;
+use poulpy_cpu_portable::kernels::ntt4x30::{NttDFTExecute, fused};
 use poulpy_cpu_portable::kernels::ntt4x30::{
     ntt::{NttTable, NttTableInv},
     primes::Primes30,
@@ -83,7 +83,7 @@ pub(crate) fn svp_ppol_prepare<R: Ring>(
     check_degree::<NTT4x30Avx>(module.n(), n);
     assert!(a.n() == n, "svp_ppol_prepare: a.n() != res.n()");
     let data: &mut [u32] = cast_slice_mut(res.data_mut());
-    super::split::dft_limb::<R>(
+    fused::dft_limb::<NTT4x30Avx, R>(
         super::split_tables(module),
         n,
         &mut data[4 * n * res_col..][..4 * n],
@@ -146,7 +146,7 @@ pub(crate) fn svp_apply_dft<R: Ring>(
     for limb in 0..res_size {
         let dst = packed_limb_mut(res_data, n, res_cols, res_col, limb);
         if limb < min_size {
-            super::split::dft_limb_with::<R>(super::split_tables(module), n, dst, b.at(b_col, limb), tmp);
+            fused::dft_limb_with::<NTT4x30Avx, R>(super::split_tables(module), n, dst, b.at(b_col, limb), tmp);
             unsafe { mul_packed_limb_assign(n, dst, factor) };
         } else {
             dst.fill(0);

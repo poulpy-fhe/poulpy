@@ -1,0 +1,844 @@
+//! The parts the fused NTT4x30 kernels of the SIMD backends share: the tables and magnitude bounds of the split
+//! transform, the operand checks, drivers and scratch sizes of the gadget product and of the convolutions. A backend
+//! supplies its instruction-set kernels through [`FusedKernels`](crate::kernels::ntt4x30::fused::FusedKernels).
+//!
+//! The split transform is a radix-4 NTT on signed 32+32-bit lanes, the four lanes of a coefficient holding its value
+//! for each of the four primes, with the negacyclic twist folded into the twiddles. Every kernel that writes a
+//! transform-domain residue leaves it canonical, below its prime, and the bounds of the kernels that read them rest on
+//! it.
+use std::{any::TypeId, mem::size_of};
+
+use bytemuck::{cast_slice, cast_slice_mut};
+use poulpy_core::oep::gglwe_product_digit_output_size;
+use poulpy_hal::{
+    execution::{TaskExecutor, worker_count},
+    layouts::{
+        Backend, CnvDftAccTerm, CnvPVecLBackendRef, CnvPVecRBackendRef, ConjugateInvariant, CrtWord, HostDataMut, HostDataRef,
+        Module, Ring, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef, ZnxView, ZnxViewMut, check_cnv_dft_term,
+        check_cnv_dft_terms, check_degree,
+    },
+};
+
+use super::{
+    ntt::modq_pow_portable,
+    primes::{PrimeSet, PrimeSetCrt4, Primes30},
+};
+use crate::kernels::{RightRead, SendPtr, right_read_ntt, with_thread_buffer};
+
+/// The four primes, one per lane.
+pub const Q_VEC: [u64; 4] = [
+    Primes30::Q[0] as u64,
+    Primes30::Q[1] as u64,
+    Primes30::Q[2] as u64,
+    Primes30::Q[3] as u64,
+];
+
+/// `2^32 mod q`, one per prime.
+pub const POW32: [u64; 4] = {
+    let mut p = [0u64; 4];
+    let mut k = 0;
+    while k < 4 {
+        p[k] = ((1u128 << 32) % Q_VEC[k] as u128) as u64;
+        k += 1;
+    }
+    p
+};
+
+/// The CRT weights `CRT_CST`, one per prime.
+pub const CRT_VEC: [u64; 4] = [
+    Primes30::CRT_CST[0] as u64,
+    Primes30::CRT_CST[1] as u64,
+    Primes30::CRT_CST[2] as u64,
+    Primes30::CRT_CST[3] as u64,
+];
+
+/// `Q / q`, the product of the three other primes.
+const QM: [u128; 4] = {
+    let q = [Q_VEC[0] as u128, Q_VEC[1] as u128, Q_VEC[2] as u128, Q_VEC[3] as u128];
+    [q[1] * q[2] * q[3], q[0] * q[2] * q[3], q[0] * q[1] * q[3], q[0] * q[1] * q[2]]
+};
+
+/// Bits 64 and above of `Q / q`.
+pub const QM_HI: [u64; 4] = [
+    (QM[0] >> 64) as u64,
+    (QM[1] >> 64) as u64,
+    (QM[2] >> 64) as u64,
+    (QM[3] >> 64) as u64,
+];
+
+/// Bits 32 to 63 of `Q / q`.
+pub const QM_MID: [u64; 4] = [
+    ((QM[0] >> 32) & 0xFFFF_FFFF) as u64,
+    ((QM[1] >> 32) & 0xFFFF_FFFF) as u64,
+    ((QM[2] >> 32) & 0xFFFF_FFFF) as u64,
+    ((QM[3] >> 32) & 0xFFFF_FFFF) as u64,
+];
+
+/// Bits 0 to 31 of `Q / q`.
+pub const QM_LO: [u64; 4] = [
+    (QM[0] & 0xFFFF_FFFF) as u64,
+    (QM[1] & 0xFFFF_FFFF) as u64,
+    (QM[2] & 0xFFFF_FFFF) as u64,
+    (QM[3] & 0xFFFF_FFFF) as u64,
+];
+
+/// `Q`, the product of the four primes.
+pub const TOTAL_Q: u128 = QM[0] * Q_VEC[0] as u128;
+
+/// The multiples of `Q` a CRT sum below `4 Q` subtracts, by its bits 120 and 121.
+pub const TOTAL_Q_MULT: [u128; 4] = [0, TOTAL_Q, TOTAL_Q * 2, TOTAL_Q * 3];
+
+/// Both words of a twiddle, `r` and `r * 2^32 mod q`, centred to within `(q - 1) / 2`.
+pub fn twiddle(r: u64, q: u64) -> u64 {
+    let center = |v: u64| if v > q / 2 { v as i64 - q as i64 } else { v as i64 };
+    center(r) as u32 as u64 | ((center((r << 32) % q) as u64) << 32)
+}
+
+/// The twiddles of the split transform for every degree a module serves, built with the module.
+pub struct SplitTables {
+    log_min_n: usize,
+    /// Forward and inverse twiddles of the largest degree, bit-reversed: the first `n` are those of degree `n`.
+    root: Vec<[u64; 4]>,
+    inv: Vec<[u64; 4]>,
+    /// A square root of -1.
+    i: [u64; 4],
+    /// Indexed by `log2(n) - log_min_n`.
+    degrees: Vec<DegreeTables>,
+}
+
+/// The tables of one degree.
+struct DegreeTables {
+    scale: [u64; 4],
+    basis: Vec<[u64; 4]>,
+    undo: Vec<[u64; 4]>,
+}
+
+impl DegreeTables {
+    fn new(n: usize) -> Self {
+        let mut d = Self {
+            scale: [0; 4],
+            basis: vec![[0; 4]; n],
+            undo: vec![[0; 4]; n],
+        };
+        for (l, &q) in Q_VEC.iter().enumerate() {
+            let pow = |x: u32, k: i64| modq_pow_portable(x, k, q as u32) as u64;
+            let alpha_inv = pow(Primes30::OMEGA[l], -((1i64 << Primes30::MAX_LOG_N) / 2 / n as i64));
+            let ni = pow(n as u32, q as i64 - 2) * CRT_VEC[l] % q;
+            let ni2 = ni * q.div_ceil(2) % q;
+            d.scale[l] = twiddle(ni, q);
+            let mut a = 1;
+            for j in 0..n {
+                d.basis[j][l] = twiddle(a, q);
+                d.undo[j][l] = twiddle(a * ni2 % q, q);
+                a = a * alpha_inv % q;
+            }
+        }
+        d
+    }
+}
+
+impl SplitTables {
+    /// The tables of every power-of-two degree from `min_n` to `max_n`.
+    pub fn new(min_n: usize, max_n: usize) -> Self {
+        assert!(
+            min_n.is_power_of_two()
+                && max_n.is_power_of_two()
+                && 8 <= min_n
+                && min_n <= max_n
+                && max_n < 1 << Primes30::MAX_LOG_N,
+            "split transform: degrees from 8 to 2^17, the minimum at most the maximum"
+        );
+        let order = 1i64 << Primes30::MAX_LOG_N;
+        let (mut root, mut inv, mut i) = (vec![[0; 4]; max_n], vec![[0; 4]; max_n], [0; 4]);
+        for (l, &q) in Q_VEC.iter().enumerate() {
+            let pow = |x: u32, k: i64| modq_pow_portable(x, k, q as u32) as u64;
+            let omega = Primes30::OMEGA[l];
+            let (w, wi) = (pow(omega, order / max_n as i64), pow(omega, -(order / max_n as i64)));
+            i[l] = twiddle(pow(omega, order / 2), q);
+            let (mut f, mut g) = (1, 1);
+            for j in 0..max_n {
+                let b = j.reverse_bits() >> (usize::BITS - max_n.trailing_zeros());
+                root[b][l] = twiddle(f, q);
+                inv[b][l] = twiddle(g, q);
+                f = f * w % q;
+                g = g * wi % q;
+            }
+        }
+        let degrees = (min_n.trailing_zeros()..=max_n.trailing_zeros())
+            .map(|log_n| DegreeTables::new(1 << log_n))
+            .collect();
+        Self {
+            log_min_n: min_n.trailing_zeros() as usize,
+            root,
+            inv,
+            i,
+            degrees,
+        }
+    }
+
+    /// The tables of degree `n`.
+    pub fn plan(&self, n: usize) -> SplitPlan<'_> {
+        let k = (n.trailing_zeros() as usize).wrapping_sub(self.log_min_n);
+        assert!(
+            n.is_power_of_two() && k < self.degrees.len(),
+            "split transform: no table of degree {n}"
+        );
+        let d = &self.degrees[k];
+        SplitPlan {
+            root: &self.root[..n],
+            inv: &self.inv[..n],
+            i: self.i,
+            scale: d.scale,
+            basis: &d.basis,
+            undo: &d.undo,
+        }
+    }
+}
+
+/// The tables a transform of one degree reads, as [`twiddle`] words.
+pub struct SplitPlan<'a> {
+    /// Forward twiddles, bit-reversed.
+    pub root: &'a [[u64; 4]],
+    /// Inverse twiddles, bit-reversed.
+    pub inv: &'a [[u64; 4]],
+    /// A square root of -1, which the conjugate-invariant twist reads.
+    pub i: [u64; 4],
+    /// The inverse scale, `n^-1` times the CRT weight.
+    pub scale: [u64; 4],
+    /// The conjugate-invariant twist `alpha^-j`.
+    pub basis: &'a [[u64; 4]],
+    /// The inverse of the twist, which carries the scale.
+    pub undo: &'a [[u64; 4]],
+}
+
+/// The largest centred twiddle word, `(q - 1) / 2`, over the four primes.
+const HALF_Q: u64 = (Q_VEC[0] - 1) / 2;
+
+/// `|mul(x, w)|` for `|x| <= x`, where `mul` takes `x = hi * 2^32 + lo`, `lo` its signed low word, to
+/// `lo * r + hi * (r * 2^32 mod q)`, `w` the [`twiddle`] of `r`: `lo` is within 2^31 and `hi` within
+/// `(x + 2^31) / 2^32`.
+pub const fn mul_bound(x: u64) -> u64 {
+    assert!(x <= i64::MAX as u64 - (1 << 31));
+    ((1 << 31) + ((x + (1 << 31)) >> 32)) * HALF_Q
+}
+
+/// `|fold(x)|` for every i64, where `fold` adds the unsigned low word of `x` to its signed high word times
+/// `2^32 mod q`: the high word is within 2^31, `2^32 mod q` below 2^27.
+pub const FOLD: u64 = (1 << 31) * (1 << 27) + (1 << 32);
+
+/// Bound on the entries of every forward pass.
+pub const FORWARD: u64 = 1 << 62;
+
+/// Bound on the entries of every inverse pass.
+pub const INVERSE: u64 = (1 << 61) - (1 << 30);
+
+// The transform's magnitudes, checked by the build for each prime.
+const _: () = {
+    let mut p = 0;
+    while p < 4 {
+        assert!(Q_VEC[p] <= Q_VEC[0] && POW32[p] < 1 << 27);
+        // Packing adds q * 2^33 to a forward output; the inverse adds q * 2^32 to its scaled output.
+        assert!(FORWARD <= Q_VEC[p] << 33 && (Q_VEC[p] << 33) as u128 + FORWARD as u128 <= u64::MAX as u128);
+        let last = if 2 * INVERSE > mul_bound(2 * INVERSE) {
+            2 * INVERSE
+        } else {
+            mul_bound(2 * INVERSE)
+        };
+        let scaled = mul_bound(mul_bound(last)) + mul_bound(last);
+        assert!(scaled <= Q_VEC[p] << 32 && (Q_VEC[p] << 32) + scaled <= i64::MAX as u64);
+        p += 1;
+    }
+    // Forward: the folded input, its conjugate-invariant twist, then the radix-2 pass.
+    let twisted = mul_bound(FOLD + mul_bound(FOLD));
+    let entry = if twisted > FOLD { twisted } else { FOLD };
+    assert!(entry + mul_bound(entry) <= FORWARD);
+    // Forward radix-4: a is folded, c and d are multiplied, then b + d.
+    assert!(FOLD + mul_bound(FORWARD) + mul_bound(FORWARD + mul_bound(FORWARD)) <= FORWARD);
+    // Inverse radix-4 from canonical input: both sums are folded, then e - f and g - h are multiplied.
+    assert!(Q_VEC[0] <= INVERSE && FOLD <= INVERSE);
+    assert!(mul_bound(4 * INVERSE) <= INVERSE && mul_bound(2 * mul_bound(2 * INVERSE)) <= INVERSE);
+};
+
+/// The centred representative of a CRT sum `z < 4 Q`.
+#[inline(always)]
+pub fn lift(z: u128) -> i128 {
+    // Subtracting the multiple of Q of the two high bits leaves less than 4 * 2^120 - 3Q, below 1.5Q since
+    // Q > 8/9 * 2^120: one correction gives the centred representative.
+    let r = z - TOTAL_Q_MULT[(z >> 120) as usize];
+    if r > TOTAL_Q / 2 {
+        r as i128 - TOTAL_Q as i128
+    } else {
+        r as i128
+    }
+}
+
+// Canonical residues keep the CRT partial sums and carries within u64, in limbs of QM_LO, QM_MID and QM_HI, and their
+// sum below 4Q, which `lift` reduces with one correction.
+const _: () = {
+    let (mut lo, mut mid, mut hi) = (0u128, 0u128, 0u128);
+    let mut k = 0;
+    while k < 4 {
+        let a = Q_VEC[k] as u128 - 1;
+        assert!(QM_LO[k] < 1 << 32 && QM_MID[k] < 1 << 32 && QM_HI[k] < 1 << 32);
+        (lo, mid, hi) = (
+            lo + a * QM_LO[k] as u128,
+            mid + a * QM_MID[k] as u128,
+            hi + a * QM_HI[k] as u128,
+        );
+        k += 1;
+    }
+    let max = u64::MAX as u128;
+    assert!(lo <= max && mid + (lo >> 32) <= max && hi + ((mid + (lo >> 32)) >> 32) <= max);
+    assert!(TOTAL_Q < 1 << 120 && (4 << 120) - 3 * TOTAL_Q < TOTAL_Q + TOTAL_Q / 2);
+};
+
+/// Products a centred sum takes before its one reduction, in the rank-one gadget kernel and the dense convolution.
+pub const CENTERED_TERMS: usize = 32;
+
+/// Products of canonical residues a sum takes between two reductions.
+pub const LAZY: usize = 15;
+
+// The bounds the sums rest on, checked by the build for each prime. Inputs are canonical.
+const _: () = {
+    let max = u64::MAX as u128;
+    let mut p = 0;
+    while p < 4 {
+        let q = Q_VEC[p] as u128;
+        // Centred sums: each x * y - floor(x / 2) * q, |x| <= (q - 1) / 2 and y < q (or |y| <= (q - 1) / 2,
+        // without the q term), is within q^2 / 4 + q / 4, so the total stays within u64 about q * 2^33.
+        let span = CENTERED_TERMS as u128 * (q * q / 4 + q);
+        assert!(span <= q << 33 && (q << 33) + span <= max);
+        // Lazy sums: a canonical value and LAZY products of canonical residues.
+        assert!((q - 1) + LAZY as u128 * (q - 1) * (q - 1) <= max);
+        p += 1;
+    }
+};
+
+/// The instruction-set kernels of a fused NTT4x30 backend, which the drivers of this module dispatch to.
+///
+/// # Safety
+///
+/// Each kernel reads and writes only within the slices it is given and the ranges its doc names, after checking at its
+/// entry the lengths its doc requires, and returns the values its doc defines.
+pub unsafe trait FusedKernels {
+    /// The forward transform of `src` read at degree `n` under `X -> X^(n / src.len())`, into the `4 * n` words of
+    /// `tmp`, each residue within [`FORWARD`] of zero; with `CI`, through the conjugate-invariant twist of `plan`.
+    fn forward<const CI: bool>(plan: &SplitPlan<'_>, n: usize, src: &[i64], tmp: &mut [u64]);
+
+    /// The inverse transform of a packed limb of `src.len() / 4` coefficients into `tmp`, scaled by `n^-1` and the CRT
+    /// weights, each residue biased into `[0, q * 2^33)`; with `CI`, through the conjugate-invariant twist of `plan`.
+    fn inverse<const CI: bool>(plan: &SplitPlan<'_>, src: &[u32], tmp: &mut [u64]);
+
+    /// Reduces the `n` forward outputs of `src` and packs them at `dst` by groups of eight coefficients, `stride` limbs
+    /// apart: stride one for a `VecZnxDft` limb, the limb count for a `CnvPVec` column.
+    ///
+    /// # Safety
+    ///
+    /// `src` holds `4 * n` words and `dst` the `32 * stride * (n / 8 - 1) + 32` words written.
+    unsafe fn pack(dst: *mut u32, src: &[u64], n: usize, stride: usize);
+
+    /// Reduces the `n` forward outputs of `x` to canonical residues in place.
+    fn canonicalize(x: &mut [u64], n: usize);
+
+    /// The centred coefficients of the inverse output `tmp`, into `dst`.
+    fn reconstruct(tmp: &[u64], dst: &mut [i128]);
+
+    /// The rank-one gadget product of a single-column input against a key of `rows` rows and two output columns, on a
+    /// shape [`rank_one_fits`] accepts; false, before any write, for the key shapes it does not take.
+    #[allow(clippy::too_many_arguments)]
+    fn gadget_rank_one<E: TaskExecutor>(
+        n: usize,
+        rows: usize,
+        dsize: usize,
+        a_size: usize,
+        key_size: usize,
+        res_size: usize,
+        src: &[u32],
+        key: &[u32],
+        out: &mut [u32],
+    ) -> bool;
+
+    /// The gadget product of any shape on canonical operands: output `f` sums, for each digit `di` with `f` below
+    /// `digits[2 * di]`, its first `digits[2 * di + 1]` rows, row `r` reading input limb
+    /// `dsize - 1 - di + (r / a_cols) * dsize` of column `r % a_cols` against key column `f + di * cols_out`.
+    /// `workers` holds [`general_worker_words`] per worker.
+    #[allow(clippy::too_many_arguments)]
+    fn gadget_general<E: TaskExecutor>(
+        n: usize,
+        out: &mut [u32],
+        res_cols: usize,
+        res_size: usize,
+        src: &[u32],
+        a_cols: usize,
+        a_size: usize,
+        dsize: usize,
+        digits: &[u64],
+        key: &[u64],
+        rows: usize,
+        cols_in: usize,
+        cols_out: usize,
+        key_size: usize,
+        workers: &mut [u64],
+    );
+
+    /// Limb `k` of `res[res_col]` gets `sum_t a_t (x) b_t` at limb `k`, plus its old value with `ACC`, and 0 past every
+    /// term's product. With `PAIR` each operand is the sum of its two columns.
+    ///
+    /// # Safety
+    ///
+    /// `res` holds `res_cols * res_size` limbs of `4 * n` words and no other thread writes them.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn sum<E: TaskExecutor, const PAIR: bool, const ACC: bool>(
+        n: usize,
+        res: SendPtr<u32>,
+        res_cols: usize,
+        res_col: usize,
+        res_size: usize,
+        cnv_offset: usize,
+        terms: &[Term<'_>],
+    );
+
+    /// Group `g` of every limb `k < o` of column `col` gets `sum_t a_t[k] (x) b_t[0]` over the first `T` terms, `a_t`
+    /// of `o` limbs in `inputs[t].0`, the right coefficient of each of its eight slots at offset `at[t]` of
+    /// `inputs[t].1`.
+    ///
+    /// # Safety
+    ///
+    /// `dst` is group `g` of limb 0 of a column of `cols * o` limbs of `4 * n` words, and no other thread writes group
+    /// `g`.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn diag<const T: usize>(
+        n: usize,
+        o: usize,
+        cols: usize,
+        col: usize,
+        dst: *mut u32,
+        g: usize,
+        inputs: &[(&[u32], &[u32]); 4],
+        at: &[[usize; 8]; 4],
+    );
+
+    /// The first `min_size` limbs of column `col` of `out` get `a (x) b` from limb `offset`, `a` of `al` limbs and `b`
+    /// of `bl` limbs in reverse order, each at most [`CENTERED_TERMS`]; with `PAIR`, `a0 + a1` against `b0 + b1`.
+    #[allow(clippy::too_many_arguments)]
+    fn dense<E: TaskExecutor, const PAIR: bool>(
+        n: usize,
+        rcols: usize,
+        col: usize,
+        min_size: usize,
+        offset: usize,
+        a0: &[u32],
+        a1: &[u32],
+        al: usize,
+        b0: &[u32],
+        b1: &[u32],
+        bl: usize,
+        out: &mut [u32],
+    );
+}
+
+fn is_conjugate_invariant<R: Ring>() -> bool {
+    TypeId::of::<R>() == TypeId::of::<ConjugateInvariant>()
+}
+
+/// The forward transform on ring `R` of `src` read at degree `n` under `X -> X^(n / src.len())`, into `tmp`.
+pub fn forward_ring<K: FusedKernels, R: Ring>(tables: &SplitTables, n: usize, src: &[i64], tmp: &mut [u64]) {
+    let p = tables.plan(n);
+    if is_conjugate_invariant::<R>() {
+        K::forward::<true>(&p, n, src, tmp)
+    } else {
+        K::forward::<false>(&p, n, src, tmp)
+    }
+}
+
+fn inverse_ring<K: FusedKernels, R: Ring>(tables: &SplitTables, src: &[u32], tmp: &mut [u64]) {
+    let p = tables.plan(src.len() / 4);
+    if is_conjugate_invariant::<R>() {
+        K::inverse::<true>(&p, src, tmp)
+    } else {
+        K::inverse::<false>(&p, src, tmp)
+    }
+}
+
+/// The packed forward transform of a limb, as a `VecZnxDft` stores it. A smaller-degree `src` is read at degree `n`.
+pub fn dft_limb<K: FusedKernels, R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u32], src: &[i64]) {
+    // The q120 form takes twice the destination limb, and `vec_znx_dft_apply` has no scratch.
+    with_thread_buffer(4 * n, |tmp| dft_limb_with::<K, R>(tables, n, dst, src, tmp));
+}
+
+/// [`dft_limb`] through the caller's `tmp` of `4 * n` words.
+pub fn dft_limb_with<K: FusedKernels, R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u32], src: &[i64], tmp: &mut [u64]) {
+    assert!(dst.len() >= 4 * n);
+    forward_ring::<K, R>(tables, n, src, tmp);
+    // SAFETY: `dst` holds 4 * n words, written at stride one, and `tmp` the 4 * n words of the transform.
+    unsafe { K::pack(dst.as_mut_ptr(), tmp, n, 1) };
+}
+
+/// The forward transform of a limb as canonical residues, one `u64` each, coefficient-major with the four primes
+/// adjacent. A smaller-degree `src` is read at degree `n`.
+pub fn dft_limb_canonical<K: FusedKernels, R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u64], src: &[i64]) {
+    assert!(dst.len() >= 4 * n);
+    forward_ring::<K, R>(tables, n, src, dst);
+    K::canonicalize(dst, n);
+}
+
+/// The inverse transform of a packed limb into `n` coefficients.
+pub fn idft_limb<K: FusedKernels, R: Ring>(tables: &SplitTables, n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) {
+    assert_eq!(src.len(), 4 * n);
+    inverse_ring::<K, R>(tables, src, tmp);
+    K::reconstruct(tmp, &mut dst[..n]);
+}
+
+/// [`idft_limb`] in place: the limb's storage receives its `n` coefficients as `i128`.
+pub fn idft_limb_compact<K: FusedKernels, R: Ring>(tables: &SplitTables, n: usize, slot: &mut [u32], tmp: &mut [u64]) {
+    assert_eq!(slot.len(), 4 * n);
+    inverse_ring::<K, R>(tables, slot, tmp);
+    K::reconstruct(tmp, cast_slice_mut(slot));
+}
+
+/// Runs `task` on every index below `count`, one contiguous span of indices per worker of the executor, so that tasks
+/// of equal cost keep a pool of any width busy, which halving splits do not on a pool of six.
+pub fn spans<E: TaskExecutor>(count: usize, task: impl Fn(usize) + Send + Sync) {
+    if count == 0 {
+        return;
+    }
+    let workers = worker_count::<E>(count, count);
+    let span = count.div_ceil(workers);
+    E::for_each(workers, |worker| {
+        for index in worker * span..((worker + 1) * span).min(count) {
+            task(index);
+        }
+    });
+}
+
+/// Asserts that `a` and `res` have the degree of `pmat`, and its input and output columns.
+pub fn check_gadget_product<BE: Backend, Rg: Ring>(
+    res: &VecZnxDftBackendMut<'_, BE, Rg>,
+    a: &VecZnxDftBackendRef<'_, BE, Rg>,
+    pmat: &VmpPMatBackendRef<'_, BE, Rg>,
+) {
+    assert!(
+        a.n() == pmat.n() && res.n() == pmat.n() && a.cols() == pmat.cols_in() && res.cols() == pmat.cols_out(),
+        "gadget product: a and res must have the degree of pmat, and its input and output columns"
+    );
+}
+
+/// Words one worker of [`FusedKernels::gadget_general`] holds: the four-lane inputs of a block of four coefficients,
+/// one per input limb.
+pub fn general_worker_words(a_cols: usize, a_size: usize) -> usize {
+    a_cols
+        .checked_mul(a_size)
+        .and_then(|limbs| limbs.checked_mul(16))
+        .expect("gadget product: scratch size overflows usize")
+        .max(16)
+}
+
+/// Scratch bytes of [`gadget_product`] on `workers` workers: two bounds per digit, then each worker's inputs.
+pub fn gadget_product_tmp_bytes(a_cols: usize, a_size: usize, dsize: usize, workers: usize) -> usize {
+    workers
+        .checked_mul(general_worker_words(a_cols, a_size))
+        .and_then(|words| words.checked_add(dsize.checked_mul(2)?))
+        .and_then(|words| words.checked_mul(size_of::<u64>()))
+        .expect("gadget product: scratch size overflows usize")
+}
+
+/// Whether the rank-one kernel reproduces the reference on this shape: every digit present in an input of `a_size`
+/// limbs reaches the outputs below `key_size - di`, so the window of
+/// [`gglwe_product_digit_output_size`] must cover them, and the key holds the digits of every output.
+pub fn rank_one_fits(n: usize, dsize: usize, a_size: usize, key_size: usize, res_size: usize, product_limbs: usize) -> bool {
+    if !n.is_multiple_of(4) || n < 4 || a_size == 0 || key_size < dsize {
+        return false;
+    }
+    // Digits below `absent` read no input limb.
+    let absent = dsize.saturating_sub(a_size);
+    res_size <= key_size - absent
+        && (absent.max(1)..dsize).all(|di| {
+            res_size.min(key_size - di) <= gglwe_product_digit_output_size(res_size, key_size, dsize, di, product_limbs)
+        })
+}
+
+/// `gglwe_product_digits_strided` through [`FusedKernels::gadget_rank_one`] for the rank-one shapes it takes, else
+/// through [`FusedKernels::gadget_general`] on `tmp`, of [`gadget_product_tmp_bytes`]. `dsize == 0` leaves `res`
+/// unchanged.
+pub fn gadget_product<K, E, Rg, BE>(
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    a: &VecZnxDftBackendRef<'_, BE, Rg>,
+    dsize: usize,
+    product_limbs: usize,
+    pmat: &VmpPMatBackendRef<'_, BE, Rg>,
+    tmp: &mut [u64],
+) where
+    K: FusedKernels,
+    E: TaskExecutor,
+    Rg: Ring,
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    check_gadget_product(res, a, pmat);
+    if dsize == 0 {
+        return;
+    }
+    let n = res.n();
+    let (rows, a_size, key_size, res_size) = (pmat.rows(), a.size(), pmat.size(), res.size());
+    let (res_cols, a_cols) = (res.cols(), a.cols());
+    let (cols_in, cols_out) = (pmat.cols_in(), pmat.cols_out());
+    let src: &[u32] = cast_slice(a.raw());
+    let key: &[u32] = cast_slice(pmat.raw());
+    let out: &mut [u32] = cast_slice_mut(res.raw_mut());
+    if cols_out == 2
+        && cols_in == 1
+        && rank_one_fits(n, dsize, a_size, key_size, res_size, product_limbs)
+        && K::gadget_rank_one::<E>(n, rows, dsize, a_size, key_size, res_size, src, key, out)
+    {
+        return;
+    }
+    assert!(tmp.len() >= 2 * dsize, "gadget product: scratch below its query");
+    let (digits, workers) = tmp.split_at_mut(2 * dsize);
+    let (nrows, ncols) = (cols_in * rows, cols_out * key_size);
+    // Per digit: the output columns it reaches and the rows it reads.
+    for (di, digit) in digits.chunks_exact_mut(2).enumerate() {
+        let digit_limbs = ((a_size + di) / dsize).min(rows);
+        let active = gglwe_product_digit_output_size(res_size, key_size, dsize, di, product_limbs);
+        digit[0] = ncols.saturating_sub(di * cols_out).min(res_cols * active) as u64;
+        digit[1] = (a_cols * digit_limbs).min(nrows) as u64;
+    }
+    K::gadget_general::<E>(
+        n,
+        out,
+        res_cols,
+        res_size,
+        src,
+        a_cols,
+        a_size,
+        dsize,
+        digits,
+        cast_slice(key),
+        rows,
+        cols_in,
+        cols_out,
+        key_size,
+        workers,
+    );
+}
+
+/// Terms of a sum gathered on the stack for one pass of [`FusedKernels::sum`] over the result, about 3 KiB: each
+/// further batch costs one more read and write of the result column.
+const TERMS_PER_PASS: usize = 16;
+
+/// One term of a sum of convolutions: `a0 (+ a1)` against `b0 (+ b1)`, columns of packed operands, `b` read through
+/// `read`, whose [`RightRead::lane_table`] is `lanes`.
+#[derive(Clone, Copy)]
+pub struct Term<'a> {
+    pub a0: &'a [u32],
+    pub a1: &'a [u32],
+    pub a_size: usize,
+    pub b0: &'a [u32],
+    pub b1: &'a [u32],
+    pub b_size: usize,
+    pub read: RightRead,
+    pub lanes: [[u8; 8]; 8],
+}
+
+impl<'a> Term<'a> {
+    /// The term `t` of a sum, `b` read through `read`.
+    fn of<BE, Rg: Ring>(n: usize, t: &'a CnvDftAccTerm<'_, BE, Rg>, read: RightRead) -> Self
+    where
+        BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
+        for<'b> BE::BufRef<'b>: HostDataRef,
+    {
+        Self::new(
+            n,
+            t.a.raw(),
+            t.a.size(),
+            t.a_col,
+            t.a_col,
+            t.b.raw(),
+            t.b.n(),
+            t.b.size(),
+            t.b_col,
+            t.b_col,
+            read,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new<W: bytemuck::Pod>(
+        n: usize,
+        a: &'a [W],
+        a_size: usize,
+        a0: usize,
+        a1: usize,
+        b: &'a [W],
+        b_n: usize,
+        b_size: usize,
+        b0: usize,
+        b1: usize,
+        read: RightRead,
+    ) -> Self {
+        let (a, b) = (cast_slice::<_, u32>(a), cast_slice::<_, u32>(b));
+        let (sa, sb) = (4 * n * a_size, 4 * b_n * b_size);
+        Self {
+            a0: &a[a0 * sa..(a0 + 1) * sa],
+            a1: &a[a1 * sa..(a1 + 1) * sa],
+            a_size,
+            b0: &b[b0 * sb..(b0 + 1) * sb],
+            b1: &b[b1 * sb..(b1 + 1) * sb],
+            b_size,
+            read,
+            lanes: read.lane_table::<8>(),
+        }
+    }
+}
+
+/// `cnv_apply_dft_sum`: one-limb diagonals of the result's width at offset 0, four at most, take
+/// [`FusedKernels::diag`]; every other sum takes [`FusedKernels::sum`], `TERMS_PER_PASS` terms at a time. Each right
+/// operand is read through [`right_read_ntt`], as a convolution reads it.
+pub fn cnv_apply_dft_sum<K: FusedKernels, Rg: Ring, BE, E: TaskExecutor>(
+    m: &Module<BE>,
+    offset: usize,
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    col: usize,
+    terms: &[CnvDftAccTerm<'_, BE, Rg>],
+) where
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    let (n, o, cols) = (res.n(), res.size(), res.cols());
+    check_degree::<BE>(m.n(), n);
+    check_cnv_dft_terms::<BE, Rg>(n, terms);
+    assert!(col < cols, "convolution: result column out of range");
+    let read = |t: &CnvDftAccTerm<'_, BE, Rg>| right_read_ntt::<Rg>(n, t.b.n(), t.b_galois, BE::MIN_DEGREE);
+    let fast = offset == 0 && (1..=4).contains(&terms.len()) && terms.iter().all(|t| t.a.size() == o && t.b.size() == 1);
+    if !fast {
+        let term = |t| Term::of(n, t, read(t));
+        let buf = cast_slice_mut::<_, u32>(res.raw_mut());
+        assert!(buf.len() >= 4 * n * cols * o);
+        let dst = SendPtr::new(buf.as_mut_ptr());
+        if terms.is_empty() {
+            // SAFETY: the buffer holds `cols * o` limbs of `4 * n` words.
+            unsafe { K::sum::<E, false, false>(n, dst, cols, col, o, offset, &[]) };
+        }
+        for (pass, batch) in terms.chunks(TERMS_PER_PASS).enumerate() {
+            let mut parts = [term(&batch[0]); TERMS_PER_PASS];
+            for (part, t) in parts.iter_mut().zip(batch) {
+                *part = term(t);
+            }
+            let parts = &parts[..batch.len()];
+            // SAFETY: the buffer holds `cols * o` limbs of `4 * n` words.
+            unsafe {
+                if pass == 0 {
+                    K::sum::<E, false, false>(n, dst, cols, col, o, offset, parts)
+                } else {
+                    K::sum::<E, false, true>(n, dst, cols, col, o, offset, parts)
+                }
+            };
+        }
+        return;
+    }
+    let mut reads = [RightRead::IDENTITY; 4];
+    let mut inputs = [(&[][..], &[][..]); 4];
+    let mut lanes = [[[0u8; 8]; 8]; 4];
+    for (i, t) in terms.iter().enumerate() {
+        reads[i] = read(t);
+        let x = cast_slice::<_, u32>(t.a.raw());
+        let y = cast_slice::<_, u32>(t.b.raw());
+        let b_n = t.b.n();
+        let (p, q) = (t.a_col * 4 * n * o, t.b_col * 4 * b_n);
+        inputs[i] = (&x[p..p + 4 * n * o], &y[q..q + 4 * b_n]);
+        lanes[i] = reads[i].lane_table::<8>();
+    }
+    let buf = cast_slice_mut::<_, u32>(res.raw_mut());
+    assert!(buf.len() >= 4 * n * cols * o);
+    let dst = SendPtr::new(buf.as_mut_ptr());
+    // SAFETY: each task writes group `g` of the column, inside the buffer checked above.
+    spans::<E>(n / 8, |g| unsafe {
+        let ptr = dst.get().add(32 * g);
+        // The offset of the stored coefficient each coefficient of group g reads, per term.
+        let mut at = [[0usize; 8]; 4];
+        for t in 0..terms.len() {
+            let (src, key) = reads[t].block::<8>(g);
+            at[t] = std::array::from_fn(|l| 32 * src + 4 * lanes[t][key][l] as usize);
+        }
+        match terms.len() {
+            4 => K::diag::<4>(n, o, cols, col, ptr, g, &inputs, &at),
+            3 => K::diag::<3>(n, o, cols, col, ptr, g, &inputs, &at),
+            2 => K::diag::<2>(n, o, cols, col, ptr, g, &inputs, &at),
+            _ => K::diag::<1>(n, o, cols, col, ptr, g, &inputs, &at),
+        }
+    });
+}
+
+/// `cnv_apply_dft` (`a[i]` against `b[u]`), `cnv_apply_dft_add` with `ACC`, and with `PAIR` `cnv_pairwise_apply_dft`
+/// (`a[i] + a[j]` against `b[u] + b[v]`). A full-degree right operand without a Galois element, of at most
+/// [`CENTERED_TERMS`] limbs on each side and a result within the product, takes [`FusedKernels::dense`]; every other
+/// shape takes [`FusedKernels::sum`].
+#[allow(clippy::too_many_arguments)]
+pub fn convolve<K: FusedKernels, Rg: Ring, BE, E: TaskExecutor, const PAIR: bool, const ACC: bool>(
+    m: &Module<BE>,
+    offset: usize,
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    col: usize,
+    a: &CnvPVecLBackendRef<'_, BE, Rg>,
+    i: usize,
+    j: usize,
+    b: &CnvPVecRBackendRef<'_, BE, Rg>,
+    u: usize,
+    v: usize,
+    b_galois: i64,
+) where
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    let (n, o, cols, al, bl) = (res.n(), res.size(), res.cols(), a.size(), b.size());
+    check_degree::<BE>(m.n(), n);
+    check_cnv_dft_term::<BE, Rg>(n, a, i, b, u, b_galois);
+    if PAIR {
+        check_cnv_dft_term::<BE, Rg>(n, a, j, b, v, b_galois);
+    }
+    assert!(col < cols, "convolution: result column out of range");
+    let read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
+    let dense_shape = read.is_direct()
+        && (1..=CENTERED_TERMS).contains(&al)
+        && (2..=CENTERED_TERMS).contains(&bl)
+        && o > 0
+        && offset + o < al + bl;
+    if !ACC && dense_shape {
+        let xs = cast_slice::<_, u32>(a.raw());
+        let ys = cast_slice::<_, u32>(b.raw());
+        let x = |t: usize| &xs[4 * n * al * t..4 * n * al * (t + 1)];
+        let y = |t: usize| &ys[4 * n * bl * t..4 * n * bl * (t + 1)];
+        K::dense::<E, PAIR>(
+            n,
+            cols,
+            col,
+            o,
+            offset,
+            x(i),
+            x(j),
+            al,
+            y(u),
+            y(v),
+            bl,
+            cast_slice_mut(res.raw_mut()),
+        );
+        return;
+    }
+    let term = Term::new(n, a.raw(), al, i, j, b.raw(), b.n(), bl, u, v, read);
+    let buf = cast_slice_mut::<_, u32>(res.raw_mut());
+    assert!(buf.len() >= 4 * n * cols * o);
+    // SAFETY: the buffer holds `cols * o` limbs of `4 * n` words.
+    unsafe {
+        K::sum::<E, PAIR, ACC>(
+            n,
+            SendPtr::new(buf.as_mut_ptr()),
+            cols,
+            col,
+            o,
+            offset,
+            std::slice::from_ref(&term),
+        )
+    };
+}

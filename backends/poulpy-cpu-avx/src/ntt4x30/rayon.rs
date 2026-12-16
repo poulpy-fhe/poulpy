@@ -2,13 +2,14 @@
 
 use std::mem::size_of;
 
+use poulpy_cpu_portable::kernels::ntt4x30::fused;
 use poulpy_cpu_rayon::RayonTaskExecutor;
 use poulpy_hal::{
     execution::ScratchWorkers,
     layouts::{ConjugateInvariant, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
 };
 
-use super::{NTT4x30Avx, NTT4x30AvxRayon, center, convolution, vec_znx_dft, vmp};
+use super::{NTT4x30Avx, NTT4x30AvxRayon, convolution, vec_znx_dft, vmp};
 use crate::hal_impl::take_host_typed;
 
 poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers, cnv_apply_dft_sum);
@@ -18,7 +19,7 @@ poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, driv
 #[allow(clippy::too_many_arguments)]
 mod drivers {
     use poulpy_cpu_portable::kernels::ntt4x30::{
-        NttDFTExecute,
+        NttDFTExecute, fused,
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
     };
@@ -31,7 +32,7 @@ mod drivers {
         },
     };
 
-    use super::super::{dot, split, split_tables};
+    use super::super::split_tables;
     use super::{NTT4x30Avx, convolution, vec_znx_dft};
 
     pub(super) use super::convolution::cnv_pvec_prepare_tmp_bytes;
@@ -74,7 +75,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        split::idft_limb::<R>(split_tables(module), n, dst, src, tmp)
+        fused::idft_limb::<NTT4x30Avx, R>(split_tables(module), n, dst, src, tmp)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -87,7 +88,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        split::idft_limb_compact::<R>(split_tables(module), n, slot, tmp)
+        fused::idft_limb_compact::<NTT4x30Avx, R>(split_tables(module), n, slot, tmp)
     }
 
     pub(super) fn cnv_pvec_left_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -147,7 +148,7 @@ mod drivers {
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
         let _ = base;
-        dot::cnv_apply_dft_sum::<R, BE, E>(module, cnv_offset, res, res_col, terms);
+        fused::cnv_apply_dft_sum::<NTT4x30Avx, R, BE, E>(module, cnv_offset, res, res_col, terms);
     }
 
     pub(super) fn cnv_apply_dft<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -167,7 +168,9 @@ mod drivers {
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
         let _ = base;
-        dot::convolve::<R, BE, E, false, false>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois);
+        fused::convolve::<NTT4x30Avx, R, BE, E, false, false>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        );
     }
 
     pub(super) fn cnv_apply_dft_add<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -187,7 +190,9 @@ mod drivers {
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
         let _ = base;
-        dot::convolve::<R, BE, E, false, true>(module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois);
+        fused::convolve::<NTT4x30Avx, R, BE, E, false, true>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        );
     }
 
     pub(super) fn cnv_pairwise_apply_dft<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -207,9 +212,9 @@ mod drivers {
     {
         let _ = base;
         if i != j {
-            dot::convolve::<R, BE, E, true, false>(module, cnv_offset, res, res_col, a, i, j, b, i, j, 1)
+            fused::convolve::<NTT4x30Avx, R, BE, E, true, false>(module, cnv_offset, res, res_col, a, i, j, b, i, j, 1)
         } else {
-            dot::convolve::<R, BE, E, false, false>(module, cnv_offset, res, res_col, a, i, i, b, i, i, 1)
+            fused::convolve::<NTT4x30Avx, R, BE, E, false, false>(module, cnv_offset, res, res_col, a, i, i, b, i, i, 1)
         }
     }
 }
@@ -255,7 +260,7 @@ macro_rules! impl_digits_strided {
                 _pmat_cols_out: usize,
                 _pmat_size: usize,
             ) -> usize {
-                center::gadget_product_tmp_bytes(
+                fused::gadget_product_tmp_bytes(
                     a_cols,
                     a_size,
                     dsize,
@@ -273,16 +278,16 @@ macro_rules! impl_digits_strided {
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
                 let _ = module;
-                let digits = center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 0);
-                let per_worker = center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) - digits;
+                let digits = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 0);
+                let per_worker = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) - digits;
                 let workers = poulpy_cpu_rayon::workers_within(
                     <Self as ScratchWorkers>::VMP,
                     per_worker,
                     scratch.available().saturating_sub(digits),
                 );
-                let words = center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, workers) / size_of::<u64>();
+                let words = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, workers) / size_of::<u64>();
                 let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), words);
-                center::gadget_product::<RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat, tmp);
+                fused::gadget_product::<NTT4x30Avx, RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat, tmp);
             }
 
             ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring);

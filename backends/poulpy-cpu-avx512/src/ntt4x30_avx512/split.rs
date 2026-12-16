@@ -1,138 +1,14 @@
-//! The NTT4x30 transforms of the AVX-512 backend: a radix-4 NTT on signed 32+32-bit lanes, two coefficients per
-//! register, each holding its value for the four primes in four lanes. The negacyclic twist is folded into the
-//! twiddles, and each radix-four block reads three of them, the same for every coefficient of its quarters. Its
-//! residues and reconstructed coefficients are those of the portable `ntt_portable`, `intt_portable` and
-//! `ntt_to_znx128` on each ring, which `split_parity` compares them with.
-use std::any::TypeId;
-
+//! The split transform kernels of the AVX-512 backend, two coefficients per register, each holding its value for the
+//! four primes in four lanes. Each radix-four block reads three twiddles, the same for every coefficient of its
+//! quarters. The tables and the magnitude bounds checked by the build are those of
+//! [`fused`](poulpy_cpu_portable::kernels::ntt4x30::fused), and `split_parity` compares the residues and coefficients
+//! with the portable `ntt_portable`, `intt_portable` and `ntt_to_znx128` on each ring.
 use core::arch::x86_64::*;
-use poulpy_cpu_portable::kernels::ntt4x30::{
-    ntt::modq_pow_portable,
-    primes::{PrimeSet, Primes30},
-};
-use poulpy_hal::layouts::{ConjugateInvariant, Ring};
+use poulpy_cpu_portable::kernels::ntt4x30::fused::{SplitPlan, lift};
 
-use super::arithmetic_avx512::{BARRETT_MU, CRT_VEC, POW32, Q_VEC, canonical};
+use super::arithmetic_avx512::{BARRETT_MU, POW32, Q_VEC, QM_HI, QM_LO, QM_MID, canonical};
 type Z = __m512i;
 type W = [u64; 4];
-
-/// Both words of a twiddle, `r` and `r * 2^32 mod q`, centred to within `(q - 1) / 2`.
-pub(super) fn twiddle(r: u64, q: u64) -> u64 {
-    let center = |v: u64| if v > q / 2 { v as i64 - q as i64 } else { v as i64 };
-    center(r) as u32 as u64 | ((center((r << 32) % q) as u64) << 32)
-}
-
-/// The twiddles of the split transform for every degree a module serves, built with the module.
-pub(crate) struct SplitTables {
-    log_min_n: usize,
-    /// Forward and inverse twiddles of the largest degree, bit-reversed: the first `n` are those of degree `n`.
-    root: Vec<W>,
-    inv: Vec<W>,
-    /// A square root of -1, which the conjugate-invariant twist reads.
-    i: W,
-    /// Indexed by `log2(n) - log_min_n`.
-    degrees: Vec<DegreeTables>,
-}
-
-/// The tables of one degree: the inverse scale, `n^-1` times the CRT weight, and the conjugate-invariant twist
-/// `alpha^-j` and its inverse, which carries the scale.
-struct DegreeTables {
-    scale: W,
-    basis: Vec<W>,
-    undo: Vec<W>,
-}
-
-impl DegreeTables {
-    fn new(n: usize) -> Self {
-        let mut d = Self {
-            scale: [0; 4],
-            basis: vec![[0; 4]; n],
-            undo: vec![[0; 4]; n],
-        };
-        for (l, &q) in Q_VEC.iter().enumerate() {
-            let pow = |x: u32, k: i64| modq_pow_portable(x, k, q as u32) as u64;
-            let alpha_inv = pow(Primes30::OMEGA[l], -((1i64 << Primes30::MAX_LOG_N) / 2 / n as i64));
-            let ni = pow(n as u32, q as i64 - 2) * CRT_VEC[l] % q;
-            let ni2 = ni * q.div_ceil(2) % q;
-            d.scale[l] = twiddle(ni, q);
-            let mut a = 1;
-            for j in 0..n {
-                d.basis[j][l] = twiddle(a, q);
-                d.undo[j][l] = twiddle(a * ni2 % q, q);
-                a = a * alpha_inv % q;
-            }
-        }
-        d
-    }
-}
-
-impl SplitTables {
-    /// The tables of every power-of-two degree from `min_n` to `max_n`.
-    pub(crate) fn new(min_n: usize, max_n: usize) -> Self {
-        assert!(
-            min_n.is_power_of_two()
-                && max_n.is_power_of_two()
-                && 8 <= min_n
-                && min_n <= max_n
-                && max_n < 1 << Primes30::MAX_LOG_N,
-            "split transform: degrees from 8 to 2^17, the minimum at most the maximum"
-        );
-        let order = 1i64 << Primes30::MAX_LOG_N;
-        let (mut root, mut inv, mut i) = (vec![[0; 4]; max_n], vec![[0; 4]; max_n], [0; 4]);
-        for (l, &q) in Q_VEC.iter().enumerate() {
-            let pow = |x: u32, k: i64| modq_pow_portable(x, k, q as u32) as u64;
-            let omega = Primes30::OMEGA[l];
-            let (w, wi) = (pow(omega, order / max_n as i64), pow(omega, -(order / max_n as i64)));
-            i[l] = twiddle(pow(omega, order / 2), q);
-            let (mut f, mut g) = (1, 1);
-            for j in 0..max_n {
-                let b = j.reverse_bits() >> (usize::BITS - max_n.trailing_zeros());
-                root[b][l] = twiddle(f, q);
-                inv[b][l] = twiddle(g, q);
-                f = f * w % q;
-                g = g * wi % q;
-            }
-        }
-        let degrees = (min_n.trailing_zeros()..=max_n.trailing_zeros())
-            .map(|log_n| DegreeTables::new(1 << log_n))
-            .collect();
-        Self {
-            log_min_n: min_n.trailing_zeros() as usize,
-            root,
-            inv,
-            i,
-            degrees,
-        }
-    }
-
-    /// The tables of degree `n`.
-    fn plan(&self, n: usize) -> Plan<'_> {
-        let k = (n.trailing_zeros() as usize).wrapping_sub(self.log_min_n);
-        assert!(
-            n.is_power_of_two() && k < self.degrees.len(),
-            "split transform: no table of degree {n}"
-        );
-        let d = &self.degrees[k];
-        Plan {
-            root: &self.root[..n],
-            inv: &self.inv[..n],
-            i: self.i,
-            scale: d.scale,
-            basis: &d.basis,
-            undo: &d.undo,
-        }
-    }
-}
-
-/// The tables a transform of one degree reads.
-struct Plan<'a> {
-    root: &'a [W],
-    inv: &'a [W],
-    i: W,
-    scale: W,
-    basis: &'a [W],
-    undo: &'a [W],
-}
 
 /// The coefficients `x` and `x + 1`.
 #[inline(always)]
@@ -189,47 +65,8 @@ pub(super) unsafe fn fold(x: Z) -> Z {
     }
 }
 
-/// The largest centred twiddle word, `(q - 1) / 2`, over the four primes.
-const HALF_Q: u64 = (Q_VEC[0] - 1) / 2;
-/// `|mul(x, w)|` for `|x| <= x`: the signed low word is within 2^31, the high word within `(x + 2^31) / 2^32`.
-pub(super) const fn mul_bound(x: u64) -> u64 {
-    assert!(x <= i64::MAX as u64 - (1 << 31));
-    ((1 << 31) + ((x + (1 << 31)) >> 32)) * HALF_Q
-}
-/// `|fold(x)|` for every i64: the signed high word is within 2^31, 2^32 mod q below 2^27.
-pub(super) const FOLD: u64 = (1 << 31) * (1 << 27) + (1 << 32);
-/// Bounds on the entries of every forward and inverse pass.
-const FORWARD: u64 = 1 << 62;
-pub(super) const INVERSE: u64 = (1 << 61) - (1 << 30);
-// The transform's magnitudes, checked by the build for each prime.
-const _: () = {
-    let mut p = 0;
-    while p < 4 {
-        assert!(Q_VEC[p] <= Q_VEC[0] && POW32[p] < 1 << 27);
-        // Packing adds q * 2^33 to a forward output; the inverse adds q * 2^32 to its scaled output.
-        assert!(FORWARD <= Q_VEC[p] << 33 && (Q_VEC[p] << 33) as u128 + FORWARD as u128 <= u64::MAX as u128);
-        let last = if 2 * INVERSE > mul_bound(2 * INVERSE) {
-            2 * INVERSE
-        } else {
-            mul_bound(2 * INVERSE)
-        };
-        let scaled = mul_bound(mul_bound(last)) + mul_bound(last);
-        assert!(scaled <= Q_VEC[p] << 32 && (Q_VEC[p] << 32) + scaled <= i64::MAX as u64);
-        p += 1;
-    }
-    // Forward: the folded input, its conjugate-invariant twist, then the radix-2 pass.
-    let twisted = mul_bound(FOLD + mul_bound(FOLD));
-    let entry = if twisted > FOLD { twisted } else { FOLD };
-    assert!(entry + mul_bound(entry) <= FORWARD);
-    // Forward radix-4: a is folded, c and d are multiplied, then b + d.
-    assert!(FOLD + mul_bound(FORWARD) + mul_bound(FORWARD + mul_bound(FORWARD)) <= FORWARD);
-    // Inverse radix-4 from canonical input: both sums are folded, then e - f and g - h are multiplied.
-    assert!(Q_VEC[0] <= INVERSE && FOLD <= INVERSE);
-    assert!(mul_bound(4 * INVERSE) <= INVERSE && mul_bound(2 * mul_bound(2 * INVERSE)) <= INVERSE);
-};
-
-/// One radix-four block on quarters `a`, `b`, `c` and `d`. Entries within FORWARD or INVERSE give outputs within
-/// them, as checked above.
+/// One radix-four block on quarters `a`, `b`, `c` and `d`. Entries within `FORWARD` or `INVERSE` give outputs
+/// within them, as the build checks.
 #[inline(always)]
 unsafe fn butterfly<const INV: bool>(a: Z, b: Z, c: Z, d: Z, w: Z, u: Z, v: Z) -> [Z; 4] {
     unsafe {
@@ -373,8 +210,8 @@ unsafe fn run<const INV: bool>(x: *mut W, n: usize, tw: *const W, block: usize) 
     }
 }
 /// The forward transform of `src` read at degree `n` under `X -> X^(n / src.len())`, in signed q120b: each
-/// residue within [`FORWARD`] of zero, which [`pack`] and [`dft_limb_canonical`] reduce.
-fn forward<const CI: bool>(p: &Plan<'_>, n: usize, src: &[i64], tmp: &mut [u64]) {
+/// residue within `FORWARD` of zero, which [`pack`] and [`canonicalize`] reduce.
+pub(super) fn forward<const CI: bool>(p: &SplitPlan<'_>, n: usize, src: &[i64], tmp: &mut [u64]) {
     assert!(
         tmp.len() >= 4 * n && !src.is_empty() && n.is_multiple_of(src.len()),
         "split transform: the input degree must divide the transform's"
@@ -406,7 +243,7 @@ fn forward<const CI: bool>(p: &Plan<'_>, n: usize, src: &[i64], tmp: &mut [u64])
 /// Writes `value(j)` for every `j < n` into `tmp`, folded, through the conjugate-invariant twist with `CI`: the
 /// coefficient `j` gets `basis[j] * (value(j) - i * value(n - j))`, `value(n)` read as 0 and `basis[0]` being 1.
 #[inline(always)]
-fn load_input<const CI: bool>(p: &Plan<'_>, n: usize, value: impl Fn(usize) -> i64, tmp: &mut [u64]) {
+fn load_input<const CI: bool>(p: &SplitPlan<'_>, n: usize, value: impl Fn(usize) -> i64, tmp: &mut [u64]) {
     // SAFETY: `tmp` holds `n` coefficients of four lanes, checked by the caller, and the twists `n` each.
     unsafe {
         let x = tmp.as_mut_ptr().cast::<W>();
@@ -452,7 +289,7 @@ pub(super) unsafe fn pack(dst: *mut u32, src: &[u64], n: usize, stride: usize) {
 }
 /// The inverse transform of a packed limb into `tmp`, scaled by `n^-1` and the CRT weights, each residue
 /// biased into `[0, q * 2^33)` for [`reconstruct`].
-fn inverse<const CI: bool>(p: &Plan<'_>, src: &[u32], tmp: &mut [u64]) {
+pub(super) fn inverse<const CI: bool>(p: &SplitPlan<'_>, src: &[u32], tmp: &mut [u64]) {
     let n = src.len() / 4;
     assert!(tmp.len() >= 4 * n, "split transform: scratch below 4 * n words");
     // SAFETY: `src` and `tmp` hold `4 * n` words, and the twists `n` coefficients each.
@@ -482,38 +319,6 @@ fn inverse<const CI: bool>(p: &Plan<'_>, src: &[u32], tmp: &mut [u64]) {
     }
 }
 
-use super::arithmetic_avx512::{QM_HI, QM_LO, QM_MID, TOTAL_Q, TOTAL_Q_MULT};
-#[inline(always)]
-fn lift(z: u128) -> i128 {
-    // z < 4Q. Subtract the high two bits times Q. The remainder
-    // is in [0,4*2^120-3Q) which fits below 1.5Q since Q>8/9*2^120.
-    // Thus one correction suffices to get the centered representative.
-    let r = z - TOTAL_Q_MULT[(z >> 120) as usize];
-    if r > TOTAL_Q / 2 {
-        r as i128 - TOTAL_Q as i128
-    } else {
-        r as i128
-    }
-}
-// Canonical residues keep the CRT partial sums and carries within u64 and their sum z below 4Q, which
-// `lift` reduces with one correction.
-const _: () = {
-    let (mut lo, mut mid, mut hi) = (0u128, 0u128, 0u128);
-    let mut k = 0;
-    while k < 4 {
-        let a = Q_VEC[k] as u128 - 1;
-        assert!(QM_LO[k] < 1 << 32 && QM_MID[k] < 1 << 32 && QM_HI[k] < 1 << 32);
-        (lo, mid, hi) = (
-            lo + a * QM_LO[k] as u128,
-            mid + a * QM_MID[k] as u128,
-            hi + a * QM_HI[k] as u128,
-        );
-        k += 1;
-    }
-    let max = u64::MAX as u128;
-    assert!(lo <= max && mid + (lo >> 32) <= max && hi + ((mid + (lo >> 32)) >> 32) <= max);
-    assert!(TOTAL_Q < 1 << 120 && (4 << 120) - 3 * TOTAL_Q < TOTAL_Q + TOTAL_Q / 2);
-};
 #[inline(always)]
 unsafe fn weights(z: Z) -> Z {
     unsafe { canonical(z, both(&Q_VEC), both(&BARRETT_MU), both(&POW32)) }
@@ -559,71 +364,17 @@ pub(super) fn reconstruct(tmp: &[u64], dst: &mut [i128]) {
 const BLOCK: usize = 1024;
 const _: () = assert!(BLOCK.is_power_of_two() && BLOCK.trailing_zeros().is_multiple_of(2));
 
-fn is_conjugate_invariant<R: Ring>() -> bool {
-    TypeId::of::<R>() == TypeId::of::<ConjugateInvariant>()
-}
-
-/// The forward transform on ring `R` of `src` read at degree `n` under `X -> X^(n / src.len())`, into `tmp`.
-pub(super) fn forward_ring<R: Ring>(tables: &SplitTables, n: usize, src: &[i64], tmp: &mut [u64]) {
-    let p = tables.plan(n);
-    if is_conjugate_invariant::<R>() {
-        forward::<true>(&p, n, src, tmp)
-    } else {
-        forward::<false>(&p, n, src, tmp)
-    }
-}
-
-fn inverse_ring<R: Ring>(tables: &SplitTables, src: &[u32], tmp: &mut [u64]) {
-    let p = tables.plan(src.len() / 4);
-    if is_conjugate_invariant::<R>() {
-        inverse::<true>(&p, src, tmp)
-    } else {
-        inverse::<false>(&p, src, tmp)
-    }
-}
-
-/// The packed forward transform of a limb, as a `VecZnxDft` stores it. A smaller-degree `src` is read
-/// at degree `n`.
-pub(super) fn dft_limb<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u32], src: &[i64]) {
-    // The q120 form takes twice the destination limb, and `vec_znx_dft_apply` has no scratch.
-    poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| dft_limb_with::<R>(tables, n, dst, src, tmp));
-}
-
-/// [`dft_limb`] through the caller's `tmp` of `4 * n` words.
-pub(super) fn dft_limb_with<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u32], src: &[i64], tmp: &mut [u64]) {
-    assert!(dst.len() >= 4 * n);
-    forward_ring::<R>(tables, n, src, tmp);
-    // SAFETY: `dst` holds 4*n words, written at stride one.
-    unsafe { pack(dst.as_mut_ptr(), tmp, n, 1) };
-}
-
-/// The forward transform of a limb as canonical residues, one `u64` each, coefficient-major with the four
-/// primes adjacent. A smaller-degree `src` is read at degree `n`.
-pub(super) fn dft_limb_canonical<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [u64], src: &[i64]) {
-    assert!(dst.len() >= 4 * n);
-    forward_ring::<R>(tables, n, src, dst);
-    // SAFETY: `dst` holds n coefficients of four lanes, each within the forward bound.
+/// Reduces the `n` forward outputs of `x`, each within the forward bound, to canonical residues in place.
+pub(super) fn canonicalize(x: &mut [u64], n: usize) {
+    assert!(x.len() >= 4 * n && n.is_multiple_of(2));
+    // SAFETY: `x` holds n coefficients of four lanes, two per register.
     unsafe {
         let q = both(&Q_VEC);
         let bias = _mm512_slli_epi64::<33>(q);
-        let x = dst.as_mut_ptr().cast::<W>();
+        let x = x.as_mut_ptr().cast::<W>();
         for j in (0..n).step_by(2) {
             let v = add(load(x.add(j)), bias);
             store(x.add(j), canonical(v, q, both(&BARRETT_MU), both(&POW32)));
         }
     }
-}
-
-/// The inverse transform of a packed limb into `n` coefficients.
-pub(super) fn idft_limb<R: Ring>(tables: &SplitTables, n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) {
-    assert_eq!(src.len(), 4 * n);
-    inverse_ring::<R>(tables, src, tmp);
-    reconstruct(tmp, &mut dst[..n]);
-}
-
-/// [`idft_limb`] in place: the limb's storage receives its `n` coefficients as `i128`.
-pub(super) fn idft_limb_compact<R: Ring>(tables: &SplitTables, n: usize, slot: &mut [u32], tmp: &mut [u64]) {
-    assert_eq!(slot.len(), 4 * n);
-    inverse_ring::<R>(tables, slot, tmp);
-    reconstruct(tmp, bytemuck::cast_slice_mut(slot));
 }

@@ -1,6 +1,6 @@
 use bytemuck::cast_slice_mut;
 use poulpy_cpu_portable::kernels::SendPtr;
-use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
+use poulpy_cpu_portable::kernels::ntt4x30::{fused, primes::Primes30};
 use poulpy_cpu_portable::kernels::vec_znx::embedding_gap_portable;
 use poulpy_hal::execution::TaskExecutor;
 use poulpy_hal::layouts::{
@@ -82,7 +82,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
             let dst_l = left_ptr.map(|ptr| (ptr.get().add(col * stride), limb));
             let dst_r = right_ptr.map(|ptr| (ptr.get().add(col * stride), size - 1 - limb));
             if limb < min_size {
-                super::split::forward_ring::<Rg>(tables, n, a.at(col, limb), tmp);
+                fused::forward_ring::<NTT4x30Avx, Rg>(tables, n, a.at(col, limb), tmp);
                 for (dst, row) in dst_l.into_iter().chain(dst_r) {
                     super::split::pack(dst.add(32 * row), tmp, n, size);
                 }
@@ -102,7 +102,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         let mut dst_l = left.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         let mut dst_r = right.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         for limb in 0..min_size {
-            super::split::forward_ring::<Rg>(tables, n, a.at(col, limb), tmp);
+            fused::forward_ring::<NTT4x30Avx, Rg>(tables, n, a.at(col, limb), tmp);
             // SAFETY: each column holds `size` rows of 4 * n words; `pack` writes row `row` of every group.
             for (dst, row) in [(dst_l.as_deref_mut(), limb), (dst_r.as_deref_mut(), size - 1 - limb)] {
                 if let Some(dst) = dst {
