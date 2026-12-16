@@ -798,11 +798,11 @@ mod portable_parity {
     }
 
     impl Gadget {
-        /// Every third shape is a rank-one key of 1, 3, 5 or 7 rows, the fast kernel's shape.
+        /// Every third shape is a rank-one key of 1 to 7 rows, the fast kernel's shape.
         fn draw(max_rows: usize, max_limbs: usize, case: usize, state: &mut u64) -> Self {
             let fast = case.is_multiple_of(3);
             let rows = if fast {
-                [1, 3, 5, 7][below(state, 4)].min(max_rows)
+                (1 + below(state, 7)).min(max_rows)
             } else {
                 1 + below(state, max_rows)
             };

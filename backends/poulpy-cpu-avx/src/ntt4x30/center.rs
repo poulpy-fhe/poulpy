@@ -214,7 +214,7 @@ pub(super) fn apply<E: TaskExecutor>(
     key: &[u32],
     out: &mut [u32],
 ) -> bool {
-    if !matches!(r, 1 | 3 | 5 | 7)
+    if !(1..=7).contains(&r)
         || !n.is_multiple_of(4)
         || n < 4
         || !(1..=16).contains(&d)
@@ -244,8 +244,11 @@ pub(super) fn apply<E: TaskExecutor>(
         }
         match r {
             1 => run!(1),
+            2 => run!(2),
             3 => run!(3),
+            4 => run!(4),
             5 => run!(5),
+            6 => run!(6),
             7 => run!(7),
             _ => unreachable!(),
         }
