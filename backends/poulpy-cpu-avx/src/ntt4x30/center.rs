@@ -199,6 +199,12 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
     }
 }
 
+/// The key shapes [`apply`] takes. [`general`] is faster below four limbs per digit, and below [`LAZY`] products
+/// per sum, where it too reduces each output once.
+pub(crate) fn fast_shape(rows: usize, dsize: usize) -> bool {
+    (1..=7).contains(&rows) && (4..=16).contains(&dsize) && (LAZY..=CENTERED_TERMS).contains(&(rows * dsize))
+}
+
 /// False for the shapes it does not take, which [`general`] computes. Operands, the prepared key included, hold
 /// canonical residues.
 #[allow(clippy::too_many_arguments)]
@@ -214,16 +220,14 @@ pub(super) fn apply<E: TaskExecutor>(
     key: &[u32],
     out: &mut [u32],
 ) -> bool {
-    if !(1..=7).contains(&r)
+    if !fast_shape(r, d)
         || !n.is_multiple_of(4)
         || n < 4
-        || !(1..=16).contains(&d)
         || a == 0
         || k < d
         || k > 33
         || o > k - d.saturating_sub(spill)
         || o > k - d.saturating_sub(a)
-        || d * r > CENTERED_TERMS
     {
         return false;
     }
