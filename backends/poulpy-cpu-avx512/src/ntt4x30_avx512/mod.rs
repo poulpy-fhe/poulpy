@@ -37,6 +37,8 @@
 //! # Scalar types
 //!
 //! - `DftWord = CrtWord<Primes30, u32>` — NTT-domain coefficients (4 × u32, 16 bytes/coeff).
+//!   Their residues are canonical: every kernel that writes them leaves each below its prime,
+//!   and the bounds of the kernels that read them, checked by the build, rest on it.
 //! - `BigWord  = i128` — CRT-reconstructed large coefficients.
 
 pub(crate) mod arithmetic_avx512;

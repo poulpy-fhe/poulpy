@@ -10,7 +10,9 @@
 //! | Domain | Status |
 //! |-|-|
 //! | Coefficient-domain (`Znx*`) | AVX2 (reuses `crate::znx_avx`) |
-//! | NTT forward/inverse | AVX2 (`ntt` module) |
+//! | Forward and inverse transforms (`split`) | AVX2, radix-4 on signed 32+32-bit lanes |
+//! | Gadget product (`center`) | AVX2 |
+//! | Convolutions and their sums (`dot`) | AVX2, one reduction per output |
 //! | mat_vec BBC product (SVP/VMP hot path) | AVX2 (`mat_vec_avx` module) |
 //! | VecZnxBig add/sub/negate | Scalar (future work) |
 //! | VecZnxBig normalization | Scalar (future work) |
@@ -18,6 +20,8 @@
 //! # Scalar types
 //!
 //! - `DftWord = CrtWord<Primes30, u32>` — NTT-domain coefficients (4 × u32, 16 bytes/coeff).
+//!   Their residues are canonical: every kernel that writes them leaves each below its prime,
+//!   and the bounds of the kernels that read them, checked by the build, rest on it.
 //! - `BigWord  = i128` — CRT-reconstructed large coefficients.
 
 pub(crate) mod arithmetic_avx;

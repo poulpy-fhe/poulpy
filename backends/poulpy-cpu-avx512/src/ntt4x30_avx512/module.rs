@@ -3,22 +3,19 @@
 //! This module defines:
 //!
 //! - [`NTT4x30Avx512Handle`]: the opaque handle stored inside a `Module<NTT4x30Avx512>`,
-//!   holding precomputed NTT and iNTT twiddle-factor tables and multiply-accumulate metadata.
+//!   holding the tables of the split transform and multiply-accumulate metadata.
 //! - The [`Backend`] trait implementation, which defines scalar types and the
 //!   handle destruction path.
 //! - The [`NttHandleFactory`] implementation, which allocates the handle on the heap
 //!   and verifies AVX-512F availability at runtime.
-//! - The [`NttHandleProvider`] impl for [`NTT4x30Avx512Handle`], wiring the handle into
-//!   the blanket `NttModuleHandle` impl provided by `poulpy-hal`.
 
 use std::ptr::NonNull;
 
 use poulpy_cpu_portable::kernels::ntt4x30::{
     mat_vec::{BbbMeta, BbcMeta},
     primes::Primes30,
-    vec_znx_dft::{NttHandleFactory, NttHandleProvider, NttMetaProvider, NttPlan, NttPlanNew},
+    vec_znx_dft::{NttHandleFactory, NttMetaProvider},
 };
-use poulpy_cpu_portable::kernels::{NttPlans, PerRing};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
     layouts::{Backend, CrtWord, Module, Ring},
@@ -28,17 +25,13 @@ use super::{NTT4x30Avx512, split::SplitTables};
 
 /// Opaque handle for the [`NTT4x30Avx512`](super::NTT4x30Avx512) backend.
 ///
-/// Holds the twiddle-factor tables of the forward and inverse NTT of every
-/// degree the module serves on both rings, all built with the module, the
-/// conjugate-invariant plan of a degree sharing the twiddles of the standard one,
-/// the tables of the split transform that every AVX-512 transform runs,
+/// Holds the tables of the split transform that every AVX-512 transform runs, built with the module,
 /// and the lazy-accumulation metadata for `q120b × q120c` and `q120b × q120b` products.
 ///
 /// This struct is heap-allocated during module creation and freed when the
 /// `Module<NTT4x30Avx512>` is dropped (via [`Backend::destroy`]).
 #[repr(C)]
 pub struct NTT4x30Avx512Handle {
-    ring_plans: PerRing<NttPlans<Primes30>>,
     split: SplitTables,
     meta_bbc: BbcMeta<Primes30>,
     meta_bbb: BbbMeta<Primes30>,
@@ -192,9 +185,6 @@ unsafe impl NttHandleFactory for NTT4x30Avx512Handle {
     fn create_ntt_handle(n: usize) -> Self {
         NTT4x30Avx512Handle {
             table_cache: Default::default(),
-            ring_plans: PerRing::new(NTT4x30Avx512::MIN_DEGREE, n, NttPlan::new, |standard, _| {
-                NttPlan::from_standard(standard)
-            }),
             split: SplitTables::new(NTT4x30Avx512::MIN_DEGREE, n),
             meta_bbc: BbcMeta::new(),
             meta_bbb: BbbMeta::new(),
@@ -205,16 +195,6 @@ unsafe impl NttHandleFactory for NTT4x30Avx512Handle {
         if !std::arch::is_x86_feature_detected!("avx512f") {
             panic!("NTT4x30Avx512 requires x86_64 with AVX-512F support")
         }
-    }
-}
-
-/// # Safety
-///
-/// The returned references are valid for the lifetime of `&self`: the plans of both rings are built in
-/// [`NttHandleFactory::create_ntt_handle`] and never change.
-unsafe impl<Rg: Ring> NttHandleProvider<Rg> for NTT4x30Avx512Handle {
-    fn get_ntt_plan(&self, n: usize) -> &NttPlan<Primes30, Rg> {
-        self.ring_plans.on_ring::<Rg>(n)
     }
 }
 
