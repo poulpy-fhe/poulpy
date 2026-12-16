@@ -46,11 +46,11 @@ if [[ "$group" == blas ]]; then
 elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
   filters=(test_vec_znx test_mat_znx test_scalar_znx test_svp test_vmp test_convolution test_cnv test_word_compat
     test_transfer raw_transform_matches_contract core_parity core_encryption glwe_copy
-    conjugate_invariant_embed_convolution test_znx_normalize test_b_to_znx128_ifma bound_extremes)
+    conjugate_invariant_embed_convolution test_znx_normalize test_b_to_znx128_ifma bound_extremes split_parity
+    test_gglwe_product_digits_strided gadget_product_rejects kernels_reject_out_of_bounds_shapes)
   if [[ "$mode" == native ]]; then
     filters+=(ckks_parity bin_fhe_parity gbfv_parity blas_tests prepared_tensor_tests finish_matches_composition_edges determinism
-      idft_normalize_parity one_pass_parity relinearize_tests small_bootstrapping_presets split_parity
-      test_gglwe_product_digits_strided gadget_product_rejects_shape_mismatch)
+      idft_normalize_parity one_pass_parity relinearize_tests small_bootstrapping_presets)
   else
     # The bootstrap-degree parity cases, at n = 2^16, run natively only.
     filters+=(--skip ::ntt_n --skip _full_degree)
