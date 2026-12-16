@@ -12,7 +12,6 @@ use poulpy_cpu_portable::kernels::{
         convolution::{ntt4x30_cnv_by_const_apply_add_portable, ntt4x30_cnv_by_const_apply_portable},
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
-        vec_znx_dft::NttMetaHandle,
     },
     znx::ZnxAutomorphism,
 };
@@ -20,8 +19,9 @@ use poulpy_hal::layouts::Ring;
 use poulpy_hal::{
     execution::SerialTaskExecutor,
     layouts::{
-        DataView, DataViewMut, MatZnxBackendRef, Module, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut, SvpPPolBackendRef,
-        VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut, VmpPMatBackendRef,
+        CnvDftAccTerm, DataView, DataViewMut, MatZnxBackendRef, Module, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut,
+        SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut,
+        VmpPMatBackendRef,
     },
     oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl},
 };
@@ -243,13 +243,7 @@ where
     ) {
         let bytes = crate::ntt4x30_avx512::convolution::cnv_pvec_prepare_tmp_bytes(res.n());
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        crate::ntt4x30_avx512::convolution::cnv_pvec_left_prepare::<_, SerialTaskExecutor, Rg>(
-            module,
-            res,
-            a,
-            tmp,
-            |n, dst, src| crate::ntt4x30_avx512::vec_znx_dft::dft_limb_wide(module, n, dst, src),
-        );
+        crate::ntt4x30_avx512::convolution::cnv_pvec_left_prepare::<_, SerialTaskExecutor, Rg>(module, module, res, a, tmp);
     }
 
     fn cnv_pvec_right_prepare_tmp_bytes(module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
@@ -264,13 +258,7 @@ where
     ) {
         let bytes = crate::ntt4x30_avx512::convolution::cnv_pvec_prepare_tmp_bytes(res.n());
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        crate::ntt4x30_avx512::convolution::cnv_pvec_right_prepare::<_, SerialTaskExecutor, Rg>(
-            module,
-            res,
-            a,
-            tmp,
-            |n, dst, src| crate::ntt4x30_avx512::vec_znx_dft::dft_limb_wide(module, n, dst, src),
-        );
+        crate::ntt4x30_avx512::convolution::cnv_pvec_right_prepare::<_, SerialTaskExecutor, Rg>(module, module, res, a, tmp);
     }
 
     fn cnv_apply_dft_tmp_bytes(
@@ -368,20 +356,9 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        unsafe {
-            crate::ntt4x30_avx512::convolution::cnv_apply_dft::<_, SerialTaskExecutor, Rg>(
-                module,
-                module.get_bbc_meta(),
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-            )
-        };
+        crate::ntt4x30_avx512::dot::convolve::<Rg, Self, SerialTaskExecutor, false, false>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        );
     }
 
     fn cnv_apply_dft_add_tmp_bytes(
@@ -408,20 +385,21 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        unsafe {
-            crate::ntt4x30_avx512::convolution::cnv_apply_dft_add::<_, SerialTaskExecutor, Rg>(
-                module,
-                module.get_bbc_meta(),
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-            )
-        };
+        crate::ntt4x30_avx512::dot::convolve::<Rg, Self, SerialTaskExecutor, false, true>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        );
+    }
+
+    fn cnv_apply_dft_sum(
+        module: &Module<Self>,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        res_col: usize,
+        terms: &[CnvDftAccTerm<'_, Self, Rg>],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        let _ = scratch;
+        crate::ntt4x30_avx512::dot::cnv_apply_dft_sum::<Rg, Self, SerialTaskExecutor>(module, cnv_offset, res, res_col, terms);
     }
 
     fn cnv_pairwise_apply_dft_tmp_bytes(
@@ -447,19 +425,15 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        unsafe {
-            crate::ntt4x30_avx512::convolution::cnv_pairwise_apply_dft::<_, SerialTaskExecutor, Rg>(
-                module,
-                module.get_bbc_meta(),
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                b,
-                i,
-                j,
+        if i != j {
+            crate::ntt4x30_avx512::dot::convolve::<Rg, Self, SerialTaskExecutor, true, false>(
+                module, cnv_offset, res, res_col, a, i, j, b, i, j, 1,
             )
-        };
+        } else {
+            crate::ntt4x30_avx512::dot::convolve::<Rg, Self, SerialTaskExecutor, false, false>(
+                module, cnv_offset, res, res_col, a, i, i, b, i, i, 1,
+            )
+        }
     }
 
     fn cnv_pvec_self_prepare_tmp_bytes(module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
@@ -476,12 +450,7 @@ where
         let bytes = crate::ntt4x30_avx512::convolution::cnv_pvec_prepare_tmp_bytes(left.n());
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
         crate::ntt4x30_avx512::convolution::cnv_pvec_self_prepare::<_, SerialTaskExecutor, Rg>(
-            module,
-            left,
-            right,
-            a,
-            tmp,
-            |n, dst, src| crate::ntt4x30_avx512::vec_znx_dft::dft_limb_wide(module, n, dst, src),
+            module, module, left, right, a, tmp,
         );
     }
 }

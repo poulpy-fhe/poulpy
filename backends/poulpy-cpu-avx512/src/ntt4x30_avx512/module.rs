@@ -21,16 +21,17 @@ use poulpy_cpu_portable::kernels::ntt4x30::{
 use poulpy_cpu_portable::kernels::{NttPlans, PerRing};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, CrtWord, Ring},
+    layouts::{Backend, CrtWord, Module, Ring},
 };
 
-use super::NTT4x30Avx512;
+use super::{NTT4x30Avx512, split::SplitTables};
 
 /// Opaque handle for the [`NTT4x30Avx512`](super::NTT4x30Avx512) backend.
 ///
 /// Holds the twiddle-factor tables of the forward and inverse NTT of every
 /// degree the module serves on both rings, all built with the module, the
 /// conjugate-invariant plan of a degree sharing the twiddles of the standard one,
+/// the tables of the split transform that every AVX-512 transform runs,
 /// and the lazy-accumulation metadata for `q120b × q120c` and `q120b × q120b` products.
 ///
 /// This struct is heap-allocated during module creation and freed when the
@@ -38,6 +39,7 @@ use super::NTT4x30Avx512;
 #[repr(C)]
 pub struct NTT4x30Avx512Handle {
     ring_plans: PerRing<NttPlans<Primes30>>,
+    split: SplitTables,
     meta_bbc: BbcMeta<Primes30>,
     meta_bbb: BbbMeta<Primes30>,
     table_cache: ::poulpy_cpu_portable::table_cache::ModuleTableCache,
@@ -193,6 +195,7 @@ unsafe impl NttHandleFactory for NTT4x30Avx512Handle {
             ring_plans: PerRing::new(NTT4x30Avx512::MIN_DEGREE, n, NttPlan::new, |standard, _| {
                 NttPlan::from_standard(standard)
             }),
+            split: SplitTables::new(NTT4x30Avx512::MIN_DEGREE, n),
             meta_bbc: BbcMeta::new(),
             meta_bbb: BbbMeta::new(),
         }
@@ -232,4 +235,10 @@ unsafe impl ::poulpy_cpu_portable::table_cache::ModuleTableCacheProvider for NTT
     fn module_plan_cache(&self) -> &::poulpy_cpu_portable::table_cache::ModuleTableCache {
         &self.table_cache
     }
+}
+
+/// The split transform's tables of `module`, built with it.
+pub(crate) fn split_tables(module: &Module<NTT4x30Avx512>) -> &SplitTables {
+    // SAFETY: `ptr()` points to the handle `create_ntt_handle` built, which lives as long as `module`.
+    unsafe { &(*module.ptr()).split }
 }

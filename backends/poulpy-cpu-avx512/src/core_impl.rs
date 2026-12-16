@@ -1308,12 +1308,12 @@ where
         a_cols: usize,
         a_size: usize,
         dsize: usize,
-        pmat_rows: usize,
-        pmat_cols_in: usize,
+        _pmat_rows: usize,
+        _pmat_cols_in: usize,
         _pmat_cols_out: usize,
         _pmat_size: usize,
     ) -> usize {
-        super::ntt4x30_avx512::vmp::vmp_apply_digits_strided_tmp_bytes_avx(a_cols, a_size, dsize, pmat_rows, pmat_cols_in, 1)
+        super::ntt4x30_avx512::center::gadget_product_tmp_bytes(a_cols, a_size, dsize, 1)
     }
 
     fn gglwe_product_digits_strided(
@@ -1325,20 +1325,11 @@ where
         pmat: &VmpPMatBackendRef<'_, Self, R>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let bytes = Self::gglwe_product_digits_strided_tmp_bytes(
-            module,
-            res.size(),
-            a.cols(),
-            a.size(),
-            dsize,
-            pmat.rows(),
-            pmat.cols_in(),
-            pmat.cols_out(),
-            pmat.size(),
-        );
-        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), bytes / std::mem::size_of::<u64>());
-        super::ntt4x30_avx512::vmp::vmp_apply_dft_to_dft_digits_strided_avx::<_, poulpy_hal::execution::SerialTaskExecutor>(
-            module,
+        let _ = module;
+        let words =
+            super::ntt4x30_avx512::center::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) / std::mem::size_of::<u64>();
+        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), words);
+        super::ntt4x30_avx512::center::gadget_product::<poulpy_hal::execution::SerialTaskExecutor, R, Self>(
             res,
             a,
             dsize,

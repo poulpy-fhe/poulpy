@@ -25,17 +25,14 @@
 //! |-|-|
 //! | Coefficient-domain (`Znx*`) | AVX-512F (reuses `crate::znx_avx512`) |
 //! | NTT lazy add/sub/negate (`prim`) | AVX-512F, 2-coefficient pair-pack |
-//! | NTT level-0 element-wise twiddle (`ntt::ntt_iter_first*`) | AVX-512F, 2-coefficient pair-pack |
-//! | NTT butterfly levels (`ntt::ntt_iter*`, `intt_iter*`) | AVX-512F when `halfnn ≥ 4` (within-block i,i+1 pair-pack); 256-bit fallback for `halfnn ∈ {1, 2}` |
+//! | Forward and inverse transforms (`split`) | AVX-512F, radix-4 on signed 32+32-bit lanes, 2 coefficients per register |
+//! | Gadget product (`center`) | AVX-512F, 4 coefficients of two primes per register |
+//! | Convolutions and their sums (`dot`) | AVX-512F, 2 coefficients per register, one reduction per output |
 //! | Domain conversions (`arithmetic_avx512::b_from_znx64*`, `c_from_b`, `b_to_znx128`) | AVX-512F, 2-coefficient pair-pack |
+//! | Pack helpers (`arithmetic_avx512::pack_*_1blk_x2*`, `pairwise_pack_*_1blk_x2*`) | AVX-512F (pair-pack the two q120b's per row) |
 //! | BBB inner product (`arithmetic_avx512::vec_mat1col_product_bbb`) | AVX-512F, 2-element pair-pack with half-fold |
 //! | BBC mat-vec (`mat_vec_avx512::vec_mat1col_product_bbc`, `_x2_bbc`, `_2cols_x2_bbc`, `_blkpair_bbc_pm`) | AVX-512F, 2-element pair-pack with half-fold |
-//! | Pack helpers (`arithmetic_avx512::pack_*_1blk_x2*`, `pairwise_pack_*_1blk_x2*`) | AVX-512F (pair-pack the two q120b's per row) |
 //! | VecZnxBig i128 ops (`crate::vec_znx_big_avx512`) | AVX-512F, 4-i128/512-bit (mask-based borrow) |
-//!
-//! Block-order tight inner stages (`nn = 2, 4`) cannot pair-pack along `i` (≤ 1 twiddled
-//! butterfly per block). `nn = 2` uses a cross-block pair-pack kernel; `nn = 4` currently
-//! falls back to 256-bit and is a candidate for cross-block pair-packing.
 //!
 //! # Scalar types
 //!
@@ -47,7 +44,7 @@ mod conjugate_invariant;
 pub(crate) mod convolution;
 pub(crate) mod mat_vec_avx512;
 mod module;
-pub(crate) mod ntt;
+use module::split_tables;
 mod prim;
 #[cfg(feature = "enable-rayon")]
 pub(crate) mod rayon;
@@ -91,3 +88,9 @@ pub struct NTT4x30Avx512Rayon;
 mod rayon_tests;
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod center;
+
+mod split;
+
+pub(crate) mod dot;
