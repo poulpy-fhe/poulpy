@@ -353,18 +353,18 @@ pub(crate) fn vmp_apply_dft_to_dft_add_neon<R: Ring, E: TaskExecutor>(
     }
 }
 
-/// Largest `dsize` the fused interleaved-digit product handles.
-pub(crate) const STRIDED_MAX_DSIZE: usize = 16;
-
-/// Scratch space (in bytes) of the fused interleaved-digit product, per worker.
-///
-/// Holds the input rows of one group of blocks for every digit: the digits partition the input limbs.
-pub(crate) fn vmp_apply_digits_strided_tmp_bytes_neon(a_cols: usize, a_size: usize) -> usize {
-    ROW * GROUP * (a_size * a_cols).max(1) * size_of::<u32>()
+/// Scratch space (in bytes) of the fused interleaved-digit product on `workers` workers: one [`Digit`] per digit, then
+/// the input rows of one group of blocks per worker for every digit, the digits partitioning the input limbs.
+pub(crate) fn vmp_apply_digits_strided_tmp_bytes_neon(a_cols: usize, a_size: usize, dsize: usize, workers: usize) -> usize {
+    let per_worker = ROW * GROUP * (a_size * a_cols).max(1) * size_of::<u32>();
+    workers * per_worker + DIGIT_WORDS * dsize * size_of::<u64>()
 }
 
+/// Words of a [`Digit`] in the scratch of the product.
+const DIGIT_WORDS: usize = 5;
+
 /// One gadget digit of the interleaved-digit product.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Digit {
     /// First input limb, the next ones follow every `dsize` limbs.
     first_limb: usize,
@@ -377,10 +377,28 @@ struct Digit {
     out_limbs: usize,
 }
 
-/// Interleaved-digit GGLWE product in one pass over the prepared matrix.
+impl Digit {
+    fn to_words(self) -> [u64; DIGIT_WORDS] {
+        [self.first_limb, self.skip, self.rows, self.x_off, self.out_limbs].map(|v| v as u64)
+    }
+
+    fn from_words(w: &[u64]) -> Self {
+        let v = |i: usize| w[i] as usize;
+        Self {
+            first_limb: v(0),
+            skip: v(1),
+            rows: v(2),
+            x_off: v(3),
+            out_limbs: v(4),
+        }
+    }
+}
+
+/// Interleaved-digit GGLWE product in one pass over the prepared matrix, for every shape.
 ///
 /// Digit `di` gathers the input limbs congruent to `dsize - 1 - di` modulo `dsize` and reads the matrix `di` limbs ahead.
-/// Returns the residues of `gglwe_product_digits_strided_reference`.
+/// Returns the residues of `gglwe_product_digits_strided_reference`. `tmp` holds
+/// [`vmp_apply_digits_strided_tmp_bytes_neon`] bytes for one worker at least.
 pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>(
     res: &mut VecZnxDftBackendMut<'_, NTT4x30Neon, R>,
     a: &VecZnxDftBackendRef<'_, NTT4x30Neon, R>,
@@ -393,7 +411,7 @@ pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>
     assert_eq!(a.n(), pmat.n());
     assert_eq!(res.cols(), pmat.cols_out());
     assert_eq!(a.cols(), pmat.cols_in());
-    assert!((1..=STRIDED_MAX_DSIZE).contains(&dsize));
+    assert_ne!(dsize, 0);
     let n = res.n();
     assert!(n >= 4 && n.is_power_of_two());
     let (cols_in, cols_out) = (pmat.cols_in(), pmat.cols_out());
@@ -415,10 +433,11 @@ pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>
         .take_while(|limb| limb.iter().all(|&x| x == 0))
         .count();
 
-    let mut digits = [Digit::default(); STRIDED_MAX_DSIZE];
+    assert!(tmp.len() >= DIGIT_WORDS * dsize, "gadget product: scratch below its query");
+    let (digits, tmp) = tmp.split_at_mut(DIGIT_WORDS * dsize);
     let mut total_rows = 0;
     let mut active_limbs = 0;
-    for (di, digit) in digits[..dsize].iter_mut().enumerate() {
+    for (di, digit) in digits.chunks_exact_mut(DIGIT_WORDS).enumerate() {
         let first_limb = dsize - di - 1;
         let all_rows = ((a_size + di) / dsize).min(dnum) * cols_in;
         // Row `j * cols_in + col` reads limb `first_limb + j * dsize`.
@@ -430,19 +449,22 @@ pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>
         } else {
             gglwe_product_digit_output_size(res_size, key_size, dsize, di, product_limbs).min(key_size.saturating_sub(di))
         };
-        *digit = Digit {
-            first_limb,
-            skip,
-            rows,
-            x_off: total_rows,
-            out_limbs,
-        };
+        digit.copy_from_slice(
+            &Digit {
+                first_limb,
+                skip,
+                rows,
+                x_off: total_rows,
+                out_limbs,
+            }
+            .to_words(),
+        );
         total_rows += rows;
         if rows != 0 {
             active_limbs = active_limbs.max(out_limbs);
         }
     }
-    let digits = &digits[..dsize];
+    let digits = &*digits;
 
     let n_blocks = n / 4;
     assert!(pmat_u32.len() >= n_blocks * ncols * nrows * ROW);
@@ -462,7 +484,7 @@ pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>
             let (a, pmat) = (a_ptr as *const u32, pmat_ptr as *const u32);
             let x = buf.as_mut_ptr();
             let blk = group * len;
-            for digit in digits {
+            for digit in digits.chunks_exact(DIGIT_WORDS).map(Digit::from_words) {
                 for row in 0..digit.rows {
                     let source = digit.skip + row;
                     let flat = (digit.first_limb + (source / cols_in) * dsize) * cols_in + source % cols_in;
@@ -481,7 +503,7 @@ pub(crate) fn vmp_apply_dft_to_dft_digits_strided_neon<R: Ring, E: TaskExecutor>
                     for o in 0..count {
                         let (limb, col) = ((first + o) / cols_out, (first + o) % cols_out);
                         let mut state = DotState::new();
-                        for (di, digit) in digits.iter().enumerate() {
+                        for (di, digit) in digits.chunks_exact(DIGIT_WORDS).map(Digit::from_words).enumerate() {
                             if limb < digit.out_limbs {
                                 let m = block.add((((limb + di) * cols_out + col) * nrows + digit.skip) * ROW);
                                 state = state.push_rows(xb.add(digit.x_off * ROW), m, digit.rows, &c);
