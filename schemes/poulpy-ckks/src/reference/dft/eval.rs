@@ -24,10 +24,9 @@ use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::{
     GLWEBytesOf, GLWEDiagonalProd, GLWELinearTransformationBabyStepsBytesOf, GLWELinearTransformationOps, GLWETrace,
-    ScratchArenaTakeGLWELinearTransformationBabySteps,
     layouts::{
         Base2K, GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
-        LinearTransformation, LinearTransformationPlan,
+        LinearTransformation,
     },
 };
 use poulpy_hal::{
@@ -40,7 +39,7 @@ use crate::{
     CKKSCompositionError, CKKSCtBounds, CoeffsMeta, SetCKKSInfos, SlotLayout,
     api::{
         CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSImagOps,
-        CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, LtDiagonalMeta,
+        CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, ckks_linear_transformation_output_layout,
     },
     encoding::ckks_linear_transformation_encode_from_diagonals,
     layouts::{
@@ -284,9 +283,9 @@ impl<BE: Backend, Dir, Fmt: DftFormat, P> DFTMatrix<BE, Dir, Fmt, LinearTransfor
 ///
 /// Chains one linear transformation per factor — generic over the diagonal
 /// representation `P` (resident `PreparedDiagonal` or streamed plaintext),
-/// dispatched by the single unified
-/// [`ckks_linear_transformation_eval_assign`](CKKSLinearTransformationOps::ckks_linear_transformation_eval_assign)
-/// — preparing the baby rotations of the running ciphertext each time. No
+/// dispatched by the selected
+/// [`ckks_linear_transformation_eval_self_assign`](CKKSLinearTransformationOps::ckks_linear_transformation_eval_self_assign),
+/// which prepares the baby rotations of the running ciphertext each time. No
 /// explicit rescale is needed (the plaintext-multiply realigns to the input
 /// `log_delta`, see the module docs). The input `ct.log_budget()` must be at
 /// least `dft.consumed_bits()`.
@@ -305,7 +304,8 @@ impl<BE: Backend, Dir, Fmt: DftFormat, P> DFTMatrix<BE, Dir, Fmt, LinearTransfor
 /// leaves the sparsity of its period. A layout past the slots of `ct`'s degree, less budget than the factors consume,
 /// a key of the trace or of a factor missing at its width and the arena are checked before it writes `ct`. A `Decode`
 /// on a replicated layout reads `ct` in that layout and leaves it on the full layout, every other chain reads the full
-/// layout.
+/// layout. Stored schedules other than each factor's [`index`](LinearTransformation::index) are refused with
+/// `InvalidOperand`, before any write.
 pub fn ckks_dft_matrix_eval_assign_reference<BE, Dir, Fmt, D, Dst, H>(
     module: &Module<BE>,
     ct: &mut Dst,
@@ -327,6 +327,14 @@ where
         OP,
         dft.factor_plans().len() == dft.factors().count(),
         "takes one schedule per factor"
+    );
+    // The query and the key checks read the stored schedules, the evaluation each factor's own.
+    ckks_ensure_operand!(
+        OP,
+        dft.factors()
+            .zip(dft.factor_plans())
+            .all(|(factor, plan)| factor.index() == *plan),
+        "takes each factor's own schedule"
     );
     let log_n = ct.n().as_usize().ilog2() as usize;
     if let Some(levels) = dft.dft_plan().trace_levels(log_n) {
@@ -353,41 +361,10 @@ where
     }
     // One factor at a time, in place on `ct`; compact `ct` after each so the next
     // factor's baby-step keyswitches operate on fewer limbs as the budget shrinks.
-    for (factor, plan) in dft.factors().zip(dft.factor_plans()) {
-        eval_factor(module, ct, factor, plan, keys, scratch)?;
+    for factor in dft.factors() {
+        module.ckks_linear_transformation_eval_self_assign(ct, factor, &PlaintextDiagonalKeys(keys), scratch)?;
     }
     ct.set_noise(None);
-    Ok(())
-}
-
-/// Evaluates a single homomorphic-DFT factor in place on `running`: carves from
-/// scratch and prepares the baby rotations of the current operand, then applies the
-/// unified linear-transformation eval. `P` only decides how the factor's RHS is
-/// materialized inside the eval (resident vs streamed).
-fn eval_factor<BE, P, Dst, H>(
-    module: &Module<BE>,
-    running: &mut Dst,
-    factor: &LinearTransformation<P>,
-    plan: &LinearTransformationPlan,
-    keys: &H,
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<()>
-where
-    BE: Backend,
-    P: GLWEDiagonalProd<BE> + LtDiagonalMeta,
-    Module<BE>: CKKSLinearTransformationOps<BE>,
-    Dst: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
-    H: GetAutomorphismKey<BE>,
-{
-    ckks_ensure!(
-        scratch.available() >= module.glwe_linear_transformation_baby_steps_bytes_of(plan, &*running),
-        "ckks_dft_matrix_eval_assign: scratch below its baby-step cache"
-    );
-    let (mut babies, mut scratch) = scratch
-        .borrow()
-        .take_glwe_linear_transformation_baby_steps_scratch(module, plan, &*running);
-    module.ckks_linear_transformation_baby_steps_prepare(&mut babies, running, keys, &mut scratch)?;
-    module.ckks_linear_transformation_eval_assign(running, &babies, factor, &PlaintextDiagonalKeys(keys), &mut scratch)?;
     Ok(())
 }
 
@@ -432,6 +409,7 @@ where
     Module<BE>: GLWELinearTransformationOps<BE>
         + GLWEBytesOf<BE>
         + GLWELinearTransformationBabyStepsBytesOf<BE>
+        + CKKSLinearTransformationOps<BE>
         + CKKSCopyOps<BE>
         + CKKSConjugateOps<BE>
         + CKKSRotateOps<BE>
@@ -453,9 +431,28 @@ where
         dft.factor_plans().len() == dft.factors().count(),
         "ckks_dft_tmp_bytes: one schedule per factor"
     );
-    let layouts = [envelope(dst), envelope(src)];
+    // A selected operation's query need not cover a narrower width from a wider one, so it is also asked at the widths
+    // of `dst` and `src` and at the lift a replicated chain adds, within the allocation.
+    let at = |ct: &dyn CKKSCtBounds, lift: usize| crate::CKKSLayout {
+        glwe_layout: GLWELayout {
+            k: (ct.k().as_usize() + lift).min(ct.max_k().as_usize()).into(),
+            ..ct.glwe_layout()
+        },
+        meta: ct.meta(),
+    };
+    let lift = dft.input_lift();
+    let layouts = [
+        envelope(dst),
+        envelope(src),
+        at(dst, 0),
+        at(src, 0),
+        at(dst, lift),
+        at(src, lift),
+    ];
+    // The split and repack forms finish on the chain's result, at the width its last factor leaves.
+    let results: Vec<_> = layouts.iter().filter_map(|ct| chain_layouts(dft, ct).pop()).collect();
     let mut bytes = module.ckks_copy_tmp_bytes(dst, src);
-    for ct in &layouts {
+    for ct in layouts.iter().chain(&results) {
         bytes = bytes
             .max(module.ckks_copy_tmp_bytes(ct, ct))
             .max(module.ckks_conjugate_tmp_bytes(ct, key))
@@ -479,24 +476,43 @@ where
     bytes.max(eval_tmp_bytes(module, &layouts, dft, key))
 }
 
+/// The full layouts the factors of `dft` run at in place on a ciphertext of layout `ct`, in order, then that of the
+/// result: each factor lowers the width before the next one runs.
+fn chain_layouts<BE, Dir, Fmt, D>(dft: &D, ct: &impl CKKSCtBounds) -> Vec<crate::CKKSLayout>
+where
+    BE: Backend,
+    D: CKKSDFTFactors<BE, Dir, Fmt>,
+{
+    // A replicated input leaves its layout through the trace.
+    let mut at = crate::CKKSLayout {
+        glwe_layout: ct.glwe_layout(),
+        meta: crate::GLWEPlaintextMeta {
+            slot_layout: SlotLayout::Full,
+            ..ct.meta()
+        },
+    };
+    let mut layouts = vec![at];
+    for factor in dft.factors() {
+        at = ckks_linear_transformation_output_layout(factor, at, at.k());
+        layouts.push(at);
+    }
+    layouts
+}
+
 /// Scratch of the evaluation of `dft` in place on a ciphertext of each of `layouts`: the trace of a replicated layout,
-/// and each factor's baby cache beside its preparation, and beside a working ciphertext and its evaluation.
+/// and the selected `ckks_linear_transformation_eval_self_tmp_bytes` of each factor at the layout it runs at.
 fn eval_tmp_bytes<BE, Dir, Fmt, D>(module: &Module<BE>, layouts: &[impl CKKSCtBounds], dft: &D, key: &impl GGLWEInfos) -> usize
 where
     BE: Backend,
     D: CKKSDFTFactors<BE, Dir, Fmt>,
-    Module<BE>: GLWELinearTransformationOps<BE> + CKKSCopyOps<BE> + GLWETrace<BE>,
+    Module<BE>: CKKSLinearTransformationOps<BE> + GLWETrace<BE>,
 {
     let mut bytes = 0;
     for ct in layouts {
         if dft.dft_plan().trace_levels(ct.n().as_usize().ilog2() as usize).is_some() {
             bytes = bytes.max(module.glwe_trace_assign_tmp_bytes(ct, key));
         }
-        // Each factor's own schedule, so that a factor on power-of-two keys counts its
-        // doubling and its giant-step tree, beside its baby cache.
-        for (factor, plan) in dft.factors().zip(dft.factor_plans()) {
-            let babies = module.glwe_linear_transformation_baby_steps_bytes_of(plan, ct);
-            bytes = bytes.max(babies + module.glwe_linear_transformation_baby_steps_prepare_tmp_bytes(ct, plan, key));
+        for ((factor, plan), at) in dft.factors().zip(dft.factor_plans()).zip(chain_layouts(dft, ct)) {
             for pt in factor
                 .giant_steps
                 .iter()
@@ -505,11 +521,9 @@ where
             {
                 // Prepared and streamed evaluation are selected independently, so
                 // neither query is assumed to cover the other.
-                let factor_work = module
-                    .glwe_linear_transformation_eval_unprepared_rhs_tmp_bytes(ct, ct, pt, plan, key, key)
-                    .max(module.glwe_linear_transformation_eval_tmp_bytes(ct, ct, pt, plan, key, key))
-                    .max(module.ckks_copy_tmp_bytes(ct, ct));
-                bytes = bytes.max(babies + BE::scratch_aligned(module.glwe_bytes_of_from_infos(ct)) + factor_work);
+                for streamed in [false, true] {
+                    bytes = bytes.max(module.ckks_linear_transformation_eval_self_tmp_bytes(streamed, &at, pt, plan, key, key));
+                }
             }
         }
     }
@@ -536,6 +550,7 @@ pub trait CKKSDFTReference<BE: Backend> {
         Module<BE>: GLWELinearTransformationOps<BE>
             + GLWEBytesOf<BE>
             + GLWELinearTransformationBabyStepsBytesOf<BE>
+            + CKKSLinearTransformationOps<BE>
             + CKKSCopyOps<BE>
             + CKKSConjugateOps<BE>
             + CKKSRotateOps<BE>
@@ -589,6 +604,7 @@ impl<BE: Backend> CKKSDFTReference<BE> for Module<BE> {
         Module<BE>: GLWELinearTransformationOps<BE>
             + GLWEBytesOf<BE>
             + GLWELinearTransformationBabyStepsBytesOf<BE>
+            + CKKSLinearTransformationOps<BE>
             + CKKSCopyOps<BE>
             + CKKSConjugateOps<BE>
             + CKKSRotateOps<BE>

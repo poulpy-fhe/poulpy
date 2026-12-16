@@ -224,7 +224,8 @@ pub trait CKKSLinearTransformationOps<BE: Backend, Rg: Ring = Standard> {
     /// schedule `plan` (its [`index`](LinearTransformation::index)) with diagonals of the layout `diagonal`, streamed
     /// when `streamed`, else resident, `diagonal`, `tsk` and `key` as in
     /// [`Self::ckks_linear_transformation_eval_tmp_bytes`]: a working copy of `ct` and the baby-step cache beside the
-    /// larger of the baby-step and evaluation queries, the `_into` form using no working copy. On a replicated `ct`, the
+    /// larger of the baby-step and evaluation queries, or the working copy beside its copy back if larger, the `_into`
+    /// form using no working copy. On a replicated `ct`, the
     /// working copy beside the copy of `ct` the shaping depth wider and, beside it, the larger of this query on that copy
     /// relabelled on the full layout and of its rounding into a result of any width.
     #[allow(clippy::too_many_arguments)]

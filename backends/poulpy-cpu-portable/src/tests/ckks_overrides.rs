@@ -55,6 +55,8 @@ thread_local! {
 }
 const OVERRIDE_SCRATCH: usize = 256;
 const FACTORED_EXTRA_DEFAULT: usize = 320;
+/// The extra of `ckks_dot_product_pt` while the factored probe runs its weighted sums through it.
+const DOT_PT_EXTRA_RUN: usize = 416;
 const POLY_EXTRA_DEFAULT: usize = 192;
 poulpy_ckks::impl_ckks_plaintext_vec_reference_full!(OverrideBackend);
 const COPY_WORKSPACE: usize = 1 << 20;
@@ -95,7 +97,6 @@ mod replicated;
 mod ring_map;
 poulpy_ckks::impl_ckks_neg_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_pow2_reference_full!(OverrideBackend);
-poulpy_ckks::impl_ckks_imag_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_rotate_reference_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_inner_sum_reference_full!(OverrideBackend, ConjugateInvariant);
 poulpy_ckks::impl_ckks_conjugate_reference_full!(OverrideBackend);
@@ -382,7 +383,9 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
     let core = &counted_trace::CORE_FACTORED_CALLS;
     let calls = || (POLY_CALLS.get(), FACTORED_CALLS.get(), core.get());
     let reset = || [&POLY_CALLS, &FACTORED_CALLS, core].iter().for_each(|counter| counter.set(0));
+    let dot_pt_extra = &paco_ship::DOT_PT_EXTRA;
     for (poly, label) in [(polynomial(), "real constants"), (complex_polynomial(), "complex constants")] {
+        dot_pt_extra.set(DOT_PT_EXTRA_RUN);
         let mut want = fixture_ciphertext(&module_ref, &layout, 62);
         let bytes_ref = <Module<FFT64Oracle> as CKKSPolynomialEvaluationOps<FFT64Oracle, Standard>>::ckks_eval_poly_tmp_bytes(
             &module_ref,
@@ -405,7 +408,11 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
         );
         // The ordinary reference families use less than COPY_WORKSPACE here.
         assert!(bytes >= copy_bytes, "{label}: the query misses the overriding copy's");
-        for (extra, default) in [(&POLY_EXTRA, POLY_EXTRA_DEFAULT), (&FACTORED_EXTRA, FACTORED_EXTRA_DEFAULT)] {
+        for (extra, default) in [
+            (&POLY_EXTRA, POLY_EXTRA_DEFAULT),
+            (&FACTORED_EXTRA, FACTORED_EXTRA_DEFAULT),
+            (dot_pt_extra, DOT_PT_EXTRA_RUN),
+        ] {
             carry::assert_query_takes_extra(
                 label,
                 |bytes| extra.set(bytes),
@@ -422,9 +429,14 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
             extra.set(default);
         }
         reset();
+        paco_ship::DOT_PT_CALLS.set(0);
         with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_eval_poly(&mut dst, &src, &poly, &NoTensorKey, s))
             .unwrap();
         assert_eq!(calls(), (1, 1, 1), "{label}");
+        assert!(
+            paco_ship::DOT_PT_CALLS.get() > 0,
+            "{label}: the weighted sums skipped the selected dot product"
+        );
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&dst),
             snapshot::<FFT64Oracle, _, Standard>(&want),
@@ -493,6 +505,7 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
             "{label}: a refused evaluation wrote dst"
         );
         assert_eq!(calls(), (0, 0, 0), "{label}: a refused evaluation entered a hook");
+        dot_pt_extra.set(0);
     }
 
     let quadratic = polynomial_of(&[0.125, -0.25, 0.0625]);
@@ -534,6 +547,79 @@ fn one_shot_polynomials_enter_the_selected_polynomial_and_factored_hooks() {
             "{label}: a refused evaluation went past the hook it calls"
         );
     }
+}
+
+/// A dot product whose query charges its extra only to a destination ending inside a limb: the one-shot evaluation of an
+/// input of 59 bits in a 64-bit allocation into a result of 59 bits, on exactly its query, runs its weighted sum into a
+/// temporary of the input's width behind that extra and gives the oracle's output.
+#[test]
+fn factored_query_sizes_the_dot_product_at_the_widths_it_runs() {
+    let module_ref = Module::<FFT64Oracle>::new(64);
+    let module_test = Module::<OverrideBackend>::new(64);
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: 64usize.into(),
+            base2k: 16usize.into(),
+            k: 64usize.into(),
+            rank: 1usize.into(),
+        },
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(16),
+            ..Default::default()
+        },
+    };
+    let key_infos = GLWETensorKeyLayout {
+        n: 64usize.into(),
+        base2k: 16usize.into(),
+        k_aux: 16usize.into(),
+        rank: 1usize.into(),
+        dnum: 4usize.into(),
+        k_digit: 16usize.into(),
+    };
+    let poly = polynomial();
+    let mut src = fixture_ciphertext(&module_test, &layout, 61);
+    src.set_k(59usize.into());
+    let mut want = fixture_ciphertext(&module_ref, &layout, 62);
+    want.set_k(59usize.into());
+    let bytes_ref = <Module<FFT64Oracle> as CKKSPolynomialEvaluationOps<FFT64Oracle, Standard>>::ckks_eval_poly_tmp_bytes(
+        &module_ref,
+        &want,
+        &src,
+        &poly,
+        &key_infos,
+    );
+    with_scratch::<FFT64Oracle, _>(bytes_ref, |s| {
+        module_ref.ckks_eval_poly(&mut want, &src, &poly, &NoTensorKey, s)
+    })
+    .unwrap();
+
+    let mut dst = fixture_ciphertext(&module_test, &layout, 62);
+    dst.set_k(59usize.into());
+    // Above the overriding copy's workspace, so that the extra sets the arena.
+    paco_ship::DOT_PT_PARTIAL_ONLY.set(true);
+    paco_ship::DOT_PT_EXTRA.set(8 * COPY_WORKSPACE);
+    let bytes = <Module<OverrideBackend> as CKKSPolynomialEvaluationOps<OverrideBackend, Standard>>::ckks_eval_poly_tmp_bytes(
+        &module_test,
+        &dst,
+        &src,
+        &poly,
+        &key_infos,
+    );
+    paco_ship::DOT_PT_CALLS.set(0);
+    let result =
+        with_scratch::<OverrideBackend, _>(bytes, |s| module_test.ckks_eval_poly(&mut dst, &src, &poly, &NoTensorKey, s));
+    paco_ship::DOT_PT_EXTRA.set(0);
+    paco_ship::DOT_PT_PARTIAL_ONLY.set(false);
+    result.unwrap();
+    assert!(
+        paco_ship::DOT_PT_CALLS.get() > 0,
+        "the weighted sum skipped the selected dot product"
+    );
+    assert_eq!(
+        snapshot::<OverrideBackend, _, Standard>(&dst),
+        snapshot::<FFT64Oracle, _, Standard>(&want),
+        "ckks_eval_poly into a partial-limb result"
+    );
 }
 
 #[test]

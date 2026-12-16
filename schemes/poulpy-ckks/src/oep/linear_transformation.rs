@@ -180,7 +180,7 @@ pub unsafe trait CKKSLinearTransformationImpl<Rg: Ring = Standard>:
     /// ([`GLWELinearTransformationBabyStepsBytesOf::glwe_linear_transformation_baby_steps_bytes_of`](poulpy_core::GLWELinearTransformationBabyStepsBytesOf::glwe_linear_transformation_baby_steps_bytes_of))
     /// beside the larger of [`Self::ckks_linear_transformation_baby_steps_prepare_tmp_bytes`] and the evaluation
     /// query of the right side, [`Self::ckks_linear_transformation_eval_streamed_tmp_bytes`] when `streamed`, else
-    /// [`Self::ckks_linear_transformation_eval_tmp_bytes`]. On a replicated `ct`, the working copy beside the copy of
+    /// [`Self::ckks_linear_transformation_eval_tmp_bytes`], or the copy back of the `_assign` form if larger. On a replicated `ct`, the working copy beside the copy of
     /// `ct` the shaping depth wider and the larger of this query on that copy relabelled on the full layout and of its
     /// rounding into the result. May report less than the derived body, never less than the bodies take.
     #[allow(clippy::too_many_arguments)]

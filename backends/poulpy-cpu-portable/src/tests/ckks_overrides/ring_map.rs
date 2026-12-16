@@ -3,8 +3,9 @@
 use super::OverrideBackend;
 use super::carry::{self, with_marked_region};
 use crate::FFT64Portable;
+use poulpy_ckks::reference::imag::CKKSImagReference;
 use poulpy_ckks::{
-    CKKSCompositionError, SlotLayout, SlotsKind,
+    CKKSCompositionError, CKKSCtBounds, SetCKKSInfos, SlotLayout, SlotsKind,
     api::CKKSCIRingMapOps,
     layouts::CKKSCiphertext,
     shaping::ShapingUnit,
@@ -38,8 +39,13 @@ use std::cell::Cell;
 thread_local! {
     static CI_EMBED_CALLS: Cell<usize> = const { Cell::new(0) };
     static CI_TRACE_CALLS: Cell<usize> = const { Cell::new(0) };
+    static SWITCH_DEGREE_CALLS: Cell<usize> = const { Cell::new(0) };
+    static DIV_I_CALLS: Cell<usize> = const { Cell::new(0) };
+    static DIV_I_EXTRA: Cell<usize> = const { Cell::new(0) };
 }
 const CI_TRACE_EXTRA: usize = 640;
+/// The extra of the division by `i` while the fold probe runs, which the fold's query must take.
+const DIV_I_EXTRA_RUN: usize = 704;
 
 unsafe impl poulpy_hal::oep::HalVecZnxCIImpl for OverrideBackend {
     crate::hal_impl_vec_znx_ci!();
@@ -65,6 +71,24 @@ unsafe impl poulpy_core::oep::GLWECIConversionImpl for OverrideBackend {
         module.glwe_secret_ci_embed_reference(res, src)
     }
 
+    // The derived body is crate-private to core, so the override runs its same column switches.
+    fn glwe_switch_degree<R, A>(module: &Module<Self>, res: &mut R, a: &A)
+    where
+        R: GLWEToBackendMut<Self> + GLWEInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos,
+    {
+        SWITCH_DEGREE_CALLS.set(SWITCH_DEGREE_CALLS.get() + 1);
+        assert_eq!((res.rank(), res.base2k()), (a.rank(), a.base2k()));
+        let a = a.to_backend_ref();
+        {
+            let mut view = res.to_backend_mut();
+            for col in 0..=a.rank().as_usize() {
+                poulpy_hal::api::VecZnxSwitchRing::vec_znx_switch_ring(module, view.data_mut(), col, a.data(), col);
+            }
+        }
+        res.set_canonical(a.is_canonical());
+    }
+
     fn glwe_ci_trace_tmp_bytes<R, A>(module: &Module<Self>, res_infos: &R, a_infos: &A) -> usize
     where
         R: GLWEInfos,
@@ -83,6 +107,105 @@ unsafe impl poulpy_core::oep::GLWECIConversionImpl for OverrideBackend {
     }
 }
 poulpy_ckks::impl_ckks_ci_ring_map_reference_full!(OverrideBackend);
+poulpy_ckks::impl_ckks_fold_layout_reference_full!(OverrideBackend);
+poulpy_ckks::impl_ckks_fold_reference_full!(OverrideBackend);
+
+/// Runs `body` on the arena, behind the division's extra when the fold probe sets one.
+fn with_div_i_extra(
+    scratch: &mut ScratchArena<'_, OverrideBackend>,
+    body: impl FnOnce(&mut ScratchArena<'_, OverrideBackend>) -> poulpy_ckks::CKKSResult<()>,
+) -> poulpy_ckks::CKKSResult<()> {
+    DIV_I_CALLS.set(DIV_I_CALLS.get() + 1);
+    match DIV_I_EXTRA.get() {
+        0 => body(scratch),
+        extra => carry::with_marked_bytes(extra, scratch, body),
+    }
+}
+
+// The multiplication by `i` forwards to the reference, the division counts its calls behind the probe's extra.
+unsafe impl poulpy_ckks::oep::CKKSImagImpl for OverrideBackend {
+    fn ckks_mul_i_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
+        CKKSImagReference::ckks_mul_i_tmp_bytes_reference(module, res_size)
+    }
+
+    fn ckks_mul_i_into<Dst, Src>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        src: &Src,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos,
+        Src: GLWEToBackendRef<Self> + GLWEInfos + CKKSCtBounds,
+    {
+        CKKSImagReference::ckks_mul_i_into_reference(module, dst, src, scratch)
+    }
+
+    fn ckks_mul_i_assign<Dst>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos,
+    {
+        CKKSImagReference::ckks_mul_i_assign_reference(module, dst, scratch)
+    }
+
+    fn ckks_div_i_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
+        DIV_I_EXTRA.get() + CKKSImagReference::ckks_div_i_tmp_bytes_reference(module, res_size)
+    }
+
+    fn ckks_div_i_into<Dst, Src>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        src: &Src,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos,
+        Src: GLWEToBackendRef<Self> + GLWEInfos + CKKSCtBounds,
+    {
+        with_div_i_extra(scratch, |rest| {
+            CKKSImagReference::ckks_div_i_into_reference(module, dst, src, rest)
+        })
+    }
+
+    fn ckks_div_i_assign<Dst>(
+        module: &Module<Self>,
+        dst: &mut Dst,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<()>
+    where
+        Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos,
+    {
+        with_div_i_extra(scratch, |rest| {
+            CKKSImagReference::ckks_div_i_assign_reference(module, dst, rest)
+        })
+    }
+}
+
+/// The fold and unfold of both rings, on their exact queries with the division's extra, switch degrees through the
+/// selected `glwe_switch_degree` and divide by `i` through the selected `ckks_div_i_into` or `ckks_div_i_assign`, and
+/// give the oracle's outputs bit for bit.
+#[test]
+fn fold_and_unfold_enter_the_selected_degree_switch_and_division() {
+    let params = CKKSTestParams {
+        n: 64,
+        hw: 48,
+        base2k: 12,
+        ..poulpy_ckks::test_suite::BASE19_PARAMS_F64
+    };
+    let module_ref = Module::<FFT64Oracle>::new(params.n as u64);
+    let module_test = Module::<OverrideBackend>::new(params.n as u64);
+    SWITCH_DEGREE_CALLS.set(0);
+    DIV_I_CALLS.set(0);
+    DIV_I_EXTRA.set(DIV_I_EXTRA_RUN);
+    poulpy_ckks::test_suite::parity::test_fold_parity::<FFT64Oracle, OverrideBackend, f64>(params, &module_ref, &module_test);
+    DIV_I_EXTRA.set(0);
+    assert!(SWITCH_DEGREE_CALLS.get() > 0, "the fold skipped the selected degree switch");
+    assert!(DIV_I_CALLS.get() > 0, "the unfold skipped the selected division by i");
+}
 
 /// The width of the fixture keys: the 49 bits of the sources and the shaping depth 40 of the replicated one.
 const KEY_K: usize = 89;

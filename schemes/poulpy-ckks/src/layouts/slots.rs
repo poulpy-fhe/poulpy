@@ -61,12 +61,8 @@ pub(crate) fn fold_rotations(a: usize, b: usize) -> Vec<i64> {
 /// `log_p`, it commutes with every stride that is a multiple of `2^{log_p}`:
 /// the fold rotations, the ψ-pairing offset `C`, and the μ/η mask strata.
 pub(crate) fn ext_bitrev_low(x: usize, log_p: usize) -> usize {
-    if log_p == 0 {
-        return x;
-    }
     let mask = (1usize << log_p) - 1;
-    let rev = (x & mask).reverse_bits() >> (usize::BITS as usize - log_p);
-    (x & !mask) | rev
+    (x & !mask) | poulpy_hal::bit_reverse(x & mask, 1 << log_p)
 }
 
 /// Galois element of the fused conjugate-and-rotate-by-`k` automorphism

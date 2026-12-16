@@ -2621,7 +2621,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
             &tsk.0,
             1,
             &addends,
-            1,
+            None,
             false,
             &mut scratch.borrow(),
         );

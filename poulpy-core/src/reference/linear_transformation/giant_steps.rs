@@ -392,6 +392,10 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
                 {
                     let mut lazy_acc_dft_backend = lazy_acc_dft.to_backend_mut();
                     crate::layouts::assert_no_row_offset("glwe_linear_transformation_eval", &key.key);
+                    // A twist that reduces to the identity on the operand takes no plan.
+                    let n = res.n().as_usize();
+                    let p = operand_galois::<Rg>(n, galois);
+                    let plan = (p != 1).then(|| BE::vec_znx_dft_automorphism_plan(module, n, p));
                     gglwe_product_from_dft(
                         module,
                         &mut lazy_acc_dft_backend,
@@ -400,7 +404,7 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
                         &key.key,
                         key_output_size,
                         nonzero_giant_rotations,
-                        operand_galois::<Rg>(res.n().as_usize(), galois),
+                        plan.as_ref(),
                         res_initialized,
                         &mut scratch_phase,
                     );

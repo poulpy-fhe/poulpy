@@ -3,8 +3,8 @@ use std::cell::RefCell;
 use crate::{
     CKKSCtBounds, CKKSError, CKKSInfos, CKKSLayout, CKKSResult, GLWEPlaintextInfos, Scale, SetCKKSInfos, SlotLayout,
     api::{
-        CKKSAddOps, CKKSCopyOps, CKKSMulAddOps, CKKSMulOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory, CKKSRoundOps,
-        CKKSSubOps,
+        CKKSAddOps, CKKSCopyOps, CKKSDotProductOps, CKKSMulAddOps, CKKSMulOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory,
+        CKKSRoundOps, CKKSSubOps,
     },
     ckks_bail, ckks_ensure_operand, ckks_offset_unary, ensure_plaintext_degree_embeds,
     error::{checked_log_budget_sub, checked_mul_ct_log_budget, checked_mul_pt_log_budget, ensure_base2k_match},
@@ -17,9 +17,7 @@ use crate::{
         validation::{ensure_masked_constants, ensure_scratch, product_key_k, unkeyed_layout},
     },
     mul_ct_log_delta, mul_pt_log_delta,
-    oep::derived::polynomial_evaluation::{
-        eval_baby_linear_combination_tmp_bytes, eval_shaped_baby_linear_combination_tmp_bytes,
-    },
+    oep::derived::polynomial_evaluation::eval_shaped_baby_linear_combination_tmp_bytes,
     polynomial::{EncodedFactoredPolynomial, Factor, FactorUpdate, FactoredPolynomial, program_has_products},
     reference::mul::tensor_key_at,
     shaping::product_depth,
@@ -28,8 +26,8 @@ use poulpy_core::{
     GLWEBytesOf, GLWEFactoredEvaluation, GLWEFactoredOps, GLWEFactoredPrepare, GLWELeftOperandRef, GLWEMulPlain, GLWENormalize,
     GLWEZero, glwe_left_operand_prepare,
     layouts::{
-        GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEPlaintextMeta, GLWEToBackendMut,
-        GLWEToBackendRef, GetTensorKey, IntPolyInfos, LWEInfos, Rank, TorusPrecision,
+        GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEPlaintextMeta, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey,
+        IntPolyInfos, LWEInfos, Rank, TorusPrecision,
     },
     oep::GLWEMulPlainImpl,
     recycled,
@@ -66,6 +64,7 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             + GLWENormalize<BE, Rg>
             + GLWEBytesOf<BE>
             + CnvOps<BE, Rg>
+            + CKKSDotProductOps<BE, Rg>
             + Sized,
         R: CKKSCtBounds,
         A: CKKSCtBounds,
@@ -91,6 +90,14 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             meta: res.meta(),
         };
         let width = bound.max_size().max(out.max_size());
+        // A selected operation's query need not cover a narrower width from a wider one, so each is also asked at the
+        // widths the evaluation writes: the result's, each input's, and the first input's, which the temporaries take.
+        let at = |ct: &dyn CKKSCtBounds| CKKSLayout {
+            glwe_layout: ct.glwe_layout(),
+            meta: ct.meta(),
+        };
+        let dsts: Vec<CKKSLayout> = vec![bound, out, at(res), at(a[0])];
+        let srcs: Vec<CKKSLayout> = std::iter::once(bound).chain(a.iter().map(|v| at(*v))).collect();
         let program = poly.program();
         let mut nested = self
             .ckks_add_tmp_bytes(width)
@@ -98,25 +105,36 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             .max(self.ckks_mul_pow2_tmp_bytes(width));
         // Only products read the key, so a program without one is sized whatever key layout it is given.
         let products = program_has_products(program);
-        if products {
-            nested = nested.max(self.ckks_right_operand_prepare_tmp_bytes(&bound));
-        }
-        for dst in [&bound, &out] {
-            nested = nested.max(self.ckks_copy_tmp_bytes(dst, &bound));
+        for src in &srcs {
             if products {
-                nested = nested
-                    .max(self.ckks_mul_tmp_bytes(dst, &bound, &bound, tsk))
-                    .max(self.ckks_square_tmp_bytes(dst, &bound, tsk));
+                nested = nested.max(self.ckks_right_operand_prepare_tmp_bytes(src));
+            }
+            for dst in &dsts {
+                nested = nested.max(self.ckks_copy_tmp_bytes(dst, src));
+                if products {
+                    nested = nested.max(self.ckks_square_tmp_bytes(dst, src, tsk));
+                    for other in &srcs {
+                        nested = nested.max(self.ckks_mul_tmp_bytes(dst, src, other, tsk));
+                    }
+                }
             }
         }
         for t in 0..program.table_sizes().len() {
             let table = poly.table(t);
             let pt_n = table.iter().map(|c| c.n().as_usize()).max().unwrap_or(1);
             let pt_size = table.iter().map(|c| c.max_size()).max().unwrap_or(1);
-            for dst in [&bound, &out] {
-                nested = nested.max(eval_baby_linear_combination_tmp_bytes::<BE, _, _, _, Rg>(
-                    self, dst, &bound, pt_n, pt_size,
-                ));
+            // The full-layout weighted sum is the selected dot product, at the table's largest degree and width.
+            let pt = CKKSLayout {
+                glwe_layout: GLWELayout {
+                    n: pt_n.into(),
+                    base2k: bound.base2k(),
+                    k: (pt_size * bound.base2k().as_usize()).into(),
+                    rank: Rank(0),
+                },
+                meta: GLWEPlaintextMeta::default(),
+            };
+            for (dst, src) in dsts.iter().flat_map(|dst| srcs.iter().map(move |src| (dst, src))) {
+                nested = nested.max(self.ckks_dot_product_pt_tmp_bytes(dst, src, &pt));
             }
             if matches!(widest.slot_layout(), SlotLayout::Replicated(_)) {
                 nested = nested.max(eval_shaped_baby_linear_combination_tmp_bytes::<BE, _, _, Rg>(
@@ -125,10 +143,10 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             }
             for &j in program.coefficients_read(t) {
                 let c = &table[j];
-                for dst in [&bound, &out] {
+                for (dst, src) in dsts.iter().flat_map(|dst| srcs.iter().map(move |src| (dst, src))) {
                     nested = nested
-                        .max(self.ckks_mul_pt_tmp_bytes(dst, &bound, c))
-                        .max(self.ckks_mul_add_pt_tmp_bytes(dst, &bound, c));
+                        .max(self.ckks_mul_pt_tmp_bytes(dst, src, c))
+                        .max(self.ckks_mul_add_pt_tmp_bytes(dst, src, c));
                 }
             }
         }
@@ -159,6 +177,7 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             + GLWENormalize<BE, Rg>
             + GLWEBytesOf<BE>
             + CnvOps<BE, Rg>
+            + CKKSDotProductOps<BE, Rg>
             + GLWEFactoredEvaluation<BE, Rg>
             + Sized,
         Module<BE>: CKKSAddOps<BE, Rg>
@@ -171,7 +190,8 @@ pub trait CKKSFactoredPolynomialEvaluationReference<BE: Backend, Rg: Ring = Stan
             + GLWEZero<BE, Rg>
             + GLWENormalize<BE, Rg>
             + CnvOps<BE, Rg>
-            + CKKSRoundOps<BE, Rg>,
+            + CKKSRoundOps<BE, Rg>
+            + CKKSDotProductOps<BE, Rg>,
         R: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
         A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
         P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos,
@@ -403,7 +423,8 @@ where
         + GLWEZero<BE, Rg>
         + GLWENormalize<BE, Rg>
         + CnvOps<BE, Rg>
-        + CKKSRoundOps<BE, Rg>,
+        + CKKSRoundOps<BE, Rg>
+        + CKKSDotProductOps<BE, Rg>,
     D: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     P: GLWEToBackendRef<BE, Rg> + CKKSCtBounds + IntPolyInfos,
 {
@@ -762,7 +783,7 @@ fn baby_linear_combination<'a, BE, V, A, P, Rg: Ring>(
 ) -> anyhow::Result<bool>
 where
     BE: GLWEMulPlainImpl<Rg> + 'a,
-    Module<BE>: CnvOps<BE, Rg> + GLWENormalize<BE, Rg> + CKKSRoundOps<BE, Rg>,
+    Module<BE>: CnvOps<BE, Rg> + GLWENormalize<BE, Rg> + CKKSRoundOps<BE, Rg> + CKKSDotProductOps<BE, Rg>,
     V: GLWEToBackendMut<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
     A: GLWEToBackendRef<BE, Rg> + CKKSCtBounds,
     P: CKKSCtBounds + IntPolyInfos + GLWEToBackendRef<BE, Rg>,
@@ -795,40 +816,13 @@ where
     if budget + delta > res.k().as_usize() {
         return Ok(false);
     }
-    let running = || baby_terms(ops.op, terms, indices, coeffs, delta);
-    // The sum's query at the term of largest `k` and the coefficients' largest degree and limbs.
-    let widest = terms.iter().max_by_key(|t| t.k()).expect("checked above");
-    let pt_n = indices
-        .iter()
-        .map(|&i| coeffs[i].n().as_usize())
-        .max()
-        .expect("checked above");
-    let pt_size = indices
-        .iter()
-        .map(|&i| coeffs[i].encoded_k().as_usize().div_ceil(kb))
-        .max()
-        .expect("checked above");
-    let pt = GLWEPlaintextLayout {
-        n: pt_n.into(),
-        base2k: res.base2k(),
-        k: (pt_size * kb).into(),
-    };
-    crate::layouts::validation::ensure_scratch(ops.op, scratch, module.glwe_mul_plain_sum_tmp_bytes(res, widest, &pt))
-        .map_err(lift)?;
-
-    let mut sparsity = seed.log_sparsity();
-    let mut slots = seed.slots();
-    for (t, &i) in terms.iter().zip(indices) {
-        sparsity = sparsity.min(t.log_sparsity()).min(t.log_n() - coeffs[i].log_n());
-        slots = slots.join(t.slots()).join(coeffs[i].slots());
-    }
-    res.set_log_delta(delta);
-    res.set_log_budget(budget);
-    res.set_log_sparsity(sparsity);
-    res.set_slots(slots);
-    res.set_slot_layout(crate::SlotLayout::Full);
-    let terms = running().map(|(t, i, b, _, off)| (t, &coeffs[i], off + b - budget));
-    ops.dot_product(module, res, terms, scratch);
+    let (mut a, mut b): (Vec<&A>, Vec<&P>) = (recycled(ops.left.take()), recycled(ops.plain.take()));
+    a.extend(terms);
+    b.extend(indices.iter().map(|&i| &coeffs[i]));
+    let summed = module.ckks_dot_product_pt(res, &a, &b, scratch);
+    ops.left.replace(recycled(a));
+    ops.plain.replace(recycled(b));
+    summed.map_err(lift)?;
     Ok(true)
 }
 

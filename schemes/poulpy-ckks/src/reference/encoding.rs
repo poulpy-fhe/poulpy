@@ -15,9 +15,12 @@ use poulpy_hal::{
 };
 
 use crate::{
-    CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout, SlotsKind,
+    CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotsKind,
     api::CKKSEncodingScalar,
-    layouts::{CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, validation::ensure_coefficients_fit},
+    layouts::{
+        CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef,
+        plaintext::{dequantize_coeffs_from, quantize_coeffs_into},
+    },
 };
 
 pub use crate::encoding::{ckks_paco_coeff_encodings_host, ckks_ship_coeff_encodings_host};
@@ -39,11 +42,10 @@ impl EncodingPermutation {
             "slot count must be a non-zero power of two"
         );
         let two_n = slots.checked_mul(4).context("CKKS slot geometry overflows usize")?;
-        let log_n = (2 * slots).trailing_zeros();
         let mut slot_map = Vec::with_capacity(slots);
         let mut exponent = 1usize;
         for _ in 0..slots {
-            slot_map.push(((exponent - 1) / 2).reverse_bits() >> (usize::BITS - log_n));
+            slot_map.push(poulpy_hal::bit_reverse((exponent - 1) / 2, 2 * slots));
             exponent = (exponent * GALOIS_GENERATOR_ROTATION as usize) & (two_n - 1);
         }
 
@@ -255,53 +257,20 @@ where
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    const OP: &str = "ckks_quantize_coeffs_into";
     let coeffs = coeffs.as_slice();
     check_coefficient_count(pt, coeffs.len())?;
-    let log_delta = pt.log_delta();
-    let log_budget = pt.log_budget();
-    let narrow = log_delta + log_budget <= 63;
-    let base2k = pt.base2k().as_usize();
-    let k = pt.encoded_k().as_usize();
-    if let SlotLayout::Replicated(layout) = pt.slot_layout() {
-        crate::shaping::shaped_encode_into::<_, _, Rg>(
-            OP,
-            pt.to_backend_mut().data_mut(),
-            base2k,
-            k,
-            coeffs,
-            &layout,
-            log_delta,
-            log_budget,
-        )?;
-        pt.set_slots(pt.slots().meet(Rg::SLOTS));
-        return Ok(());
-    }
-    {
-        let mut backend = pt.to_backend_mut();
-
-        if narrow {
-            let data: Vec<i64> = coeffs
-                .iter()
-                .map(|&x| {
-                    x.ckks_quantize_i64(log_delta)
-                        .context("CKKS coefficient is not representable as an i64 at the plaintext scale")
-                })
-                .collect::<Result<_>>()?;
-            ensure_coefficients_fit(OP, base2k, k, data.iter().map(|&value| value as i128))?;
-            backend.data_mut().encode_vec_i64(base2k, 0, k, &data);
-        } else {
-            let data: Vec<i128> = coeffs
-                .iter()
-                .map(|&x| {
-                    x.ckks_quantize(log_delta)
-                        .context("CKKS coefficient is not representable as an i128 at the plaintext scale")
-                })
-                .collect::<Result<_>>()?;
-            ensure_coefficients_fit(OP, base2k, k, data.iter().copied())?;
-            backend.data_mut().encode_vec_i128(base2k, 0, k, &data);
-        }
-    }
+    let (base2k, k) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
+    let (layout, log_delta, log_budget) = (pt.slot_layout(), pt.log_delta(), pt.log_budget());
+    quantize_coeffs_into(
+        "ckks_quantize_coeffs_into",
+        pt.to_backend_mut().data_mut(),
+        base2k,
+        k,
+        layout,
+        log_delta,
+        log_budget,
+        coeffs,
+    )?;
     pt.set_slots(pt.slots().meet(Rg::SLOTS));
     Ok(())
 }
@@ -322,28 +291,6 @@ where
 {
     let coeffs = coeffs.as_mut_slice();
     check_coefficient_count(pt, coeffs.len())?;
-    let log_delta = pt.log_delta();
-    let log_budget = pt.log_budget();
-    ensure!(
-        log_delta + log_budget <= 127,
-        "CKKS host decoding supports at most 127 torus bits"
-    );
-    let base2k = pt.base2k().as_usize();
-    let k = pt.encoded_k().as_usize();
-    let backend = pt.to_backend_ref();
-
-    if log_delta + log_budget <= 63 {
-        let mut data = vec![0i64; coeffs.len()];
-        backend.data().decode_vec_i64(base2k, 0, k, &mut data);
-        for (coefficient, &value) in coeffs.iter_mut().zip(&data) {
-            *coefficient = F::ckks_dequantize(value as i128, log_delta);
-        }
-    } else {
-        let mut data = vec![0i128; coeffs.len()];
-        backend.data().decode_vec_i128(base2k, 0, k, &mut data);
-        for (coefficient, &value) in coeffs.iter_mut().zip(&data) {
-            *coefficient = F::ckks_dequantize(value, log_delta);
-        }
-    }
-    Ok(())
+    let (base2k, k) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
+    dequantize_coeffs_from(pt.to_backend_ref().data(), base2k, k, pt.log_delta(), pt.log_budget(), coeffs)
 }

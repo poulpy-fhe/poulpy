@@ -9,7 +9,6 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Backend, Module, PrepareHint, ScratchArena};
 
-use super::ship_mux_plans;
 use crate::{
     CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SlotLayout, SlotsKind,
     api::{
@@ -30,6 +29,15 @@ pub(super) fn ship_bottom_layout(plan: &ShipPlan, base2k: usize) -> GLWELayout {
         base2k: base2k.into(),
         k: base2k.into(),
         rank: Rank(1),
+    }
+}
+
+/// The layout of a `pi` encoding, which the scratch query sizes: the working scale on one limb more.
+pub(super) fn ship_pi_layout(plan: &ShipPlan, base2k: usize) -> GLWELayout {
+    GLWELayout {
+        k: (plan.log_delta_work() + base2k).into(),
+        rank: Rank(0),
+        ..ship_bottom_layout(plan, base2k)
     }
 }
 
@@ -156,6 +164,14 @@ where
         enc.pi.len() == plan.sparse_hamming_weight() && (!complex || enc.pt0_2.is_some()),
         "{op}: malformed coefficient encodings"
     );
+    let pi_layout = ship_pi_layout(&plan, base2k);
+    ckks_ensure!(
+        enc.pi
+            .iter()
+            .flatten()
+            .all(|pt| pt.n() == pi_layout.n && pt.base2k() == pi_layout.base2k && pt.size() == pi_layout.size()),
+        "{op}: pi encodings off the layout of the scratch query"
+    );
 
     // The plan's Hamming weight sets the leaf count, so the leaves and their product tree stay on the heap.
     // Leaf 0 per half: trivial encryption of pt0 / pt0_2.
@@ -184,7 +200,7 @@ where
     // rotation over the remaining digits; the pi plaintexts and mux keys are
     // shared between the halves, the mask sets differ. The mux rotation
     // amounts recur across slots, so their automorphism plans are built once.
-    let plans = ship_mux_plans(
+    let plans = super::ship_mux_plans(
         module,
         plan.n(),
         keys.index_keys()

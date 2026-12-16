@@ -7,9 +7,12 @@ use crate::layouts::{
     GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, LWEToBackendMut, LWEToBackendRef,
     prepared::GGLWEPreparedBackendRef,
 };
-use poulpy_hal::layouts::{
-    Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
-    VmpPMatBackendRef,
+use poulpy_hal::{
+    api::VecZnxDftAutomorphismPlan,
+    layouts::{
+        Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut,
+        VecZnxDftBackendRef, VmpPMatBackendRef,
+    },
 };
 
 /// Portable HAL algorithm helpers. Available when their capabilities are present;
@@ -170,7 +173,7 @@ where
 /// [`impl_gglwe_product_digits_strided_reference_full!`](crate::impl_gglwe_product_digits_strided_reference_full) and,
 /// for the step hooks, [`impl_gglwe_product_digits_strided_reference!`](crate::impl_gglwe_product_digits_strided_reference)
 /// forward to.
-pub trait GGLWEProductDigitsStridedReference<BE: Backend, Rg: Ring = Standard> {
+pub trait GGLWEProductDigitsStridedReference<BE: Backend, Rg: Ring = Standard>: VecZnxDftAutomorphismPlan<BE, Rg> {
     #[doc(hidden)]
     #[allow(clippy::too_many_arguments)]
     fn gglwe_product_digits_strided_tmp_bytes_reference(
@@ -217,7 +220,7 @@ pub trait GGLWEProductDigitsStridedReference<BE: Backend, Rg: Ring = Standard> {
         key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
         term_count: usize,
         addends: &[Option<(&VecZnxDftBackendRef<'_, BE, Rg>, usize)>],
-        p: i64,
+        automorphism: Option<&<Self as VecZnxDftAutomorphismPlan<BE, Rg>>::Plan>,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     );
@@ -286,6 +289,7 @@ where
         + poulpy_hal::api::VecZnxDftAddAssign<BE, Rg>
         + poulpy_hal::api::VecZnxDftAutomorphism<BE, Rg>
         + poulpy_hal::api::VecZnxDftAutomorphismAddWithPlanTmpBytes
+        + poulpy_hal::api::VecZnxDftCopy<BE, Rg>
         + poulpy_hal::api::VecZnxIdftNormalize<BE, Rg>
         + poulpy_hal::api::VecZnxIdftNormalizeTmpBytes
         + poulpy_hal::api::VecZnxDftApply<BE, Rg>
@@ -349,11 +353,22 @@ where
         key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
         term_count: usize,
         addends: &[Option<(&VecZnxDftBackendRef<'_, BE, Rg>, usize)>],
-        p: i64,
+        automorphism: Option<&<Self as VecZnxDftAutomorphismPlan<BE, Rg>>::Plan>,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        glwe::gglwe_product_fused_reference(self, res, product_size, a, key, term_count, addends, p, accumulate, scratch)
+        glwe::gglwe_product_fused_reference(
+            self,
+            res,
+            product_size,
+            a,
+            key,
+            term_count,
+            addends,
+            automorphism,
+            accumulate,
+            scratch,
+        )
     }
 
     fn gglwe_product_idft_normalize_tmp_bytes_reference<K>(

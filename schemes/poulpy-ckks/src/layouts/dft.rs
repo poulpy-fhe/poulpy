@@ -1248,9 +1248,9 @@ pub trait CKKSDFTFactors<BE: Backend, Dir, Fmt> {
         Dir: 'a,
         Fmt: 'a;
 
-    /// The BSGS schedule of each of [`Self::factors`], in the same order, kept so that an evaluation or a query builds
-    /// none. The evaluation refuses with `InvalidOperand`, and its query panics, on another number of schedules than of
-    /// factors.
+    /// The BSGS schedule of each of [`Self::factors`], its [`index`](LinearTransformation::index), in the same order,
+    /// kept so that a query or a key check builds none. The evaluation refuses with `InvalidOperand` on another number
+    /// of schedules than of factors or another schedule than a factor's index, and its query panics on another number.
     fn factor_plans(&self) -> &[LinearTransformationPlan];
 
     /// Scale bits the chain lifts its input by, after its checks: the S2C guard and working bits of a bootstrap run on a

@@ -424,9 +424,9 @@ where
             .zip([0, 5])
             .map(|(&k_digit, rot)| gen_key(k_digit, false, rot, &mut scratch))
             .collect();
-        let plans = ship_mux_plans(module, params.n, [group.as_slice()].into_iter());
         let mut out = dirty(k);
         let before = snapshot::<BE, _, Standard>(&out);
+        let plans = ship_mux_plans(module, params.n, [group.as_slice()].into_iter());
         let err = with_scratch::<BE, _>(0, |s| BE::ckks_ship_mux_rotate(module, &mut out, &group, &plans, s)).unwrap_err();
         assert_ckks_error(
             label,
@@ -445,9 +445,9 @@ where
 
     let group: Vec<_> = [0, 5].map(|rot| gen_key(b, false, rot, &mut scratch)).into();
     let wide_k = group[0].key.gglwe_layout().max_input_k().as_usize() + 1;
-    let plans = ship_mux_plans(module, params.n, [group.as_slice()].into_iter());
     let mut out = dirty(wide_k);
     let before = snapshot::<BE, _, Standard>(&out);
+    let plans = ship_mux_plans(module, params.n, [group.as_slice()].into_iter());
     let err = with_scratch::<BE, _>(0, |s| BE::ckks_ship_mux_rotate(module, &mut out, &group, &plans, s)).unwrap_err();
     assert_ckks_error(
         "input one bit past its keys",

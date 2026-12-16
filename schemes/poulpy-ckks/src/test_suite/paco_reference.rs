@@ -15,11 +15,9 @@ use poulpy_hal::{
 };
 
 use crate::{
-    encoding::paco::{
-        coeff_enc::{a_tilde, psi},
-        cpx::Cpx,
-    },
+    encoding::paco::coeff_enc::{a_tilde, psi},
     layouts::{PaCoPlan, PaCoSecretSpec},
+    numerics::cpx::Cpx,
     test_suite::reference_encoder::ReferenceEncoder,
     test_suite::{
         CKKSTestParams,

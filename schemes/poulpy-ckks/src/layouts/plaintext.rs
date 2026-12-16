@@ -11,7 +11,7 @@ use poulpy_core::layouts::{
     GLWEPlaintextReborrowBackendMut, GLWEPlaintextReborrowBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, Rank,
     SetBSGSMeta, SetBase2k, SetGLWEPlaintextInfos, SetK, TorusPrecision,
 };
-use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, Ring, Standard, ZnxWord};
+use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, Ring, Standard, VecZnx, ZnxWord};
 
 use crate::{CKKSInfos, SetCKKSInfos, SlotLayout, ckks_log_delta};
 
@@ -277,28 +277,37 @@ where
     F: CKKSScalar,
     D: HostDataMut + HostDataRef,
 {
-    let log_delta = pt.log_delta();
-    let log_budget = pt.log_budget();
+    let (base2k, k) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
+    let (layout, log_delta, log_budget) = (pt.slot_layout(), pt.log_delta(), pt.log_budget());
+    quantize_coeffs_into(op, pt.data_mut(), base2k, k, layout, log_delta, log_budget, coeffs)
+}
+
+/// Quantizes `coeffs`, one per coefficient, at scale `2^log_delta` into the `k` bits of radix `base2k` of `data`, with
+/// shaped rounding on a replicated `layout`; a shaping refusal, or a coefficient past the limbs, under `op`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn quantize_coeffs_into<F, D, Rg: Ring>(
+    op: &'static str,
+    data: &mut VecZnx<D, i64, Rg>,
+    base2k: usize,
+    k: usize,
+    layout: SlotLayout,
+    log_delta: usize,
+    log_budget: usize,
+    coeffs: &[F],
+) -> Result<()>
+where
+    F: CKKSScalar,
+    D: HostDataMut,
+{
     // The encoding scale (`log_delta`) is decoupled from `F`'s mantissa width: a
     // scale wider than the float's precision is allowed, it simply yields values
     // accurate only to `F`'s mantissa. The integer-width checks below are the real
     // correctness guards (the quantized value must fit i64/i128).
-    let k = pt.encoded_k();
-    if let SlotLayout::Replicated(layout) = pt.slot_layout() {
-        let base2k = pt.base2k().as_usize();
-        return crate::shaping::shaped_encode_into(
-            op,
-            pt.data_mut(),
-            base2k,
-            k.as_usize(),
-            coeffs,
-            &layout,
-            log_delta,
-            log_budget,
-        );
+    if let SlotLayout::Replicated(layout) = layout {
+        return crate::shaping::shaped_encode_into(op, data, base2k, k, coeffs, &layout, log_delta, log_budget);
     }
     if log_delta + log_budget <= 63 {
-        let data: Vec<i64> = coeffs
+        let values: Vec<i64> = coeffs
             .iter()
             .enumerate()
             .map(|(index, &x)| {
@@ -306,15 +315,10 @@ where
                     .with_context(|| format!("CKKS coefficient {index} is not representable as an i64 at scale 2^{log_delta}"))
             })
             .collect::<Result<_>>()?;
-        ensure_coefficients_fit(
-            op,
-            pt.base2k().as_usize(),
-            k.as_usize(),
-            data.iter().map(|&value| value as i128),
-        )?;
-        pt.encode_vec_i64(&data, k);
+        ensure_coefficients_fit(op, base2k, k, values.iter().map(|&value| value as i128))?;
+        data.encode_vec_i64(base2k, 0, k, &values);
     } else {
-        let data: Vec<i128> = coeffs
+        let values: Vec<i128> = coeffs
             .iter()
             .enumerate()
             .map(|(index, &x)| {
@@ -322,36 +326,41 @@ where
                     .with_context(|| format!("CKKS coefficient {index} is not representable as an i128 at scale 2^{log_delta}"))
             })
             .collect::<Result<_>>()?;
-        ensure_coefficients_fit(op, pt.base2k().as_usize(), k.as_usize(), data.iter().copied())?;
-        pt.encode_vec_i128(&data, k);
+        ensure_coefficients_fit(op, base2k, k, values.iter().copied())?;
+        data.encode_vec_i128(base2k, 0, k, &values);
     }
     Ok(())
 }
 
-/// Dequantizes every coefficient of `pt` into `coeffs`, inverse of [`quantize_into_plaintext`].
-fn dequantize_from_plaintext<F, D, Rg: Ring>(pt: &CKKSPlaintext<D, i64, Rg>, coeffs: &mut [F]) -> Result<()>
+/// Dequantizes the first `coeffs.len()` coefficients of the `k` bits of radix `base2k` of `data` at scale
+/// `2^log_delta`, inverse of [`quantize_coeffs_into`].
+pub(crate) fn dequantize_coeffs_from<F, D, Rg: Ring>(
+    data: &VecZnx<D, i64, Rg>,
+    base2k: usize,
+    k: usize,
+    log_delta: usize,
+    log_budget: usize,
+    coeffs: &mut [F],
+) -> Result<()>
 where
     F: CKKSScalar,
     D: HostDataRef,
 {
-    let log_delta = pt.log_delta();
-    let log_budget = pt.log_budget();
     anyhow::ensure!(
         log_delta + log_budget <= 127,
         "CKKS host decoding supports at most 127 torus bits, got {}",
         log_delta + log_budget,
     );
-    let k = pt.encoded_k();
     if log_delta + log_budget <= 63 {
-        let mut data = vec![0i64; coeffs.len()];
-        pt.decode_vec_i64(&mut data, k);
-        for (c, &i) in coeffs.iter_mut().zip(data.iter()) {
+        let mut values = vec![0i64; coeffs.len()];
+        data.decode_vec_i64(base2k, 0, k, &mut values);
+        for (c, &i) in coeffs.iter_mut().zip(values.iter()) {
             *c = F::ckks_dequantize(i as i128, log_delta);
         }
     } else {
-        let mut data = vec![0i128; coeffs.len()];
-        pt.decode_vec_i128(&mut data, k);
-        for (c, &i) in coeffs.iter_mut().zip(data.iter()) {
+        let mut values = vec![0i128; coeffs.len()];
+        data.decode_vec_i128(base2k, 0, k, &mut values);
+        for (c, &i) in coeffs.iter_mut().zip(values.iter()) {
             *c = F::ckks_dequantize(i, log_delta);
         }
     }
@@ -366,7 +375,8 @@ impl<F: CKKSScalar, D: HostDataMut + HostDataRef, Rg: Ring> CKKSPlaintextVecHost
 
     fn decode_host_floats(&self, coeffs: &mut [F]) -> Result<()> {
         check_coefficient_count(coeffs, self.n().as_usize())?;
-        dequantize_from_plaintext(self, coeffs)
+        let (base2k, k) = (self.base2k().as_usize(), self.encoded_k().as_usize());
+        dequantize_coeffs_from(self.data(), base2k, k, self.log_delta(), self.log_budget(), coeffs)
     }
 }
 

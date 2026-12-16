@@ -199,7 +199,9 @@ where
     } else {
         BE::ckks_linear_transformation_eval_tmp_bytes(module, ct, diagonal, plan, tsk, key)
     };
+    // The `_assign` form copies the result back once the baby cache is released.
     working_copy
-        + module.glwe_linear_transformation_baby_steps_bytes_of(plan, ct)
-        + BE::ckks_linear_transformation_baby_steps_prepare_tmp_bytes(module, ct, plan, key).max(eval)
+        + (module.glwe_linear_transformation_baby_steps_bytes_of(plan, ct)
+            + BE::ckks_linear_transformation_baby_steps_prepare_tmp_bytes(module, ct, plan, key).max(eval))
+        .max(module.ckks_copy_tmp_bytes(ct, ct))
 }

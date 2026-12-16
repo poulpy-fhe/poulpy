@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 use crate::CKKSResult as Result;
 use poulpy_core::{
-    GLWEAdd, GLWEAutomorphism, GLWECIEmbed, GLWECITrace, GLWEKeyswitch, GLWENormalize, GLWERotate, GLWEShift, GLWESub, GLWEZero,
+    GLWEAdd, GLWEAutomorphism, GLWECIEmbed, GLWECITrace, GLWEKeyswitch, GLWENormalize, GLWERotate, GLWEShift, GLWESub,
+    GLWESwitchDegree, GLWEZero,
     layouts::{
         Base2K, Degree, GGLWEInfos, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef,
         GetAutomorphismKey, GetGaloisElement, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
@@ -20,7 +21,7 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::{
-    api::{ModuleN, VecZnxSwitchRing},
+    api::ModuleN,
     layouts::{Backend, ConjugateInvariant, Module, Ring, ScratchArena, Standard, ZnxWord, galois_element},
 };
 
@@ -84,7 +85,7 @@ impl<BE> FoldRing<BE> for Standard
 where
     BE: Backend,
     Module<BE>: ModuleN
-        + VecZnxSwitchRing<BE>
+        + GLWESwitchDegree<BE>
         + GLWENormalize<BE>
         + CKKSAddOps<BE>
         + CKKSSubOps<BE>
@@ -141,7 +142,7 @@ where
         match outs {
             [out] => {
                 out.set_k(part.k());
-                switch_ring(module, out, part);
+                module.glwe_switch_degree(out, part);
                 out.set_meta(meta);
             }
             [left, right] => {
@@ -173,12 +174,13 @@ where
     BE: Backend,
     Module<BE>: ModuleN
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + VecZnxSwitchRing<BE>
+        + GLWESwitchDegree<BE>
         + GLWERotate<BE>
         + GLWENormalize<BE>
         + GLWENormalize<BE, ConjugateInvariant>
         + GLWECIEmbed<BE>
         + GLWECITrace<BE>
+        + CKKSImagOps<BE>
         + CKKSCiphertextAlloc<BE>,
     GLWE<BE::OwnedBuf, BE::ZnxWord>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     GLWE<BE::OwnedBuf, BE::ZnxWord, ConjugateInvariant>:
@@ -233,8 +235,7 @@ where
         let log_delta = outs[0].log_delta();
         // The imaginary part is the real part of `−i·part`, `X^(−n)·part` at degree `2n`.
         let mut rotated = module.ckks_ciphertext_alloc_from_glwe_infos(part);
-        module.glwe_rotate(-((part.n().as_usize() / 2) as i64), &mut rotated, part);
-        rotated.set_meta(part.meta());
+        module.ckks_div_i_into(&mut rotated, part, scratch)?;
         for (out, src) in outs.iter_mut().zip([part, &rotated]) {
             ckks_ci_trace_keyless("ckks_unfold", module, out, src, scratch)?;
             // Labeled at the input scale like standard outputs, keeping the trace's width.
@@ -365,7 +366,7 @@ where
     R: FoldRing<BE>,
     Module<BE>: ModuleN
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + VecZnxSwitchRing<BE, Standard>
+        + GLWESwitchDegree<BE>
         + GLWERotate<BE>
         + GLWEAdd<BE, Standard>
         + GLWESub<BE, Standard>
@@ -419,8 +420,14 @@ where
         let degree = folded_degree(OP, folded)?;
         let g = validate_fold(OP, module, ins, degree, inbound.is_some())?;
         let input = &ins[0];
-        if let Some(inbound) = inbound {
-            validate_ring_switch_key(OP, "inbound ring-switch key", inbound, degree, input.k())?;
+        match inbound {
+            Some(inbound) => validate_ring_switch_key(OP, "inbound ring-switch key", inbound, degree, input.k())?,
+            // Only the key switch changes the radix.
+            None => crate::ckks_ensure_operand!(
+                OP,
+                folded.iter().all(|ct| ct.base2k() == input.base2k()),
+                "without inbound, folded must share the radix of the inputs"
+            ),
         }
         let units = R::units(ins);
         // A group fills every coefficient: `g` positions of the bootstrap degree, each
@@ -473,7 +480,7 @@ where
                 Some(inbound) => module.glwe_keyswitch(dst, &packed, &inbound.to_backend_ref(), scratch),
                 None => {
                     dst.set_k(packed.k());
-                    switch_ring(module, dst, &packed);
+                    module.glwe_switch_degree(dst, &packed);
                 }
             }
             // Merged by raw limb copies: merging clears sparsity, a lone part keeps its own.
@@ -631,7 +638,7 @@ fn split_sparse<BE, H>(
 where
     BE: Backend,
     H: GetAutomorphismKey<BE>,
-    Module<BE>: VecZnxSwitchRing<BE>
+    Module<BE>: GLWESwitchDegree<BE>
         + GLWERotate<BE>
         + GLWEAdd<BE>
         + GLWESub<BE>
@@ -644,7 +651,7 @@ where
     let n = part.n().as_usize();
     let wide = layout(n, part.base2k(), part.k() + log_g as u32);
     let mut root = module.ckks_ciphertext_alloc_from_glwe_infos(&wide);
-    switch_ring(module, &mut root, part);
+    module.glwe_switch_degree(&mut root, part);
     module.glwe_rsh_assign(log_g, &mut root, scratch);
     let mut nodes = vec![root];
     let mut image = module.ckks_ciphertext_alloc_from_glwe_infos(&wide);
@@ -803,20 +810,20 @@ fn merge<'s, BE, D, S>(
 ) where
     BE: Backend,
     Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + VecZnxSwitchRing<BE>
+        + GLWESwitchDegree<BE>
         + GLWERotate<BE>
         + GLWEAdd<BE>
         + GLWEZero<BE>
         + GLWENormalize<BE>,
     GLWE<BE::OwnedBuf, BE::ZnxWord>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GLWEToBackendMut<BE> + GLWEInfos,
-    S: GLWEToBackendRef<BE> + 's,
+    S: GLWEToBackendRef<BE> + GLWEInfos + 's,
 {
     let mut embedded = module.glwe_alloc_from_infos(dst);
     let mut shifted = module.glwe_alloc_from_infos(dst);
     module.glwe_zero(dst);
     for (shift, src) in srcs {
-        switch_ring(module, &mut embedded, src);
+        module.glwe_switch_degree(&mut embedded, src);
         module.glwe_rotate(shift, &mut shifted, &embedded);
         module.glwe_add_assign(dst, &shifted);
         module.glwe_normalize_assign(dst, scratch);
@@ -829,32 +836,13 @@ fn merge<'s, BE, D, S>(
 fn extract<BE, D, S>(module: &Module<BE>, dst: &mut D, src: &S, j: usize)
 where
     BE: Backend,
-    Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + VecZnxSwitchRing<BE> + GLWERotate<BE>,
+    Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWESwitchDegree<BE> + GLWERotate<BE>,
     GLWE<BE::OwnedBuf, BE::ZnxWord>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
-    D: GLWEToBackendMut<BE>,
+    D: GLWEToBackendMut<BE> + GLWEInfos,
     S: GLWEToBackendRef<BE> + GLWEInfos,
 {
     let mut shifted = module.glwe_alloc_from_infos(src);
     module.glwe_rotate(-(j as i64), &mut shifted, src);
-    switch_ring(module, dst, &shifted);
+    module.glwe_switch_degree(dst, &shifted);
     dst.set_canonical(src.to_backend_ref().is_canonical());
-}
-
-/// Copies `src` into `dst`, inserting or selecting coefficients when the degrees differ.
-fn switch_ring<BE, D, S>(module: &Module<BE>, dst: &mut D, src: &S)
-where
-    BE: Backend,
-    Module<BE>: VecZnxSwitchRing<BE>,
-    D: GLWEToBackendMut<BE>,
-    S: GLWEToBackendRef<BE>,
-{
-    let src = src.to_backend_ref();
-    let canonical = src.is_canonical();
-    {
-        let mut view = dst.to_backend_mut();
-        for col in 0..=src.rank().as_usize() {
-            module.vec_znx_switch_ring(view.data_mut(), col, src.data(), col);
-        }
-    }
-    dst.set_canonical(canonical);
 }

@@ -3,9 +3,10 @@ use crate::api::GLWENormalize;
 use poulpy_hal::{
     api::{
         ModuleN, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft, ScratchArenaTakeVmpPMat,
-        VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes, VecZnxDftBytesOf,
-        VecZnxDftCopy, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VmpApplyDftToDft, VmpApplyDftToDftAdd,
-        VmpApplyDftToDftAddTmpBytes, VmpApplyDftToDftTmpBytes, VmpExtractSelectedRows, VmpPMatBytesOf,
+        VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes,
+        VecZnxDftAutomorphismPlan, VecZnxDftBytesOf, VecZnxDftCopy, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes,
+        VmpApplyDftToDft, VmpApplyDftToDftAdd, VmpApplyDftToDftAddTmpBytes, VmpApplyDftToDftTmpBytes, VmpExtractSelectedRows,
+        VmpPMatBytesOf,
     },
     layouts::{
         Backend, Module, PrepareHint, Ring, ScratchArena, Standard, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
@@ -219,7 +220,7 @@ pub fn glwe_keyswitch_dft_add_reference<BE, A, Rg: Ring>(
         key,
         1,
         &[],
-        1,
+        None,
         true,
         &mut scratch,
     );
@@ -584,7 +585,7 @@ pub fn gglwe_product_fused_reference<BE, M, Rg: Ring>(
     key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
     term_count: usize,
     addends: &[Option<(&VecZnxDftBackendRef<'_, BE, Rg>, usize)>],
-    p: i64,
+    automorphism: Option<&<M as VecZnxDftAutomorphismPlan<BE, Rg>>::Plan>,
     accumulate: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -593,6 +594,7 @@ pub fn gglwe_product_fused_reference<BE, M, Rg: Ring>(
         + VecZnxDftAddAssign<BE, Rg>
         + VecZnxDftAutomorphism<BE, Rg>
         + VecZnxDftAutomorphismAddWithPlanTmpBytes
+        + VecZnxDftCopy<BE, Rg>
         + VecZnxIdftNormalize<BE, Rg>
         + VecZnxIdftNormalizeTmpBytes
         + VecZnxDftApply<BE, Rg>
@@ -614,18 +616,12 @@ pub fn gglwe_product_fused_reference<BE, M, Rg: Ring>(
         }
     }
     let product = product.to_backend_ref();
-    if accumulate && p == 1 {
-        for col in 0..cols {
-            module.vec_znx_dft_add_assign(res, col, &product, col);
-        }
-        return;
-    }
-    let plan = module.vec_znx_dft_automorphism_plan(res.n(), p);
     for col in 0..cols {
-        if accumulate {
-            module.vec_znx_dft_automorphism_add_with_plan(&plan, res, col, &product, col, &mut scratch_1);
-        } else {
-            module.vec_znx_dft_automorphism_with_plan(&plan, res, col, &product, col);
+        match (automorphism, accumulate) {
+            (None, true) => module.vec_znx_dft_add_assign(res, col, &product, col),
+            (None, false) => module.vec_znx_dft_copy(1, 0, res, col, &product, col),
+            (Some(plan), true) => module.vec_znx_dft_automorphism_add_with_plan(plan, res, col, &product, col, &mut scratch_1),
+            (Some(plan), false) => module.vec_znx_dft_automorphism_with_plan(plan, res, col, &product, col),
         }
     }
 }
@@ -1166,7 +1162,7 @@ where
 /// One key switch of a source in the transform domain: its operand laid out
 /// ([`gglwe_gadget_dft_apply_from_dft`](crate::gadget::gglwe_gadget_dft_apply_from_dft)), then its product by `key` over `output_size` limbs, at most
 /// `key.size()`, with column 0 of `source` added and stored or accumulated through the
-/// automorphism of `p` ([`GGLWEProductDigitsStridedImpl::gglwe_product_fused`]). The mask
+/// plan `automorphism`, or as it is without one ([`GGLWEProductDigitsStridedImpl::gglwe_product_fused`]). The mask
 /// columns of `source` are unspecified afterwards.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gglwe_product_from_dft<BE, Rg: Ring>(
@@ -1177,7 +1173,7 @@ pub(crate) fn gglwe_product_from_dft<BE, Rg: Ring>(
     key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
     output_size: usize,
     term_count: usize,
-    p: i64,
+    automorphism: Option<&<BE as poulpy_hal::oep::HalVecZnxDftImpl<Rg>>::AutomorphismPlan>,
     accumulate: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -1206,7 +1202,7 @@ pub(crate) fn gglwe_product_from_dft<BE, Rg: Ring>(
         key,
         term_count,
         &[Some((&poulpy_hal::layouts::vec_znx_dft_backend_ref_from_mut(source), 0))],
-        p,
+        automorphism,
         accumulate,
         &mut scratch_1,
     );
@@ -1263,6 +1259,8 @@ pub fn gglwe_products_from_dft_reference<BE, Rg: Ring>(
         scratch.available() >= gglwe_products_from_dft_tmp_bytes_reference(module, res.len(), first.cols() - 1, source_size, key),
         "gglwe_products_from_dft: scratch below its query"
     );
+    // One plan serves every source.
+    let plan = (p != 1).then(|| BE::vec_znx_dft_automorphism_plan(module, first.n(), p));
     for (i, res) in res.iter_mut().enumerate() {
         let mut source = sources[i].with_limb_range_mut(0, source_sizes[i]);
         gglwe_product_from_dft(
@@ -1273,7 +1271,7 @@ pub fn gglwe_products_from_dft_reference<BE, Rg: Ring>(
             key,
             output_size,
             term_count,
-            p,
+            plan.as_ref(),
             accumulate[i],
             scratch,
         );

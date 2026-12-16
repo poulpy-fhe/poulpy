@@ -133,7 +133,7 @@ where
                     &key.to_backend_ref(),
                     1,
                     &addends,
-                    1,
+                    None,
                     false,
                     &mut poisoned_scratch::<BE>(scratch).borrow(),
                 )

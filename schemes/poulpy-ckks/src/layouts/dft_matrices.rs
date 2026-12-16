@@ -27,8 +27,7 @@
 //! encoder stores each of them on that many slots
 //! ([`ComplexDiagonals::build_transform`]).
 
-use crate::numerics::CKKSFloat;
-use num_traits::Float;
+use crate::numerics::{CKKSFloat, cpx::Cpx};
 use poulpy_core::layouts::{Diagonals, galois_of_rotation, galois_rotation};
 
 use crate::{
@@ -39,41 +38,6 @@ use crate::{
         replicated::{gather_factor, period_factor, placement_compress, placement_spread, set_complex},
     },
 };
-
-/// A minimal complex *scalar* for the butterfly math (roots, the per-layer
-/// coefficient vectors `a`/`b`/`c`, and `rotate_and_mul`). The diagonal *maps*
-/// themselves are the crate's [`ComplexDiagonals`] (re/im split); `Cpx` only makes
-/// the contiguous-vector FFT arithmetic readable.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Cpx<F> {
-    re: F,
-    im: F,
-}
-
-impl<F: Float> Cpx<F> {
-    #[inline]
-    fn zero() -> Self {
-        Cpx {
-            re: F::zero(),
-            im: F::zero(),
-        }
-    }
-
-    #[inline]
-    fn new(re: F, im: F) -> Self {
-        Self { re, im }
-    }
-
-    #[inline]
-    fn mul(self, o: Cpx<F>) -> Cpx<F> {
-        Cpx::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
-    }
-
-    #[inline]
-    fn neg(self) -> Cpx<F> {
-        Cpx::new(-self.re, -self.im)
-    }
-}
 
 /// `roots[k] = exp(2*pi*i * k / n)`, correctly rounded, for `k in 0..n`. `n = 4 * slots`.
 fn roots_of_unity<F: DftScalar>(n: usize) -> Vec<Cpx<F>> {
@@ -100,9 +64,8 @@ fn pow5_table(slots: usize) -> Vec<usize> {
 
 /// Bit-reverses the first `n` elements of `v` in place (`n` a power of two).
 fn bit_reverse_in_place<F>(v: &mut [Cpx<F>], n: usize) {
-    let log_n = n.trailing_zeros();
     for i in 0..n {
-        let j = ((i as u32).reverse_bits() >> (u32::BITS - log_n)) as usize;
+        let j = poulpy_hal::bit_reverse(i, n);
         if i < j {
             v.swap(i, j);
         }
@@ -162,7 +125,7 @@ fn plain_layer<F: DftScalar>(
         let raw = p5 & mask;
         let k = if decode { raw } else { four_m - raw } * gap;
         a_m[j] = roots[0];
-        a_m[j + tt] = roots[k].neg();
+        a_m[j + tt] = -roots[k];
         // FFT puts the twiddle at b[j]; IFFT puts it at c[j + tt].
         if decode {
             b_m[j] = roots[k];
@@ -246,7 +209,7 @@ fn rotate_and_mul<F: DftScalar>(rotated: &[Cpx<F>], k: i64, multiplier: &[Cpx<F>
         .map(|i| {
             let m = multiplier[i % mul_len];
             let r = rotated[(i as i64 + k).rem_euclid(rot_len) as usize];
-            m.mul(r)
+            m * r
         })
         .collect()
 }
@@ -709,6 +672,7 @@ fn apply_scaling<F: DftScalar>(factors: &mut [ComplexDiagonals<F>], literal: &DF
 #[cfg(test)]
 mod tests {
     use super::*;
+    use num_traits::Float;
     use poulpy_core::layouts::PlainRing;
     use poulpy_core::layouts::{Evaluate, LinearTransformationStrategy};
 

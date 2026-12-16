@@ -65,7 +65,7 @@ It decrypts under the application's dense secret; the pipeline switches it to th
 The output is under the dense secret, at scale `log_delta_work`, with at least `log_budget_out` budget.
 
 The key bundle carries, per support slot, the `4*theta` encrypted selector masks (prepared as `CKKSLeftOperandPrepared` operands; a second `omega_2` set when generated with `complex`) and one hoisted mux key group per mixed-radix digit position.
-A mux key is a rank-2 -> rank-1 switching key whose input secret is `(beta * s, beta)` and whose output secret is `s(X^{g^-1})`, so the output automorphism realizes `beta * Rot_rot` under `s`; the input gadget decomposition is shared across a digit position, so the input DFT is computed once per position.
+A mux key is a rank-2 -> rank-1 switching key whose input secret is `(beta * s, beta)` and whose output secret is `s(X^{g^-1})`, so the output automorphism realizes `beta * Rot_rot` under `s`; the input gadget decomposition is shared across a digit position, so the input DFT is computed once per position, and each key's product is added under its automorphism by core's `gglwe_product_fused`, from plans built once per bootstrap (`ship_mux_plans`).
 The bundle also carries the dense -> sparse encapsulation key — the only object encrypted under the sparse secret, kept at the bottom modulus — plus the product-tree tensor key and the conjugation key, all under the dense secret.
 
 `ShipKeySet::new` and operation preflight validate layouts, mask and mux counts, gadget dimensions, and the `ShipKeyParameters` fingerprint.
