@@ -11,9 +11,9 @@ use poulpy_hal::{
     AlignedBuf,
     api::{
         CnvOps, CnvPVecAlloc, ScratchArenaTakeVecZnx, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAlloc, VecZnxBigNormalize,
-        VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply,
-        VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy, VecZnxFillUniformSource, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VmpPMatAlloc, VmpPMatPrepare,
+        VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism,
+        VecZnxDftAutomorphismPlan, VecZnxDftCopy, VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
+        VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes, VmpPMatAlloc, VmpPMatPrepare,
         VmpPMatPrepareTmpBytes,
     },
     layouts::{
@@ -1566,7 +1566,7 @@ fn test_idft_normalize_witness_stride() {
     fn check<R: Ring>() {
         const STEP: usize = 1 << 26; // STEP * N is one past the largest u32.
         let module = &*MODULE;
-        let bytes = module.vec_znx_idft_normalize_tmp_bytes(1, 2) + module.vec_znx_big_normalize_carry_tmp_bytes(1, 1, 2);
+        let bytes = module.vec_znx_idft_normalize_carry_tmp_bytes(1, 2, 1, 2);
         let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
         let mut run = |step, limbs| {
             let mut dft = transformed::<R>(module, N, 1, 2, &mut 11);

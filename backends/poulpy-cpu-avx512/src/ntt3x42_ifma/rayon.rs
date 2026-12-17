@@ -26,7 +26,7 @@ use poulpy_hal::{
     },
     oep::{
         HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
-        check_idft_normalize, vec_znx_big_normalize_witness_derived,
+        check_idft_normalize, vec_znx_big_normalize_witness_derived, vec_znx_idft_normalize_witness_derived,
     },
 };
 
@@ -439,6 +439,7 @@ where
             addend,
             witness.as_ref(),
             <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
             scratch,
         );
         let n = a.n();
@@ -459,7 +460,7 @@ where
                 tmp,
             );
             let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a.shape());
-            return vec_znx_big_normalize_witness_derived::<Self, Rg>(
+            return vec_znx_idft_normalize_witness_derived::<Self, Rg>(
                 module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness, scratch,
             );
         }

@@ -1,8 +1,9 @@
-//! Parity of a backend's sampling with the official implementation of its PRNG.
+//! Parity of a backend's sampling with the oracle's instance of its PRNG.
 //!
-//! A backend calls these checks on its own modules. Each draw is rebuilt from the official crate of the PRNG, as
-//! the laws of the `poulpy_hal::api` documentation define it, and compared with what the backend wrote. The PRNG
-//! itself is neither implemented nor tested here.
+//! A backend calls these checks on its own modules, usually through
+//! [`oracle_prng_test_suite!`](crate::oracle_prng_test_suite). Each draw is rebuilt from the oracle's instance of
+//! the module's PRNG, the official `rand_chacha` for ChaCha8 and [`Poseidon2`] for Poseidon2, as the laws of the
+//! `poulpy_hal::api` documentation define it, and compared with what the backend wrote.
 
 use dashu_int::IBig;
 use poulpy_hal::{
@@ -23,6 +24,8 @@ use rand_chacha::{
     rand_core::{Rng, SeedableRng},
 };
 
+use crate::Poseidon2;
+
 const COLS: usize = 2;
 const SENTINEL: i64 = 7;
 /// Radix and precision of the noise checks: eleven limbs and a padded last one.
@@ -31,18 +34,39 @@ const K: usize = 173;
 /// A degree below one stream chunk and one of several chunks.
 const DEGREES: [usize; 2] = [64, 1024];
 
-/// Stream `c` of `seed` under the official ChaCha8: the seed is the key, `c` the stream number, and the block
-/// counter starts at zero.
-fn chacha8_stream(seed: &PrivateSeed, c: usize) -> ChaCha8Rng {
-    let mut rng = ChaCha8Rng::from_seed(*seed.as_bytes());
-    rng.set_stream(c as u64);
-    rng
+/// A stream of the oracle's instance of a PRNG.
+enum Stream {
+    /// The official ChaCha8: the seed is the key, the stream number its stream, and the block counter starts at
+    /// zero.
+    ChaCha8(ChaCha8Rng),
+    Poseidon2(Poseidon2),
 }
 
-/// For each coefficient of degree `n`, `draw` applied to the ChaCha8 stream of its chunk under `seed`.
-fn from_streams<T>(n: usize, seed: &PrivateSeed, mut draw: impl FnMut(&mut ChaCha8Rng, usize) -> Vec<T>) -> Vec<T> {
+impl Stream {
+    /// Stream `c` of `seed` under `prng`.
+    fn open(prng: PRNGId, seed: &PrivateSeed, c: usize) -> Self {
+        match prng {
+            PRNGId::ChaCha8 => {
+                let mut rng = ChaCha8Rng::from_seed(*seed.as_bytes());
+                rng.set_stream(c as u64);
+                Self::ChaCha8(rng)
+            }
+            PRNGId::Poseidon2 => Self::Poseidon2(Poseidon2::stream(seed, c as u64)),
+        }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        match self {
+            Self::ChaCha8(rng) => rng.next_u64(),
+            Self::Poseidon2(stream) => stream.next_u64(),
+        }
+    }
+}
+
+/// For each coefficient of degree `n`, `draw` applied to the stream of its chunk under `prng` and `seed`.
+fn from_streams<T>(prng: PRNGId, n: usize, seed: &PrivateSeed, mut draw: impl FnMut(&mut Stream, usize) -> Vec<T>) -> Vec<T> {
     (0..n.div_ceil(STREAM_CHUNK))
-        .flat_map(|c| draw(&mut chacha8_stream(seed, c), STREAM_CHUNK.min(n - STREAM_CHUNK * c)))
+        .flat_map(|c| draw(&mut Stream::open(prng, seed, c), STREAM_CHUNK.min(n - STREAM_CHUNK * c)))
         .collect()
 }
 
@@ -94,13 +118,14 @@ fn assert_binary_prob<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usi
 where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
-    let want: Vec<i64> = from_streams(n, seed, |stream, len| {
+    let prng: PRNGId = module.prng();
+    let want: Vec<i64> = from_streams(prng, n, seed, |stream, len| {
         (0..len).map(|_| i64::from(stream.next_u64() < 1 << 63)).collect()
     });
     assert_eq!(
         fill(module, n, Distribution::BinaryProb(0.5), seed),
         want,
-        "BinaryProb(0.5) at degree {n} differs from ChaCha8"
+        "BinaryProb(0.5) at degree {n} differs from {prng:?}"
     );
 }
 
@@ -109,13 +134,14 @@ fn assert_uniform_64<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usiz
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
 {
-    let want: Vec<IBig> = from_streams(n, seed, |stream, len| {
+    let prng: PRNGId = module.prng();
+    let want: Vec<IBig> = from_streams(prng, n, seed, |stream, len| {
         (0..len).map(|_| IBig::from(stream.next_u64() as i64)).collect()
     });
     assert_eq!(
         add_noise(module, n, Noise::Uniform { bits: 64 }, seed),
         want,
-        "Uniform {{ bits: 64 }} at degree {n} differs from ChaCha8"
+        "Uniform {{ bits: 64 }} at degree {n} differs from {prng:?}"
     );
 }
 
@@ -127,7 +153,8 @@ where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
 {
     const ETA: usize = 21;
-    let want: Vec<IBig> = from_streams(n, seed, |stream, len| {
+    let prng: PRNGId = module.prng();
+    let want: Vec<IBig> = from_streams(prng, n, seed, |stream, len| {
         let bits: Vec<bool> = (0..(2 * ETA * len).div_ceil(64))
             .flat_map(|_| {
                 let word = stream.next_u64();
@@ -145,22 +172,21 @@ where
     assert_eq!(
         add_noise(module, n, Noise::CenteredBinomial { eta: ETA }, seed),
         want,
-        "CenteredBinomial {{ eta: 21 }} at degree {n} differs from ChaCha8"
+        "CenteredBinomial {{ eta: 21 }} at degree {n} differs from {prng:?}"
     );
 }
 
-/// Asserts that `module`, a module under ChaCha8 of degree at least 1024, draws what the official ChaCha8 gives
-/// for `BinaryProb(1/2)`, `Uniform { bits: 64 }` and `CenteredBinomial { eta: 21 }`, at a degree below one stream
+/// Asserts that `module`, of degree at least 1024, draws what the oracle's instance of its PRNG gives for
+/// `BinaryProb(1/2)`, `Uniform { bits: 64 }` and `CenteredBinomial { eta: 21 }`, at a degree below one stream
 /// chunk and at one of several chunks.
 ///
 /// # Panics
 ///
-/// If the module is not under ChaCha8, is of a smaller degree, or draws anything else.
-pub fn assert_chacha8_parity<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>)
+/// If the module is of a smaller degree, or draws anything else.
+pub fn assert_prng_parity<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>)
 where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg> + VecZnxAddNoise<BE, Rg>,
 {
-    assert_eq!(module.prng(), PRNGId::ChaCha8, "the module is not under ChaCha8");
     assert!(module.n() >= DEGREES[1], "the module's degree is below {}", DEGREES[1]);
     let mut source = Source::new([61u8; 32]);
     for n in DEGREES {
@@ -170,32 +196,47 @@ where
     }
 }
 
-/// An ID only. No stream should be requested during module construction.
-#[doc(hidden)]
-pub struct Unsupported;
-impl PRNG for Unsupported {
-    const ID: PRNGId = PRNGId::Poseidon2;
-    fn stream(_: &PrivateSeed, _: u64) -> Self {
-        unreachable!()
-    }
-    fn next_u32(&mut self) -> u32 {
-        unreachable!()
-    }
-    fn next_u64(&mut self) -> u64 {
-        unreachable!()
-    }
-}
-
-/// CPU backends with generic sampling must reject unsupported ordinary draws at construction.
-pub fn assert_unsupported_prng<BE: HalSamplingImpl<Unsupported>>()
+/// Asserts that a backend with generic sampling refuses at construction a module under `P`, a PRNG it does not
+/// sample under, with the refusal of `poulpy_hal::prng::refuse_prng`.
+///
+/// # Panics
+///
+/// If the module is built, or refused with another message.
+pub fn assert_refused_prng<BE: HalSamplingImpl<P>, P: PRNG>()
 where
     Module<BE>: ModuleNew<BE>,
 {
-    let Err(panic) = std::panic::catch_unwind(|| Module::<BE>::with_prng::<Unsupported>(1024)) else {
-        panic!("constructed a module with an unsupported PRNG")
+    let Err(panic) = std::panic::catch_unwind(|| Module::<BE>::with_prng::<P>(1024)) else {
+        panic!(
+            "constructed a module under {:?}, which the backend does not sample under",
+            P::ID
+        )
     };
     assert_eq!(
-        panic.downcast_ref::<&str>().copied(),
-        Some("the backend does not support this module PRNG")
+        panic.downcast_ref::<String>().map(String::as_str),
+        Some(format!("the backend does not sample under {:?}", P::ID).as_str())
     );
+}
+
+/// Registers, for each backend type, a test of the sampling of its default module, on both rings, against the
+/// oracle's instance of its PRNG, and of its refusal of each PRNG listed after `refuses`.
+///
+/// ```ignore
+/// poulpy_cpu_oracle::oracle_prng_test_suite! {
+///     test_chacha8_parity_fft64: crate::FFT64Avx, refuses poulpy_cpu_oracle::Poseidon2;
+/// }
+/// ```
+#[macro_export]
+macro_rules! oracle_prng_test_suite {
+    ($($(#[$attr:meta])* $name:ident: $be:ty $(, refuses $($refused:ty),+)?;)+) => {$(
+        $(#[$attr])*
+        #[test]
+        fn $name() {
+            use ::poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
+            $($($crate::prng_parity::assert_refused_prng::<$be, $refused>();)+)?
+            let module = Module::<$be>::new(1024);
+            $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
+            $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
+        }
+    )+};
 }

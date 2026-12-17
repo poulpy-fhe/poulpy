@@ -339,7 +339,7 @@ where
 // Safety: the oracle draws by the sampling laws and writes only the selected column and the limbs below the
 // precision, after the checks every sampler makes.
 unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Oracle<F> {
-    const MODULE_SUPPORTED: bool = matches!(P::ID, PRNGId::ChaCha8);
+    const MODULE_SUPPORTED: bool = matches!(P::ID, PRNGId::ChaCha8 | PRNGId::Poseidon2);
 
     fn scalar_znx_fill_distribution(
         _module: &Module<Self>,

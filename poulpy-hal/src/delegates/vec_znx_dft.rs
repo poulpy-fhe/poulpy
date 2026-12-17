@@ -3,7 +3,7 @@ use crate::{
         VecZnxDftAdd, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism,
         VecZnxDftAutomorphismAddWithPlanTmpBytes, VecZnxDftAutomorphismPlan, VecZnxDftBytesOf, VecZnxDftCopy, VecZnxDftSub,
         VecZnxDftSubAssign, VecZnxDftSubNegateAssign, VecZnxDftZero, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
-        VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+        VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes,
     },
     layouts::{
         Backend, Module, Ring, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
@@ -68,6 +68,19 @@ impl_vec_znx_dft_delegate!(
     free VecZnxIdftNormalizeTmpBytes,
     fn vec_znx_idft_normalize_tmp_bytes(&self, res_size: usize, a_size: usize) -> usize {
         B::vec_znx_idft_normalize_tmp_bytes(self, res_size, a_size)
+    }
+);
+
+impl_vec_znx_dft_delegate!(
+    free VecZnxIdftNormalizeCarryTmpBytes,
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        &self,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        B::vec_znx_idft_normalize_carry_tmp_bytes(self, res_size, a_size, quotient_size, remainder_size)
     }
 );
 

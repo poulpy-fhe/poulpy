@@ -3,20 +3,22 @@
 use std::marker::PhantomData;
 
 use super::{
-    TestBackend, TestParams, assert_refused, download_vec_znx, poisoned_arena, scalar_znx_backend_mut, scalar_znx_backend_ref,
-    upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref,
+    PoisonedArena, TestBackend, TestParams, assert_refused, download_vec_znx, poisoned_arena, scalar_znx_backend_mut,
+    scalar_znx_backend_ref, upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref,
 };
 use crate::{
-    capture::{Capturing, ColumnEvent, RoundingShape, Tap, capture, capture_ring},
+    capture::{Capturing, ColumnEvent, RoundingShape, Tap, TapWitness, capture, capture_ring},
     layouts::{
-        Backend, ColumnMap, ConjugateInvariant, DataView, DataViewMut, EncodedRole, Module, Ring, RoundingCarry, RoundingWitness,
-        ScalarZnx, Standard, VecZnx, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxBigOwned,
-        VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDft, VecZnxDftBackendMut, VecZnxDftOwned, VecZnxDftToBackendMut,
-        VecZnxDftToBackendRef, ZnxViewMut, rounding_remainder_size, scalar_znx_as_vec_znx_backend_mut_from_mut,
-        scalar_znx_as_vec_znx_backend_ref_from_ref,
+        Backend, ColumnMap, ConjugateInvariant, DataView, DataViewMut, EncodedRole, MatZnx, MatZnxAtBackendMut,
+        MatZnxAtBackendRef, MatZnxToBackendMut, MatZnxToBackendRef, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx,
+        ScratchArena, Standard, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxBigBackendRef,
+        VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDft, VecZnxDftBackendMut, VecZnxDftOwned,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, ZnxViewMut, rounding_remainder_size,
+        scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref,
     },
     oep::{
-        HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxBigImpl, HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl,
+        HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxBigImpl, HalVecZnxCIImpl,
+        HalVecZnxDftImpl, HalVecZnxImpl,
     },
     prng::ChaCha8,
     sampling::{Distribution, Noise},
@@ -78,13 +80,16 @@ const NOISE_SEED: [u8; 32] = [5; 32];
 type Taken<B, Rg> = [VecZnx<<B as Backend>::OwnedBuf, <B as Backend>::ZnxWord, Rg>; 2];
 
 /// A tap that keeps what it is told, and takes of a rounding what `take` says: into the second column of vectors
-/// of two, the first of which stays zero.
+/// of two, the first of which stays zero. With a carry it hands over a poisoned arena of the carry query of the
+/// rounding, less `short` bytes.
 struct Recorder<B: Backend, Rg: Ring> {
     take: Take,
+    short: usize,
     reports: Vec<Report>,
     asked: Option<RoundingShape>,
     sum: Option<VecZnxBigOwned<B, Rg>>,
     carry: Option<Taken<B, Rg>>,
+    arena: Option<PoisonedArena<B>>,
     _phantom: PhantomData<fn() -> (B, Rg)>,
 }
 
@@ -92,21 +97,29 @@ impl<B: Backend, Rg: Ring> Recorder<B, Rg> {
     fn new(take: Take) -> Self {
         Self {
             take,
+            short: 0,
             reports: Vec::new(),
             asked: None,
             sum: None,
             carry: None,
+            arena: None,
             _phantom: PhantomData,
         }
     }
+
+    /// The same tap, handing over an arena one byte below the carry query.
+    fn short(mut self) -> Self {
+        self.short = 1;
+        self
+    }
 }
 
-impl<B: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg> + Backend<ZnxWord = i64>, Rg: Ring> Tap<B, Rg> for Recorder<B, Rg> {
+impl<B: HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + Backend<ZnxWord = i64>, Rg: Ring> Tap<B, Rg> for Recorder<B, Rg> {
     fn witnesses(&self) -> bool {
         self.take != Take::Nothing
     }
 
-    fn witness(&mut self, rounding: &RoundingShape) -> Option<RoundingWitness<'_, B, Rg>> {
+    fn witness(&mut self, module: &Module<B>, rounding: &RoundingShape) -> Option<TapWitness<'_, B, Rg>> {
         assert!(
             self.asked.replace(*rounding).is_none(),
             "a tap was asked twice for one rounding"
@@ -115,17 +128,22 @@ impl<B: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg> + Backend<ZnxWord = i64>, Rg: R
             Take::Nothing => None,
             Take::Sum => {
                 let sum = self.sum.insert(dirty_sum::<B, Rg>(rounding.n, rounding.a_size));
-                Some(RoundingWitness::Sum(sum.to_backend_mut(), 1))
+                Some(TapWitness::Sum(sum.to_backend_mut(), 1))
             }
             Take::Carry => {
                 let column = |size| dirty_last_column::<B, Rg>(rounding.n, 2, size);
                 let [quotient, remainder] = self
                     .carry
                     .insert([column(QUOTIENT_SIZE), column(rounding.remainder_size().max(1))]);
-                Some(RoundingWitness::Carry(RoundingCarry {
-                    quotient: (vec_znx_backend_mut::<B, Rg>(quotient), 1),
-                    remainder: Some((vec_znx_backend_mut::<B, Rg>(remainder), 1)),
-                }))
+                let bytes: usize = rounding.carry_tmp_bytes(module, QUOTIENT_SIZE, true) - self.short;
+                let arena = self.arena.insert(poisoned_arena::<B>(bytes));
+                Some(TapWitness::Carry(
+                    RoundingCarry {
+                        quotient: (vec_znx_backend_mut::<B, Rg>(quotient), 1),
+                        remainder: Some((vec_znx_backend_mut::<B, Rg>(remainder), 1)),
+                    },
+                    arena.arena(),
+                ))
             }
         }
     }
@@ -319,6 +337,7 @@ where
         res_offset: -1,
         a_size: 1,
         a_base2k: base2k,
+        idft: false,
     };
     let bytes = <B as HalVecZnxImpl<Rg>>::vec_znx_normalize_tmp_bytes(module);
     let shift = <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_lsh_tmp_bytes(marker, 1);
@@ -378,6 +397,428 @@ where
     }
 }
 
+/// A shift of `module`: `(base2k, k, res, res_col, a, a_col, scratch)`.
+type ShiftOp<X, Rg> = fn(
+    &Module<X>,
+    usize,
+    usize,
+    &mut VecZnxBackendMut<'_, X, Rg>,
+    usize,
+    &VecZnxBackendRef<'_, X, Rg>,
+    usize,
+    &mut ScratchArena<'_, X>,
+);
+
+/// A shift checked by [`check_shifts`]: on `B`, on [`Capturing<B>`], the shift an accumulation reports, the
+/// capturing and base queries, and the offset of its normalization.
+type ShiftCase<B, Rg> = (
+    ShiftOp<B, Rg>,
+    ShiftOp<Capturing<B>, Rg>,
+    Option<ShiftOp<B, Rg>>,
+    (usize, usize),
+    i64,
+);
+
+/// The out-of-place shifts, the shifts that accumulate and the in-place right shift on [`Capturing<B>`], against
+/// those of `B`: the same output, the normalization each runs reported with the column it wrote (the shifted
+/// temporary for an accumulation), on exactly the capturing query, and an accumulation that reports refused one
+/// byte short before any write.
+fn check_shifts<B: TestBackend<Rg> + 'static, Rg: Ring>(module: &Module<B>, n: usize, base2k: usize) {
+    let marker = module.reinterpret::<Capturing<B>>();
+    let (a_size, res_size, k): (usize, usize, usize) = (3, 2, base2k + 3);
+    let mut source = Source::new([11; 32]);
+    let mut a = upload_vec_znx::<B, Rg>(&VecZnx::alloc(n, 2, a_size));
+    B::vec_znx_fill_uniform_source_all(module, base2k, a_size * base2k, &mut a, &mut source);
+    let a_ref = vec_znx_backend_ref::<B, Rg>(&a);
+    let lsh_bytes = <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_lsh_tmp_bytes(marker, res_size);
+    let rsh_bytes = <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh_tmp_bytes(marker, res_size);
+    let base_lsh = <B as HalVecZnxImpl<Rg>>::vec_znx_lsh_tmp_bytes(module, res_size);
+    let base_rsh = <B as HalVecZnxImpl<Rg>>::vec_znx_rsh_tmp_bytes(module, res_size);
+    let normalize = |res_size: usize, a_size: usize, res_offset: i64| {
+        ColumnEvent::Normalize(RoundingShape {
+            n,
+            res_size,
+            res_base2k: base2k,
+            res_k: res_size * base2k,
+            res_offset,
+            a_size,
+            a_base2k: base2k,
+            idft: false,
+        })
+    };
+    // A left shift scales by 2^min(k, source bits), a right one by 2^-min(k, destination bits + 64).
+    let lsh_offset = k.min(a_size * base2k) as i64;
+    let rsh_offset = |size: usize| -(k.min(size * base2k + 64) as i64);
+    let lsh: ShiftOp<B, Rg> = <B as HalVecZnxImpl<Rg>>::vec_znx_lsh;
+    let rsh: ShiftOp<B, Rg> = <B as HalVecZnxImpl<Rg>>::vec_znx_rsh;
+    let cases: [ShiftCase<B, Rg>; 6] = [
+        (
+            lsh,
+            <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_lsh,
+            None,
+            (lsh_bytes, base_lsh),
+            lsh_offset,
+        ),
+        (
+            rsh,
+            <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh,
+            None,
+            (rsh_bytes, base_rsh),
+            rsh_offset(res_size),
+        ),
+        (
+            <B as HalVecZnxImpl<Rg>>::vec_znx_lsh_add,
+            <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_lsh_add,
+            Some(lsh),
+            (lsh_bytes, base_lsh),
+            lsh_offset,
+        ),
+        (
+            <B as HalVecZnxImpl<Rg>>::vec_znx_lsh_sub,
+            <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_lsh_sub,
+            Some(lsh),
+            (lsh_bytes, base_lsh),
+            lsh_offset,
+        ),
+        (
+            <B as HalVecZnxImpl<Rg>>::vec_znx_rsh_add,
+            <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh_add,
+            Some(rsh),
+            (rsh_bytes, base_rsh),
+            rsh_offset(res_size),
+        ),
+        (
+            <B as HalVecZnxImpl<Rg>>::vec_znx_rsh_sub,
+            <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh_sub,
+            Some(rsh),
+            (rsh_bytes, base_rsh),
+            rsh_offset(res_size),
+        ),
+    ];
+    for (case, (base, capturing, shifted, (bytes, base_bytes), offset)) in cases.into_iter().enumerate() {
+        let mut want = dirty_last_column::<B, Rg>(n, 2, res_size);
+        base(
+            module,
+            base2k,
+            k,
+            &mut vec_znx_backend_mut::<B, Rg>(&mut want),
+            1,
+            &a_ref,
+            0,
+            &mut poisoned_arena::<B>(base_bytes).arena(),
+        );
+        let mut have = dirty_last_column::<B, Rg>(n, 2, res_size);
+        let run = |have: &mut VecZnx<B::OwnedBuf, i64, Rg>, bytes: usize| {
+            let mut columns = Columns::default();
+            capture_ring::<B, Rg, _>(&mut columns, || {
+                capturing(
+                    marker,
+                    base2k,
+                    k,
+                    &mut vec_znx_backend_mut::<B, Rg>(have),
+                    1,
+                    &a_ref,
+                    0,
+                    &mut poisoned_arena::<B>(bytes).arena().into_backend::<Capturing<B>>(),
+                )
+            });
+            columns.0
+        };
+        let reported = run(&mut have, bytes);
+        assert_eq!(
+            owned_bytes::<B>(&have),
+            owned_bytes::<B>(&want),
+            "shift {case}: the output differs from the base"
+        );
+        let expected = match shifted {
+            Some(shift) => {
+                let mut tmp = upload_vec_znx::<B, Rg>(&VecZnx::alloc(n, 1, res_size));
+                shift(
+                    module,
+                    base2k,
+                    k,
+                    &mut vec_znx_backend_mut::<B, Rg>(&mut tmp),
+                    0,
+                    &a_ref,
+                    0,
+                    &mut poisoned_arena::<B>(base_bytes).arena(),
+                );
+                (Rg::WIRE_TAG, normalize(res_size, a_size, offset), 0, owned_bytes::<B>(&tmp))
+            }
+            None => (Rg::WIRE_TAG, normalize(res_size, a_size, offset), 1, owned_bytes::<B>(&want)),
+        };
+        assert_eq!(reported, [expected], "shift {case}: the report");
+        if shifted.is_some() {
+            let before = owned_bytes::<B>(&have);
+            assert_refused("insufficient scratch", || {
+                run(&mut have, bytes - 1);
+            });
+            assert_eq!(owned_bytes::<B>(&have), before, "shift {case}: a refused accumulation wrote");
+        }
+    }
+
+    // The in-place right shift.
+    let mut want = upload_vec_znx::<B, Rg>(&download_vec_znx::<B, Rg>(&a));
+    <B as HalVecZnxImpl<Rg>>::vec_znx_rsh_assign(
+        module,
+        base2k,
+        k,
+        &mut vec_znx_backend_mut::<B, Rg>(&mut want),
+        1,
+        &mut poisoned_arena::<B>(<B as HalVecZnxImpl<Rg>>::vec_znx_rsh_tmp_bytes(module, a_size)).arena(),
+    );
+    let mut have = upload_vec_znx::<B, Rg>(&download_vec_znx::<B, Rg>(&a));
+    let mut columns = Columns::default();
+    capture_ring::<B, Rg, _>(&mut columns, || {
+        <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh_assign(
+            marker,
+            base2k,
+            k,
+            &mut vec_znx_backend_mut::<B, Rg>(&mut have),
+            1,
+            &mut poisoned_arena::<B>(<Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh_tmp_bytes(marker, a_size))
+                .arena()
+                .into_backend::<Capturing<B>>(),
+        )
+    });
+    assert_eq!(owned_bytes::<B>(&have), owned_bytes::<B>(&want), "an in-place right shift");
+    assert_eq!(
+        columns.0,
+        [(
+            Rg::WIRE_TAG,
+            normalize(a_size, a_size, rsh_offset(a_size)),
+            1,
+            owned_bytes::<B>(&want)
+        )]
+    );
+}
+
+/// The bytes of an owned vector of `B`.
+fn owned_bytes<B: Backend>(v: &VecZnx<B::OwnedBuf, B::ZnxWord, impl Ring>) -> Vec<u8> {
+    B::to_host_bytes(v.data())
+}
+
+/// A matrix of `B` of `rows` rows and two input and output columns of `size` limbs, every entry filled from `seed`.
+fn filled_matrix<B: TestBackend<Rg>, Rg: Ring>(
+    module: &Module<B>,
+    n: usize,
+    rows: usize,
+    size: usize,
+    base2k: usize,
+    seed: u8,
+) -> MatZnx<B::OwnedBuf, i64, Rg> {
+    let mut source = Source::new([seed; 32]);
+    let mut m = module.mat_znx_alloc::<Rg>(n, rows, 2, 2, size);
+    for row in 0..rows {
+        for input in 0..2 {
+            let mut entry = MatZnxAtBackendMut::<B, Rg>::at_backend_mut(&mut m, row, input);
+            for col in 0..2 {
+                <B as HalVecZnxImpl<Rg>>::vec_znx_fill_uniform_source(
+                    module,
+                    base2k,
+                    size * base2k,
+                    &mut entry,
+                    col,
+                    &mut source,
+                );
+            }
+        }
+    }
+    m
+}
+
+/// The normalizations of a matrix on [`Capturing<B>`] against those of `B`: the same output, and each entry the
+/// source has reported with the column it wrote, row by row; the rows of the destination past those of the source
+/// are zero and report nothing.
+fn check_matrix<B: TestBackend<Rg> + HalMatZnxImpl<Rg> + 'static, Rg: Ring>(module: &Module<B>, n: usize, base2k: usize) {
+    let marker = module.reinterpret::<Capturing<B>>();
+    let (rows, size) = (2, 2);
+    let (res_base2k, res_k) = (base2k - 1, size * (base2k - 1));
+    let tmp_bytes = <B as HalMatZnxImpl<Rg>>::mat_znx_normalize_tmp_bytes(module);
+    let a = filled_matrix::<B, Rg>(module, n, rows, size, base2k, 13);
+    let shape = |res_base2k, res_k| {
+        ColumnEvent::Normalize(RoundingShape {
+            n,
+            res_size: size,
+            res_base2k,
+            res_k,
+            res_offset: 0,
+            a_size: size,
+            a_base2k: base2k,
+            idft: false,
+        })
+    };
+    let entries = |m: &MatZnx<B::OwnedBuf, i64, Rg>, rows: usize, event: ColumnEvent| {
+        (0..rows)
+            .flat_map(|row| (0..2).map(move |input| (row, input)))
+            .map(|(row, input)| {
+                let entry = MatZnxAtBackendRef::<B, Rg>::at_backend(m, row, input);
+                (Rg::WIRE_TAG, event, 1, bytes::<B>(entry.data()))
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut want = filled_matrix::<B, Rg>(module, n, rows + 1, size, base2k, 17);
+    <B as HalMatZnxImpl<Rg>>::mat_znx_normalize(
+        module,
+        &mut MatZnxToBackendMut::<B, Rg>::to_backend_mut(&mut want),
+        res_base2k,
+        res_k,
+        0,
+        1,
+        &MatZnxToBackendRef::<B, Rg>::to_backend_ref(&a),
+        base2k,
+        0,
+        &mut poisoned_arena::<B>(tmp_bytes).arena(),
+    );
+    let mut have = filled_matrix::<B, Rg>(module, n, rows + 1, size, base2k, 17);
+    let mut columns = Columns::default();
+    capture_ring::<B, Rg, _>(&mut columns, || {
+        <Capturing<B> as HalMatZnxImpl<Rg>>::mat_znx_normalize(
+            marker,
+            &mut MatZnxToBackendMut::<B, Rg>::to_backend_mut(&mut have),
+            res_base2k,
+            res_k,
+            0,
+            1,
+            &MatZnxToBackendRef::<B, Rg>::to_backend_ref(&a),
+            base2k,
+            0,
+            &mut poisoned_arena::<B>(tmp_bytes).arena().into_backend::<Capturing<B>>(),
+        )
+    });
+    assert_eq!(
+        B::to_host_bytes(have.data()),
+        B::to_host_bytes(want.data()),
+        "a matrix normalization"
+    );
+    assert_eq!(columns.0, entries(&want, rows, shape(res_base2k, res_k)));
+
+    let k = size * base2k - 1;
+    let mut want = filled_matrix::<B, Rg>(module, n, rows, size, base2k, 19);
+    <B as HalMatZnxImpl<Rg>>::mat_znx_normalize_assign(
+        module,
+        base2k,
+        k,
+        0,
+        &mut MatZnxToBackendMut::<B, Rg>::to_backend_mut(&mut want),
+        1,
+        &mut poisoned_arena::<B>(tmp_bytes).arena(),
+    );
+    let mut have = filled_matrix::<B, Rg>(module, n, rows, size, base2k, 19);
+    let mut columns = Columns::default();
+    capture_ring::<B, Rg, _>(&mut columns, || {
+        <Capturing<B> as HalMatZnxImpl<Rg>>::mat_znx_normalize_assign(
+            marker,
+            base2k,
+            k,
+            0,
+            &mut MatZnxToBackendMut::<B, Rg>::to_backend_mut(&mut have),
+            1,
+            &mut poisoned_arena::<B>(tmp_bytes).arena().into_backend::<Capturing<B>>(),
+        )
+    });
+    assert_eq!(
+        B::to_host_bytes(have.data()),
+        B::to_host_bytes(want.data()),
+        "an in-place matrix normalization"
+    );
+    assert_eq!(columns.0, entries(&want, rows, shape(base2k, k)));
+}
+
+/// The degree switch and the relative trace on [`Capturing<B>`] against those of `B`: the same output, and both
+/// endpoints reported in order, each on its own ring, the input first.
+fn check_maps<B: TestBackend<Rg> + HalVecZnxCIImpl + 'static, Rg: Ring>(module: &Module<B>, n: usize, base2k: usize) {
+    let marker = module.reinterpret::<Capturing<B>>();
+    let size = 2;
+    let mut source = Source::new([23; 32]);
+
+    let mut a = upload_vec_znx::<B, Rg>(&VecZnx::alloc(n, 2, size));
+    B::vec_znx_fill_uniform_source_all(module, base2k, size * base2k, &mut a, &mut source);
+    let mut want = dirty_last_column::<B, Rg>(n / 2, 2, size);
+    <B as HalVecZnxImpl<Rg>>::vec_znx_switch_ring(
+        module,
+        &mut vec_znx_backend_mut::<B, Rg>(&mut want),
+        1,
+        &vec_znx_backend_ref::<B, Rg>(&a),
+        0,
+    );
+    let mut have = dirty_last_column::<B, Rg>(n / 2, 2, size);
+    let mut columns = Columns::default();
+    capture_ring::<B, Rg, _>(&mut columns, || {
+        <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_switch_ring(
+            marker,
+            &mut vec_znx_backend_mut::<B, Rg>(&mut have),
+            1,
+            &vec_znx_backend_ref::<B, Rg>(&a),
+            0,
+        )
+    });
+    assert_eq!(owned_bytes::<B>(&have), owned_bytes::<B>(&want), "a degree switch");
+    assert_eq!(
+        columns.0,
+        [
+            (
+                Rg::WIRE_TAG,
+                ColumnEvent::MapInput(ColumnMap::SwitchDegree),
+                0,
+                owned_bytes::<B>(&a)
+            ),
+            (
+                Rg::WIRE_TAG,
+                ColumnEvent::MapOutput(ColumnMap::SwitchDegree),
+                1,
+                owned_bytes::<B>(&want)
+            ),
+        ]
+    );
+
+    let mut a = upload_vec_znx::<B, Standard>(&VecZnx::alloc(n, 2, size));
+    B::vec_znx_fill_uniform_source_all(module, base2k, size * base2k, &mut a, &mut source);
+    let mut want = dirty_last_column::<B, ConjugateInvariant>(n / 2, 2, size);
+    B::vec_znx_ci_trace(
+        module,
+        &mut vec_znx_backend_mut::<B, ConjugateInvariant>(&mut want),
+        1,
+        &vec_znx_backend_ref::<B, Standard>(&a),
+        0,
+    );
+    let expected = [
+        (
+            Standard::WIRE_TAG,
+            ColumnEvent::MapInput(ColumnMap::RelativeTrace),
+            0,
+            owned_bytes::<B>(&a),
+        ),
+        (
+            ConjugateInvariant::WIRE_TAG,
+            ColumnEvent::MapOutput(ColumnMap::RelativeTrace),
+            1,
+            owned_bytes::<B>(&want),
+        ),
+    ];
+    for paired in [false, true] {
+        let mut have = dirty_last_column::<B, ConjugateInvariant>(n / 2, 2, size);
+        let mut columns = Columns::default();
+        let run = || {
+            Capturing::<B>::vec_znx_ci_trace(
+                marker,
+                &mut vec_znx_backend_mut::<B, ConjugateInvariant>(&mut have),
+                1,
+                &vec_znx_backend_ref::<B, Standard>(&a),
+                0,
+            )
+        };
+        if paired {
+            capture::<B, _>(&mut columns, run);
+        } else {
+            capture_ring::<B, Rg, _>(&mut columns, run);
+        }
+        assert_eq!(owned_bytes::<B>(&have), owned_bytes::<B>(&want), "a relative trace");
+        assert!(columns.0.iter().eq(expected.iter().filter(|e| paired || e.0 == Rg::WIRE_TAG)));
+    }
+}
+
 fn dirty_last_column<B: Backend<ZnxWord = i64>, Rg: Ring>(n: usize, cols: usize, size: usize) -> VecZnx<B::OwnedBuf, i64, Rg> {
     let mut host = VecZnx::alloc(n, cols, size);
     for limb in 0..size {
@@ -393,7 +834,8 @@ fn dirty_sum<B: HalVecZnxBigImpl<Rg> + Backend<ZnxWord = i64>, Rg: Ring>(n: usiz
     wide
 }
 
-/// Verifies capture against `BE` for normalization, shifts, rounding, decomposition, sampling, encoding and CI embedding.
+/// Verifies capture against `BE` for normalization, shifts, matrix normalization, rounding, decomposition, sampling,
+/// encoding, degree switching, CI embedding and relative trace.
 ///
 /// Checks the output bytes, event order, reported columns and seeds, and both endpoints of scalar and vector
 /// embedding with and without a ring filter. Also checks the following properties.
@@ -408,6 +850,7 @@ where
     BE: TestBackend<Rg>
         + HalScalarZnxImpl<Rg>
         + HalScalarZnxCIImpl
+        + HalMatZnxImpl<Rg>
         + HalVecZnxDftImpl<Rg>
         + HalSamplingImpl<ChaCha8, Rg>
         + 'static,
@@ -415,6 +858,9 @@ where
     let (n, base2k): (usize, usize) = (params.n, params.base2k);
     check_columns::<BE, Rg>(module, n, base2k);
     check_embedding::<BE, Rg>(module, n);
+    check_shifts::<BE, Rg>(module, n, base2k);
+    check_matrix::<BE, Rg>(module, n, base2k);
+    check_maps::<BE, Rg>(module, n, base2k);
     let size: usize = 3;
     let k: usize = size * base2k;
     let marker: &Module<Capturing<BE>> = module.reinterpret::<Capturing<BE>>();
@@ -644,7 +1090,7 @@ where
         &mut poisoned_arena::<BE>(carry_bytes).arena(),
     );
     let carry_bytes_of: [Vec<u8>; 2] = [BE::to_host_bytes(quotient.data()), BE::to_host_bytes(remainder.data())];
-    let asked = RoundingShape {
+    let big_asked = RoundingShape {
         n,
         res_size: size,
         res_base2k,
@@ -652,9 +1098,11 @@ where
         res_offset: 0,
         a_size: size,
         a_base2k: base2k,
+        idft: false,
     };
+    let idft_asked = RoundingShape { idft: true, ..big_asked };
     // What a tap that takes `take` is told of that rounding.
-    let rounded_report = |take: Take| Report::Rounded {
+    let rounded_report = |take: Take, asked: RoundingShape| Report::Rounded {
         res: rounded.clone(),
         res_col: 0,
         asked,
@@ -664,30 +1112,52 @@ where
             Take::Carry => carry_bytes_of.to_vec(),
         },
     };
-    // The scratch of the kernel of `BE` that writes what the tap takes, past the one of the plain kernel.
-    let carrying = |take: Take, plain: usize| if take == Take::Carry { plain.max(carry_bytes) } else { plain };
+    let initial_sum = BE::to_host_bytes(dirty_sum::<BE, Rg>(n, size).data());
+    let initial_carry =
+        [QUOTIENT_SIZE, dropped.max(1)].map(|len| BE::to_host_bytes(dirty_last_column::<BE, Rg>(n, 2, len).data()));
 
-    // A normalization of a wide vector: the tap takes its operand, or its carry.
-    for take in [Take::Nothing, Take::Sum, Take::Carry] {
+    // A normalization of a wide vector on the plain budget of its caller: the tap takes its operand, or its carry
+    // on an arena of its own of exactly the carry query. One byte short, that arena is refused before any write.
+    for (take, short) in [
+        (Take::Nothing, false),
+        (Take::Sum, false),
+        (Take::Carry, false),
+        (Take::Carry, true),
+    ] {
         let mut have = zeroed(1, size);
+        let before = BE::to_host_bytes(have.data());
         let mut recorder = Recorder::<BE, Rg>::new(take);
-        capture_ring::<BE, Rg, _>(&mut recorder, || {
-            Capturing::<BE>::vec_znx_big_normalize(
-                marker,
-                &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
-                res_base2k,
-                res_k,
-                0,
-                0,
-                &big_ref(&sum),
-                base2k,
-                1,
-                None,
-                &mut poisoned_arena::<BE>(carrying(take, big_normalize_bytes))
-                    .arena()
-                    .into_backend::<Capturing<BE>>(),
-            )
-        });
+        if short {
+            recorder = recorder.short();
+        }
+        let mut call = || {
+            capture_ring::<BE, Rg, _>(&mut recorder, || {
+                Capturing::<BE>::vec_znx_big_normalize(
+                    marker,
+                    &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
+                    res_base2k,
+                    res_k,
+                    0,
+                    0,
+                    &big_ref(&sum),
+                    base2k,
+                    1,
+                    None,
+                    &mut poisoned_arena::<BE>(big_normalize_bytes)
+                        .arena()
+                        .into_backend::<Capturing<BE>>(),
+                )
+            })
+        };
+        if short {
+            assert_refused("insufficient scratch", call);
+            assert_eq!(BE::to_host_bytes(have.data()), before);
+            let carry = recorder.carry.as_ref().expect("the tap was asked for its carry");
+            assert_eq!(carry.each_ref().map(|v| BE::to_host_bytes(v.data())), initial_carry);
+            assert!(recorder.reports.is_empty());
+            continue;
+        }
+        call();
         assert_eq!(
             BE::to_host_bytes(have.data()),
             rounded,
@@ -695,33 +1165,42 @@ where
         );
         assert_eq!(
             recorder.reports,
-            [rounded_report(take)],
+            [rounded_report(take, big_asked)],
             "the report of a normalization of a wide vector, {take:?}"
         );
     }
 
     // Check both the caller's and the tap's storage on refusal.
-    let initial_sum = BE::to_host_bytes(dirty_sum::<BE, Rg>(n, size).data());
-    let initial_carry =
-        [QUOTIENT_SIZE, dropped.max(1)].map(|len| BE::to_host_bytes(dirty_last_column::<BE, Rg>(n, 2, len).data()));
     let dirty_output = |cols, limbs| dirty_last_column::<BE, Rg>(n, cols, limbs);
     // The fused inverse transform and normalization: what the tap takes of it, or the witness of its caller.
     let fused_bytes: usize = <Capturing<BE> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(marker, size, size);
-    for (take, given) in [
-        (Take::Nothing, Take::Nothing),
-        (Take::Sum, Take::Nothing),
-        (Take::Carry, Take::Nothing),
-        (Take::Nothing, Take::Sum),
-        (Take::Nothing, Take::Carry),
-        (Take::Carry, Take::Sum),
+    let fused_carry_bytes: usize = <Capturing<BE> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes(
+        marker,
+        size,
+        size,
+        QUOTIENT_SIZE,
+        dropped,
+    );
+    for (take, given, short) in [
+        (Take::Nothing, Take::Nothing, false),
+        (Take::Sum, Take::Nothing, false),
+        (Take::Carry, Take::Nothing, false),
+        (Take::Carry, Take::Nothing, true),
+        (Take::Nothing, Take::Sum, false),
+        (Take::Nothing, Take::Carry, false),
+        (Take::Carry, Take::Sum, false),
     ] {
         let mut a_dft = transform();
         let mut have = dirty_output(1, size);
         let mut witness = dirty_sum::<BE, Rg>(n, size);
         let (mut quotient, mut remainder) = (dirty_output(2, QUOTIENT_SIZE), dirty_output(2, dropped.max(1)));
         let mut recorder = Recorder::<BE, Rg>::new(take);
-        let scratch_bytes: usize = if take == Take::Carry || given == Take::Carry {
-            fused_bytes + carry_bytes
+        if short {
+            recorder = recorder.short();
+        }
+        // A carry the caller takes runs on its scratch, one the tap takes on the arena of the tap.
+        let scratch_bytes: usize = if given == Take::Carry {
+            fused_carry_bytes
         } else {
             fused_bytes
         };
@@ -751,8 +1230,14 @@ where
                 )
             })
         };
-        let refused = take != Take::Nothing && given != Take::Nothing;
-        if refused {
+        let refused = short || (take != Take::Nothing && given != Take::Nothing);
+        if short {
+            assert_refused("insufficient scratch", call);
+            assert_eq!([a_dft.data(), have.data()].map(BE::to_host_bytes), before);
+            assert!(recorder.reports.is_empty());
+            let carry = recorder.carry.as_ref().expect("the tap was asked for its carry");
+            assert_eq!(carry.each_ref().map(|v| BE::to_host_bytes(v.data())), initial_carry);
+        } else if refused {
             assert_refused("a rounding hands over one witness", call);
             assert_eq!([a_dft.data(), have.data()].map(BE::to_host_bytes), before);
             assert!(recorder.reports.is_empty());
@@ -762,7 +1247,7 @@ where
         } else {
             call();
             assert_eq!(BE::to_host_bytes(have.data()), rounded);
-            assert_eq!(recorder.reports, [rounded_report(take)]);
+            assert_eq!(recorder.reports, [rounded_report(take, idft_asked)]);
         }
         let written = if refused { Take::Nothing } else { given };
         let expected_sum = if written == Take::Sum { &sum_bytes } else { &initial_sum };

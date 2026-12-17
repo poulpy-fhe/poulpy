@@ -7,8 +7,8 @@ use std::{
 
 use poulpy_hal::{
     api::{
-        ScratchOwnedAlloc, VecZnxAddAssign, VecZnxBigAlloc, VecZnxBigNormalizeCarryTmpBytes, VecZnxDftAlloc, VecZnxDftApply,
-        VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+        ScratchOwnedAlloc, VecZnxAddAssign, VecZnxBigAlloc, VecZnxDftAlloc, VecZnxDftApply, VecZnxIdftNormalize,
+        VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes,
     },
     layouts::{
         Backend, ConjugateInvariant, DataView, DataViewMut, Module, Ring, RoundingCarry, RoundingWitness, ScratchOwned, Standard,
@@ -18,10 +18,7 @@ use poulpy_hal::{
 };
 
 use super::Runtime;
-use crate::{
-    Replay,
-    runtime::{Label, RuntimeDevice, Tracer, access},
-};
+use crate::Replay;
 
 type Gpu = crate::NTT4x30Gpu<Runtime>;
 type Vector = VecZnx<<Gpu as Backend>::OwnedBuf, i64>;
@@ -247,8 +244,8 @@ fn a_recording_does_not_nest() {
     });
 }
 
-/// Recompute the transform each time because IDFT consumes it. A sum needs
-/// no temporary. A carry records one allocation and its final zero fill.
+/// Recompute the transform each time because IDFT consumes it. Neither a sum nor a carry allocates: the carry
+/// column is carved from the caller's scratch.
 #[test]
 fn test_idft_normalize_witness_storage() {
     let module = Module::<Gpu>::new(N as u64);
@@ -268,14 +265,15 @@ fn check_idft_normalize_witness_storage<R: Ring>(module: &Module<Gpu>) {
         Gpu::copy_from_host(sum.borrow_mut().data_mut(), &i128::from(DIRTY).to_ne_bytes().repeat(N));
     };
     for carry in [false, true] {
-        let mut bytes = module.vec_znx_idft_normalize_tmp_bytes(1, 1);
-        if carry {
-            bytes += module.vec_znx_big_normalize_carry_tmp_bytes(1, 1, rounding_remainder_size(6, 0, 1, 8));
-        }
+        let bytes = if carry {
+            module.vec_znx_idft_normalize_carry_tmp_bytes(1, 1, 1, rounding_remainder_size(6, 0, 1, 8))
+        } else {
+            module.vec_znx_idft_normalize_tmp_bytes(1, 1)
+        };
         let mut work = ScratchOwned::<Gpu>::alloc(bytes);
         Gpu::copy_from_host(&mut work.data, &vec![0xa5; bytes]);
         set(5);
-        let mut body = || {
+        let body = || {
             let mut transform = dft.to_backend_mut();
             module.vec_znx_dft_apply(1, 0, &mut transform, 0, &vec_znx_backend_ref::<Gpu, R>(&src.borrow()), 0);
             let (mut q, mut r, mut sum) = (q.borrow_mut(), r.borrow_mut(), sum.borrow_mut());
@@ -292,41 +290,9 @@ fn check_idft_normalize_witness_storage<R: Ring>(module: &Module<Gpu>) {
             let mut scratch = work.arena().split_at(bytes).0;
             module.vec_znx_idft_normalize(&mut dst, 8, 6, 0, 0, &mut transform, 0, 8, None, Some(witness), &mut scratch);
         };
-        if carry {
-            // Retaining the allocation keeps it off the free list until we
-            // have checked all its bytes, even after the guard unwinds.
-            for fail in [false, true] {
-                let tracer = Tracer::start(true);
-                if fail {
-                    tracer.panic_after(Label::CrtToBig);
-                }
-                let result = catch_unwind(AssertUnwindSafe(&mut body));
-                let (trace, bound) = tracer.finish();
-                if fail {
-                    assert_eq!(
-                        result.unwrap_err().downcast_ref::<&str>(),
-                        Some(&"injected failure after launch")
-                    );
-                } else {
-                    result.unwrap();
-                }
-                assert_eq!(trace.launches.last().unwrap().0, Label::BufferZero);
-                let mut temps = bound.into_iter().filter(|b| b.temporary);
-                let temp = temps.next().expect("carry temporary");
-                assert!(temps.next().is_none());
-                let _access = access::shared();
-                let bytes = Runtime::client().read_one(temp._handle).unwrap();
-                assert_eq!(bytes.len(), temp.reserved);
-                assert!(temp.reserved >= N * size_of::<i128>());
-                assert!(bytes.iter().all(|&b| b == 0));
-            }
-        }
         let mut replay = Replay::<Runtime>::record(body);
         let host = replay.host_events();
-        assert_eq!(
-            (host.reads, host.writes, host.syncs, host.allocations),
-            (0, 0, 0, u32::from(carry))
-        );
+        assert_eq!((host.reads, host.writes, host.syncs, host.allocations), (0, 0, 0, 0));
         assert!(replay.is_graph());
         // At precision 6 each 8-bit digit rounds to a multiple of four, ties to even.
         // Each new input requires fresh output, quotient, remainder and sum values.

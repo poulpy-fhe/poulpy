@@ -18,9 +18,9 @@ mod captured {
 }
 
 mod chacha8_parity {
-    poulpy_cpu_portable::cpu_chacha8_test_suite! {
-        test_chacha8_parity_fft64: crate::FFT64PortableRayon;
-        test_chacha8_parity_ntt4x30: crate::NTT4x30PortableRayon;
+    poulpy_cpu_oracle::oracle_prng_test_suite! {
+        test_chacha8_parity_fft64: crate::FFT64PortableRayon, refuses poulpy_cpu_oracle::Poseidon2;
+        test_chacha8_parity_ntt4x30: crate::NTT4x30PortableRayon, refuses poulpy_cpu_oracle::Poseidon2;
     }
 }
 

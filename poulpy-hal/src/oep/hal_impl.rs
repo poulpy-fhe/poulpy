@@ -879,6 +879,25 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         crate::oep::vec_znx_idft_normalize_tmp_bytes_derived::<Self, Rg>(module, res_size, a_size)
     }
 
+    /// Scratch for IDFT normalization with a carry. The default body is the plain query plus
+    /// [`HalVecZnxBigImpl::vec_znx_big_normalize_carry_tmp_bytes`]: the inverse lands in scratch, then the carrying
+    /// normalization runs on the rest.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        crate::oep::vec_znx_idft_normalize_carry_tmp_bytes_derived::<Self, Rg>(
+            module,
+            res_size,
+            a_size,
+            quotient_size,
+            remainder_size,
+        )
+    }
+
     /// `res[res_col] = normalize(idft(a[a_col]) + addend)`, clobbering `a[a_col]`.
     ///
     /// With the witness [`Sum`](crate::layouts::RoundingWitness::Sum), a column of `a.size()` limbs, that column
@@ -886,8 +905,8 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
     /// `vec_znx_big_add_small_assign` leave it. With the witness [`Carry`](crate::layouts::RoundingWitness::Carry),
     /// its columns hold the carry of the rounding of that sum, as [`HalVecZnxBigImpl::vec_znx_big_normalize`]
     /// writes it. An override writes a sum within [`Self::vec_znx_idft_normalize_tmp_bytes`], and a carry within
-    /// that and [`HalVecZnxBigImpl::vec_znx_big_normalize_carry_tmp_bytes`], leaves `res` the same with and
-    /// without a witness, and refuses one [`crate::layouts::assert_rounding_witness`] refuses before any write.
+    /// [`Self::vec_znx_idft_normalize_carry_tmp_bytes`], leaves `res` the same with and without a witness, and
+    /// refuses one [`crate::layouts::assert_rounding_witness`] refuses before any write.
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,

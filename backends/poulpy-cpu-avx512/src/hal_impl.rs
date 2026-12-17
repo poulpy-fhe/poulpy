@@ -26,7 +26,7 @@ use poulpy_hal::{
     },
     oep::{
         HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
-        check_idft_normalize, vec_znx_big_normalize_witness_derived,
+        check_idft_normalize, vec_znx_idft_normalize_witness_derived,
     },
 };
 
@@ -569,6 +569,7 @@ where
             addend,
             witness.as_ref(),
             <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
             scratch,
         );
         let n = a.n();
@@ -590,7 +591,7 @@ where
         let big_ref: poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> =
             poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), a_shape);
         if let Some(witness) = witness {
-            return vec_znx_big_normalize_witness_derived::<Self, Rg>(
+            return vec_znx_idft_normalize_witness_derived::<Self, Rg>(
                 module, res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col, witness, scratch,
             );
         }
@@ -763,7 +764,7 @@ mod ifma_impl {
         },
         oep::{
             HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
-            check_idft_normalize, vec_znx_big_normalize_witness_derived,
+            check_idft_normalize, vec_znx_idft_normalize_witness_derived,
         },
     };
     use std::mem::size_of;
@@ -1035,6 +1036,7 @@ mod ifma_impl {
                 addend,
                 witness.as_ref(),
                 <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+                <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
                 scratch,
             );
             let n = a.n();
@@ -1042,7 +1044,7 @@ mod ifma_impl {
                 let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
                 crate::ntt3x42_ifma::vec_znx_dft::idft_add_assign_ifma::<_, SerialTaskExecutor>(module, a, a_col, addend, tmp);
                 let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a.shape());
-                return vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                return vec_znx_idft_normalize_witness_derived::<Self, Rg>(
                     module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness, scratch,
                 );
             }

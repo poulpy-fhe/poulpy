@@ -546,18 +546,28 @@ macro_rules! impl_backend_from {
     ($be:ty, $from:ty $(, $executor:ty)?) => {
         // A delegating backend forwards all storage behavior verbatim, so every
         // container layout is shared with the source backend by construction.
-        unsafe impl poulpy_hal::layouts::VecZnxDftLayoutCompatible<$from> for $be {}
-        unsafe impl poulpy_hal::layouts::VecZnxDftLayoutCompatible<$be> for $from {}
-        unsafe impl poulpy_hal::layouts::VecZnxBigLayoutCompatible<$from> for $be {}
-        unsafe impl poulpy_hal::layouts::VecZnxBigLayoutCompatible<$be> for $from {}
-        unsafe impl poulpy_hal::layouts::SvpPPolLayoutCompatible<$from> for $be {}
-        unsafe impl poulpy_hal::layouts::SvpPPolLayoutCompatible<$be> for $from {}
-        unsafe impl poulpy_hal::layouts::VmpPMatLayoutCompatible<$from> for $be {}
-        unsafe impl poulpy_hal::layouts::VmpPMatLayoutCompatible<$be> for $from {}
-        unsafe impl poulpy_hal::layouts::CnvPVecLayoutCompatible<$from> for $be {}
-        unsafe impl poulpy_hal::layouts::CnvPVecLayoutCompatible<$be> for $from {}
-        impl poulpy_hal::layouts::Backend for $be {
+        unsafe impl $crate::layouts::VecZnxDftLayoutCompatible<$from> for $be {}
+        unsafe impl $crate::layouts::VecZnxDftLayoutCompatible<$be> for $from {}
+        unsafe impl $crate::layouts::VecZnxBigLayoutCompatible<$from> for $be {}
+        unsafe impl $crate::layouts::VecZnxBigLayoutCompatible<$be> for $from {}
+        unsafe impl $crate::layouts::SvpPPolLayoutCompatible<$from> for $be {}
+        unsafe impl $crate::layouts::SvpPPolLayoutCompatible<$be> for $from {}
+        unsafe impl $crate::layouts::VmpPMatLayoutCompatible<$from> for $be {}
+        unsafe impl $crate::layouts::VmpPMatLayoutCompatible<$be> for $from {}
+        unsafe impl $crate::layouts::CnvPVecLayoutCompatible<$from> for $be {}
+        unsafe impl $crate::layouts::CnvPVecLayoutCompatible<$be> for $from {}
+        impl $crate::layouts::Backend for $be {
             $crate::impl_backend_from!(@storage $from $(, $executor)?);
+
+            fn declare_encoded<Rg: $crate::layouts::Ring>(
+                module: &$crate::layouts::Module<Self>,
+                role: $crate::layouts::EncodedRole,
+                base2k: usize,
+                a: &mut $crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
+                col: usize,
+            ) {
+                <$from as $crate::layouts::Backend>::declare_encoded::<Rg>(module.reinterpret::<$from>(), role, base2k, a, col)
+            }
         }
     };
     (@storage $from:ty $(, $executor:ty)?) => {

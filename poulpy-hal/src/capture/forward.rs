@@ -62,7 +62,7 @@ macro_rules! shift {
 // A fused accumulation hides the shifted column. When observing, normalize
 // into the temporary using the derived shift's budget for that inner call.
 macro_rules! shift_accumulate {
-    ($name:ident, $shift:ident, $accumulate:ident) => {
+    ($name:ident, $shift:ident, $accumulate:ident, $query:ident) => {
         fn $name(
             module: &Module<Self>,
             base2k: usize,
@@ -74,6 +74,11 @@ macro_rules! shift_accumulate {
             scratch: &mut ScratchArena<'_, Self>,
         ) {
             if super::installed::<B, Rg>().is_some() {
+                // The reporting composition carves before it writes: refuse a short arena before the first write.
+                assert!(
+                    scratch.available() >= Self::$query(module, res.size()),
+                    concat!(stringify!($name), ": insufficient scratch")
+                );
                 vec_znx_shift_accumulate::<Self, Rg>(
                     a.n(),
                     res.size(),
@@ -225,10 +230,30 @@ unsafe impl<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring> HalVecZnxImpl<Rg> for Capt
     }
     shift!(vec_znx_lsh, vec_znx_lsh_assign, |k, src, _| lsh_offset(k, src));
     shift!(vec_znx_rsh, vec_znx_rsh_assign, |k, _, dst| rsh_offset(k, dst));
-    shift_accumulate!(vec_znx_lsh_add, vec_znx_lsh_derived, vec_znx_add_assign);
-    shift_accumulate!(vec_znx_lsh_sub, vec_znx_lsh_derived, vec_znx_sub_assign);
-    shift_accumulate!(vec_znx_rsh_add, vec_znx_rsh_derived, vec_znx_add_assign);
-    shift_accumulate!(vec_znx_rsh_sub, vec_znx_rsh_derived, vec_znx_sub_assign);
+    shift_accumulate!(
+        vec_znx_lsh_add,
+        vec_znx_lsh_derived,
+        vec_znx_add_assign,
+        vec_znx_lsh_tmp_bytes
+    );
+    shift_accumulate!(
+        vec_znx_lsh_sub,
+        vec_znx_lsh_derived,
+        vec_znx_sub_assign,
+        vec_znx_lsh_tmp_bytes
+    );
+    shift_accumulate!(
+        vec_znx_rsh_add,
+        vec_znx_rsh_derived,
+        vec_znx_add_assign,
+        vec_znx_rsh_tmp_bytes
+    );
+    shift_accumulate!(
+        vec_znx_rsh_sub,
+        vec_znx_rsh_derived,
+        vec_znx_sub_assign,
+        vec_znx_rsh_tmp_bytes
+    );
     fn vec_znx_automorphism(
         module: &Module<Self>,
         k: i64,
@@ -940,6 +965,21 @@ unsafe impl<B: HalVecZnxDftImpl<Rg> + 'static, Rg: Ring> HalVecZnxDftImpl<Rg> fo
     }
     fn vec_znx_idft_normalize_tmp_bytes(module: &Module<Self>, res_size: usize, a_size: usize) -> usize {
         <B as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module.reinterpret::<B>(), res_size, a_size)
+    }
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        <B as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes(
+            module.reinterpret::<B>(),
+            res_size,
+            a_size,
+            quotient_size,
+            remainder_size,
+        )
     }
     fn vec_znx_idft_normalize(
         module: &Module<Self>,

@@ -1,7 +1,7 @@
 //! The kernels of [`Capturing<B>`] that report to the installed [`Tap`](super::Tap): each runs the kernel of `B`,
 //! then reports what it wrote.
 
-use super::{Capturing, ColumnEvent, RoundingShape, Tap, report, retag};
+use super::{Capturing, ColumnEvent, RoundingShape, Tap, TapWitness, report, retag};
 use crate::{
     layouts::{
         Backend, ColumnMap, ConjugateInvariant, MatZnxBackendMut, Module, Ring, RoundingWitness, ScalarZnxBackendMut,
@@ -30,6 +30,7 @@ pub(super) fn report_normalized<B: Backend + 'static, Rg: Ring>(
             res_offset,
             a_size,
             a_base2k,
+            idft: false,
         };
         tap.column(
             module,
@@ -201,22 +202,28 @@ pub(super) fn vec_znx_fill_uniform_source<B: Backend + 'static, Rg: Ring>(
     });
 }
 
-/// What a rounding hands over: what the tap takes of it, or what its caller does.
+/// What a rounding hands over, what the tap takes of it or what its caller does, and the arena of the tap that
+/// the normalization runs on in place of the scratch of its caller when the tap takes the carry.
 ///
 /// # Panics
 ///
 /// When both take a witness: a rounding hands over one.
 fn taken<'a, B: Backend, Rg: Ring>(
     tap: &'a mut dyn Tap<B, Rg>,
+    module: &Module<B>,
     rounding: &RoundingShape,
     caller: Option<RoundingWitness<'a, B, Rg>>,
-) -> Option<RoundingWitness<'a, B, Rg>> {
-    let taken: Option<RoundingWitness<'a, B, Rg>> = tap.witness(rounding);
+) -> (Option<RoundingWitness<'a, B, Rg>>, Option<ScratchArena<'a, B>>) {
+    let taken: Option<TapWitness<'a, B, Rg>> = tap.witness(module, rounding);
     assert!(
         taken.is_none() || caller.is_none(),
         "a rounding hands over one witness: its caller takes one, and so does the tap of the capture"
     );
-    taken.or(caller)
+    match taken {
+        Some(TapWitness::Sum(sum, col)) => (Some(RoundingWitness::Sum(sum, col)), None),
+        Some(TapWitness::Carry(carry, arena)) => (Some(RoundingWitness::Carry(carry)), Some(arena)),
+        None => (caller, None),
+    }
 }
 
 /// The kernel of `B`, with the witness the tap takes of the rounding, or the one of its caller: the operand,
@@ -247,22 +254,25 @@ pub(super) fn vec_znx_big_normalize<B: HalVecZnxBigImpl<Rg> + 'static, Rg: Ring>
         res_offset,
         a_size: a.size(),
         a_base2k,
+        idft: false,
     };
     let reported: Option<()> = report::<B, Rg, _>(|tap| {
-        let witness: Option<RoundingWitness<'_, B, Rg>> = taken(tap, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
-        B::vec_znx_big_normalize(
-            module,
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            res_col,
-            &a,
-            a_base2k,
-            a_col,
-            witness,
-            &mut scratch,
-        );
+        {
+            let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
+            B::vec_znx_big_normalize(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &a,
+                a_base2k,
+                a_col,
+                witness,
+                &mut arena.as_mut().map_or_else(|| scratch.borrow(), ScratchArena::borrow),
+            );
+        }
         tap.column(
             module,
             ColumnEvent::Round(rounding),
@@ -315,23 +325,26 @@ pub(super) fn vec_znx_idft_normalize<B: HalVecZnxDftImpl<Rg> + 'static, Rg: Ring
         res_offset,
         a_size: a.size(),
         a_base2k,
+        idft: true,
     };
     let reported: Option<()> = report::<B, Rg, _>(|tap| {
-        let witness: Option<RoundingWitness<'_, B, Rg>> = taken(tap, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
-        B::vec_znx_idft_normalize(
-            module,
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            res_col,
-            &mut a,
-            a_col,
-            a_base2k,
-            addend,
-            witness,
-            &mut scratch,
-        );
+        {
+            let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
+            B::vec_znx_idft_normalize(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &mut a,
+                a_col,
+                a_base2k,
+                addend,
+                witness,
+                &mut arena.as_mut().map_or_else(|| scratch.borrow(), ScratchArena::borrow),
+            );
+        }
         tap.column(
             module,
             ColumnEvent::Round(rounding),

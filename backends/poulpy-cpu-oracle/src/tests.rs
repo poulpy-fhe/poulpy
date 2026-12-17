@@ -1,12 +1,13 @@
 use poulpy_hal::{
     layouts::{ConjugateInvariant, Module, Ring, Standard},
+    prng::{ChaCha8, PRNGId},
     test_suite::convolution::{
         test_convolution, test_convolution_add, test_convolution_by_const, test_convolution_by_const_add,
         test_convolution_pairwise, test_convolution_sum,
     },
 };
 
-use crate::{FFT64Oracle, NTT4x30Oracle};
+use crate::{FFT64Oracle, NTT4x30Oracle, Poseidon2, prng_parity::assert_prng_parity};
 
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
@@ -16,17 +17,25 @@ mod conjugate_invariant;
 mod derived_scratch;
 mod dft_embedding;
 
-/// The oracle's sampling against the official ChaCha8.
+/// The oracle's sampling under each PRNG it instantiates, against the stream of that instance: ChaCha8 against
+/// the official one, Poseidon2 against its definition.
 #[test]
-fn test_chacha8_parity_oracle() {
-    crate::prng_parity::assert_unsupported_prng::<FFT64Oracle>();
-    crate::prng_parity::assert_unsupported_prng::<NTT4x30Oracle>();
-    let fft64 = Module::<FFT64Oracle>::new(1024);
-    crate::prng_parity::assert_chacha8_parity::<_, Standard>(&fft64);
-    crate::prng_parity::assert_chacha8_parity::<_, ConjugateInvariant>(&fft64);
-    let ntt4x30 = Module::<NTT4x30Oracle>::new(1024);
-    crate::prng_parity::assert_chacha8_parity::<_, Standard>(&ntt4x30);
-    crate::prng_parity::assert_chacha8_parity::<_, ConjugateInvariant>(&ntt4x30);
+fn test_prng_parity_oracle() {
+    for module in [
+        Module::<FFT64Oracle>::with_prng::<ChaCha8>(1024),
+        Module::<FFT64Oracle>::with_prng::<Poseidon2>(1024),
+    ] {
+        assert_prng_parity::<_, Standard>(&module);
+        assert_prng_parity::<_, ConjugateInvariant>(&module);
+    }
+    for module in [
+        Module::<NTT4x30Oracle>::with_prng::<ChaCha8>(1024),
+        Module::<NTT4x30Oracle>::with_prng::<Poseidon2>(1024),
+    ] {
+        assert_prng_parity::<_, Standard>(&module);
+        assert_prng_parity::<_, ConjugateInvariant>(&module);
+    }
+    assert_eq!(Module::<NTT4x30Oracle>::with_prng::<Poseidon2>(64).prng(), PRNGId::Poseidon2);
 }
 
 #[test]

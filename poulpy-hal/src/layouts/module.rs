@@ -3,7 +3,7 @@ use std::{marker::PhantomData, ptr::NonNull};
 use crate::layouts::{
     Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxBackendMut, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
 };
-use crate::prng::{PRNG, PRNGId};
+use crate::prng::{PRNG, PRNGId, refuse_prng};
 use crate::{
     GALOIS_GENERATOR_ROTATION,
     api::{ModuleLogN, ModuleN, ModuleNew},
@@ -537,7 +537,9 @@ impl<B: Backend> Module<B> {
         Self: ModuleNew<B>,
         B: HalSamplingImpl<P>,
     {
-        assert!(B::MODULE_SUPPORTED, "the backend does not support this module PRNG");
+        if !B::MODULE_SUPPORTED {
+            refuse_prng(P::ID);
+        }
         let mut module = <Self as ModuleNew<B>>::new(n);
         module.prng = P::ID;
         module

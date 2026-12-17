@@ -19,7 +19,7 @@ use poulpy_cpu_portable::kernels::ntt4x30::{
 };
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, CrtWord, Host, Module, Ring},
+    layouts::{Backend, CrtWord, Host, Module, Ring, VecZnxShape},
 };
 
 use super::NTT4x30Avx;
@@ -112,7 +112,7 @@ impl Backend for NTT4x30Avx {
         buf.len()
     }
 
-    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: poulpy_hal::layouts::VecZnxShape, col: usize) {
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
         shape.check_host_column::<W>(view, col);
     }
 

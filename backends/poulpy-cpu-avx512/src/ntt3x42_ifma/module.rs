@@ -18,7 +18,7 @@ use crate::ntt3x42_ifma::{
 use poulpy_cpu_portable::kernels::{PerRing, RingFamily, ntt4x30::vec_znx_dft::NttHandleFactory};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, MAX_RING_DEGREE, Module, PrepareHint, Ring},
+    layouts::{Backend, MAX_RING_DEGREE, Module, PrepareHint, Ring, VecZnxShape},
 };
 
 /// Opaque handle for the [`NTT3x42Ifma`](super::NTT3x42Ifma) backend.
@@ -153,7 +153,7 @@ impl Backend for NTT3x42Ifma {
         buf.len()
     }
 
-    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: poulpy_hal::layouts::VecZnxShape, col: usize) {
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
         shape.check_host_column::<W>(view, col);
     }
 

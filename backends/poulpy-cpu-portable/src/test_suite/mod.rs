@@ -41,20 +41,3 @@ macro_rules! cpu_capture_test_suite {
         }
     )+};
 }
-
-/// Register both rings of each CPU type against the official ChaCha8 stream.
-#[macro_export]
-macro_rules! cpu_chacha8_test_suite {
-    ($($(#[$attr:meta])* $name:ident: $be:ty;)+) => {$(
-        $(#[$attr])*
-        #[test]
-        fn $name() {
-            use ::poulpy_cpu_oracle::prng_parity::assert_chacha8_parity;
-            use ::poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
-            ::poulpy_cpu_oracle::prng_parity::assert_unsupported_prng::<$be>();
-            let module = Module::<$be>::new(1024);
-            assert_chacha8_parity::<$be, Standard>(&module);
-            assert_chacha8_parity::<$be, ConjugateInvariant>(&module);
-        }
-    )+};
-}

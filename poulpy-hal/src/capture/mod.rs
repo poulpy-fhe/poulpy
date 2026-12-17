@@ -27,10 +27,12 @@ use std::{any::TypeId, cell::Cell, marker::PhantomData, ptr::NonNull};
 use crate::{
     execution::ScratchWorkers,
     layouts::{
-        Backend, CnvPVecLayoutCompatible, ColumnMap, ConjugateInvariant, EncodedRole, MaxBase2k, Module, Ring, RoundingWitness,
-        Standard, SvpPPolLayoutCompatible, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigLayoutCompatible,
-        VecZnxDftLayoutCompatible, VmpPMatLayoutCompatible, rounding_remainder_size, vec_znx_backend_ref_from_mut,
+        Backend, CnvPVecLayoutCompatible, ColumnMap, ConjugateInvariant, EncodedRole, MaxBase2k, Module, Ring, RoundingCarry,
+        ScratchArena, Standard, SvpPPolLayoutCompatible, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
+        VecZnxBigLayoutCompatible, VecZnxDftLayoutCompatible, VmpPMatLayoutCompatible, rounding_remainder_size,
+        vec_znx_backend_ref_from_mut,
     },
+    oep::HalVecZnxDftImpl,
     sampling::Noise,
     source::PrivateSeed,
 };
@@ -122,12 +124,19 @@ pub struct RoundingShape {
     pub n: usize,
     /// Limbs of the output.
     pub res_size: usize,
+    /// Radix of the output.
     pub res_base2k: usize,
+    /// Precision the sum is rounded at.
     pub res_k: usize,
+    /// Power of two the sum is scaled by before its rounding.
     pub res_offset: i64,
     /// Limbs of the sum.
     pub a_size: usize,
+    /// Radix the sum is read at.
     pub a_base2k: usize,
+    /// Whether the sum is the inverse transform of `vec_znx_idft_normalize`, rather than the operand of
+    /// `vec_znx_big_normalize`: the two normalizations have their own carry queries.
+    pub idft: bool,
 }
 
 impl RoundingShape {
@@ -135,6 +144,33 @@ impl RoundingShape {
     pub fn remainder_size(&self) -> usize {
         rounding_remainder_size(self.res_k, self.res_offset, self.a_size, self.a_base2k)
     }
+
+    /// The scratch of the normalization when it hands over a carry with a quotient of `quotient_size` limbs, with
+    /// the remainder or without it: the carry query of `vec_znx_idft_normalize` or of `vec_znx_big_normalize` on
+    /// `module`. A tap that takes the carry hands over an arena of that size with it.
+    pub fn carry_tmp_bytes<B: HalVecZnxDftImpl<Rg>, Rg: Ring>(
+        &self,
+        module: &Module<B>,
+        quotient_size: usize,
+        remainder: bool,
+    ) -> usize {
+        let remainder_size: usize = if remainder { self.remainder_size() } else { 0 };
+        if self.idft {
+            B::vec_znx_idft_normalize_carry_tmp_bytes(module, self.res_size, self.a_size, quotient_size, remainder_size)
+        } else {
+            B::vec_znx_big_normalize_carry_tmp_bytes(module, self.res_size, quotient_size, remainder_size)
+        }
+    }
+}
+
+/// What a tap takes of a rounding to come ([`Tap::witness`]), as [`RoundingWitness`](crate::layouts::RoundingWitness) names it.
+pub enum TapWitness<'a, B: Backend + 'a, Rg: Ring = Standard> {
+    /// The sum, into that column `(vector, column)`. The normalization runs on the scratch of its caller, which
+    /// its plain query sizes.
+    Sum(VecZnxBigBackendMut<'a, B, Rg>, usize),
+    /// The carry, and the arena the normalization runs on in place of the scratch of its caller, of
+    /// [`RoundingShape::carry_tmp_bytes`] bytes at least.
+    Carry(RoundingCarry<'a, B, Rg>, ScratchArena<'a, B>),
 }
 
 /// A column at a reporting kernel boundary.
@@ -210,12 +246,12 @@ pub trait Tap<B: Backend, Rg: Ring> {
     /// the sum or the carry of its rounding, into columns of its own that the kernel of `B` writes, or nothing.
     /// The next [`Self::rounded`] is of that normalization.
     ///
-    /// The columns are those [`RoundingWitness`] and the kernel that takes it state: a sum of the limbs of the
+    /// The columns are those [`RoundingWitness`](crate::layouts::RoundingWitness) and the kernel that takes it state: a sum of the limbs of the
     /// operand for `vec_znx_idft_normalize`, and of any for `vec_znx_big_normalize`, whose operand is copied there
-    /// with zero extension or truncation. A carry makes the normalization the carrying one of `B`, on the scratch
-    /// its query names: the one of the plain kernel on a backend whose walk writes the carry, more on one that
-    /// derives it.
-    fn witness(&mut self, _rounding: &RoundingShape) -> Option<RoundingWitness<'_, B, Rg>> {
+    /// with zero extension or truncation. A sum fits the scratch the caller of the normalization sized. A carry
+    /// takes more, which the caller did not size: the tap hands over an arena of
+    /// [`RoundingShape::carry_tmp_bytes`] with it, and the normalization runs on that arena.
+    fn witness(&mut self, _module: &Module<B>, _rounding: &RoundingShape) -> Option<TapWitness<'_, B, Rg>> {
         None
     }
 

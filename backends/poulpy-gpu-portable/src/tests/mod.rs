@@ -39,12 +39,11 @@ pub(crate) use crate::runtime::Wgpu as Runtime;
 
 type Gpu = crate::NTT4x30Gpu<Runtime>;
 
-/// The device sampler against the official ChaCha8.
-#[test]
-fn test_chacha8_parity() {
-    let module = Module::<Gpu>::new(1024);
-    poulpy_cpu_oracle::prng_parity::assert_chacha8_parity::<Gpu, Standard>(&module);
-    poulpy_cpu_oracle::prng_parity::assert_chacha8_parity::<Gpu, ConjugateInvariant>(&module);
+/// The device sampler against the oracle's ChaCha8. It samples under no other PRNG, which its type refuses.
+mod chacha8_parity {
+    poulpy_cpu_oracle::oracle_prng_test_suite! {
+        test_chacha8_parity_ntt4x30: super::Gpu;
+    }
 }
 
 #[test]

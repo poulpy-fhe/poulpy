@@ -760,8 +760,28 @@ where
         .expect("IDFT normalization scratch size overflow")
 }
 
+/// Scratch for [`vec_znx_idft_normalize_derived`] with a carry: the `VecZnxBig` the inverse transform lands in,
+/// plus the larger of the inverse transform's scratch and the carrying normalization's.
+#[doc(hidden)]
+pub fn vec_znx_idft_normalize_carry_tmp_bytes_derived<BE, Rg: Ring>(
+    module: &Module<BE>,
+    res_size: usize,
+    a_size: usize,
+    quotient_size: usize,
+    remainder_size: usize,
+) -> usize
+where
+    BE: HalVecZnxDftImpl<Rg>,
+{
+    let carry = BE::vec_znx_big_normalize_carry_tmp_bytes(module, res_size, quotient_size, remainder_size);
+    BE::scratch_aligned(BE::vec_znx_big_bytes_of(module.n(), 1, a_size))
+        .checked_add(BE::vec_znx_idft_apply_tmp_bytes(module).max(carry))
+        .expect("IDFT normalization scratch size overflow")
+}
+
 /// Check the rounding parameters common to a wide normalization and an inverse transform.
 /// A carry is decomposed into digits at the source radix by the narrow normalizer.
+#[allow(clippy::too_many_arguments)]
 fn check_rounding<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
     res: &VecZnxBackendMut<'_, BE, Rg>,
     res_base2k: usize,
@@ -790,16 +810,17 @@ fn check_rounding<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
 }
 
 fn remainder_limbs<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
-    carry: &RoundingCarry<'_, BE, Rg>,
+    witness: &RoundingWitness<'_, BE, Rg>,
     res_k: usize,
     res_offset: i64,
     size: usize,
     a_base2k: usize,
 ) -> usize {
-    if carry.remainder.is_some() {
-        rounding_remainder_size(res_k, res_offset, size, a_base2k)
-    } else {
-        0
+    match witness {
+        RoundingWitness::Carry(RoundingCarry { remainder: Some(_), .. }) => {
+            rounding_remainder_size(res_k, res_offset, size, a_base2k)
+        }
+        _ => 0,
     }
 }
 
@@ -827,13 +848,15 @@ fn check_rounding_columns<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
     }
 }
 
-/// Checks the whole call before an inverse transform can overwrite a column. The query
-/// belongs to the selected body, including when a test runs the default body directly.
+/// Checks the whole call before an inverse transform can overwrite a column, against `query` without a witness
+/// or with a sum and `carry_query` with a carry. The queries belong to the selected body, including when a test
+/// runs the default body directly.
 ///
 /// # Panics
 ///
 /// On an unsupported degree, invalid operand, rounding parameter or witness, or short witness scratch.
 #[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
 pub fn check_idft_normalize<BE: HalVecZnxDftImpl<Rg>, Rg: Ring>(
     module: &Module<BE>,
     res: &VecZnxBackendMut<'_, BE, Rg>,
@@ -847,6 +870,7 @@ pub fn check_idft_normalize<BE: HalVecZnxDftImpl<Rg>, Rg: Ring>(
     addend: Option<(&VecZnxBackendRef<'_, BE, Rg>, usize)>,
     witness: Option<&RoundingWitness<'_, BE, Rg>>,
     query: fn(&Module<BE>, usize, usize) -> usize,
+    carry_query: fn(&Module<BE>, usize, usize, usize, usize) -> usize,
     scratch: &ScratchArena<'_, BE>,
 ) {
     check_degree::<BE>(module.n(), a.n());
@@ -871,18 +895,16 @@ pub fn check_idft_normalize<BE: HalVecZnxDftImpl<Rg>, Rg: Ring>(
     // A witness requires the published budget before any destructive step.
     let Some(witness) = witness else { return };
     assert_rounding_witness(witness, a.n(), a.size());
-    let mut needed = query(module, res.size(), a.size());
-    if let RoundingWitness::Carry(carry) = witness {
-        let dropped = remainder_limbs(carry, res_k, res_offset, a.size(), a_base2k);
-        needed = needed
-            .checked_add(BE::vec_znx_big_normalize_carry_tmp_bytes(
-                module,
-                res.size(),
-                carry.quotient.0.size(),
-                dropped,
-            ))
-            .expect("IDFT normalization scratch size overflow");
-    }
+    let needed = match witness {
+        RoundingWitness::Sum(..) => query(module, res.size(), a.size()),
+        RoundingWitness::Carry(carry) => carry_query(
+            module,
+            res.size(),
+            a.size(),
+            carry.quotient.0.size(),
+            remainder_limbs(witness, res_k, res_offset, a.size(), a_base2k),
+        ),
+    };
     assert!(scratch.available() >= needed, "vec_znx_idft_normalize: insufficient scratch");
     check_rounding_columns::<BE, Rg>(res, res_col, witness);
     if a.size() != 0 {
@@ -900,6 +922,7 @@ pub fn check_idft_normalize<BE: HalVecZnxDftImpl<Rg>, Rg: Ring>(
 /// that takes the sum, which then holds it, and in scratch otherwise, where a witness that takes the carry has it
 /// from the normalization.
 #[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
 pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
     module: &Module<BE>,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -930,6 +953,7 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
         addend,
         witness.as_ref(),
         vec_znx_idft_normalize_tmp_bytes_derived::<BE, Rg>,
+        vec_znx_idft_normalize_carry_tmp_bytes_derived::<BE, Rg>,
         scratch,
     );
     let carry: Option<RoundingCarry<'_, BE, Rg>> = match witness {
@@ -975,8 +999,7 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
 }
 
 /// `res = normalize(a)` with what `witness` takes of its rounding, for a backend whose kernel writes none: the
-/// carry from normalizations, and the sum, which is the source, from a
-/// copy of it.
+/// carry from normalizations, and the sum, which is the source, from a copy of it.
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
@@ -1007,27 +1030,44 @@ pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
         matches!(witness, RoundingWitness::Carry(_)),
     );
     assert_normalize_witness(&witness, a.n());
-    let dropped = match &witness {
-        RoundingWitness::Carry(carry) => {
-            let dropped = remainder_limbs(carry, res_k, res_offset, a.size(), a_base2k);
-            let needed =
-                vec_znx_big_normalize_carry_tmp_bytes_derived::<BE, Rg>(module, res.size(), carry.quotient.0.size(), dropped);
-            assert!(
-                scratch.available() >= needed,
-                "scratch.available() < vec_znx_big_normalize_carry_tmp_bytes"
-            );
-            dropped
-        }
-        RoundingWitness::Sum(..) => {
-            assert!(
-                scratch.available() >= BE::vec_znx_big_normalize_tmp_bytes(module),
-                "vec_znx_big_normalize: insufficient scratch"
-            );
-            0
-        }
+    let needed = match &witness {
+        RoundingWitness::Carry(carry) => vec_znx_big_normalize_carry_tmp_bytes_derived::<BE, Rg>(
+            module,
+            res.size(),
+            carry.quotient.0.size(),
+            remainder_limbs(&witness, res_k, res_offset, a.size(), a_base2k),
+        ),
+        RoundingWitness::Sum(..) => BE::vec_znx_big_normalize_tmp_bytes(module),
     };
+    assert!(scratch.available() >= needed, "vec_znx_big_normalize: insufficient scratch");
     check_rounding_columns::<BE, Rg>(res, res_col, &witness);
     BE::check_znx_column::<BE::BigWord>(a.data(), a.shape(), a_col);
+    vec_znx_idft_normalize_witness_derived::<BE, Rg>(
+        module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+    );
+}
+
+/// The rounding of `a` with what `witness` takes of it, as [`vec_znx_big_normalize_witness_derived`] writes it,
+/// for an IDFT override whose inverse transform left the sum in `a`. It checks nothing: the override ran
+/// [`check_idft_normalize`] on the whole call before the transform.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn vec_znx_idft_normalize_witness_derived<BE, Rg: Ring>(
+    module: &Module<BE>,
+    res: &mut VecZnxBackendMut<'_, BE, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    a: &VecZnxBigBackendRef<'_, BE, Rg>,
+    a_base2k: usize,
+    a_col: usize,
+    witness: RoundingWitness<'_, BE, Rg>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
+{
+    let dropped = remainder_limbs(&witness, res_k, res_offset, a.size(), a_base2k);
     match witness {
         RoundingWitness::Carry(carry) => vec_znx_big_normalize_carry_derived::<BE, Rg>(
             module, res, res_base2k, res_k, res_offset, res_col, carry, dropped, a, a_base2k, a_col, scratch,
@@ -1043,7 +1083,6 @@ pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
 
 /// The sum `vec_znx_big_normalize` hands over: its source, on the limbs of the witness, zero past those of the
 /// source.
-#[doc(hidden)]
 fn vec_znx_big_sum_witness_derived<BE, Rg: Ring>(
     module: &Module<BE>,
     sum: &mut VecZnxBigBackendMut<'_, BE, Rg>,
@@ -1088,7 +1127,6 @@ where
 /// `res = normalize(a)` and the carry of its rounding, from normalizations: the quotient is the first limbs of
 /// the same rounding with room above its output, of the limbs of the sum that weigh less than one, and the
 /// remainder the normalization of the sum from the limb that holds `res_k` down, less its rounding there.
-#[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
     module: &Module<BE>,

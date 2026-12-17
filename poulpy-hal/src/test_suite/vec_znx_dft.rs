@@ -14,7 +14,8 @@ use crate::{
         VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxDftAdd, VecZnxDftAddAssign, VecZnxDftAlloc,
         VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes, VecZnxDftAutomorphismPlan,
         VecZnxDftCopy, VecZnxDftSub, VecZnxDftSubAssign, VecZnxDftSubNegateAssign, VecZnxDftZero, VecZnxFillUniformSourceAll,
-        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes,
+        VecZnxIdftNormalizeTmpBytes,
     },
     layouts::{
         Module, Ring, RoundingCarry, RoundingWitness, VecZnx, VecZnxOwned, VecZnxShape, VecZnxToBackendMut, VecZnxToBackendRef,
@@ -1156,7 +1157,8 @@ where
         + VecZnxBigAlloc<BE>
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
-        + VecZnxBigNormalizeCarryTmpBytes,
+        + VecZnxBigNormalizeCarryTmpBytes
+        + VecZnxIdftNormalizeCarryTmpBytes,
 {
     let mut source = Source::new([2u8; 32]);
 
@@ -1165,8 +1167,11 @@ where
     module.vec_znx_fill_uniform_source_all(8, 8, &mut addend, &mut source);
     let before = BE::to_host_bytes(addend.data());
     for with_addend in [false, true] {
-        check_empty_normalize::<BE, Rg>(module, n, |res, offset, witness, carry_bytes| {
-            let bytes = module.vec_znx_idft_normalize_tmp_bytes(res.size(), 0) + carry_bytes.unwrap_or(0);
+        check_empty_normalize::<BE, Rg>(n, |res, offset, witness, carry| {
+            let bytes = carry.map_or_else(
+                || module.vec_znx_idft_normalize_tmp_bytes(res.size(), 0),
+                |(quotient, remainder)| module.vec_znx_idft_normalize_carry_tmp_bytes(res.size(), 0, quotient, remainder),
+            );
             let add = vec_znx_backend_ref::<BE, Rg>(&addend);
             module.vec_znx_idft_normalize(
                 res,
@@ -1298,10 +1303,10 @@ where
                     let res_k = res_size * res_base2k;
                     let dropped = rounding_remainder_size(res_k, res_offset, a_size, base2k);
                     for with_remainder in [true, false] {
-                        let carry_bytes =
-                            module.vec_znx_big_normalize_carry_tmp_bytes(res_size, 2, if with_remainder { dropped } else { 0 });
+                        let remainder_size = if with_remainder { dropped } else { 0 };
+                        let carry_bytes = module.vec_znx_big_normalize_carry_tmp_bytes(res_size, 2, remainder_size);
                         let mut scratch_carrying: PoisonedArena<BE> =
-                            poisoned_arena(module.vec_znx_idft_normalize_tmp_bytes(res_size, a_size) + carry_bytes);
+                            poisoned_arena(module.vec_znx_idft_normalize_carry_tmp_bytes(res_size, a_size, 2, remainder_size));
                         let mut scratch_carry: PoisonedArena<BE> = poisoned_arena(carry_bytes);
                         let mut carried = Vec::new();
                         for fused in [true, false] {
@@ -1413,8 +1418,8 @@ where
     if let Some(short) = bytes.checked_sub(1) {
         reject(RoundingWitness::Sum(sum.to_backend_mut(), 0), short, "insufficient scratch");
     }
-    let carry_bytes = module.vec_znx_big_normalize_carry_tmp_bytes(3, 1, 2);
-    if let Some(short) = (bytes + carry_bytes).checked_sub(1) {
+    let carry_bytes = module.vec_znx_idft_normalize_carry_tmp_bytes(3, 3, 1, rounding_remainder_size(3 * base2k, -1, 3, base2k));
+    if let Some(short) = carry_bytes.checked_sub(1) {
         let carry = RoundingCarry {
             quotient: (vec_znx_backend_mut::<BE, Rg>(&mut q), 0),
             remainder: Some((vec_znx_backend_mut::<BE, Rg>(&mut r), 0)),
@@ -1442,7 +1447,8 @@ pub fn test_vec_znx_idft_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: c
         + VecZnxBigAlloc<BR>
         + VecZnxBigNormalize<BR, Rg>
         + VecZnxBigNormalizeTmpBytes
-        + VecZnxBigNormalizeCarryTmpBytes,
+        + VecZnxBigNormalizeCarryTmpBytes
+        + VecZnxIdftNormalizeCarryTmpBytes,
     Module<BT>: VecZnxDftAlloc<BT>
         + VecZnxDftApply<BT, Rg>
         + VecZnxIdftApply<BT, Rg>
@@ -1453,7 +1459,8 @@ pub fn test_vec_znx_idft_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: c
         + VecZnxBigAlloc<BT>
         + VecZnxBigNormalize<BT, Rg>
         + VecZnxBigNormalizeTmpBytes
-        + VecZnxBigNormalizeCarryTmpBytes,
+        + VecZnxBigNormalizeCarryTmpBytes
+        + VecZnxIdftNormalizeCarryTmpBytes,
 {
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());

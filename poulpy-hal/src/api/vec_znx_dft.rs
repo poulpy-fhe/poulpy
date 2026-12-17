@@ -108,9 +108,29 @@ pub trait VecZnxIdftApply<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxIdftNormalizeTmpBytes {
     /// Returns the budget for [`VecZnxIdftNormalize`] without a witness or with a sum.
-    /// For a carry requested by the caller or a tap, add the bytes from
-    /// [`VecZnxBigNormalizeCarryTmpBytes`](crate::api::VecZnxBigNormalizeCarryTmpBytes).
+    /// For a carry, use [`VecZnxIdftNormalizeCarryTmpBytes`].
     fn vec_znx_idft_normalize_tmp_bytes(&self, res_size: usize, a_size: usize) -> usize;
+}
+
+/// Scratch size of the inverse DFT fused with normalization that hands over its carry.
+///
+/// ```text
+/// op         vec_znx_idft_normalize_carry_tmp_bytes(res_size, a_size, quotient_size, remainder_size)
+/// class      support
+/// mutation   none
+/// domain     res_size, a_size: the destination's and the source's limb counts; quotient_size, remainder_size: as vec_znx_big_normalize_carry_tmp_bytes takes them
+/// ensures    returns the scratch bytes required by vec_znx_idft_normalize with a witness that takes the carry, for these limb counts
+/// test       test_vec_znx_idft_normalize
+/// ```
+pub trait VecZnxIdftNormalizeCarryTmpBytes {
+    /// Returns the scratch byte size that [`VecZnxIdftNormalize`] requires with a carry of these limb counts.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        &self,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize;
 }
 
 /// Inverse DFT of a DFT-domain vector fused with normalization into a coefficient-domain vector, clobbering the selected source column.
@@ -121,10 +141,10 @@ pub trait VecZnxIdftNormalizeTmpBytes {
 /// mutation   out-of-place
 /// definition with s the column of a.size() limbs s[t] = idft(old(a))[a_col,t] + addend_limb(addend,t): res[res_col] = canon([[s]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); with a witness Sum(w, w_col), w[w_col,t] = s[t] for 0 <= t < a.size(); with a witness Carry(carry), the columns of carry are what vec_znx_big_normalize writes there for the rounding of s; a[a_col] is unspecified afterwards; columns of res other than res_col, of a other than a_col and of a witness other than those named are unchanged
 /// domain     res: a VecZnx; a: a VecZnxDft taken mutably; addend: an optional VecZnx column read at a_base2k; witness: optional, the sum on a VecZnxBig column of a.size() limbs, or the carry on the columns vec_znx_big_normalize takes; all operands have the degree N of the call; res_k <= res.size() * res_base2k; normalization input and radix bounds apply, and those of vec_znx_big_normalize with a carry
-/// requires   scratch >= vec_znx_idft_normalize_tmp_bytes(res.size(), a.size()), and with a carry vec_znx_big_normalize_carry_tmp_bytes(res.size(), m, R with a remainder and 0 without) more, as vec_znx_big_normalize names them
+/// requires   scratch >= vec_znx_idft_normalize_tmp_bytes(res.size(), a.size()) without a witness or with a sum, and scratch >= vec_znx_idft_normalize_carry_tmp_bytes(res.size(), a.size(), m, R with a remainder and 0 without) with a carry, m and R as vec_znx_big_normalize names them
 /// ensures    the inverse-transformed source and the first a.size() limbs of the optional addend are read at a_base2k, scaled by 2^res_offset, rounded once at precision res_k, and represented canonically at res_base2k modulo 1; a sum witness holds the sum that is rounded, limb for limb, as vec_znx_idft_apply then vec_znx_big_add_small_assign leave it; res is the same with and without a witness
 /// fallback   inverse-transform into an a.size()-limb VecZnxBig, the column of a sum witness when there is one, add the optional selected column, then normalize with res_offset, with the carry when a witness takes it
-/// override   allowed, with vec_znx_idft_normalize_tmp_bytes
+/// override   allowed, with vec_znx_idft_normalize_tmp_bytes and vec_znx_idft_normalize_carry_tmp_bytes
 /// test       test_vec_znx_idft_normalize, test_vec_znx_idft_normalize_derived
 /// ```
 pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {

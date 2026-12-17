@@ -1530,7 +1530,8 @@ where
     ) {
         $crate::__private::poulpy_hal::oep::check_idft_normalize::<Self, Rg>(
             module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness.as_ref(),
-            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes, scratch,
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes, scratch,
         );
         let n = a.n();
         let cols = a.cols();
@@ -1568,7 +1569,7 @@ where
         let a_shape = a.shape();
         if let Some(witness) = witness {
             let big: $crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
-            return $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_witness_derived::<Self, Rg>(
+            return $crate::__private::poulpy_hal::oep::vec_znx_idft_normalize_witness_derived::<Self, Rg>(
                 module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness, scratch,
             );
         }

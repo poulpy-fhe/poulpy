@@ -126,6 +126,11 @@
 //!   `# Sampling laws` defines.
 //! - `addend_limb(None,j) = 0`, while `addend_limb(Some((a,c)),j) = a[c,j]`
 //!   denotes a limb of an optional selected-column addend.
+//! - `rounding_remainder_size(k,o,L,b)` is the limb count, at radix width `b`,
+//!   of the bits a rounding at precision `k` drops from a sum of `L` limbs
+//!   scaled by `2^o`: with `B = b*L - o`, it is `0` when `B <= k` and
+//!   `ceil(B/b) - ceil(k/b) + 1` otherwise
+//!   ([`rounding_remainder_size`](crate::layouts::rounding_remainder_size)).
 //! - `terms[t]` is term `t` of a convolution list, with fields `a`, `a_col`,
 //!   `b` and `b_col` naming its prepared operands and selected columns, and
 //!   `b_galois`, the Galois element read on `b`.

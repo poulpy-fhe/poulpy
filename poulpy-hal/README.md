@@ -93,10 +93,10 @@ An encoder calls `Backend::declare_encoded` with `EncodedRole::Constant` for fix
 
 #### Rounding witnesses
 
-Pass `None` before scratch to normalize without requesting a witness. A tap can request one through `Tap::witness`. A call with two requests is rejected. A witnessed call checks operand and witness shapes, rounding parameters, scratch and the storage of the selected columns before writing or consuming the transform. Backends can override `Backend::check_znx_column` for alignment and address limits. Host backends with ordinary word layouts can use `VecZnxShape::check_host_column`.
+Pass `None` before scratch to normalize without requesting a witness. A tap can request one through `Tap::witness`, which returns a `TapWitness`: a sum runs on the caller's scratch, and a carry brings an arena of the tap of `RoundingShape::carry_tmp_bytes`, on which the normalization runs. A call with two requests is rejected. A witnessed call checks operand and witness shapes, rounding parameters, scratch and the storage of the selected columns before writing or consuming the transform. Backends can override `Backend::check_znx_column` for alignment and address limits. Host backends with ordinary word layouts can use `VecZnxShape::check_host_column`.
 
 - `RoundingWitness::Sum` uses the ordinary scratch query. Wide normalization copies the logical input column and zero-extends or truncates it. IDFT normalization writes the inverse plus the optional addend into a dense column of the input limb count.
-- `RoundingWitness::Carry` takes a quotient and an optional remainder. Use `vec_znx_big_normalize_carry_tmp_bytes` with the result and quotient sizes and the full `rounding_remainder_size`, or zero if omitting the remainder. For a fused IDFT, add `vec_znx_idft_normalize_tmp_bytes`. The carry source radix must be in `1..=62`.
+- `RoundingWitness::Carry` takes a quotient and an optional remainder. Use `vec_znx_big_normalize_carry_tmp_bytes` with the result and quotient sizes and the full `rounding_remainder_size`, or zero if omitting the remainder. For a fused IDFT, use `vec_znx_idft_normalize_carry_tmp_bytes`, which also takes the source limb count. The carry source radix must be in `1..=62`.
 
 ---------
 
@@ -104,7 +104,7 @@ Pass `None` before scratch to normalize without requesting a witness. A tap can 
 
 `sampling` defines secret distributions and noise laws, with entry checks in `Distribution::check_fill` and `Noise::check_add`. The `api` documentation specifies the draws for a given PRNG, seed, law and degree. `prng` provides the `PRNG` trait, the `ChaCha8` implementation and the stream length `STREAM_CHUNK`.
 
-`PRNGId::Poseidon2` reserves an identifier. No in-tree backend implements its streams. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` before creating a CPU or oracle module. The GPU backend implements sampling only for `ChaCha8`.
+HAL names a PRNG by its `PRNGId` and implements the streams of `ChaCha8` only. `PRNGId::Poseidon2` names Poseidon2 over the Goldilocks field at width 12: the oracle backend defines its streams and samples under it, and a backend that samples under it checks its draws against the oracle. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` before creating a module, and a backend refuses a PRNG it does not sample under with `prng::refuse_prng`. The other in-tree backends sample under `ChaCha8` only.
 
 ---------
 

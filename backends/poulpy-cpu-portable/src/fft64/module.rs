@@ -16,7 +16,7 @@ use std::ptr::NonNull;
 
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, Host, Ring},
+    layouts::{Backend, Host, Ring, VecZnxShape},
 };
 
 use crate::kernels::fft64::module::{FFT64HandleFactory, FFT64Plan, FFT64PlanNew, FFTHandleProvider};
@@ -99,7 +99,7 @@ impl Backend for FFT64Portable {
         buf.len()
     }
 
-    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: poulpy_hal::layouts::VecZnxShape, col: usize) {
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
         shape.check_host_column::<W>(view, col);
     }
 

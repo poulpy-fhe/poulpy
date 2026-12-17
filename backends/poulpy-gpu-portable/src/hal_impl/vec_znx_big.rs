@@ -6,7 +6,7 @@ use poulpy_hal::{
     oep::{
         HalSamplingImpl, HalVecZnxBigImpl, vec_znx_big_normalize_carry_tmp_bytes_derived, vec_znx_big_normalize_witness_derived,
     },
-    prng::{ChaCha8, PRNGId},
+    prng::{ChaCha8, PRNGId, refuse_prng},
     sampling::Noise,
     source::PrivateSeed,
 };
@@ -14,7 +14,6 @@ use poulpy_hal::{
 use super::operand::{
     automorphism_map, big_column_mut, big_column_ref, column_mut, column_ref, empty_like, permute_assign, scalar_column,
 };
-use super::sampling::UNSAMPLED;
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
@@ -303,7 +302,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
-            PRNGId::Poseidon2 => unreachable!("{UNSAMPLED}"),
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
         }
     }
 }

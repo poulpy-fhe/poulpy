@@ -23,6 +23,7 @@ use poulpy_hal::{
 };
 
 use crate::{
+    Poseidon2,
     backend::Oracle,
     embed::{with_vec_znx, with_vec_znx_big},
     family::{DFTFamily, Int},
@@ -30,9 +31,6 @@ use crate::{
     normalize::{normalize, normalize_assign},
     ring::{self, OracleRing},
 };
-
-/// A module of the oracle samples under ChaCha8 alone: it implements no Poseidon2 stream.
-const NO_POSEIDON2: &str = "poulpy-cpu-oracle does not sample under Poseidon2";
 
 /// `res = X^p a` in `Z[X]/(X^n + 1)`.
 fn rotate(p: i64, res: &mut [i64], a: &[i64]) {
@@ -72,7 +70,9 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
             }
-            PRNGId::Poseidon2 => panic!("{NO_POSEIDON2}"),
+            PRNGId::Poseidon2 => {
+                <Self as HalSamplingImpl<Poseidon2, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+            }
         }
     }
 }
@@ -299,7 +299,9 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
-            PRNGId::Poseidon2 => panic!("{NO_POSEIDON2}"),
+            PRNGId::Poseidon2 => {
+                <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
         }
     }
 }
@@ -611,7 +613,9 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
-            PRNGId::Poseidon2 => panic!("{NO_POSEIDON2}"),
+            PRNGId::Poseidon2 => {
+                <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
         }
     }
 }

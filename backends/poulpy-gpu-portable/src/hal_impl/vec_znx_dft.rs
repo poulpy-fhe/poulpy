@@ -1,11 +1,12 @@
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::{
+    api::ScratchArenaTakeVecZnxBig,
     layouts::{
-        Backend, MaxBase2k, Module, PrimeSet, Ring, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig,
+        MaxBase2k, Module, PrimeSet, Ring, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
         VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, check_degree,
         vec_znx_big_backend_ref_from_mut,
     },
-    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize},
+    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize, vec_znx_idft_normalize_witness_derived},
 };
 
 use super::operand::{all_dft_blocks, big_column_mut, column_mut, column_ref, dft_column_mut, dft_column_ref, empty_dft_like};
@@ -233,6 +234,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
             addend,
             witness.as_ref(),
             <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_tmp_bytes,
+            <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_carry_tmp_bytes,
             scratch,
         );
         // The addend is truncated to the input length, so an empty inverse
@@ -257,37 +259,49 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
             return;
         };
 
-        // Reconstruct directly into the caller's sum. A carry needs one device column,
-        // guarded by with_temp until the last read, including on unwind.
-        let mut finish = |big: VecZnxBigBackendMut<'_, Self, R>, col, carry| {
-            let dst = big_column_mut(&big, col).expect("vec_znx_idft_normalize: sum holds no storage");
+        // The inverse lands in the caller's sum, or for a carry in a column carved from scratch, which the carry
+        // query counts.
+        let inverse_into = |big: &VecZnxBigBackendMut<'_, Self, R>, col| {
+            let dst = big_column_mut(big, col).expect("vec_znx_idft_normalize: sum holds no storage");
             inverse::<RT>(tables, &a, &a, a.size);
             to_big::<RT>(tables, &dst, &a);
             if let Some(add) = &addend {
                 lincomb::<RT>(&dst, dst.size.min(add.size), Term::plus(&dst), Term::plus(add));
             }
-            Self::vec_znx_big_normalize(
-                module,
-                res,
-                res_base2k,
-                res_k,
-                res_offset,
-                res_col,
-                &vec_znx_big_backend_ref_from_mut(&big),
-                a_base2k,
-                col,
-                carry,
-                scratch,
-            );
         };
         match witness {
-            RoundingWitness::Sum(sum, col) => finish(sum, col, None),
-            RoundingWitness::Carry(_) => {
-                let bytes = Self::vec_znx_big_bytes_of(a.n, 1, a.size);
-                handle(module).with_temp(bytes, |temp| {
-                    finish(VecZnxBig::from_data(temp.view_mut(), a.n, 1, a.size), 0, Some(witness));
-                    temp.wipe();
-                });
+            RoundingWitness::Sum(sum, col) => {
+                inverse_into(&sum, col);
+                Self::vec_znx_big_normalize(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &vec_znx_big_backend_ref_from_mut(&sum),
+                    a_base2k,
+                    col,
+                    None,
+                    scratch,
+                );
+            }
+            RoundingWitness::Carry(carry) => {
+                let (big, mut rest) = scratch.borrow().take_vec_znx_big_scratch::<R>(a.n, 1, a.size);
+                inverse_into(&big, 0);
+                vec_znx_idft_normalize_witness_derived::<Self, R>(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &vec_znx_big_backend_ref_from_mut(&big),
+                    a_base2k,
+                    0,
+                    RoundingWitness::Carry(carry),
+                    &mut rest,
+                );
             }
         }
     }

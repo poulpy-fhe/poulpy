@@ -261,7 +261,7 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
                         module, base2k, k, res, res_col, noise, seed,
                     )
                 }
-                ::poulpy_hal::prng::PRNGId::Poseidon2 => panic!("this backend does not sample under Poseidon2"),
+                id @ ::poulpy_hal::prng::PRNGId::Poseidon2 => ::poulpy_hal::prng::refuse_prng(id),
             }
         }
     };

@@ -17,7 +17,7 @@ use poulpy_cpu_portable::kernels::{
 };
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, Host, Ring},
+    layouts::{Backend, Host, Ring, VecZnxShape},
 };
 
 use crate::{
@@ -133,7 +133,7 @@ impl Backend for FFT64Avx {
         buf.len()
     }
 
-    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: poulpy_hal::layouts::VecZnxShape, col: usize) {
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
         shape.check_host_column::<W>(view, col);
     }
 

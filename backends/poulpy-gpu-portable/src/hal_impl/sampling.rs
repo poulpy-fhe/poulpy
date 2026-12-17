@@ -31,10 +31,6 @@ use crate::{
     },
 };
 
-/// Why a module of this backend is never under a PRNG other than ChaCha8: it has no sampler under one, and
-/// `Module::with_prng` builds a module under a PRNG the backend samples under.
-pub(super) const UNSAMPLED: &str = "a module of this backend samples under ChaCha8 alone";
-
 /// The device form of a Gaussian, built once per module and sigma.
 enum GaussianPlan<RT: GpuRuntime> {
     /// The cumulative table of a bound up to 64, four `u32` words per
