@@ -58,10 +58,6 @@ fn scalar_product_kernel(
 /// `res[j][i] = a[j][i] * b[i]` for the first `a.n` coefficients of every limb of `res`.
 pub(crate) fn scalar_product<RT: GpuRuntime>(res: &Column, a: &Column, b: &Binding, b_base: u32) {
     assert!(res.words == 2 && a.words == 1);
-    assert!(
-        res.n >= a.n && res.size <= a.size,
-        "vec_znx_big_scalar_product: operand shapes"
-    );
     if res.size == 0 || a.n == 0 {
         return;
     }
@@ -141,10 +137,6 @@ pub(crate) fn col_weighted_sum<RT: GpuRuntime>(
     coeffs: usize,
 ) {
     assert!(res.words == 2 && a_col0.words == 1);
-    assert!(
-        coeffs <= a_col0.n.min(res.n) && res.size <= a_col0.size,
-        "vec_znx_big_col_weighted_sum: operand shapes"
-    );
     if res.size == 0 || res.n == 0 {
         return;
     }
@@ -208,10 +200,6 @@ fn inner_sum_kernel(
 /// `res[j][res_coeff] = sum_i a[j][i]` for every limb of `res`.
 pub(crate) fn inner_sum<RT: GpuRuntime>(res: &Column, res_coeff: usize, a: &Column) {
     assert!(res.words == 2 && a.words == 2);
-    assert!(
-        res_coeff < res.n && res.size <= a.size,
-        "vec_znx_big_inner_sum: operand shapes"
-    );
     if res.size == 0 {
         return;
     }

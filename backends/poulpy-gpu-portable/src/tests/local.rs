@@ -11,15 +11,16 @@ use poulpy_hal::{
     AlignedBuf,
     api::{
         CnvOps, CnvPVecAlloc, ScratchArenaTakeVecZnx, ScratchOwnedAlloc, VecZnxAdd, VecZnxAddNoise, VecZnxBigAdd,
-        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes,
-        VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftAdd, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply,
-        VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy, VecZnxFillUniformSource, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes,
-        VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
+        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigFromSmall, VecZnxBigNegate, VecZnxBigNormalize,
+        VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxCIEmbed, VecZnxCITrace, VecZnxCopy, VecZnxDftAdd,
+        VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy,
+        VecZnxFillUniformSource, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
+        VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes, VecZnxNegate, VmpPMatAlloc,
+        VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
         Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchOwned,
-        Standard, VecZnx, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
+        Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
         VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView, rounding_remainder_size,
     },
     sampling::Noise,
@@ -2612,4 +2613,174 @@ fn empty_results_refuse_operand_columns_out_of_range() {
             module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &a_dft, 2, &a_dft, 0)
         });
     }
+}
+
+/// An empty operand keeps the degree and limb count of its layout: a request they make invalid is refused and
+/// leaves the destination as it was, whether the empty operand has storage or none.
+#[test]
+fn empty_operands_are_checked_on_their_layout() {
+    let module = Module::<Gpu>::new(16);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_gadget_decompose_tmp_bytes());
+    macro_rules! refuses {
+        ($dst:ident, $op:expr, $name:literal) => {{
+            let before = Gpu::to_host_bytes($dst.data());
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| $op)).is_err(),
+                "{} accepted an invalid request",
+                $name
+            );
+            assert!(before == Gpu::to_host_bytes($dst.data()), "{} wrote before refusing", $name);
+        }};
+    }
+    for bytes in [256, 0] {
+        let a = VecZnx::<_, i64, Standard>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+        let a_ci = VecZnx::<_, i64, ConjugateInvariant>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+        let a_big = VecZnxBigOwned::<Gpu, Standard>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+
+        // A decomposition writes a nonzero number of limbs.
+        let mut empty = VecZnx::<_, i64, Standard>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+        let source = module.vec_znx_alloc::<Standard>(8, 1, 1);
+        refuses!(
+            empty,
+            module.vec_znx_gadget_decompose(
+                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut empty),
+                0,
+                &vec_znx_backend_ref::<Gpu, Standard>(&source),
+                0,
+                8,
+                8,
+                &mut scratch.arena()
+            ),
+            "vec_znx_gadget_decompose"
+        );
+
+        // A negation is between equal degrees.
+        let mut res = VecZnx::<_, i64, Standard>::from_data(Gpu::from_host_bytes(&[0x5a; 128]), 16, 1, 1);
+        refuses!(
+            res,
+            module.vec_znx_negate(
+                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
+                0,
+                &vec_znx_backend_ref::<Gpu, Standard>(&a),
+                0
+            ),
+            "vec_znx_negate"
+        );
+        let mut res_big = VecZnxBigOwned::<Gpu, Standard>::from_data(Gpu::from_host_bytes(&[0x5a; 256]), 16, 1, 1);
+        refuses!(
+            res_big,
+            module.vec_znx_big_negate(&mut res_big.to_backend_mut(), 0, &a_big.to_backend_ref(), 0),
+            "vec_znx_big_negate"
+        );
+
+        // The ring maps are between degrees `2n` and `n`.
+        let mut res = VecZnx::<_, i64, Standard>::from_data(Gpu::from_host_bytes(&[0x5a; 64]), 8, 1, 1);
+        refuses!(
+            res,
+            module.vec_znx_ci_embed(
+                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
+                0,
+                &vec_znx_backend_ref::<Gpu, ConjugateInvariant>(&a_ci),
+                0
+            ),
+            "vec_znx_ci_embed"
+        );
+        let mut res_ci = VecZnx::<_, i64, ConjugateInvariant>::from_data(Gpu::from_host_bytes(&[0x5a; 64]), 8, 1, 1);
+        refuses!(
+            res_ci,
+            module.vec_znx_ci_trace(
+                &mut vec_znx_backend_mut::<Gpu, ConjugateInvariant>(&mut res_ci),
+                0,
+                &vec_znx_backend_ref::<Gpu, Standard>(&a),
+                0
+            ),
+            "vec_znx_ci_trace"
+        );
+    }
+}
+
+/// `limbs` wide limbs of degree one on the device, the last holding `last`, the others zero.
+fn wide_source(limbs: usize, first: i128) -> VecZnxBigOwned<Gpu, Standard> {
+    let mut data = Gpu::alloc_zeroed_bytes(limbs * 16);
+    Gpu::copy_from_host(&mut data, &first.to_ne_bytes());
+    VecZnxBigOwned::<Gpu, Standard>::from_data(data, 1, 1, limbs)
+}
+
+/// A normalization that drops `2^32` bits below its precision drops them all, with or without what a witness
+/// takes: the counts of the walk do not wrap at 32 bits.
+#[test]
+#[ignore = "full size: a source of 1 GiB"]
+fn normalize_drops_more_than_32_bits_of_counts() {
+    let module = Module::<Gpu>::new(16);
+    let limbs = ((1usize << 32) + 8).div_ceil(62);
+    let offset = 62 * limbs - (1usize << 32) - 8;
+    let first = 1i128 << (62 - offset - 8);
+    let a = wide_source(limbs, first);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(0);
+    for mode in 0..3 {
+        let mut out = module.vec_znx_alloc::<Standard>(1, 1, 1);
+        let mut sum = module.vec_znx_big_alloc::<Standard>(1, 1, 1);
+        let mut quotient = module.vec_znx_alloc::<Standard>(1, 1, 1);
+        let witness = match mode {
+            0 => None,
+            1 => Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)),
+            _ => Some(RoundingWitness::Carry(RoundingCarry {
+                quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
+                remainder: None,
+            })),
+        };
+        module.vec_znx_big_normalize(
+            &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
+            8,
+            8,
+            offset as i64,
+            0,
+            &a.to_backend_ref(),
+            62,
+            0,
+            witness,
+            &mut scratch.arena(),
+        );
+        // `first` weighs `2^-8` once scaled: one digit at radix and precision 8.
+        assert_eq!(download_vec_znx::<Gpu, Standard>(&out).at(0, 0)[0], 1, "mode {mode}");
+        if mode == 1 {
+            let sum = Gpu::to_host_bytes(sum.data());
+            assert_eq!(
+                i128::from_ne_bytes(sum[..16].try_into().unwrap()),
+                first,
+                "the sum is the source"
+            );
+        }
+    }
+}
+
+/// A normalization that inserts `2^32` zero bits below its source inserts them all.
+#[test]
+#[ignore = "full size: a destination of 529 MiB"]
+fn normalize_inserts_more_than_32_bits_of_counts() {
+    let module = Module::<Gpu>::new(16);
+    let precision = (1usize << 32) + 62;
+    let a = wide_source(1, 1);
+    let mut out = module.vec_znx_alloc::<Standard>(1, 1, precision.div_ceil(62));
+    let mut quotient = module.vec_znx_alloc::<Standard>(1, 1, 1);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(0);
+    module.vec_znx_big_normalize(
+        &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
+        62,
+        precision,
+        0,
+        0,
+        &a.to_backend_ref(),
+        62,
+        0,
+        Some(RoundingWitness::Carry(RoundingCarry {
+            quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
+            remainder: None,
+        })),
+        &mut scratch.arena(),
+    );
+    // The source weighs `2^-62`: the leading limb of the output is its digit.
+    let mut leading = [0u8; 8];
+    Gpu::copy_to_host(out.data(), &mut leading);
+    assert_eq!(i64::from_ne_bytes(leading), 1);
 }

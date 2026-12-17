@@ -10,13 +10,15 @@ use poulpy_hal::{
 };
 
 use super::operand::{
-    TakenColumns, automorphism_map, big_column_mut, big_column_ref, column_mut, column_ref, empty_like, permute_assign,
-    scalar_column,
+    TakenColumns, automorphism_map, big_column_mut, big_column_ref, check_embedding, column_mut, column_ref, empty_like,
+    permute_assign, scalar_column,
 };
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
-    znx::{Column, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product},
+    znx::{
+        Column, Term, check_normalize, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product,
+    },
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
@@ -26,7 +28,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
         let a_column = column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let a = a_column.unwrap_or_else(|| empty_like(&res));
@@ -42,7 +44,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         b: &VecZnxBigBackendRef<'_, Self, R>,
         b_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
+        check_embedding(res.shape(), b.shape());
         let a_column = big_column_ref(a, a_col);
         let b_column = big_column_ref(b, b_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
@@ -58,7 +61,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBigBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
         let a_column = big_column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let Some(a) = a_column else { return };
@@ -72,7 +75,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
         let a_column = column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let Some(a) = a_column else { return };
@@ -88,7 +91,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         b: &VecZnxBigBackendRef<'_, Self, R>,
         b_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
+        check_embedding(res.shape(), b.shape());
         let a_column = big_column_ref(a, a_col);
         let b_column = big_column_ref(b, b_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
@@ -104,7 +108,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBigBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
         let a_column = big_column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let Some(a) = a_column else { return };
@@ -118,7 +122,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBigBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
         let a_column = big_column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let a = a_column.unwrap_or_else(|| empty_like(&res));
@@ -132,7 +136,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
         let a_column = column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let Some(a) = a_column else { return };
@@ -146,7 +150,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_embedding(res.shape(), a.shape());
         let a_column = column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let a = a_column.unwrap_or_else(|| empty_like(&res));
@@ -163,10 +167,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
     ) {
         poulpy_hal::layouts::assert_dense(res, "vec_znx_big_inner_sum");
         poulpy_hal::layouts::assert_dense(a, "vec_znx_big_inner_sum");
-        // Every operand is looked up, and checked, before an empty one returns.
+        assert!(
+            res_coeff < res.n() && res.size() <= a.size(),
+            "vec_znx_big_inner_sum: operand shapes"
+        );
         let a_column = big_column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_like(&res));
+        let a = a_column.expect("a supplies every result limb");
         inner_sum::<RT>(&res, res_coeff, &a);
     }
 
@@ -190,17 +197,26 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
             weights_col < weights.cols(),
             "vec_znx_big_col_weighted_sum: weights_col out of range"
         );
-        // Every operand is looked up, and checked, before an empty one returns.
+        assert!(
+            coeffs <= a.n().min(res.n()) && res.size() <= a.size(),
+            "vec_znx_big_col_weighted_sum: operand shapes"
+        );
+        if cols == 0 {
+            // The empty sum is zero even when `a` has no column 0.
+            if let Some(res) = big_column_mut(res, res_col) {
+                lincomb::<RT>(&res, res.size, Term::zero(&res), Term::zero(&res));
+            }
+            return;
+        }
         let a_column = column_ref(a, 0);
-        let weights_column = scalar_column(weights, weights_col);
+        let weights = scalar_column(weights, weights_col).expect("a nonempty sum has weights");
         // The kernel reads columns `0..cols`: the last one is checked against the storage as column 0 is.
-        if cols > 0 {
+        if cols > 1 {
             let _ = column_ref(a, cols - 1);
         }
         let Some(res) = big_column_mut(res, res_col) else { return };
         let a_col_stride = a.shape().n_full() as u32;
-        let a0 = a_column.unwrap_or_else(|| empty_like(&res));
-        let weights = weights_column.unwrap_or_else(|| empty_like(&res));
+        let a0 = a_column.expect("a supplies every result limb");
         col_weighted_sum::<RT>(&res, &a0, a_col_stride, &weights.binding, weights.base, cols, coeffs);
     }
 
@@ -217,7 +233,10 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         poulpy_hal::layouts::assert_dense(a, "vec_znx_big_scalar_product");
         assert!(b.n() == a.n(), "operand degree differs from the result degree");
         assert!(b_col < b.cols(), "vec_znx_big_scalar_product: b_col out of range");
-        // Every operand is looked up, and checked, before an empty one returns.
+        assert!(
+            res.n() >= a.n() && res.size() <= a.size(),
+            "vec_znx_big_scalar_product: operand shapes"
+        );
         let a_column = column_ref(a, a_col);
         let b_column = scalar_column(b, b_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
@@ -233,11 +252,10 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBigBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        assert!(a.n() == res.n(), "operand degree differs from the result degree");
         let a_column = big_column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let a = a_column.unwrap_or_else(|| empty_like(&res));
-        assert!(a.n == res.n, "operand degree differs from the result degree");
         lincomb::<RT>(&res, res.size, Term::minus(&a), Term::zero(&a));
     }
 
@@ -263,6 +281,9 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         witness: Option<RoundingWitness<'_, Self, R>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if witness.is_none() {
+            check_normalize(res.n(), res.size(), res_base2k, res_k, a.n(), a_base2k, true);
+        }
         let taken = witness.map(|witness| {
             check_big_normalize::<Self, R>(
                 module,
@@ -280,8 +301,9 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
             );
             TakenColumns::of(&witness)
         });
+        let a_column = big_column_ref(a, a_col);
         let source = |like: &Column| {
-            big_column_ref(a, a_col).unwrap_or_else(|| {
+            a_column.unwrap_or_else(|| {
                 let mut empty = empty_like(like);
                 empty.words = 2;
                 empty
@@ -321,11 +343,11 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         poulpy_hal::layouts::assert_dense(res, "vec_znx_big_automorphism");
         poulpy_hal::layouts::assert_dense(a, "vec_znx_big_automorphism");
         assert!(a.n() == res.n(), "operand degree differs from the result degree");
-        // Every operand is looked up, and checked, before an empty one returns.
+        let map = automorphism_map::<R>(k);
         let a_column = big_column_ref(a, a_col);
         let Some(res) = big_column_mut(res, res_col) else { return };
         let a = a_column.unwrap_or_else(|| empty_like(&res));
-        permute::<RT>(&res, &a, automorphism_map::<R>(k));
+        permute::<RT>(&res, &a, map);
     }
 
     fn vec_znx_big_automorphism_assign_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -340,8 +362,9 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
         poulpy_hal::layouts::assert_dense(a, "vec_znx_big_automorphism_assign");
+        let map = automorphism_map::<R>(k);
         let Some(a) = big_column_mut(a, a_col) else { return };
-        permute_assign(module, &a, automorphism_map::<R>(k));
+        permute_assign(module, &a, map);
     }
 
     fn vec_znx_big_add_noise(

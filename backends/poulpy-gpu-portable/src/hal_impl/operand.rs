@@ -11,7 +11,7 @@ use crate::{
     module::handle,
     ntt4x30::{DftColumn, Pmat},
     runtime::{Binding, GpuBuf, GpuMut, GpuRef, GpuRuntime},
-    znx::{CarryColumns, Column, Map, Taken, move_from_temp, permute},
+    znx::{CarryColumns, Column, Map, Taken, gaps, move_from_temp, permute},
 };
 
 type Word = CrtWord<Primes30, u32>;
@@ -165,7 +165,10 @@ pub(crate) fn big_column_mut<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Rin
 /// A DFT-domain vector is dense: limb `j` of column `col` is block `j * cols + col`.
 fn dft_column(binding: Option<Binding>, n: usize, cols: usize, size: usize, col: usize) -> Option<DftColumn> {
     assert!(col < cols, "operand column out of range");
-    let binding = binding?;
+    let Some(binding) = binding else {
+        assert!(size == 0, "device storage shorter than its layout");
+        return None;
+    };
     let block = 4 * n;
     assert_holds::<u32>(&binding, elems(&[cols, size, block]));
     Some(DftColumn {
@@ -299,7 +302,10 @@ pub(crate) fn mat_blocks<D: Bind, Rg: Ring>(a: &MatZnx<D, i64, Rg>) -> Option<Co
 /// Column `col` of a scalar polynomial vector, as a one-limb column.
 pub(crate) fn scalar_column<D: Bind, Rg: Ring>(a: &ScalarZnx<D, i64, Rg>, col: usize) -> Option<Column> {
     assert!(col < a.cols(), "operand column out of range");
-    let binding = a.data().bind()?;
+    if a.n() == 0 {
+        return None;
+    }
+    let binding = a.data().bind().expect("device storage shorter than its layout");
     assert_holds::<u64>(&binding, elems(&[a.cols(), a.n()]));
     Some(Column {
         base: u32::try_from(binding.base::<u64>() as usize + col * a.n())
@@ -351,6 +357,20 @@ pub(crate) fn empty_dft_like(like: &DftColumn) -> DftColumn {
     like.limbs(0, 1, 0)
 }
 
+/// A window cannot be embedded. An empty operand has no column for the
+/// linear combination to check, so validate its degree on the layout.
+pub(super) fn check_embedding(res: VecZnxShape, a: VecZnxShape) {
+    if a.n() != res.n() {
+        assert!(
+            a.is_dense() && a.n().is_power_of_two(),
+            "operand degree does not embed into the result degree"
+        );
+        if res.size() == 0 || a.size() == 0 {
+            gaps(res.n(), a.n(), false);
+        }
+    }
+}
+
 /// An operand with no limbs, bound to `like`'s storage so the launch has a buffer.
 pub(crate) fn empty_like(like: &Column) -> Column {
     Column {
@@ -364,6 +384,7 @@ pub(crate) fn empty_like(like: &Column) -> Column {
 }
 
 pub(crate) fn automorphism_map<R: Ring>(p: i64) -> Map {
+    assert!(p & 1 == 1, "p must be odd");
     if R::CYCLOTOMIC_ORDER_FACTOR == 4 {
         Map::AutomorphismCI { p }
     } else {

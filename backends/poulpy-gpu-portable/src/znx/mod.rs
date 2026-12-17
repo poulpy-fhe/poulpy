@@ -13,10 +13,10 @@ mod products;
 pub(crate) mod sample;
 
 pub(crate) use gadget::gadget_decompose;
-pub(crate) use lincomb::{Term, lincomb, lincomb_decimating};
+pub(crate) use lincomb::{Term, gaps, lincomb, lincomb_decimating};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use normalize::normalize_products;
-pub(crate) use normalize::{CarryColumns, KERNEL_RADIX, Taken, normalize, normalize_residues, normalize_taking};
+pub(crate) use normalize::{CarryColumns, KERNEL_RADIX, Taken, check_normalize, normalize, normalize_residues, normalize_taking};
 pub(crate) use permute::{Map, ci_embed, ci_trace, move_from_temp, permute};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use products::CONST_TERMS;
