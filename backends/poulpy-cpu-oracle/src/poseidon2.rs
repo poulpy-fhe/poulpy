@@ -3,12 +3,19 @@
 use std::{
     array,
     hint::black_box,
-    sync::atomic::{Ordering, compiler_fence},
+    sync::{
+        OnceLock,
+        atomic::{Ordering, compiler_fence},
+    },
 };
 
 use p3_field::PrimeField64;
-use p3_goldilocks::{Goldilocks, Poseidon2Goldilocks, default_goldilocks_poseidon2_12};
-use p3_symmetric::Permutation;
+use p3_goldilocks::{
+    GOLDILOCKS_POSEIDON2_RC_12_EXTERNAL_FINAL, GOLDILOCKS_POSEIDON2_RC_12_EXTERNAL_INITIAL, GOLDILOCKS_POSEIDON2_RC_12_INTERNAL,
+    Goldilocks, Poseidon2ExternalLayerGoldilocks, Poseidon2InternalLayerGoldilocks, poseidon1::GOLDILOCKS_S_BOX_DEGREE,
+};
+use p3_poseidon2::ExternalLayerConstants;
+use p3_symmetric::Permutation as _;
 use poulpy_hal::{
     prng::{PRNG, PRNGId},
     source::PrivateSeed,
@@ -19,6 +26,30 @@ const WIDTH: usize = 12;
 
 /// Elements of a state its block reads: the other four are its capacity.
 const RATE: usize = 8;
+
+/// The permutation on the portable layers of Plonky3, which every target builds alike: its default instance runs
+/// SIMD layers on some.
+type Permutation = p3_poseidon2::Poseidon2<
+    Goldilocks,
+    Poseidon2ExternalLayerGoldilocks<WIDTH>,
+    Poseidon2InternalLayerGoldilocks,
+    WIDTH,
+    GOLDILOCKS_S_BOX_DEGREE,
+>;
+
+/// The permutation, built once: a stream holds no heap memory of its own.
+fn permutation() -> &'static Permutation {
+    static PERMUTATION: OnceLock<Permutation> = OnceLock::new();
+    PERMUTATION.get_or_init(|| {
+        Permutation::new(
+            ExternalLayerConstants::new(
+                GOLDILOCKS_POSEIDON2_RC_12_EXTERNAL_INITIAL.to_vec(),
+                GOLDILOCKS_POSEIDON2_RC_12_EXTERNAL_FINAL.to_vec(),
+            ),
+            GOLDILOCKS_POSEIDON2_RC_12_INTERNAL.to_vec(),
+        )
+    })
+}
 
 /// The first element of the capacity of the state of a block, which tells a stream block apart from the other uses
 /// of the permutation: the others are zero.
@@ -35,8 +66,8 @@ fn wipe<W: Copy + Default>(words: &mut [W]) {
 /// The streams of Poseidon2 over the Goldilocks field, the integers modulo `P = 2^64 - 2^32 + 1`: the definition of
 /// [`PRNGId::Poseidon2`].
 ///
-/// The permutation is the default width-12 instance of Plonky3: the S-box `x^7`, 8 external rounds and 22 internal
-/// ones, the round constants of the Grain LFSR for these parameters.
+/// The permutation is the width-12 Poseidon2 of Plonky3 with its default round constants: the S-box `x^7`, 8 external
+/// rounds and 22 internal ones, the round constants of the Grain LFSR for these parameters.
 ///
 /// The key is the seed read as four words of eight bytes, the lowest byte first, each reduced modulo `P`. Block `j`
 /// of stream `c` is the permutation of the state
@@ -52,7 +83,6 @@ fn wipe<W: Copy + Default>(words: &mut [W]) {
 /// A word is within `2^-64` of uniform, zero being that much likelier than any other value. The key, the counters and
 /// the buffered words are erased when the stream is dropped.
 pub struct Poseidon2 {
-    permutation: Poseidon2Goldilocks<WIDTH>,
     key: [u64; 4],
     stream: u64,
     counter: u64,
@@ -79,7 +109,7 @@ impl Poseidon2 {
             0,
         ]
         .map(Goldilocks::new);
-        self.permutation.permute_mut(&mut state);
+        permutation().permute_mut(&mut state);
         self.words = array::from_fn(|word| state[word].as_canonical_u64() as u32);
         wipe(&mut state);
         self.counter += 1;
@@ -93,7 +123,6 @@ impl PRNG for Poseidon2 {
     fn stream(seed: &PrivateSeed, c: u64) -> Self {
         let (words, _) = seed.as_bytes().as_chunks::<8>();
         Self {
-            permutation: default_goldilocks_poseidon2_12(),
             key: array::from_fn(|word| Goldilocks::new(u64::from_le_bytes(words[word])).as_canonical_u64()),
             stream: c,
             counter: 0,
@@ -128,6 +157,8 @@ impl Drop for Poseidon2 {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::ManuallyDrop;
+
     use poulpy_hal::{
         prng::{PRNG, STREAM_CHUNK},
         source::PrivateSeed,
@@ -211,5 +242,18 @@ mod tests {
         for i in 0..first.len() {
             assert!(!first[..i].contains(&first[i]), "stream {i} repeats an earlier one");
         }
+    }
+
+    #[test]
+    fn test_poseidon2_dropped_stream_holds_the_state_of_stream_zero_of_the_zero_seed() {
+        let mut stream = ManuallyDrop::new(Poseidon2::stream(&PrivateSeed::from([7u8; 32]), 3));
+        stream.next_u64();
+        // SAFETY: the stream is dropped once, and its destructor leaves a valid value and frees nothing, so the
+        // draw below is defined.
+        unsafe { ManuallyDrop::drop(&mut stream) };
+        assert_eq!(
+            stream.next_u64(),
+            Poseidon2::stream(&PrivateSeed::from([0u8; 32]), 0).next_u64()
+        );
     }
 }

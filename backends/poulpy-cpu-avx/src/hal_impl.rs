@@ -27,7 +27,7 @@ use poulpy_hal::{
     },
     oep::{
         HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
-        check_idft_normalize, vec_znx_idft_normalize_witness_derived,
+        check_idft_normalize,
     },
 };
 
@@ -540,6 +540,24 @@ where
         4 * module.n() * size_of::<u64>()
     }
 
+    // The transform's scratch is free again when the carrying normalization runs.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res_size, a_size).max(
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(
+                module,
+                res_size,
+                quotient_size,
+                remainder_size,
+            ),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
@@ -590,8 +608,18 @@ where
         let big_ref: poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> =
             poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), a_shape);
         if let Some(witness) = witness {
-            return vec_znx_idft_normalize_witness_derived::<Self, Rg>(
-                module, res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col, witness, scratch,
+            return Self::vec_znx_big_normalize(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &big_ref,
+                a_base2k,
+                a_col,
+                Some(witness),
+                scratch,
             );
         }
         poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<Self, Rg>(

@@ -10,17 +10,10 @@ use poulpy_hal::{
 
 use super::FFT64PortableRayon;
 
-mod captured {
-    poulpy_cpu_portable::cpu_capture_test_suite! {
-        test_capture_fft64: crate::FFT64PortableRayon, n = 1 << 13, base2k = 12;
-        test_capture_ntt4x30: crate::NTT4x30PortableRayon, n = 1 << 13, base2k = 50;
-    }
-}
-
-mod chacha8_parity {
+mod prng_parity {
     poulpy_cpu_oracle::oracle_prng_test_suite! {
-        test_chacha8_parity_fft64: crate::FFT64PortableRayon, refuses poulpy_cpu_oracle::Poseidon2;
-        test_chacha8_parity_ntt4x30: crate::NTT4x30PortableRayon, refuses poulpy_cpu_oracle::Poseidon2;
+        test_prng_parity_fft64: crate::FFT64PortableRayon, samples poulpy_cpu_portable::Poseidon2;
+        test_prng_parity_ntt4x30: crate::NTT4x30PortableRayon, samples poulpy_cpu_portable::Poseidon2;
     }
 }
 

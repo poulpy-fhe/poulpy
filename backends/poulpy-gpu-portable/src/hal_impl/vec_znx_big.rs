@@ -3,21 +3,20 @@ use poulpy_hal::{
         Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
         VecZnxBigBackendMut, VecZnxBigBackendRef,
     },
-    oep::{
-        HalSamplingImpl, HalVecZnxBigImpl, vec_znx_big_normalize_carry_tmp_bytes_derived, vec_znx_big_normalize_witness_derived,
-    },
+    oep::{HalSamplingImpl, HalVecZnxBigImpl, check_big_normalize},
     prng::{ChaCha8, PRNGId, refuse_prng},
     sampling::Noise,
     source::PrivateSeed,
 };
 
 use super::operand::{
-    automorphism_map, big_column_mut, big_column_ref, column_mut, column_ref, empty_like, permute_assign, scalar_column,
+    TakenColumns, automorphism_map, big_column_mut, big_column_ref, column_mut, column_ref, empty_like, permute_assign,
+    scalar_column,
 };
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
-    znx::{Term, col_weighted_sum, inner_sum, lincomb, normalize, permute, scalar_product},
+    znx::{Column, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product},
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
@@ -234,27 +233,51 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         witness: Option<RoundingWitness<'_, Self, R>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if let Some(witness) = witness {
-            return vec_znx_big_normalize_witness_derived::<Self, R>(
-                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+        let taken = witness.map(|witness| {
+            check_big_normalize::<Self, R>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_base2k,
+                a_col,
+                &witness,
+                <Self as HalVecZnxBigImpl<R>>::vec_znx_big_normalize_carry_tmp_bytes,
+                scratch,
             );
-        }
-        let Some(res) = column_mut(res, res_col) else { return };
-        let a = big_column_ref(a, a_col).unwrap_or_else(|| {
-            let mut empty = empty_like(&res);
-            empty.words = 2;
-            empty
+            TakenColumns::of(&witness)
         });
-        normalize::<RT>(&res, res_base2k, res_k, res_offset, &a, a_base2k);
+        let source = |like: &Column| {
+            big_column_ref(a, a_col).unwrap_or_else(|| {
+                let mut empty = empty_like(like);
+                empty.words = 2;
+                empty
+            })
+        };
+        // The launch that normalizes writes what a witness takes: from the same walk of each coefficient, the
+        // quotient and the remainder of a carry, or the limbs of the sum, which is the source.
+        match taken.flatten() {
+            Some(columns) => {
+                let res = column_mut(res, res_col).unwrap_or_else(|| columns.no_destination());
+                normalize_taking::<RT>(&res, res_base2k, res_k, res_offset, columns.taken(), &source(&res), a_base2k);
+            }
+            None => {
+                let Some(res) = column_mut(res, res_col) else { return };
+                normalize::<RT>(&res, res_base2k, res_k, res_offset, &source(&res), a_base2k);
+            }
+        }
     }
 
     fn vec_znx_big_normalize_carry_tmp_bytes(
-        module: &Module<Self>,
-        res_size: usize,
-        quotient_size: usize,
-        remainder_size: usize,
+        _module: &Module<Self>,
+        _res_size: usize,
+        _quotient_size: usize,
+        _remainder_size: usize,
     ) -> usize {
-        vec_znx_big_normalize_carry_tmp_bytes_derived::<Self, R>(module, res_size, quotient_size, remainder_size)
+        0
     }
 
     fn vec_znx_big_automorphism(

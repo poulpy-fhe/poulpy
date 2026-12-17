@@ -274,8 +274,7 @@ pub(crate) fn to_big<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &Column, d
     if res.size == 0 {
         return;
     }
-    let table = tables.of(res.n);
-    let basis = table.basis.view().binding().expect("transform tables hold storage");
+    let basis = tables.basis_or(res.n, &dft.binding);
     let per_limb = if tables.invariant() { res.n / 2 + 1 } else { res.n };
     let units = per_limb * res.size;
     let bytes = res.n * res.size * 16 + res.n * res.size.min(dft.size) * 16;
@@ -309,8 +308,7 @@ pub(crate) fn to_big_clearing<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &
     if res.size == 0 {
         return;
     }
-    let table = tables.of(res.n);
-    let basis = table.basis.view().binding().expect("transform tables hold storage");
+    let basis = tables.basis_or(res.n, &dft.binding);
     let per_limb = if tables.invariant() { res.n / 2 + 1 } else { res.n };
     let units = per_limb * res.size;
     launch!(

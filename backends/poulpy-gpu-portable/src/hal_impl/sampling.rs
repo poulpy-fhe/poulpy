@@ -134,7 +134,12 @@ fn first_limb(place: &Placement, bound: usize) -> usize {
 fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &PrivateSeed) {
     match noise {
         Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, seed.as_bytes()),
-        Noise::CenteredBinomial { eta } => add_binomial::<RT>(res, place, first_limb(place, eta), eta, seed.as_bytes()),
+        Noise::CenteredBinomial { eta } => {
+            let k = place.size * place.base2k - place.shift;
+            let raw = noise.binomial_in_last_limb(place.base2k, k);
+            let first = if raw { place.size - 1 } else { first_limb(place, eta) };
+            add_binomial::<RT>(res, place, first, raw, eta, seed.as_bytes());
+        }
         Noise::Gaussian { sigma } => match &*gaussian_plan(module, sigma) {
             GaussianPlan::Table { table, entries } => {
                 let binding = table.view().binding().expect("the table holds storage");

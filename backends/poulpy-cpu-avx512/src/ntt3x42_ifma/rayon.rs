@@ -26,7 +26,7 @@ use poulpy_hal::{
     },
     oep::{
         HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
-        check_idft_normalize, vec_znx_big_normalize_witness_derived, vec_znx_idft_normalize_witness_derived,
+        check_idft_normalize,
     },
 };
 
@@ -370,6 +370,16 @@ where
 {
     poulpy_cpu_portable::hal_impl_vec_znx_big_without_normalize!(NTT4x30VecZnxBigDefault, Rg);
 
+    // The walk that normalizes writes the carry: no scratch.
+    fn vec_znx_big_normalize_carry_tmp_bytes(
+        _module: &Module<Self>,
+        _res_size: usize,
+        _quotient_size: usize,
+        _remainder_size: usize,
+    ) -> usize {
+        0
+    }
+
     fn vec_znx_big_normalize(
         module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -383,10 +393,45 @@ where
         witness: Option<RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if let Some(witness) = witness {
-            return vec_znx_big_normalize_witness_derived::<Self, Rg>(
-                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+        if let Some(witness) = &witness {
+            poulpy_hal::oep::check_big_normalize::<Self, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_base2k,
+                a_col,
+                witness,
+                <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+                scratch,
             );
+        }
+        match witness {
+            // The walk that normalizes writes the carry.
+            Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_carry_par::<NTT3x42Ifma, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    poulpy_hal::layouts::RoundingCarry {
+                        quotient: carry.quotient,
+                        remainder: carry.remainder,
+                    },
+                    &base_big_ref::<Rg>(a),
+                    a_base2k,
+                    a_col,
+                );
+            }
+            // The sum is the source.
+            Some(poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
+            }
+            None => {}
         }
         poulpy_cpu_rayon::normalize::vec_znx_big_normalize_par::<NTT3x42Ifma, Self, Rg>(
             res,
@@ -409,6 +454,24 @@ where
 {
     fn vec_znx_idft_normalize_tmp_bytes(module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
         poulpy_cpu_rayon::workers(<Self as poulpy_hal::execution::ScratchWorkers>::IDFT) * 3 * module.n() * size_of::<u64>()
+    }
+
+    // The transform's scratch is free again when the carrying normalization runs.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res_size, a_size).max(
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(
+                module,
+                res_size,
+                quotient_size,
+                remainder_size,
+            ),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -460,8 +523,18 @@ where
                 tmp,
             );
             let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a.shape());
-            return vec_znx_idft_normalize_witness_derived::<Self, Rg>(
-                module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness, scratch,
+            return Self::vec_znx_big_normalize(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &big,
+                a_base2k,
+                a_col,
+                Some(witness),
+                scratch,
             );
         }
         super::vec_znx_dft::idft_normalize_ifma::<_, NTT3x42IfmaRayonExecutor>(

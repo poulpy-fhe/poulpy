@@ -39,23 +39,6 @@ fn test_prng_parity_oracle() {
 }
 
 #[test]
-fn test_capture_oracle() {
-    use poulpy_hal::test_suite::{TestParams, capture::test_capture};
-    let params = TestParams {
-        size: 64,
-        n: 64,
-        base2k: 12,
-    };
-    let fft = Module::<FFT64Oracle>::new(64);
-    test_capture::<_, Standard>(&params, &fft);
-    test_capture::<_, ConjugateInvariant>(&params, &fft);
-    let params = TestParams { base2k: 50, ..params };
-    let ntt = Module::<NTT4x30Oracle>::new(64);
-    test_capture::<_, Standard>(&params, &ntt);
-    test_capture::<_, ConjugateInvariant>(&params, &ntt);
-}
-
-#[test]
 fn test_convolution_by_const_fft64_oracle() {
     let module: Module<FFT64Oracle> = Module::<FFT64Oracle>::new(64);
     test_convolution_by_const::<_, _, Standard>(&module, 8, 17);

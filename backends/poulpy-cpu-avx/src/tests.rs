@@ -1,13 +1,12 @@
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
-mod captured;
-mod chacha8_parity;
 #[cfg(feature = "enable-ckks")]
 mod ckks_tests;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_tests;
 #[cfg(feature = "enable-ckks")]
 mod libm_tests;
+mod prng_parity;
 
 pub(crate) use poulpy_cpu_portable::test_suite::bounded_emulation_params;
 

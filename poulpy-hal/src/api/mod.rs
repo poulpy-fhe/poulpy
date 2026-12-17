@@ -128,9 +128,9 @@
 //!   denotes a limb of an optional selected-column addend.
 //! - `rounding_remainder_size(k,o,L,b)` is the limb count, at radix width `b`,
 //!   of the bits a rounding at precision `k` drops from a sum of `L` limbs
-//!   scaled by `2^o`: with `B = b*L - o`, it is `0` when `B <= k` and
-//!   `ceil(B/b) - ceil(k/b) + 1` otherwise
-//!   ([`rounding_remainder_size`](crate::layouts::rounding_remainder_size)).
+//!   scaled by `2^o`, as
+//!   [`rounding_remainder_size`](crate::layouts::rounding_remainder_size)
+//!   defines it.
 //! - `terms[t]` is term `t` of a convolution list, with fields `a`, `a_col`,
 //!   `b` and `b_col` naming its prepared operands and selected columns, and
 //!   `b_galois`, the Galois element read on `b`.
@@ -275,6 +275,13 @@
 //! A Gaussian law takes `sigma` at its exact binary value, and the discrete
 //! Gaussian of `sigma` gives the integer `z` a weight proportional to
 //! `exp(-z^2/(2*sigma^2))`.
+//!
+//! `noise_limbs(law,seed,n,b,k)` places the draws at precision `k` in `live(k,b)` limbs.
+//! For a centered binomial let `x = eta * 2^pad(k,b)`. If `x < 2^63` and either `k <= b` or
+//! `x + 2^(b-1) <= 2^63`, limb `live(k,b)-1` holds `noise(law,seed,n) * 2^pad(k,b)` and
+//! the others are zero. This adds the raw draw to the accumulator, including any carry out
+//! of that limb. The second bound leaves room to add to a balanced column in a multi-limb flood.
+//! For wider draws and other laws the limbs are `canon(noise(law,seed,n) * 2^-k,b,k,live(k,b))`.
 //!
 //! `noise(noise,seed,n)[i]` is the integer `z` the law of `noise` gives
 //! coefficient `i`:

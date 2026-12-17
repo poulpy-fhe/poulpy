@@ -463,6 +463,39 @@ where
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_big_normalize_carry_default<R, A>(
+        _module: &Module<Self>,
+        res: &mut R,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        carry: poulpy_hal::layouts::RoundingCarry<'_, Self, Rg>,
+        a: &A,
+        a_base2k: usize,
+        a_col: usize,
+        _scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        Self: Backend<BigWord = i64, ZnxWord = i64> + ZnxNormalize,
+        for<'x> Self::BufMut<'x>: HostDataMut,
+        for<'x> Self::BufRef<'x>: HostDataRef,
+        R: VecZnxToBackendMut<Self, Rg>,
+        A: VecZnxBigToBackendRef<Self, Rg>,
+    {
+        crate::kernels::vec_znx_big_normalize::vec_znx_big_normalize_carry_portable::<Self, Rg>(
+            &mut res.to_backend_mut(),
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            carry,
+            &a.to_backend_ref(),
+            a_base2k,
+            a_col,
+        );
+    }
+
     fn vec_znx_big_automorphism_default<R, A>(_module: &Module<Self>, k: i64, res: &mut R, res_col: usize, a: &A, a_col: usize)
     where
         Self: Backend<BigWord = i64, ZnxWord = i64> + ZnxAutomorphism<Rg> + ZnxZero,
@@ -791,6 +824,39 @@ where
             res_k,
             res_offset,
             res_col,
+            &a.to_backend_ref(),
+            a_base2k,
+            a_col,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_big_normalize_carry_default<R, A>(
+        _module: &Module<Self>,
+        res: &mut R,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        carry: poulpy_hal::layouts::RoundingCarry<'_, Self, Rg>,
+        a: &A,
+        a_base2k: usize,
+        a_col: usize,
+        _scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        Self: Backend<BigWord = i128, ZnxWord = i64> + ZnxNormalize,
+        for<'x> Self::BufMut<'x>: HostDataMut,
+        for<'x> Self::BufRef<'x>: HostDataRef,
+        R: VecZnxToBackendMut<Self, Rg>,
+        A: VecZnxBigToBackendRef<Self, Rg>,
+    {
+        crate::kernels::vec_znx_big_normalize::vec_znx_big_normalize_carry_portable::<Self, Rg>(
+            &mut res.to_backend_mut(),
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            carry,
             &a.to_backend_ref(),
             a_base2k,
             a_col,

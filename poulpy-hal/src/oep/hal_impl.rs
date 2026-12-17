@@ -872,16 +872,17 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         scratch: &mut ScratchArena<'_, Self>,
     );
 
-    /// Scratch for plain IDFT normalization or a sum witness. The default body needs
-    /// a wide column plus the larger of the inverse and plain normalization workspaces.
-    /// A carry additionally needs the full carry scratch query.
+    /// Scratch for IDFT normalization without a witness or with a sum. The default body needs a `VecZnxBig` column
+    /// of `a_size` limbs plus the larger of the inverse transform's and the plain normalization's scratch.
     fn vec_znx_idft_normalize_tmp_bytes(module: &Module<Self>, res_size: usize, a_size: usize) -> usize {
         crate::oep::vec_znx_idft_normalize_tmp_bytes_derived::<Self, Rg>(module, res_size, a_size)
     }
 
-    /// Scratch for IDFT normalization with a carry. The default body is the plain query plus
-    /// [`HalVecZnxBigImpl::vec_znx_big_normalize_carry_tmp_bytes`]: the inverse lands in scratch, then the carrying
-    /// normalization runs on the rest.
+    /// Scratch for IDFT normalization with a carry. The default body needs a `VecZnxBig` column of `a_size` limbs
+    /// plus the larger of the inverse transform's scratch and
+    /// [`HalVecZnxBigImpl::vec_znx_big_normalize_carry_tmp_bytes`]. An override that inverts in place, then runs
+    /// [`HalVecZnxBigImpl::vec_znx_big_normalize`] with the carry, needs the larger of its transform's scratch and
+    /// that query.
     fn vec_znx_idft_normalize_carry_tmp_bytes(
         module: &Module<Self>,
         res_size: usize,

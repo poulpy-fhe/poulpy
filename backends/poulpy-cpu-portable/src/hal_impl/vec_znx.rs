@@ -197,7 +197,11 @@ macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
                     ::poulpy_hal::prng::ChaCha8,
                     $ring,
                 >>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed),
-                id @ ::poulpy_hal::prng::PRNGId::Poseidon2 => ::poulpy_hal::prng::refuse_prng(id),
+                ::poulpy_hal::prng::PRNGId::Poseidon2 => {
+                    <Self as ::poulpy_hal::oep::HalSamplingImpl<$crate::Poseidon2, $ring>>::vec_znx_add_noise(
+                        module, base2k, k, res, res_col, noise, seed,
+                    )
+                }
             }
         }
     };
@@ -219,7 +223,11 @@ macro_rules! hal_impl_scalar_znx {
                     ::poulpy_hal::prng::ChaCha8,
                     $ring,
                 >>::scalar_znx_fill_distribution(module, res, res_col, dist, seed),
-                id @ ::poulpy_hal::prng::PRNGId::Poseidon2 => ::poulpy_hal::prng::refuse_prng(id),
+                ::poulpy_hal::prng::PRNGId::Poseidon2 => {
+                    <Self as ::poulpy_hal::oep::HalSamplingImpl<$crate::Poseidon2, $ring>>::scalar_znx_fill_distribution(
+                        module, res, res_col, dist, seed,
+                    )
+                }
             }
         }
     };

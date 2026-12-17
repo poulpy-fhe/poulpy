@@ -663,18 +663,13 @@ impl BitQueue {
     }
 }
 
-fn add_binomial<P: PRNG, R: ZnxViewMut>(
-    res: &mut R,
-    col: usize,
-    base2k: usize,
-    size: usize,
-    shift: usize,
-    eta: usize,
-    seed: &PrivateSeed,
-) where
+fn add_binomial<P: PRNG, R: ZnxViewMut>(res: &mut R, col: usize, base2k: usize, k: usize, eta: usize, seed: &PrivateSeed)
+where
     R::Scalar: NoiseWord,
 {
-    if (eta as u128) << shift < 1u128 << (base2k - 1) {
+    let size = k.div_ceil(base2k);
+    let shift = (base2k - k % base2k) % base2k;
+    if (Noise::CenteredBinomial { eta }).binomial_in_last_limb(base2k, k) {
         for (c, chunk) in res.at_mut(col, size - 1).chunks_mut(STREAM_CHUNK).enumerate() {
             let mut source = P::stream(seed, c as u64);
             let mut queue = BitQueue::default();
@@ -712,7 +707,7 @@ pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(
     let shift = (base2k - k % base2k) % base2k;
     match noise {
         Noise::Uniform { bits } => add_uniform::<P, R>(res, col, base2k, size, shift, bits, seed),
-        Noise::CenteredBinomial { eta } => add_binomial::<P, R>(res, col, base2k, size, shift, eta, seed),
+        Noise::CenteredBinomial { eta } => add_binomial::<P, R>(res, col, base2k, k, eta, seed),
         Noise::Gaussian { sigma } => {
             let (_, _, bound) = Noise::gaussian_parts(sigma);
             let limbs = size - small_limbs(base2k, size, bound.bit_len())..size;

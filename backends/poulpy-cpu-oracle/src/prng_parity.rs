@@ -38,7 +38,7 @@ const DEGREES: [usize; 2] = [64, 1024];
 enum Stream {
     /// The official ChaCha8: the seed is the key, the stream number its stream, and the block counter starts at
     /// zero.
-    ChaCha8(ChaCha8Rng),
+    ChaCha8(Box<ChaCha8Rng>),
     Poseidon2(Poseidon2),
 }
 
@@ -49,7 +49,7 @@ impl Stream {
             PRNGId::ChaCha8 => {
                 let mut rng = ChaCha8Rng::from_seed(*seed.as_bytes());
                 rng.set_stream(c as u64);
-                Self::ChaCha8(rng)
+                Self::ChaCha8(Box::new(rng))
             }
             PRNGId::Poseidon2 => Self::Poseidon2(Poseidon2::stream(seed, c as u64)),
         }
@@ -218,25 +218,35 @@ where
     );
 }
 
-/// Registers, for each backend type, a test of the sampling of its default module, on both rings, against the
-/// oracle's instance of its PRNG, and of its refusal of each PRNG listed after `refuses`.
+/// Registers, for each backend type, a test of the sampling of its default module, and of a module under each PRNG
+/// listed after `samples`, on both rings, against the oracle's instance of its PRNG, and of its refusal of each PRNG
+/// listed after `refuses`.
 ///
 /// ```ignore
 /// poulpy_cpu_oracle::oracle_prng_test_suite! {
-///     test_chacha8_parity_fft64: crate::FFT64Avx, refuses poulpy_cpu_oracle::Poseidon2;
+///     test_prng_parity_fft64: crate::FFT64Avx, samples poulpy_cpu_portable::Poseidon2;
 /// }
 /// ```
 #[macro_export]
 macro_rules! oracle_prng_test_suite {
-    ($($(#[$attr:meta])* $name:ident: $be:ty $(, refuses $($refused:ty),+)?;)+) => {$(
+    ($($(#[$attr:meta])* $name:ident: $be:ty $(, samples $($sampled:ty),+)? $(, refuses $($refused:ty),+)?;)+) => {$(
         $(#[$attr])*
         #[test]
         fn $name() {
-            use ::poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
+            use ::poulpy_hal::{
+                layouts::{ConjugateInvariant, Module, Standard},
+                prng::PRNG,
+            };
             $($($crate::prng_parity::assert_refused_prng::<$be, $refused>();)+)?
             let module = Module::<$be>::new(1024);
             $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
             $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
+            $($(
+                let module = Module::<$be>::with_prng::<$sampled>(1024);
+                assert_eq!(module.prng(), <$sampled as PRNG>::ID);
+                $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
+                $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
+            )+)?
         }
     )+};
 }

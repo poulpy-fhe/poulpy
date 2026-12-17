@@ -32,6 +32,7 @@ bytemuck = {workspace = true}
 # The PRNGs the oracle instantiates: the official ChaCha8, and Poseidon2 over Goldilocks from Plonky3.
 p3-field = {workspace = true}
 p3-goldilocks = {workspace = true}
+p3-poseidon2 = {workspace = true}
 p3-symmetric = {workspace = true}
 rand_chacha = {workspace = true}
 rand_distr = {workspace = true}

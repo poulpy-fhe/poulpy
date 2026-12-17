@@ -10,7 +10,7 @@
 
 use poulpy_hal::{
     backend_test_suite, cross_backend_test_suite,
-    layouts::{ConjugateInvariant, Module, Ring, Standard},
+    layouts::{ConjugateInvariant, Ring, Standard},
 };
 
 #[cfg(feature = "enable-blas")]
@@ -44,19 +44,6 @@ mod chacha8_parity {
     poulpy_cpu_oracle::oracle_prng_test_suite! {
         test_chacha8_parity_ntt4x30: super::Gpu;
     }
-}
-
-#[test]
-fn test_capture_gpu() {
-    use poulpy_hal::test_suite::{TestParams, capture::test_capture};
-    let module = Module::<Gpu>::new(64);
-    let params = TestParams {
-        size: 64,
-        n: 64,
-        base2k: 17,
-    };
-    test_capture::<_, Standard>(&params, &module);
-    test_capture::<_, ConjugateInvariant>(&params, &module);
 }
 
 /// Serializes the full-size tests: each takes gigabytes of device memory, and the launch

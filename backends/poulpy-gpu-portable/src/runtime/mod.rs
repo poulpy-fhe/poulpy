@@ -18,12 +18,12 @@ pub use device::Wgpu;
 pub(crate) use device::on_stream;
 pub(crate) use device::{NttGeometry, RuntimeDevice};
 pub use launch::HostEvents;
-#[cfg(test)]
-pub(crate) use launch::profile;
 pub(crate) use launch::{
     Binding, Bound, BufferArgs, HostEvent, Label, Trace, Tracer, cubes, host_event, launch, launched, replayed, trace_launch,
     tracing,
 };
+#[cfg(test)]
+pub(crate) use launch::{bound, profile};
 #[cfg(test)]
 #[allow(unused_imports, reason = "read by the tests of an enabled runtime")]
 pub(crate) use launch::{launch_breakdown, launch_counters, reset_launch_counters};

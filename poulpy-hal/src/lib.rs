@@ -105,8 +105,6 @@ pub mod api;
 mod aligned;
 pub use aligned::{AlignedBuf, AlignedVec};
 
-pub mod capture;
-
 /// Criterion-based benchmark harnesses, generic over any backend.
 /// Blanket implementations connecting [`api`] traits to [`oep`] traits on
 /// [`layouts::Module`].

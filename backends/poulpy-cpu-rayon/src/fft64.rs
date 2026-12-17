@@ -1162,13 +1162,14 @@ where
         0
     }
 
+    // The walk that normalizes writes the carry: no scratch.
     fn vec_znx_big_normalize_carry_tmp_bytes(
-        module: &Module<Self>,
-        res_size: usize,
-        quotient_size: usize,
-        remainder_size: usize,
+        _module: &Module<Self>,
+        _res_size: usize,
+        _quotient_size: usize,
+        _remainder_size: usize,
     ) -> usize {
-        $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_carry_tmp_bytes_derived::<Self, Rg>(module, res_size, quotient_size, remainder_size)
+        0
     }
 
     fn vec_znx_big_normalize(
@@ -1184,10 +1185,45 @@ where
         witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if let Some(witness) = witness {
-            return $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_witness_derived::<Self, Rg>(
-                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+        if let Some(witness) = &witness {
+            $crate::__private::poulpy_hal::oep::check_big_normalize::<Self, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_base2k,
+                a_col,
+                witness,
+                <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+                scratch,
             );
+        }
+        match witness {
+            // The walk that normalizes writes the carry.
+            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    $crate::__private::poulpy_hal::layouts::RoundingCarry {
+                        quotient: carry.quotient,
+                        remainder: carry.remainder,
+                    },
+                    &base_big_ref(a),
+                    a_base2k,
+                    a_col,
+                );
+            }
+            // The sum is the source.
+            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                $crate::__private::poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
+            }
+            None => {}
         }
         let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a.shape());
         $crate::normalize::vec_znx_normalize_par::<$base, $rayon, Rg>(
@@ -1260,6 +1296,19 @@ where
         0
     }
 
+    // The transform's scratch is free again when the carrying normalization runs.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res_size, a_size).max(
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(module, res_size, quotient_size, remainder_size),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
@@ -1311,8 +1360,8 @@ where
         }
         if let Some(witness) = witness {
             let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
-            return $crate::__private::poulpy_hal::oep::vec_znx_idft_normalize_witness_derived::<Self, Rg>(
-                module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness, scratch,
+            return Self::vec_znx_big_normalize(
+                module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, Some(witness), scratch,
             );
         }
         let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a_shape);

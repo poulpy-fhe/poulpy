@@ -18,8 +18,6 @@
 - **Zero-copy needs a marker.** A buffer moves between backends without a copy only under a layout-compatibility marker, an `unsafe` claim of byte-identical buffers for every shape on both rings, backed by tests.
 - **One rounding, one optional witness.** A rounding kernel accepts a single optional witness, preserves the ordinary result and validates the whole request before any write. Fused kernels meet the same witness and scratch contracts as their compositions.
 - **The backend owns the carry.** Higher layers use the backend's quotient, remainder and sizing rules from the [normalization contract](../../poulpy-hal/src/api/vec_znx_big.rs).
-- **Capture preserves dispatch.** Forward each operation and query to the selected implementation and cover reported operations in the shared suite. A fused step reports the same values in the same order as the operations it replaces.
-- **Isolate the observer.** Ask the [observer](../../poulpy-hal/src/capture/mod.rs) before rounding and reject competing witness requests. Report successful operations in execution order and suppress reports from the observer's own calls.
 
 ## Tests
 

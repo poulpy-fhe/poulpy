@@ -1,13 +1,12 @@
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
-mod captured;
-mod chacha8_parity;
 #[cfg(feature = "enable-ckks")]
 mod ckks_tests;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_tests;
 #[cfg(feature = "enable-ckks")]
 mod libm_tests;
+mod prng_parity;
 
 #[test]
 fn glwe_mul_plain_plaintext_degree() {

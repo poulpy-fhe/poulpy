@@ -6,10 +6,12 @@ use poulpy_hal::{
         VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, check_degree,
         vec_znx_big_backend_ref_from_mut,
     },
-    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize, vec_znx_idft_normalize_witness_derived},
+    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize},
 };
 
-use super::operand::{all_dft_blocks, big_column_mut, column_mut, column_ref, dft_column_mut, dft_column_ref, empty_dft_like};
+use super::operand::{
+    TakenColumns, all_dft_blocks, big_column_mut, column_mut, column_ref, dft_column_mut, dft_column_ref, empty_dft_like,
+};
 use crate::{
     NTT4x30Gpu,
     module::handle,
@@ -112,7 +114,7 @@ fn normalize_inverse<RT: GpuRuntime, R: Ring>(
     let handle = handle(module);
     let tables = handle.tables::<R>();
     if res_base2k <= KERNEL_RADIX && a_base2k <= KERNEL_RADIX {
-        normalize_residues::<RT>(tables, res, res_base2k, res_k, res_offset, a, addend, a_base2k);
+        normalize_residues::<RT>(tables, res, res_base2k, res_k, res_offset, a, addend, a_base2k, None);
         return;
     }
     // The radices the kernel does not handle: the reconstructed `i128`
@@ -258,9 +260,28 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
             normalize_inverse::<RT, R>(module, &res, res_base2k, res_k, res_offset, &a, addend.as_ref(), a_base2k);
             return;
         };
+        if res_base2k <= KERNEL_RADIX && a_base2k <= KERNEL_RADIX {
+            // The kernel that normalizes the residues writes what the witness takes, the carry or the sum it rounds
+            // and holds on no buffer, in the same launch.
+            let columns = TakenColumns::of(&witness).expect("the witness of a nonempty inverse has limbs");
+            let res = column_mut(res, res_col).unwrap_or_else(|| columns.no_destination());
+            inverse::<RT>(tables, &a, &a, a.size);
+            normalize_residues::<RT>(
+                tables,
+                &res,
+                res_base2k,
+                res_k,
+                res_offset,
+                &a,
+                addend.as_ref(),
+                a_base2k,
+                Some(columns.taken()),
+            );
+            return;
+        }
 
-        // The inverse lands in the caller's sum, or for a carry in a column carved from scratch, which the carry
-        // query counts.
+        // At radices no kernel serves, the inverse lands in the caller's sum, or for a carry in a column carved
+        // from scratch, which the carry query counts, and the normalization writes the carry from its host stage.
         let inverse_into = |big: &VecZnxBigBackendMut<'_, Self, R>, col| {
             let dst = big_column_mut(big, col).expect("vec_znx_idft_normalize: sum holds no storage");
             inverse::<RT>(tables, &a, &a, a.size);
@@ -289,7 +310,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
             RoundingWitness::Carry(carry) => {
                 let (big, mut rest) = scratch.borrow().take_vec_znx_big_scratch::<R>(a.n, 1, a.size);
                 inverse_into(&big, 0);
-                vec_znx_idft_normalize_witness_derived::<Self, R>(
+                Self::vec_znx_big_normalize(
                     module,
                     res,
                     res_base2k,
@@ -299,7 +320,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
                     &vec_znx_big_backend_ref_from_mut(&big),
                     a_base2k,
                     0,
-                    RoundingWitness::Carry(carry),
+                    Some(RoundingWitness::Carry(carry)),
                     &mut rest,
                 );
             }

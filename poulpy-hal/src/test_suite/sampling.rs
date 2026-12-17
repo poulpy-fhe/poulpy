@@ -155,7 +155,7 @@ where
     download_vec_znx::<BE, Rg>(&res)
 }
 
-/// The integer whose canonical digits at radix `base2k` and precision `k` column `col` of `a` holds at coefficient
+/// The integer whose limbs at radix `base2k` and precision `k` column `col` of `a` holds at coefficient
 /// `i`.
 fn rebuild<Rg: Ring>(a: &VecZnxOwned<i64, Rg>, col: usize, i: usize, base2k: usize, k: usize) -> IBig {
     let live = k.div_ceil(base2k);
@@ -647,7 +647,7 @@ where
 
 /// Full-width noise at radix 17 and two precisions: supports, the excluded upper endpoint of a uniform law, signs,
 /// the mass function of the binomials and of the Gaussians of small support, the spread of samples past 128 bits,
-/// balanced digits, and the column and limb left untouched.
+/// the placement of each draw and the column and limb left untouched.
 fn full_width_noise<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>)
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
@@ -715,11 +715,18 @@ where
             for _ in 0..rounds {
                 let got = add_noise(module, &start, BASE2K, k, noise, &source.new_private_seed());
                 for i in 0..n {
-                    for limb in 0..live {
+                    if matches!(noise, Noise::CenteredBinomial { .. }) {
                         assert!(
-                            (-(1 << (BASE2K - 1))..1 << (BASE2K - 1)).contains(&got.at(1, limb)[i]),
-                            "{noise:?}: unbalanced digit"
+                            (0..live - 1).all(|j| got.at(1, j)[i] == 0),
+                            "binomial draw carried before addition"
                         );
+                    } else {
+                        for limb in 0..live {
+                            assert!(
+                                (-(1 << (BASE2K - 1))..1 << (BASE2K - 1)).contains(&got.at(1, limb)[i]),
+                                "{noise:?}: unbalanced digit"
+                            );
+                        }
                     }
                     let sample = rebuild(&got, 1, i, BASE2K, k);
                     if matches!(noise, Noise::Uniform { .. }) {

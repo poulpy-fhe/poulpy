@@ -81,22 +81,14 @@ This module provides a link between the open extension points and public API, fo
 
 ---------
 
-### **poulpy-hal/capture**
+### **Rounding witnesses and encoded columns**
 
-`capture` is available in every HAL build. Use `Module::reinterpret` to run a computation on `Capturing<B>` with the module and storage of `B`. Use `capture::<B, _>(&mut tap, run)` to observe both rings in execution order. The tap must implement `Tap<B, Standard>` and `Tap<B, ConjugateInvariant>`. Use `capture_ring::<B, Rg, _>(&mut tap, run)` to observe just `Rg`. Reports run on the calling thread. A callback suspends reporting on both rings until it returns or unwinds.
-
-The wrapper uses the backend's layout sizes and dispatches to its specialized kernels. To expose intermediates to an active tap, it computes shift accumulations through a temporary column and fills uniform columns one at a time. Shift scratch queries cover both execution paths.
-
-The tap receives normalization results, gadget decompositions, uniform masks, probabilistic ternary fills, noise, encoded columns and coefficient maps. Fixed-weight fills emit no ternary event. A successful decomposition or map reports its input first and its output second. `ColumnMap::applies` checks both ring tags and degrees.
-
-An encoder calls `Backend::declare_encoded` with `EncodedRole::Constant` for fixed setup or `EncodedRole::Plaintext` for verifier inputs. `report_constant` calls `Tap::host_constant` once per distinct public polynomial, ring and radix. The callback borrows the host words. If `Tap::constants` provides reusable storage, reset it before each run.
-
-#### Rounding witnesses
-
-Pass `None` before scratch to normalize without requesting a witness. A tap can request one through `Tap::witness`, which returns a `TapWitness`: a sum runs on the caller's scratch, and a carry brings an arena of the tap of `RoundingShape::carry_tmp_bytes`, on which the normalization runs. A call with two requests is rejected. A witnessed call checks operand and witness shapes, rounding parameters, scratch and the storage of the selected columns before writing or consuming the transform. Backends can override `Backend::check_znx_column` for alignment and address limits. Host backends with ordinary word layouts can use `VecZnxShape::check_host_column`.
+Pass `None` before scratch to normalize without requesting a witness. A witnessed call checks operand and witness shapes, rounding parameters, scratch and the storage of the selected columns before writing or consuming the transform. Backends can override `Backend::check_znx_column` for alignment and address limits. Host backends with ordinary word layouts can use `VecZnxShape::check_host_column`.
 
 - `RoundingWitness::Sum` uses the ordinary scratch query. Wide normalization copies the logical input column and zero-extends or truncates it. IDFT normalization writes the inverse plus the optional addend into a dense column of the input limb count.
 - `RoundingWitness::Carry` takes a quotient and an optional remainder. Use `vec_znx_big_normalize_carry_tmp_bytes` with the result and quotient sizes and the full `rounding_remainder_size`, or zero if omitting the remainder. For a fused IDFT, use `vec_znx_idft_normalize_carry_tmp_bytes`, which also takes the source limb count. The carry source radix must be in `1..=62`.
+
+An encoder calls `Backend::declare_encoded` with `EncodedRole::Constant` for fixed setup or `EncodedRole::Plaintext` for verifier inputs. The default does nothing; a backend that observes a computation records the column there.
 
 ---------
 
@@ -104,7 +96,7 @@ Pass `None` before scratch to normalize without requesting a witness. A tap can 
 
 `sampling` defines secret distributions and noise laws, with entry checks in `Distribution::check_fill` and `Noise::check_add`. The `api` documentation specifies the draws for a given PRNG, seed, law and degree. `prng` provides the `PRNG` trait, the `ChaCha8` implementation and the stream length `STREAM_CHUNK`.
 
-HAL names a PRNG by its `PRNGId` and implements the streams of `ChaCha8` only. `PRNGId::Poseidon2` names Poseidon2 over the Goldilocks field at width 12: the oracle backend defines its streams and samples under it, and a backend that samples under it checks its draws against the oracle. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` before creating a module, and a backend refuses a PRNG it does not sample under with `prng::refuse_prng`. The other in-tree backends sample under `ChaCha8` only.
+HAL names a PRNG by its `PRNGId` and implements the streams of `ChaCha8` only. `PRNGId::Poseidon2` names Poseidon2 over the Goldilocks field at width 12: the oracle backend defines its streams and samples under it, and a backend that samples under it checks its draws against the oracle; the CPU backends sample under the streams of `poulpy_cpu_portable::Poseidon2`, the GPU under `ChaCha8` only. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` before creating a module, and a backend refuses a PRNG it does not sample under with `prng::refuse_prng`. `Source::from_prng` draws stream zero of a seed under any `PRNG`.
 
 ---------
 

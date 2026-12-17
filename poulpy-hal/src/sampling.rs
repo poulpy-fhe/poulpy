@@ -221,6 +221,21 @@ impl Noise {
     /// `sqrt(10.5)`, about 3.24, and samples satisfy `|z| <= 21`.
     pub const ENCRYPTION: Self = Self::CenteredBinomial { eta: 21 };
 
+    /// Whether the centered binomial draw at precision `k` goes entirely into the last live limb.
+    /// Both narrow and wide destinations use the same placement. With several live limbs the draw
+    /// must leave room for a balanced digit, as a flood adds to an already normalized column.
+    /// With just one limb every valid flood already fits a balanced digit. Encryption can also
+    /// use larger draws at low precision, up to the signed word limit.
+    pub fn binomial_in_last_limb(self, base2k: usize, k: usize) -> bool {
+        let Self::CenteredBinomial { eta } = self else { return false };
+        if !(1..=63).contains(&base2k) || k == 0 {
+            return false;
+        }
+        let pad = (base2k - k % base2k) % base2k;
+        let headroom = if k > base2k { 1u128 << (base2k - 1) } else { 1 };
+        ((eta as u128) << pad) + headroom <= 1u128 << 63
+    }
+
     /// Centered variance on the integer sampling grid; the Gaussian's is an upper estimate after cutoff.
     pub fn variance(self) -> f64 {
         match self {
@@ -294,7 +309,7 @@ impl Noise {
     /// Checks that a flood fits strictly inside the signed `k`-bit window.
     ///
     /// The check reads its arguments only, so it can run before any write. It
-    /// leaves coefficient headroom for adding a balanced noise polynomial, but
+    /// leaves coefficient headroom for adding noise to a balanced column, but
     /// does not certify an application's statistical budget or decoding margin.
     /// The Gaussian bound is computed from the exact dyadic value of `sigma`.
     pub fn assert_valid_for(self, base2k: usize, k: usize) {
@@ -366,6 +381,16 @@ mod distribution_tests {
 #[cfg(test)]
 mod noise_tests {
     use super::*;
+
+    #[test]
+    fn binomial_placement_keeps_headroom_for_the_destination() {
+        let law = Noise::CenteredBinomial { eta: 31 };
+        // Same padding. The scaled draw fits i64 by itself but can overflow on a balanced digit.
+        assert!(law.binomial_in_last_limb(62, 4));
+        assert!(!law.binomial_in_last_limb(62, 66));
+        assert!(law.binomial_in_last_limb(62, 67));
+        assert!(!law.binomial_in_last_limb(62, 3));
+    }
 
     #[test]
     fn flood_bounds_use_exact_dyadic_values() {

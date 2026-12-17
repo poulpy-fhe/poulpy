@@ -1416,7 +1416,11 @@ where
         );
     }
     if let Some(short) = bytes.checked_sub(1) {
-        reject(RoundingWitness::Sum(sum.to_backend_mut(), 0), short, "insufficient scratch");
+        reject(
+            RoundingWitness::Sum(sum.to_backend_mut(), 0),
+            short,
+            "vec_znx_idft_normalize: insufficient scratch",
+        );
     }
     let carry_bytes = module.vec_znx_idft_normalize_carry_tmp_bytes(3, 3, 1, rounding_remainder_size(3 * base2k, -1, 3, base2k));
     if let Some(short) = carry_bytes.checked_sub(1) {
@@ -1424,7 +1428,11 @@ where
             quotient: (vec_znx_backend_mut::<BE, Rg>(&mut q), 0),
             remainder: Some((vec_znx_backend_mut::<BE, Rg>(&mut r), 0)),
         };
-        reject(RoundingWitness::Carry(carry), short, "insufficient scratch");
+        reject(
+            RoundingWitness::Carry(carry),
+            short,
+            "vec_znx_idft_normalize: insufficient scratch",
+        );
     }
     assert!(before == [&dft.data, res.data(), &sum.data, q.data(), r.data()].map(BE::to_host_bytes));
 }

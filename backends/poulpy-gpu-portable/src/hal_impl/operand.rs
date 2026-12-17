@@ -2,8 +2,8 @@
 
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::layouts::{
-    Backend, CnvPVecL, CnvPVecR, CrtWord, Data, DataView, MatZnx, Module, Ring, ScalarZnx, SvpPPol, VecZnx, VecZnxBig, VecZnxDft,
-    VecZnxShape, VmpPMat,
+    Backend, CnvPVecL, CnvPVecR, CrtWord, Data, DataView, MatZnx, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx,
+    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     module::handle,
     ntt4x30::{DftColumn, Pmat},
     runtime::{Binding, GpuBuf, GpuMut, GpuRef, GpuRuntime},
-    znx::{Column, Map, move_from_temp, permute},
+    znx::{CarryColumns, Column, Map, Taken, move_from_temp, permute},
 };
 
 type Word = CrtWord<Primes30, u32>;
@@ -93,6 +93,57 @@ pub(crate) fn column_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i6
 /// Column `col` of an exclusive view, or `None` when it has no limbs.
 pub(crate) fn column_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>, col: usize) -> Option<Column> {
     column(a.data(), a.shape(), col, 1)
+}
+
+/// The columns of `carry`, quotient then remainder, each `None` when it has no limbs.
+fn carry_columns<RT: GpuRuntime, Rg: Ring>(carry: &RoundingCarry<'_, NTT4x30Gpu<RT>, Rg>) -> (Option<Column>, Option<Column>) {
+    let (quotient, quotient_col) = &carry.quotient;
+    (
+        column_mut(quotient, *quotient_col),
+        carry
+            .remainder
+            .as_ref()
+            .and_then(|(remainder, remainder_col)| column_mut(remainder, *remainder_col)),
+    )
+}
+
+/// The columns of what a witness takes of a rounding, as the launch that normalizes writes them.
+pub(crate) enum TakenColumns {
+    Carry(Column, Option<Column>),
+    Sum(Column),
+}
+
+impl TakenColumns {
+    /// The columns of `witness`, `None` for a sum without limbs, of which nothing is handed over. A quotient has
+    /// a limb, which the witness checks require.
+    pub(crate) fn of<RT: GpuRuntime, R: Ring>(witness: &RoundingWitness<'_, NTT4x30Gpu<RT>, R>) -> Option<Self> {
+        match witness {
+            RoundingWitness::Carry(carry) => {
+                let (quotient, remainder) = carry_columns(carry);
+                Some(Self::Carry(quotient.expect("a quotient has a limb"), remainder))
+            }
+            RoundingWitness::Sum(sum, sum_col) => Some(Self::Sum(big_column_mut(sum, *sum_col)?)),
+        }
+    }
+
+    pub(crate) fn taken(&self) -> Taken<'_> {
+        match self {
+            Self::Carry(quotient, remainder) => Taken::Carry(CarryColumns {
+                quotient,
+                remainder: remainder.as_ref(),
+            }),
+            Self::Sum(sum) => Taken::Sum(sum),
+        }
+    }
+
+    /// A destination without a limb, bound to the storage of the witness so that the launch has a buffer.
+    pub(crate) fn no_destination(&self) -> Column {
+        let (Self::Carry(like, _) | Self::Sum(like)) = self;
+        Column {
+            words: 1,
+            ..empty_like(like)
+        }
+    }
 }
 
 /// Column `col` of a shared big view, or `None` when it has no limbs.

@@ -115,36 +115,6 @@ pub enum EncodedRole {
     Plaintext,
 }
 
-/// A coefficient map between columns of polynomial rings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum ColumnMap {
-    #[default]
-    Identity,
-    SwitchDegree,
-    EmbedCI,
-    RelativeTrace,
-}
-
-impl ColumnMap {
-    /// Whether the source and destination rings and degrees admit this map.
-    pub fn applies(self, source: (u8, usize), destination: (u8, usize)) -> bool {
-        let ((src, n), (dst, m)) = (source, destination);
-        matches!(src, Standard::WIRE_TAG | ConjugateInvariant::WIRE_TAG)
-            && matches!(dst, Standard::WIRE_TAG | ConjugateInvariant::WIRE_TAG)
-            && n.is_power_of_two()
-            && m.is_power_of_two()
-            && match self {
-                Self::Identity => source == destination,
-                Self::SwitchDegree => src == dst,
-                Self::EmbedCI => src == ConjugateInvariant::WIRE_TAG && dst == Standard::WIRE_TAG && n.checked_mul(2) == Some(m),
-                Self::RelativeTrace => {
-                    src == Standard::WIRE_TAG && dst == ConjugateInvariant::WIRE_TAG && m.checked_mul(2) == Some(n)
-                }
-            }
-    }
-}
-
 /// Core trait that every backend (CPU, GPU, FPGA, ...) must implement.
 ///
 /// Defines the word types used for the coefficient domain (`ZnxWord`),
@@ -813,34 +783,8 @@ pub fn mod_exp_u64(x: u64, e: usize) -> u64 {
 
 #[cfg(test)]
 mod degree_tests {
-    use super::{ColumnMap, check_degree};
+    use super::check_degree;
 
-    #[test]
-    fn test_column_maps_check_both_tags_and_the_degree_relation() {
-        for tag in [0, 1] {
-            assert!(ColumnMap::Identity.applies((tag, 8), (tag, 8)));
-            assert!(!ColumnMap::Identity.applies((tag, 8), (tag, 16)));
-            assert!(ColumnMap::SwitchDegree.applies((tag, 8), (tag, 16)));
-            assert!(!ColumnMap::SwitchDegree.applies((tag, 8), (1 - tag, 16)));
-        }
-        assert!(ColumnMap::EmbedCI.applies((1, 8), (0, 16)));
-        assert!(ColumnMap::RelativeTrace.applies((0, 16), (1, 8)));
-        let top = 1 << (usize::BITS - 1);
-        assert!(!ColumnMap::EmbedCI.applies((1, top), (0, 1)));
-        assert!(!ColumnMap::RelativeTrace.applies((0, 1), (1, top)));
-        for map in [
-            ColumnMap::Identity,
-            ColumnMap::SwitchDegree,
-            ColumnMap::EmbedCI,
-            ColumnMap::RelativeTrace,
-        ] {
-            for bad in [(255, 8), (2, 8), (0, 0), (1, 3)] {
-                assert!(!map.applies(bad, bad));
-                assert!(!map.applies(bad, (0, 16)));
-                assert!(!map.applies((1, 8), bad));
-            }
-        }
-    }
     use crate::layouts::HostBytesBackend;
 
     #[test]

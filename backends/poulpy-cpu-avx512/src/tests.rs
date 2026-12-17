@@ -1,7 +1,5 @@
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
-mod captured;
-mod chacha8_parity;
 #[cfg(feature = "enable-ckks")]
 mod ckks_tests;
 mod core_emulated_tensor;
@@ -13,6 +11,7 @@ mod idft_normalize_parity;
 mod libm_tests;
 #[cfg(feature = "enable-ifma")]
 mod one_pass_parity;
+mod prng_parity;
 
 pub(crate) use poulpy_cpu_portable::test_suite::bounded_emulation_params;
 

@@ -20,24 +20,3 @@ pub fn bounded_emulation_params(mut params: TestParams, max_degree: usize) -> Te
     }
     params
 }
-
-/// Register both rings of the capture suite for each CPU type. Keep a bounded
-/// degree for emulators, where native parallel thresholds are out of scope.
-#[macro_export]
-macro_rules! cpu_capture_test_suite {
-    ($($(#[$attr:meta])* $name:ident: $be:ty, n = $n:expr, base2k = $base2k:expr;)+) => {$(
-        $(#[$attr])*
-        #[test]
-        fn $name() {
-            use ::poulpy_hal::{
-                layouts::{ConjugateInvariant, Module, Standard},
-                test_suite::{TestParams, capture::test_capture},
-            };
-            let n: usize = $n;
-            let params = $crate::test_suite::bounded_emulation_params(TestParams { size: n, base2k: $base2k, n }, 256);
-            let module = Module::<$be>::new(params.size as u64);
-            test_capture::<$be, Standard>(&params, &module);
-            test_capture::<$be, ConjugateInvariant>(&params, &module);
-        }
-    )+};
-}

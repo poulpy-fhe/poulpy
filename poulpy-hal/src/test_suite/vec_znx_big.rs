@@ -917,7 +917,7 @@ where
         (63, 0, 1, Some(bytes), "source radix"),
         (4, 1, 1, Some(bytes), "quotient has no such column"),
         (4, 0, 2, Some(bytes), "exceeds the backing buffer"),
-        (4, 0, 1, bytes.checked_sub(1), "insufficient scratch"),
+        (4, 0, 1, bytes.checked_sub(1), "vec_znx_big_normalize: insufficient scratch"),
     ] {
         let Some(available) = available else { continue };
         let shape = VecZnxShape::new(n, 1, 3).window_limbs(0, step, 2);
