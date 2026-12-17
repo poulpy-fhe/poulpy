@@ -282,9 +282,11 @@ fn product<RT: GpuRuntime, R: Ring>(
         res.cols() == b.cols_out(),
         "vmp_apply_dft_to_dft: res.cols() != pmat.cols_out()"
     );
+    // Every operand is looked up, and checked, before an empty one returns.
+    let a_column = dft_column_ref(a, 0);
     let Some(res) = dft_column_mut(res, 0) else { return };
     let Some(b) = pmat(b) else { return };
-    let Some(a) = dft_column_ref(a, 0) else {
+    let Some(a) = a_column else {
         if !accumulate {
             let all = all_dft_blocks(&res, res.size);
             combine::<RT>(&all, all.size, DftTerm::zero(&all), DftTerm::zero(&all));

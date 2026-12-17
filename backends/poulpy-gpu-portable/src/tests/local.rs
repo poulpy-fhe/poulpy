@@ -10,11 +10,12 @@ use poulpy_core::reference::{keyswitching::GGLWEProductDigitsStridedReference, o
 use poulpy_hal::{
     AlignedBuf,
     api::{
-        CnvOps, CnvPVecAlloc, ScratchArenaTakeVecZnx, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAddSmallAssign, VecZnxBigAlloc,
-        VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftAlloc,
-        VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy, VecZnxFillUniformSource,
-        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes,
-        VecZnxIdftNormalizeTmpBytes, VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
+        CnvOps, CnvPVecAlloc, ScratchArenaTakeVecZnx, ScratchOwnedAlloc, VecZnxAdd, VecZnxAddNoise, VecZnxBigAdd,
+        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes,
+        VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftAdd, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply,
+        VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy, VecZnxFillUniformSource, VecZnxIdftApply,
+        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes,
+        VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
         Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchOwned,
@@ -2572,4 +2573,43 @@ fn right_prepare_embeds_across_two_launches() {
     let params = TestParams { size: n, n, base2k: 12 };
     test_convolution_embed_right_prepare::<_, Standard>(&params, &module);
     test_convolution_embed_right_prepare::<_, ConjugateInvariant>(&params, &module);
+}
+
+/// An empty result still refuses an operand column out of range, with storage and no limbs or with no storage.
+#[test]
+fn empty_results_refuse_operand_columns_out_of_range() {
+    let module = &*MODULE;
+    let mut seed = 7;
+    let a = vector::<Standard>(N, 2, 2, &mut seed);
+    let a = vec_znx_backend_ref::<Gpu, Standard>(&a);
+    let a_big = module.vec_znx_big_alloc(N, 2, 2);
+    let a_dft = transformed::<Standard>(module, N, 2, 2, &mut seed);
+    let empty = VecZnxShape::new(N, 2, 0);
+    let refuses = |op: &str, run: &mut dyn FnMut()| {
+        assert!(
+            catch_unwind(AssertUnwindSafe(run)).is_err(),
+            "{op} accepted column 2 of 2 into an empty result"
+        );
+    };
+    for storage in [2, 0] {
+        let mut res = vector::<Standard>(N, 2, storage, &mut seed).with_shape(empty);
+        let mut res = vec_znx_backend_mut::<Gpu, Standard>(&mut res);
+        refuses("vec_znx_add", &mut || module.vec_znx_add(&mut res, 0, &a, 2, &a, 0));
+        refuses("vec_znx_copy", &mut || module.vec_znx_copy(&mut res, 0, &a, 2));
+
+        let mut big = module.vec_znx_big_alloc(N, 2, storage).with_shape(empty);
+        let a_big = a_big.to_backend_ref();
+        refuses("vec_znx_big_add", &mut || {
+            module.vec_znx_big_add(&mut big.to_backend_mut(), 0, &a_big, 2, &a_big, 0)
+        });
+        refuses("vec_znx_big_from_small", &mut || {
+            module.vec_znx_big_from_small(&mut big.to_backend_mut(), 0, &a, 2)
+        });
+
+        let mut dft = module.vec_znx_dft_alloc(N, 2, storage).with_shape(empty);
+        let a_dft = a_dft.to_backend_ref();
+        refuses("vec_znx_dft_add", &mut || {
+            module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &a_dft, 2, &a_dft, 0)
+        });
+    }
 }
