@@ -6,7 +6,7 @@ use dashu_int::{IBig, UBig, ops::BitTest};
 use poulpy_hal::{
     layouts::{Module, ScalarZnxBackendMut, VecZnxBackendMut, VecZnxBigBackendMut, ZnxViewMut},
     oep::HalSamplingImpl,
-    prng::{PRNG, STREAM_CHUNK},
+    prng::{PRNG, PRNGId, STREAM_CHUNK},
     sampling::{Distribution, Noise},
     source::PrivateSeed,
 };
@@ -339,6 +339,8 @@ where
 // Safety: the oracle draws by the sampling laws and writes only the selected column and the limbs below the
 // precision, after the checks every sampler makes.
 unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Oracle<F> {
+    const MODULE_SUPPORTED: bool = matches!(P::ID, PRNGId::ChaCha8);
+
     fn scalar_znx_fill_distribution(
         _module: &Module<Self>,
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,

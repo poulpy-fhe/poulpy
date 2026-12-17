@@ -1,9 +1,11 @@
 use poulpy_hal::{
     layouts::{
-        Module, Ring, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
-        VecZnxBigBackendRef,
+        Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
+        VecZnxBigBackendMut, VecZnxBigBackendRef,
     },
-    oep::{HalSamplingImpl, HalVecZnxBigImpl},
+    oep::{
+        HalSamplingImpl, HalVecZnxBigImpl, vec_znx_big_normalize_carry_tmp_bytes_derived, vec_znx_big_normalize_witness_derived,
+    },
     prng::{ChaCha8, PRNGId},
     sampling::Noise,
     source::PrivateSeed,
@@ -12,6 +14,7 @@ use poulpy_hal::{
 use super::operand::{
     automorphism_map, big_column_mut, big_column_ref, column_mut, column_ref, empty_like, permute_assign, scalar_column,
 };
+use super::sampling::UNSAMPLED;
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
@@ -220,7 +223,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_big_normalize(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, R>,
         res_base2k: usize,
         res_k: usize,
@@ -229,8 +232,14 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBigBackendRef<'_, Self, R>,
         a_base2k: usize,
         a_col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<RoundingWitness<'_, Self, R>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if let Some(witness) = witness {
+            return vec_znx_big_normalize_witness_derived::<Self, R>(
+                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+            );
+        }
         let Some(res) = column_mut(res, res_col) else { return };
         let a = big_column_ref(a, a_col).unwrap_or_else(|| {
             let mut empty = empty_like(&res);
@@ -238,6 +247,15 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
             empty
         });
         normalize::<RT>(&res, res_base2k, res_k, res_offset, &a, a_base2k);
+    }
+
+    fn vec_znx_big_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        vec_znx_big_normalize_carry_tmp_bytes_derived::<Self, R>(module, res_size, quotient_size, remainder_size)
     }
 
     fn vec_znx_big_automorphism(
@@ -285,6 +303,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
+            PRNGId::Poseidon2 => unreachable!("{UNSAMPLED}"),
         }
     }
 }

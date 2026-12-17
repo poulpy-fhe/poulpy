@@ -3465,6 +3465,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-mhe",
+ "rand_chacha 0.10.0",
  "rand_distr",
 ]
 
@@ -3559,6 +3560,7 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-gbfv",
  "poulpy-hal",

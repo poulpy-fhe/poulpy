@@ -514,6 +514,7 @@ pub fn gglwe_product_idft_normalize_reference<BE, M, Rg: Ring>(
             col,
             a_base2k,
             if col == 0 { body } else { None },
+            None,
             &mut scratch.borrow(),
         );
     }
@@ -959,6 +960,7 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
                 i,
                 key_base2k,
                 addend,
+                None,
                 &mut scratch_3.borrow(),
             );
         }
@@ -1133,6 +1135,7 @@ pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
             &res_big_ref,
             key_base2k,
             i,
+            None,
             &mut scratch.borrow(),
         );
     }

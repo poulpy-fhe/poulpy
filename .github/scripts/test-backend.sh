@@ -44,7 +44,7 @@ if [[ "$group" == blas ]]; then
   # The Rayon twins run the same kernels, which the contracts step covers, and would exceed the emulated budget.
   filters=(blas_parity --skip ::concurrency --skip rayon --skip _quad --skip _rank2 --skip _base2k54 --skip _n32)
 elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
-  filters=(test_vec_znx test_mat_znx test_scalar_znx test_svp test_vmp test_convolution test_cnv test_word_compat
+  filters=(tests::captured:: tests::chacha8_parity:: test_vec_znx test_mat_znx test_scalar_znx test_svp test_vmp test_convolution test_cnv test_word_compat
     test_transfer raw_transform_matches_contract core_parity core_encryption glwe_copy
     conjugate_invariant_embed_convolution test_znx_normalize test_b_to_znx128_ifma bound_extremes split_parity
     test_gglwe_product_digits_strided gadget_product_rejects kernels_reject_out_of_bounds_shapes)
@@ -90,6 +90,10 @@ execution_seconds=480
 # The `blas` group keeps its own budget.
 if [[ -z "$group" ]]; then
   execution_seconds=720
+fi
+
+if [[ "$backend" == avx && -z "$group" ]]; then
+  "${command[@]}" -- --list --format terse "${filters[@]}" | bash .github/scripts/check-hal-suites.sh 4
 fi
 
 if [[ ${#skipped[@]} -gt 0 ]]; then

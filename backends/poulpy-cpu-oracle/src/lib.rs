@@ -42,6 +42,7 @@ mod limbs;
 mod mhe;
 mod normalize;
 mod ntt;
+pub mod prng_parity;
 mod ring;
 mod sampling;
 mod zq;

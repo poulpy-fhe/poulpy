@@ -157,6 +157,7 @@ pub fn test_vmp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                             &res_big_ref.to_backend_ref(),
                             base2k,
                             j,
+                            None,
                             &mut scratch_ref_setup.arena(),
                         );
                         module_test.vec_znx_big_normalize(
@@ -168,6 +169,7 @@ pub fn test_vmp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                             &res_big_test.to_backend_ref(),
                             base2k,
                             j,
+                            None,
                             &mut scratch_test_setup.arena(),
                         );
                     }
@@ -364,6 +366,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                             &res_big_ref.to_backend_ref(),
                             base2k,
                             j,
+                            None,
                             &mut scratch_ref_setup.arena(),
                         );
                         module_test.vec_znx_big_normalize(
@@ -375,6 +378,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                             &res_big_test.to_backend_ref(),
                             base2k,
                             j,
+                            None,
                             &mut scratch_test_setup.arena(),
                         );
                     }
@@ -889,6 +893,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_apply_big_ref.to_backend_ref(),
             base2k,
             j,
+            None,
             &mut scratch_ref_setup.arena(),
         );
         module_test.vec_znx_big_normalize(
@@ -900,6 +905,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_apply_big_test.to_backend_ref(),
             base2k,
             j,
+            None,
             &mut scratch_test_setup.arena(),
         );
         module_ref.vec_znx_big_normalize(
@@ -911,6 +917,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_acc_big_ref.to_backend_ref(),
             base2k,
             j,
+            None,
             &mut scratch_ref_setup.arena(),
         );
         module_test.vec_znx_big_normalize(
@@ -922,6 +929,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_acc_big_test.to_backend_ref(),
             base2k,
             j,
+            None,
             &mut scratch_test_setup.arena(),
         );
     }
@@ -1066,6 +1074,7 @@ pub fn test_vmp_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_sui
             &res_big_ref.to_backend_ref(),
             base2k,
             j,
+            None,
             &mut scratch_ref_setup.arena(),
         );
         module_test.vec_znx_big_normalize(
@@ -1077,6 +1086,7 @@ pub fn test_vmp_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_sui
             &res_big_test.to_backend_ref(),
             base2k,
             j,
+            None,
             &mut scratch_test_setup.arena(),
         );
     }

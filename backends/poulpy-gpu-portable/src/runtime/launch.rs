@@ -60,8 +60,13 @@ impl Binding {
 
     /// Index of the view's first element in [`Self::arg`].
     pub(crate) fn base<T>(&self) -> u32 {
-        debug_assert!(self.offset.is_multiple_of(size_of::<T>()));
-        u32::try_from(self.offset / size_of::<T>()).expect("device view starts beyond the 32-bit element range")
+        Self::base_at::<T>(self.offset)
+    }
+
+    /// The same index before a view has been bound.
+    pub(crate) fn base_at<T>(offset: usize) -> u32 {
+        assert!(offset.is_multiple_of(size_of::<T>()), "misaligned coefficient storage");
+        u32::try_from(offset / size_of::<T>()).expect("device view starts beyond the 32-bit element range")
     }
 }
 
@@ -418,6 +423,8 @@ struct OpenTrace {
     allocated: Vec<u64>,
     /// The handles of every allocation bound so far, when the trace keeps them.
     retained: Option<HashMap<u64, Bound>>,
+    #[cfg(test)]
+    panic_after: Option<Label>,
 }
 
 /// Threads with an open trace: the per-launch test is one load when there is none.
@@ -443,6 +450,13 @@ impl Tracer {
         });
         TRACING.fetch_add(1, Ordering::Relaxed);
         Self(())
+    }
+
+    /// Injects an unwind once the selected kernel has run on this thread.
+    #[cfg(test)]
+    #[allow(dead_code, reason = "used by the tests of an enabled runtime")]
+    pub(crate) fn panic_after(&self, label: Label) {
+        TRACE.with_borrow_mut(|open| open.as_mut().expect("open trace").panic_after = Some(label));
     }
 
     /// Closes the trace and returns it with the allocations it kept.
@@ -513,6 +527,11 @@ pub(crate) fn trace_launch(label: Label, units: usize, dim: u32, bindings: &[&Bi
             }
         }
         open.trace.launches.push((label, hasher.finish()));
+        #[cfg(test)]
+        if open.panic_after == Some(label) {
+            open.panic_after = None;
+            panic!("injected failure after launch");
+        }
     });
 }
 

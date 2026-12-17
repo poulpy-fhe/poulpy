@@ -105,6 +105,11 @@ pub mod api;
 mod aligned;
 pub use aligned::{AlignedBuf, AlignedVec};
 
+// The macros of this crate name it, and `capture` calls one of them.
+extern crate self as poulpy_hal;
+
+pub mod capture;
+
 /// Criterion-based benchmark harnesses, generic over any backend.
 /// Blanket implementations connecting [`api`] traits to [`oep`] traits on
 /// [`layouts::Module`].

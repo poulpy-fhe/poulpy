@@ -29,6 +29,8 @@ poulpy-mhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 poulpy-hal = {workspace = true}
 bytemuck = {workspace = true}
+# The official ChaCha8, for `prng_parity`.
+rand_chacha = {workspace = true}
 rand_distr = {workspace = true}
 
 [lib]

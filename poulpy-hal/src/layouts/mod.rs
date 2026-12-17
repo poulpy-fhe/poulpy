@@ -50,6 +50,7 @@ mod mat_znx;
 mod module;
 mod plan_cache;
 mod prepare_hint;
+mod rounding;
 mod scalar_znx;
 mod scratch;
 mod scratch_views;
@@ -72,6 +73,7 @@ pub use mat_znx::*;
 pub use module::*;
 pub use plan_cache::*;
 pub use prepare_hint::*;
+pub use rounding::*;
 pub use scalar_znx::*;
 pub use scratch::*;
 pub use scratch_views::*;
@@ -246,6 +248,10 @@ macro_rules! impl_host_byte_storage {
 
         fn len_bytes_mut(buf: &Self::BufMut<'_>) -> usize {
             buf.len()
+        }
+
+        fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: $crate::layouts::VecZnxShape, col: usize) {
+            shape.check_host_column::<W>(view, col);
         }
 
         fn view(buf: &Self::OwnedBuf) -> Self::BufRef<'_> {
@@ -476,6 +482,17 @@ impl CopyFromHost for &mut [u8] {
     }
 }
 
+/// Moves `Self` into an already-allocated destination, of another backend or of the same.
+///
+/// A crate implements it for its own layouts: a check that the two values agree on shape, then the move of their
+/// buffers with [`transfer_buf_into`], or of what a backend holds through a hook of that backend.
+pub trait TransferInto<Dst> {
+    /// # Panics
+    ///
+    /// If the two values do not agree on shape.
+    fn transfer_into(&self, dst: &mut Dst);
+}
+
 /// Moves `src`'s bytes into `dst`, which the caller has already allocated.
 ///
 /// One copy whenever either side is host-visible, which covers host to host,
@@ -525,171 +542,8 @@ impl<BE> HostStaged for BE where BE: Backend<ZnxWord = i64, OwnedBuf: CopyToHost
 #[macro_export]
 macro_rules! impl_backend_from {
     (@executor $from:ty, $executor:ty) => { $executor };
-    (@executor $from:ty) => { <$from as poulpy_hal::layouts::Backend>::TaskExecutor };
+    (@executor $from:ty) => { <$from as $crate::layouts::Backend>::TaskExecutor };
     ($be:ty, $from:ty $(, $executor:ty)?) => {
-        impl poulpy_hal::layouts::Backend for $be {
-            const MIN_DEGREE: usize = <$from as poulpy_hal::layouts::Backend>::MIN_DEGREE;
-            const DFT_LIMBS_CONTIGUOUS: bool = <$from as poulpy_hal::layouts::Backend>::DFT_LIMBS_CONTIGUOUS;
-
-            type TaskExecutor = poulpy_hal::impl_backend_from!(@executor $from $(, $executor)?);
-            type ZnxWord = <$from as poulpy_hal::layouts::Backend>::ZnxWord;
-            type BigWord = <$from as poulpy_hal::layouts::Backend>::BigWord;
-            type DftWord = <$from as poulpy_hal::layouts::Backend>::DftWord;
-            type OwnedBuf = <$from as poulpy_hal::layouts::Backend>::OwnedBuf;
-            type BufRef<'a> = <$from as poulpy_hal::layouts::Backend>::BufRef<'a>;
-            type BufMut<'a> = <$from as poulpy_hal::layouts::Backend>::BufMut<'a>;
-            type Handle = <$from as poulpy_hal::layouts::Backend>::Handle;
-            type Location = <$from as poulpy_hal::layouts::Backend>::Location;
-
-            fn alloc_bytes(len: usize) -> Self::OwnedBuf {
-                <$from as poulpy_hal::layouts::Backend>::alloc_bytes(len)
-            }
-
-            fn alloc_zeroed_bytes(len: usize) -> Self::OwnedBuf {
-                <$from as poulpy_hal::layouts::Backend>::alloc_zeroed_bytes(len)
-            }
-
-            fn from_host_bytes(bytes: &[u8]) -> Self::OwnedBuf {
-                <$from as poulpy_hal::layouts::Backend>::from_host_bytes(bytes)
-            }
-
-            fn to_host_bytes(buf: &Self::OwnedBuf) -> Vec<u8> {
-                <$from as poulpy_hal::layouts::Backend>::to_host_bytes(buf)
-            }
-
-            fn copy_to_host(buf: &Self::OwnedBuf, dst: &mut [u8]) {
-                <$from as poulpy_hal::layouts::Backend>::copy_to_host(buf, dst)
-            }
-
-            fn copy_from_host(buf: &mut Self::OwnedBuf, src: &[u8]) {
-                <$from as poulpy_hal::layouts::Backend>::copy_from_host(buf, src)
-            }
-
-            fn copy_view_to_host(buf: &Self::BufRef<'_>, dst: &mut [u8]) {
-                <$from as poulpy_hal::layouts::Backend>::copy_view_to_host(buf, dst)
-            }
-
-            fn copy_host_to_view(buf: &mut Self::BufMut<'_>, src: &[u8]) {
-                <$from as poulpy_hal::layouts::Backend>::copy_host_to_view(buf, src)
-            }
-
-            fn wipe_view(buf: &mut Self::BufMut<'_>) {
-                <$from as $crate::layouts::Backend>::wipe_view(buf)
-            }
-
-            fn len_bytes(buf: &Self::OwnedBuf) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::len_bytes(buf)
-            }
-
-            fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::len_bytes_ref(buf)
-            }
-
-            fn len_bytes_mut(buf: &Self::BufMut<'_>) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::len_bytes_mut(buf)
-            }
-
-            fn view(buf: &Self::OwnedBuf) -> Self::BufRef<'_> {
-                <$from as poulpy_hal::layouts::Backend>::view(buf)
-            }
-
-            fn view_ref<'a, 'b>(buf: &'a Self::BufRef<'b>) -> Self::BufRef<'a>
-            where
-                Self: 'b,
-            {
-                <$from as poulpy_hal::layouts::Backend>::view_ref(buf)
-            }
-
-            fn view_ref_mut<'a, 'b>(buf: &'a Self::BufMut<'b>) -> Self::BufRef<'a>
-            where
-                Self: 'b,
-            {
-                <$from as poulpy_hal::layouts::Backend>::view_ref_mut(buf)
-            }
-
-            fn view_mut_ref<'a, 'b>(buf: &'a mut Self::BufMut<'b>) -> Self::BufMut<'a>
-            where
-                Self: 'b,
-            {
-                <$from as poulpy_hal::layouts::Backend>::view_mut_ref(buf)
-            }
-
-            fn view_mut(buf: &mut Self::OwnedBuf) -> Self::BufMut<'_> {
-                <$from as poulpy_hal::layouts::Backend>::view_mut(buf)
-            }
-
-            fn region(buf: &Self::OwnedBuf, offset: usize, len: usize) -> Self::BufRef<'_> {
-                <$from as poulpy_hal::layouts::Backend>::region(buf, offset, len)
-            }
-
-            fn region_mut(buf: &mut Self::OwnedBuf, offset: usize, len: usize) -> Self::BufMut<'_> {
-                <$from as poulpy_hal::layouts::Backend>::region_mut(buf, offset, len)
-            }
-
-            fn region_ref<'a, 'b>(buf: &'a Self::BufRef<'b>, offset: usize, len: usize) -> Self::BufRef<'a>
-            where
-                Self: 'b,
-            {
-                <$from as poulpy_hal::layouts::Backend>::region_ref(buf, offset, len)
-            }
-
-            fn region_ref_mut<'a, 'b>(buf: &'a Self::BufMut<'b>, offset: usize, len: usize) -> Self::BufRef<'a>
-            where
-                Self: 'b,
-            {
-                <$from as poulpy_hal::layouts::Backend>::region_ref_mut(buf, offset, len)
-            }
-
-            fn region_mut_ref<'a, 'b>(buf: &'a mut Self::BufMut<'b>, offset: usize, len: usize) -> Self::BufMut<'a>
-            where
-                Self: 'b,
-            {
-                <$from as poulpy_hal::layouts::Backend>::region_mut_ref(buf, offset, len)
-            }
-
-            unsafe fn destroy(handle: std::ptr::NonNull<Self::Handle>) {
-                <$from as poulpy_hal::layouts::Backend>::destroy(handle)
-            }
-
-            // Sizing must be forwarded explicitly: these are defaulted trait
-            // methods, so without forwarding the delegate would silently get
-            // the word-derived defaults instead of the source backend's
-            // overrides (e.g. a backend's packed `vmp_pmat_bytes_of`), breaking
-            // the layout compatibility asserted by the markers below.
-            const SCRATCH_ALIGN: usize = <$from as poulpy_hal::layouts::Backend>::SCRATCH_ALIGN;
-
-            fn vec_znx_dft_bytes_of(n: usize, cols: usize, size: usize) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::vec_znx_dft_bytes_of(n, cols, size)
-            }
-
-            fn vec_znx_big_bytes_of(n: usize, cols: usize, size: usize) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::vec_znx_big_bytes_of(n, cols, size)
-            }
-
-            fn svp_ppol_bytes_of(n: usize, cols: usize, hint: poulpy_hal::layouts::PrepareHint) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::svp_ppol_bytes_of(n, cols, hint)
-            }
-
-            fn vmp_pmat_bytes_of(
-                n: usize,
-                rows: usize,
-                cols_in: usize,
-                cols_out: usize,
-                size: usize,
-                hint: poulpy_hal::layouts::PrepareHint,
-            ) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::vmp_pmat_bytes_of(n, rows, cols_in, cols_out, size, hint)
-            }
-
-            fn cnv_pvec_left_bytes_of(n: usize, cols: usize, size: usize, hint: poulpy_hal::layouts::PrepareHint) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::cnv_pvec_left_bytes_of(n, cols, size, hint)
-            }
-
-            fn cnv_pvec_right_bytes_of(n: usize, cols: usize, size: usize, hint: poulpy_hal::layouts::PrepareHint) -> usize {
-                <$from as poulpy_hal::layouts::Backend>::cnv_pvec_right_bytes_of(n, cols, size, hint)
-            }
-        }
-
         // A delegating backend forwards all storage behavior verbatim, so every
         // container layout is shared with the source backend by construction.
         unsafe impl poulpy_hal::layouts::VecZnxDftLayoutCompatible<$from> for $be {}
@@ -702,6 +556,176 @@ macro_rules! impl_backend_from {
         unsafe impl poulpy_hal::layouts::VmpPMatLayoutCompatible<$be> for $from {}
         unsafe impl poulpy_hal::layouts::CnvPVecLayoutCompatible<$from> for $be {}
         unsafe impl poulpy_hal::layouts::CnvPVecLayoutCompatible<$be> for $from {}
+        impl poulpy_hal::layouts::Backend for $be {
+            $crate::impl_backend_from!(@storage $from $(, $executor)?);
+        }
+    };
+    (@storage $from:ty $(, $executor:ty)?) => {
+        const MIN_DEGREE: usize = <$from as $crate::layouts::Backend>::MIN_DEGREE;
+        const DFT_LIMBS_CONTIGUOUS: bool = <$from as $crate::layouts::Backend>::DFT_LIMBS_CONTIGUOUS;
+
+        type TaskExecutor = $crate::impl_backend_from!(@executor $from $(, $executor)?);
+        type ZnxWord = <$from as $crate::layouts::Backend>::ZnxWord;
+        type BigWord = <$from as $crate::layouts::Backend>::BigWord;
+        type DftWord = <$from as $crate::layouts::Backend>::DftWord;
+        type OwnedBuf = <$from as $crate::layouts::Backend>::OwnedBuf;
+        type BufRef<'a> = <$from as $crate::layouts::Backend>::BufRef<'a>;
+        type BufMut<'a> = <$from as $crate::layouts::Backend>::BufMut<'a>;
+        type Handle = <$from as $crate::layouts::Backend>::Handle;
+        type Location = <$from as $crate::layouts::Backend>::Location;
+
+        fn alloc_bytes(len: usize) -> Self::OwnedBuf {
+            <$from as $crate::layouts::Backend>::alloc_bytes(len)
+        }
+
+        fn alloc_zeroed_bytes(len: usize) -> Self::OwnedBuf {
+            <$from as $crate::layouts::Backend>::alloc_zeroed_bytes(len)
+        }
+
+        fn from_host_bytes(bytes: &[u8]) -> Self::OwnedBuf {
+            <$from as $crate::layouts::Backend>::from_host_bytes(bytes)
+        }
+
+        fn to_host_bytes(buf: &Self::OwnedBuf) -> Vec<u8> {
+            <$from as $crate::layouts::Backend>::to_host_bytes(buf)
+        }
+
+        fn copy_to_host(buf: &Self::OwnedBuf, dst: &mut [u8]) {
+            <$from as $crate::layouts::Backend>::copy_to_host(buf, dst)
+        }
+
+        fn copy_from_host(buf: &mut Self::OwnedBuf, src: &[u8]) {
+            <$from as $crate::layouts::Backend>::copy_from_host(buf, src)
+        }
+
+        fn copy_view_to_host(buf: &Self::BufRef<'_>, dst: &mut [u8]) {
+            <$from as $crate::layouts::Backend>::copy_view_to_host(buf, dst)
+        }
+
+        fn copy_host_to_view(buf: &mut Self::BufMut<'_>, src: &[u8]) {
+            <$from as $crate::layouts::Backend>::copy_host_to_view(buf, src)
+        }
+
+        fn wipe_view(buf: &mut Self::BufMut<'_>) {
+            <$from as $crate::layouts::Backend>::wipe_view(buf)
+        }
+
+        fn len_bytes(buf: &Self::OwnedBuf) -> usize {
+            <$from as $crate::layouts::Backend>::len_bytes(buf)
+        }
+
+        fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize {
+            <$from as $crate::layouts::Backend>::len_bytes_ref(buf)
+        }
+
+        fn len_bytes_mut(buf: &Self::BufMut<'_>) -> usize {
+            <$from as $crate::layouts::Backend>::len_bytes_mut(buf)
+        }
+
+        fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: $crate::layouts::VecZnxShape, col: usize) {
+            <$from as $crate::layouts::Backend>::check_znx_column::<W>(view, shape, col);
+        }
+
+        fn view(buf: &Self::OwnedBuf) -> Self::BufRef<'_> {
+            <$from as $crate::layouts::Backend>::view(buf)
+        }
+
+        fn view_ref<'a, 'b>(buf: &'a Self::BufRef<'b>) -> Self::BufRef<'a>
+        where
+            Self: 'b,
+        {
+            <$from as $crate::layouts::Backend>::view_ref(buf)
+        }
+
+        fn view_ref_mut<'a, 'b>(buf: &'a Self::BufMut<'b>) -> Self::BufRef<'a>
+        where
+            Self: 'b,
+        {
+            <$from as $crate::layouts::Backend>::view_ref_mut(buf)
+        }
+
+        fn view_mut_ref<'a, 'b>(buf: &'a mut Self::BufMut<'b>) -> Self::BufMut<'a>
+        where
+            Self: 'b,
+        {
+            <$from as $crate::layouts::Backend>::view_mut_ref(buf)
+        }
+
+        fn view_mut(buf: &mut Self::OwnedBuf) -> Self::BufMut<'_> {
+            <$from as $crate::layouts::Backend>::view_mut(buf)
+        }
+
+        fn region(buf: &Self::OwnedBuf, offset: usize, len: usize) -> Self::BufRef<'_> {
+            <$from as $crate::layouts::Backend>::region(buf, offset, len)
+        }
+
+        fn region_mut(buf: &mut Self::OwnedBuf, offset: usize, len: usize) -> Self::BufMut<'_> {
+            <$from as $crate::layouts::Backend>::region_mut(buf, offset, len)
+        }
+
+        fn region_ref<'a, 'b>(buf: &'a Self::BufRef<'b>, offset: usize, len: usize) -> Self::BufRef<'a>
+        where
+            Self: 'b,
+        {
+            <$from as $crate::layouts::Backend>::region_ref(buf, offset, len)
+        }
+
+        fn region_ref_mut<'a, 'b>(buf: &'a Self::BufMut<'b>, offset: usize, len: usize) -> Self::BufRef<'a>
+        where
+            Self: 'b,
+        {
+            <$from as $crate::layouts::Backend>::region_ref_mut(buf, offset, len)
+        }
+
+        fn region_mut_ref<'a, 'b>(buf: &'a mut Self::BufMut<'b>, offset: usize, len: usize) -> Self::BufMut<'a>
+        where
+            Self: 'b,
+        {
+            <$from as $crate::layouts::Backend>::region_mut_ref(buf, offset, len)
+        }
+
+        unsafe fn destroy(handle: std::ptr::NonNull<Self::Handle>) {
+            // SAFETY: the handle is one of `$from`, under the contract of this method.
+            unsafe { <$from as $crate::layouts::Backend>::destroy(handle) }
+        }
+
+        // Sizing must be forwarded explicitly: these are defaulted trait
+        // methods, so without forwarding the delegate would silently get
+        // the word-derived defaults instead of the source backend's
+        // overrides (e.g. a backend's packed `vmp_pmat_bytes_of`), breaking
+        // the layout compatibility asserted by the markers below.
+        const SCRATCH_ALIGN: usize = <$from as $crate::layouts::Backend>::SCRATCH_ALIGN;
+
+        fn vec_znx_dft_bytes_of(n: usize, cols: usize, size: usize) -> usize {
+            <$from as $crate::layouts::Backend>::vec_znx_dft_bytes_of(n, cols, size)
+        }
+
+        fn vec_znx_big_bytes_of(n: usize, cols: usize, size: usize) -> usize {
+            <$from as $crate::layouts::Backend>::vec_znx_big_bytes_of(n, cols, size)
+        }
+
+        fn svp_ppol_bytes_of(n: usize, cols: usize, hint: $crate::layouts::PrepareHint) -> usize {
+            <$from as $crate::layouts::Backend>::svp_ppol_bytes_of(n, cols, hint)
+        }
+
+        fn vmp_pmat_bytes_of(
+            n: usize,
+            rows: usize,
+            cols_in: usize,
+            cols_out: usize,
+            size: usize,
+            hint: $crate::layouts::PrepareHint,
+        ) -> usize {
+            <$from as $crate::layouts::Backend>::vmp_pmat_bytes_of(n, rows, cols_in, cols_out, size, hint)
+        }
+
+        fn cnv_pvec_left_bytes_of(n: usize, cols: usize, size: usize, hint: $crate::layouts::PrepareHint) -> usize {
+            <$from as $crate::layouts::Backend>::cnv_pvec_left_bytes_of(n, cols, size, hint)
+        }
+
+        fn cnv_pvec_right_bytes_of(n: usize, cols: usize, size: usize, hint: $crate::layouts::PrepareHint) -> usize {
+            <$from as $crate::layouts::Backend>::cnv_pvec_right_bytes_of(n, cols, size, hint)
+        }
     };
 }
 

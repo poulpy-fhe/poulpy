@@ -10,7 +10,7 @@
 
 use poulpy_hal::{
     backend_test_suite, cross_backend_test_suite,
-    layouts::{ConjugateInvariant, Ring, Standard},
+    layouts::{ConjugateInvariant, Module, Ring, Standard},
 };
 
 #[cfg(feature = "enable-blas")]
@@ -38,6 +38,27 @@ pub(crate) use crate::runtime::Hip as Runtime;
 pub(crate) use crate::runtime::Wgpu as Runtime;
 
 type Gpu = crate::NTT4x30Gpu<Runtime>;
+
+/// The device sampler against the official ChaCha8.
+#[test]
+fn test_chacha8_parity() {
+    let module = Module::<Gpu>::new(1024);
+    poulpy_cpu_oracle::prng_parity::assert_chacha8_parity::<Gpu, Standard>(&module);
+    poulpy_cpu_oracle::prng_parity::assert_chacha8_parity::<Gpu, ConjugateInvariant>(&module);
+}
+
+#[test]
+fn test_capture_gpu() {
+    use poulpy_hal::test_suite::{TestParams, capture::test_capture};
+    let module = Module::<Gpu>::new(64);
+    let params = TestParams {
+        size: 64,
+        n: 64,
+        base2k: 17,
+    };
+    test_capture::<_, Standard>(&params, &module);
+    test_capture::<_, ConjugateInvariant>(&params, &module);
+}
 
 /// Serializes the full-size tests: each takes gigabytes of device memory, and the launch
 /// counters the replay tests assert are global to the process.
@@ -131,6 +152,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub,
         test_vec_znx_big_sub_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_assign,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
@@ -320,6 +342,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub,
         test_vec_znx_big_sub_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_assign,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
@@ -690,6 +713,8 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         #[ignore = "full degree; run in release with --ignored"]
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        #[ignore = "full degree; run in release with --ignored"]
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         #[ignore = "full degree; run in release with --ignored"]
         test_vec_znx_big_sub => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub,
         #[ignore = "full degree; run in release with --ignored"]

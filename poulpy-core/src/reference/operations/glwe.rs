@@ -197,6 +197,7 @@ where
                     &res_big.to_backend_ref(),
                     ab_base2k,
                     0,
+                    None,
                     &mut scratch.borrow(),
                 );
             }
@@ -244,6 +245,7 @@ where
                 &res_big_ref,
                 ab_base2k,
                 0,
+                None,
                 &mut scratch_iter,
             );
         }
@@ -309,6 +311,7 @@ where
                     &res_big.to_backend_ref(),
                     ab_base2k,
                     0,
+                    None,
                     &mut scratch.borrow(),
                 );
             }
@@ -360,6 +363,7 @@ where
                 &res_big_ref,
                 ab_base2k,
                 0,
+                None,
                 &mut scratch_iter,
             );
         }
@@ -526,6 +530,7 @@ where
                         col,
                         base2k,
                         None,
+                        None,
                         &mut scratch.borrow(),
                     );
                     continue;
@@ -545,6 +550,7 @@ where
                     &big.to_backend_ref(),
                     base2k,
                     col,
+                    None,
                     &mut scratch,
                 );
             }
@@ -1194,6 +1200,7 @@ where
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch_iter,
             );
         }
@@ -2544,6 +2551,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
                     src_col,
                     base2k,
                     None,
+                    None,
                     &mut scratch.borrow(),
                 )
             };
@@ -2585,6 +2593,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
         diag,
         1,
         base2k,
+        None,
         None,
         &mut scratch.borrow(),
     );
@@ -2755,6 +2764,7 @@ fn glwe_tensor_columns<BE, M, R, AP, BP, Rg: Ring>(
             &big.to_backend_ref(),
             ab_base2k,
             0,
+            None,
             &mut scratch,
         );
     };

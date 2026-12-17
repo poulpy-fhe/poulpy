@@ -412,6 +412,7 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 &have_big.to_backend_ref(),
                 ct.base2k().as_usize(),
                 0,
+                None,
                 &mut scratch.borrow(),
             );
 
@@ -442,6 +443,7 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 &want_big.to_backend_ref(),
                 ct.base2k().as_usize(),
                 0,
+                None,
                 &mut scratch.borrow(),
             );
 

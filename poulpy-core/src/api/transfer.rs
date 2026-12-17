@@ -22,6 +22,7 @@
 //! trait rather than a closed set of methods, a downstream crate can transfer
 //! its own layouts without editing this one.
 
+pub use poulpy_hal::layouts::TransferInto;
 use poulpy_hal::layouts::{
     Backend, CopyFromHost, CopyToHost, Data, DataView, DataViewMut, MatZnx, Ring, ScalarZnx, VecZnx, ZnxWord, transfer_buf_into,
 };
@@ -31,14 +32,6 @@ use crate::layouts::{
     GLWETensor, GLWETensorKey, GLWEToLWEKey, LWE, LWEPlaintext, LWESecret,
     compressed::{GGLWECompressed, GLWECompressed, GLWEPublicKeyCompressed},
 };
-
-/// Moves `Self` into an already-allocated destination.
-pub trait TransferInto<Dst> {
-    /// # Panics
-    ///
-    /// If the two values do not agree on shape.
-    fn transfer_into(&self, dst: &mut Dst);
-}
 
 fn move_vec_znx<D1, D2, W, Rg: Ring>(src: &VecZnx<D1, W, Rg>, dst: &mut VecZnx<D2, W, Rg>)
 where

@@ -1162,8 +1162,17 @@ where
         0
     }
 
+    fn vec_znx_big_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_carry_tmp_bytes_derived::<Self, Rg>(module, res_size, quotient_size, remainder_size)
+    }
+
     fn vec_znx_big_normalize(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -1172,8 +1181,14 @@ where
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if let Some(witness) = witness {
+            return $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+            );
+        }
         let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a.shape());
         $crate::normalize::vec_znx_normalize_par::<$base, $rayon, Rg>(
             res,
@@ -1256,12 +1271,14 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::__private::poulpy_cpu_portable::kernels::fft64::vec_znx_dft::check_operand(res.n(), res, res_col);
-        $crate::__private::poulpy_cpu_portable::kernels::fft64::vec_znx_dft::check_operand(res.n(), a, a_col);
+        $crate::__private::poulpy_hal::oep::check_idft_normalize::<Self, Rg>(
+            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness.as_ref(),
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes, scratch,
+        );
         let n = a.n();
-        $crate::__private::poulpy_hal::layouts::check_degree::<Self>(module.n(), n);
         let a_cols = a.cols();
         let a_size = a.size();
         let plan: &$crate::__private::poulpy_cpu_portable::kernels::fft64::module::FFT64Plan<f64, Rg> = module.get_fft_plan(n);
@@ -1289,6 +1306,12 @@ where
                 a_col,
                 &add,
                 add_col,
+            );
+        }
+        if let Some(witness) = witness {
+            let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
+            return $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness, scratch,
             );
         }
         let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a_shape);

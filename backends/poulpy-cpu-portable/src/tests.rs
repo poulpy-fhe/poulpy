@@ -1,5 +1,6 @@
 #[cfg(feature = "enable-core")]
 use poulpy_cpu_oracle::NTT4x30Oracle;
+use poulpy_cpu_oracle::prng_parity::{assert_chacha8_parity, assert_unsupported_prng};
 use poulpy_hal::api::{
     ScratchOwnedAlloc, VecZnxAddAssign, VecZnxBigAlloc, VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
     VecZnxFillUniformSourceAll, VecZnxSubNegateAssign,
@@ -44,6 +45,34 @@ mod product_step_hooks;
 fn module_reports_its_prng() {
     assert_eq!(Module::<FFT64Portable>::new(64).prng(), PRNGId::ChaCha8);
     assert_eq!(Module::<FFT64Portable>::with_prng::<ChaCha8>(64).prng(), PRNGId::ChaCha8);
+}
+
+/// Portable sampling against the official ChaCha8.
+#[test]
+fn test_chacha8_parity_portable() {
+    assert_unsupported_prng::<FFT64Portable>();
+    assert_unsupported_prng::<NTT4x30Portable>();
+    let fft64 = Module::<FFT64Portable>::new(1024);
+    assert_chacha8_parity::<_, Standard>(&fft64);
+    assert_chacha8_parity::<_, ConjugateInvariant>(&fft64);
+    let ntt4x30 = Module::<NTT4x30Portable>::new(1024);
+    assert_chacha8_parity::<_, Standard>(&ntt4x30);
+    assert_chacha8_parity::<_, ConjugateInvariant>(&ntt4x30);
+}
+
+#[test]
+fn test_capture_portable() {
+    use poulpy_hal::test_suite::{TestParams, capture::test_capture};
+    let fft = Module::<FFT64Portable>::new(16);
+    let ntt = Module::<NTT4x30Portable>::new(16);
+    for n in [8, 16] {
+        let params = TestParams { size: 16, n, base2k: 12 };
+        test_capture::<_, Standard>(&params, &fft);
+        test_capture::<_, ConjugateInvariant>(&params, &fft);
+        let params = TestParams { base2k: 50, ..params };
+        test_capture::<_, Standard>(&params, &ntt);
+        test_capture::<_, ConjugateInvariant>(&params, &ntt);
+    }
 }
 
 /// A square's constant coefficient has mean `(2n - 1) * 2^(2K) / 12` on the conjugate-invariant ring: one radix past
@@ -531,6 +560,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
         test_vec_znx_big_sub_small_a => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a,
         test_vec_znx_big_sub_small_a_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a_assign,
@@ -560,6 +590,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
         test_vec_znx_big_sub_small_a => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a,
         test_vec_znx_big_sub_small_a_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a_assign,
@@ -1146,6 +1177,7 @@ where
                             &big.to_backend_ref(),
                             a_base2k,
                             0,
+                            None,
                             &mut scratch.arena(),
                         );
                         let bound: i64 = 1 << (res_base2k - 1);

@@ -8,10 +8,17 @@ use crate::source::{PrivateSeed, wipe_chacha8};
 pub const STREAM_CHUNK: usize = 256;
 
 /// Identity of a PRNG, as a module stores it.
+///
+/// HAL names the PRNGs a module may sample under. A backend that samples under one implements its streams, and
+/// refuses a module under one it does not implement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum PRNGId {
+    /// [`ChaCha8`].
     ChaCha8 = 0,
+    /// The Poseidon2 permutation over the Goldilocks field at width 12, the default instance of Plonky3, for a
+    /// sampling a proof states.
+    Poseidon2 = 1,
 }
 
 /// A family of byte streams: `stream(seed, c)` of the sampling laws.

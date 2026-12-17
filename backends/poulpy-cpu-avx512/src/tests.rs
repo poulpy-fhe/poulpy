@@ -1,5 +1,7 @@
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
+mod captured;
+mod chacha8_parity;
 #[cfg(feature = "enable-ckks")]
 mod ckks_tests;
 mod core_emulated_tensor;
@@ -12,20 +14,7 @@ mod libm_tests;
 #[cfg(feature = "enable-ifma")]
 mod one_pass_parity;
 
-/// Bounds only explicitly emulated CI runs. Native runs retain their original
-/// degrees; all modules are constructed from the same adjusted parameters.
-/// Statistical sampling and explicitly named large-ring suites do not use this
-/// helper. CI selects the latter separately instead of relabeling small tests.
-pub(crate) fn bounded_emulation_params(
-    mut params: poulpy_hal::test_suite::TestParams,
-    max_degree: usize,
-) -> poulpy_hal::test_suite::TestParams {
-    if std::env::var_os("POULPY_TEST_EMULATED").is_some_and(|value| value == "1") {
-        params.size = params.size.min(max_degree);
-        params.n = params.n.min(params.size);
-    }
-    params
-}
+pub(crate) use poulpy_cpu_portable::test_suite::bounded_emulation_params;
 
 #[test]
 fn glwe_copy() {

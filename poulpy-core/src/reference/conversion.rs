@@ -575,6 +575,7 @@ fn ggsw_expand_rows_assign_internal<'a, 'b, R, M, BE: Backend, Rg: Ring>(
                 &res_big_ref,
                 tsk.base2k().as_usize(),
                 j,
+                None,
                 scratch_norm,
             );
         }

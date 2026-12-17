@@ -10,6 +10,20 @@ use poulpy_hal::{
 
 use super::FFT64PortableRayon;
 
+mod captured {
+    poulpy_cpu_portable::cpu_capture_test_suite! {
+        test_capture_fft64: crate::FFT64PortableRayon, n = 1 << 13, base2k = 12;
+        test_capture_ntt4x30: crate::NTT4x30PortableRayon, n = 1 << 13, base2k = 50;
+    }
+}
+
+mod chacha8_parity {
+    poulpy_cpu_portable::cpu_chacha8_test_suite! {
+        test_chacha8_parity_fft64: crate::FFT64PortableRayon;
+        test_chacha8_parity_ntt4x30: crate::NTT4x30PortableRayon;
+    }
+}
+
 // The size crosses the parallel-work floors of the overrides that have them.
 cross_backend_test_suite! {
     mod vec_znx_dft_fft64,
@@ -22,6 +36,7 @@ cross_backend_test_suite! {
         test_vec_znx_idft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_apply,
         test_vec_znx_dft_automorphism_add => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_automorphism_add,
         test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_gadget_decompose => poulpy_hal::test_suite::vec_znx::test_vec_znx_gadget_decompose,
     }
 }
@@ -106,6 +121,7 @@ cross_backend_test_suite! {
         test_vec_znx_dft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_apply,
         test_vec_znx_dft_automorphism_add => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_automorphism_add,
         test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_gadget_decompose => poulpy_hal::test_suite::vec_znx::test_vec_znx_gadget_decompose,
     }
 }

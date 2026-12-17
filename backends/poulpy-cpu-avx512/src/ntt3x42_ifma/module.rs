@@ -153,6 +153,10 @@ impl Backend for NTT3x42Ifma {
         buf.len()
     }
 
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: poulpy_hal::layouts::VecZnxShape, col: usize) {
+        shape.check_host_column::<W>(view, col);
+    }
+
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize {
         buf.len()
     }

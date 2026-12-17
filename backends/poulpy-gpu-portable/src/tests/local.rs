@@ -3,20 +3,23 @@
 //! device keystream against `rand_chacha`, the device mask against the
 //! portable backend, and the refusals of this crate's own checks.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use once_cell::sync::Lazy;
 use poulpy_core::reference::{keyswitching::GGLWEProductDigitsStridedReference, operations::GLWETensoringReference};
 use poulpy_hal::{
     AlignedBuf,
     api::{
-        CnvOps, CnvPVecAlloc, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
-        VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy,
-        VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
-        VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
+        CnvOps, CnvPVecAlloc, ScratchArenaTakeVecZnx, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAlloc, VecZnxBigNormalize,
+        VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply,
+        VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy, VecZnxFillUniformSource, VecZnxIdftApply,
+        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VmpPMatAlloc, VmpPMatPrepare,
+        VmpPMatPrepareTmpBytes,
     },
     layouts::{
-        Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, ScratchOwned, Standard, VecZnx,
-        VecZnxBigToBackendMut, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut,
-        VmpPMatToBackendRef, ZnxView,
+        Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchOwned,
+        Standard, VecZnx, VecZnxBigToBackendMut, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxShape,
+        VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView,
     },
     sampling::Noise,
     source::{PrivateSeed, Source},
@@ -353,6 +356,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                         col,
                         52,
                         body,
+                        None,
                         &mut scratch.arena(),
                     );
                     crate::hal_impl::idft_normalize_after_tail(
@@ -441,6 +445,7 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                         col,
                         52,
                         (col == 0).then_some((&body, 0)),
+                        None,
                         &mut scratch.arena(),
                     );
                 }
@@ -1094,6 +1099,7 @@ macro_rules! bootstrap_shapes {
                     &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
                     base2k,
                     col,
+                    None,
                     &mut arena(module.vec_znx_big_normalize_tmp_bytes()).arena(),
                 );
             }
@@ -1290,6 +1296,7 @@ macro_rules! big_normalized {
             &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
             $a_base2k,
             0,
+            None,
             &mut scratch.arena(),
         );
         B::to_host_bytes(res.data())
@@ -1367,6 +1374,7 @@ macro_rules! idft_normalized {
             0,
             $a_base2k,
             Some((&vec_znx_backend_ref::<B, Standard>(&addend), 0)),
+            None,
             &mut scratch.arena(),
         );
         B::to_host_bytes(res.data())
@@ -1466,7 +1474,8 @@ fn idft_normalize_windows() {
     let (n, base2k) = (N / 2, 50usize);
     let mut seed = 0x0bad_cafe_0bad_cafeu64;
     // (coeff_offset, limb_offset, limb_step, limbs) inside vectors of degree `N`.
-    for (coeff_offset, limb_offset, limb_step, limbs) in [(N / 4, 1, 2, 2), (0, 0, 1, 3), (N / 2, 2, 3, 2)] {
+    for (coeff_offset, limb_offset, limb_step, limbs) in [(N / 4, 1, 2, 2), (0, 0, 1, 3), (N / 2, 2, 3, 2), (0, 3, usize::MAX, 1)]
+    {
         let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_idft_normalize_tmp_bytes(limbs, 3));
         let shape = VecZnxShape::new(N, 1, 6)
             .window_coeffs(coeff_offset, n)
@@ -1510,6 +1519,7 @@ fn idft_normalize_windows() {
                     0,
                     base2k,
                     with_addend.then_some((&addend, 0)),
+                    None,
                     &mut scratch.arena(),
                 );
             }
@@ -1525,6 +1535,7 @@ fn idft_normalize_windows() {
                     0,
                     base2k,
                     with_addend.then_some((&addend, 0)),
+                    None,
                     &mut scratch.arena(),
                 );
             }
@@ -1546,6 +1557,63 @@ fn idft_normalize_windows() {
             }
         }
     }
+}
+
+/// A zero-limb view has no address and a single limb has no stride.
+/// A second limb beyond the device index range must fail before the inverse.
+#[test]
+fn test_idft_normalize_witness_stride() {
+    fn check<R: Ring>() {
+        const STEP: usize = 1 << 26; // STEP * N is one past the largest u32.
+        let module = &*MODULE;
+        let bytes = module.vec_znx_idft_normalize_tmp_bytes(1, 2) + module.vec_znx_big_normalize_carry_tmp_bytes(1, 1, 2);
+        let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+        let mut run = |step, limbs| {
+            let mut dft = transformed::<R>(module, N, 1, 2, &mut 11);
+            let mut seed = 42;
+            let [mut res, mut q, mut r] = std::array::from_fn(|_| vector::<R>(N, 1, 2, &mut seed));
+            let before = [res.data(), q.data(), r.data(), dft.data(), &scratch.data].map(Gpu::to_host_bytes);
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                let (empty, mut work) = scratch.arena().take_vec_znx_scratch::<R>(N, STEP, 0);
+                let remainder = if limbs == 0 {
+                    (empty.into_inner(), STEP - 1)
+                } else {
+                    let shape = VecZnxShape::new(N, 1, STEP + 1).window_limbs(0, step, limbs);
+                    (vec_znx_backend_mut::<Gpu, R>(&mut r).with_shape(shape), 0)
+                };
+                let witness = RoundingWitness::Carry(RoundingCarry {
+                    quotient: (vec_znx_backend_mut::<Gpu, R>(&mut q).window_limbs(0, step, 1), 0),
+                    remainder: Some(remainder),
+                });
+                let mut dst = vec_znx_backend_mut::<Gpu, R>(&mut res).window_limbs(0, step, 1);
+                let mut a = dft.to_backend_mut();
+                module.vec_znx_idft_normalize(&mut dst, 50, 50, 0, 0, &mut a, 0, 50, None, Some(witness), &mut work);
+            }));
+            let after = [res.data(), q.data(), r.data(), dft.data(), &scratch.data].map(Gpu::to_host_bytes);
+            if limbs == 2 {
+                assert_eq!(
+                    refusal_message(outcome.unwrap_err()),
+                    "device column ends beyond the 32-bit word range"
+                );
+                assert_eq!(before, after);
+            } else {
+                outcome.unwrap();
+                for i in 0..3 {
+                    assert_eq!(before[i][N * 8..], after[i][N * 8..]);
+                }
+                if limbs == 0 {
+                    assert_eq!(before[2], after[2]);
+                }
+            }
+            after
+        };
+        let dense = run(1, 1);
+        assert_eq!(dense[..3], run(STEP, 1)[..3]);
+        assert_eq!(dense[..2], run(STEP, 0)[..2]);
+        run(STEP, 2);
+    }
+    check::<Standard>();
+    check::<ConjugateInvariant>();
 }
 
 /// The device generator is ChaCha8: its keystream of each stream matches

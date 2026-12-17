@@ -43,6 +43,8 @@ pollster = {workspace = true}
 [dev-dependencies]
 # Shared test helpers and the portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-blas"]}
+# The parity of the device sampler with the official ChaCha8.
+poulpy-cpu-oracle = {workspace = true}
 poulpy-core = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}

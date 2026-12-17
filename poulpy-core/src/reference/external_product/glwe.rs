@@ -396,6 +396,7 @@ pub fn glwe_external_product_reference<BE, M, R, A, Rg: Ring>(
             &res_big_ref,
             ggsw_base2k,
             j,
+            None,
             &mut scratch.borrow(),
         );
     }
@@ -483,6 +484,7 @@ pub fn glwe_external_product_assign_reference<BE, M, R, Rg: Ring>(
             &res_big_ref,
             ggsw_base2k,
             j,
+            None,
             &mut scratch.borrow(),
         );
     }

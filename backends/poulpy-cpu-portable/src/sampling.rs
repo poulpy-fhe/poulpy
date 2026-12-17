@@ -30,6 +30,8 @@ macro_rules! impl_sampling_host {
         unsafe impl<P: ::poulpy_hal::prng::PRNG, Rg: ::poulpy_hal::layouts::Ring>
             ::poulpy_hal::oep::HalSamplingImpl<P, Rg> for $be
         {
+            const MODULE_SUPPORTED: bool = matches!(P::ID, ::poulpy_hal::prng::PRNGId::ChaCha8);
+
             fn scalar_znx_fill_distribution(
                 _module: &::poulpy_hal::layouts::Module<$be>,
                 res: &mut ::poulpy_hal::layouts::ScalarZnxBackendMut<'_, $be, Rg>,

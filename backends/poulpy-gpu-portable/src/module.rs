@@ -69,17 +69,11 @@ impl<RT: GpuRuntime> GpuHandle<RT> {
         self.tables.ring::<R>()
     }
 
-    /// Runs `f` on an uninitialized device temporary of `len` bytes, the one of
-    /// the in-place permutations, of the inverse transform that keeps its
-    /// source and of the wide-radix normalization of an inverse transform, whose
-    /// queries cover the kernel paths, and the bitmaps of a fixed-weight secret. Each call takes its own from the
-    /// allocator, which recycles freed memory, so that threads sharing the
-    /// module never share a temporary.
-    ///
-    /// The temporary may hold secret-derived words, out of reach of the
-    /// caller's `ScratchArena::wipe`: `f` leaves it zeroed, the kernel reading
-    /// it last clearing each word it reads, at no launch of its own. When `f`
-    /// panics, the temporary is zeroed by a launch before it is released.
+    /// Gives each call a private device temporary. The caller must clear all
+    /// secret-derived words on success, either in the final kernel that reads
+    /// them or by explicitly wiping the buffer (as for an IDFT carry).
+    /// The guard submits a wipe if the caller unwinds before returning the
+    /// allocation to the pool. The caller's scratch arena cannot reach it.
     pub(crate) fn with_temp<T>(&self, len: usize, f: impl FnOnce(&mut GpuBuf<RT>) -> T) -> T {
         /// Zeroes the temporary when `f` unwinds.
         struct Unwinding<RT: GpuRuntime>(GpuBuf<RT>);

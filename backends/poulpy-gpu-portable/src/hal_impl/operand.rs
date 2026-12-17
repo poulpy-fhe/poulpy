@@ -38,26 +38,46 @@ fn elems(dims: &[usize]) -> usize {
         .expect("operand size overflows usize")
 }
 
-fn column(binding: Option<Binding>, shape: VecZnxShape, col: usize, words: u32) -> Option<Column> {
-    assert!(col < shape.cols(), "operand column out of range");
-    let binding = binding?;
+/// The start and stride of a nonempty column in 64-bit words. A single limb never uses the step
+/// to the next one, which can exceed even the host address range.
+pub(crate) fn column_layout(offset: usize, len: usize, shape: VecZnxShape, col: usize, words: usize) -> (u32, u32) {
     let overflow = "operand size overflows usize";
-    let base = elems(&[shape.scalar_offset(col, 0), words as usize])
-        .checked_add(binding.base::<u64>() as usize)
+    let origin = Binding::base_at::<u64>(offset) as usize;
+    let base = elems(&[shape.scalar_offset(col, 0), words])
+        .checked_add(origin)
         .expect(overflow);
-    let stride = elems(&[shape.limb_step(), shape.cols(), shape.n_full(), words as usize]);
-    // The kernels index in 32 bits: the last word of the column must be in range.
-    let end = elems(&[stride, shape.size().saturating_sub(1)])
-        .checked_add(elems(&[shape.n(), words as usize]))
+    let width = elems(&[shape.n(), words]);
+    let stride = if shape.size() == 1 {
+        width
+    } else {
+        elems(&[shape.limb_step(), shape.cols(), shape.n_full(), words])
+    };
+    let end = elems(&[stride, shape.size() - 1])
+        .checked_add(width)
         .and_then(|span| span.checked_add(base))
         .expect(overflow);
     assert!(u32::try_from(end).is_ok(), "device column ends beyond the 32-bit word range");
-    if shape.size() > 0 {
-        assert_holds::<u64>(&binding, end - binding.base::<u64>() as usize);
+    assert!(
+        end - origin <= len / size_of::<u64>(),
+        "element view of block exceeds the backing buffer"
+    );
+    (
+        u32::try_from(base).expect("device view starts beyond the 32-bit word range"),
+        u32::try_from(stride).expect("limb stride beyond the 32-bit word range"),
+    )
+}
+
+fn column(view: &impl Bind, shape: VecZnxShape, col: usize, words: u32) -> Option<Column> {
+    assert!(col < shape.cols(), "operand column out of range");
+    // A zero-byte scratch view can share a live allocation. It has no word to address or bind.
+    if shape.size() == 0 {
+        return None;
     }
+    let binding = view.bind().expect("element view of block exceeds the backing buffer");
+    let (base, stride) = column_layout(binding.offset, binding.len, shape, col, words as usize);
     Some(Column {
-        base: u32::try_from(base).expect("device view starts beyond the 32-bit word range"),
-        stride: u32::try_from(stride).expect("limb stride beyond the 32-bit word range"),
+        base,
+        stride,
         words,
         n: shape.n(),
         size: shape.size(),
@@ -65,30 +85,30 @@ fn column(binding: Option<Binding>, shape: VecZnxShape, col: usize, words: u32) 
     })
 }
 
-/// Column `col` of a shared view, or `None` when the view holds no storage.
+/// Column `col` of a shared view, or `None` when it has no limbs.
 pub(crate) fn column_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i64, Rg>, col: usize) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 1)
+    column(a.data(), a.shape(), col, 1)
 }
 
-/// Column `col` of an exclusive view, or `None` when the view holds no storage.
+/// Column `col` of an exclusive view, or `None` when it has no limbs.
 pub(crate) fn column_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>, col: usize) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 1)
+    column(a.data(), a.shape(), col, 1)
 }
 
-/// Column `col` of a shared big view, or `None` when the view holds no storage.
+/// Column `col` of a shared big view, or `None` when it has no limbs.
 pub(crate) fn big_column_ref<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Ring>(
     a: &VecZnxBig<GpuRef<'_, RT>, i128, B, Rg>,
     col: usize,
 ) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 2)
+    column(a.data(), a.shape(), col, 2)
 }
 
-/// Column `col` of an exclusive big view, or `None` when the view holds no storage.
+/// Column `col` of an exclusive big view, or `None` when it has no limbs.
 pub(crate) fn big_column_mut<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Ring>(
     a: &VecZnxBig<GpuMut<'_, RT>, i128, B, Rg>,
     col: usize,
 ) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 2)
+    column(a.data(), a.shape(), col, 2)
 }
 
 /// A DFT-domain vector is dense: limb `j` of column `col` is block `j * cols + col`.

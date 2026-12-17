@@ -1,10 +1,11 @@
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::{
     layouts::{
-        MaxBase2k, Module, PrimeSet, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
-        VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, check_degree,
+        Backend, MaxBase2k, Module, PrimeSet, Ring, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig,
+        VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, check_degree,
+        vec_znx_big_backend_ref_from_mut,
     },
-    oep::HalVecZnxDftImpl,
+    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize},
 };
 
 use super::operand::{all_dft_blocks, big_column_mut, column_mut, column_ref, dft_column_mut, dft_column_ref, empty_dft_like};
@@ -216,18 +217,79 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, R>, usize)>,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<RoundingWitness<'_, Self, R>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
-        check_degree::<Self>(module.n(), a.n());
-        assert!(res.n() == a.n(), "vec_znx_idft_normalize: res.n() != a.n()");
-        let Some(res) = column_mut(res, res_col) else { return };
+        check_idft_normalize::<Self, R>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_col,
+            a_base2k,
+            addend,
+            witness.as_ref(),
+            <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_tmp_bytes,
+            scratch,
+        );
+        // The addend is truncated to the input length, so an empty inverse
+        // has neither a sum to store nor a contribution from the addend.
+        if a.size() == 0 {
+            Self::vec_znx_zero(module, res, res_col);
+            if let Some(RoundingWitness::Carry(mut carry)) = witness {
+                Self::vec_znx_zero(module, &mut carry.quotient.0, carry.quotient.1);
+                if let Some((mut remainder, col)) = carry.remainder {
+                    Self::vec_znx_zero(module, &mut remainder, col);
+                }
+            }
+            return;
+        }
         let a = dft_column_mut(a, a_col).expect("vec_znx_idft_normalize: a holds no storage");
-        let addend = addend.and_then(|(addend, col)| {
-            assert!(addend.n() == a.n, "vec_znx_idft_normalize: addend.n() != a.n()");
-            column_ref(addend, col)
-        });
-        inverse::<RT>(handle(module).tables::<R>(), &a, &a, a.size);
-        normalize_inverse::<RT, R>(module, &res, res_base2k, res_k, res_offset, &a, addend.as_ref(), a_base2k);
+        let tables = handle(module).tables::<R>();
+        let addend = addend.and_then(|(addend, col)| column_ref(addend, col));
+        let Some(witness) = witness else {
+            let Some(res) = column_mut(res, res_col) else { return };
+            inverse::<RT>(tables, &a, &a, a.size);
+            normalize_inverse::<RT, R>(module, &res, res_base2k, res_k, res_offset, &a, addend.as_ref(), a_base2k);
+            return;
+        };
+
+        // Reconstruct directly into the caller's sum. A carry needs one device column,
+        // guarded by with_temp until the last read, including on unwind.
+        let mut finish = |big: VecZnxBigBackendMut<'_, Self, R>, col, carry| {
+            let dst = big_column_mut(&big, col).expect("vec_znx_idft_normalize: sum holds no storage");
+            inverse::<RT>(tables, &a, &a, a.size);
+            to_big::<RT>(tables, &dst, &a);
+            if let Some(add) = &addend {
+                lincomb::<RT>(&dst, dst.size.min(add.size), Term::plus(&dst), Term::plus(add));
+            }
+            Self::vec_znx_big_normalize(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &vec_znx_big_backend_ref_from_mut(&big),
+                a_base2k,
+                col,
+                carry,
+                scratch,
+            );
+        };
+        match witness {
+            RoundingWitness::Sum(sum, col) => finish(sum, col, None),
+            RoundingWitness::Carry(_) => {
+                let bytes = Self::vec_znx_big_bytes_of(a.n, 1, a.size);
+                handle(module).with_temp(bytes, |temp| {
+                    finish(VecZnxBig::from_data(temp.view_mut(), a.n, 1, a.size), 0, Some(witness));
+                    temp.wipe();
+                });
+            }
+        }
     }
 
     fn vec_znx_dft_add(

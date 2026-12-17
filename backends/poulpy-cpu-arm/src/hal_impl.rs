@@ -19,10 +19,14 @@ use poulpy_hal::layouts::Ring;
 use poulpy_hal::{
     execution::SerialTaskExecutor,
     layouts::{
-        DataView, DataViewMut, MatZnxBackendRef, Module, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut, SvpPPolBackendRef,
-        VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut, VmpPMatBackendRef,
+        DataView, DataViewMut, MatZnxBackendRef, Module, RoundingWitness, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut,
+        SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut,
+        VmpPMatBackendRef,
     },
-    oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl},
+    oep::{
+        HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
+        check_idft_normalize, vec_znx_big_normalize_witness_derived,
+    },
 };
 
 pub(crate) use poulpy_cpu_portable::hal_defaults::take_host_typed;
@@ -589,11 +593,25 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_idft_normalize::<Self, Rg>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_col,
+            a_base2k,
+            addend,
+            witness.as_ref(),
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+            scratch,
+        );
         let n = a.n();
-        poulpy_hal::layouts::check_degree::<Self>(module.n(), n);
-        assert_eq!(res.n(), n, "vec_znx_idft_normalize: res.n():{} != a.n():{n}", res.n());
         let arena = scratch.borrow();
         let (tmp, _) = take_host_typed::<Self, u64>(arena, crate::ntt4x30::vec_znx_dft::idft_tmp_words(n));
         crate::ntt4x30::vec_znx_dft::idft_compact_in_place(module, a, a_col, tmp);
@@ -611,6 +629,11 @@ where
         }
         let big_ref: poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> =
             poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), a_shape);
+        if let Some(witness) = witness {
+            return vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                module, res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col, witness, scratch,
+            );
+        }
         poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<Self, Rg>(
             res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col,
         );

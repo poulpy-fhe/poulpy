@@ -37,13 +37,14 @@ use crate::{
     api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft},
     layouts::{
         CnvDftAccTerm, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, ConjugateInvariant,
-        MatZnxBackendMut, MatZnxBackendRef, MatZnxInfos, Module, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena,
-        Standard, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef,
-        VecZnxBigToBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
-        VecZnxInfos, VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef, ZnxInfos, check_cnv_dft_term,
-        check_cnv_dft_terms, mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_ref,
+        DataView, MatZnxBackendMut, MatZnxBackendRef, MatZnxInfos, Module, Ring, RoundingCarry, RoundingWitness,
+        ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena, Standard, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef,
+        VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxBigToBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxInfos, VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef,
+        ZnxInfos, assert_normalize_witness, assert_rounding_witness, check_cnv_dft_term, check_cnv_dft_terms, check_degree,
+        mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_ref, rounding_remainder_size,
         scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref, vec_znx_backend_ref_from_mut,
-        vec_znx_dft_backend_ref_from_mut, vec_znx_reborrow_backend_mut,
+        vec_znx_big_backend_ref_from_mut, vec_znx_dft_backend_ref_from_mut, vec_znx_reborrow_backend_mut,
     },
     oep::{
         HalCnvImpl, HalScalarZnxCIImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl,
@@ -167,23 +168,20 @@ pub fn vmp_apply_dft_to_dft_add_derived<BE, Rg: Ring>(
     }
 }
 
-/// The shift `k` as a normalization offset. `bound` is a width past which the
-/// shift has moved every bit of any source the normalization accepts out of
-/// the destination, so a `k` at or past it yields the same zero as `bound`
-/// itself and the clamp changes no result; it keeps the cast from wrapping for
-/// `k >= 2^63`, which would reverse the shift's direction. For a left shift
-/// the bound is the source width: every term is then an integer. For a right
-/// shift it is the destination width plus [`RSH_DIGIT_BITS`]: a digit is at
-/// most 63 bits, so the whole source then sits below half a unit of the
-/// destination's last limb.
+/// Cap the shift before converting to i64 so a very large shift cannot change
+/// direction. Once the source width is reached, every term is an integer.
 #[inline]
-fn shift_offset(k: usize, bound: usize) -> i64 {
-    k.min(bound) as i64
+pub(crate) fn lsh_offset(k: usize, source_bits: usize) -> i64 {
+    k.min(source_bits) as i64
 }
 
-/// Bits a right shift adds to the destination width before it is sure to have
-/// zeroed any accepted source; see [`shift_offset`].
-const RSH_DIGIT_BITS: usize = 64;
+/// A digit occupies at most 63 bits. Shifting by 64 bits beyond the
+/// destination width leaves less than half a unit of its last limb.
+#[inline]
+pub(crate) fn rsh_offset(k: usize, destination_bits: usize) -> i64 {
+    const RSH_DIGIT_BITS: usize = 64;
+    -(k.min(destination_bits.saturating_add(RSH_DIGIT_BITS)) as i64)
+}
 
 /// Scratch for the whole left-shift family (ruling R1): `vec_znx_lsh`,
 /// `vec_znx_lsh_add`, `vec_znx_lsh_sub` and `vec_znx_lsh_assign`. The largest
@@ -213,7 +211,7 @@ pub fn vec_znx_lsh_derived<BE, Rg: Ring>(
     BE: HalVecZnxImpl<Rg>,
 {
     let res_k: usize = ZnxInfos::size(res) * base2k;
-    let offset: i64 = shift_offset(k, ZnxInfos::size(a) * base2k);
+    let offset: i64 = lsh_offset(k, ZnxInfos::size(a) * base2k);
     BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
 }
 
@@ -242,8 +240,22 @@ pub fn vec_znx_rsh_derived<BE, Rg: Ring>(
     BE: HalVecZnxImpl<Rg>,
 {
     let res_k: usize = ZnxInfos::size(res) * base2k;
-    let offset: i64 = -shift_offset(k, res_k + RSH_DIGIT_BITS);
+    let offset: i64 = rsh_offset(k, res_k);
     BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
+}
+
+/// The shifted temporary has the visible degree of the input. Accumulation
+/// reads it through the embedding slot, including for a smaller dense input.
+pub(crate) fn vec_znx_shift_accumulate<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
+    n: usize,
+    size: usize,
+    scratch: &mut ScratchArena<'_, BE>,
+    shift: impl FnOnce(&mut VecZnxBackendMut<'_, BE, Rg>, &mut ScratchArena<'_, BE>),
+    accumulate: impl FnOnce(&VecZnxBackendRef<'_, BE, Rg>),
+) {
+    let (mut tmp, mut rest) = scratch.borrow().take_vec_znx_scratch::<Rg>(n, 1, size);
+    shift(&mut tmp, &mut rest);
+    accumulate(&tmp.to_backend_ref());
 }
 
 /// `res += a * 2^k`. Sized by [`vec_znx_lsh_tmp_bytes_derived`].
@@ -260,13 +272,13 @@ pub fn vec_znx_lsh_add_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_size: usize = ZnxInfos::size(res);
-    // The temporary takes a's degree: for a window it is the destination's
-    // visible degree, for a dense degree-n operand it is n, and the add or sub
-    // that follows reads it through its embedding slot.
-    let (mut tmp, mut scratch) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(a), 1, res_size);
-    BE::vec_znx_lsh(module, base2k, k, &mut tmp, 0, a, a_col, &mut scratch);
-    BE::vec_znx_add_assign(module, res, res_col, &tmp.to_backend_ref(), 0);
+    vec_znx_shift_accumulate::<BE, Rg>(
+        a.n(),
+        res.size(),
+        scratch,
+        |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
+        |tmp| BE::vec_znx_add_assign(module, res, res_col, tmp, 0),
+    );
 }
 
 /// `res -= a * 2^k`. Sized by [`vec_znx_lsh_tmp_bytes_derived`].
@@ -283,13 +295,13 @@ pub fn vec_znx_lsh_sub_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_size: usize = ZnxInfos::size(res);
-    // The temporary takes a's degree: for a window it is the destination's
-    // visible degree, for a dense degree-n operand it is n, and the add or sub
-    // that follows reads it through its embedding slot.
-    let (mut tmp, mut scratch) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(a), 1, res_size);
-    BE::vec_znx_lsh(module, base2k, k, &mut tmp, 0, a, a_col, &mut scratch);
-    BE::vec_znx_sub_assign(module, res, res_col, &tmp.to_backend_ref(), 0);
+    vec_znx_shift_accumulate::<BE, Rg>(
+        a.n(),
+        res.size(),
+        scratch,
+        |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
+        |tmp| BE::vec_znx_sub_assign(module, res, res_col, tmp, 0),
+    );
 }
 
 /// `res += a / 2^k`. Sized by [`vec_znx_rsh_tmp_bytes_derived`].
@@ -306,13 +318,13 @@ pub fn vec_znx_rsh_add_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_size: usize = ZnxInfos::size(res);
-    // The temporary takes a's degree: for a window it is the destination's
-    // visible degree, for a dense degree-n operand it is n, and the add or sub
-    // that follows reads it through its embedding slot.
-    let (mut tmp, mut scratch) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(a), 1, res_size);
-    BE::vec_znx_rsh(module, base2k, k, &mut tmp, 0, a, a_col, &mut scratch);
-    BE::vec_znx_add_assign(module, res, res_col, &tmp.to_backend_ref(), 0);
+    vec_znx_shift_accumulate::<BE, Rg>(
+        a.n(),
+        res.size(),
+        scratch,
+        |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
+        |tmp| BE::vec_znx_add_assign(module, res, res_col, tmp, 0),
+    );
 }
 
 /// `res -= a / 2^k`. Sized by [`vec_znx_rsh_tmp_bytes_derived`].
@@ -329,13 +341,13 @@ pub fn vec_znx_rsh_sub_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_size: usize = ZnxInfos::size(res);
-    // The temporary takes a's degree: for a window it is the destination's
-    // visible degree, for a dense degree-n operand it is n, and the add or sub
-    // that follows reads it through its embedding slot.
-    let (mut tmp, mut scratch) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(a), 1, res_size);
-    BE::vec_znx_rsh(module, base2k, k, &mut tmp, 0, a, a_col, &mut scratch);
-    BE::vec_znx_sub_assign(module, res, res_col, &tmp.to_backend_ref(), 0);
+    vec_znx_shift_accumulate::<BE, Rg>(
+        a.n(),
+        res.size(),
+        scratch,
+        |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
+        |tmp| BE::vec_znx_sub_assign(module, res, res_col, tmp, 0),
+    );
 }
 
 /// `a *= 2^k`. Sized by [`vec_znx_lsh_tmp_bytes_derived`].
@@ -378,7 +390,7 @@ pub fn vec_znx_rsh_assign_derived<BE, Rg: Ring>(
     BE: HalVecZnxImpl<Rg>,
 {
     let res_k: usize = ZnxInfos::size(a) * base2k;
-    let offset: i64 = -shift_offset(k, res_k + RSH_DIGIT_BITS);
+    let offset: i64 = rsh_offset(k, res_k);
     BE::vec_znx_normalize_assign(module, base2k, res_k, offset, a, a_col, scratch);
 }
 
@@ -744,10 +756,149 @@ where
     BE: HalVecZnxDftImpl<Rg>,
 {
     BE::scratch_aligned(BE::vec_znx_big_bytes_of(module.n(), 1, a_size))
-        + BE::vec_znx_idft_apply_tmp_bytes(module).max(BE::vec_znx_big_normalize_tmp_bytes(module))
+        .checked_add(BE::vec_znx_idft_apply_tmp_bytes(module).max(BE::vec_znx_big_normalize_tmp_bytes(module)))
+        .expect("IDFT normalization scratch size overflow")
 }
 
-/// `res = normalize(idft(a) + addend)`, clobbering `a`.
+/// Check the rounding parameters common to a wide normalization and an inverse transform.
+/// A carry is decomposed into digits at the source radix by the narrow normalizer.
+fn check_rounding<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
+    res: &VecZnxBackendMut<'_, BE, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_col: usize,
+    a: &impl VecZnxInfos,
+    a_col: usize,
+    a_base2k: usize,
+    carry: bool,
+) {
+    assert!(res.n() == a.n(), "normalize: operand degree differs from the result degree");
+    assert!(res_col < res.cols() && a_col < a.cols(), "operand column out of range");
+    let wide = BE::size_of_big_word() == size_of::<i128>();
+    assert!(
+        (1..=if wide { 64 } else { 62 }).contains(&res_base2k),
+        "normalize: destination radix out of range"
+    );
+    assert!(
+        (1..=if wide && !carry { 127 } else { 62 }).contains(&a_base2k),
+        "normalize: source radix out of range"
+    );
+    assert!(
+        res_k.div_ceil(res_base2k) <= res.size(),
+        "normalize: precision exceeds the destination"
+    );
+}
+
+fn remainder_limbs<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
+    carry: &RoundingCarry<'_, BE, Rg>,
+    res_k: usize,
+    res_offset: i64,
+    size: usize,
+    a_base2k: usize,
+) -> usize {
+    if carry.remainder.is_some() {
+        rounding_remainder_size(res_k, res_offset, size, a_base2k)
+    } else {
+        0
+    }
+}
+
+// Validate the selected physical spans only after the logical and scratch
+// checks. The inverse may overwrite its input before the first result write.
+fn check_rounding_columns<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
+    res: &VecZnxBackendMut<'_, BE, Rg>,
+    res_col: usize,
+    witness: &RoundingWitness<'_, BE, Rg>,
+) {
+    let check = |v: &VecZnxBackendMut<'_, BE, Rg>, col| {
+        BE::check_znx_column::<BE::ZnxWord>(&BE::view_ref_mut(v.data()), v.shape(), col);
+    };
+    check(res, res_col);
+    match witness {
+        RoundingWitness::Sum(sum, col) => {
+            BE::check_znx_column::<BE::BigWord>(&BE::view_ref_mut(sum.data()), sum.shape(), *col);
+        }
+        RoundingWitness::Carry(carry) => {
+            check(&carry.quotient.0, carry.quotient.1);
+            if let Some((r, col)) = &carry.remainder {
+                check(r, *col);
+            }
+        }
+    }
+}
+
+/// Checks the whole call before an inverse transform can overwrite a column. The query
+/// belongs to the selected body, including when a test runs the default body directly.
+///
+/// # Panics
+///
+/// On an unsupported degree, invalid operand, rounding parameter or witness, or short witness scratch.
+#[doc(hidden)]
+pub fn check_idft_normalize<BE: HalVecZnxDftImpl<Rg>, Rg: Ring>(
+    module: &Module<BE>,
+    res: &VecZnxBackendMut<'_, BE, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    a: &VecZnxDftBackendMut<'_, BE, Rg>,
+    a_col: usize,
+    a_base2k: usize,
+    addend: Option<(&VecZnxBackendRef<'_, BE, Rg>, usize)>,
+    witness: Option<&RoundingWitness<'_, BE, Rg>>,
+    query: fn(&Module<BE>, usize, usize) -> usize,
+    scratch: &ScratchArena<'_, BE>,
+) {
+    check_degree::<BE>(module.n(), a.n());
+    check_rounding::<BE, Rg>(
+        res,
+        res_base2k,
+        res_k,
+        res_col,
+        a,
+        a_col,
+        a_base2k,
+        matches!(witness, Some(RoundingWitness::Carry(_))),
+    );
+    if let Some((add, col)) = addend {
+        assert!(
+            add.n() == a.n(),
+            "vec_znx_idft_normalize: addend degree differs from the source"
+        );
+        assert!(col < add.cols(), "vec_znx_idft_normalize: addend column out of range");
+    }
+    // Plain kernels may scale the worker count down to the available arena.
+    // A witness requires the published budget before any destructive step.
+    let Some(witness) = witness else { return };
+    assert_rounding_witness(witness, a.n(), a.size());
+    let mut needed = query(module, res.size(), a.size());
+    if let RoundingWitness::Carry(carry) = witness {
+        let dropped = remainder_limbs(carry, res_k, res_offset, a.size(), a_base2k);
+        needed = needed
+            .checked_add(BE::vec_znx_big_normalize_carry_tmp_bytes(
+                module,
+                res.size(),
+                carry.quotient.0.size(),
+                dropped,
+            ))
+            .expect("IDFT normalization scratch size overflow");
+    }
+    assert!(scratch.available() >= needed, "vec_znx_idft_normalize: insufficient scratch");
+    check_rounding_columns::<BE, Rg>(res, res_col, witness);
+    if a.size() != 0 {
+        assert!(
+            BE::len_bytes_mut(a.data()) >= BE::vec_znx_dft_bytes_of(a.n(), a.cols(), a.size()),
+            "vec_znx_idft_normalize: transform exceeds the backing buffer"
+        );
+        if let Some((add, col)) = addend {
+            BE::check_znx_column::<BE::ZnxWord>(add.data(), add.shape(), col);
+        }
+    }
+}
+
+/// `res = normalize(idft(a) + addend)`, clobbering `a`. The inverse transform lands in the column of a witness
+/// that takes the sum, which then holds it, and in scratch otherwise, where a witness that takes the carry has it
+/// from the normalization.
 #[doc(hidden)]
 pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
     module: &Module<BE>,
@@ -760,11 +911,49 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
     a_col: usize,
     a_base2k: usize,
     addend: Option<(&VecZnxBackendRef<'_, BE, Rg>, usize)>,
+    witness: Option<RoundingWitness<'_, BE, Rg>>,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: HalVecZnxDftImpl<Rg>,
 {
     let a_size: usize = ZnxInfos::size(a);
+    check_idft_normalize::<BE, Rg>(
+        module,
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        res_col,
+        a,
+        a_col,
+        a_base2k,
+        addend,
+        witness.as_ref(),
+        vec_znx_idft_normalize_tmp_bytes_derived::<BE, Rg>,
+        scratch,
+    );
+    let carry: Option<RoundingCarry<'_, BE, Rg>> = match witness {
+        Some(RoundingWitness::Sum(mut sum, sum_col)) => {
+            BE::vec_znx_idft_apply(
+                module,
+                &mut sum,
+                sum_col,
+                &vec_znx_dft_backend_ref_from_mut(a),
+                a_col,
+                &mut scratch.borrow(),
+            );
+            if let Some((add, add_col)) = addend {
+                BE::vec_znx_big_add_small_assign(module, &mut sum, sum_col, add, add_col);
+            }
+            let sum_ref: VecZnxBigBackendRef<'_, BE, Rg> = vec_znx_big_backend_ref_from_mut(&sum);
+            BE::vec_znx_big_normalize(
+                module, res, res_base2k, res_k, res_offset, res_col, &sum_ref, a_base2k, sum_col, None, scratch,
+            );
+            return;
+        }
+        Some(RoundingWitness::Carry(carry)) => Some(carry),
+        None => None,
+    };
     let (mut big, mut scratch) = ScratchArenaTakeVecZnxBig::take_vec_znx_big_scratch(scratch.borrow(), ZnxInfos::n(a), 1, a_size);
     BE::vec_znx_idft_apply(module, &mut big, 0, &vec_znx_dft_backend_ref_from_mut(a), a_col, &mut scratch);
     if let Some((add, add_col)) = addend {
@@ -780,8 +969,262 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
         &big.to_backend_ref(),
         a_base2k,
         0,
+        carry.map(RoundingWitness::Carry),
         &mut scratch,
     );
+}
+
+/// `res = normalize(a)` with what `witness` takes of its rounding, for a backend whose kernel writes none: the
+/// carry from normalizations, and the sum, which is the source, from a
+/// copy of it.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
+    module: &Module<BE>,
+    res: &mut VecZnxBackendMut<'_, BE, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    a: &VecZnxBigBackendRef<'_, BE, Rg>,
+    a_base2k: usize,
+    a_col: usize,
+    witness: RoundingWitness<'_, BE, Rg>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
+{
+    // A coefficient window may have fewer coefficients than the transform floor.
+    assert!(a.n() <= module.n(), "vec_znx_big_normalize: degree exceeds the module");
+    check_rounding::<BE, Rg>(
+        res,
+        res_base2k,
+        res_k,
+        res_col,
+        a,
+        a_col,
+        a_base2k,
+        matches!(witness, RoundingWitness::Carry(_)),
+    );
+    assert_normalize_witness(&witness, a.n());
+    let dropped = match &witness {
+        RoundingWitness::Carry(carry) => {
+            let dropped = remainder_limbs(carry, res_k, res_offset, a.size(), a_base2k);
+            let needed =
+                vec_znx_big_normalize_carry_tmp_bytes_derived::<BE, Rg>(module, res.size(), carry.quotient.0.size(), dropped);
+            assert!(
+                scratch.available() >= needed,
+                "scratch.available() < vec_znx_big_normalize_carry_tmp_bytes"
+            );
+            dropped
+        }
+        RoundingWitness::Sum(..) => {
+            assert!(
+                scratch.available() >= BE::vec_znx_big_normalize_tmp_bytes(module),
+                "vec_znx_big_normalize: insufficient scratch"
+            );
+            0
+        }
+    };
+    check_rounding_columns::<BE, Rg>(res, res_col, &witness);
+    BE::check_znx_column::<BE::BigWord>(a.data(), a.shape(), a_col);
+    match witness {
+        RoundingWitness::Carry(carry) => vec_znx_big_normalize_carry_derived::<BE, Rg>(
+            module, res, res_base2k, res_k, res_offset, res_col, carry, dropped, a, a_base2k, a_col, scratch,
+        ),
+        RoundingWitness::Sum(mut sum, sum_col) => {
+            BE::vec_znx_big_normalize(
+                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, None, scratch,
+            );
+            vec_znx_big_sum_witness_derived::<BE, Rg>(module, &mut sum, sum_col, a, a_col);
+        }
+    }
+}
+
+/// The sum `vec_znx_big_normalize` hands over: its source, on the limbs of the witness, zero past those of the
+/// source.
+#[doc(hidden)]
+fn vec_znx_big_sum_witness_derived<BE, Rg: Ring>(
+    module: &Module<BE>,
+    sum: &mut VecZnxBigBackendMut<'_, BE, Rg>,
+    sum_col: usize,
+    a: &VecZnxBigBackendRef<'_, BE, Rg>,
+    a_col: usize,
+) where
+    BE: HalVecZnxBigImpl<Rg>,
+{
+    if a.is_dense() && a.n() >= BE::MIN_DEGREE && a.n().is_power_of_two() {
+        BE::vec_znx_big_automorphism(module, 1, sum, sum_col, a, a_col);
+    } else {
+        // Negation copies logical limbs with zero extension and accepts coefficient windows.
+        BE::vec_znx_big_negate(module, sum, sum_col, a, a_col);
+        BE::vec_znx_big_negate_assign(module, sum, sum_col);
+    }
+}
+
+/// Scratch for the carry fallback: the sum made canonical with the quotient above its
+/// output, the remainder on its limbs, a limb, and the wider of the normalizations.
+#[doc(hidden)]
+pub fn vec_znx_big_normalize_carry_tmp_bytes_derived<BE, Rg: Ring>(
+    module: &Module<BE>,
+    res_size: usize,
+    quotient_size: usize,
+    remainder_size: usize,
+) -> usize
+where
+    BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
+{
+    let column = |size: usize| BE::scratch_aligned(BE::vec_znx_bytes_of(module.n(), 1, size));
+    let whole = quotient_size.checked_add(res_size).expect("carry limb count overflow");
+    column(whole)
+        .checked_add(column(remainder_size.max(1)))
+        .and_then(|bytes| bytes.checked_add(column(1)))
+        .and_then(|bytes| {
+            bytes.checked_add(BE::vec_znx_normalize_tmp_bytes(module).max(BE::vec_znx_big_normalize_tmp_bytes(module)))
+        })
+        .expect("carry scratch size overflow")
+}
+
+/// `res = normalize(a)` and the carry of its rounding, from normalizations: the quotient is the first limbs of
+/// the same rounding with room above its output, of the limbs of the sum that weigh less than one, and the
+/// remainder the normalization of the sum from the limb that holds `res_k` down, less its rounding there.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
+    module: &Module<BE>,
+    res: &mut VecZnxBackendMut<'_, BE, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    carry: RoundingCarry<'_, BE, Rg>,
+    dropped: usize,
+    a: &VecZnxBigBackendRef<'_, BE, Rg>,
+    a_base2k: usize,
+    a_col: usize,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
+{
+    let n: usize = ZnxInfos::n(a);
+    let RoundingCarry {
+        quotient: (mut quotient, quotient_col),
+        remainder,
+    } = carry;
+    let limbs: usize = ZnxInfos::size(&quotient);
+
+    let head = res_base2k.checked_mul(limbs).expect("carry head precision overflow");
+    let precision = head.checked_add(res_k).expect("carry precision overflow");
+    let integer = (res_offset as i128).div_euclid(a_base2k as i128).clamp(0, a.size() as i128) as usize;
+    let offset = res_offset as i128 - integer as i128 * a_base2k as i128;
+    let kept = res_k.div_ceil(a_base2k);
+    let below_k = a_base2k.checked_mul(dropped).expect("remainder precision overflow");
+    let lift = if dropped > 0 {
+        i64::try_from(offset + (kept as i128 - 1) * a_base2k as i128).expect("remainder offset overflow")
+    } else {
+        0
+    };
+    BE::vec_znx_big_normalize(
+        module,
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        res_col,
+        a,
+        a_base2k,
+        a_col,
+        None,
+        &mut scratch.borrow(),
+    );
+
+    // The same rounding with the limbs of the quotient above its output, of the limbs of the sum that weigh less
+    // than one: a limb above them weighs an integer, which the output drops and the quotient leaves out.
+    let (mut whole, mut scratch_1) = scratch
+        .borrow()
+        .take_vec_znx_scratch::<Rg>(n, 1, limbs + res_k.div_ceil(res_base2k));
+    // If subtracting the quotient width moves the source below i64::MIN, every
+    // representable source coefficient is already below the rounding threshold.
+    let shifted = offset - head as i128;
+    if integer == a.size() || shifted < i64::MIN as i128 {
+        BE::vec_znx_zero(module, &mut quotient, quotient_col);
+    } else {
+        BE::vec_znx_big_normalize(
+            module,
+            &mut whole.to_backend_mut(),
+            res_base2k,
+            precision,
+            shifted as i64,
+            0,
+            &a.to_backend_ref().window_limbs(integer, 1, ZnxInfos::size(a) - integer),
+            a_base2k,
+            a_col,
+            None,
+            &mut scratch_1.borrow(),
+        );
+        BE::vec_znx_copy(
+            module,
+            &mut quotient,
+            quotient_col,
+            &whole.to_backend_ref().window_limbs(0, 1, limbs),
+            0,
+        );
+    }
+
+    let Some((mut remainder, remainder_col)) = remainder else {
+        return;
+    };
+    // A negative offset can leave room for a remainder even when the sum is empty.
+    if dropped == 0 || integer == a.size() {
+        BE::vec_znx_zero(module, &mut remainder, remainder_col);
+        return;
+    }
+    // The sum from the limb that holds `res_k` down, which its limbs hold exactly, less its rounding at `res_k`,
+    // which that limb holds: what is left is the error, made canonical. The sum is the one the quotient is of,
+    // the limbs that weigh less than one, which a rounding that drops a bit has.
+    let below_one = a.to_backend_ref().window_limbs(integer, 1, ZnxInfos::size(a) - integer);
+    let (mut below, mut scratch_2) = scratch_1.take_vec_znx_scratch::<Rg>(n, 1, dropped);
+    BE::vec_znx_big_normalize(
+        module,
+        &mut below.to_backend_mut(),
+        a_base2k,
+        below_k,
+        lift,
+        0,
+        &below_one,
+        a_base2k,
+        a_col,
+        None,
+        &mut scratch_2.borrow(),
+    );
+    let (mut rounded, mut scratch_3) = scratch_2.take_vec_znx_scratch::<Rg>(n, 1, 1);
+    BE::vec_znx_big_normalize(
+        module,
+        &mut rounded.to_backend_mut(),
+        a_base2k,
+        match res_k % a_base2k {
+            0 => a_base2k,
+            bits => bits,
+        },
+        lift,
+        0,
+        &below_one,
+        a_base2k,
+        a_col,
+        None,
+        &mut scratch_3.borrow(),
+    );
+    BE::vec_znx_sub_assign(module, &mut below.to_backend_mut(), 0, &rounded.to_backend_ref(), 0);
+    BE::vec_znx_normalize_assign(
+        module,
+        a_base2k,
+        below_k,
+        0,
+        &mut below.to_backend_mut(),
+        0,
+        &mut scratch_3.borrow(),
+    );
+    BE::vec_znx_copy(module, &mut remainder, remainder_col, &below.to_backend_ref(), 0);
 }
 
 /// `res = tau_p(a)`: build the plan for `p`, apply it, drop it.

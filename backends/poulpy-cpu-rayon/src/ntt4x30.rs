@@ -581,7 +581,6 @@ use $crate::__private::poulpy_cpu_portable::{
             convolution::{ntt4x30_cnv_by_const_apply_add_portable, ntt4x30_cnv_by_const_apply_portable},
             ntt::{NttTable, NttTableInv},
             primes::Primes30,
-            vec_znx_big::ntt4x30_vec_znx_big_add_small_assign_portable,
         },
         znx::{
             ZnxAdd, ZnxAddAssign, ZnxAutomorphism, ZnxCopy, ZnxMulAddPowerOfTwo, ZnxMulPowerOfTwo, ZnxMulPowerOfTwoAssign,
@@ -1368,7 +1367,7 @@ where
     $crate::__private::poulpy_cpu_portable::hal_impl_vec_znx_big_without_normalize!(NTT4x30VecZnxBigDefault, Rg);
 
     fn vec_znx_big_normalize(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -1377,8 +1376,14 @@ where
         a: &$crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if let Some(witness) = witness {
+            return $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+            );
+        }
         $crate::normalize::vec_znx_big_normalize_par::<$base, Self, Rg>(
             res,
             res_base2k,
@@ -1520,12 +1525,14 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::ntt4x30::check_packed_operand(res.n(), res, res_col);
-        $crate::ntt4x30::check_packed_operand(res.n(), a, a_col);
+        $crate::__private::poulpy_hal::oep::check_idft_normalize::<Self, Rg>(
+            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness.as_ref(),
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes, scratch,
+        );
         let n = a.n();
-        $crate::__private::poulpy_hal::layouts::check_degree::<$base>(module.n(), n);
         let cols = a.cols();
         let size = a.size();
         let per_worker = <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_tmp_words(n);
@@ -1547,30 +1554,24 @@ where
         });
 
         if let Some((add, add_col)) = addend {
-            if add.n() == n {
-                let big: &mut [i128] = cast_slice_mut(a.raw_mut());
-                big.par_chunks_mut(n * cols)
-                    .take(size.min(add.size()))
-                    .enumerate()
-                    .for_each(|(limb, group)| {
-                        <$base as I128BigOps>::i128_add_small_assign(
-                            &mut group[n * a_col..][..n],
-                            add.at(add_col, limb),
-                        );
-                    });
-            } else {
-                let a_shape = a.shape();
-                let mut big: VecZnxBigBackendMut<'_, Self, Rg> = VecZnxBig::from_shape(&mut **a.data_mut(), a_shape);
-                let mut big_ref = &mut big;
-                ntt4x30_vec_znx_big_add_small_assign_portable::<_, _, Self, Rg>(
-                    &mut big_ref,
-                    a_col,
-                    &add,
-                    add_col,
-                );
-            }
+            let big: &mut [i128] = cast_slice_mut(a.raw_mut());
+            big.par_chunks_mut(n * cols)
+                .take(size.min(add.size()))
+                .enumerate()
+                .for_each(|(limb, group)| {
+                    <$base as I128BigOps>::i128_add_small_assign(
+                        &mut group[n * a_col..][..n],
+                        add.at(add_col, limb),
+                    );
+                });
         }
         let a_shape = a.shape();
+        if let Some(witness) = witness {
+            let big: $crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
+            return $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, witness, scratch,
+            );
+        }
         let big_ref: $crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, $base, Rg> =
             VecZnxBig::from_shape(&**a.data(), a_shape);
         $crate::normalize::vec_znx_big_normalize_par::<$base, Self, Rg>(

@@ -779,6 +779,7 @@ jobs:
     env:
       CARGO_BUILD_TARGET: aarch64-unknown-linux-gnu
       RAYON_NUM_THREADS: 2
+      POULPY_TEST_EMULATED: "1"
 
     steps:
       - name: Checkout
@@ -815,12 +816,13 @@ jobs:
       - name: Test NEON HAL, core and CKKS operations
         shell: bash
         # Exercise optional HAL, core and CKKS contract coverage and include constant-convolution kernel tests.
-        run: >-
-          cargo test -p poulpy-cpu-arm --lib --profile ci
-          --features "enable-neon,enable-rayon,enable-ckks" --
-          test_vec_znx test_svp test_vmp test_convolution test_cnv test_word_compat test_transfer
-          raw_transform_matches_contract convolution_by_const core_parity core_encryption glwe_copy ckks_parity
-          --test-threads=2
+        run: |
+          command=(cargo test -p poulpy-cpu-arm --lib --profile ci --features enable-neon,enable-rayon,enable-ckks)
+          filters=(tests::captured:: tests::chacha8_parity:: test_vec_znx test_svp test_vmp test_convolution test_cnv
+            test_word_compat test_transfer raw_transform_matches_contract convolution_by_const core_parity
+            core_encryption glwe_copy ckks_parity)
+          "${command[@]}" -- --list --format terse "${filters[@]}" | bash .github/scripts/check-hal-suites.sh 4
+          "${command[@]}" -- "${filters[@]}" --test-threads=2
 
   miri:
     name: Miri (poulpy-hal unit tests)

@@ -1,5 +1,7 @@
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
+mod captured;
+mod chacha8_parity;
 #[cfg(feature = "enable-ckks")]
 mod ckks_tests;
 #[cfg(feature = "enable-gbfv")]

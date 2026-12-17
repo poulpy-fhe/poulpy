@@ -1,7 +1,7 @@
 use crate::{
     layouts::{
-        Backend, Ring, ScalarZnxBackendRef, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
-        VecZnxBigBackendRef, VecZnxBigOwned,
+        Backend, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef,
+        VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxBigOwned,
     },
     sampling::Noise,
     source::PrivateSeed,
@@ -447,29 +447,50 @@ pub trait VecZnxBigNegateAssign<B: Backend, Rg: Ring = Standard> {
 /// class      support
 /// mutation   none
 /// domain     -
-/// ensures    returns the scratch bytes required by vec_znx_big_normalize, independent of operand limb counts
+/// ensures    returns the scratch bytes required by vec_znx_big_normalize without a witness or with a sum, independent of operand limb counts
 /// test       test_vec_znx_big_normalize
 /// ```
 pub trait VecZnxBigNormalizeTmpBytes {
-    /// Returns the scratch byte size that [`VecZnxBigNormalize`] requires.
+    /// Returns the budget for [`VecZnxBigNormalize`] without a witness or with a sum.
+    /// For a carry requested by the caller or a tap, use [`VecZnxBigNormalizeCarryTmpBytes`].
     fn vec_znx_big_normalize_tmp_bytes(&self) -> usize;
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Normalization of a big-word vector into a coefficient-domain vector at a target base, precision and offset.
+/// Normalization of a big-word vector into a coefficient-domain vector at a target base, precision and offset,
+/// which hands over what an optional witness takes of its rounding: the sum it rounds, or the carry of the
+/// rounding, the quotient above its output and the remainder below its precision.
 ///
 /// ```text
-/// op         vec_znx_big_normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch)
+/// op         vec_znx_big_normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch)
 /// class      basis
 /// mutation   out-of-place
-/// definition res[res_col] = canon([[a[a_col]]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); other columns of res are unchanged
-/// domain     res: a VecZnx or a window of one; a: a VecZnxBig or a window of one, of the same degree; res_k <= res.size() * res_base2k; for every 0 <= j < a.size() and 0 <= i < a.n(): with a 64-bit big coefficient width in a, abs(a[a_col,j,i]) <= 2^62 and a_base2k and res_base2k in 1..=62; with a 128-bit one, abs(a[a_col,j,i]) <= 2^126, 1 <= a_base2k <= 127 and 1 <= res_base2k <= 64
-/// requires   scratch >= vec_znx_big_normalize_tmp_bytes()
-/// ensures    the selected output column is canonical at res_base2k and res_k and congruent modulo 1 to rnd([[a[a_col]]]_a_base2k * 2^res_offset, res_k)
-/// test       test_vec_znx_big_normalize, test_vec_znx_big_window_normalize
+/// definition res[res_col] = canon([[a[a_col]]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); other columns of res are unchanged; with a witness Sum(w, w_col), w[w_col,t] = a[a_col,t] for t < min(w.size(), a.size()) and 0 for a.size() <= t < w.size(); with a witness Carry(carry): with u = [[a[a_col]]]_a_base2k * 2^res_offset, v the same sum over the limbs of a from limb max(0, floor(res_offset / a_base2k)) on, those that weigh less than one, b = res_base2k, (q, q_col) the quotient of carry and m = q.size(): res[res_col] = canon(u, b, res_k, res.size()), which is canon(v, b, res_k, res.size()), u - v being an integer; q[q_col] = the first m limbs of canon(v * 2^(-b * m), b, b * m + res_k, m + res.size()), and zero when a has no such limb; with a remainder (r, r_col) in carry, l = ceil(res_k / a_base2k), R = rounding_remainder_size(res_k, res_offset, a.size(), a_base2k) and e = canon((v - rnd(v, res_k)) * 2^(a_base2k * (l - 1)), a_base2k, a_base2k * R, R): r[r_col,t] = e[t] for t < min(r.size(), R) and 0 for R <= t < r.size(); other columns of res, q and r are unchanged
+/// domain     res: a VecZnx or a window of one; a: a VecZnxBig or a window of one, of the same degree; res_k <= res.size() * res_base2k; for every 0 <= j < a.size() and 0 <= i < a.n(): with a 64-bit big coefficient width in a, abs(a[a_col,j,i]) <= 2^62 and a_base2k and res_base2k in 1..=62; with a 128-bit one, abs(a[a_col,j,i]) <= 2^126, 1 <= a_base2k <= 127 and 1 <= res_base2k <= 64; a witness Sum(w, w_col): a dense VecZnxBig of the degree of a, that overlaps no other operand; a witness Carry(carry), with a_base2k in 1..=62; q, r: VecZnx or windows of one, of the degree of a, that overlap no other operand; m >= 1
+/// requires   scratch >= vec_znx_big_normalize_tmp_bytes(), and with a carry vec_znx_big_normalize_carry_tmp_bytes(res.size(), m, R with a remainder and 0 without)
+/// ensures    the selected output column is canonical at res_base2k and res_k and congruent modulo 1 to rnd([[a[a_col]]]_a_base2k * 2^res_offset, res_k); res is the same with and without a witness; with a carry, the limbs of canon(v * 2^(-b * m), b, b * m + res_k, m + res.size()) past the first m; with Q = 2^(b * m) * [[q[q_col]]]_b, Q is an integer congruent modulo 2^(b * m) to rnd(v, res_k) - [[res[res_col]]]_b, and equal to it when its magnitude is at most 2^(b * m - 2) and b >= 2; with a remainder of R limbs or more and a_base2k >= 2, [[r[r_col]]]_a_base2k = (v - rnd(v, res_k)) * 2^(a_base2k * (l - 1)), of magnitude at most 1/4, and a rounding that drops no bit leaves r[r_col] zero
+/// fallback   for a carry: the normalization, the same one with m limbs of room above its output for the quotient, and for the remainder the normalization of v from the limb that holds res_k down, less its rounding there; for a sum: a copy of the source
+/// override   allowed, with vec_znx_big_normalize_tmp_bytes and vec_znx_big_normalize_carry_tmp_bytes
+/// test       test_vec_znx_big_normalize, test_vec_znx_big_window_normalize, test_vec_znx_big_normalize_carry
 /// ```
+///
+/// The value the kernel rounds splits as `v = out + quotient + error`, with `out` the value of the output,
+/// `quotient = rnd(v, res_k) - out` an integer coefficient-wise, and `error = v - rnd(v, res_k)` of magnitude at
+/// most `2^-(res_k + 1)`. A limb of the source that weighs an integer once scaled by `2^res_offset` is no part of
+/// `v`: the output drops it, and the quotient is what the limbs below one carry out of the output, not the integer
+/// a positive offset shifts above it. The quotient is what the normalization of those limbs would write above its
+/// output with `m` more limbs there, and the remainder is the error on the limbs of `v` at the radix of the
+/// source, from the one that holds `res_k` down: limb `t` weighs `2^(-a_base2k * (l + t))`. Where the error is at
+/// either end, `2^res_k * rnd(v, res_k)` is even: the two ends of a tie differ in the first limb of the remainder.
 pub trait VecZnxBigNormalize<B: Backend, Rg: Ring = Standard> {
-    /// Writes column `a_col` of `a`, scaled by `2^res_offset` and normalized at `res_base2k` and `res_k`, into `res`.
+    /// Writes column `a_col` of `a`, scaled by `2^res_offset` and normalized at `res_base2k` and `res_k`, into `res`,
+    /// and what `witness` takes of that rounding into its columns.
+    ///
+    /// # Panics
+    ///
+    /// With a witness, the operation rejects invalid degrees, columns, radices,
+    /// precision, witness shapes, inaccessible columns and insufficient scratch
+    /// before changing any operand.
     fn vec_znx_big_normalize(
         &self,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -480,8 +501,24 @@ pub trait VecZnxBigNormalize<B: Backend, Rg: Ring = Standard> {
         a: &VecZnxBigBackendRef<'_, B, Rg>,
         a_base2k: usize,
         a_col: usize,
+        witness: Option<RoundingWitness<'_, B, Rg>>,
         scratch: &mut ScratchArena<'_, B>,
     );
+}
+
+/// Scratch size of the normalization of a big-word vector that hands over its carry.
+///
+/// ```text
+/// op         vec_znx_big_normalize_carry_tmp_bytes(res_size, quotient_size, remainder_size)
+/// class      support
+/// mutation   none
+/// domain     res_size, quotient_size: the limb counts of the destination and of the quotient; remainder_size: the limbs of the remainder, rounding_remainder_size, whatever the limbs it is written on, and zero when it is left out
+/// ensures    returns the scratch bytes required by vec_znx_big_normalize with a witness that takes the carry, for these limb counts
+/// test       test_vec_znx_big_normalize_carry
+/// ```
+pub trait VecZnxBigNormalizeCarryTmpBytes {
+    /// Returns the scratch byte size that [`VecZnxBigNormalize`] requires with a carry of these limb counts.
+    fn vec_znx_big_normalize_carry_tmp_bytes(&self, res_size: usize, quotient_size: usize, remainder_size: usize) -> usize;
 }
 
 /// Scratch size of the in-place automorphism of a big-word vector.

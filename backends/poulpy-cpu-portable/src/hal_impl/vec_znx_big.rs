@@ -198,6 +198,20 @@ macro_rules! hal_impl_vec_znx_big_without_normalize {
             <Self as $defaults<$ring>>::vec_znx_big_normalize_tmp_bytes_default(module)
         }
 
+        fn vec_znx_big_normalize_carry_tmp_bytes(
+            module: &Module<Self>,
+            res_size: usize,
+            quotient_size: usize,
+            remainder_size: usize,
+        ) -> usize {
+            poulpy_hal::oep::vec_znx_big_normalize_carry_tmp_bytes_derived::<Self, $ring>(
+                module,
+                res_size,
+                quotient_size,
+                remainder_size,
+            )
+        }
+
         fn vec_znx_big_automorphism(
             module: &Module<Self>,
             k: i64,
@@ -247,6 +261,7 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
                         module, base2k, k, res, res_col, noise, seed,
                     )
                 }
+                ::poulpy_hal::prng::PRNGId::Poseidon2 => panic!("this backend does not sample under Poseidon2"),
             }
         }
     };
@@ -266,8 +281,14 @@ macro_rules! hal_impl_vec_znx_big_normalize {
             a: &poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, $ring>,
             a_base2k: usize,
             a_col: usize,
+            witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, $ring>>,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
+            if let Some(witness) = witness {
+                return poulpy_hal::oep::vec_znx_big_normalize_witness_derived::<Self, $ring>(
+                    module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+                );
+            }
             let mut scratch = scratch.borrow();
             <Self as $defaults<$ring>>::vec_znx_big_normalize_default(
                 module,

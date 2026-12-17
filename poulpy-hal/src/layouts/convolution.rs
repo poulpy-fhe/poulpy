@@ -46,6 +46,7 @@ impl CnvPVecShape {
 /// A prepared value in the [layouts value model](crate::layouts#value-model),
 /// opaque in the representation the [`PrepareHint`] chosen at allocation
 /// selected (see [`CnvPVecShape::hint`]).
+#[repr(C)]
 pub struct CnvPVecR<D: Data, W: DftWord, B: Backend<DftWord = W>, Rg: Ring = Standard> {
     data: D,
     shape: CnvPVecShape,
@@ -189,6 +190,7 @@ impl<D: Data, W: DftWord, B: Backend<DftWord = W>, Rg: Ring> CnvPVecR<D, W, B, R
 /// A prepared value in the [layouts value model](crate::layouts#value-model),
 /// opaque in the representation the [`PrepareHint`] chosen at allocation
 /// selected (see [`CnvPVecShape::hint`]).
+#[repr(C)]
 pub struct CnvPVecL<D: Data, W: DftWord, B: Backend<DftWord = W>, Rg: Ring = Standard> {
     data: D,
     shape: CnvPVecShape,
@@ -327,6 +329,7 @@ impl<D: Data, W: DftWord, B: Backend<DftWord = W>, Rg: Ring> CnvPVecL<D, W, B, R
 /// Consumed by [`CnvOps::cnv_apply_dft_sum`](crate::api::CnvOps::cnv_apply_dft_sum),
 /// which overwrites the destination column with the sum of the bivariate
 /// convolutions of all terms.
+#[repr(C)]
 pub struct CnvDftAccTerm<'a, BE: Backend + 'a, Rg: Ring = Standard> {
     /// Prepared left operand.
     pub a: CnvPVecLBackendRef<'a, BE, Rg>,

@@ -30,6 +30,12 @@ impl PrivateSeed {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    /// Writes the bytes of `other` over those of `self`, in place: the copy leaves them nowhere else. It is how a
+    /// seed is kept by something that outlives the call it was created in.
+    pub fn copy_from(&mut self, other: &PrivateSeed) {
+        self.0.copy_from_slice(&other.0);
+    }
 }
 
 impl From<[u8; 32]> for PrivateSeed {
@@ -202,6 +208,13 @@ mod tests {
         // below is defined.
         unsafe { ManuallyDrop::drop(&mut seed) };
         assert_eq!(seed.as_bytes(), &[0u8; 32]);
+    }
+
+    #[test]
+    fn test_private_seed_copy_from() {
+        let (mut seed, other) = (PrivateSeed::from([7u8; 32]), PrivateSeed::from([9u8; 32]));
+        seed.copy_from(&other);
+        assert_eq!((seed.as_bytes(), other.as_bytes()), (&[9u8; 32], &[9u8; 32]));
     }
 
     #[test]

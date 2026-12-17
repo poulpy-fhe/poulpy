@@ -1,6 +1,6 @@
 use crate::layouts::{
-    Backend, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxDftBackendMut,
-    VecZnxDftBackendRef, VecZnxDftOwned,
+    Backend, Ring, RoundingWitness, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
+    VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftOwned,
 };
 
 /// Allocation of a DFT-domain vector.
@@ -103,30 +103,40 @@ pub trait VecZnxIdftApply<B: Backend, Rg: Ring = Standard> {
 /// class      support
 /// mutation   none
 /// domain     res_size, a_size: the destination's and the source's limb counts
-/// ensures    returns the scratch bytes required by vec_znx_idft_normalize for these limb counts
+/// ensures    returns the scratch bytes required by vec_znx_idft_normalize without a witness or with a sum, for these limb counts
 /// test       test_vec_znx_idft_normalize
 /// ```
 pub trait VecZnxIdftNormalizeTmpBytes {
-    /// Returns the scratch byte size that [`VecZnxIdftNormalize`] requires for `res_size` and `a_size` limbs.
+    /// Returns the budget for [`VecZnxIdftNormalize`] without a witness or with a sum.
+    /// For a carry requested by the caller or a tap, add the bytes from
+    /// [`VecZnxBigNormalizeCarryTmpBytes`](crate::api::VecZnxBigNormalizeCarryTmpBytes).
     fn vec_znx_idft_normalize_tmp_bytes(&self, res_size: usize, a_size: usize) -> usize;
 }
 
 /// Inverse DFT of a DFT-domain vector fused with normalization into a coefficient-domain vector, clobbering the selected source column.
 ///
 /// ```text
-/// op         vec_znx_idft_normalize(res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, scratch)
+/// op         vec_znx_idft_normalize(res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch)
 /// class      derived
 /// mutation   out-of-place
-/// definition res[res_col] = canon(sum_{0 <= t < a.size()} (idft(old(a))[a_col,t] + addend_limb(addend,t)) * 2^(-a_base2k * (t + 1)) * 2^res_offset, res_base2k, res_k, res.size()); a[a_col] is unspecified afterwards; columns of res other than res_col and columns of a other than a_col are unchanged
-/// domain     res: a VecZnx; a: a VecZnxDft taken mutably; addend: an optional VecZnx column read at a_base2k; all operands have the degree N of the call; res_k <= res.size() * res_base2k; normalization input and radix bounds apply
-/// requires   scratch >= vec_znx_idft_normalize_tmp_bytes(res.size(), a.size())
-/// ensures    the inverse-transformed source and the first a.size() limbs of the optional addend are read at a_base2k, scaled by 2^res_offset, rounded once at precision res_k, and represented canonically at res_base2k modulo 1
-/// fallback   inverse-transform into an a.size()-limb VecZnxBig, add the optional selected column, then normalize with res_offset
+/// definition with s the column of a.size() limbs s[t] = idft(old(a))[a_col,t] + addend_limb(addend,t): res[res_col] = canon([[s]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); with a witness Sum(w, w_col), w[w_col,t] = s[t] for 0 <= t < a.size(); with a witness Carry(carry), the columns of carry are what vec_znx_big_normalize writes there for the rounding of s; a[a_col] is unspecified afterwards; columns of res other than res_col, of a other than a_col and of a witness other than those named are unchanged
+/// domain     res: a VecZnx; a: a VecZnxDft taken mutably; addend: an optional VecZnx column read at a_base2k; witness: optional, the sum on a VecZnxBig column of a.size() limbs, or the carry on the columns vec_znx_big_normalize takes; all operands have the degree N of the call; res_k <= res.size() * res_base2k; normalization input and radix bounds apply, and those of vec_znx_big_normalize with a carry
+/// requires   scratch >= vec_znx_idft_normalize_tmp_bytes(res.size(), a.size()), and with a carry vec_znx_big_normalize_carry_tmp_bytes(res.size(), m, R with a remainder and 0 without) more, as vec_znx_big_normalize names them
+/// ensures    the inverse-transformed source and the first a.size() limbs of the optional addend are read at a_base2k, scaled by 2^res_offset, rounded once at precision res_k, and represented canonically at res_base2k modulo 1; a sum witness holds the sum that is rounded, limb for limb, as vec_znx_idft_apply then vec_znx_big_add_small_assign leave it; res is the same with and without a witness
+/// fallback   inverse-transform into an a.size()-limb VecZnxBig, the column of a sum witness when there is one, add the optional selected column, then normalize with res_offset, with the carry when a witness takes it
 /// override   allowed, with vec_znx_idft_normalize_tmp_bytes
 /// test       test_vec_znx_idft_normalize, test_vec_znx_idft_normalize_derived
 /// ```
 pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
     /// Writes the inverse DFT of the pre-call `a` plus the optional `addend`, scaled by `2^res_offset` and normalized at `res_base2k` and `res_k`, into `res`.
+    ///
+    /// `witness` receives the sum before its normalization, or the carry of its rounding.
+    ///
+    /// # Panics
+    ///
+    /// With a witness, the operation rejects invalid degrees, columns, radices,
+    /// precision, witness shapes, inaccessible columns and insufficient scratch
+    /// before changing any operand.
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         &self,
@@ -139,6 +149,7 @@ pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, B, Rg>, usize)>,
+        witness: Option<RoundingWitness<'_, B, Rg>>,
         scratch: &mut ScratchArena<'_, B>,
     );
 }
