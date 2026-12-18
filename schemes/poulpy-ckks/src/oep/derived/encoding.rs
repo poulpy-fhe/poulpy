@@ -1,15 +1,12 @@
 //! Encodings validate their operands, then compose the selected slot transforms and coefficient codecs.
 use poulpy_core::layouts::{GLWEInfos, IntPolyInfos};
-use poulpy_hal::layouts::{Backend, Module, Ring};
+use poulpy_hal::layouts::{Module, Ring};
 
 use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult as Result, SetCKKSInfos,
     api::{CKKSEncodingScalar, CKKSModuleInfos},
     ckks_ensure_operand,
-    layouts::{
-        CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef,
-        CKKSEncodingBufferViewMut, slot_coeff_count,
-    },
+    layouts::{CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, encoding_buffer_prefix, slot_coeff_count},
     oep::CKKSEncodingImpl,
 };
 
@@ -42,17 +39,6 @@ fn validate_transform(op: &'static str, max_n: usize, len: usize) -> Result<()> 
     Ok(())
 }
 
-fn prefix<'a, BE: Backend + 'a, F>(
-    buf: &'a mut CKKSEncodingBufferBackendMut<'_, BE, F>,
-    len: usize,
-) -> CKKSEncodingBufferViewMut<'a, BE, F> {
-    let bytes = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
-    CKKSEncodingBufferViewMut::from_inner(CKKSEncodingBuffer::from_data(
-        BE::region_mut_ref(&mut buf.data, 0, bytes),
-        len,
-    ))
-}
-
 pub(crate) fn ckks_encode_slots_into_derived<BE, F, P, C, Rg: Ring>(module: &Module<BE>, pt: &mut P, slots: &mut C) -> Result<()>
 where
     BE: CKKSEncodingImpl<F, Rg>,
@@ -64,7 +50,7 @@ where
     let count = slot_coeff_count::<_, Rg>(module, slots.len());
     validate_coefficients("ckks_encode_slots_into", module.max_n(), pt, count)?;
     BE::ckks_encoding_buffer_slots_to_coeffs_assign(module, slots)?;
-    BE::ckks_encode_coeffs_into(module, pt, &prefix(&mut slots.to_backend_mut(), count))
+    BE::ckks_encode_coeffs_into(module, pt, &encoding_buffer_prefix(&mut slots.to_backend_mut(), count))
 }
 
 pub(crate) fn ckks_decode_slots_into_derived<BE, F, P, C, Rg: Ring>(module: &Module<BE>, pt: &P, slots: &mut C) -> Result<()>
@@ -77,7 +63,7 @@ where
     validate_transform("ckks_decode_slots_into", 2 * module.ckks_max_slots::<Rg>(), slots.len())?;
     let count = slot_coeff_count::<_, Rg>(module, slots.len());
     validate_coefficients("ckks_decode_slots_into", module.max_n(), pt, count)?;
-    BE::ckks_decode_coeffs_into(module, pt, &mut prefix(&mut slots.to_backend_mut(), count))?;
+    BE::ckks_decode_coeffs_into(module, pt, &mut encoding_buffer_prefix(&mut slots.to_backend_mut(), count))?;
     BE::ckks_encoding_buffer_coeffs_to_slots_assign(module, slots)
 }
 

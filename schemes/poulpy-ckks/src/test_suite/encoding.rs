@@ -200,3 +200,143 @@ pub fn test_encode_slots_host_into_rejects_slot_counts<BE, F, E>(
         );
     }
 }
+
+/// The checked slot encoder, on either ring: an input whose nearest rounding meets the bound encodes bit for bit as
+/// the plain encoder does; a change of slot 0 that rounds away under nearest rounding is redrawn until every slot
+/// component is within `sqrt(R·ln(4M)/2) / Δ`, the same plaintext on every call; slot counts other than the
+/// plaintext's, a replicated layout and a short arena are refused before any write.
+pub fn test_checked_encoding<BE, F, Rg: poulpy_hal::layouts::Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    _host_module: &Module<HostBytesBackend>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    Module<BE>: crate::test_suite::helpers::TestContextSharedModule<BE, Rg> + crate::api::CKKSEncodingOps<BE, F, Rg>,
+    F: TestScalar,
+{
+    use crate::{
+        CKKSCompositionError, ReplicatedLayout,
+        api::CKKSEncodingHostOps,
+        test_suite::{
+            helpers::{assert_ckks_error, assert_ckks_internal},
+            parity::helpers::{snapshot, with_scratch},
+        },
+    };
+    const LOG_DELTA: usize = 40;
+    let op = "ckks_encode_slots_checked_host_into";
+    let slots = module.ckks_max_slots::<Rg>();
+    let real = slots == module.n();
+    let alloc = |slot_layout: SlotLayout| {
+        let mut pt = module.ckks_plaintext_alloc_from_slots::<Rg>(
+            slots,
+            Base2K(params.base2k as u32),
+            poulpy_core::layouts::TorusPrecision((LOG_DELTA + 20) as u32),
+        );
+        pt.set_meta(GLWEPlaintextMeta {
+            scale: Scale::Log(LOG_DELTA),
+            slots: if real { SlotsKind::Real } else { SlotsKind::Complex },
+            log_sparsity: 0,
+            slot_layout,
+        });
+        pt
+    };
+    let checked_bytes = module.ckks_encode_slots_checked_host_tmp_bytes(slots);
+    let checked = |re: &[F], im: &[F]| {
+        let mut pt = alloc(SlotLayout::Full);
+        with_scratch::<BE, _>(checked_bytes, |scratch| {
+            module.ckks_encode_slots_checked_host_into(&mut pt, re, im, scratch)
+        })
+        .map(|_| pt)
+    };
+    let plain = |re: &[F], im: &[F]| {
+        let mut pt = alloc(SlotLayout::Full);
+        with_scratch::<BE, _>(module.ckks_encoding_host_tmp_bytes(slots), |scratch| {
+            module.ckks_encode_all_slots_host_into(&mut pt, re, im, scratch)
+        })
+        .map(|_| pt)
+    };
+    // The largest error of a slot component, in units of `2^-LOG_DELTA`.
+    let error = |pt: &crate::layouts::CKKSPlaintextOwned<BE, Rg>, re: &[F], im: &[F]| -> f64 {
+        let (mut got_re, mut got_im) = (vec![F::zero(); slots], vec![F::zero(); slots]);
+        with_scratch::<BE, _>(module.ckks_encoding_host_tmp_bytes(slots), |scratch| {
+            module.ckks_decode_all_slots_host_into(pt, &mut got_re, &mut got_im, scratch)
+        })
+        .unwrap();
+        let parts = if real { 1 } else { 2 };
+        [(&got_re, re), (&got_im, im)][..parts]
+            .iter()
+            .flat_map(|(got, want)| got.iter().zip(want.iter()))
+            .map(|(&g, &w)| (g - w).abs().to_f64().unwrap() * (LOG_DELTA as f64).exp2())
+            .fold(0.0, f64::max)
+    };
+    let (rows, components) = if real { (2 * slots - 1, slots) } else { (slots, 2 * slots) };
+    let bound = (rows as f64 * (4.0 * components as f64).ln() / 2.0).sqrt();
+
+    let (re, im) = test_vector_1::<F>(slots);
+    let im = if real { vec![F::zero(); slots] } else { im };
+    assert_eq!(
+        snapshot::<BE, _, Rg>(&checked(&re, &im)?),
+        snapshot::<BE, _, Rg>(&plain(&re, &im)?),
+        "an input whose nearest rounding passes encodes differently"
+    );
+
+    // Slot 0 lowered by a quarter of a unit per coefficient: every coefficient rounds back to the all-ones encoding.
+    let mut re = vec![F::one(); slots];
+    re[0] = F::one() - F::from_f64(slots as f64 / 4.0 * (-(LOG_DELTA as f64)).exp2()).unwrap();
+    let im = vec![F::zero(); slots];
+    let missed = error(&plain(&re, &im)?, &re, &im);
+    assert!(missed > bound, "the plain encoding is already within {bound:.1}: {missed:.1}");
+    let pt = checked(&re, &im)?;
+    let within = error(&pt, &re, &im);
+    assert!(
+        within <= bound,
+        "checked encoding errs by {within:.1} units, above {bound:.1}"
+    );
+    assert_eq!(
+        snapshot::<BE, _, Rg>(&pt),
+        snapshot::<BE, _, Rg>(&checked(&re, &im)?),
+        "two checked encodings differ"
+    );
+
+    let mut pt = alloc(SlotLayout::Full);
+    let before = snapshot::<BE, _, Rg>(&pt);
+    let err = with_scratch::<BE, _>(checked_bytes, |scratch| {
+        module.ckks_encode_slots_checked_host_into(&mut pt, &re[1..], &im[1..], scratch)
+    })
+    .unwrap_err();
+    let reason = format!(
+        "a plaintext of degree {} encodes {slots} slots, got {} and {}",
+        module.n(),
+        slots - 1,
+        slots - 1
+    );
+    assert_ckks_error(
+        "checked encoding: one slot short",
+        &err,
+        CKKSCompositionError::InvalidOperand { op, reason },
+    );
+    let err = with_scratch::<BE, _>(checked_bytes - 1, |scratch| {
+        module.ckks_encode_slots_checked_host_into(&mut pt, &re, &im, scratch)
+    })
+    .unwrap_err();
+    assert_ckks_internal("checked encoding: one byte short", &err, "CKKS checked encoding needs");
+    assert_eq!(
+        snapshot::<BE, _, Rg>(&pt),
+        before,
+        "a refused checked encoding wrote the plaintext"
+    );
+
+    let mut pt = alloc(SlotLayout::Replicated(ReplicatedLayout::new(2, 1, &[1, -1, 0, 1]).unwrap()));
+    let err = with_scratch::<BE, _>(checked_bytes, |scratch| {
+        module.ckks_encode_slots_checked_host_into(&mut pt, &re, &im, scratch)
+    })
+    .unwrap_err();
+    let reason = "checked encoding takes the full slot layout".to_string();
+    assert_ckks_error(
+        "checked encoding: replicated layout",
+        &err,
+        CKKSCompositionError::InvalidOperand { op, reason },
+    );
+    Ok(())
+}

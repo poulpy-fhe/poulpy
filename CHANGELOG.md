@@ -187,6 +187,7 @@
 
 ### `poulpy-ckks`
 
+- `CKKSEncodingHostOps::ckks_encode_slots_checked_host_into`, with `ckks_encode_slots_checked_host_tmp_bytes`, encodes every slot of a full-layout plaintext and checks each slot component against its input, within `sqrt(R·ln(4M)/2) / Δ` over the `M` components (`R = m` on the `m` complex slots of the standard ring, `2m - 1` on the `m` real slots of the conjugate-invariant ring). On a miss it rounds again, each coefficient up with probability its fractional part, from fixed seeds, up to 64 draws, each passing with probability at least one half: a change of one slot that rounds away under nearest rounding is kept. An input whose nearest rounding passes encodes as `ckks_encode_all_slots_host_into` does, and the other encoders are unchanged. `test_checked_encoding` runs on both rings.
 - **Breaking:** Replace `n16_d35_k685_p19_s2c_ffr_ci` with `n16_d35_k685_p19_s2c_ffr_ci_subring` and `n16_d20_k763_p22_s2c_ffr_factored` with `n16_d20_k763_p22_s2c_ffr_factored_subring`.
   Regenerate evaluation keys and recompile contexts for both presets.
 - `BootstrappingPlan::with_log_subring_gap` and `BootstrappingPreset::with_log_subring_gap` group return switches on full slots and project trace levels on factored replicated slots.

@@ -221,6 +221,43 @@ where
     }
 }
 
+/// Writes `f(src[i])` to every index `i < count` of `dst`, staged through a
+/// fixed host chunk.
+pub(crate) fn map_encoding_buffer<BE, F, S, D>(src: &S, dst: &mut D, count: usize, mut f: impl FnMut(F) -> F)
+where
+    BE: Backend,
+    F: Pod,
+    S: CKKSEncodingBufferToBackendRef<BE, F>,
+    D: CKKSEncodingBufferToBackendMut<BE, F>,
+{
+    assert!(count <= src.len() && count <= dst.len(), "map past an encoding buffer");
+    let src = src.to_backend_ref();
+    let mut dst = dst.to_backend_mut();
+    let mut chunk = [F::zeroed(); TRANSFER_CHUNK];
+    for start in (0..count).step_by(TRANSFER_CHUNK) {
+        let m = TRANSFER_CHUNK.min(count - start);
+        let bytes = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(m);
+        let offset = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(start);
+        let region = BE::region_ref(&src.data, offset, bytes);
+        BE::copy_view_to_host(&region, bytemuck::cast_slice_mut(&mut chunk[..m]));
+        chunk[..m].iter_mut().for_each(|v| *v = f(*v));
+        let mut region = BE::region_mut_ref(&mut dst.data, offset, bytes);
+        BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&chunk[..m]));
+    }
+}
+
+/// The first `len` scalars of `buf`.
+pub(crate) fn encoding_buffer_prefix<'a, BE: Backend + 'a, F>(
+    buf: &'a mut CKKSEncodingBufferBackendMut<'_, BE, F>,
+    len: usize,
+) -> CKKSEncodingBufferViewMut<'a, BE, F> {
+    let bytes = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
+    CKKSEncodingBufferViewMut::from_inner(CKKSEncodingBuffer::from_data(
+        BE::region_mut_ref(&mut buf.data, 0, bytes),
+        len,
+    ))
+}
+
 /// Explicit backend-to-host transfer from an owned or arena-borrowed encoding
 /// buffer.
 pub(crate) fn copy_encoding_buffer_into_host<BE, F, C>(src: &C, values: &mut [F]) -> Result<()>
