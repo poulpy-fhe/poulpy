@@ -6,7 +6,10 @@
 use core::arch::x86_64::*;
 use poulpy_cpu_portable::kernels::{
     SendPtr,
-    ntt4x30::fused::{CENTERED_TERMS, LAZY, check_gadget_general, check_rank_one, general_worker_words, spans},
+    ntt4x30::fused::{
+        CENTERED_TERMS, Fold, GadgetTerm, LAZY, SUM_BLOCKS, SUM_OUTPUTS, check_gadget_general, check_rank_one,
+        general_worker_words, spans,
+    },
 };
 use poulpy_hal::execution::TaskExecutor;
 
@@ -27,6 +30,50 @@ const MAX_DIGITS: usize = 16;
 const MIN_DIGITS: usize = 4;
 /// Output limbs [`apply`] takes: its two planes of output columns live on the stack.
 const MAX_OUTPUT_LIMBS: usize = 33;
+
+/// Where a task stores its outputs: block pair `bp` of the `res_cols` columns at `out`, with what `fold` adds.
+struct Sink<'a> {
+    out: *mut u32,
+    n: usize,
+    res_cols: usize,
+    bp: usize,
+    fold: &'a Fold<'a>,
+}
+
+impl Sink<'_> {
+    /// Stores the packed residues `v` of the four coefficients of output `f`, plus what the fold adds to them.
+    #[inline(always)]
+    unsafe fn store(&self, f: usize, mut v: [V; 2]) {
+        unsafe {
+            let dst = self.out.add(f * 4 * self.n + 16 * self.bp);
+            let q = _mm256_setr_epi32(
+                Q_VEC[0] as i32,
+                Q_VEC[1] as i32,
+                Q_VEC[2] as i32,
+                Q_VEC[3] as i32,
+                Q_VEC[0] as i32,
+                Q_VEC[1] as i32,
+                Q_VEC[2] as i32,
+                Q_VEC[3] as i32,
+            );
+            // Canonical sums stay below 2q < 2^31: the wrapped difference is the larger when no subtraction is due.
+            let add = |v: &mut [V; 2], p: *const u32| {
+                for (i, vi) in v.iter_mut().enumerate() {
+                    let s = _mm256_add_epi32(*vi, _mm256_loadu_si256(p.add(8 * i).cast()));
+                    *vi = _mm256_min_epu32(s, _mm256_sub_epi32(s, q));
+                }
+            };
+            if self.fold.accumulate {
+                add(&mut v, dst);
+            }
+            if let Some(limb) = self.fold.addend(self.res_cols, f) {
+                add(&mut v, limb.as_ptr().add(16 * self.bp));
+            }
+            _mm256_storeu_si256(dst.cast(), v[0]);
+            _mm256_storeu_si256(dst.add(8).cast(), v[1]);
+        }
+    }
+}
 
 #[inline(always)]
 unsafe fn pack<const P: usize>(a: Pair) -> V {
@@ -153,7 +200,7 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
     bp: usize,
     src: *const u32,
     key: *const V,
-    out: *mut u32,
+    sink: &Sink<'_>,
 ) {
     unsafe {
         let mut lo = [[_mm256_setzero_si256(); 2]; CENTERED_TERMS];
@@ -176,9 +223,13 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
         for col in 0..2 * o {
             let l = _mm256_unpacklo_epi64(u[col], v[col]);
             let h = _mm256_unpackhi_epi64(u[col], v[col]);
-            let p = out.add(col * 4 * n + 16 * bp).cast::<V>();
-            _mm256_storeu_si256(p, _mm256_permute2x128_si256::<0x20>(l, h));
-            _mm256_storeu_si256(p.add(1), _mm256_permute2x128_si256::<0x31>(l, h));
+            sink.store(
+                col,
+                [
+                    _mm256_permute2x128_si256::<0x20>(l, h),
+                    _mm256_permute2x128_si256::<0x31>(l, h),
+                ],
+            );
         }
     }
 }
@@ -205,22 +256,30 @@ pub(super) fn apply<E: TaskExecutor>(
     src: &[u32],
     key: &[u32],
     out: &mut [u32],
+    fold: &Fold<'_>,
 ) -> bool {
     if !fast_shape(r, d) || o > MAX_OUTPUT_LIMBS {
         return false;
     }
-    check_rank_one(n, r, d, a, k, o, src, key, out);
+    check_rank_one(n, r, d, a, k, o, src, key, out, fold);
     let a = a.min(d * r); // The key restricts the digit count in the reference too.
     let dst = SendPtr::new(out.as_mut_ptr());
-    // SAFETY: `check_rank_one` bounds the input limbs, the key limbs every output reads and the outputs, and each block
-    // writes its four coefficients of every output column; `spans` joins before returning.
+    // SAFETY: `check_rank_one` bounds the input limbs, the key limbs every output reads, the outputs and the addends,
+    // and each block reads and writes its four coefficients of every output column; `spans` joins before returning.
     spans::<E>(n / 4, |bp| unsafe {
+        let sink = Sink {
+            out: dst.get(),
+            n,
+            res_cols: 2,
+            bp,
+            fold,
+        };
         macro_rules! run {
             ($rows:expr) => {
                 if a <= d {
-                    block::<$rows, 1, 2>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), dst.get())
+                    block::<$rows, 1, 2>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), &sink)
                 } else {
-                    block::<$rows, $rows, TILE>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), dst.get())
+                    block::<$rows, $rows, TILE>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), &sink)
                 }
             };
         }
@@ -238,51 +297,49 @@ pub(super) fn apply<E: TaskExecutor>(
     true
 }
 
-/// Stores the canonical residues `c[p]` of prime `p` for four coefficients, one per lane, as four
-/// packed coefficients at `dst`.
+/// The canonical residues `c[p]` of prime `p` for four coefficients, one per lane, as four packed coefficients.
 #[inline(always)]
-unsafe fn store_four(dst: *mut u32, c: [V; 4]) {
+unsafe fn pack_four(c: [V; 4]) -> [V; 2] {
     unsafe {
         let u = _mm256_or_si256(c[0], _mm256_slli_epi64::<32>(c[1]));
         let v = _mm256_or_si256(c[2], _mm256_slli_epi64::<32>(c[3]));
         let l = _mm256_unpacklo_epi64(u, v);
         let h = _mm256_unpackhi_epi64(u, v);
-        let p = dst.cast::<V>();
-        _mm256_storeu_si256(p, _mm256_permute2x128_si256::<0x20>(l, h));
-        _mm256_storeu_si256(p.add(1), _mm256_permute2x128_si256::<0x31>(l, h));
+        [
+            _mm256_permute2x128_si256::<0x20>(l, h),
+            _mm256_permute2x128_si256::<0x31>(l, h),
+        ]
     }
 }
 
-/// The gadget product of any shape of [`FusedKernels::gadget_general`](poulpy_cpu_portable::kernels::ntt4x30::fused::FusedKernels::gadget_general),
-/// on canonical operands: the sums reduce every [`LAZY`] products.
-#[allow(clippy::too_many_arguments)]
+/// The sum of gadget products of any shape of [`FusedKernels::gadget_general`](poulpy_cpu_portable::kernels::ntt4x30::fused::FusedKernels::gadget_general),
+/// on canonical operands: each output sums every term before it is stored, reducing every [`LAZY`] products.
 pub(super) fn general<E: TaskExecutor>(
     n: usize,
     out: &mut [u32],
     res_cols: usize,
     res_size: usize,
-    src: &[u32],
-    a_cols: usize,
-    a_size: usize,
-    dsize: usize,
-    digits: &[u64],
-    key: &[u64],
-    rows: usize,
-    cols_in: usize,
-    cols_out: usize,
-    k: usize,
+    terms: &[GadgetTerm<'_>],
     workers: &mut [u64],
+    fold: &Fold<'_>,
 ) {
-    check_gadget_general(
-        n, out, res_cols, res_size, src, a_cols, a_size, dsize, digits, key, rows, cols_in, cols_out, k,
-    );
-    let (nrows, ncols, res_flat) = (cols_in * rows, cols_out * k, res_cols * res_size);
-    let (col_stride, bp_stride) = (nrows * 4, ncols * nrows * 4);
-    let pair_stride = n / 4 * bp_stride;
+    check_gadget_general(n, out, res_cols, res_size, terms, fold);
+    let [term] = terms else {
+        return sum::<E>(n, out, res_cols, res_size, terms, workers, fold);
+    };
+    let res_flat = res_cols * res_size;
+    let input_limbs = term.input_limbs();
     let dst = SendPtr::new(out.as_mut_ptr());
-    // SAFETY: `check_gadget_general` bounds every digit's key columns, key rows and input limbs, and the outputs; each
-    // task writes the four coefficients of its block in every output column.
-    E::for_each_chunked(n / 4, workers, general_worker_words(a_cols, a_size), |x, bp| unsafe {
+    // SAFETY: `check_gadget_general` bounds every term's key columns, key rows and input limbs for each digit, the
+    // outputs and the addends; each task reads and writes the four coefficients of its block in every output column.
+    E::for_each_chunked(n / 4, workers, general_worker_words(input_limbs), |x, bp| unsafe {
+        let sink = Sink {
+            out: dst.get(),
+            n,
+            res_cols,
+            bp,
+            fold,
+        };
         let prime = |p: usize| {
             (
                 _mm256_set1_epi64x(Q_VEC[p] as i64),
@@ -296,8 +353,8 @@ pub(super) fn general<E: TaskExecutor>(
                 *zp = canonical(*zp, q, mu, pow);
             }
         };
-        for flat in 0..a_size * a_cols {
-            let xv = inputs::<false>(src.as_ptr().add(flat * 4 * n + 16 * bp));
+        for flat in 0..input_limbs {
+            let xv = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
             for (t, &v) in xv.iter().enumerate() {
                 _mm256_storeu_si256(x.as_mut_ptr().add(16 * flat + 4 * t).cast(), v);
             }
@@ -305,16 +362,19 @@ pub(super) fn general<E: TaskExecutor>(
         for f in 0..res_flat {
             let mut z = [_mm256_setzero_si256(); 4];
             let mut lazy = 0;
-            for (di, digit) in digits.chunks_exact(2).enumerate() {
+            let (a_cols, dsize, cols_out, key) = (term.a_cols, term.dsize, term.cols_out, term.key);
+            let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
+            let (col_stride, bp_stride) = (nrows * 4, ncols * nrows * 4);
+            let pair_stride = n / 4 * bp_stride;
+            let x = x.as_ptr();
+            for (di, digit) in term.digits.chunks_exact(2).enumerate() {
                 let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
                 if f >= reach {
                     continue;
                 }
                 let base = bp * bp_stride + (f + di * cols_out) * col_stride;
                 for r in 0..row_end {
-                    let xv = x
-                        .as_ptr()
-                        .add(16 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
+                    let xv = x.add(16 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
                     let y0 = _mm256_loadu_si256(key.as_ptr().add(base + 4 * r).cast());
                     let y1 = _mm256_loadu_si256(key.as_ptr().add(pair_stride + base + 4 * r).cast());
                     let xs = |t: usize| _mm256_loadu_si256(xv.add(4 * t).cast());
@@ -330,7 +390,125 @@ pub(super) fn general<E: TaskExecutor>(
                 }
             }
             reduce(&mut z);
-            store_four(dst.get().add(f * 4 * n + 16 * bp), z);
+            sink.store(f, pack_four(z));
         }
     });
+}
+
+/// [`general`] of several terms, checked by the caller: each task holds the sums of [`SUM_BLOCKS`] blocks and up to
+/// [`SUM_OUTPUTS`] outputs while it reads one term's key after the other, reducing them before they could exceed
+/// [`LAZY`] products.
+fn sum<E: TaskExecutor>(
+    n: usize,
+    out: &mut [u32],
+    res_cols: usize,
+    res_size: usize,
+    terms: &[GadgetTerm<'_>],
+    workers: &mut [u64],
+    fold: &Fold<'_>,
+) {
+    let res_flat = res_cols * res_size;
+    let input_limbs = terms.iter().map(GadgetTerm::input_limbs).max().unwrap_or(0);
+    let blocks = n / 4;
+    let dst = SendPtr::new(out.as_mut_ptr());
+    // SAFETY: the caller checked every term's key columns, key rows and input limbs for each digit, the outputs and the
+    // addends with `check_gadget_general`; each task reads and writes the four coefficients of its blocks in every
+    // output column.
+    E::for_each_chunked(
+        blocks.div_ceil(SUM_BLOCKS),
+        workers,
+        general_worker_words(input_limbs),
+        |x, task| unsafe {
+            let prime = |p: usize| {
+                (
+                    _mm256_set1_epi64x(Q_VEC[p] as i64),
+                    _mm256_set1_epi64x(BARRETT_MU[p] as i64),
+                    _mm256_set1_epi64x(POW32[p] as i64),
+                )
+            };
+            let primes = [prime(0), prime(1), prime(2), prime(3)];
+            let reduce = |z: &mut [V; 4]| {
+                for (zp, &(q, mu, pow)) in z.iter_mut().zip(&primes) {
+                    *zp = canonical(*zp, q, mu, pow);
+                }
+            };
+            let first = task * SUM_BLOCKS;
+            let tile = SUM_BLOCKS.min(blocks - first);
+            let mut f0 = 0;
+            while f0 < res_flat {
+                let width = SUM_OUTPUTS.min(res_flat - f0);
+                let mut z = [[_mm256_setzero_si256(); 4]; SUM_BLOCKS * SUM_OUTPUTS];
+                // Products added to any sum since its last reduction.
+                let mut pending = 0;
+                for term in terms {
+                    let (a_cols, dsize, cols_out, key) = (term.a_cols, term.dsize, term.cols_out, term.key);
+                    let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
+                    let (col_stride, bp_stride) = (nrows * 4, ncols * nrows * 4);
+                    let pair_stride = n / 4 * bp_stride;
+                    let products: usize = term.digits.chunks_exact(2).map(|digit| digit[1] as usize).sum();
+                    if pending > 0 && pending + products > LAZY {
+                        z.iter_mut().for_each(&reduce);
+                        pending = 0;
+                    }
+                    // A term of more than `LAZY` products per output reduces as it goes.
+                    let inner = products > LAZY;
+                    for b in 0..tile {
+                        let bp = first + b;
+                        for flat in 0..term.input_limbs() {
+                            let xv = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
+                            for (t, &v) in xv.iter().enumerate() {
+                                _mm256_storeu_si256(x.as_mut_ptr().add(16 * flat + 4 * t).cast(), v);
+                            }
+                        }
+                        for f in f0..f0 + width {
+                            let zf = &mut z[b * SUM_OUTPUTS + f - f0];
+                            let mut lazy = 0;
+                            for (di, digit) in term.digits.chunks_exact(2).enumerate() {
+                                let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
+                                if f >= reach {
+                                    continue;
+                                }
+                                let base = bp * bp_stride + (f + di * cols_out) * col_stride;
+                                for r in 0..row_end {
+                                    let xv = x
+                                        .as_ptr()
+                                        .add(16 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
+                                    let y0 = _mm256_loadu_si256(key.as_ptr().add(base + 4 * r).cast());
+                                    let y1 = _mm256_loadu_si256(key.as_ptr().add(pair_stride + base + 4 * r).cast());
+                                    let xs = |t: usize| _mm256_loadu_si256(xv.add(4 * t).cast());
+                                    zf[0] = _mm256_add_epi64(zf[0], _mm256_mul_epu32(xs(0), y0));
+                                    zf[1] = _mm256_add_epi64(zf[1], _mm256_mul_epu32(xs(1), _mm256_srli_epi64::<32>(y0)));
+                                    zf[2] = _mm256_add_epi64(zf[2], _mm256_mul_epu32(xs(2), y1));
+                                    zf[3] = _mm256_add_epi64(zf[3], _mm256_mul_epu32(xs(3), _mm256_srli_epi64::<32>(y1)));
+                                    if inner {
+                                        lazy += 1;
+                                        if lazy == LAZY {
+                                            reduce(zf);
+                                            lazy = 0;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    pending = if inner { LAZY - 1 } else { pending + products };
+                }
+                for b in 0..tile {
+                    let sink = Sink {
+                        out: dst.get(),
+                        n,
+                        res_cols,
+                        bp: first + b,
+                        fold,
+                    };
+                    for f in f0..f0 + width {
+                        let mut zf = z[b * SUM_OUTPUTS + f - f0];
+                        reduce(&mut zf);
+                        sink.store(f, pack_four(zf));
+                    }
+                }
+                f0 += width;
+            }
+        },
+    );
 }

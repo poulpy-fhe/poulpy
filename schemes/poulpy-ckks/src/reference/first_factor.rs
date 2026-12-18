@@ -11,11 +11,15 @@
 //! switching key whose rows sit `k_offset` bits lower
 //! ([`poulpy_core::layouts::GGLWEInfos::k_offset`]): the switch reads the term's
 //! digits as balanced integers and lowers them to the bottom of the raised
-//! width, which is the raise. The products of all terms are summed in the
-//! transform domain ([`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_add`]) and
-//! rounded once. Under sparse-secret encapsulation the raise secret is the
+//! width, which is the raise. [`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_sum`]
+//! sums the first batch in the transform domain and
+//! [`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_sum_add`] adds any further batches
+//! before the single rounding. Under sparse-secret encapsulation the raise secret is the
 //! sparse one, and these switches replace the sparse-to-dense one.
 
+use std::mem::swap;
+
+use arrayvec::ArrayVec;
 use poulpy_core::{
     GLWEAdd, GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWEMulPreparedPlainSum, GLWENormalize, GLWEShift, GLWESwitchDegree,
     ScratchArenaTakeGLWE, gglwe_product_accumulation_output_size, glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes,
@@ -23,6 +27,7 @@ use poulpy_core::{
         GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, galois_at,
         galois_is_identity, prepared::GGLWEPreparedToBackendRef,
     },
+    oep::MAX_KEYSWITCH_BATCH,
 };
 use poulpy_hal::{
     api::{
@@ -259,30 +264,42 @@ where
     };
     let small_layout = layout(dst_infos, small);
     let n: usize = dst_infos.n().into();
+    let groups = factor.groups().count();
     let acc_size = gglwe_product_accumulation_output_size(
         &layout(dst_infos, k_large.div_ceil(base2k)),
         &small_layout,
         key_infos,
-        factor.groups().count(),
+        groups,
         0,
     );
-    let carved = 3 * BE::scratch_aligned(BE::vec_znx_bytes_of(n, 2, small))
-        + BE::scratch_aligned(module.cnv_pvec_left_bytes_of(n, 2, small, PrepareHint::Reuse))
-        + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, small))
-        + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, acc_size))
-        + module.vec_znx_dft_bytes_of(n, 2, acc_size);
+    let batch = module.glwe_keyswitch_dft_sum_batch_size(key_infos).min(groups);
     let diagonal_size = diagonal_limbs(diagonal, base2k);
     let product = module.glwe_mul_prepared_plain_sum_tmp_bytes(&small_layout, small, diagonal_size);
     let ops = glwe_left_operand_prepare_tmp_bytes(module, small, &small_layout)
         .max(product)
         .max(module.glwe_copy_tmp_bytes(&small_layout, src_infos))
-        .max(module.glwe_copy_tmp_bytes(&small_layout, &small_layout))
         .max(module.glwe_normalize_tmp_bytes())
-        .max(module.glwe_keyswitch_dft_add_tmp_bytes(acc_size, &small_layout, key_infos))
+        .max(module.glwe_keyswitch_dft_sum_tmp_bytes(acc_size, &small_layout, key_infos))
         .max(module.glwe_shift_tmp_bytes(small))
         .max(module.vec_znx_normalize_tmp_bytes())
         .max(module.vec_znx_idft_normalize_tmp_bytes(dst_infos.size(), acc_size));
-    d2s.max(carved + ops)
+    // The first slot holds the raise until it is prepared. The product and its rotation live beside the batch.
+    let small_bytes = BE::scratch_aligned(BE::vec_znx_bytes_of(n, 2, small));
+    let bytes = small_bytes
+        .checked_mul(batch + 2)
+        .and_then(|terms| {
+            [
+                BE::scratch_aligned(module.cnv_pvec_left_bytes_of(n, 2, small, PrepareHint::Reuse)),
+                BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, small)),
+                BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, acc_size)),
+                BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, 2, acc_size)),
+                ops,
+            ]
+            .into_iter()
+            .try_fold(terms, usize::checked_add)
+        })
+        .expect("ckks_mod_up_first_factor: scratch size overflows usize");
+    d2s.max(bytes)
 }
 
 /// Raises `src` to the precision of `dst` and applies `factor`, the first
@@ -380,13 +397,10 @@ where
         log_sparsity: src.log_sparsity(),
         slot_layout: src.slot_layout(),
     };
-    let acc_size = gglwe_product_accumulation_output_size(
-        &layout(dst, k_large.div_ceil(base2k)),
-        &small_layout,
-        &key_layout,
-        factor.groups().count(),
-        0,
-    );
+    let groups = factor.groups().count();
+    let acc_size =
+        gglwe_product_accumulation_output_size(&layout(dst, k_large.div_ceil(base2k)), &small_layout, &key_layout, groups, 0);
+    let batch = module.glwe_keyswitch_dft_sum_batch_size(&key_layout).min(groups);
     let n = dst.n().as_usize();
 
     {
@@ -411,11 +425,19 @@ where
         // The diagonals of a pass multiply the same prepared ciphertext.
         glwe_left_operand_prepare(module, &mut raised_prepared, &raised, small * base2k, &mut scratch.borrow());
 
-        // Preparation has consumed the raised coefficients. Reuse their storage for a group sum.
-        let mut grouped = raised;
+        // A backend switching one group at a time needs only the space freed by the preparation.
+        let mut switched = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::new();
+        switched.push(raised);
+        for _ in 1..batch {
+            let (term, rest) = scratch.take_glwe_scratch(&small_layout);
+            switched.push(term);
+            scratch = rest;
+        }
+        let mut switch_keys = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::new();
         let prefix = factor.prefix().map(|pass| (None, pass.giant_steps.as_slice()));
         let switches = factor.groups().enumerate().map(|(i, group)| (Some(i), group));
         for (index, group) in prefix.into_iter().chain(switches) {
+            let grouped = &mut switched[switch_keys.len()];
             for (i, giant) in group.iter().enumerate() {
                 // Product and division by the diagonal's scale, at the same width.
                 let diagonal = &giant.diagonals[0].plaintext;
@@ -433,47 +455,49 @@ where
 
                 // The rotation needs no key before the switch.
                 let term = if galois_is_identity(giant.galois) {
-                    &product
+                    &mut product
                 } else {
                     glwe_automorphism_keyless(module, &mut rotated, galois_at(giant.galois, order), &product);
-                    &rotated
+                    &mut rotated
                 };
 
-                if group.len() > 1 {
-                    if i == 0 {
-                        module.glwe_copy(&mut grouped, term, &mut scratch.borrow());
-                    } else {
-                        module.glwe_add_assign(&mut grouped, term);
-                    }
+                if i == 0 {
+                    // The next product or rotation overwrites its output, so the two slots can trade places.
+                    swap(grouped, term);
+                } else {
+                    module.glwe_add_assign(grouped, term);
                 }
             }
-            let representative = group[0].galois;
-            let term = if group.len() > 1 {
-                module.glwe_normalize_assign(&mut grouped, &mut scratch.borrow());
-                &grouped
-            } else if galois_is_identity(representative) {
-                &product
-            } else {
-                &rotated
-            };
+            if group.len() > 1 {
+                module.glwe_normalize_assign(grouped, &mut scratch.borrow());
+            }
 
             let Some(index) = index else {
                 // All rotations of the prefix fix the secret. Stay at the small width,
                 // preserving the lifted wrap, and reuse the preparation buffer.
-                glwe_left_operand_prepare(module, &mut raised_prepared, term, small * base2k, &mut scratch.borrow());
+                glwe_left_operand_prepare(module, &mut raised_prepared, grouped, small * base2k, &mut scratch.borrow());
                 continue;
             };
 
-            // The masked part of the switch joins the others in the transform domain;
+            // The masked parts of the switches are summed in the transform domain below;
             // the bodies are summed limb by limb, their integer part kept.
-            let key = first_factor_key(OP, keys, representative)?.to_backend_ref();
-            let term_ref = term.to_backend_ref();
+            switch_keys.push(first_factor_key(OP, keys, group[0].galois)?.to_backend_ref());
             if index == 0 {
-                module.glwe_keyswitch_dft(&mut acc.to_backend_mut(), term, &key, &mut scratch.borrow());
-                module.vec_znx_copy(&mut bodies, 0, term_ref.data(), 0);
+                module.vec_znx_copy(&mut bodies, 0, grouped.to_backend_ref().data(), 0);
             } else {
-                module.glwe_keyswitch_dft_add(&mut acc.to_backend_mut(), term, &key, &mut scratch.borrow());
-                module.vec_znx_add_assign(&mut bodies, 0, term_ref.data(), 0);
+                module.vec_znx_add_assign(&mut bodies, 0, grouped.to_backend_ref().data(), 0);
+            }
+            if switch_keys.len() == batch || index + 1 == groups {
+                {
+                    let inputs = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::from_iter(switched[..switch_keys.len()].iter());
+                    let keys = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::from_iter(switch_keys.iter());
+                    if index < batch {
+                        module.glwe_keyswitch_dft_sum(&mut acc.to_backend_mut(), &inputs, &keys, &mut scratch.borrow());
+                    } else {
+                        module.glwe_keyswitch_dft_sum_add(&mut acc.to_backend_mut(), &inputs, &keys, &mut scratch.borrow());
+                    }
+                }
+                switch_keys.clear();
             }
         }
 

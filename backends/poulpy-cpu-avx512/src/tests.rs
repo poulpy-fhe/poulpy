@@ -71,6 +71,9 @@ poulpy_core::core_parity_test_suite! {
     tests = {
         glwe_keyswitch => poulpy_core::test_suite::parity::test_glwe_keyswitch_parity,
         glwe_keyswitch_dft_add => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_add_parity,
+        glwe_keyswitch_dft_sum => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_sum_parity,
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+        gglwe_products_sum => poulpy_core::test_suite::parity::test_gglwe_products_sum_parity,
         glwe_keyswitch_assign => poulpy_core::test_suite::parity::test_glwe_keyswitch_assign_parity,
         gglwe_keyswitch => poulpy_core::test_suite::parity::test_gglwe_keyswitch_parity,
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,
@@ -106,6 +109,29 @@ poulpy_core::core_parity_test_suite! {
 }
 
 poulpy_core::core_parity_test_suite! {
+    mod core_parity_ntt4x30_addend_limit,
+    backend_ref = poulpy_cpu_avx::NTT4x30Avx,
+    backend_test = crate::NTT4x30Avx512,
+    params = TestParams { n: 64, size: 64, base2k: 50 },
+    shapes = poulpy_core::test_suite::parity::ParityShapes { ranks: vec![4], dsizes: Some(vec![2]), unaligned_digits: false },
+    tests = {
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+    }
+}
+
+#[cfg(feature = "enable-rayon")]
+poulpy_core::core_parity_test_suite! {
+    mod core_parity_ntt4x30_addend_limit_rayon,
+    backend_ref = crate::NTT4x30Avx512,
+    backend_test = crate::NTT4x30Avx512Rayon,
+    params = TestParams { n: 64, size: 64, base2k: 50 },
+    shapes = poulpy_core::test_suite::parity::ParityShapes { ranks: vec![4], dsizes: Some(vec![2]), unaligned_digits: false },
+    tests = {
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+    }
+}
+
+poulpy_core::core_parity_test_suite! {
     mod core_parity_ntt4x30,
     backend_ref = poulpy_cpu_avx::NTT4x30Avx,
     backend_test = crate::NTT4x30Avx512,
@@ -114,6 +140,9 @@ poulpy_core::core_parity_test_suite! {
     tests = {
         glwe_keyswitch => poulpy_core::test_suite::parity::test_glwe_keyswitch_parity,
         glwe_keyswitch_dft_add => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_add_parity,
+        glwe_keyswitch_dft_sum => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_sum_parity,
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+        gglwe_products_sum => poulpy_core::test_suite::parity::test_gglwe_products_sum_parity,
         glwe_keyswitch_assign => poulpy_core::test_suite::parity::test_glwe_keyswitch_assign_parity,
         gglwe_keyswitch => poulpy_core::test_suite::parity::test_gglwe_keyswitch_parity,
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,
@@ -160,6 +189,9 @@ poulpy_core::core_parity_test_suite! {
     tests = {
         glwe_keyswitch => poulpy_core::test_suite::parity::test_glwe_keyswitch_parity,
         glwe_keyswitch_dft_add => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_add_parity,
+        glwe_keyswitch_dft_sum => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_sum_parity,
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+        gglwe_products_sum => poulpy_core::test_suite::parity::test_gglwe_products_sum_parity,
         glwe_keyswitch_assign => poulpy_core::test_suite::parity::test_glwe_keyswitch_assign_parity,
         gglwe_keyswitch => poulpy_core::test_suite::parity::test_gglwe_keyswitch_parity,
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,
@@ -325,6 +357,9 @@ poulpy_core::core_parity_test_suite! {
     tests = {
         glwe_keyswitch => poulpy_core::test_suite::parity::test_glwe_keyswitch_parity,
         glwe_keyswitch_dft_add => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_add_parity,
+        glwe_keyswitch_dft_sum => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_sum_parity,
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+        gglwe_products_sum => poulpy_core::test_suite::parity::test_gglwe_products_sum_parity,
         glwe_keyswitch_assign => poulpy_core::test_suite::parity::test_glwe_keyswitch_assign_parity,
         gglwe_keyswitch => poulpy_core::test_suite::parity::test_gglwe_keyswitch_parity,
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,
@@ -371,6 +406,9 @@ poulpy_core::core_parity_test_suite! {
     tests = {
         glwe_keyswitch => poulpy_core::test_suite::parity::test_glwe_keyswitch_parity,
         glwe_keyswitch_dft_add => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_add_parity,
+        glwe_keyswitch_dft_sum => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_sum_parity,
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+        gglwe_products_sum => poulpy_core::test_suite::parity::test_gglwe_products_sum_parity,
         glwe_keyswitch_assign => poulpy_core::test_suite::parity::test_glwe_keyswitch_assign_parity,
         gglwe_keyswitch => poulpy_core::test_suite::parity::test_gglwe_keyswitch_parity,
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,
@@ -487,6 +525,9 @@ poulpy_core::core_parity_test_suite! {
     tests = {
         glwe_keyswitch => poulpy_core::test_suite::parity::test_glwe_keyswitch_parity,
         glwe_keyswitch_dft_add => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_add_parity,
+        glwe_keyswitch_dft_sum => poulpy_core::test_suite::parity::test_glwe_keyswitch_dft_sum_parity,
+        gglwe_product_fused => poulpy_core::test_suite::parity::test_gglwe_product_fused_parity,
+        gglwe_products_sum => poulpy_core::test_suite::parity::test_gglwe_products_sum_parity,
         glwe_keyswitch_assign => poulpy_core::test_suite::parity::test_glwe_keyswitch_assign_parity,
         gglwe_keyswitch => poulpy_core::test_suite::parity::test_gglwe_keyswitch_parity,
         glwe_automorphism => poulpy_core::test_suite::parity::test_glwe_automorphism_parity,

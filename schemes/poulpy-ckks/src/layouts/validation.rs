@@ -1369,6 +1369,18 @@ where
             );
         }
     }
+    // The preflight sizes both the batch and its workspace from the reported layout. A
+    // prepared bundle keeps that layout even when the caller replaces all the live keys.
+    if let Some(layout) = keys.keys_layout() {
+        ckks_ensure_operand!(
+            op,
+            layout
+                .first_factor_key
+                .as_ref()
+                .is_some_and(|key| key.gglwe_layout() == key_layout),
+            "the first-factor keys differ from their reported layout"
+        );
+    }
     let small = small_limbs(op, base2k, k_large, &key_layout)?;
     let needed = first_factor_raise_bits(
         base2k,

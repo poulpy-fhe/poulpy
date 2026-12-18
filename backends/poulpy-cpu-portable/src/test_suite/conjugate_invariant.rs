@@ -570,6 +570,9 @@ macro_rules! conjugate_invariant_core_test_suite {
                 let (reference, module, params, shapes) = setup();
                 test_glwe_keyswitch_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
                 test_glwe_keyswitch_dft_add_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
+                test_glwe_keyswitch_dft_sum_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
+                test_gglwe_product_fused_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
+                test_gglwe_products_sum_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
                 test_glwe_external_product_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
                 test_glwe_automorphism_parity::<_, _, Ci>(&params, &shapes, &reference, &module);
                 test_glwe_trace_parity::<_, _, Ci>(&params, &shapes, &reference, &module);

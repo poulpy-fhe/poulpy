@@ -18,6 +18,11 @@ use poulpy_bin_fhe::blind_rotation::CGGI;
 use poulpy_cpu_avx::FFT64Avx as Fft;
 use poulpy_cpu_avx::NTT4x30Avx as Ntt;
 
+fn bench_ckks_bootstrapping_ntt_rayon(_c: &mut criterion::Criterion) {
+    #[cfg(feature = "enable-rayon")]
+    bench_ckks_bootstrapping::<poulpy_cpu_avx::NTT4x30AvxRayon>(_c);
+}
+
 criterion_group! {
     name = benches;
     config = poulpy_bench::criterion_config();
@@ -29,6 +34,7 @@ criterion_group! {
      bench_ckks::<Ntt>,
      bench_libm::<Ntt>,
      bench_ckks_bootstrapping::<Ntt>,
+     bench_ckks_bootstrapping_ntt_rayon,
      bench_ckks_bootstrapping::<Fft>,
      bench_binfhe::<Fft, CGGI>
 }

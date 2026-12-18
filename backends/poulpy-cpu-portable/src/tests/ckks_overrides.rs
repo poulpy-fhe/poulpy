@@ -89,6 +89,7 @@ unsafe impl CKKSCopyImpl<Standard> for OverrideBackend {
     }
 }
 mod carry;
+mod ckks_first_factor;
 mod composite;
 mod counted_trace;
 mod dft;

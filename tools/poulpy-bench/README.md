@@ -167,6 +167,28 @@ cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enabl
 cargo bench -p poulpy-cpu-portable --bench standard --features enable-ckks,enable-bin-fhe -- --list "core"
 ```
 
+### Summing key switches
+
+The AVX and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum`
+with `core/glwe_keyswitch_dft_sum_composed`, one overwrite followed by fifteen additions.
+Each uses sixteen independent rank-one inputs and prepared keys with one row, two limbs
+per digit and 31 limbs per key column. The runner compares all normalized accumulator
+limbs before timing. The larger point holds about 1 GiB of prepared keys at once.
+
+```sh
+# Check both variants once at the small degree on AVX2.
+RUSTFLAGS="-C target-cpu=native" cargo bench -p poulpy-cpu-avx --features enable-rayon \
+  --bench keyswitch_dft_sum -- 'NTT4x30Avx/core/glwe_keyswitch_dft_sum.*n=1024,' --test
+
+# Time both variants at the large degree on sixteen Rayon workers.
+RUSTFLAGS="-C target-cpu=native" RAYON_NUM_THREADS=16 cargo bench -p poulpy-cpu-avx --features enable-rayon \
+  --bench keyswitch_dft_sum -- 'NTT4x30AvxRayon/core/glwe_keyswitch_dft_sum.*n=65536,' --quick
+```
+
+For AVX-512 use `poulpy-cpu-avx512` and the filters `NTT4x30Avx512/` or
+`NTT4x30Avx512Rayon/`. The sixteen-switch workload is a standalone measurement.
+The current `n16_d35_k685_p19_s2c_ffr_ci_subring` bootstrap uses eight switching groups.
+
 ### GBFV bootstrapping
 
 `schemes::suites::bench_gbfv_bootstrapping::<BE, S>` benchmarks GBFV ring and field
@@ -213,6 +235,11 @@ cargo bench -p poulpy-cpu-portable --bench full --features enable-core,enable-ck
 
 # Run n16_d35_k685_p19_s2c_ffr_ci_subring with the keys of power-of-two rotations only
 cargo bench -p poulpy-cpu-portable --bench full --features enable-core,enable-ckks,enable-bin-fhe -- 'NTT4x30Portable/ckks/ckks_bootstrapping/n16_d35_k685_p19_s2c_ffr_ci_subring\+pow2'
+
+# Time the default key set of the same preset on sixteen AVX2 Rayon workers.
+RUSTFLAGS="-C target-cpu=native" RAYON_NUM_THREADS=16 cargo bench -p poulpy-cpu-avx \
+  --features enable-rayon,enable-ckks,enable-bin-fhe --bench full -- \
+  'NTT4x30AvxRayon/ckks/ckks_bootstrapping/n16_d35_k685_p19_s2c_ffr_ci_subring\(' --quick
 ```
 
 ### libm benchmarks
