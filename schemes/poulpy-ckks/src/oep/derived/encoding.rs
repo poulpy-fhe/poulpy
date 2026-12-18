@@ -11,6 +11,7 @@ use crate::{
         slot_coeff_count,
     },
     oep::CKKSEncodingImpl,
+    slots_of_degree,
 };
 
 /// Plan-cache key of the encoding plans at precision `F` on ring `Rg`.
@@ -58,9 +59,14 @@ fn validate_transform(op: &'static str, max_n: usize, len: usize) -> Result<()> 
 
 /// Checks a slot encoder destination and returns its coefficient count.
 pub fn validate_slots<BE: Backend, Rg: Ring>(module: &Module<BE>, pt: &impl GLWEInfos, len: usize) -> Result<usize> {
-    validate_transform("ckks_encode_slots_into", 2 * module.ckks_max_slots::<Rg>(), len)?;
+    validate_slot_encoding::<Rg>("ckks_encode_slots_into", module.max_n(), pt, len)
+}
+
+/// The independent coefficients in a slot transform that exactly fills `pt`.
+pub(crate) fn validate_slot_encoding<Rg: Ring>(op: &'static str, max_n: usize, pt: &impl GLWEInfos, len: usize) -> Result<usize> {
+    validate_transform(op, 2 * slots_of_degree::<Rg>(max_n), len)?;
     let count = slot_coeff_count::<Rg>(len);
-    validate_coefficients("ckks_encode_slots_into", module.max_n(), pt, count)?;
+    validate_coefficients(op, max_n, pt, count)?;
     Ok(count)
 }
 
@@ -99,9 +105,7 @@ where
     P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     C: CKKSEncodingBufferToBackendMut<BE, F>,
 {
-    validate_transform("ckks_decode_slots_into", 2 * module.ckks_max_slots::<Rg>(), slots.len())?;
-    let count = slot_coeff_count::<Rg>(slots.len());
-    validate_coefficients("ckks_decode_slots_into", module.max_n(), pt, count)?;
+    let count = validate_slot_encoding::<Rg>("ckks_decode_slots_into", module.max_n(), pt, slots.len())?;
     BE::ckks_decode_coeffs_into(module, pt, &mut encoding_buffer_prefix(&mut slots.to_backend_mut(), count))?;
     BE::ckks_encoding_buffer_coeffs_to_slots_assign(module, slots)
 }

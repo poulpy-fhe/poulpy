@@ -263,16 +263,16 @@ where
     }
 }
 
-/// Writes `f(src[i])` to every index `i < count` of `dst`, staged through a
-/// fixed host chunk.
-pub(crate) fn map_encoding_buffer<BE, F, S, D>(src: &S, dst: &mut D, count: usize, mut f: impl FnMut(F) -> F)
+/// Maps `src` into the prefix of `dst` in host chunks. A refused value stops the map and leaves `dst` partial.
+pub(crate) fn map_encoding_buffer_host<BE, F, S, D>(src: &S, dst: &mut D, mut f: impl FnMut(F) -> Option<F>) -> Option<()>
 where
     BE: Backend,
     F: Pod,
     S: CKKSEncodingBufferToBackendRef<BE, F>,
     D: CKKSEncodingBufferToBackendMut<BE, F>,
 {
-    assert!(count <= src.len() && count <= dst.len(), "map past an encoding buffer");
+    let count = src.len();
+    assert!(count <= dst.len(), "map past an encoding buffer");
     let src = src.to_backend_ref();
     let mut dst = dst.to_backend_mut();
     let mut chunk = [F::zeroed(); TRANSFER_CHUNK];
@@ -282,10 +282,13 @@ where
         let offset = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(start);
         let region = BE::region_ref(&src.data, offset, bytes);
         BE::copy_view_to_host(&region, bytemuck::cast_slice_mut(&mut chunk[..m]));
-        chunk[..m].iter_mut().for_each(|v| *v = f(*v));
+        for v in &mut chunk[..m] {
+            *v = f(*v)?;
+        }
         let mut region = BE::region_mut_ref(&mut dst.data, offset, bytes);
         BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&chunk[..m]));
     }
+    Some(())
 }
 
 /// The first `len` scalars of `buf`.

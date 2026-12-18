@@ -168,7 +168,7 @@ pub use encoding_buffer::{
 };
 pub(crate) use encoding_buffer::{
     copy_encoding_buffer_into_host, copy_encoding_buffer_into_reim_host, copy_host_into_encoding_buffer,
-    copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, encoding_buffer_prefix, map_encoding_buffer,
+    copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, encoding_buffer_prefix, map_encoding_buffer_host,
     slot_coeff_count, upload_into_encoding_buffer,
 };
 pub use eval_mod::{CKKSEvalModInfos, EvalMod, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile};
