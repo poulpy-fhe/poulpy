@@ -85,7 +85,7 @@ where
 /// Rotations the many-key runners apply to one input.
 const MANY_KEYS: usize = 16;
 
-/// Times `glwe_automorphism_many` by [`MANY_KEYS`] keys of the point's layout, which share one decomposition of the
+/// Times `glwe_automorphism_many` with 16 keys of the point's layout, which share one decomposition of the
 /// input.
 pub fn runner_glwe_automorphism_many<BE: Backend<ZnxWord = i64>, M: Measurement>(bencher: &mut Bencher<'_, M>, cp: &CoreParams)
 where
@@ -100,7 +100,7 @@ where
     glwe_automorphism_many::<BE, M, true>(bencher, cp)
 }
 
-/// Times [`MANY_KEYS`] calls of `glwe_automorphism` on one input, the composition `glwe_automorphism_many` replaces.
+/// Times 16 calls of `glwe_automorphism` on one input, the composition `glwe_automorphism_many` replaces.
 pub fn runner_glwe_automorphism_many_composed<BE: Backend<ZnxWord = i64>, M: Measurement>(
     bencher: &mut Bencher<'_, M>,
     cp: &CoreParams,

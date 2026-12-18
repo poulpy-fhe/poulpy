@@ -2,16 +2,20 @@
 //! backend overrides, so that every implementation refuses the same inputs.
 
 use crate::layouts::BabyStepOperand;
-use poulpy_hal::layouts::{Backend, Module, Ring, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef};
+use poulpy_hal::api::ModuleN;
+use poulpy_hal::layouts::{
+    Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+};
 
 use crate::{
     Distribution,
     api::{GLWELeftOperand, GLWELeftOperandRef},
     gadget::cnv_offset_to_plaintext_shift,
     layouts::{
-        Degree, GGLWEInfos, GLWEDiagonalProd, GLWEInfos, GLWELayout, GLWEPlaintextLayout, IntPolyInfos, LWEInfos,
+        Degree, GGLWEInfos, GGLWELayout, GLWEDiagonalProd, GLWEInfos, GLWELayout, GLWEPlaintextLayout, IntPolyInfos, LWEInfos,
         LinearTransformation, LinearTransformationBabySteps, TorusPrecision, operand_degree, prepared::GGLWEPreparedBackendRef,
     },
+    oep::GGLWEProductDigitsStridedImpl,
 };
 
 /// Checks that the secret an encryption reads has been sampled, before the encryption draws or carves.
@@ -52,6 +56,88 @@ pub fn assert_key_covers<K: GGLWEInfos>(op: &str, k: TorusPrecision, key: &K) {
         k <= key.gglwe_layout().max_input_k(),
         "{op}: the input is wider than the key's max_input_k"
     );
+}
+
+/// Asserts the operands of a key switch in the transform domain: `a` of the key's input rank and radix, `res` of its
+/// output columns, one degree, and a key that covers `a`'s precision.
+pub(crate) fn check_keyswitch_dft_operands<BE, M, A, Rg: Ring>(
+    module: &M,
+    res: &VecZnxDftBackendMut<'_, BE, Rg>,
+    a: &A,
+    key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
+) where
+    BE: Backend,
+    M: ModuleN,
+    A: GLWEInfos,
+{
+    assert_eq!(a.rank(), key.rank_in(), "glwe_keyswitch_dft: a.rank() != key.rank_in()");
+    assert_eq!(
+        res.cols(),
+        (key.rank_out() + 1).as_usize(),
+        "glwe_keyswitch_dft: res.cols() != key.rank_out() + 1"
+    );
+    assert_eq!(a.base2k(), key.base2k(), "glwe_keyswitch_dft: a is not at the key radix");
+    operand_degree(module.n(), &[res.n().into(), a.n(), key.n()]);
+    assert_key_covers("glwe_keyswitch_dft", a.k(), key);
+}
+
+/// Check the common layouts and coverage before consulting the selected workspace query.
+pub(crate) fn assert_glwe_keyswitch_dft_sum<BE: Backend, A: GLWEInfos, Rg: Ring>(
+    module: &Module<BE>,
+    res: &VecZnxDftBackendMut<'_, BE, Rg>,
+    a: &[&A],
+    keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+    scratch: &ScratchArena<'_, BE>,
+    query: impl FnOnce(&Module<BE>, usize, &A, &GGLWELayout) -> usize,
+) {
+    assert!(!a.is_empty(), "glwe_keyswitch_dft_sum: no inputs");
+    assert!(
+        a.len() == keys.len(),
+        "glwe_keyswitch_dft_sum: inputs and keys differ in length"
+    );
+    let layout = a[0].glwe_layout();
+    let key_layout = keys[0].gglwe_layout();
+    for (&input, &key) in a.iter().zip(keys) {
+        check_keyswitch_dft_operands(module, res, input, key);
+        assert!(
+            input.glwe_layout() == layout,
+            "glwe_keyswitch_dft_sum: different input layouts"
+        );
+        assert!(
+            key.gglwe_layout() == key_layout,
+            "glwe_keyswitch_dft_sum: different key layouts"
+        );
+    }
+    assert!(
+        scratch.available() >= query(module, res.size(), a[0], &key_layout),
+        "glwe_keyswitch_dft_sum: scratch below its query"
+    );
+}
+
+/// Checks every operand and the selected scratch budget of [`GGLWEProductDigitsStridedImpl::gglwe_products_sum`].
+///
+/// # Panics
+///
+/// Panics on empty or unequal lists, an invalid product, inconsistent input sizes or key layouts,
+/// or scratch below the selected query.
+pub fn assert_gglwe_products_sum<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+    module: &Module<BE>,
+    res: &VecZnxDftBackendMut<'_, BE, Rg>,
+    product_size: usize,
+    a: &[&VecZnxDftBackendRef<'_, BE, Rg>],
+    keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+    scratch: &ScratchArena<'_, BE>,
+) {
+    assert!(!a.is_empty(), "gglwe_products_sum: no terms");
+    assert!(a.len() == keys.len(), "gglwe_products_sum: inputs and keys differ in length");
+    let layout = keys[0].gglwe_layout();
+    for (&input, &key) in a.iter().zip(keys) {
+        assert_gglwe_product("gglwe_products_sum", res, product_size, input, key, &[]);
+        assert!(input.size() == a[0].size(), "gglwe_products_sum: different input sizes");
+        assert!(key.gglwe_layout() == layout, "gglwe_products_sum: different key layouts");
+    }
+    let need = BE::gglwe_products_sum_tmp_bytes(module, res.size(), product_size, a[0].size(), keys[0]);
+    assert!(scratch.available() >= need, "gglwe_products_sum: scratch below its query");
 }
 
 /// The checks of [`glwe_linear_transformation_eval_into_reference`](crate::reference::linear_transformation::GLWELinearTransformationReference::glwe_linear_transformation_eval_into_reference), run before it reads a key or writes `res`.

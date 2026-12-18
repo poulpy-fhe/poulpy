@@ -3,12 +3,16 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use bytemuck::{cast_slice, cast_slice_mut};
-use poulpy_core::oep::GGLWEProductDigitsStridedImpl;
+use poulpy_core::{
+    api::GGLWEPreparedFactory,
+    layouts::{BackendGGLWE, BackendGGLWEPrepared, Base2K, Dnum, GGLWEAlloc, GGLWEPreparedToBackendRef, Rank, TorusPrecision},
+    oep::GGLWEProductDigitsStridedImpl,
+};
 use poulpy_hal::{
     api::{ModuleN, ScratchOwnedAlloc, VecZnxDftAlloc, VmpPMatAlloc},
     execution::SerialTaskExecutor,
     layouts::{
-        Backend, ConjugateInvariant, HostDataMut, HostDataRef, MAX_RING_DEGREE, Module, PrepareHint, Ring, ScratchOwned,
+        Backend, ConjugateInvariant, CrtWord, HostDataMut, HostDataRef, MAX_RING_DEGREE, Module, PrepareHint, Ring, ScratchOwned,
         Standard, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VmpPMatOwned, VmpPMatToBackendRef, ZnxView,
         ZnxViewMut,
     },
@@ -18,7 +22,10 @@ use crate::{
     NTT4x30Portable,
     kernels::ntt4x30::{
         NttDFTExecute, NttFromZnx64, NttToZnx128,
-        fused::{FOLD, Fold, FusedKernels, GadgetTerm, INVERSE, Q_VEC, SplitTables, forward_ring, idft_limb, mul_bound, twiddle},
+        fused::{
+            FOLD, Fold, FusedKernels, GadgetTerm, INVERSE, MAX_GADGET_TERMS, Q_VEC, SplitTables, forward_ring, gadget_products,
+            gadget_products_tmp_bytes, idft_limb, mul_bound, twiddle,
+        },
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
         vec_znx_dft::{NttPlan, NttPlanNew},
@@ -300,6 +307,146 @@ where
         gadget_product_refusal(module, &mut res, &a, dsize, &pmat, "dsize == 0 was accepted"),
         want
     );
+}
+
+/// A wider term in a later pass needs more worker space. Even a one-word shortfall must leave the entire
+/// destination untouched. The two passes share one digit table.
+pub fn test_fused_gadget_products_scratch<BE>(module: &Module<BE>)
+where
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64> + FusedKernels,
+    Module<BE>: ModuleN + VecZnxDftAlloc<BE> + VmpPMatAlloc<BE>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    let (n, dsize, wide_size) = (module.n(), 2, 33);
+    let matrix: VmpPMatOwned<BE, Standard> = module.vmp_pmat_alloc(n, 17, 1, 2, 36, PrepareHint::Reuse);
+    let narrow = module.vec_znx_dft_alloc(n, 1, 1);
+    let wide = module.vec_znx_dft_alloc(n, 1, wide_size);
+    let mut res = module.vec_znx_dft_alloc(n, 2, 4);
+    let (key, a, b) = (matrix.to_backend_ref(), narrow.to_backend_ref(), wide.to_backend_ref());
+    let mut terms = [(&a, dsize, 3, &key); MAX_GADGET_TERMS + 1];
+    terms[MAX_GADGET_TERMS].0 = &b;
+    let words = gadget_products_tmp_bytes(wide_size, MAX_GADGET_TERMS * dsize, 1) / size_of::<u64>();
+    let mut tmp = vec![u64::MAX; words];
+    cast_slice_mut::<_, u8>(res.to_backend_mut().raw_mut()).fill(0x55);
+    let before = cast_slice::<_, u8>(res.to_backend_ref().raw()).to_vec();
+    let empty = panic_message(
+        || gadget_products::<BE, SerialTaskExecutor, Standard, BE>(&mut res.to_backend_mut(), 4, &[], &Fold::NONE, &mut tmp),
+        "accepted an empty input list",
+    );
+    assert_eq!(empty, "gadget product: no inputs");
+    assert!(cast_slice::<_, u8>(res.to_backend_ref().raw()) == before);
+    let message = panic_message(
+        || {
+            gadget_products::<BE, SerialTaskExecutor, Standard, BE>(
+                &mut res.to_backend_mut(),
+                4,
+                &terms,
+                &Fold::NONE,
+                &mut tmp[..words - 1],
+            )
+        },
+        "accepted a short final worker",
+    );
+    assert_eq!(message, "gadget product: scratch below its query");
+    assert!(
+        cast_slice::<_, u8>(res.to_backend_ref().raw()) == before,
+        "the first pass wrote res"
+    );
+    gadget_products::<BE, SerialTaskExecutor, Standard, BE>(&mut res.to_backend_mut(), 4, &terms, &Fold::NONE, &mut tmp);
+    assert!(cast_slice::<_, u8>(res.to_backend_ref().raw()).iter().all(|&b| b == 0));
+}
+
+fn zero_key<BE: Backend>(module: &Module<BE>, dnum: Dnum, k_digit: TorusPrecision) -> BackendGGLWEPrepared<BE>
+where
+    Module<BE>: GGLWEPreparedFactory<BE, Standard>,
+{
+    let coeffs: BackendGGLWE<BE> = module.gglwe_alloc(Base2K(30), dnum, k_digit, k_digit, Rank(1), Rank(1));
+    let mut key = module.gglwe_prepared_alloc_from_infos(&coeffs);
+    let prepare = module.gglwe_prepare_tmp_bytes(&coeffs);
+    module.gglwe_prepare(&mut key, &coeffs, &mut ScratchOwned::<BE>::alloc(prepare).arena());
+    key
+}
+
+/// The largest pass's digit table exceeds the fallback budget on this narrow output. One byte below the
+/// selected query must fail before any write, even though a loop over single products would fit.
+pub fn test_fused_gglwe_products_sum_scratch<BE>(module: &Module<BE>)
+where
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64> + GGLWEProductDigitsStridedImpl<Standard>,
+    Module<BE>: ModuleN + VecZnxDftAlloc<BE> + GGLWEPreparedFactory<BE, Standard>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    let key = zero_key(module, Dnum(1), TorusPrecision(32 * 30));
+    let key = key.to_backend_ref();
+    let a = module.vec_znx_dft_alloc(module.n(), 1, 1);
+    let a = a.to_backend_ref();
+    let mut res = module.vec_znx_dft_alloc(module.n(), 2, 1);
+    cast_slice_mut::<_, u8>(res.to_backend_mut().raw_mut()).fill(0x55);
+    let before = cast_slice::<_, u8>(res.to_backend_ref().raw()).to_vec();
+    let bytes = BE::gglwe_products_sum_tmp_bytes(module, 1, 1, 1, &key);
+    assert!(bytes > BE::gglwe_product_fused_tmp_bytes(module, 1, 1, 1, &key));
+    let mut store = ScratchOwned::<BE>::alloc(bytes);
+    store.arena().take_region(bytes).0.as_mut().fill(0x5a);
+    let mut run = |res: &mut VecZnxDftOwned<BE, Standard>, len| {
+        let (mut scratch, _) = store.arena().split_at(len);
+        BE::gglwe_products_sum(
+            module,
+            &mut res.to_backend_mut(),
+            1,
+            &[&a; MAX_GADGET_TERMS],
+            &[&key; MAX_GADGET_TERMS],
+            1,
+            false,
+            &mut scratch,
+        );
+    };
+    let message = panic_message(|| run(&mut res, bytes - 1), "accepted the smaller fallback budget");
+    assert_eq!(message, "gglwe_products_sum: scratch below its query");
+    assert!(cast_slice::<_, u8>(res.to_backend_ref().raw()) == before);
+    run(&mut res, bytes);
+    assert!(cast_slice::<_, u8>(res.to_backend_ref().raw()).iter().all(|&b| b == 0));
+}
+
+/// With one worker per thread and enough tasks, the 32-term pass uses exactly one 16-limb buffer per worker.
+/// A zero operand distinguishes every written byte from the poisoned scratch.
+pub fn test_fused_gglwe_products_sum_workers<BE>(module: &Module<BE>, threads: usize)
+where
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64> + GGLWEProductDigitsStridedImpl<Standard>,
+    Module<BE>: ModuleN + VecZnxDftAlloc<BE> + GGLWEPreparedFactory<BE, Standard>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+{
+    let (n, a_size, product_size) = (module.n(), 16, 18);
+    let key = zero_key(module, Dnum(8), TorusPrecision(60));
+    let key = key.to_backend_ref();
+    let a = module.vec_znx_dft_alloc(n, 1, a_size);
+    let mut res = module.vec_znx_dft_alloc(n, 2, product_size);
+    cast_slice_mut::<_, u8>(res.to_backend_mut().raw_mut()).fill(0x55);
+    let bytes = BE::gglwe_products_sum_tmp_bytes(module, product_size, product_size, a_size, &key);
+    let mut store = ScratchOwned::<BE>::alloc(bytes);
+    let (mut scratch, _) = store.arena().split_at(bytes);
+    scratch.borrow().take_region(bytes).0.as_mut().fill(0x5a);
+    BE::gglwe_products_sum(
+        module,
+        &mut res.to_backend_mut(),
+        product_size,
+        &[&a.to_backend_ref(); MAX_GADGET_TERMS],
+        &[&key; MAX_GADGET_TERMS],
+        1,
+        false,
+        &mut scratch,
+    );
+    assert!(cast_slice::<_, u8>(res.to_backend_ref().raw()).iter().all(|&b| b == 0));
+    let (after, _) = scratch.take_region(bytes);
+    let table = MAX_GADGET_TERMS * 2 * 2 * size_of::<u64>();
+    let used = threads * a_size * 16 * size_of::<u64>();
+    let (workers, unused) = after.as_ref()[table..].split_at(used);
+    assert!(
+        workers.iter().all(|&b| b == 0),
+        "worker regions were skipped or spaced too far apart"
+    );
+    assert!(unused.iter().all(|&b| b == 0x5a), "wrote past the last worker");
 }
 
 /// The safe kernels of `K` refuse, before any write and with the messages of the checks of

@@ -70,22 +70,21 @@ pub trait GLWEKeyswitchReference<BE: Backend, Rg: Ring = Standard> {
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
 
-    fn glwe_keyswitch_dft_sum_tmp_bytes_reference<A, K>(
-        &self,
-        res_size: usize,
-        count: usize,
-        a_infos: &A,
-        key_infos: &K,
-    ) -> usize
+    /// Batch size for [`GLWEKeyswitch::glwe_keyswitch_dft_sum`](crate::GLWEKeyswitch::glwe_keyswitch_dft_sum)
+    /// selected by [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full).
+    fn glwe_keyswitch_dft_sum_batch_size_reference<K: GGLWEInfos>(&self, key_infos: &K) -> usize;
+
+    fn glwe_keyswitch_dft_sum_tmp_bytes_reference<A, K>(&self, res_size: usize, a_infos: &A, key_infos: &K) -> usize
     where
         A: GLWEInfos,
         K: GGLWEInfos;
 
-    #[allow(clippy::type_complexity)]
     fn glwe_keyswitch_dft_sum_reference<A>(
         &self,
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
@@ -188,25 +187,31 @@ where
         crate::reference::keyswitching::glwe::glwe_keyswitch_dft_reference::<BE, _, _, Rg>(self, res, a, key, scratch)
     }
 
-    fn glwe_keyswitch_dft_sum_tmp_bytes_reference<A, K>(&self, res_size: usize, count: usize, a_infos: &A, key_infos: &K) -> usize
+    fn glwe_keyswitch_dft_sum_batch_size_reference<K: GGLWEInfos>(&self, key_infos: &K) -> usize {
+        glwe::glwe_keyswitch_dft_sum_batch_size_reference::<BE, K, Rg>(key_infos)
+    }
+
+    fn glwe_keyswitch_dft_sum_tmp_bytes_reference<A, K>(&self, res_size: usize, a_infos: &A, key_infos: &K) -> usize
     where
         A: crate::layouts::GLWEInfos,
         K: crate::layouts::GGLWEInfos,
     {
         crate::reference::keyswitching::glwe::glwe_keyswitch_dft_sum_tmp_bytes_reference::<BE, _, _, Rg>(
-            self, res_size, count, a_infos, key_infos,
+            self, res_size, a_infos, key_infos,
         )
     }
 
     fn glwe_keyswitch_dft_sum_reference<A>(
         &self,
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
     {
-        crate::reference::keyswitching::glwe::glwe_keyswitch_dft_sum_reference(self, res, terms, scratch)
+        crate::reference::keyswitching::glwe::glwe_keyswitch_dft_sum_reference(self, res, a, keys, accumulate, scratch)
     }
 }
 

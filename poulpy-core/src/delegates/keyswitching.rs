@@ -101,23 +101,29 @@ impl_keyswitching_delegate!(
         BE::glwe_keyswitch_dft_add(self, res, a, key, scratch)
     }
 
-    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(&self, res_size: usize, count: usize, a_infos: &A, key_infos: &K) -> usize
+    fn glwe_keyswitch_dft_sum_batch_size<K: GGLWEInfos>(&self, key_infos: &K) -> usize {
+        BE::glwe_keyswitch_dft_sum_batch_size(self, key_infos)
+    }
+
+    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(&self, res_size: usize, a_infos: &A, key_infos: &K) -> usize
     where
         A: GLWEInfos,
         K: GGLWEInfos,
     {
-        BE::glwe_keyswitch_dft_sum_tmp_bytes(self, res_size, count, a_infos, key_infos)
+        BE::glwe_keyswitch_dft_sum_tmp_bytes(self, res_size, a_infos, key_infos)
     }
 
     fn glwe_keyswitch_dft_sum<A>(
         &self,
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
     {
-        BE::glwe_keyswitch_dft_sum(self, res, terms, scratch)
+        BE::glwe_keyswitch_dft_sum(self, res, a, keys, accumulate, scratch)
     }
 );
 
