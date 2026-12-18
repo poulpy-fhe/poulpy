@@ -321,11 +321,11 @@ pub(super) fn general<E: TaskExecutor>(
     fold: &Fold<'_>,
 ) {
     check_gadget_general(n, out, res_cols, res_size, terms, fold);
-    if terms.len() > 1 {
+    let [term] = terms else {
         return sum::<E>(n, out, res_cols, res_size, terms, workers, fold);
-    }
+    };
     let res_flat = res_cols * res_size;
-    let input_limbs: usize = terms.iter().map(GadgetTerm::input_limbs).sum();
+    let input_limbs = term.input_limbs();
     let dst = SendPtr::new(out.as_mut_ptr());
     // SAFETY: `check_gadget_general` bounds every term's key columns, key rows and input limbs for each digit, the
     // outputs and the addends; each task reads and writes the four coefficients of its block in every output column.
@@ -350,48 +350,39 @@ pub(super) fn general<E: TaskExecutor>(
                 *zp = canonical(*zp, q, mu, pow);
             }
         };
-        // The inputs of every term, one after another.
-        let mut at = 0;
-        for term in terms {
-            for flat in 0..term.input_limbs() {
-                let xv = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
-                for (t, &v) in xv.iter().enumerate() {
-                    _mm256_storeu_si256(x.as_mut_ptr().add(16 * (at + flat) + 4 * t).cast(), v);
-                }
+        for flat in 0..input_limbs {
+            let xv = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
+            for (t, &v) in xv.iter().enumerate() {
+                _mm256_storeu_si256(x.as_mut_ptr().add(16 * flat + 4 * t).cast(), v);
             }
-            at += term.input_limbs();
         }
         for f in 0..res_flat {
             let mut z = [_mm256_setzero_si256(); 4];
             let mut lazy = 0;
-            let mut at = 0;
-            for term in terms {
-                let (a_cols, dsize, cols_out, key) = (term.a_cols, term.dsize, term.cols_out, term.key);
-                let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
-                let (col_stride, bp_stride) = (nrows * 4, ncols * nrows * 4);
-                let pair_stride = n / 4 * bp_stride;
-                let x = x.as_ptr().add(16 * at);
-                at += term.input_limbs();
-                for (di, digit) in term.digits.chunks_exact(2).enumerate() {
-                    let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
-                    if f >= reach {
-                        continue;
-                    }
-                    let base = bp * bp_stride + (f + di * cols_out) * col_stride;
-                    for r in 0..row_end {
-                        let xv = x.add(16 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
-                        let y0 = _mm256_loadu_si256(key.as_ptr().add(base + 4 * r).cast());
-                        let y1 = _mm256_loadu_si256(key.as_ptr().add(pair_stride + base + 4 * r).cast());
-                        let xs = |t: usize| _mm256_loadu_si256(xv.add(4 * t).cast());
-                        z[0] = _mm256_add_epi64(z[0], _mm256_mul_epu32(xs(0), y0));
-                        z[1] = _mm256_add_epi64(z[1], _mm256_mul_epu32(xs(1), _mm256_srli_epi64::<32>(y0)));
-                        z[2] = _mm256_add_epi64(z[2], _mm256_mul_epu32(xs(2), y1));
-                        z[3] = _mm256_add_epi64(z[3], _mm256_mul_epu32(xs(3), _mm256_srli_epi64::<32>(y1)));
-                        lazy += 1;
-                        if lazy == LAZY {
-                            reduce(&mut z);
-                            lazy = 0;
-                        }
+            let (a_cols, dsize, cols_out, key) = (term.a_cols, term.dsize, term.cols_out, term.key);
+            let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
+            let (col_stride, bp_stride) = (nrows * 4, ncols * nrows * 4);
+            let pair_stride = n / 4 * bp_stride;
+            let x = x.as_ptr();
+            for (di, digit) in term.digits.chunks_exact(2).enumerate() {
+                let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
+                if f >= reach {
+                    continue;
+                }
+                let base = bp * bp_stride + (f + di * cols_out) * col_stride;
+                for r in 0..row_end {
+                    let xv = x.add(16 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
+                    let y0 = _mm256_loadu_si256(key.as_ptr().add(base + 4 * r).cast());
+                    let y1 = _mm256_loadu_si256(key.as_ptr().add(pair_stride + base + 4 * r).cast());
+                    let xs = |t: usize| _mm256_loadu_si256(xv.add(4 * t).cast());
+                    z[0] = _mm256_add_epi64(z[0], _mm256_mul_epu32(xs(0), y0));
+                    z[1] = _mm256_add_epi64(z[1], _mm256_mul_epu32(xs(1), _mm256_srli_epi64::<32>(y0)));
+                    z[2] = _mm256_add_epi64(z[2], _mm256_mul_epu32(xs(2), y1));
+                    z[3] = _mm256_add_epi64(z[3], _mm256_mul_epu32(xs(3), _mm256_srli_epi64::<32>(y1)));
+                    lazy += 1;
+                    if lazy == LAZY {
+                        reduce(&mut z);
+                        lazy = 0;
                     }
                 }
             }
@@ -419,7 +410,7 @@ fn sum<E: TaskExecutor>(
     fold: &Fold<'_>,
 ) {
     let res_flat = res_cols * res_size;
-    let input_limbs: usize = terms.iter().map(GadgetTerm::input_limbs).sum();
+    let input_limbs = terms.iter().map(GadgetTerm::input_limbs).max().unwrap_or(0);
     let blocks = n / 4;
     let dst = SendPtr::new(out.as_mut_ptr());
     // SAFETY: the caller checked every term's key columns, key rows and input limbs for each digit, the outputs and the

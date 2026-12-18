@@ -317,11 +317,11 @@ pub(super) fn general<E: TaskExecutor>(
     fold: &Fold<'_>,
 ) {
     check_gadget_general(n, out, res_cols, res_size, terms, fold);
-    if terms.len() > 1 {
+    let [term] = terms else {
         return sum::<E>(n, out, res_cols, res_size, terms, workers, fold);
-    }
+    };
     let res_flat = res_cols * res_size;
-    let input_limbs: usize = terms.iter().map(GadgetTerm::input_limbs).sum();
+    let input_limbs = term.input_limbs();
     let dst = SendPtr::new(out.as_mut_ptr());
     // SAFETY: `check_gadget_general` bounds every term's key columns, key rows and input limbs for each digit, the
     // outputs and the addends; each task reads and writes the four coefficients of its block in every output column.
@@ -334,47 +334,38 @@ pub(super) fn general<E: TaskExecutor>(
             bp,
             fold,
         };
-        // Each input takes 16 words, two registers: the inputs of every term, one after another.
+        // Each input takes 16 words, two registers.
         let x = x.as_mut_ptr().cast::<Z>();
-        let mut at = 0;
-        for term in terms {
-            for flat in 0..term.input_limbs() {
-                let v = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
-                _mm512_storeu_si512(x.add(2 * (at + flat)).cast(), v[0]);
-                _mm512_storeu_si512(x.add(2 * (at + flat) + 1).cast(), v[1]);
-            }
-            at += term.input_limbs();
+        for flat in 0..input_limbs {
+            let v = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
+            _mm512_storeu_si512(x.add(2 * flat).cast(), v[0]);
+            _mm512_storeu_si512(x.add(2 * flat + 1).cast(), v[1]);
         }
         for f in 0..res_flat {
             let mut z = [_mm512_setzero_si512(); 2];
             let mut lazy = 0;
-            let mut at = 0;
-            for term in terms {
-                let (a_cols, dsize, cols_out) = (term.a_cols, term.dsize, term.cols_out);
-                let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
-                // In u64: block pair, then column, then plane, then row of four coefficients.
-                let (col_stride, bp_stride) = (nrows * 8, ncols * nrows * 8);
-                let x = x.add(2 * at);
-                at += term.input_limbs();
-                for (di, digit) in term.digits.chunks_exact(2).enumerate() {
-                    let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
-                    if f >= reach {
-                        continue;
-                    }
-                    let base = term.key.as_ptr().add(bp * bp_stride + (f + di * cols_out) * col_stride);
-                    for r in 0..row_end {
-                        let xv = x.add(2 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
-                        let y = planes(base.add(4 * r).cast(), nrows);
-                        z[0] = _mm512_add_epi64(z[0], _mm512_mul_epu32(_mm512_loadu_si512(xv.cast()), y));
-                        z[1] = _mm512_add_epi64(
-                            z[1],
-                            _mm512_mul_epu32(_mm512_loadu_si512(xv.add(1).cast()), _mm512_srli_epi64::<32>(y)),
-                        );
-                        lazy += 1;
-                        if lazy == LAZY {
-                            primes.reduce(&mut z);
-                            lazy = 0;
-                        }
+            let (a_cols, dsize, cols_out) = (term.a_cols, term.dsize, term.cols_out);
+            let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
+            // In u64: block pair, then column, then plane, then row of four coefficients.
+            let (col_stride, bp_stride) = (nrows * 8, ncols * nrows * 8);
+            for (di, digit) in term.digits.chunks_exact(2).enumerate() {
+                let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
+                if f >= reach {
+                    continue;
+                }
+                let base = term.key.as_ptr().add(bp * bp_stride + (f + di * cols_out) * col_stride);
+                for r in 0..row_end {
+                    let xv = x.add(2 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
+                    let y = planes(base.add(4 * r).cast(), nrows);
+                    z[0] = _mm512_add_epi64(z[0], _mm512_mul_epu32(_mm512_loadu_si512(xv.cast()), y));
+                    z[1] = _mm512_add_epi64(
+                        z[1],
+                        _mm512_mul_epu32(_mm512_loadu_si512(xv.add(1).cast()), _mm512_srli_epi64::<32>(y)),
+                    );
+                    lazy += 1;
+                    if lazy == LAZY {
+                        primes.reduce(&mut z);
+                        lazy = 0;
                     }
                 }
             }
@@ -401,7 +392,7 @@ fn sum<E: TaskExecutor>(
     fold: &Fold<'_>,
 ) {
     let res_flat = res_cols * res_size;
-    let input_limbs: usize = terms.iter().map(GadgetTerm::input_limbs).sum();
+    let input_limbs = terms.iter().map(GadgetTerm::input_limbs).max().unwrap_or(0);
     let blocks = n / 4;
     let dst = SendPtr::new(out.as_mut_ptr());
     // SAFETY: the caller checked every term's key columns, key rows and input limbs for each digit, the outputs and the

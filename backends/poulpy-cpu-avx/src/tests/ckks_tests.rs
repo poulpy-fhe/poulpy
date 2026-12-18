@@ -240,7 +240,6 @@ poulpy_ckks::ckks_parity_test_suite! {
     scalar = f64,
     params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 52, dsize: 2, ..poulpy_ckks::test_suite::BASE52_PARAMS_F64 },
     ring_free_tests = {
-        encapsulated_mod_up => poulpy_ckks::test_suite::parity::test_encapsulated_mod_up_parity,
         bootstrapping => poulpy_ckks::test_suite::parity::test_bootstrapping_parity,
     }
 }

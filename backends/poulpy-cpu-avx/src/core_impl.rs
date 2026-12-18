@@ -10,7 +10,8 @@ use poulpy_cpu_portable::kernels::{
     ntt4x30::{
         NttDFTExecute,
         fused::{
-            Fold, gadget_product, gadget_product_tmp_bytes, gglwe_product_fused, gglwe_products_sum, gglwe_products_sum_tmp_bytes,
+            Fold, gadget_product, gadget_product_tmp_bytes, gglwe_product_fused, gglwe_products_batch_size, gglwe_products_sum,
+            gglwe_products_sum_tmp_bytes,
         },
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
@@ -110,25 +111,29 @@ where
         );
     }
 
+    fn gglwe_products_batch_size<K: GGLWEInfos>(key_infos: &K) -> usize {
+        gglwe_products_batch_size(key_infos)
+    }
+
     fn gglwe_products_sum_tmp_bytes<K>(
         module: &Module<Self>,
         res_size: usize,
         product_size: usize,
-        count: usize,
         a_size: usize,
         key_infos: &K,
     ) -> usize
     where
         K: GGLWEInfos,
     {
-        gglwe_products_sum_tmp_bytes::<Rg, Self, K>(module, res_size, product_size, count, a_size, key_infos)
+        gglwe_products_sum_tmp_bytes::<Rg, Self, K>(module, res_size, product_size, a_size, key_infos)
     }
 
     fn gglwe_products_sum(
         module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         product_size: usize,
-        terms: &[(&VecZnxDftBackendRef<'_, Self, Rg>, &GGLWEPreparedBackendRef<'_, Self, Rg>)],
+        a: &[&VecZnxDftBackendRef<'_, Self, Rg>],
+        keys: &[&GGLWEPreparedBackendRef<'_, Self, Rg>],
         term_count: usize,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
@@ -137,7 +142,8 @@ where
             module,
             res,
             product_size,
-            terms,
+            a,
+            keys,
             term_count,
             accumulate,
             scratch,

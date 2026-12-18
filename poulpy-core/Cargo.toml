@@ -15,6 +15,7 @@ default = []
 enable-core = []
 
 [dependencies]
+arrayvec = {workspace = true}
 dashu-float = {workspace = true}
 dashu-int = {workspace = true}
 poulpy-hal = {workspace = true}

@@ -1392,28 +1392,29 @@ where
         );
     }
 
+    fn gglwe_products_batch_size<K: GGLWEInfos>(key_infos: &K) -> usize {
+        fused::gglwe_products_batch_size(key_infos)
+    }
+
     fn gglwe_products_sum_tmp_bytes<K>(
         module: &Module<Self>,
         res_size: usize,
         product_size: usize,
-        count: usize,
         a_size: usize,
         key_infos: &K,
     ) -> usize
     where
         K: GGLWEInfos,
     {
-        fused::gglwe_products_sum_tmp_bytes::<R, Self, K>(module, res_size, product_size, count, a_size, key_infos)
+        fused::gglwe_products_sum_tmp_bytes::<R, Self, K>(module, res_size, product_size, a_size, key_infos)
     }
 
     fn gglwe_products_sum(
         module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         product_size: usize,
-        terms: &[(
-            &VecZnxDftBackendRef<'_, Self, R>,
-            &poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, R>,
-        )],
+        a: &[&VecZnxDftBackendRef<'_, Self, R>],
+        keys: &[&poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, R>],
         term_count: usize,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
@@ -1422,7 +1423,8 @@ where
             module,
             res,
             product_size,
-            terms,
+            a,
+            keys,
             term_count,
             accumulate,
             scratch,

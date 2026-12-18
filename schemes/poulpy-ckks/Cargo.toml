@@ -21,6 +21,7 @@ test-utils = []
 libquadmath = ["dep:f128"]
 
 [dependencies]
+arrayvec = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
 num-traits = {workspace = true}

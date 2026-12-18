@@ -251,7 +251,9 @@ mod gglwe_product {
     };
 
     use crate::{
-        layouts::{GGLWEInfos, assert_gglwe_product, assert_gglwe_product_idft_normalize, prepared::GGLWEPreparedBackendRef},
+        layouts::{
+            GGLWEInfos, assert_gglwe_product_idft_normalize, assert_gglwe_products_sum, prepared::GGLWEPreparedBackendRef,
+        },
         oep::GGLWEProductDigitsStridedImpl,
     };
 
@@ -338,30 +340,19 @@ mod gglwe_product {
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_fused`] of each term in order, the first storing or adding as
     /// `accumulate` says and the others adding, every term and the scratch checked before the first write.
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn gglwe_products_sum_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+    #[allow(clippy::too_many_arguments)]
+    pub fn gglwe_products_sum_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
         module: &Module<BE>,
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
         product_size: usize,
-        terms: &[(&VecZnxDftBackendRef<'_, BE, Rg>, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        a: &[&VecZnxDftBackendRef<'_, BE, Rg>],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
         term_count: usize,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        assert!(!terms.is_empty(), "gglwe_products_sum: no terms");
-        let mut need = 0;
-        for &(a, key) in terms {
-            assert_gglwe_product("gglwe_products_sum", res, product_size, a, key, &[]);
-            need = need.max(BE::gglwe_product_fused_tmp_bytes(
-                module,
-                res.size(),
-                product_size,
-                a.size(),
-                key,
-            ));
-        }
-        assert!(scratch.available() >= need, "gglwe_products_sum: scratch below its query");
-        for (t, &(a, key)) in terms.iter().enumerate() {
+        assert_gglwe_products_sum(module, res, product_size, a, keys, scratch);
+        for (t, (&a, &key)) in a.iter().zip(keys).enumerate() {
             BE::gglwe_product_fused(
                 module,
                 res,
@@ -377,15 +368,15 @@ mod gglwe_product {
         }
     }
 }
-pub(crate) use gglwe_product::*;
+pub use gglwe_product::*;
 
 mod glwe_sum {
     use poulpy_hal::layouts::{Module, Ring, ScratchArena, VecZnxDftBackendMut};
 
     use crate::{
+        layouts::assert_glwe_keyswitch_dft_sum,
         layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendRef, prepared::GGLWEPreparedBackendRef},
         oep::GLWEKeyswitchImpl,
-        reference::keyswitching::glwe::check_keyswitch_dft_operands,
     };
 
     /// Scratch of [`glwe_keyswitch_dft_sum_derived`]: one switch's.
@@ -399,27 +390,22 @@ mod glwe_sum {
             .max(BE::glwe_keyswitch_dft_add_tmp_bytes(module, res_size, a_infos, key_infos))
     }
 
-    /// [`GLWEKeyswitchImpl::glwe_keyswitch_dft`] of the first input and
+    /// [`GLWEKeyswitchImpl::glwe_keyswitch_dft`] of the first input unless accumulating and
     /// [`GLWEKeyswitchImpl::glwe_keyswitch_dft_add`] of each other, every input and the scratch
     /// checked before the first write.
-    #[allow(clippy::type_complexity)]
     pub(crate) fn glwe_keyswitch_dft_sum_derived<BE: GLWEKeyswitchImpl<Rg>, A, Rg: Ring>(
         module: &Module<BE>,
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
     {
-        assert!(!terms.is_empty(), "glwe_keyswitch_dft_sum: no inputs");
-        let mut need = 0;
-        for &(a, key) in terms {
-            check_keyswitch_dft_operands(module, res, a, key);
-            need = need.max(glwe_keyswitch_dft_sum_tmp_bytes_derived(module, res.size(), a, key));
-        }
-        assert!(scratch.available() >= need, "glwe_keyswitch_dft_sum: scratch below its query");
-        for (t, &(a, key)) in terms.iter().enumerate() {
-            if t == 0 {
+        assert_glwe_keyswitch_dft_sum(module, res, a, keys, scratch, BE::glwe_keyswitch_dft_sum_tmp_bytes);
+        for (t, (&a, &key)) in a.iter().zip(keys).enumerate() {
+            if t == 0 && !accumulate {
                 BE::glwe_keyswitch_dft(module, res, a, key, scratch);
             } else {
                 BE::glwe_keyswitch_dft_add(module, res, a, key, scratch);

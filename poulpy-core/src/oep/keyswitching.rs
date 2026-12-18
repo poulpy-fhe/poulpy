@@ -26,6 +26,10 @@ pub fn gglwe_product_digit_output_size(res_size: usize, key_size: usize, dsize: 
     }
 }
 
+/// Upper bound for the transformed operands held at once by a key-switch sum.
+/// Sixteen keeps the descriptor arrays on the stack and covers a full 16-way sum.
+pub const MAX_KEYSWITCH_BATCH: usize = 16;
+
 /// Backend implementation of the interleaved-digit GGLWE product.
 ///
 /// An `impl` written by hand forwards the step hooks it does not override to their references,
@@ -113,21 +117,25 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
         scratch: &mut ScratchArena<'_, Self>,
     );
 
+    /// Preferred operand count for a key-switch producer. The default streams one at a time.
+    /// The reference caps larger values at [`MAX_KEYSWITCH_BATCH`].
+    fn gglwe_products_batch_size<K: GGLWEInfos>(_key_infos: &K) -> usize {
+        1
+    }
+
     /// Scratch bytes of [`Self::gglwe_products_sum`] for a destination of `res_size` limbs, a product of
-    /// `product_size` limbs and `count` operands of at most `a_size` limbs against keys of the layout of `key_infos`.
+    /// `product_size` limbs and inputs of `a_size` limbs against keys of the layout of `key_infos`.
     /// Default body: that of one [`Self::gglwe_product_fused`].
     fn gglwe_products_sum_tmp_bytes<K>(
         module: &Module<Self>,
         res_size: usize,
         product_size: usize,
-        count: usize,
         a_size: usize,
         key_infos: &K,
     ) -> usize
     where
         K: GGLWEInfos,
     {
-        let _ = count;
         crate::oep::derived::keyswitching::gglwe_products_sum_tmp_bytes_derived::<Self, _, Rg>(
             module,
             res_size,
@@ -143,18 +151,18 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
     ///
     /// over `product_size` limbs, at most `res.size()`, as [`Self::gglwe_product_fused`] stores a
     /// product without addends or automorphism, each for `term_count` accumulated products. Takes
-    /// at least one term.
+    /// equal, nonempty lists. Inputs share one size and keys share one layout.
     ///
     /// Default body: `gglwe_products_sum_derived`, [`Self::gglwe_product_fused`] of each term in
     /// order, the first storing or adding as `accumulate` says and the others adding, every term
     /// and the scratch checked before the first write. Overrides must reproduce it bit for bit
     /// within [`Self::gglwe_products_sum_tmp_bytes`].
-    #[allow(clippy::type_complexity)]
     fn gglwe_products_sum(
         module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         product_size: usize,
-        terms: &[(&VecZnxDftBackendRef<'_, Self, Rg>, &GGLWEPreparedBackendRef<'_, Self, Rg>)],
+        a: &[&VecZnxDftBackendRef<'_, Self, Rg>],
+        keys: &[&GGLWEPreparedBackendRef<'_, Self, Rg>],
         term_count: usize,
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
@@ -163,7 +171,8 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
             module,
             res,
             product_size,
-            terms,
+            a,
+            keys,
             term_count,
             accumulate,
             scratch,
@@ -603,47 +612,44 @@ pub unsafe trait GLWEKeyswitchImpl<Rg: Ring = Standard>: Backend {
     ) where
         A: GLWEToBackendRef<Self, Rg> + GLWEInfos;
 
-    /// Scratch bound of [`Self::glwe_keyswitch_dft_sum`] for `count` inputs; may report less than the reference,
+    /// Preferred producer batch size in `1..=MAX_KEYSWITCH_BATCH`. The derived sum streams inputs.
+    fn glwe_keyswitch_dft_sum_batch_size<K: GGLWEInfos>(_module: &Module<Self>, _key_infos: &K) -> usize {
+        1
+    }
+
+    /// Scratch bound of [`Self::glwe_keyswitch_dft_sum`] for any positive input count; may report less than the reference,
     /// never less than the body takes. Default body: that of the default
     /// [`Self::glwe_keyswitch_dft_sum`], the larger of [`Self::glwe_keyswitch_dft_tmp_bytes`] and
     /// [`Self::glwe_keyswitch_dft_add_tmp_bytes`].
-    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(
-        module: &Module<Self>,
-        res_size: usize,
-        count: usize,
-        a_infos: &A,
-        key_infos: &K,
-    ) -> usize
+    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(module: &Module<Self>, res_size: usize, a_infos: &A, key_infos: &K) -> usize
     where
         A: GLWEInfos,
         K: GGLWEInfos,
     {
-        let _ = count;
         crate::oep::derived::keyswitching::glwe_keyswitch_dft_sum_tmp_bytes_derived::<Self, _, _, Rg>(
             module, res_size, a_infos, key_infos,
         )
     }
 
-    /// The sum over `terms` of the products of [`Self::glwe_keyswitch_dft`]: reproduces
-    /// [`glwe_keyswitch_dft_sum_reference`](crate::reference::keyswitching::GLWEKeyswitchReference::glwe_keyswitch_dft_sum_reference),
-    /// [`Self::glwe_keyswitch_dft`] of the first input and [`Self::glwe_keyswitch_dft_add`] of each other, bit for bit
-    /// under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within [`Self::glwe_keyswitch_dft_sum_tmp_bytes`],
-    /// every input and the scratch checked before the first write.
-    ///
-    /// Default body: `glwe_keyswitch_dft_sum_derived`, that composition; the reference, which
-    /// [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full) forwards to, lays out the
-    /// operands of every input and sums their products with
-    /// [`GGLWEProductDigitsStridedImpl::gglwe_products_sum`].
-    #[allow(clippy::type_complexity)]
+    /// Reproduces [`glwe_keyswitch_dft_sum_reference`](crate::reference::keyswitching::GLWEKeyswitchReference::glwe_keyswitch_dft_sum_reference)
+    /// bit for bit under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within
+    /// [`Self::glwe_keyswitch_dft_sum_tmp_bytes`], checking all inputs and scratch before any write.
+    /// The derived default uses [`Self::glwe_keyswitch_dft`] for the first pair unless `accumulate`,
+    /// then [`Self::glwe_keyswitch_dft_add`]. [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full)
+    /// forwards bounded batches to [`GGLWEProductDigitsStridedImpl::gglwe_products_sum`].
     fn glwe_keyswitch_dft_sum<A>(
         module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
-        terms: &[(&A, &GGLWEPreparedBackendRef<'_, Self, Rg>)],
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, Self, Rg>],
+        accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
         A: GLWEToBackendRef<Self, Rg> + GLWEInfos,
     {
-        crate::oep::derived::keyswitching::glwe_keyswitch_dft_sum_derived::<Self, _, Rg>(module, res, terms, scratch)
+        crate::oep::derived::keyswitching::glwe_keyswitch_dft_sum_derived::<Self, _, Rg>(
+            module, res, a, keys, accumulate, scratch,
+        )
     }
 }
 
@@ -911,10 +917,18 @@ macro_rules! impl_glwe_keyswitch_reference_full {
                 )
             }
 
+            fn glwe_keyswitch_dft_sum_batch_size<K: $crate::layouts::GGLWEInfos>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                key_infos: &K,
+            ) -> usize {
+                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_sum_batch_size_reference(
+                    module, key_infos,
+                )
+            }
+
             fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res_size: usize,
-                count: usize,
                 a_infos: &A,
                 key_infos: &K,
             ) -> usize
@@ -923,20 +937,22 @@ macro_rules! impl_glwe_keyswitch_reference_full {
                 K: $crate::layouts::GGLWEInfos,
             {
                 $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_sum_tmp_bytes_reference(
-                    module, res_size, count, a_infos, key_infos,
+                    module, res_size, a_infos, key_infos,
                 )
             }
 
             fn glwe_keyswitch_dft_sum<A>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
-                terms: &[(&A, &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, $be, $ring>)],
+                a: &[&A],
+                keys: &[&$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, $be, $ring>],
+                accumulate: bool,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
             ) where
                 A: $crate::layouts::GLWEToBackendRef<$be, $ring> + $crate::layouts::GLWEInfos,
             {
                 $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_sum_reference(
-                    module, res, terms, scratch,
+                    module, res, a, keys, accumulate, scratch,
                 )
             }
         }

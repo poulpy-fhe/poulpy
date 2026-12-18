@@ -81,6 +81,11 @@ harness = false
 required-features = ["enable-avx"]
 
 [[bench]]
+name = "keyswitch_dft_sum"
+harness = false
+required-features = ["enable-avx"]
+
+[[bench]]
 name = "gbfv_bootstrapping"
 harness = false
 required-features = ["enable-avx", "enable-gbfv"]

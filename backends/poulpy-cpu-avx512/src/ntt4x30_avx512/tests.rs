@@ -451,6 +451,35 @@ fn split_parity() {
 }
 
 #[test]
+fn gadget_products_scratch() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_products_scratch(&Module::<NTT4x30Avx512>::new(64));
+}
+
+#[test]
+fn gglwe_products_sum_scratch() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gglwe_products_sum_scratch(&Module::<NTT4x30Avx512>::new(64));
+    #[cfg(feature = "enable-rayon")]
+    poulpy_cpu_portable::test_suite::fused::test_fused_gglwe_products_sum_scratch(&Module::<crate::NTT4x30Avx512Rayon>::new(64));
+}
+
+#[cfg(feature = "enable-rayon")]
+#[test]
+fn gglwe_products_sum_rayon_scratch_workers() {
+    for threads in [1, 4] {
+        poulpy_cpu_rayon::__private::rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                poulpy_cpu_portable::test_suite::fused::test_fused_gglwe_products_sum_workers(
+                    &Module::<crate::NTT4x30Avx512Rayon>::new(256),
+                    threads,
+                );
+            });
+    }
+}
+
+#[test]
 fn gadget_product_rejects_shape_mismatch() {
     poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_shape_mismatch(&Module::<NTT4x30Avx512>::new(64));
 }

@@ -1,5 +1,6 @@
 use crate::api::GLWEBytesOf;
 use crate::api::GLWENormalize;
+use arrayvec::ArrayVec;
 use poulpy_hal::{
     api::{
         ModuleN, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft, ScratchArenaTakeVmpPMat,
@@ -21,10 +22,11 @@ use crate::{
         precision_limbs,
     },
     layouts::{
-        GGLWEInfos, GGLWEPreparedBackendRef, GLWEInfos, GLWEToBackendRef, LWEInfos, TorusPrecision, assert_key_covers,
-        assert_no_row_offset, gadget_product_limbs,
+        GGLWEInfos, GGLWEPreparedBackendRef, GLWEInfos, GLWEToBackendRef, LWEInfos, TorusPrecision,
+        assert_glwe_keyswitch_dft_sum, assert_key_covers, assert_no_row_offset, check_keyswitch_dft_operands,
+        gadget_product_limbs,
     },
-    oep::{GGLWEProductDigitsStridedImpl, gglwe_product_digit_output_size},
+    oep::{GGLWEProductDigitsStridedImpl, MAX_KEYSWITCH_BATCH, gglwe_product_digit_output_size},
 };
 
 impl<BE: Backend, Rg: Ring> GLWEKeyswitchInternal<BE, Rg> for Module<BE> where
@@ -158,18 +160,22 @@ pub fn glwe_keyswitch_dft_reference<BE, M, A, Rg: Ring>(
     glwe_keyswitch_dft_canonical(module, res, a, key, scratch);
 }
 
-/// Scratch of [`glwe_keyswitch_dft_sum_reference`] for an accumulator of `res_size` limbs and `count` inputs of the
-/// layout of `a_infos`: the operands of every input, beside the canonical copy of one input and its transform, then
-/// beside the summed products.
+pub(super) fn glwe_keyswitch_dft_sum_batch_size_reference<BE: GGLWEProductDigitsStridedImpl<Rg>, K: GGLWEInfos, Rg: Ring>(
+    key_infos: &K,
+) -> usize {
+    BE::gglwe_products_batch_size(key_infos).clamp(1, MAX_KEYSWITCH_BATCH)
+}
+
+/// Scratch of [`glwe_keyswitch_dft_sum_reference`]. One bounded batch of operands lives beside
+/// the larger of a single input's canonicalization and transform workspace and the product workspace.
 pub fn glwe_keyswitch_dft_sum_tmp_bytes_reference<BE, A, K, Rg: Ring>(
     module: &Module<BE>,
     res_size: usize,
-    count: usize,
     a_infos: &A,
     key_infos: &K,
 ) -> usize
 where
-    BE: Backend + GGLWEProductDigitsStridedImpl<Rg>,
+    BE: GGLWEProductDigitsStridedImpl<Rg>,
     Module<BE>: GLWEKeyswitchInternal<BE, Rg>,
     A: GLWEInfos,
     K: GGLWEInfos,
@@ -177,70 +183,66 @@ where
     let n = operand_degree(module.n(), &[a_infos.n(), key_infos.n()]);
     let (mask_cols, a_size) = (a_infos.rank().as_usize(), a_infos.size());
     let (operand_size, operand, transform) = glwe_keyswitch_operand_tmp_bytes(module, n, mask_cols, a_size, key_infos);
-    let canonical =
-        BE::scratch_aligned(BE::vec_znx_bytes_of(n, mask_cols + 1, a_size)) + module.glwe_normalize_tmp_bytes().max(transform);
-    let products = BE::gglwe_products_sum_tmp_bytes(module, res_size, res_size, count, operand_size, key_infos);
-    count
+    let canonical = BE::scratch_aligned(BE::vec_znx_bytes_of(n, mask_cols + 1, a_size))
+        .checked_add(module.glwe_normalize_tmp_bytes().max(transform))
+        .expect("glwe_keyswitch_dft_sum: scratch size overflows usize");
+    let products = BE::gglwe_products_sum_tmp_bytes(module, res_size, res_size, operand_size, key_infos);
+    glwe_keyswitch_dft_sum_batch_size_reference::<BE, _, Rg>(key_infos)
         .checked_mul(BE::scratch_aligned(operand))
+        .and_then(|bytes| bytes.checked_add(canonical.max(products)))
         .expect("glwe_keyswitch_dft_sum: scratch size overflows usize")
-        + canonical.max(products)
 }
 
-/// Reference of [`GLWEKeyswitchImpl::glwe_keyswitch_dft_sum`](crate::oep::GLWEKeyswitchImpl::glwe_keyswitch_dft_sum),
-/// forwarded by [`impl_glwe_keyswitch_reference_full`](crate::impl_glwe_keyswitch_reference_full): the operand of
-/// every input laid out as [`glwe_keyswitch_dft_add_reference`] lays out one, then the sum of their products through
-/// the selected `gglwe_products_sum`, which reproduces `glwe_keyswitch_dft` of the first and `glwe_keyswitch_dft_add`
-/// of each other.
-#[allow(clippy::type_complexity)]
+/// Reference of [`GLWEKeyswitch::glwe_keyswitch_dft_sum`](crate::GLWEKeyswitch::glwe_keyswitch_dft_sum),
+/// forwarded by [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full).
+/// Transform only the inputs for the next product call. Each subsequent batch adds to the
+/// same accumulator, so the default product needs just one live operand.
 pub fn glwe_keyswitch_dft_sum_reference<BE, A, Rg: Ring>(
     module: &Module<BE>,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+    a: &[&A],
+    keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+    accumulate: bool,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
-    BE: Backend + GGLWEProductDigitsStridedImpl<Rg>,
+    BE: GGLWEProductDigitsStridedImpl<Rg>,
     Module<BE>: GLWEKeyswitchInternal<BE, Rg>,
     A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
 {
-    assert!(!terms.is_empty(), "glwe_keyswitch_dft_sum: no inputs");
-    let mut need = 0;
-    for &(a, key) in terms {
-        check_keyswitch_dft_operands(module, res, a, key);
-        need = need.max(glwe_keyswitch_dft_sum_tmp_bytes_reference(
-            module,
-            res.size(),
-            terms.len(),
-            a,
-            key,
-        ));
-    }
-    assert!(scratch.available() >= need, "glwe_keyswitch_dft_sum: scratch below its query");
-    let n = res.n();
+    assert_glwe_keyswitch_dft_sum(
+        module,
+        res,
+        a,
+        keys,
+        scratch,
+        glwe_keyswitch_dft_sum_tmp_bytes_reference::<BE, A, _, Rg>,
+    );
+    let batch = glwe_keyswitch_dft_sum_batch_size_reference::<BE, _, Rg>(keys[0]);
+    let size = glwe_keyswitch_operand_size(a[0], keys[0]);
+    let rank = a[0].rank().as_usize();
+    let mut operands = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::new();
     let mut rest = scratch.borrow();
-    let mut operands = Vec::with_capacity(terms.len());
-    for &(a, key) in terms {
-        let (operand, others) = rest.take_vec_znx_dft_scratch(n, a.rank().as_usize(), glwe_keyswitch_operand_size(a, key));
+    for _ in 0..a.len().min(batch) {
+        let (operand, others) = rest.take_vec_znx_dft_scratch(res.n(), rank, size);
         operands.push(operand);
         rest = others;
     }
-    for (operand, &(a, key)) in operands.iter_mut().zip(terms) {
-        let (mut a_tmp, mut scratch_1) = rest.borrow().take_glwe_scratch(&a.to_backend_ref());
-        let a = if a.is_canonical() {
-            a.to_backend_ref()
-        } else {
-            module.glwe_normalize(&mut a_tmp, a, &mut scratch_1.borrow());
-            a_tmp.to_backend_ref()
-        };
-        glwe_keyswitch_operand(module, operand, &&a, key, &mut scratch_1);
+    for (i, (inputs, keys)) in a.chunks(batch).zip(keys.chunks(batch)).enumerate() {
+        let mut views = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::new();
+        for ((operand, &input), &key) in operands.iter_mut().zip(inputs).zip(keys) {
+            let (mut tmp, mut workspace) = rest.borrow().take_glwe_scratch(&input.to_backend_ref());
+            let input = if input.is_canonical() {
+                input.to_backend_ref()
+            } else {
+                module.glwe_normalize(&mut tmp, input, &mut workspace.borrow());
+                tmp.to_backend_ref()
+            };
+            glwe_keyswitch_operand(module, operand, &&input, key, &mut workspace);
+            views.push(operand.to_backend_ref());
+        }
+        let refs: ArrayVec<_, MAX_KEYSWITCH_BATCH> = views.iter().collect();
+        BE::gglwe_products_sum(module, res, res.size(), &refs, keys, 1, accumulate || i > 0, &mut rest);
     }
-    let operands: Vec<_> = operands.iter().map(|operand| operand.to_backend_ref()).collect();
-    let products: Vec<_> = operands
-        .iter()
-        .zip(terms)
-        .map(|(operand, &(_, key))| (operand, key))
-        .collect();
-    let product_size = res.size();
-    BE::gglwe_products_sum(module, res, product_size, &products, 1, false, &mut rest);
 }
 
 /// Scratch of [`glwe_keyswitch_dft_add_reference`] for an accumulator of `res_size` limbs: the canonical copy of the
@@ -309,29 +311,6 @@ pub fn glwe_keyswitch_dft_add_reference<BE, A, Rg: Ring>(
         true,
         &mut scratch,
     );
-}
-
-/// Asserts the operands of a key switch in the transform domain: `a` of the key's input rank and radix, `res` of its
-/// output columns, one degree, and a key that covers `a`'s precision.
-pub(crate) fn check_keyswitch_dft_operands<BE, M, A, Rg: Ring>(
-    module: &M,
-    res: &VecZnxDftBackendMut<'_, BE, Rg>,
-    a: &A,
-    key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
-) where
-    BE: Backend,
-    M: ModuleN,
-    A: GLWEInfos,
-{
-    assert_eq!(a.rank(), key.rank_in(), "glwe_keyswitch_dft: a.rank() != key.rank_in()");
-    assert_eq!(
-        res.cols(),
-        (key.rank_out() + 1).as_usize(),
-        "glwe_keyswitch_dft: res.cols() != key.rank_out() + 1"
-    );
-    assert_eq!(a.base2k(), key.base2k(), "glwe_keyswitch_dft: a is not at the key radix");
-    operand_degree(module.n(), &[res.n().into(), a.n(), key.n()]);
-    assert_key_covers("glwe_keyswitch_dft", a.k(), key);
 }
 
 fn glwe_keyswitch_dft_fill_tmp_bytes<BE, M, K, Rg: Ring>(
