@@ -687,6 +687,7 @@ macro_rules! conjugate_invariant_ckks_test_suite {
                     }
                 };
             }
+            run_shared!(encoding, test_checked_encoding);
             run_shared!(replicated, test_replicated_encoding_is_shaped);
             run_shared!(replicated, test_replicated_unit_shaping_encodes_plainly);
             run_shared!(replicated, test_replicated_encryption_is_shaped);

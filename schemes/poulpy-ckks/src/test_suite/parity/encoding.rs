@@ -14,7 +14,7 @@ use poulpy_hal::layouts::{Backend, Module, Ring, Standard, ZnxView};
 
 use crate::{
     CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, SlotLayout, SlotsKind,
-    api::{CKKSEncodingOps, CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
+    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_tmp_bytes},
     layouts::{
         CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, ComplexDiagonals, PaCoContext, PaCoDFTPlan,
@@ -22,7 +22,7 @@ use crate::{
     },
     oep::{CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSShipCoeffEncodingImpl},
     reference::encoding::CKKSSlotEmbedding,
-    test_suite::CKKSTestParams,
+    test_suite::{CKKSTestParams, encoding::checked_encoding_input},
 };
 
 use super::helpers::{Snapshot, fixture_ciphertext, fixture_plaintext, snapshot, with_scratch};
@@ -265,7 +265,7 @@ where
         .map(|len| {
             let layout = CKKSLayout {
                 glwe_layout: GLWELayout {
-                    n: slot_coeff_count::<BE, Rg>(module, len).into(),
+                    n: slot_coeff_count::<Rg>(len).into(),
                     ..layout.glwe_layout
                 },
                 ..layout
@@ -340,9 +340,33 @@ where
     assert_eq!(lt.first_diagonal_plaintext().unwrap().n().as_usize(), module.n() / slots);
 }
 
-/// Pairs the two slot-composition OEP methods exactly, for every slot count up
-/// to the module's capacity: the encoded plaintexts and the decoded slots must
-/// be bit-identical.
+fn checked_slot_codec<BE, F, Rg: Ring>(module: &Module<BE>, layout: &CKKSLayout, re: &[F], im: &[F], seed: u8) -> Snapshot
+where
+    BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F, Rg>,
+    F: CKKSEncodingScalar,
+    Module<BE>: GLWEFill<BE, Rg>,
+{
+    let mut plain = fixture_plaintext(module, layout, 57);
+    with_scratch::<BE, _>(module.ckks_encoding_host_tmp_bytes(re.len()), |scratch| {
+        module.ckks_encode_all_slots_host_into(&mut plain, re, im, scratch)
+    })
+    .unwrap();
+    let mut pt = fixture_plaintext(module, layout, seed);
+    with_scratch::<BE, _>(module.ckks_encode_slots_checked_host_tmp_bytes(re.len()), |scratch| {
+        module.ckks_encode_slots_checked_host_into(&mut pt, re, im, scratch)
+    })
+    .unwrap();
+    let nearest = snapshot::<BE, _, Rg>(&plain);
+    let checked = snapshot::<BE, _, Rg>(&pt);
+    assert_eq!(checked.layout, nearest.layout, "checked encoding changed the slot metadata");
+    // On both rings the 3m/8 perturbation first exceeds the component bound at degree 64.
+    let n = layout.glwe_layout.n.as_usize();
+    assert_eq!(checked.digits != nearest.digits, n >= 64, "unexpected rounding at degree {n}");
+    checked
+}
+
+/// Pairs both slot-composition OEP methods and the checked host encoder at every
+/// slot count. Plaintexts, including redraws, and decoded slots must be bit-identical.
 pub fn test_slot_encoding_parity<BR, BT, F, Rg: Ring>(params: CKKSTestParams, module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: Backend<ZnxWord = i64> + CKKSEncodingImpl<F, Rg>,
@@ -356,14 +380,26 @@ where
     let tested = slot_codec::<BT, F, Rg>(module_test, params);
     assert_eq!(reference.len(), tested.len());
     for ((pt_r, slots_r), (pt_t, slots_t)) in reference.iter().zip(&tested) {
-        assert!(
-            snapshot::<BR, _, Rg>(pt_r) == snapshot::<BT, _, Rg>(pt_t),
-            "slot encoding differs"
-        );
+        let encoded = snapshot::<BR, _, Rg>(pt_r);
+        assert_eq!(encoded, snapshot::<BT, _, Rg>(pt_t), "slot encoding differs");
         assert!(
             bytemuck::cast_slice::<F, u8>(slots_r) == bytemuck::cast_slice::<F, u8>(slots_t),
             "slot decoding differs"
         );
+        let slots = slots_r.len() / 2;
+        let mut layout = encoded.layout;
+        layout.meta.slots = SlotsKind::Complex;
+        let parts = if layout.glwe_layout.n.as_usize() == slots { 1 } else { 2 };
+        for &imaginary in &[false, true][..parts] {
+            let (log_delta, re, im) = checked_encoding_input::<F>(slots, imaginary);
+            layout.meta.scale = Scale::Log(log_delta);
+            layout.glwe_layout.k = (log_delta + 12).into();
+            assert_eq!(
+                checked_slot_codec::<BR, F, Rg>(module_ref, &layout, &re, &im, 59),
+                checked_slot_codec::<BT, F, Rg>(module_test, &layout, &re, &im, 61),
+                "checked encoding differs at {slots} slots, imaginary perturbation = {imaginary}"
+            );
+        }
     }
 }
 
