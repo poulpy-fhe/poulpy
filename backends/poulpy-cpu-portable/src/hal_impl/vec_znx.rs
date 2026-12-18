@@ -1,4 +1,5 @@
 /// HAL `VecZnx` methods excluding normalization.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_without_normalize {
     ($ring:ty) => {
@@ -35,6 +36,7 @@ macro_rules! hal_impl_vec_znx_gadget_decompose {
 
 /// HAL `VecZnx` methods excluding normalization and the gadget digit layout,
 /// for a backend that provides both.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
     ($ring:ty) => {
@@ -208,6 +210,11 @@ macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
 }
 
 /// HAL `ScalarZnx` methods.
+///
+/// The scalar, narrow and wide sampling macros compile both arms of the PRNG dispatch. Each ring
+/// needs [`HalSamplingImpl<P, Rg>`](poulpy_hal::oep::HalSamplingImpl) for [`ChaCha8`](poulpy_hal::prng::ChaCha8)
+/// and [`Poseidon2`](crate::Poseidon2). [`impl_sampling_host!`](crate::impl_sampling_host) supplies both.
+/// A backend supporting only ChaCha8 can implement its own dispatch and refuse Poseidon2.
 #[macro_export]
 macro_rules! hal_impl_scalar_znx {
     ($ring:ty) => {
@@ -372,6 +379,7 @@ macro_rules! hal_impl_vec_znx_normalize {
     };
 }
 
+/// HAL `VecZnx` methods. Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
 #[macro_export]
 macro_rules! hal_impl_vec_znx {
     ($ring:ty) => {

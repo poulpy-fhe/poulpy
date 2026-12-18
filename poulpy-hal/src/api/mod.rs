@@ -276,10 +276,9 @@
 //! `exp(-z^2/(2*sigma^2))`.
 //!
 //! `noise_limbs(law,seed,n,b,k)` places the draws at precision `k` in `live(k,b)` limbs.
-//! For a centered binomial let `x = eta * 2^pad(k,b)`. If `x < 2^63` and either `k <= b` or
-//! `x + 2^(b-1) <= 2^63`, limb `live(k,b)-1` holds `noise(law,seed,n) * 2^pad(k,b)` and
-//! the others are zero. This adds the raw draw to the accumulator, including any carry out
-//! of that limb. The second bound leaves room to add to a balanced column in a multi-limb flood.
+//! For a centered binomial with `eta * 2^pad(k,b) <= 2^61`, limb `live(k,b)-1` holds
+//! `noise(law,seed,n) * 2^pad(k,b)` and the others are zero. At `b <= 62` this leaves room
+//! for a balanced destination digit within the normalization input bound of `2^62`.
 //! For wider draws and other laws the limbs are `canon(noise(law,seed,n) * 2^-k,b,k,live(k,b))`.
 //!
 //! `noise(noise,seed,n)[i]` is the integer `z` the law of `noise` gives

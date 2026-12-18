@@ -647,6 +647,18 @@ where
         let mut scratch_2 = scratch_2;
         self.vec_znx_zero(&mut c0, 0);
 
+        // Keep the body within half of the 2^62 normalization bound. The final noise
+        // addition can use the other half. Only the public shape determines the schedule.
+        let half = 1u64 << (base2k - 1);
+        let mut bound = 0;
+        if let Some((plaintext, 0)) = &pt {
+            self.vec_znx_add_assign(&mut c0, 0, &plaintext.data, 0);
+            if !plaintext.is_canonical() {
+                self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0, 0, &mut scratch_2.borrow());
+            }
+            bound = half;
+        }
+
         for i in 1..res.cols() {
             if let Some((pt, col)) = pt.as_ref() {
                 if i == *col {
@@ -690,6 +702,11 @@ where
             }
 
             self.vec_znx_sub_assign(&mut c0, 0, &ci.to_backend_ref(), 0);
+            bound += half;
+            if bound > 1 << 61 {
+                self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0, 0, &mut scratch_2.borrow());
+                bound = half;
+            }
         }
 
         // c[0] += e
@@ -702,12 +719,8 @@ where
             &source_xe.new_private_seed(),
         );
 
-        // c[0] += m if col = 0
-        if let Some((pt, col)) = &pt
-            && *col == 0
-        {
-            self.vec_znx_add_assign(&mut c0.to_backend_mut(), 0, &pt.data, 0);
-            self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0.to_backend_mut(), 0, &mut scratch_2.borrow());
+        if matches!(pt, Some((_, 0))) {
+            self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0, 0, &mut scratch_2.borrow());
         }
         self.vec_znx_copy(res, 0, &c0.to_backend_ref(), 0);
     }

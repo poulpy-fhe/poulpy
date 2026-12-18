@@ -350,6 +350,40 @@ fn test_gglwe_product_digits_strided_bit_identical() {
     poulpy_core::test_suite::parity::test_gglwe_product_digits_strided::<_, Standard>(&Module::<NTT4x30Portable>::new(64), 50);
 }
 
+/// Four live bits in the last limb. Check the decrypted phase after accumulating the
+/// plaintext, mask products and error, including a rank that needs intermediate carries.
+#[cfg(feature = "enable-core")]
+#[test]
+fn test_glwe_encrypt_sk_partial_limb_headroom() {
+    use poulpy_core::{api::*, layouts::*};
+    use poulpy_hal::{api::*, layouts::*, source::Source};
+
+    type B = NTT4x30Portable;
+    let m = Module::<B>::new(1024);
+    for rank in [Rank(1), Rank(4)] {
+        let info = GLWELayout {
+            n: Degree(1024),
+            base2k: Base2K(62),
+            k: TorusPrecision(128),
+            rank,
+        };
+        let mut sk: GLWESecret<AlignedBuf, i64> = m.glwe_secret_alloc_from_infos(&info);
+        m.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([1; 32]));
+        let mut prepared = m.glwe_secret_prepared_alloc(rank);
+        m.glwe_secret_prepare(&mut prepared, &sk);
+        let mut pt: GLWEPlaintext<AlignedBuf, i64> = m.glwe_plaintext_alloc_from_infos(&info);
+        pt.data_mut().at_mut(0, 2).fill(7 << 58);
+        let mut ct = m.glwe_alloc_from_infos(&info);
+        let mut enc = ScratchOwned::<B>::alloc(<Module<B> as GLWEEncryptSk<B>>::glwe_encrypt_sk_tmp_bytes(&m, &info));
+        let (mut error, mut mask) = (Source::new([9; 32]), Source::new([43; 32]));
+        m.glwe_encrypt_sk(&mut ct, &pt, &prepared, &mut error, &mut mask, &mut enc.arena());
+        let mut dec = ScratchOwned::<B>::alloc(<Module<B> as GLWEDecrypt<B>>::glwe_decrypt_tmp_bytes(&m, &info));
+        m.glwe_decrypt(&ct, &mut pt, &prepared, &mut dec.arena());
+        // The fixed stream draws +9 at coefficient 187. On the 128-bit grid 7 + 9 carries one limb.
+        assert_eq!([0, 1, 2].map(|j| pt.data().at(0, j)[187]), [0, 1, 0]);
+    }
+}
+
 /// Rank-one tensor on enough limbs for the convolution kernels to reduce their accumulators several times per output.
 #[cfg(feature = "enable-core")]
 #[test]

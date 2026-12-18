@@ -121,6 +121,8 @@ impl PRNG for Poseidon2 {
     const ID: PRNGId = PRNGId::Poseidon2;
 
     fn stream(seed: &PrivateSeed, c: u64) -> Self {
+        // A caller-supplied Source can draw its first seed inside a fill on another module.
+        permutation();
         let (words, _) = seed.as_bytes().as_chunks::<8>();
         Self {
             key: array::from_fn(|word| Goldilocks::new(u64::from_le_bytes(words[word])).as_canonical_u64()),

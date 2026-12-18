@@ -1,4 +1,5 @@
 /// HAL `VecZnxBig` methods other than full-width normalization.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_without_normalize {
     ($defaults:ident, $ring:ty) => {
@@ -229,6 +230,7 @@ macro_rules! hal_impl_vec_znx_big_without_normalize {
 }
 
 /// HAL `vec_znx_big_add_noise`, dispatched on the module's PRNG.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_add_noise {
     ($ring:ty) => {
@@ -338,6 +340,7 @@ macro_rules! hal_impl_vec_znx_big_normalize {
     };
 }
 
+/// HAL `VecZnxBig` methods. Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big {
     ($defaults:ident, $ring:ty) => {

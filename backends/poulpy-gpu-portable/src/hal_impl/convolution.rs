@@ -418,7 +418,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         check_cnv_dft_term::<Self, R>(res.n(), a, j, b, j, 1);
         let Some(res) = dft_column_mut(res, res_col) else { return };
         let left = |col: usize| cnv_left_column(a, col).unwrap_or_else(|| empty_dft_like(&res));
-        let right = |col: usize| cnv_right_column(b, col).unwrap_or_else(|| empty_dft_like(&res));
+        // An empty right column still has the embedded degree of its substitution.
+        let right = |col: usize| {
+            cnv_right_column(b, col).unwrap_or_else(|| DftColumn {
+                n: b.n(),
+                ..empty_dft_like(&res)
+            })
+        };
         if i == j {
             convolution::<RT>(
                 &res,

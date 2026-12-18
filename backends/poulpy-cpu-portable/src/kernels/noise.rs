@@ -679,14 +679,20 @@ where
         }
         return;
     }
-    let limbs = size - small_limbs(base2k, size, eta.ilog2() as usize + 1)..size;
-    let mut queue = BitQueue::default();
-    add_by_limb::<P, R>(res, col, limbs, seed, |r, source, digits| {
-        if r == 0 {
-            queue = BitQueue::default();
+    // Only wide radices can exceed the raw bound. With eta <= 32 the balanced
+    // draw then needs at most two digits, even at maximum padding.
+    for (c, first) in (0..res.n()).step_by(STREAM_CHUNK).enumerate() {
+        let mut source = P::stream(seed, c as u64);
+        let mut queue = BitQueue::default();
+        for i in first..res.n().min(first + STREAM_CHUNK) {
+            let mut digits = [0; 2];
+            small_digits(queue.binomial(&mut source, eta), base2k, shift, &mut digits);
+            res.at_mut(col, size - 1)[i].add_noise_digit(digits[1]);
+            if size > 1 {
+                res.at_mut(col, size - 2)[i].add_noise_digit(digits[0]);
+            }
         }
-        small_digits(queue.binomial(source, eta), base2k, shift, digits);
-    });
+    }
 }
 
 /// Adds one full-width integer sample per coefficient at precision `k`, drawn under `seed` by the noise laws of

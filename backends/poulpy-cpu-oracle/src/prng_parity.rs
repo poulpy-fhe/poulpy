@@ -8,15 +8,20 @@
 use dashu_int::IBig;
 use poulpy_hal::{
     AlignedBuf,
-    api::{ModuleNew, ScalarZnxFillDistribution, VecZnxAddNoise},
-    layouts::{Module, Ring, ScalarZnx, VecZnxOwned, ZnxView, ZnxViewMut},
-    oep::HalSamplingImpl,
+    api::{
+        ModuleNew, ScalarZnxFillDistribution, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAddNoise, VecZnxBigAlloc,
+        VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
+    },
+    layouts::{
+        Module, Ring, ScalarZnx, ScratchOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxOwned, ZnxView, ZnxViewMut,
+    },
+    oep::{HalSamplingImpl, HalVecZnxBigImpl},
     prng::{PRNG, PRNGId, STREAM_CHUNK},
     sampling::{Distribution, Noise},
     source::{PrivateSeed, Source},
     test_suite::{
         TestBackend, download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, upload_scalar_znx, upload_vec_znx,
-        vec_znx_backend_mut,
+        vec_znx_backend_mut, vec_znx_backend_ref,
     },
 };
 use rand_chacha::{
@@ -86,11 +91,10 @@ where
     download_scalar_znx::<BE, Rg>(&res).at(1, 0).to_vec()
 }
 
-/// The integers `module` adds with `noise` under `seed` to column 1 of a zero `VecZnx` at degree `n`, rebuilt from
-/// their limbs at `BASE2K` and `K`.
-fn add_noise<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, noise: Noise, seed: &PrivateSeed) -> Vec<IBig>
+/// The integers `module` adds with `noise` under `seed` to column 1 of zero narrow and wide vectors at degree `n`.
+fn add_noise<BE, Rg: Ring>(module: &Module<BE>, n: usize, noise: Noise, seed: &PrivateSeed) -> Vec<IBig>
 where
-    Module<BE>: VecZnxAddNoise<BE, Rg>,
+    BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
 {
     let live = K.div_ceil(BASE2K);
     let zero = VecZnxOwned::<i64, Rg>::from_data(
@@ -100,12 +104,31 @@ where
         live,
     );
     let mut res = upload_vec_znx::<BE, Rg>(&zero);
+    let mut wide = module.vec_znx_big_alloc::<Rg>(n, COLS, live);
+    module.vec_znx_big_from_small(&mut wide.to_backend_mut(), 1, &vec_znx_backend_ref::<BE, Rg>(&res), 1);
     module.vec_znx_add_noise(BASE2K, K, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), 1, noise, seed);
+    module.vec_znx_big_add_noise(BASE2K, K, &mut wide.to_backend_mut(), 1, noise, seed);
+    // Read the wide draw back into column 0 at full limb precision, retaining any nonzero padding.
+    let mut scratch = ScratchOwned::<BE>::alloc(module.vec_znx_big_normalize_tmp_bytes());
+    module.vec_znx_big_normalize(
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        BASE2K,
+        live * BASE2K,
+        0,
+        0,
+        &wide.to_backend_ref(),
+        BASE2K,
+        1,
+        None,
+        &mut scratch.arena(),
+    );
     let drawn = download_vec_znx::<BE, Rg>(&res);
     let pad = live * BASE2K - K;
     (0..n)
         .map(|i| {
-            let raw = (0..live).fold(IBig::ZERO, |raw, limb| (raw << BASE2K) + drawn.at(1, limb)[i]);
+            let rebuild = |col| (0..live).fold(IBig::ZERO, |raw, limb| (raw << BASE2K) + drawn.at(col, limb)[i]);
+            let raw = rebuild(1);
+            assert_eq!(rebuild(0), raw, "wide and narrow {noise:?} differ at coefficient {i}");
             assert!(raw.is_multiple_of(&(IBig::ONE << pad)), "nonzero precision padding");
             raw >> pad
         })
@@ -130,16 +153,16 @@ where
 }
 
 /// `Uniform { bits: 64 }` adds to coefficient `i` the signed `w64(S, i mod 256)` of the stream `S` of its chunk.
-fn assert_uniform_64<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
+fn assert_uniform_64<BE, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
 where
-    Module<BE>: VecZnxAddNoise<BE, Rg>,
+    BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
 {
     let prng: PRNGId = module.prng();
     let want: Vec<IBig> = from_streams(prng, n, seed, |stream, len| {
         (0..len).map(|_| IBig::from(stream.next_u64() as i64)).collect()
     });
     assert_eq!(
-        add_noise(module, n, Noise::Uniform { bits: 64 }, seed),
+        add_noise::<BE, Rg>(module, n, Noise::Uniform { bits: 64 }, seed),
         want,
         "Uniform {{ bits: 64 }} at degree {n} differs from {prng:?}"
     );
@@ -148,9 +171,9 @@ where
 /// `CenteredBinomial { eta: 21 }` adds to the coefficient at position `r` of its chunk the ones among the bits
 /// `42r..42r + 21` of the stream `S` of its chunk, minus the ones among the bits `42r + 21..42r + 42`, bit `t` being
 /// bit `t mod 64` of the 64-bit word `floor(t / 64)`.
-fn assert_binomial_21<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
+fn assert_binomial_21<BE, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
 where
-    Module<BE>: VecZnxAddNoise<BE, Rg>,
+    BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
 {
     const ETA: usize = 21;
     let prng: PRNGId = module.prng();
@@ -170,7 +193,7 @@ where
             .collect()
     });
     assert_eq!(
-        add_noise(module, n, Noise::CenteredBinomial { eta: ETA }, seed),
+        add_noise::<BE, Rg>(module, n, Noise::CenteredBinomial { eta: ETA }, seed),
         want,
         "CenteredBinomial {{ eta: 21 }} at degree {n} differs from {prng:?}"
     );
@@ -178,14 +201,15 @@ where
 
 /// Asserts that `module`, of degree at least 1024, draws what the oracle's instance of its PRNG gives for
 /// `BinaryProb(1/2)`, `Uniform { bits: 64 }` and `CenteredBinomial { eta: 21 }`, at a degree below one stream
-/// chunk and at one of several chunks.
+/// chunk and at one of several chunks. Both narrow and wide noise draws must agree with the stream.
 ///
 /// # Panics
 ///
 /// If the module is of a smaller degree, or draws anything else.
-pub fn assert_prng_parity<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>)
+pub fn assert_prng_parity<BE, Rg: Ring>(module: &Module<BE>)
 where
-    Module<BE>: ScalarZnxFillDistribution<BE, Rg> + VecZnxAddNoise<BE, Rg>,
+    BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
+    Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
     assert!(module.n() >= DEGREES[1], "the module's degree is below {}", DEGREES[1]);
     let mut source = Source::new([61u8; 32]);

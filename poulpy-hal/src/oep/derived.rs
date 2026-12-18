@@ -928,9 +928,9 @@ pub fn check_idft_normalize<BE: HalVecZnxDftImpl<Rg>, Rg: Ring>(
             BE::len_bytes_mut(a.data()) >= BE::vec_znx_dft_bytes_of(a.n(), a.cols(), a.size()),
             "vec_znx_idft_normalize: transform exceeds the backing buffer"
         );
-        if let Some((add, col)) = addend {
-            BE::check_znx_column::<BE::ZnxWord>(add.data(), add.shape(), col);
-        }
+    }
+    if let Some((add, col)) = addend {
+        BE::check_znx_column::<BE::ZnxWord>(add.data(), add.shape(), col);
     }
 }
 

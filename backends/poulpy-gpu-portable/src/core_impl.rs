@@ -103,8 +103,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 ),
             "gglwe_product_fused: scratch below its query"
         );
-        // The kernel takes a dense key, a source to multiply and an addend on each of the first two columns.
-        if key.stride() != 1 || a.size() == 0 || addends.len() > 2 {
+        // The kernel takes a dense key, a nonempty source and product, and up to two addends.
+        if key.stride() != 1 || a.size() == 0 || product_size == 0 || addends.len() > 2 {
             return module.gglwe_product_fused_reference(
                 res,
                 product_size,
@@ -330,6 +330,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         let addend = |column: usize| addends.get(column).copied().flatten();
         let fused = key.stride() == 1
             && a.size() != 0
+            && res_dft.size() != 0
             && res_dft.cols() == 2
             && res_base2k <= KERNEL_RADIX
             && a_base2k <= KERNEL_RADIX

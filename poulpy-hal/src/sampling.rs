@@ -222,18 +222,16 @@ impl Noise {
     pub const ENCRYPTION: Self = Self::CenteredBinomial { eta: 21 };
 
     /// Whether the centered binomial draw at precision `k` goes entirely into the last live limb.
-    /// Both narrow and wide destinations use the same placement. With several live limbs the draw
-    /// must leave room for a balanced digit, as a flood adds to an already normalized column.
-    /// With just one limb every valid flood already fits a balanced digit. Encryption can also
-    /// use larger draws at low precision, up to the signed word limit.
+    /// Both narrow and wide destinations use the same placement. At every normalization radix
+    /// a balanced digit has magnitude at most 2^61. Reserve the other half of the 2^62 input
+    /// bound for the draw, even when only one limb is live.
     pub fn binomial_in_last_limb(self, base2k: usize, k: usize) -> bool {
         let Self::CenteredBinomial { eta } = self else { return false };
         if !(1..=63).contains(&base2k) || k == 0 {
             return false;
         }
         let pad = (base2k - k % base2k) % base2k;
-        let headroom = if k > base2k { 1u128 << (base2k - 1) } else { 1 };
-        ((eta as u128) << pad) + headroom <= 1u128 << 63
+        (eta as u128) << pad <= 1u128 << 61
     }
 
     /// Centered variance on the integer sampling grid; the Gaussian's is an upper estimate after cutoff.
@@ -384,12 +382,12 @@ mod noise_tests {
 
     #[test]
     fn binomial_placement_keeps_headroom_for_the_destination() {
-        let law = Noise::CenteredBinomial { eta: 31 };
-        // Same padding. The scaled draw fits i64 by itself but can overflow on a balanced digit.
-        assert!(law.binomial_in_last_limb(62, 4));
-        assert!(!law.binomial_in_last_limb(62, 66));
-        assert!(law.binomial_in_last_limb(62, 67));
-        assert!(!law.binomial_in_last_limb(62, 3));
+        for k in [4, 66, 128] {
+            assert!(!Noise::ENCRYPTION.binomial_in_last_limb(62, k));
+            assert!(Noise::ENCRYPTION.binomial_in_last_limb(62, k + 2));
+        }
+        assert!(Noise::CenteredBinomial { eta: 1 }.binomial_in_last_limb(62, 63));
+        assert!(!Noise::CenteredBinomial { eta: 3 }.binomial_in_last_limb(62, 63));
     }
 
     #[test]

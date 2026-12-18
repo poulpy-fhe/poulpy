@@ -65,24 +65,16 @@ pub(crate) fn gglwe_product_fused<RT: GpuRuntime, R: Ring>(
         "gglwe_product_fused: product wider than its destination"
     );
     let res = dft_column_mut(res, 0).expect("fused product: res holds no storage");
-    if !accumulate && product_size < res.size {
-        // Stored over `product_size` limbs: the limbs past them are zero.
-        let cols = pmat.cols_out();
-        let all = all_dft_blocks(&res, res.size);
-        let tail = all.limbs(product_size * cols, 1, (res.size - product_size) * cols);
-        combine::<RT>(&tail, tail.size, DftTerm::zero(&tail), DftTerm::zero(&tail));
-    }
-    let res = res.limbs(0, 1, product_size);
     let a = dft_column_ref(a, 0).expect("fused product: a holds no storage");
     let pmat = self::pmat(pmat).expect("fused product: pmat holds no storage");
     let addends = addends.map(|addend| {
-        addend.map(|(addend, col)| {
+        addend.and_then(|(addend, col)| {
             assert_eq!(addend.n(), res.n, "fused product: addend of another degree");
-            dft_column_ref(addend, col).expect("fused product: an addend holds no storage")
+            dft_column_ref(addend, col)
         })
     });
     digit_product::<RT>(
-        &res,
+        &res.limbs(0, 1, product_size),
         &a,
         &pmat,
         dsize,
@@ -94,6 +86,13 @@ pub(crate) fn gglwe_product_fused<RT: GpuRuntime, R: Ring>(
             automorphism: plan,
         },
     );
+    if !accumulate && product_size < res.size {
+        // Clear the tail only after the product has checked all its operands.
+        let cols = pmat.cols_out;
+        let all = all_dft_blocks(&res, res.size);
+        let tail = all.limbs(product_size * cols, 1, (res.size - product_size) * cols);
+        combine::<RT>(&tail, tail.size, DftTerm::zero(&tail), DftTerm::zero(&tail));
+    }
 }
 
 /// [`gglwe_product_fused`] of the sources `a` against one key, at most
@@ -141,6 +140,7 @@ pub(crate) fn gglwe_products_fused<RT: GpuRuntime, R: Ring>(
         || a_columns[0].n != pmat.n
         || a[0].cols() != pmat.cols_in
         || res[0].cols() != pmat.cols_out
+        || product_size == 0
         || product_size > res[0].size()
         || a[0].size() == 0
     {
@@ -245,9 +245,9 @@ pub(crate) fn gglwe_product_digits_strided_inverse<RT: GpuRuntime, R: Ring>(
     let a = dft_column_ref(a, 0).expect("fused product: a holds no storage");
     let pmat = self::pmat(pmat).expect("fused product: pmat holds no storage");
     let addends = addends.map(|addend| {
-        addend.map(|(addend, col)| {
+        addend.and_then(|(addend, col)| {
             assert_eq!(addend.n(), res.n, "fused product: addend of another degree");
-            dft_column_ref(addend, col).expect("fused product: an addend holds no storage")
+            dft_column_ref(addend, col)
         })
     });
     let twiddles = handle(module).tables::<R>().of(res.n).twiddles;
