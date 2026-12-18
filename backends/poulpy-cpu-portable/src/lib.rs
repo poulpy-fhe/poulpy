@@ -110,6 +110,7 @@ mod hal_impl;
 #[cfg(feature = "enable-mhe")]
 mod mhe_impl;
 pub mod ntt4x30;
+#[cfg(feature = "enable-poseidon2")]
 mod poseidon2;
 mod sampling;
 mod scalar_znx_fill;
@@ -146,6 +147,7 @@ pub use scalar_znx_fill::scalar_znx_fill_distribution_portable;
 
 pub use fft64::FFT64Portable;
 pub use ntt4x30::{NTT4x30Portable, NTT4x30PortableHandle};
+#[cfg(feature = "enable-poseidon2")]
 pub use poseidon2::Poseidon2;
 
 #[cfg(test)]

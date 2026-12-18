@@ -1058,7 +1058,7 @@ pub fn check_big_normalize<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
         a_base2k,
         matches!(witness, RoundingWitness::Carry(_)),
     );
-    assert_normalize_witness(witness, a.n());
+    assert_normalize_witness(witness, a.n(), a.size());
     let dropped = remainder_limbs(witness, res_k, res_offset, a.size(), a_base2k);
     let needed = match witness {
         RoundingWitness::Carry(carry) => carry_query(module, res.size(), carry.quotient.0.size(), dropped),
@@ -1116,8 +1116,7 @@ pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
     }
 }
 
-/// The sum `vec_znx_big_normalize` hands over: its source, on the limbs of the witness, zero past those of the
-/// source.
+/// Copies the full source into a sum witness validated by `check_big_normalize` and zeroes any extra limbs.
 #[doc(hidden)]
 pub fn vec_znx_big_sum_witness_derived<BE, Rg: Ring>(
     module: &Module<BE>,

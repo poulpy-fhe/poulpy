@@ -92,18 +92,20 @@ fn assert_rounding_carry<B: Backend, Rg: Ring>(op: &str, carry: &RoundingCarry<'
     }
 }
 
-/// Asserts that `witness` can receive what `vec_znx_big_normalize` hands over for a source of degree `n`.
+/// Asserts that `witness` can receive what `vec_znx_big_normalize` hands over for a source of degree `n` and
+/// `size` limbs.
 ///
 /// # Panics
 ///
-/// On a windowed sum, a degree mismatch, an invalid sum column or a carry
+/// On a windowed sum, a sum with fewer limbs than the source, a degree mismatch, an invalid sum column or a carry
 /// with a mismatched degree, an invalid column or an empty quotient.
-pub fn assert_normalize_witness<B: Backend, Rg: Ring>(witness: &RoundingWitness<'_, B, Rg>, n: usize) {
+pub fn assert_normalize_witness<B: Backend, Rg: Ring>(witness: &RoundingWitness<'_, B, Rg>, n: usize, size: usize) {
     const OP: &str = "vec_znx_big_normalize";
     match witness {
         RoundingWitness::Sum(sum, col) => {
             assert!(sum.is_dense(), "{OP}: the witness is a windowed view");
             assert!(sum.n() == n, "{OP}: the witness has another degree than the source");
+            assert!(sum.size() >= size, "{OP}: the witness has fewer limbs than the source");
             assert!(*col < sum.cols(), "{OP}: the witness has no such column");
         }
         RoundingWitness::Carry(carry) => assert_rounding_carry(OP, carry, n),

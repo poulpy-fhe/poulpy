@@ -48,8 +48,9 @@ fn module_reports_its_prng() {
 
 mod prng_parity {
     poulpy_cpu_oracle::oracle_prng_test_suite! {
-        test_prng_parity_fft64: crate::FFT64Portable, samples crate::Poseidon2;
-        test_prng_parity_ntt4x30: crate::NTT4x30Portable, samples crate::Poseidon2;
+        #[cfg(feature = "enable-poseidon2")] samples crate::Poseidon2;
+        test_prng_parity_fft64: crate::FFT64Portable;
+        test_prng_parity_ntt4x30: crate::NTT4x30Portable;
     }
 }
 

@@ -572,16 +572,6 @@ macro_rules! impl_backend_from {
             fn mat_znx_bytes_of(n: usize, rows: usize, cols_in: usize, cols_out: usize, size: usize) -> usize {
                 <$from as $crate::layouts::Backend>::mat_znx_bytes_of(n, rows, cols_in, cols_out, size)
             }
-
-            fn declare_encoded<Rg: $crate::layouts::Ring>(
-                module: &$crate::layouts::Module<Self>,
-                role: $crate::layouts::EncodedRole,
-                base2k: usize,
-                a: &mut $crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
-                col: usize,
-            ) {
-                <$from as $crate::layouts::Backend>::declare_encoded::<Rg>(module.reinterpret::<$from>(), role, base2k, a, col)
-            }
         }
     };
     (@storage $from:ty $(, $executor:ty)?) => {

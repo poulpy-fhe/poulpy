@@ -16,9 +16,9 @@ pub const STREAM_CHUNK: usize = 256;
 pub enum PRNGId {
     /// [`ChaCha8`].
     ChaCha8 = 0,
-    /// Streams of the Poseidon2 permutation over the Goldilocks field at width 12, the default instance of
-    /// Plonky3, for a sampling a proof states. HAL implements no stream for it: the independent reference backend
-    /// defines it, and a backend that samples under it reproduces that definition.
+    /// Streams built from Plonky3's default width-12 Poseidon2 permutation over the Goldilocks field.
+    /// The oracle defines how seed, stream and block numbers map to words. A backend may use the same
+    /// permutation implementation and must reproduce the stream exactly.
     Poseidon2 = 1,
 }
 

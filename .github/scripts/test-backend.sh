@@ -10,8 +10,8 @@ group=${4:-}
 case "$stage" in build|filters|test) ;; *) echo "Invalid stage: $stage" >&2; exit 2 ;; esac
 case "$group" in ''|blas) ;; *) echo "Invalid test group: $group" >&2; exit 2 ;; esac
 case "$backend" in
-  avx) features=enable-avx,enable-rayon ;;
-  avx512) features=enable-ifma,enable-rayon ;;
+  avx) features=enable-avx,enable-rayon,enable-poseidon2 ;;
+  avx512) features=enable-ifma,enable-rayon,enable-poseidon2 ;;
   *) echo "Invalid backend: $backend" >&2; exit 2 ;;
 esac
 case "$mode" in

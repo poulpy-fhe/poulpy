@@ -1,7 +1,7 @@
 use std::{marker::PhantomData, ptr::NonNull};
 
 use crate::layouts::{
-    Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxBackendMut, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
+    Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
 };
 use crate::prng::{PRNG, PRNGId, refuse_prng};
 use crate::{
@@ -106,15 +106,6 @@ impl Ring for ConjugateInvariant {
     }
 }
 
-/// The binding of a column produced by a public encoder.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EncodedRole {
-    /// Fixed by the evaluation program across inputs and keys.
-    Constant,
-    /// Supplied or recomputed by the verifier for one input.
-    Plaintext,
-}
-
 /// Core trait that every backend (CPU, GPU, FPGA, ...) must implement.
 ///
 /// Defines the word types used for the coefficient domain (`ZnxWord`),
@@ -184,16 +175,6 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     /// Residency of this backend's buffers — [`Host`](crate::layouts::Host)
     /// or [`Device`](crate::layouts::Device).
     type Location: Location;
-
-    /// Declares the encoded column before a computation reads or prepares it.
-    fn declare_encoded<Rg: Ring>(
-        _module: &Module<Self>,
-        _role: EncodedRole,
-        _base2k: usize,
-        _a: &mut VecZnxBackendMut<'_, Self, Rg>,
-        _col: usize,
-    ) {
-    }
 
     /// Allocates a backend-owned byte buffer of `len` bytes.
     fn alloc_bytes(len: usize) -> Self::OwnedBuf;

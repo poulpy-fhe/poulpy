@@ -1,7 +1,33 @@
 //! Host implementation of the HAL sampling operations.
 
+// Select the implementation here. A cfg inside an exported macro would read
+// the caller's features, which may differ from those of poulpy-cpu-portable.
+#[doc(hidden)]
+#[cfg(feature = "enable-poseidon2")]
+#[macro_export]
+macro_rules! dispatch_poseidon2 {
+    (@supported) => {
+        true
+    };
+    ($call:expr) => {
+        $call
+    };
+}
+
+#[doc(hidden)]
+#[cfg(not(feature = "enable-poseidon2"))]
+#[macro_export]
+macro_rules! dispatch_poseidon2 {
+    (@supported) => {
+        false
+    };
+    ($call:expr) => {
+        ::poulpy_hal::prng::refuse_prng(::poulpy_hal::prng::PRNGId::Poseidon2)
+    };
+}
+
 /// Implements [`HalSamplingImpl`](poulpy_hal::oep::HalSamplingImpl) for a CPU
-/// backend, for every PRNG and both rings, with this crate's host kernels,
+/// backend, for every enabled PRNG and both rings, with this crate's host kernels,
 /// [`scalar_znx_fill_distribution_portable`](crate::scalar_znx_fill_distribution_portable) and the portable noise
 /// kernels, all applied straight to the backend buffer.
 ///
@@ -26,15 +52,28 @@ macro_rules! impl_sampling_host {
             $crate::kernels::ntt4x30::vec_znx_big::ntt4x30_vec_znx_big_add_noise_portable::<P, _, $be, Rg>
         );
     };
+    (@dispatch $ring:ty, $op:ident($module:ident, $($arg:ident),+)) => {
+        match $module.prng() {
+            ::poulpy_hal::prng::PRNGId::ChaCha8 => {
+                <Self as ::poulpy_hal::oep::HalSamplingImpl<::poulpy_hal::prng::ChaCha8, $ring>>::$op($module, $($arg),+)
+            }
+            ::poulpy_hal::prng::PRNGId::Poseidon2 => $crate::dispatch_poseidon2!(
+                <Self as ::poulpy_hal::oep::HalSamplingImpl<$crate::Poseidon2, $ring>>::$op($module, $($arg),+)
+            ),
+        }
+    };
     (@impl $be:ty, $big_kernel:expr) => {
         unsafe impl<P: ::poulpy_hal::prng::PRNG, Rg: ::poulpy_hal::layouts::Ring>
             ::poulpy_hal::oep::HalSamplingImpl<P, Rg> for $be
         {
-            const MODULE_SUPPORTED: bool = true;
+            const MODULE_SUPPORTED: bool = match P::ID {
+                ::poulpy_hal::prng::PRNGId::ChaCha8 => true,
+                ::poulpy_hal::prng::PRNGId::Poseidon2 => $crate::dispatch_poseidon2!(@supported),
+            };
 
             fn prepare_prng() {
                 if P::ID == ::poulpy_hal::prng::PRNGId::Poseidon2 {
-                    $crate::Poseidon2::prepare();
+                    $crate::dispatch_poseidon2!($crate::Poseidon2::prepare());
                 }
             }
 

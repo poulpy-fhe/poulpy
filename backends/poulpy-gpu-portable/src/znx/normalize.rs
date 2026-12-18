@@ -526,12 +526,9 @@ fn normalize_kernel(
                                 x_hi = 0u64 - (x_lo >> 63u64);
                             }
                             if comptime!(sum) {
-                                // The limb of the sum, which is the source, on the limbs its column has.
-                                if left < q_size {
-                                    let limb = q_base + left * q_stride;
-                                    quotient[(limb + 2u32 * i) as usize] = x_lo;
-                                    quotient[(limb + 2u32 * i + 1u32) as usize] = x_hi;
-                                }
+                                let limb = q_base + left * q_stride;
+                                quotient[(limb + 2u32 * i) as usize] = x_lo;
+                                quotient[(limb + 2u32 * i + 1u32) as usize] = x_hi;
                             }
                         }
                         let next = absorb(x_lo, x_hi, carry_lo, shifted.0, shifted.1, ab, ab_up, mask);
@@ -736,14 +733,12 @@ fn normalize_kernel(
                     x_lo = a[index as usize];
                     x_hi = a[(index + 1u32) as usize];
                 }
-                if left < q_size {
-                    let limb = q_base + left * q_stride;
-                    quotient[(limb + 2u32 * i) as usize] = x_lo;
-                    quotient[(limb + 2u32 * i + 1u32) as usize] = x_hi;
-                    if pair {
-                        quotient[(limb + 2u32 * j) as usize] = y_lo;
-                        quotient[(limb + 2u32 * j + 1u32) as usize] = y_hi;
-                    }
+                let limb = q_base + left * q_stride;
+                quotient[(limb + 2u32 * i) as usize] = x_lo;
+                quotient[(limb + 2u32 * i + 1u32) as usize] = x_hi;
+                if pair {
+                    quotient[(limb + 2u32 * j) as usize] = y_lo;
+                    quotient[(limb + 2u32 * j + 1u32) as usize] = y_hi;
                 }
             }
             // A column of more limbs than the source is zero past them.
@@ -840,9 +835,8 @@ pub(crate) struct CarryColumns<'a> {
 pub(crate) enum Taken<'a> {
     /// The carry of its rounding.
     Carry(CarryColumns<'a>),
-    /// The sum it rounds, limb for limb, on a column of wide words: of the limbs of the source for a
-    /// normalization that reads residues, which holds that sum on no buffer, and of any for one that reads
-    /// limbs, whose sum is its source.
+    /// The complete sum on wide words. A residue source requires exactly its limb count.
+    /// A wide source allows a larger column and zeroes any extra limbs.
     Sum(&'a Column),
 }
 
@@ -1093,7 +1087,10 @@ fn launch<RT: GpuRuntime>(
         );
         match &source {
             Source::Residues { dft, .. } => assert!(sum.size == dft.size, "the sum of residues has their limbs"),
-            Source::Limbs(a) => assert!(a.words == 2, "a sum is of a source on wide words"),
+            Source::Limbs(a) => {
+                assert!(a.words == 2, "a sum is of a source on wide words");
+                assert!(sum.size >= a.size, "the sum must hold every source limb");
+            }
             Source::Products { .. } => panic!("a sum of constant products is handed over by no normalization"),
         }
     }

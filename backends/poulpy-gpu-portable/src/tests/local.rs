@@ -1578,10 +1578,8 @@ fn big_normalize_carry_matches_portable() {
 }
 
 /// `vec_znx_big_normalize` under a witness that takes the sum writes the output of the call without one, and the
-/// source on the limbs of the witness, zero past those of the source: at the radices the kernel handles and at
-/// those that take the host stage, source radices past 62 included, at offsets that leave limbs of the source
-/// unread above or below, into a destination without a limb, and into a sum of fewer and of more limbs than the
-/// source.
+/// whole source in the witness, with any extra limbs zeroed. Covers the kernel and host paths, source radices
+/// past 62, offsets that leave limbs of the source unread above or below, and a destination without a limb.
 #[test]
 fn big_normalize_sum_is_the_source() {
     type BigColumn = poulpy_hal::layouts::VecZnxBig<<Gpu as Backend>::OwnedBuf, i128, Gpu>;
@@ -1626,7 +1624,7 @@ fn big_normalize_sum_is_the_source() {
             precisions.dedup();
             for res_k in precisions {
                 for (rank, &offset) in offsets.iter().enumerate() {
-                    let sum_size = [size, size + 1, size - 1, size + 3, 1][(rank + res_size + res_k) % 5];
+                    let sum_size = [size, size + 1, size + 3][(rank + res_size + res_k) % 3];
                     let case = (a_base2k, res_base2k, res_size, res_k, offset, sum_size);
                     // The destination and the sum start from unrelated content.
                     let before = coefficients(n * (2 * sum_size).max(res_size), &mut seed);
@@ -1652,10 +1650,9 @@ fn big_normalize_sum_is_the_source() {
                     let have = round(Some(&mut sum));
                     assert!(have == want, "output of {case:?}");
                     let taken = Gpu::to_host_bytes(sum.data());
-                    let shared = taken.len().min(bytes.len());
-                    assert!(taken[..shared] == bytes[..shared], "sum of {case:?}");
+                    assert!(taken.starts_with(&bytes), "sum of {case:?}");
                     assert!(
-                        taken[shared..].iter().all(|byte| *byte == 0),
+                        taken[bytes.len()..].iter().all(|byte| *byte == 0),
                         "sum past the source of {case:?}"
                     );
                     cases += 1;
@@ -2751,15 +2748,42 @@ fn empty_operands_are_checked_on_their_layout() {
     }
 }
 
-/// `limbs` wide limbs of degree one on the device, the last holding `last`, the others zero.
+/// `limbs` wide limbs of degree one on the device, the first holding `first`, the others zero.
 fn wide_source(limbs: usize, first: i128) -> VecZnxBigOwned<Gpu, Standard> {
     let mut data = Gpu::alloc_zeroed_bytes(limbs * 16);
     Gpu::copy_from_host(&mut data, &first.to_ne_bytes());
     VecZnxBigOwned::<Gpu, Standard>::from_data(data, 1, 1, limbs)
 }
 
-/// A normalization that drops `2^32` bits below its precision drops them all, with or without what a witness
-/// takes: the counts of the walk do not wrap at 32 bits.
+/// A sum spanning multiple launches includes every discarded limb. Just over one launch's worth of limbs
+/// keeps both the source and its full witness small.
+#[test]
+fn big_normalize_sum_across_launches() {
+    let module = Module::<Gpu>::new(16);
+    let limbs = (1usize << 17) + 2;
+    let digits: Vec<i128> = (1..=limbs as i128).collect();
+    let bytes = bytemuck::cast_slice(&digits);
+    let a = VecZnxBigOwned::<Gpu, Standard>::from_data(Gpu::from_host_bytes(bytes), 1, 1, limbs);
+    let mut sum = module.vec_znx_big_alloc::<Standard>(1, 1, limbs);
+    let mut out = module.vec_znx_alloc::<Standard>(1, 1, 1);
+    module.vec_znx_big_normalize(
+        &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
+        62,
+        62,
+        0,
+        0,
+        &a.to_backend_ref(),
+        62,
+        0,
+        Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)),
+        &mut ScratchOwned::<Gpu>::alloc(module.vec_znx_big_normalize_tmp_bytes()).arena(),
+    );
+    assert_eq!(download_vec_znx::<Gpu, Standard>(&out).at(0, 0)[0], 1);
+    // The device allocation can include alignment padding after the logical column.
+    assert!(Gpu::to_host_bytes(sum.data()).starts_with(bytes));
+}
+
+/// A normalization that drops `2^32` bits below its precision drops them all, with or without a carry.
 #[test]
 #[ignore = "full size: a source of 1 GiB"]
 fn normalize_drops_more_than_32_bits_of_counts() {
@@ -2769,18 +2793,13 @@ fn normalize_drops_more_than_32_bits_of_counts() {
     let first = 1i128 << (62 - offset - 8);
     let a = wide_source(limbs, first);
     let mut scratch = ScratchOwned::<Gpu>::alloc(0);
-    for mode in 0..3 {
+    for with_carry in [false, true] {
         let mut out = module.vec_znx_alloc::<Standard>(1, 1, 1);
-        let mut sum = module.vec_znx_big_alloc::<Standard>(1, 1, 1);
         let mut quotient = module.vec_znx_alloc::<Standard>(1, 1, 1);
-        let witness = match mode {
-            0 => None,
-            1 => Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)),
-            _ => Some(RoundingWitness::Carry(RoundingCarry {
-                quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
-                remainder: None,
-            })),
-        };
+        let witness = with_carry.then_some(RoundingWitness::Carry(RoundingCarry {
+            quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
+            remainder: None,
+        }));
         module.vec_znx_big_normalize(
             &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
             8,
@@ -2794,15 +2813,11 @@ fn normalize_drops_more_than_32_bits_of_counts() {
             &mut scratch.arena(),
         );
         // `first` weighs `2^-8` once scaled: one digit at radix and precision 8.
-        assert_eq!(download_vec_znx::<Gpu, Standard>(&out).at(0, 0)[0], 1, "mode {mode}");
-        if mode == 1 {
-            let sum = Gpu::to_host_bytes(sum.data());
-            assert_eq!(
-                i128::from_ne_bytes(sum[..16].try_into().unwrap()),
-                first,
-                "the sum is the source"
-            );
-        }
+        assert_eq!(
+            download_vec_znx::<Gpu, Standard>(&out).at(0, 0)[0],
+            1,
+            "with_carry={with_carry}"
+        );
     }
 }
 

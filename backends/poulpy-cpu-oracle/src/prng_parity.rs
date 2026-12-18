@@ -2,7 +2,7 @@
 //!
 //! A backend calls these checks on its own modules, usually through
 //! [`oracle_prng_test_suite!`](crate::oracle_prng_test_suite). Each draw is rebuilt from the oracle's instance of
-//! the module's PRNG, the official `rand_chacha` for ChaCha8 and [`Poseidon2`] for Poseidon2, as the laws of the
+//! the module's PRNG, the official `rand_chacha` for ChaCha8 and Plonky3 with `enable-poseidon2`, as the laws of the
 //! `poulpy_hal::api` documentation define it, and compared with what the backend wrote.
 
 use dashu_int::IBig;
@@ -29,7 +29,10 @@ use rand_chacha::{
     rand_core::{Rng, SeedableRng},
 };
 
+#[cfg(feature = "enable-poseidon2")]
 use crate::Poseidon2;
+#[cfg(not(feature = "enable-poseidon2"))]
+use poulpy_hal::prng::refuse_prng;
 
 const COLS: usize = 2;
 const SENTINEL: i64 = 7;
@@ -44,6 +47,7 @@ enum Stream {
     /// The official ChaCha8: the seed is the key, the stream number its stream, and the block counter starts at
     /// zero.
     ChaCha8(Box<ChaCha8Rng>),
+    #[cfg(feature = "enable-poseidon2")]
     Poseidon2(Poseidon2),
 }
 
@@ -56,6 +60,9 @@ impl Stream {
                 rng.set_stream(c as u64);
                 Self::ChaCha8(Box::new(rng))
             }
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
             PRNGId::Poseidon2 => Self::Poseidon2(Poseidon2::stream(seed, c as u64)),
         }
     }
@@ -63,6 +70,7 @@ impl Stream {
     fn next_u64(&mut self) -> u64 {
         match self {
             Self::ChaCha8(rng) => rng.next_u64(),
+            #[cfg(feature = "enable-poseidon2")]
             Self::Poseidon2(stream) => stream.next_u64(),
         }
     }
@@ -244,30 +252,34 @@ where
 
 /// Registers, for each backend type, a test of the sampling of its default module, and of a module under each PRNG
 /// listed after `samples`, on both rings, against the oracle's instance of its PRNG, and of its refusal of each PRNG
-/// listed after `refuses`.
+/// listed after `refuses`. A leading `#[cfg(...)] samples P;` adds `P` to every case when enabled.
 ///
 /// ```ignore
 /// poulpy_cpu_oracle::oracle_prng_test_suite! {
-///     test_prng_parity_fft64: crate::FFT64Avx, samples poulpy_cpu_portable::Poseidon2;
+///     #[cfg(feature = "enable-poseidon2")] samples poulpy_cpu_portable::Poseidon2;
+///     test_prng_parity_fft64: crate::FFT64Avx;
 /// }
 /// ```
 #[macro_export]
 macro_rules! oracle_prng_test_suite {
+    (#[cfg($cfg:meta)] samples $sample:ty; $($(#[$attr:meta])* $name:ident: $be:ty;)+) => {
+        #[cfg($cfg)]
+        $crate::oracle_prng_test_suite! { $($(#[$attr])* $name: $be, samples $sample;)+ }
+        #[cfg(not($cfg))]
+        $crate::oracle_prng_test_suite! { $($(#[$attr])* $name: $be;)+ }
+    };
     ($($(#[$attr:meta])* $name:ident: $be:ty $(, samples $($sampled:ty),+)? $(, refuses $($refused:ty),+)?;)+) => {$(
         $(#[$attr])*
         #[test]
         fn $name() {
-            use ::poulpy_hal::{
-                layouts::{ConjugateInvariant, Module, Standard},
-                prng::PRNG,
-            };
+            use ::poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
             $($($crate::prng_parity::assert_refused_prng::<$be, $refused>();)+)?
             let module = Module::<$be>::new(1024);
             $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
             $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
             $($(
                 let module = Module::<$be>::with_prng::<$sampled>(1024);
-                assert_eq!(module.prng(), <$sampled as PRNG>::ID);
+                assert_eq!(module.prng(), <$sampled as ::poulpy_hal::prng::PRNG>::ID);
                 $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
                 $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
             )+)?

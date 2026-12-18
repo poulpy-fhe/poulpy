@@ -1,5 +1,5 @@
 /// HAL `VecZnxBig` methods other than full-width normalization.
-/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_without_normalize {
     ($defaults:ident, $ring:ty) => {
@@ -230,7 +230,7 @@ macro_rules! hal_impl_vec_znx_big_without_normalize {
 }
 
 /// HAL `vec_znx_big_add_noise`, dispatched on the module's PRNG.
-/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_add_noise {
     ($ring:ty) => {
@@ -243,18 +243,7 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
             noise: ::poulpy_hal::sampling::Noise,
             seed: &::poulpy_hal::source::PrivateSeed,
         ) {
-            match module.prng() {
-                ::poulpy_hal::prng::PRNGId::ChaCha8 => {
-                    <Self as ::poulpy_hal::oep::HalSamplingImpl<::poulpy_hal::prng::ChaCha8, $ring>>::vec_znx_big_add_noise(
-                        module, base2k, k, res, res_col, noise, seed,
-                    )
-                }
-                ::poulpy_hal::prng::PRNGId::Poseidon2 => {
-                    <Self as ::poulpy_hal::oep::HalSamplingImpl<$crate::Poseidon2, $ring>>::vec_znx_big_add_noise(
-                        module, base2k, k, res, res_col, noise, seed,
-                    )
-                }
-            }
+            $crate::impl_sampling_host!(@dispatch $ring, vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed))
         }
     };
 }
@@ -340,7 +329,7 @@ macro_rules! hal_impl_vec_znx_big_normalize {
     };
 }
 
-/// HAL `VecZnxBig` methods. Requires the [sampling implementations](crate::hal_impl_scalar_znx) for both PRNGs.
+/// HAL `VecZnxBig` methods. Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big {
     ($defaults:ident, $ring:ty) => {

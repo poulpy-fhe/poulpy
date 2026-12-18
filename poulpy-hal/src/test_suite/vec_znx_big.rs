@@ -942,6 +942,26 @@ where
         });
         assert!(before == [&big.data, res.data(), q.data(), r.data()].map(BE::to_host_bytes));
     }
+
+    // The sum must hold both logical source limbs even when the result takes only one.
+    let mut res = dirty::<BE, Rg>(n, 1, 1);
+    let mut sum = big_from_small(module, &res);
+    let before = [&big.data, res.data(), &sum.data].map(BE::to_host_bytes);
+    super::assert_refused("vec_znx_big_normalize: the witness has fewer limbs than the source", || {
+        module.vec_znx_big_normalize(
+            &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+            4,
+            4,
+            0,
+            0,
+            &big.to_backend_ref(),
+            4,
+            0,
+            Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)),
+            &mut poisoned_arena::<BE>(module.vec_znx_big_normalize_tmp_bytes()).arena(),
+        );
+    });
+    assert!(before == [&big.data, res.data(), &sum.data].map(BE::to_host_bytes));
 }
 
 /// `p * 2^-shift` rounded to the nearest integer, ties to the even one; a negative `shift` scales up exactly.
@@ -1029,11 +1049,10 @@ fn model_coefficients(n: usize) -> impl Iterator<Item = usize> {
     (0..n.min(64)).chain(n.saturating_sub(8).max(64)..n)
 }
 
-/// Verifies `vec_znx_big_normalize` under a witness. With one that takes the carry, against the reference
-/// backend and against an exact model of the contract: the output of the call without a witness, the quotient on
-/// one limb and on two, and the remainder on its limbs, on fewer, on more and left out. With one that takes the sum: the same output, and the source on a
-/// column of its limbs, of fewer and of more, that starts from unrelated content. Over roundings at one radix and
-/// across two, at a precision on a limb boundary, inside a limb and of zero, and offsets of both signs.
+/// Checks `vec_znx_big_normalize` with a carry against the reference backend and an exact model. Covers one- and
+/// two-limb quotients and exact, short, extended and omitted remainders. A sum witness receives the whole source
+/// with zero extension. A shorter witness is refused before any write. Both witnesses preserve the ordinary result
+/// across radices, precisions on and between limb boundaries, zero precision and offsets of both signs.
 pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg> + HalVecZnxBigImpl<Rg>, Rg: Ring>(
     params: &TestParams,
     module_ref: &Module<BR>,
@@ -1144,9 +1163,7 @@ pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg>
                         }
                     }
                 }
-                // With a witness that takes the sum: the same output, and the source on the limbs of the
-                // witness, those it has of it, zero past them.
-                for sum_size in [a_size, a_size + 1, a_size.max(2) - 1] {
+                for sum_size in [a_size, a_size + 1] {
                     let case = format!(
                         "a_size={a_size} a_base2k={a_base2k} res_size={res_size} res_base2k={res_base2k} k={res_k} \
                          offset={res_offset} sum_size={sum_size}"
@@ -1177,10 +1194,9 @@ pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg>
                     );
                     // Both are dense and limb-major, of one degree and one column count.
                     let (taken, source) = (BT::to_host_bytes(sum.data()), BT::to_host_bytes(a_test.data()));
-                    let shared: usize = taken.len().min(source.len());
-                    assert!(taken[..shared] == source[..shared], "the sum is not the source: {case}");
+                    assert!(taken.starts_with(&source), "the sum is not the source: {case}");
                     assert!(
-                        taken[shared..].iter().all(|byte| *byte == 0),
+                        taken[source.len()..].iter().all(|byte| *byte == 0),
                         "the sum is not zero past the source: {case}"
                     );
                 }

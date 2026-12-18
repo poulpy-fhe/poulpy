@@ -1,5 +1,5 @@
-//! The streams of [`PRNGId::Poseidon2`], which the oracle backend defines: this crate's implementation, checked
-//! against the oracle's by its PRNG parity suite.
+//! The portable and oracle streams use the same Plonky3 permutation and constants. Parity checks the
+//! stream construction and sampling laws. It cannot detect an error common to the underlying permutation.
 
 use std::{
     hint::black_box,

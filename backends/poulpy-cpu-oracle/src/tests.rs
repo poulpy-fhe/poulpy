@@ -1,13 +1,12 @@
 use poulpy_hal::{
     layouts::{ConjugateInvariant, Module, Ring, Standard},
-    prng::{ChaCha8, PRNGId},
     test_suite::convolution::{
         test_convolution, test_convolution_add, test_convolution_by_const, test_convolution_by_const_add,
         test_convolution_pairwise, test_convolution_sum,
     },
 };
 
-use crate::{FFT64Oracle, NTT4x30Oracle, Poseidon2, prng_parity::assert_prng_parity};
+use crate::{FFT64Oracle, NTT4x30Oracle};
 
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
@@ -17,25 +16,10 @@ mod conjugate_invariant;
 mod derived_scratch;
 mod dft_embedding;
 
-/// The oracle's sampling under each PRNG it instantiates, against the stream of that instance: ChaCha8 against
-/// the official one, Poseidon2 against its definition.
-#[test]
-fn test_prng_parity_oracle() {
-    for module in [
-        Module::<FFT64Oracle>::with_prng::<ChaCha8>(1024),
-        Module::<FFT64Oracle>::with_prng::<Poseidon2>(1024),
-    ] {
-        assert_prng_parity::<_, Standard>(&module);
-        assert_prng_parity::<_, ConjugateInvariant>(&module);
-    }
-    for module in [
-        Module::<NTT4x30Oracle>::with_prng::<ChaCha8>(1024),
-        Module::<NTT4x30Oracle>::with_prng::<Poseidon2>(1024),
-    ] {
-        assert_prng_parity::<_, Standard>(&module);
-        assert_prng_parity::<_, ConjugateInvariant>(&module);
-    }
-    assert_eq!(Module::<NTT4x30Oracle>::with_prng::<Poseidon2>(64).prng(), PRNGId::Poseidon2);
+crate::oracle_prng_test_suite! {
+    #[cfg(feature = "enable-poseidon2")] samples crate::Poseidon2;
+    test_prng_parity_oracle_fft64: FFT64Oracle;
+    test_prng_parity_oracle_ntt4x30: NTT4x30Oracle;
 }
 
 #[test]

@@ -22,8 +22,9 @@ use poulpy_hal::{
     source::{PrivateSeed, Source},
 };
 
+#[cfg(feature = "enable-poseidon2")]
+use crate::Poseidon2;
 use crate::{
-    Poseidon2,
     backend::Oracle,
     embed::{with_vec_znx, with_vec_znx_big},
     family::{DFTFamily, Int},
@@ -31,6 +32,8 @@ use crate::{
     normalize::{normalize, normalize_assign},
     ring::{self, OracleRing},
 };
+#[cfg(not(feature = "enable-poseidon2"))]
+use poulpy_hal::prng::refuse_prng;
 
 /// `res = X^p a` in `Z[X]/(X^n + 1)`.
 fn rotate(p: i64, res: &mut [i64], a: &[i64]) {
@@ -70,6 +73,9 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
             }
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
             PRNGId::Poseidon2 => {
                 <Self as HalSamplingImpl<Poseidon2, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
             }
@@ -299,6 +305,9 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
             PRNGId::Poseidon2 => {
                 <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
@@ -613,6 +622,9 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
             PRNGId::Poseidon2 => {
                 <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }

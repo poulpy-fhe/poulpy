@@ -30,17 +30,20 @@ env:
     poulpy-cpu-oracle/enable-mhe
     poulpy-cpu-oracle/enable-blas
     poulpy-cpu-oracle/enable-gbfv
+    poulpy-cpu-oracle/enable-poseidon2
     poulpy-cpu-portable/enable-core
     poulpy-cpu-portable/enable-ckks
     poulpy-cpu-portable/enable-bin-fhe
     poulpy-cpu-portable/enable-mhe
     poulpy-cpu-portable/enable-blas
     poulpy-cpu-portable/enable-gbfv
+    poulpy-cpu-portable/enable-poseidon2
     poulpy-cpu-rayon/enable-ckks
     poulpy-cpu-rayon/enable-bin-fhe
     poulpy-cpu-rayon/enable-mhe
     poulpy-cpu-rayon/enable-blas
     poulpy-cpu-rayon/enable-gbfv
+    poulpy-cpu-rayon/enable-poseidon2
     poulpy-bin-fhe/enable-bin-fhe
   AVX_FEATURES: >-
     poulpy-core/enable-core
@@ -54,6 +57,7 @@ env:
     poulpy-cpu-avx/enable-rayon
     poulpy-cpu-avx/enable-blas
     poulpy-cpu-avx/enable-gbfv
+    poulpy-cpu-avx/enable-poseidon2
     poulpy-bin-fhe/enable-bin-fhe
   AVX512_FEATURES: >-
     poulpy-core/enable-core
@@ -71,6 +75,7 @@ env:
     poulpy-cpu-avx512/enable-rayon
     poulpy-cpu-avx512/enable-blas
     poulpy-cpu-avx512/enable-gbfv
+    poulpy-cpu-avx512/enable-poseidon2
     poulpy-bin-fhe/enable-bin-fhe
   NEON_FEATURES: >-
     poulpy-core/enable-core
@@ -84,6 +89,7 @@ env:
     poulpy-cpu-arm/enable-rayon
     poulpy-cpu-arm/enable-blas
     poulpy-cpu-arm/enable-gbfv
+    poulpy-cpu-arm/enable-poseidon2
     poulpy-bin-fhe/enable-bin-fhe
 
 jobs:
@@ -140,6 +146,9 @@ jobs:
 
       - name: Format
         run: cargo fmt --all --check
+
+      - name: Check default CPU sampling without Poseidon2
+        run: cargo check -p poulpy-cpu-portable -p poulpy-cpu-oracle --tests
 
       - name: Check all non-AVX features
         run: cargo check --workspace --all-targets --features "$PORTABLE_FEATURES"
@@ -246,11 +255,11 @@ jobs:
         # Per-backend split of PORTABLE_FEATURES.
         include:
           - backend: portable
-            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv
+            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2
           - backend: oracle
-            features: enable-ckks enable-bin-fhe enable-blas enable-gbfv
+            features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2
           - backend: rayon
-            features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv
+            features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2
 
     env:
       CARGO_PROFILE_CI_DEBUG: 0
@@ -602,7 +611,7 @@ jobs:
         shell: bash
         run: |
           # The native feature set includes the emulated one, so one binary serves both modes.
-          cargo test -p poulpy-cpu-avx512 --lib --test determinism --profile ci --features enable-ifma,enable-rayon,enable-ckks,enable-bin-fhe,enable-blas,enable-gbfv \
+          cargo test -p poulpy-cpu-avx512 --lib --test determinism --profile ci --features enable-ifma,enable-rayon,enable-poseidon2,enable-ckks,enable-bin-fhe,enable-blas,enable-gbfv \
             --no-run --message-format=json-render-diagnostics |
             bash .github/scripts/test-shard.sh pack "$RUNNER_TEMP/tests"
           tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/tests.tar" tests
@@ -817,7 +826,7 @@ jobs:
         shell: bash
         # Exercise optional HAL, core and CKKS contract coverage and include constant-convolution kernel tests.
         run: |
-          command=(cargo test -p poulpy-cpu-arm --lib --profile ci --features enable-neon,enable-rayon,enable-ckks)
+          command=(cargo test -p poulpy-cpu-arm --lib --profile ci --features enable-neon,enable-rayon,enable-poseidon2,enable-ckks)
           filters=(tests::prng_parity:: test_vec_znx test_svp test_vmp test_convolution test_cnv
             test_word_compat test_transfer raw_transform_matches_contract convolution_by_const core_parity
             core_encryption glwe_copy ckks_parity)
