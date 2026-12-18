@@ -32,7 +32,8 @@ mod dot;
 mod fused;
 pub(crate) mod mat_vec_avx;
 mod module;
-use module::split_tables;
+use module::{packed_table, split_tables};
+mod packed;
 mod prim;
 #[cfg(feature = "enable-rayon")]
 mod rayon;
