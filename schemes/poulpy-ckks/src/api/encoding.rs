@@ -12,7 +12,10 @@ use num_traits::FloatConst;
 use poulpy_core::layouts::{IntPolyInfos, SlotsKind};
 #[cfg(feature = "capture")]
 use poulpy_hal::layouts::EncodedRole;
-use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
+use poulpy_hal::{
+    api::ModuleSource,
+    layouts::{Backend, Ring, ScratchArena, Standard},
+};
 
 use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout,
@@ -169,6 +172,43 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     {
         self.ckks_encode_all_slots_host_with_role(pt, re, im, EncodingRole::PLAINTEXT, scratch)
+    }
+
+    /// Standard-arena bytes of [`Self::ckks_encode_slots_checked_host_into`]: two buffers of `2 * slots` scalars.
+    fn ckks_encode_slots_checked_host_tmp_bytes(&self, slots: usize) -> usize {
+        crate::encoding::checked::ckks_encode_slots_checked_host_tmp_bytes::<BE, F>(slots)
+    }
+
+    /// Encodes every slot of a full-layout plaintext as [`Self::ckks_encode_all_slots_host_into`] does, then decodes it
+    /// and checks every slot component against its input. On a miss it rounds the coefficients again, each up with
+    /// probability its fractional part, from fixed seeds, so an input encodes to the same plaintext on every call and
+    /// backend. An input whose nearest rounding passes encodes as [`Self::ckks_encode_all_slots_host_into`] does.
+    ///
+    /// The bound is `sqrt(R·ln(4M)/2) / Δ` on each of the `M` slot components, with `R = m` on the `m` complex slots of
+    /// the standard ring and `R = 2m - 1` on the `m` real slots of the conjugate-invariant ring, where imaginary inputs
+    /// are discarded. Each redraw meets it with probability at least one half, whatever the input. The scalar must be
+    /// wide enough for the scale: its own rounding counts against the bound.
+    ///
+    /// Scratch: [`Self::ckks_encode_slots_checked_host_tmp_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// Before any write to `pt`: [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) for slot counts other
+    /// than the plaintext's or a layout other than [`SlotLayout::Full`], and `CKKSError::Internal` for an arena below
+    /// the scratch above. Then those of [`CKKSEncodingOps::ckks_encode_coeffs_into`], and `InvalidOperand` when no
+    /// draw meets the bound, `pt` then holding the last draw.
+    fn ckks_encode_slots_checked_host_into<P>(
+        &self,
+        pt: &mut P,
+        re: &[F],
+        im: &[F],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        Self: ModuleSource,
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
+    {
+        crate::encoding::checked::ckks_encode_slots_checked_host_into(self, pt, re, im, scratch)
     }
 
     /// Decodes a plaintext to host complex slots through one backend-native
