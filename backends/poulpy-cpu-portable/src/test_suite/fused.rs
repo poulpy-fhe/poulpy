@@ -324,14 +324,14 @@ where
     let wide = module.vec_znx_dft_alloc(n, 1, wide_size);
     let mut res = module.vec_znx_dft_alloc(n, 2, 4);
     let (key, a, b) = (matrix.to_backend_ref(), narrow.to_backend_ref(), wide.to_backend_ref());
-    let mut terms = [(&a, dsize, 3, &key); MAX_GADGET_TERMS + 1];
-    terms[MAX_GADGET_TERMS].0 = &b;
+    let term = |i| (if i == MAX_GADGET_TERMS { &b } else { &a }, dsize, 3, &key);
+    let count = MAX_GADGET_TERMS + 1;
     let words = gadget_products_tmp_bytes(wide_size, MAX_GADGET_TERMS * dsize, 1) / size_of::<u64>();
     let mut tmp = vec![u64::MAX; words];
     cast_slice_mut::<_, u8>(res.to_backend_mut().raw_mut()).fill(0x55);
     let before = cast_slice::<_, u8>(res.to_backend_ref().raw()).to_vec();
     let empty = panic_message(
-        || gadget_products::<BE, SerialTaskExecutor, Standard, BE>(&mut res.to_backend_mut(), 4, &[], &Fold::NONE, &mut tmp),
+        || gadget_products::<BE, SerialTaskExecutor, Standard, BE>(&mut res.to_backend_mut(), 4, 0, term, &Fold::NONE, &mut tmp),
         "accepted an empty input list",
     );
     assert_eq!(empty, "gadget product: no inputs");
@@ -341,7 +341,8 @@ where
             gadget_products::<BE, SerialTaskExecutor, Standard, BE>(
                 &mut res.to_backend_mut(),
                 4,
-                &terms,
+                count,
+                term,
                 &Fold::NONE,
                 &mut tmp[..words - 1],
             )
@@ -353,7 +354,7 @@ where
         cast_slice::<_, u8>(res.to_backend_ref().raw()) == before,
         "the first pass wrote res"
     );
-    gadget_products::<BE, SerialTaskExecutor, Standard, BE>(&mut res.to_backend_mut(), 4, &terms, &Fold::NONE, &mut tmp);
+    gadget_products::<BE, SerialTaskExecutor, Standard, BE>(&mut res.to_backend_mut(), 4, count, term, &Fold::NONE, &mut tmp);
     assert!(cast_slice::<_, u8>(res.to_backend_ref().raw()).iter().all(|&b| b == 0));
 }
 

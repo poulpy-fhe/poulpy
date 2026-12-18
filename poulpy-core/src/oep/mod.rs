@@ -114,7 +114,7 @@ pub use decryption::*;
 #[doc(hidden)]
 pub use derived::factored_evaluation::glwe_eval_factored_derived;
 #[doc(hidden)]
-pub use derived::keyswitching::gglwe_products_sum_derived;
+pub use derived::keyswitching::{gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived};
 pub use encryption::*;
 pub use external_product::*;
 pub use factored_evaluation::*;

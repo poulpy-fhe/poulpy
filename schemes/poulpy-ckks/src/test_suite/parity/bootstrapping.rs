@@ -419,6 +419,61 @@ fn keys_layout(
     }
 }
 
+/// A small S2C-first case for checking the switch batches and the layout reported by a prepared key set.
+pub struct FirstFactorCase<BE: Backend> {
+    pub ctx: BootstrappingContextPrepared<BE, f64>,
+    pub keys: BootstrappingKeysLayout,
+    pub input: CKKSLayout,
+    pub raise: CKKSLayout,
+    pub output: CKKSLayout,
+}
+
+/// Compile the smallest first factor covering `groups` rotations, with two limbs per digit.
+/// A non-power-of-two request keeps just those rotations to probe an incomplete batch in
+/// `ckks_mod_raise` and is only suitable for testing that step.
+pub fn first_factor_case<BE>(module: &Module<BE>, base2k: usize, groups: usize) -> FirstFactorCase<BE>
+where
+    BE: Backend,
+    Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+        + CKKSDFTOps<BE>
+        + CKKSDFTMatrixOps<BE, f64>
+        + CKKSEncodingOps<BE, f64>
+        + crate::api::CKKSRightOperandPreparedFactory<BE>,
+    Module<BE>: CKKSEncodingOps<BE, f64, ConjugateInvariant>,
+    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE> + LWEInfos,
+{
+    let n = module.n();
+    let log_n = n.ilog2() as usize;
+    let log_delta = 12;
+    let k_raise = log_delta + LOG_MSG_RATIO;
+    let depth = groups.next_power_of_two().ilog2() as usize;
+    let plan = plan(BootstrappingPipeline::S2CFirst, log_n - 1, true, false, Some(depth));
+    let k_in = plan.input_k(k_raise);
+    let k_boot = plan.bootstrap_k(k_raise + 2 * base2k, log_delta).next_multiple_of(base2k);
+    let mut ctx = compile_context::<BE, f64>(module, base2k.into(), &plan);
+    let factor = ctx.mod_raise.first_factor.as_mut().unwrap();
+    factor.switching.giant_steps.truncate(groups);
+    assert_eq!(factor.groups().count(), groups);
+    let params = CKKSTestParams {
+        n,
+        base2k,
+        dsize: 2,
+        ..crate::test_suite::BASE52_PARAMS_F64
+    };
+    let first = params.first_factor_key_layout(&plan, k_boot, k_raise).gglwe_layout();
+    let atk = key_layout(n, base2k, k_boot, 2, 1, 1);
+    let d2s = key_layout(n, base2k, k_in, 1, 1, 1);
+    let elements = plan.key_widths(log_n, k_boot, k_in, log_delta).rotation_keys.into_keys();
+    let layout = |k| ct_layout(n, base2k, k, log_delta, SlotsKind::Real);
+    FirstFactorCase {
+        ctx,
+        keys: keys_layout(elements, &atk, &d2s, &d2s, Some(&first), true),
+        input: layout(k_in),
+        raise: layout(k_raise),
+        output: layout(k_boot),
+    }
+}
+
 fn fixture_keys<BE, Rg: Ring>(
     module: &Module<BE>,
     plan: &BootstrappingPlan,

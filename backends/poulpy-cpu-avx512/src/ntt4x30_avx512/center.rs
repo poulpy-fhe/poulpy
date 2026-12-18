@@ -8,7 +8,10 @@
 use core::arch::x86_64::*;
 use poulpy_cpu_portable::kernels::{
     SendPtr,
-    ntt4x30::fused::{CENTERED_TERMS, Fold, GadgetTerm, LAZY, check_gadget_general, check_rank_one, general_worker_words, spans},
+    ntt4x30::fused::{
+        CENTERED_TERMS, Fold, GadgetTerm, LAZY, SUM_BLOCKS, SUM_OUTPUTS, check_gadget_general, check_rank_one,
+        general_worker_words, spans,
+    },
 };
 use poulpy_hal::execution::TaskExecutor;
 
@@ -101,7 +104,7 @@ impl Sink<'_> {
             if self.fold.accumulate {
                 v = add(v, dst);
             }
-            if let Some(limb) = self.fold.addend(self.n, self.res_cols, f) {
+            if let Some(limb) = self.fold.addend(self.res_cols, f) {
                 v = add(v, limb.as_ptr().add(16 * self.bp));
             }
             _mm512_storeu_si512(dst.cast(), v);
@@ -373,11 +376,6 @@ pub(super) fn general<E: TaskExecutor>(
         }
     });
 }
-
-/// Blocks of four coefficients one task of [`sum`] takes: its keys are read in one stretch per term.
-const SUM_BLOCKS: usize = 2;
-/// Outputs [`sum`] keeps per block between terms, on the stack.
-const SUM_OUTPUTS: usize = 64;
 
 /// [`general`] of several terms, checked by the caller: each task holds the sums of [`SUM_BLOCKS`] blocks and up to
 /// [`SUM_OUTPUTS`] outputs while it reads one term's key after the other, reducing them before they could exceed

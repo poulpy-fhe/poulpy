@@ -224,7 +224,7 @@ pub fn runner_glwe_keyswitch_dft_sum<BE, M: Measurement, const COMPOSED: bool>(
                     module.glwe_keyswitch_dft_add(&mut dst, ct, key, &mut scratch.borrow());
                 }
             } else {
-                module.glwe_keyswitch_dft_sum(&mut dst, &inputs.each_ref(), &views.each_ref(), false, &mut scratch.borrow());
+                module.glwe_keyswitch_dft_sum(&mut dst, &inputs.each_ref(), &views.each_ref(), &mut scratch.borrow());
             }
             module.synchronize();
         };

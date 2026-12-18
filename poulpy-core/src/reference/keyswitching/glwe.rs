@@ -22,7 +22,7 @@ use crate::{
         precision_limbs,
     },
     layouts::{
-        GGLWEInfos, GGLWEPreparedBackendRef, GLWEInfos, GLWEToBackendRef, LWEInfos, TorusPrecision,
+        GGLWEInfos, GGLWEPreparedBackendRef, GLWEInfos, GLWEToBackendRef, LWEInfos, TorusPrecision, assert_gglwe_product_fused,
         assert_glwe_keyswitch_dft_sum, assert_key_covers, assert_no_row_offset, check_keyswitch_dft_operands,
         gadget_product_limbs,
     },
@@ -64,8 +64,10 @@ where
         K: GGLWEInfos,
     {
         let canonical: usize = BE::scratch_aligned(BE::vec_znx_bytes_of(key_infos.n().as_usize(), mask_cols + 1, a_size));
+        let fill = glwe_keyswitch_dft_fill_tmp_bytes(self, mask_cols, res_size, a_size, key_infos);
         canonical
-            + glwe_keyswitch_dft_fill_tmp_bytes(self, mask_cols, res_size, a_size, key_infos).max(self.glwe_normalize_tmp_bytes())
+            .checked_add(fill.max(self.glwe_normalize_tmp_bytes()))
+            .expect("glwe_keyswitch_dft: scratch size overflows usize")
     }
 
     fn glwe_keyswitch_internal_tmp_bytes<R, A, K>(&self, res_infos: &R, a_infos: &A, key_infos: &K) -> usize
@@ -182,7 +184,8 @@ where
 {
     let n = operand_degree(module.n(), &[a_infos.n(), key_infos.n()]);
     let (mask_cols, a_size) = (a_infos.rank().as_usize(), a_infos.size());
-    let (operand_size, operand, transform) = glwe_keyswitch_operand_tmp_bytes(module, n, mask_cols, a_size, key_infos);
+    let (operand_size, operand, transform) =
+        glwe_keyswitch_operand_tmp_bytes(module, n, mask_cols, a_infos.k(), a_size, key_infos);
     let canonical = BE::scratch_aligned(BE::vec_znx_bytes_of(n, mask_cols + 1, a_size))
         .checked_add(module.glwe_normalize_tmp_bytes().max(transform))
         .expect("glwe_keyswitch_dft_sum: scratch size overflows usize");
@@ -261,12 +264,15 @@ where
 {
     let n = operand_degree(module.n(), &[a_infos.n(), key_infos.n()]);
     let (mask_cols, a_size) = (a_infos.rank().as_usize(), a_infos.size());
-    let (operand_size, operand, transform) = glwe_keyswitch_operand_tmp_bytes(module, n, mask_cols, a_size, key_infos);
+    let (operand_size, operand, transform) =
+        glwe_keyswitch_operand_tmp_bytes(module, n, mask_cols, a_infos.k(), a_size, key_infos);
     let product = BE::gglwe_product_fused_tmp_bytes(module, res_size, res_size, operand_size, key_infos);
+    let fill = BE::scratch_aligned(operand)
+        .checked_add(transform.max(product))
+        .expect("glwe_keyswitch_dft_add: scratch size overflows usize");
     BE::scratch_aligned(BE::vec_znx_bytes_of(n, mask_cols + 1, a_size))
-        + module
-            .glwe_normalize_tmp_bytes()
-            .max(BE::scratch_aligned(operand) + transform.max(product))
+        .checked_add(module.glwe_normalize_tmp_bytes().max(fill))
+        .expect("glwe_keyswitch_dft_add: scratch size overflows usize")
 }
 
 /// Reference of [`GLWEKeyswitchImpl::glwe_keyswitch_dft_add`](crate::oep::GLWEKeyswitchImpl::glwe_keyswitch_dft_add),
@@ -325,12 +331,18 @@ where
     M: GLWEKeyswitchInternal<BE, Rg>,
     K: GGLWEInfos,
 {
+    // This size-only query assumes full input limbs.
+    let a_k = a_size
+        .checked_mul(key_infos.base2k().as_usize())
+        .and_then(|bits| u32::try_from(bits).ok())
+        .map(TorusPrecision)
+        .expect("glwe_keyswitch_dft: input precision overflows u32");
     let (operand_size, operand, transform) =
-        glwe_keyswitch_operand_tmp_bytes(module, key_infos.n().as_usize(), mask_cols, a_size, key_infos);
+        glwe_keyswitch_operand_tmp_bytes(module, key_infos.n().as_usize(), mask_cols, a_k, a_size, key_infos);
+    let product = module.gglwe_product_dft_tmp_bytes_reference(res_size, operand_size, key_infos);
     operand
-        + module
-            .gglwe_product_dft_tmp_bytes_reference(res_size, operand_size, key_infos)
-            .max(transform)
+        .checked_add(product.max(transform))
+        .expect("glwe_keyswitch_dft: scratch size overflows usize")
 }
 
 /// The operand of a key switch of `a_size` limbs at degree `n`: its limbs, its DFT carve and the scratch of its transform.
@@ -338,6 +350,7 @@ fn glwe_keyswitch_operand_tmp_bytes<BE, M, K, Rg: Ring>(
     module: &M,
     n: usize,
     mask_cols: usize,
+    a_k: TorusPrecision,
     a_size: usize,
     key_infos: &K,
 ) -> (usize, usize, usize)
@@ -346,9 +359,7 @@ where
     M: GLWEKeyswitchInternal<BE, Rg>,
     K: GGLWEInfos,
 {
-    // Sized for an input of `a_size` full limbs, an upper bound of its precision.
     let (base2k, k_digit, dnum) = (key_infos.base2k(), key_infos.k_digit(), key_infos.dnum());
-    let a_k = TorusPrecision((a_size * base2k.as_usize()) as u32);
     let operand_size: usize = gglwe_gadget_input_size(base2k, k_digit, dnum, a_k, a_size);
     (
         operand_size,
@@ -408,7 +419,9 @@ where
                     key_size,
                     PrepareHint::OneShot,
                 ));
-            dense + product
+            dense
+                .checked_add(product)
+                .expect("gglwe_product_dft: scratch size overflows usize")
         }
     }
 
@@ -636,9 +649,12 @@ where
     let n = operand_degree(module.n(), &[key_infos.n()]);
     let cols: usize = (key_infos.rank_out() + 1).into();
     BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, cols, product_size))
-        + module
-            .gglwe_product_dft_tmp_bytes_reference(product_size, a_size, key_infos)
-            .max(module.vec_znx_dft_automorphism_add_with_plan_tmp_bytes(res_size, product_size))
+        .checked_add(
+            module
+                .gglwe_product_dft_tmp_bytes_reference(product_size, a_size, key_infos)
+                .max(module.vec_znx_dft_automorphism_add_with_plan_tmp_bytes(res_size, product_size)),
+        )
+        .expect("gglwe_product_fused: scratch size overflows usize")
 }
 
 #[doc(hidden)]
@@ -668,11 +684,9 @@ pub fn gglwe_product_fused_reference<BE, M, Rg: Ring>(
         + VecZnxGadgetDecomposeTmpBytes,
 {
     use poulpy_hal::layouts::VecZnxDftToBackendRef;
-    crate::layouts::assert_gglwe_product("gglwe_product_fused", res, product_size, a, key, addends);
-    assert!(
-        scratch.available() >= gglwe_product_fused_tmp_bytes_reference(module, res.size(), product_size, a.size(), key),
-        "gglwe_product_fused: scratch below its query"
-    );
+    assert_gglwe_product_fused(res, product_size, a, key, addends, scratch, || {
+        gglwe_product_fused_tmp_bytes_reference(module, res.size(), product_size, a.size(), key)
+    });
     let cols = res.cols();
     let (mut product, mut scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(res.n(), cols, product_size);
     module.gglwe_product_dft_reference(&mut product, a, key, term_count, &mut scratch_1.borrow());
@@ -714,7 +728,10 @@ where
     let apply = module.vmp_apply_dft_to_dft_tmp_bytes(res_size, digit_size, pmat_rows, pmat_cols_in, pmat_cols_out, pmat_size);
     let accumulate =
         module.vmp_apply_dft_to_dft_add_tmp_bytes(res_size, digit_size, pmat_rows, pmat_cols_in, pmat_cols_out, pmat_size);
-    module.vec_znx_dft_bytes_of(module.n(), a_cols, digit_size) + apply.max(accumulate)
+    module
+        .vec_znx_dft_bytes_of(module.n(), a_cols, digit_size)
+        .checked_add(apply.max(accumulate))
+        .expect("gglwe_product_digits_strided: scratch size overflows usize")
 }
 
 /// Canonical GGLWE product over interleaved gadget digits: digit `di` gathers

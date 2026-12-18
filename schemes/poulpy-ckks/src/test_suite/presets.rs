@@ -61,7 +61,10 @@ use crate::{
         assert_canonical_at_k, assert_ckks_error, assert_invalid_operand, ckks_spec, precision_stats, refused_before_scratch,
         test_vector_1,
     },
-    test_suite::parity::helpers::{fixture_ciphertext, poisoned_scratch, snapshot, with_scratch},
+    test_suite::parity::{
+        first_factor_case,
+        helpers::{fixture_ciphertext, poisoned_scratch, snapshot, with_scratch},
+    },
 };
 
 /// Plaintext budget bits (above `log_delta`) used to measure the output precision.
@@ -2349,10 +2352,11 @@ impl<BE: Backend> CKKSModRaiseInfos<BE> for RaiseWithFactor<'_, BE> {
     }
 }
 
-/// The mask, its view, the merged factor and the gap refuse with a typed error, before the arena check on an arena of no
-/// byte: a context of another pipeline or ring, under EvalRound+ or a LUT, or that evaluates no factor, a mask or kernels
-/// of another shape, or off the subring, a mask of another factor or plan, a gap off the slots of the transforms, a sparse
-/// plan without its gap, and a raise of a gap without what it reads. The arena check comes last.
+/// The raise and the bootstrap refuse replaced first-factor keys on the arena sized by the original layout.
+/// On an empty arena the mask, its view, the merged factor and the gap refuse a context of another pipeline or ring,
+/// under EvalRound+ or a LUT, or that evaluates no factor, a mask or kernels of another shape, or off the subring,
+/// a mask of another factor or plan, a gap off the slots of the transforms, a sparse plan without its gap, and
+/// a raise of a gap without what it reads. The typed refusal comes before the arena check.
 pub fn test_ckks_coeffs_mask_rejects_invalid_inputs<BE>()
 where
     BE: TestContextBackend + CKKSModUpFirstFactorImpl + HostStaged,
@@ -2364,6 +2368,42 @@ where
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + LWEInfos,
     GLWETensorKeyPrepared<BE::OwnedBuf, BE>: GLWETensorKeyPreparedToBackendRef<BE> + GGLWEInfos,
 {
+    // Both bundles use the same dense and ephemeral secrets, and the same total gadget
+    // precision. Replacing the return keys still invalidates the cached scratch layout.
+    {
+        let module = &Module::<BE>::new(64);
+        let case = first_factor_case(module, 52, 2);
+        let mut sk = module.glwe_secret_alloc_from_infos(&case.output.glwe_layout);
+        module.glwe_secret_fill_ternary_hw(&mut sk, 48, &mut Source::new([42; 32]));
+        let prepare = |layout: &BootstrappingKeysLayout| {
+            let generated = generate_ci_keys(module, &case.ctx, &sk, layout);
+            prepare_keys_ci(module, &generated, layout)
+        };
+        let mut old = case.keys.clone();
+        let key = old.first_factor_key.as_mut().unwrap();
+        key.k_digit.0 /= 2;
+        key.dnum.0 *= 2;
+        assert_eq!(key.k(), case.keys.first_factor_key.unwrap().k());
+        let mut keys = prepare(&old);
+        keys.first_factor_keys = prepare(&case.keys).first_factor_keys;
+        let cached = keys.keys_layout().unwrap();
+        assert_eq!(cached.first_factor_key, old.first_factor_key);
+        let mut src = fixture_ciphertext(module, &case.raise, 107);
+        let mut dst = fixture_ciphertext(module, &case.output, 109);
+        let input = fixture_ciphertext(module, &case.input, 113);
+        let snapshot = |ct: &CKKSCiphertextOwned<BE>| snapshot::<BE, _, Standard>(ct);
+        let before = (snapshot(&src), snapshot(&dst), snapshot(&input));
+        let reason = "first-factor keys differ from their reported layout";
+        let bytes = module.ckks_mod_raise_tmp_bytes(&dst, &src, &case.ctx, cached);
+        let err = with_scratch::<BE, _>(bytes, |s| module.ckks_mod_raise(&mut dst, &mut src, &case.ctx, &keys, s)).unwrap_err();
+        assert_invalid_operand("replaced return keys", &err, "ckks_mod_raise", reason);
+        assert_eq!((snapshot(&src), snapshot(&dst), snapshot(&input)), before);
+        let bytes = module.ckks_bootstrap_tmp_bytes(&dst, &input, &case.ctx, cached);
+        let err = with_scratch::<BE, _>(bytes, |s| module.ckks_bootstrap(&mut dst, &input, &case.ctx, &keys, s)).unwrap_err();
+        assert_invalid_operand("replaced return keys", &err, "ckks_bootstrap", reason);
+        assert_eq!((snapshot(&src), snapshot(&dst), snapshot(&input)), before);
+    }
+
     let run = StepsRun::<BE>::new(crate::presets::bootstrapping::insecure_n11_d35_k180_p20_s2c().unwrap());
     let (module, preset, context) = (&run.module, &run.preset, &run.context);
     let n = preset.n();

@@ -11,9 +11,10 @@
 //! switching key whose rows sit `k_offset` bits lower
 //! ([`poulpy_core::layouts::GGLWEInfos::k_offset`]): the switch reads the term's
 //! digits as balanced integers and lowers them to the bottom of the raised
-//! width, which is the raise. The products of all terms are summed in the
-//! transform domain ([`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_sum`]) and
-//! rounded once. Under sparse-secret encapsulation the raise secret is the
+//! width, which is the raise. [`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_sum`]
+//! sums the first batch in the transform domain and
+//! [`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_sum_add`] adds any further batches
+//! before the single rounding. Under sparse-secret encapsulation the raise secret is the
 //! sparse one, and these switches replace the sparse-to-dense one.
 
 use std::mem::swap;
@@ -487,13 +488,15 @@ where
                 module.vec_znx_add_assign(&mut bodies, 0, grouped.to_backend_ref().data(), 0);
             }
             if switch_keys.len() == batch || index + 1 == groups {
-                module.glwe_keyswitch_dft_sum(
-                    &mut acc.to_backend_mut(),
-                    &ArrayVec::<_, MAX_KEYSWITCH_BATCH>::from_iter(switched[..switch_keys.len()].iter()),
-                    &ArrayVec::<_, MAX_KEYSWITCH_BATCH>::from_iter(switch_keys.iter()),
-                    index >= batch,
-                    &mut scratch.borrow(),
-                );
+                {
+                    let inputs = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::from_iter(switched[..switch_keys.len()].iter());
+                    let keys = ArrayVec::<_, MAX_KEYSWITCH_BATCH>::from_iter(switch_keys.iter());
+                    if index < batch {
+                        module.glwe_keyswitch_dft_sum(&mut acc.to_backend_mut(), &inputs, &keys, &mut scratch.borrow());
+                    } else {
+                        module.glwe_keyswitch_dft_sum_add(&mut acc.to_backend_mut(), &inputs, &keys, &mut scratch.borrow());
+                    }
+                }
                 switch_keys.clear();
             }
         }

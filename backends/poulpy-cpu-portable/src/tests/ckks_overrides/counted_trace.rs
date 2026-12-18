@@ -36,7 +36,6 @@ poulpy_core::impl_ggsw_external_product_derived_full!(CKKSOverrideFFT64, Standar
 poulpy_core::impl_ggsw_keyswitch_derived_full!(CKKSOverrideFFT64, Standard);
 poulpy_core::impl_automorphism_reference_full!(CKKSOverrideFFT64, Standard);
 poulpy_core::impl_glwe_external_product_reference_full!(CKKSOverrideFFT64, Standard);
-poulpy_core::impl_glwe_keyswitch_reference_full!(CKKSOverrideFFT64, Standard);
 poulpy_core::impl_glwe_linear_transformation_reference_full!(CKKSOverrideFFT64, Standard);
 poulpy_core::impl_glwe_tensoring_reference_full!(CKKSOverrideFFT64, Standard);
 

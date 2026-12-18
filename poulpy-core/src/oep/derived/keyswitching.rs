@@ -252,7 +252,8 @@ mod gglwe_product {
 
     use crate::{
         layouts::{
-            GGLWEInfos, assert_gglwe_product_idft_normalize, assert_gglwe_products_sum, prepared::GGLWEPreparedBackendRef,
+            GGLWEInfos, GGLWELayout, assert_gglwe_product_idft_normalize, assert_gglwe_products_sum,
+            prepared::GGLWEPreparedBackendRef,
         },
         oep::GGLWEProductDigitsStridedImpl,
     };
@@ -327,7 +328,8 @@ mod gglwe_product {
 
     /// Scratch of [`gglwe_products_sum_derived`]: that of one [`GGLWEProductDigitsStridedImpl::gglwe_product_fused`],
     /// whatever the count.
-    pub(crate) fn gglwe_products_sum_tmp_bytes_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, K: GGLWEInfos, Rg: Ring>(
+    #[doc(hidden)]
+    pub fn gglwe_products_sum_tmp_bytes_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, K: GGLWEInfos, Rg: Ring>(
         module: &Module<BE>,
         res_size: usize,
         product_size: usize,
@@ -338,7 +340,8 @@ mod gglwe_product {
     }
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_fused`] of each term in order, the first storing or adding as
-    /// `accumulate` says and the others adding, every term and the scratch checked before the first write.
+    /// `accumulate` says and the others adding. A wrapping override checks its full query first, then
+    /// provides [`gglwe_products_sum_tmp_bytes_derived`] here after carving its own workspace.
     #[allow(clippy::too_many_arguments)]
     pub fn gglwe_products_sum_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
         module: &Module<BE>,
@@ -350,7 +353,34 @@ mod gglwe_product {
         accumulate: bool,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        assert_gglwe_products_sum(module, res, product_size, a, keys, scratch);
+        gglwe_products_sum_with_query(
+            module,
+            res,
+            product_size,
+            a,
+            keys,
+            term_count,
+            accumulate,
+            scratch,
+            gglwe_products_sum_tmp_bytes_derived::<BE, _, Rg>,
+        );
+    }
+
+    /// The trait default checks the selected query, even if a backend overrides only that query.
+    /// The exported fallback checks its own budget on the scratch left by the override.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn gglwe_products_sum_with_query<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+        module: &Module<BE>,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        product_size: usize,
+        a: &[&VecZnxDftBackendRef<'_, BE, Rg>],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        term_count: usize,
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, BE>,
+        query: impl FnOnce(&Module<BE>, usize, usize, usize, &GGLWELayout) -> usize,
+    ) {
+        assert_gglwe_products_sum(module, res, product_size, a, keys, scratch, query);
         for (t, (&a, &key)) in a.iter().zip(keys).enumerate() {
             BE::gglwe_product_fused(
                 module,
