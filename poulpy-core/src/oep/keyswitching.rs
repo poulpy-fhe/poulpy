@@ -113,6 +113,63 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
         scratch: &mut ScratchArena<'_, Self>,
     );
 
+    /// Scratch bytes of [`Self::gglwe_products_sum`] for a destination of `res_size` limbs, a product of
+    /// `product_size` limbs and `count` operands of at most `a_size` limbs against keys of the layout of `key_infos`.
+    /// Default body: that of one [`Self::gglwe_product_fused`].
+    fn gglwe_products_sum_tmp_bytes<K>(
+        module: &Module<Self>,
+        res_size: usize,
+        product_size: usize,
+        count: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        K: GGLWEInfos,
+    {
+        let _ = count;
+        crate::oep::derived::keyswitching::gglwe_products_sum_tmp_bytes_derived::<Self, _, Rg>(
+            module,
+            res_size,
+            product_size,
+            a_size,
+            key_infos,
+        )
+    }
+
+    /// The sum of the gadget products of several operands, each against its own key:
+    ///
+    /// `res = Σ_t a_t x key_t`, or `res += ...` with `accumulate`,
+    ///
+    /// over `product_size` limbs, at most `res.size()`, as [`Self::gglwe_product_fused`] stores a
+    /// product without addends or automorphism, each for `term_count` accumulated products. Takes
+    /// at least one term.
+    ///
+    /// Default body: `gglwe_products_sum_derived`, [`Self::gglwe_product_fused`] of each term in
+    /// order, the first storing or adding as `accumulate` says and the others adding, every term
+    /// and the scratch checked before the first write. Overrides must reproduce it bit for bit
+    /// within [`Self::gglwe_products_sum_tmp_bytes`].
+    #[allow(clippy::type_complexity)]
+    fn gglwe_products_sum(
+        module: &Module<Self>,
+        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        product_size: usize,
+        terms: &[(&VecZnxDftBackendRef<'_, Self, Rg>, &GGLWEPreparedBackendRef<'_, Self, Rg>)],
+        term_count: usize,
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        crate::oep::derived::keyswitching::gglwe_products_sum_derived(
+            module,
+            res,
+            product_size,
+            terms,
+            term_count,
+            accumulate,
+            scratch,
+        )
+    }
+
     /// Scratch bytes of [`Self::gglwe_products_from_dft`] for `count` sources of rank `rank` and
     /// at most `source_size` limbs.
     fn gglwe_products_from_dft_tmp_bytes<K>(
@@ -234,13 +291,14 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
 /// The step hooks of [`GGLWEProductDigitsStridedImpl`] (`gglwe_product_fused`,
 /// `gglwe_product_idft_normalize`, `gglwe_products_from_dft` and their queries) forwarding to
 /// their reference bodies,
-/// for an `impl` block that writes the rest of the family by hand.
+/// for an `impl` block that writes the rest of the family by hand; `($ring, without_fused)` leaves
+/// out `gglwe_product_fused` and its query too.
 ///
 /// `$ring` is the ring of the enclosing `GGLWEProductDigitsStridedImpl<$ring>` impl: `Rg` in a
 /// ring-generic `unsafe impl<Rg: Ring> GGLWEProductDigitsStridedImpl<Rg> for MyBackend`.
 #[macro_export]
 macro_rules! impl_gglwe_product_digits_strided_reference {
-    ($ring:ty) => {
+    (@fused $ring:ty) => {
         fn gglwe_product_fused_tmp_bytes<K>(
             module: &::poulpy_hal::layouts::Module<Self>,
             res_size: usize,
@@ -285,7 +343,12 @@ macro_rules! impl_gglwe_product_digits_strided_reference {
                 scratch,
             )
         }
-
+    };
+    ($ring:ty) => {
+        $crate::impl_gglwe_product_digits_strided_reference!(@fused $ring);
+        $crate::impl_gglwe_product_digits_strided_reference!($ring, without_fused);
+    };
+    ($ring:ty, without_fused) => {
         fn gglwe_product_idft_normalize_tmp_bytes<K>(
             module: &::poulpy_hal::layouts::Module<Self>,
             res_size: usize,
@@ -539,6 +602,49 @@ pub unsafe trait GLWEKeyswitchImpl<Rg: Ring = Standard>: Backend {
         scratch: &mut ScratchArena<'_, Self>,
     ) where
         A: GLWEToBackendRef<Self, Rg> + GLWEInfos;
+
+    /// Scratch bound of [`Self::glwe_keyswitch_dft_sum`] for `count` inputs; may report less than the reference,
+    /// never less than the body takes. Default body: that of the default
+    /// [`Self::glwe_keyswitch_dft_sum`], the larger of [`Self::glwe_keyswitch_dft_tmp_bytes`] and
+    /// [`Self::glwe_keyswitch_dft_add_tmp_bytes`].
+    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(
+        module: &Module<Self>,
+        res_size: usize,
+        count: usize,
+        a_infos: &A,
+        key_infos: &K,
+    ) -> usize
+    where
+        A: GLWEInfos,
+        K: GGLWEInfos,
+    {
+        let _ = count;
+        crate::oep::derived::keyswitching::glwe_keyswitch_dft_sum_tmp_bytes_derived::<Self, _, _, Rg>(
+            module, res_size, a_infos, key_infos,
+        )
+    }
+
+    /// The sum over `terms` of the products of [`Self::glwe_keyswitch_dft`]: reproduces
+    /// [`glwe_keyswitch_dft_sum_reference`](crate::reference::keyswitching::GLWEKeyswitchReference::glwe_keyswitch_dft_sum_reference),
+    /// [`Self::glwe_keyswitch_dft`] of the first input and [`Self::glwe_keyswitch_dft_add`] of each other, bit for bit
+    /// under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within [`Self::glwe_keyswitch_dft_sum_tmp_bytes`],
+    /// every input and the scratch checked before the first write.
+    ///
+    /// Default body: `glwe_keyswitch_dft_sum_derived`, that composition; the reference, which
+    /// [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full) forwards to, lays out the
+    /// operands of every input and sums their products with
+    /// [`GGLWEProductDigitsStridedImpl::gglwe_products_sum`].
+    #[allow(clippy::type_complexity)]
+    fn glwe_keyswitch_dft_sum<A>(
+        module: &Module<Self>,
+        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        terms: &[(&A, &GGLWEPreparedBackendRef<'_, Self, Rg>)],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        A: GLWEToBackendRef<Self, Rg> + GLWEInfos,
+    {
+        crate::oep::derived::keyswitching::glwe_keyswitch_dft_sum_derived::<Self, _, Rg>(module, res, terms, scratch)
+    }
 }
 
 /// Backend-provided GGLWE key-switching operations.
@@ -802,6 +908,35 @@ macro_rules! impl_glwe_keyswitch_reference_full {
             {
                 $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_add_reference(
                     module, res, a, key, scratch,
+                )
+            }
+
+            fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res_size: usize,
+                count: usize,
+                a_infos: &A,
+                key_infos: &K,
+            ) -> usize
+            where
+                A: $crate::layouts::GLWEInfos,
+                K: $crate::layouts::GGLWEInfos,
+            {
+                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_sum_tmp_bytes_reference(
+                    module, res_size, count, a_infos, key_infos,
+                )
+            }
+
+            fn glwe_keyswitch_dft_sum<A>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
+                terms: &[(&A, &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, $be, $ring>)],
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
+            ) where
+                A: $crate::layouts::GLWEToBackendRef<$be, $ring> + $crate::layouts::GLWEInfos,
+            {
+                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_sum_reference(
+                    module, res, terms, scratch,
                 )
             }
         }

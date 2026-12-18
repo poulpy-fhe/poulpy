@@ -100,6 +100,25 @@ impl_keyswitching_delegate!(
     {
         BE::glwe_keyswitch_dft_add(self, res, a, key, scratch)
     }
+
+    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(&self, res_size: usize, count: usize, a_infos: &A, key_infos: &K) -> usize
+    where
+        A: GLWEInfos,
+        K: GGLWEInfos,
+    {
+        BE::glwe_keyswitch_dft_sum_tmp_bytes(self, res_size, count, a_infos, key_infos)
+    }
+
+    fn glwe_keyswitch_dft_sum<A>(
+        &self,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+    {
+        BE::glwe_keyswitch_dft_sum(self, res, terms, scratch)
+    }
 );
 
 impl_keyswitching_delegate!(

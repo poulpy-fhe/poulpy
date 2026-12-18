@@ -72,6 +72,26 @@ pub trait GLWEKeyswitch<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
+
+    /// Scratch of [`Self::glwe_keyswitch_dft_sum`] for an accumulator of `res_size` limbs and
+    /// `count` inputs of the layout of `a_infos`, against keys of the layout of `key_infos`.
+    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(&self, res_size: usize, count: usize, a_infos: &A, key_infos: &K) -> usize
+    where
+        A: GLWEInfos,
+        K: GGLWEInfos;
+
+    /// The products of [`Self::glwe_keyswitch_dft`] of several inputs, each against its own
+    /// key, summed into `res`: [`Self::glwe_keyswitch_dft`] of the first input, then
+    /// [`Self::glwe_keyswitch_dft_add`] of each other, bit for bit, in one call that a backend
+    /// may compute in one pass. Takes at least one input.
+    #[allow(clippy::type_complexity)]
+    fn glwe_keyswitch_dft_sum<A>(
+        &self,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
 }
 
 pub trait GGLWEKeyswitch<BE: Backend, Rg: Ring = Standard> {

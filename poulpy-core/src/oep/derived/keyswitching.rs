@@ -251,7 +251,7 @@ mod gglwe_product {
     };
 
     use crate::{
-        layouts::{assert_gglwe_product_idft_normalize, prepared::GGLWEPreparedBackendRef},
+        layouts::{GGLWEInfos, assert_gglwe_product, assert_gglwe_product_idft_normalize, prepared::GGLWEPreparedBackendRef},
         oep::GGLWEProductDigitsStridedImpl,
     };
 
@@ -322,5 +322,108 @@ mod gglwe_product {
             );
         }
     }
+
+    /// Scratch of [`gglwe_products_sum_derived`]: that of one [`GGLWEProductDigitsStridedImpl::gglwe_product_fused`],
+    /// whatever the count.
+    pub(crate) fn gglwe_products_sum_tmp_bytes_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, K: GGLWEInfos, Rg: Ring>(
+        module: &Module<BE>,
+        res_size: usize,
+        product_size: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize {
+        BE::gglwe_product_fused_tmp_bytes(module, res_size, product_size, a_size, key_infos)
+    }
+
+    /// [`GGLWEProductDigitsStridedImpl::gglwe_product_fused`] of each term in order, the first storing or adding as
+    /// `accumulate` says and the others adding, every term and the scratch checked before the first write.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn gglwe_products_sum_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+        module: &Module<BE>,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        product_size: usize,
+        terms: &[(&VecZnxDftBackendRef<'_, BE, Rg>, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        term_count: usize,
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) {
+        assert!(!terms.is_empty(), "gglwe_products_sum: no terms");
+        let mut need = 0;
+        for &(a, key) in terms {
+            assert_gglwe_product("gglwe_products_sum", res, product_size, a, key, &[]);
+            need = need.max(BE::gglwe_product_fused_tmp_bytes(
+                module,
+                res.size(),
+                product_size,
+                a.size(),
+                key,
+            ));
+        }
+        assert!(scratch.available() >= need, "gglwe_products_sum: scratch below its query");
+        for (t, &(a, key)) in terms.iter().enumerate() {
+            BE::gglwe_product_fused(
+                module,
+                res,
+                product_size,
+                a,
+                key,
+                term_count,
+                &[],
+                None,
+                accumulate || t > 0,
+                scratch,
+            );
+        }
+    }
 }
 pub(crate) use gglwe_product::*;
+
+mod glwe_sum {
+    use poulpy_hal::layouts::{Module, Ring, ScratchArena, VecZnxDftBackendMut};
+
+    use crate::{
+        layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendRef, prepared::GGLWEPreparedBackendRef},
+        oep::GLWEKeyswitchImpl,
+        reference::keyswitching::glwe::check_keyswitch_dft_operands,
+    };
+
+    /// Scratch of [`glwe_keyswitch_dft_sum_derived`]: one switch's.
+    pub(crate) fn glwe_keyswitch_dft_sum_tmp_bytes_derived<BE: GLWEKeyswitchImpl<Rg>, A: GLWEInfos, K: GGLWEInfos, Rg: Ring>(
+        module: &Module<BE>,
+        res_size: usize,
+        a_infos: &A,
+        key_infos: &K,
+    ) -> usize {
+        BE::glwe_keyswitch_dft_tmp_bytes(module, res_size, a_infos, key_infos)
+            .max(BE::glwe_keyswitch_dft_add_tmp_bytes(module, res_size, a_infos, key_infos))
+    }
+
+    /// [`GLWEKeyswitchImpl::glwe_keyswitch_dft`] of the first input and
+    /// [`GLWEKeyswitchImpl::glwe_keyswitch_dft_add`] of each other, every input and the scratch
+    /// checked before the first write.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn glwe_keyswitch_dft_sum_derived<BE: GLWEKeyswitchImpl<Rg>, A, Rg: Ring>(
+        module: &Module<BE>,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+    {
+        assert!(!terms.is_empty(), "glwe_keyswitch_dft_sum: no inputs");
+        let mut need = 0;
+        for &(a, key) in terms {
+            check_keyswitch_dft_operands(module, res, a, key);
+            need = need.max(glwe_keyswitch_dft_sum_tmp_bytes_derived(module, res.size(), a, key));
+        }
+        assert!(scratch.available() >= need, "glwe_keyswitch_dft_sum: scratch below its query");
+        for (t, &(a, key)) in terms.iter().enumerate() {
+            if t == 0 {
+                BE::glwe_keyswitch_dft(module, res, a, key, scratch);
+            } else {
+                BE::glwe_keyswitch_dft_add(module, res, a, key, scratch);
+            }
+        }
+    }
+}
+pub(crate) use glwe_sum::*;

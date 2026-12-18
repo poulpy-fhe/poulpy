@@ -291,10 +291,101 @@ macro_rules! impl_digits_strided {
                 );
                 let words = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, workers) / size_of::<u64>();
                 let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), words);
-                fused::gadget_product::<NTT4x30Avx512, RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat, tmp);
+                let size = res.size();
+                fused::gadget_product::<NTT4x30Avx512, RayonTaskExecutor, $ring, Self>(
+                    res,
+                    size,
+                    a,
+                    dsize,
+                    product_limbs,
+                    pmat,
+                    &fused::Fold::NONE,
+                    tmp,
+                );
             }
 
-            ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring);
+            fn gglwe_product_fused_tmp_bytes<K>(
+                module: &Module<Self>,
+                res_size: usize,
+                product_size: usize,
+                a_size: usize,
+                key_infos: &K,
+            ) -> usize
+            where
+                K: poulpy_core::layouts::GGLWEInfos,
+            {
+                <Module<Self> as poulpy_core::reference::keyswitching::GGLWEProductDigitsStridedReference<Self, $ring>>::gglwe_product_fused_tmp_bytes_reference(
+                    module,
+                    res_size,
+                    product_size,
+                    a_size,
+                    key_infos,
+                )
+            }
+
+            fn gglwe_product_fused(
+                module: &Module<Self>,
+                res: &mut VecZnxDftBackendMut<'_, Self, $ring>,
+                product_size: usize,
+                a: &VecZnxDftBackendRef<'_, Self, $ring>,
+                key: &poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>,
+                term_count: usize,
+                addends: &[Option<(&VecZnxDftBackendRef<'_, Self, $ring>, usize)>],
+                automorphism: Option<&<Self as poulpy_hal::oep::HalVecZnxDftImpl<$ring>>::AutomorphismPlan>,
+                accumulate: bool,
+                scratch: &mut ScratchArena<'_, Self>,
+            ) {
+                fused::gglwe_product_fused::<NTT4x30Avx512, RayonTaskExecutor, $ring, Self>(
+                    module,
+                    res,
+                    product_size,
+                    a,
+                    key,
+                    term_count,
+                    addends,
+                    automorphism,
+                    accumulate,
+                    scratch,
+                    <Self as ScratchWorkers>::VMP,
+                );
+            }
+
+            fn gglwe_products_sum_tmp_bytes<K>(
+                module: &Module<Self>,
+                res_size: usize,
+                product_size: usize,
+                count: usize,
+                a_size: usize,
+                key_infos: &K,
+            ) -> usize
+            where
+                K: poulpy_core::layouts::GGLWEInfos,
+            {
+                fused::gglwe_products_sum_tmp_bytes::<$ring, Self, K>(module, res_size, product_size, count, a_size, key_infos)
+            }
+
+            fn gglwe_products_sum(
+                module: &Module<Self>,
+                res: &mut VecZnxDftBackendMut<'_, Self, $ring>,
+                product_size: usize,
+                terms: &[(&VecZnxDftBackendRef<'_, Self, $ring>, &poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>)],
+                term_count: usize,
+                accumulate: bool,
+                scratch: &mut ScratchArena<'_, Self>,
+            ) {
+                fused::gglwe_products_sum::<NTT4x30Avx512, RayonTaskExecutor, $ring, Self>(
+                    module,
+                    res,
+                    product_size,
+                    terms,
+                    term_count,
+                    accumulate,
+                    scratch,
+                    <Self as ScratchWorkers>::VMP,
+                );
+            }
+
+            ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring, without_fused);
         }
     };
 }
