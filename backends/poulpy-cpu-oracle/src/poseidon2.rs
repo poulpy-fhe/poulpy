@@ -38,7 +38,7 @@ type Permutation = p3_poseidon2::Poseidon2<
 >;
 
 /// The permutation, built once: a stream holds no heap memory of its own.
-fn permutation() -> &'static Permutation {
+pub(crate) fn permutation() -> &'static Permutation {
     static PERMUTATION: OnceLock<Permutation> = OnceLock::new();
     PERMUTATION.get_or_init(|| {
         Permutation::new(

@@ -370,7 +370,7 @@ where
 {
     poulpy_cpu_portable::hal_impl_vec_znx_big_without_normalize!(NTT4x30VecZnxBigDefault, Rg);
 
-    // The walk that normalizes writes the carry: no scratch.
+    // The native carry kernel needs no scratch per worker.
     fn vec_znx_big_normalize_carry_tmp_bytes(
         _module: &Module<Self>,
         _res_size: usize,
@@ -410,7 +410,6 @@ where
             );
         }
         match witness {
-            // The walk that normalizes writes the carry.
             Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
                 return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_carry_par::<NTT3x42Ifma, Self, Rg>(
                     res,
@@ -1494,6 +1493,8 @@ mod tests {
     use poulpy_cpu_portable::kernels::znx::{ZnxAdd, ZnxMulPowerOfTwo};
 
     use super::NTT3x42IfmaRayon;
+
+    poulpy_cpu_rayon::rayon_carry_test_suite!(super::NTT3x42Ifma, NTT3x42IfmaRayon);
 
     #[test]
     fn parallel_coefficient_ops_match_wrapping_arithmetic() {

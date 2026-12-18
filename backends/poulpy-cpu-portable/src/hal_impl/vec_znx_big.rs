@@ -257,8 +257,7 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
     };
 }
 
-/// Full-width HAL `VecZnxBig` normalization, whose walk writes the carry of a rounding in place of the derived
-/// composition, and its carry query.
+/// Full-width HAL `VecZnxBig` normalization with a native carry kernel and its scratch query.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_normalize {
     ($defaults:ident, $ring:ty) => {
@@ -302,7 +301,6 @@ macro_rules! hal_impl_vec_znx_big_normalize {
             }
             let mut scratch = scratch.borrow();
             match witness {
-                // The walk that normalizes writes the carry.
                 Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
                     return <Self as $defaults<$ring>>::vec_znx_big_normalize_carry_default(
                         module,

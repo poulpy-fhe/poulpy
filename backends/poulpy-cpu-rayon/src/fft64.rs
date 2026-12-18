@@ -1162,7 +1162,7 @@ where
         0
     }
 
-    // The walk that normalizes writes the carry: no scratch.
+    // The native carry kernel needs no scratch per worker.
     fn vec_znx_big_normalize_carry_tmp_bytes(
         _module: &Module<Self>,
         _res_size: usize,
@@ -1202,7 +1202,6 @@ where
             );
         }
         match witness {
-            // The walk that normalizes writes the carry.
             Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
                 return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
                     res,
@@ -1642,6 +1641,8 @@ mod fft64_rayon_tests {
     #[allow(unused_imports)]
     use super::*;
     use $crate::__private::poulpy_cpu_portable::kernels::znx::ZnxAdd;
+
+    $crate::rayon_carry_test_suite!($base, $rayon);
 
     #[test]
     fn coefficient_add_matches_wrapping_arithmetic() {

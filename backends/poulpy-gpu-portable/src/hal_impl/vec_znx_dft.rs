@@ -266,8 +266,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
             return;
         };
         if res_base2k <= KERNEL_RADIX && a_base2k <= KERNEL_RADIX {
-            // The kernel that normalizes the residues writes what the witness takes, the carry or the sum it rounds
-            // and holds on no buffer, in the same launch.
+            // The kernel writes the carry or the sum as it normalizes the residues, without a separate sum buffer.
             let columns = TakenColumns::of(&witness).expect("the witness of a nonempty inverse has limbs");
             let res = column_mut(res, res_col).unwrap_or_else(|| columns.no_destination());
             inverse::<RT>(tables, &a, &a, a.size);
@@ -333,7 +332,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_dft_add(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
@@ -341,7 +340,11 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         b: &VecZnxDftBackendRef<'_, Self, R>,
         b_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_degree::<Self>(module.n(), res.n());
+        assert!(
+            a.n() == res.n() && b.n() == res.n(),
+            "DFT-domain operands of different degrees"
+        );
         let a_column = dft_column_ref(a, a_col);
         let b_column = dft_column_ref(b, b_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
@@ -351,13 +354,14 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_dft_add_assign(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_degree::<Self>(module.n(), res.n());
+        assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
         let a_column = dft_column_ref(a, a_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
         let Some(a) = a_column else { return };
@@ -365,7 +369,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_dft_sub(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
@@ -373,7 +377,11 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         b: &VecZnxDftBackendRef<'_, Self, R>,
         b_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_degree::<Self>(module.n(), res.n());
+        assert!(
+            a.n() == res.n() && b.n() == res.n(),
+            "DFT-domain operands of different degrees"
+        );
         let a_column = dft_column_ref(a, a_col);
         let b_column = dft_column_ref(b, b_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
@@ -383,13 +391,14 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_dft_sub_assign(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_degree::<Self>(module.n(), res.n());
+        assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
         let a_column = dft_column_ref(a, a_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
         let Some(a) = a_column else { return };
@@ -397,13 +406,14 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_dft_sub_negate_assign(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
-        // Every operand is looked up, and checked, before an empty one returns.
+        check_degree::<Self>(module.n(), res.n());
+        assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
         let a_column = dft_column_ref(a, a_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
         let a = a_column.unwrap_or_else(|| empty_dft_like(&res));

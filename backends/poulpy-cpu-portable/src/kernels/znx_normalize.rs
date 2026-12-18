@@ -2,9 +2,9 @@
 //! with ties to even. The driver walks blocks of coefficients through every limb with the
 //! carry, sticky and half bits in lanes, so rounding sees the exact dropped part.
 //!
-//! The same walk hands over the carry of its rounding ([`normalize_carry_portable`]): the quotient, the
-//! limbs it would write above its output, and the remainder, the limbs of the source below the
-//! precision less the unit the rounding adds.
+//! [`normalize_carry_portable`] writes the quotient above the output as it normalizes. When the
+//! radix changes or the source lies far below the destination, a separate walk computes the
+//! requested remainder from the source limbs below the precision.
 
 use std::{
     hint::Locality,
@@ -1269,7 +1269,7 @@ unsafe fn remainder_block<L: NormalizeLanes, const WHOLE: bool>(g: &Dropped, rem
     }
     // The limbs above those walked read sign extension alone, as the last ones walked did, the first limb less a
     // rounding that goes up under a negative value alone: each is the last one walked again.
-    for t in 0..g.zeros {
+    for t in 0..g.zeros.min(rem.size) {
         store(t, last);
     }
     for t in g.span + 1..rem.size {
@@ -1882,6 +1882,12 @@ mod tests {
     /// width of 2 on, and that are those of its sign at a radix width of 1, -1 above a positive value.
     #[test]
     fn a_remainder_far_above_its_source_is_its_sign_extension_there() {
+        // A short remainder needs only its requested prefix, even at the smallest offset.
+        #[cfg(target_pointer_width = "64")]
+        for size in [0, 1] {
+            let (_, _, rem) = carry(&[vec![1i64]], 1, 1, 1, 1, i64::MIN, 1, Some(size));
+            assert_eq!(rem.unwrap(), [vec![-1; size]]);
+        }
         let mut state = 0x7777_1234_4321_7777u64;
         let limbs = sample(2, 11, &mut state);
         for b in [1usize, 2, 3, 17, 62] {

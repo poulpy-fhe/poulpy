@@ -276,6 +276,44 @@ pub fn vec_znx_big_normalize_carry_par<B, T, Rg: Ring>(
     });
 }
 
+/// One carry on both rings at the first degree that splits, even under a single-threaded test runner.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! rayon_carry_test_suite {
+    ($base:ty, $twin:ty) => {
+        #[test]
+        fn test_vec_znx_big_normalize_split_carry() {
+            use $crate::__private::poulpy_hal::{
+                api::VecZnxBigAlloc,
+                layouts::{ConjugateInvariant, Module, Standard, ZnxViewMut},
+                test_suite::vec_znx_big::normalize_carry_to_host,
+            };
+            let n = 2 * <$twin as $crate::RayonTuning>::NORMALIZE_MIN_TASK;
+            let pool = $crate::__private::rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build()
+                .unwrap();
+            pool.install(|| {
+                assert_eq!($crate::normalize::normalize_tasks::<$twin>(n), 2);
+                macro_rules! carry {
+                    ($be:ty, $ring:ty) => {{
+                        let module = Module::<$be>::new(n as u64);
+                        let mut a = module.vec_znx_big_alloc::<$ring>(n, 1, 2);
+                        for limb in 0..2 {
+                            for (i, x) in a.at_mut(0, limb).iter_mut().enumerate() {
+                                *x = ((i + limb) as i32 - (n / 2) as i32).into();
+                            }
+                        }
+                        normalize_carry_to_host(&module, (5, 4, 4, 0), (1, 1, Some(2)), &a)
+                    }};
+                }
+                assert_eq!(carry!($base, Standard), carry!($twin, Standard));
+                assert_eq!(carry!($base, ConjugateInvariant), carry!($twin, ConjugateInvariant));
+            });
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};

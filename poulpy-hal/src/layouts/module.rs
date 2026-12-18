@@ -511,6 +511,7 @@ impl<B: Backend> Module<B> {
             refuse_prng(P::ID);
         }
         let mut module = <Self as ModuleNew<B>>::new(n);
+        B::prepare_prng();
         module.prng = P::ID;
         module
     }

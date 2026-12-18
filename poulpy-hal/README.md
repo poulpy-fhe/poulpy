@@ -96,7 +96,9 @@ An encoder calls `Backend::declare_encoded` with `EncodedRole::Constant` for fix
 
 `sampling` defines secret distributions and noise laws, with entry checks in `Distribution::check_fill` and `Noise::check_add`. The `api` documentation specifies the draws for a given PRNG, seed, law and degree. `prng` provides the `PRNG` trait, the `ChaCha8` implementation and the stream length `STREAM_CHUNK`.
 
-HAL names a PRNG by its `PRNGId` and implements the streams of `ChaCha8` only. `PRNGId::Poseidon2` names Poseidon2 over the Goldilocks field at width 12: the oracle backend defines its streams and samples under it, and a backend that samples under it checks its draws against the oracle; the CPU backends sample under the streams of `poulpy_cpu_portable::Poseidon2`, the GPU under `ChaCha8` only. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` before creating a module, and a backend refuses a PRNG it does not sample under with `prng::refuse_prng`. `Source::from_prng` draws stream zero of a seed under any `PRNG`.
+HAL names each PRNG by its `PRNGId`. `PRNGId::Poseidon2` identifies width-12 Poseidon2 over the Goldilocks field. The oracle defines its streams, and each supporting backend checks its draws against the oracle. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` and calls `prepare_prng` to build any tables the backend needs. Unsupported IDs in generic dispatch are refused with `prng::refuse_prng`.
+
+`Source::new` and the child returned by `Source::branch` use ChaCha8. `Source::from_prng` opens stream zero of a seed under a `PRNG + Send + Sync + UnwindSafe + RefUnwindSafe` whose implementation erases its state on drop.
 
 ---------
 

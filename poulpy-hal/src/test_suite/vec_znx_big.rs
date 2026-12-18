@@ -752,7 +752,8 @@ type Carried<BE, Rg> = (
 /// What `vec_znx_big_normalize` writes for every column of `backend`: the output on `res_size` limbs, the
 /// quotient on `quotient_size` and the remainder on `remainder_size`, each column of the source to the same
 /// column of each, in an arena of the bytes the query names.
-fn normalize_carry_to_host<BE, Rg: Ring>(
+#[doc(hidden)]
+pub fn normalize_carry_to_host<BE, Rg: Ring>(
     module: &Module<BE>,
     (a_base2k, res_base2k, res_k, res_offset): Rounding,
     (res_size, quotient_size, remainder_size): (usize, usize, Option<usize>),

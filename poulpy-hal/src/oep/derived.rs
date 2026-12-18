@@ -172,19 +172,29 @@ pub fn vmp_apply_dft_to_dft_add_derived<BE, Rg: Ring>(
 /// The normalization offset of a left shift by `k` of a source of `source_bits` bits. The shift is capped before
 /// converting to i64 so a very large shift cannot change direction: once the source width is reached, every term
 /// is an integer. Public for a backend above HAL that reports the normalization a shift runs.
+///
+/// # Panics
+///
+/// If the capped offset does not fit in `i64`.
 #[doc(hidden)]
 #[inline]
 pub fn lsh_offset(k: usize, source_bits: usize) -> i64 {
-    k.min(source_bits) as i64
+    i64::try_from(k.min(source_bits)).expect("left shift offset exceeds i64")
 }
 
 /// The normalization offset of a right shift by `k` into a destination of `destination_bits` bits. A digit fits in a
 /// word of `BE::ZnxWord`, so shifting by its width beyond the destination width leaves less than half a unit of the
 /// last limb. Public for a backend above HAL that reports the normalization a shift runs.
+///
+/// # Panics
+///
+/// If the signed offset after capping does not fit in `i64`.
 #[doc(hidden)]
 #[inline]
 pub fn rsh_offset<BE: Backend>(k: usize, destination_bits: usize) -> i64 {
-    -(k.min(destination_bits.saturating_add(<BE::ZnxWord as ZnxWord>::BITS)) as i64)
+    let bits = k.min(destination_bits.saturating_add(<BE::ZnxWord as ZnxWord>::BITS));
+    // Negate before narrowing to keep i64::MIN representable.
+    i64::try_from(-(bits as i128)).expect("right shift offset exceeds i64")
 }
 
 /// Scratch for the whole left-shift family (ruling R1): `vec_znx_lsh`,
@@ -214,8 +224,8 @@ pub fn vec_znx_lsh_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_k: usize = ZnxInfos::size(res) * base2k;
-    let offset: i64 = lsh_offset(k, ZnxInfos::size(a) * base2k);
+    let res_k = res.size().checked_mul(base2k).expect("shift precision overflows usize");
+    let offset = lsh_offset(k, a.size().checked_mul(base2k).expect("shift width overflows usize"));
     BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
 }
 
@@ -243,7 +253,7 @@ pub fn vec_znx_rsh_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_k: usize = ZnxInfos::size(res) * base2k;
+    let res_k = res.size().checked_mul(base2k).expect("shift precision overflows usize");
     let offset: i64 = rsh_offset::<BE>(k, res_k);
     BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
 }
@@ -395,7 +405,7 @@ pub fn vec_znx_rsh_assign_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_k: usize = ZnxInfos::size(a) * base2k;
+    let res_k = a.size().checked_mul(base2k).expect("shift precision overflows usize");
     let offset: i64 = rsh_offset::<BE>(k, res_k);
     BE::vec_znx_normalize_assign(module, base2k, res_k, offset, a, a_col, scratch);
 }

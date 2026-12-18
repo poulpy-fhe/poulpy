@@ -107,7 +107,7 @@ fn carry_columns<RT: GpuRuntime, Rg: Ring>(carry: &RoundingCarry<'_, NTT4x30Gpu<
     )
 }
 
-/// The columns of what a witness takes of a rounding, as the launch that normalizes writes them.
+/// The columns a normalization writes to its witness.
 pub(crate) enum TakenColumns {
     Carry(Column, Option<Column>),
     Sum(Column),
@@ -163,12 +163,12 @@ pub(crate) fn big_column_mut<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Rin
 }
 
 /// A DFT-domain vector is dense: limb `j` of column `col` is block `j * cols + col`.
-fn dft_column(binding: Option<Binding>, n: usize, cols: usize, size: usize, col: usize) -> Option<DftColumn> {
+fn dft_column(bind: impl FnOnce() -> Option<Binding>, n: usize, cols: usize, size: usize, col: usize) -> Option<DftColumn> {
     assert!(col < cols, "operand column out of range");
-    let Some(binding) = binding else {
-        assert!(size == 0, "device storage shorter than its layout");
+    if size == 0 {
         return None;
-    };
+    }
+    let binding = bind().expect("device storage shorter than its layout");
     let block = 4 * n;
     assert_holds::<u32>(&binding, elems(&[cols, size, block]));
     Some(DftColumn {
@@ -181,20 +181,20 @@ fn dft_column(binding: Option<Binding>, n: usize, cols: usize, size: usize, col:
     })
 }
 
-/// Column `col` of a shared DFT view, or `None` when the view holds no storage.
+/// Column `col` of a shared DFT view, or `None` when it has no limbs.
 pub(crate) fn dft_column_ref<RT: GpuRuntime, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &VecZnxDft<GpuRef<'_, RT>, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().binding(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().binding(), a.n(), a.cols(), a.size(), col)
 }
 
-/// Column `col` of an exclusive DFT view, or `None` when the view holds no storage.
+/// Column `col` of an exclusive DFT view, or `None` when it has no limbs.
 pub(crate) fn dft_column_mut<RT: GpuRuntime, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &VecZnxDft<GpuMut<'_, RT>, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().binding(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().binding(), a.n(), a.cols(), a.size(), col)
 }
 
 /// Storage a layout can be bound from.
@@ -225,7 +225,7 @@ impl<RT: GpuRuntime> Bind for GpuBuf<RT> {
 /// in every block: a fresh buffer skips its zero fill.
 fn prepared_column<RT: GpuRuntime>(data: &GpuMut<'_, RT>, n: usize, cols: usize, size: usize) -> Option<DftColumn> {
     dft_column(
-        data.binding_overwritten(4 * n * cols * size * size_of::<u32>()),
+        || data.binding_overwritten(elems(&[4, n, cols, size, size_of::<u32>()])),
         n,
         cols,
         size,
@@ -250,7 +250,7 @@ pub(crate) fn cnv_left_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &CnvPVecL<D, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().bind(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().bind(), a.n(), a.cols(), a.size(), col)
 }
 
 /// Column `col` of a prepared right convolution operand, which has the layout of a DFT-domain vector.
@@ -258,7 +258,7 @@ pub(crate) fn cnv_right_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &CnvPVecR<D, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().bind(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().bind(), a.n(), a.cols(), a.size(), col)
 }
 
 /// Column `col` of a prepared scalar polynomial: one block per column.
@@ -266,7 +266,7 @@ pub(crate) fn svp_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &SvpPPol<D, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().bind(), a.n(), a.cols(), 1, col)
+    dft_column(|| a.data().bind(), a.n(), a.cols(), 1, col)
 }
 
 /// A prepared matrix, or `None` when it holds no storage.

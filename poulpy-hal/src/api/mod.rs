@@ -118,10 +118,9 @@
 //!   significant.
 //! - `draw(s,t,b)` is the low `b` bits of the `t`-th 64-bit word drawn from
 //!   the stream `s`, numbered from zero, as an unsigned integer.
-//! - `reseed(source)` is the byte stream of a [`Source`](crate::source::Source)
-//!   seeded by the 32 bytes the call draws from `source`, and the call
-//!   consumes exactly those bytes of `source`; its PRNG is that of
-//!   `Source`, which the module's PRNG does not select.
+//! - `reseed(source)` is the ChaCha8 stream of [`Source::new`](crate::source::Source::new)
+//!   seeded by exactly 32 bytes drawn from `source`. The child always uses ChaCha8,
+//!   regardless of the PRNG of `source` or the module.
 //! - `secret(dist,seed,n)` and `noise(noise,seed,n)` are the `n` integers
 //!   `# Sampling laws` defines.
 //! - `addend_limb(None,j) = 0`, while `addend_limb(Some((a,c)),j) = a[c,j]`

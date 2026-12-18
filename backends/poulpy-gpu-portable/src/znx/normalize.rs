@@ -12,21 +12,30 @@
 //! significant one, each centered by the carry of the previous.
 //!
 //! A normalization that hands over the carry of its rounding follows the same
-//! stream in the same launch: the bits below the precision are read as the
+//! stream: the bits below the precision are read as the
 //! limbs of the remainder, at the radix of the source and centered as they
 //! come, and the digits past the output are those of the quotient. One that
 //! hands over the sum it rounds, read from residues, writes each limb of it
 //! as the stream reconstructs it, and the limbs the stream does not reach
-//! after it.
+//! after it. Long streams continue in bounded launches, saving only the
+//! live registers to a device temporary between launches.
 
 use cubecl::prelude::*;
 use poulpy_hal::{layouts::rounding_remainder_size, wipe_bytes};
 
 use super::{Column, products::const_term};
 use crate::{
+    module::GpuHandle,
     ntt4x30::{Consts, DftColumn, RingTables, crt_at, crt_pair_at},
-    runtime::{GpuRuntime, Label, launch, read_at, write_at},
+    runtime::{Binding, GpuRuntime, Label, launch, read_at, write_at},
 };
+
+/// A degree-one column leaves a single thread reading the entire source. Limit its serial
+/// work to a few MiB of wide limbs per launch to stay below device watchdog times.
+const LIMBS_PER_LAUNCH: u64 = 1 << 17;
+
+/// Four stream positions and eight words per coefficient, including its possible reflection.
+const STATE_WORDS: usize = 4 + 2 * 8;
 
 /// `(lo, hi) >> a_base2k` for the 128-bit two's complement value `(lo, hi)`,
 /// with `ab = a_base2k` and `ab_up = 64 - a_base2k`.
@@ -134,6 +143,10 @@ fn center(value: u64, ab: u64, half: u64) -> (u64, u64) {
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments, unused_assignments)]
+#[allow(
+    clippy::collapsible_if,
+    reason = "CubeCL removes the state reads at compile time before testing the launch index"
+)]
 fn normalize_kernel(
     res: &mut [u64],
     // The source limbs, or the addend of a source held in `dft`.
@@ -153,6 +166,13 @@ fn normalize_kernel(
     // rounding, or, in `quotient`, the wide words of the sum it rounds.
     quotient: &mut [u64],
     remainder: &mut [u64],
+    state: &mut [u64],
+    pass: u64,
+    passes: u64,
+    field_start: u64,
+    field_end: u64,
+    tail_start: u64,
+    tail_size: u32,
     n: u32,
     // `n`, or `n / 2 + 1` reading residues over the conjugate-invariant ring.
     units: u32,
@@ -213,10 +233,8 @@ fn normalize_kernel(
     r_base: u32,
     r_stride: u32,
     r_size: u32,
-    // The limbs of the remainder below its first: those the stream fills, least significant first, and those
-    // above them that read sign extension alone.
+    // The limbs of the remainder below its first, least significant first.
     rem_stream: u64,
-    rem_skip: u64,
     // Whether the remainder has a limb, the bits its first limb takes below the precision, and the zero bits
     // below the source in its last limb.
     rem_top: u32,
@@ -234,6 +252,7 @@ fn normalize_kernel(
     #[comptime] carry: bool,
     // The launch hands over the sum it rounds, which it reads from residues.
     #[comptime] sum: bool,
+    #[comptime] split: bool,
 ) {
     // A unit then also streams the reflection `j = n - i` (the `_j` values) in lockstep with `i`.
     let pair = comptime!(residues && invariant);
@@ -282,10 +301,8 @@ fn normalize_kernel(
         // significant, the first limb last, and the digits of the quotient after
         // those of the output.
         let mut lead = 2u64;
-        let mut fields = active_size as u64 + 2u64;
         if comptime!(carry) {
             lead = rem_stream + rem_top as u64;
-            fields = lead + active_size as u64 + q_size as u64;
         }
         // `2^(a_base2k - 1)`, which centers a limb of the remainder.
         let half = (1u64 << ab) >> 1u64;
@@ -298,7 +315,34 @@ fn normalize_kernel(
         let mut rem_carry_j = 0u64;
         let mut top = 0u64;
         let mut top_j = 0u64;
-        for field in 0..fields {
+        let at = i as usize * STATE_WORDS;
+        if comptime!(split) {
+            if pass != 0u64 {
+                left = state[at] as u32;
+                available = state[at + 1] as u32;
+                padding = state[at + 2];
+                rem_zeroes = state[at + 3] as u32;
+                carry_lo = state[at + 4];
+                carry_hi = state[at + 5];
+                pending = state[at + 6];
+                rounding = state[at + 7];
+                sticky = state[at + 8];
+                below = state[at + 9];
+                rem_carry = state[at + 10];
+                top = state[at + 11];
+                if pair {
+                    carry_lo_j = state[at + 12];
+                    carry_hi_j = state[at + 13];
+                    pending_j = state[at + 14];
+                    rounding_j = state[at + 15];
+                    sticky_j = state[at + 16];
+                    below_j = state[at + 17];
+                    rem_carry_j = state[at + 18];
+                    top_j = state[at + 19];
+                }
+            }
+        }
+        for field in field_start..field_end {
             let mut count = 0u64;
             let mut width = 0u32;
             let mut zeroes = 0u32;
@@ -558,7 +602,7 @@ fn normalize_kernel(
                     let raw_j = result_j << (zeroes as u64);
                     if field < rem_stream {
                         // A limb below the first: its bits and the carry into it, centered.
-                        let limb = rem_skip + rem_stream - field;
+                        let limb = rem_stream - field;
                         sticky |= below;
                         below = raw;
                         let (digit, next) = center(raw + rem_carry, ab, half);
@@ -567,31 +611,14 @@ fn normalize_kernel(
                             let row = r_base + limb as u32 * r_stride;
                             remainder[(row + i) as usize] = digit;
                         }
-                        let mut digit_j = 0u64;
                         if pair {
                             sticky_j |= below_j;
                             below_j = raw_j;
-                            let (centered_j, next_j) = center(raw_j + rem_carry_j, ab, half);
-                            digit_j = centered_j;
+                            let (digit_j, next_j) = center(raw_j + rem_carry_j, ab, half);
                             rem_carry_j = next_j;
                             if limb < r_size as u64 {
                                 let row = r_base + limb as u32 * r_stride;
                                 remainder[(row + j) as usize] = digit_j;
-                            }
-                        }
-                        if field + 1u64 == rem_stream && rem_skip != 0u64 {
-                            // The limbs from here up to the first read sign extension alone, as this one and
-                            // the one under it did: each is this one again, bits, digit and carry.
-                            sticky |= below;
-                            if pair {
-                                sticky_j |= below_j;
-                            }
-                            for above in 1u64..min(rem_skip + 1u64, r_size as u64) {
-                                let row = r_base + above as u32 * r_stride;
-                                remainder[(row + i) as usize] = digit;
-                                if pair {
-                                    remainder[(row + j) as usize] = digit_j;
-                                }
                             }
                         }
                     } else {
@@ -673,7 +700,8 @@ fn normalize_kernel(
         }
         if comptime!(sum) {
             // The limbs of the source the rounding did not read, those that weigh an integer: the sum has them.
-            while left != 0u32 {
+            let stop = left - min(left, tail_size);
+            while left != stop {
                 left -= 1u32;
                 let mut x_lo = 0u64;
                 let mut x_hi = 0u64;
@@ -720,8 +748,9 @@ fn normalize_kernel(
             }
             // A column of more limbs than the source is zero past them.
             if comptime!(!residues) {
-                for limb in a_size..q_size {
-                    let row = q_base + limb * q_stride;
+                let first = a_size as u64 + tail_start;
+                for limb in first..min(q_size as u64, first + tail_size as u64) {
+                    let row = q_base + limb as u32 * q_stride;
                     quotient[(row + 2u32 * i) as usize] = 0u64;
                     quotient[(row + 2u32 * i + 1u32) as usize] = 0u64;
                 }
@@ -729,7 +758,8 @@ fn normalize_kernel(
         }
         if comptime!(carry) {
             // A remainder of fewer limbs than its column leaves the rest zero.
-            for limb in (rem_stream + rem_skip + rem_top as u64)..r_size as u64 {
+            let first = rem_stream + rem_top as u64 + tail_start;
+            for limb in first..min(r_size as u64, first + tail_size as u64) {
                 let row = r_base + limb as u32 * r_stride;
                 remainder[(row + i) as usize] = 0u64;
                 if pair {
@@ -738,11 +768,43 @@ fn normalize_kernel(
             }
         }
 
-        for limb in active_size..res_size {
-            let row = res_base + limb * res_stride;
+        let first = active_size as u64 + tail_start;
+        for limb in first..min(res_size as u64, first + tail_size as u64) {
+            let row = res_base + limb as u32 * res_stride;
             res[(row + i) as usize] = 0u64;
             if pair {
                 res[(row + j) as usize] = 0u64;
+            }
+        }
+        if comptime!(split) {
+            if pass + 1u64 == passes {
+                // No scratch wipe by the caller reaches this temporary.
+                for index in 0..STATE_WORDS {
+                    state[at + index] = 0u64;
+                }
+            } else {
+                state[at] = left as u64;
+                state[at + 1] = available as u64;
+                state[at + 2] = padding;
+                state[at + 3] = rem_zeroes as u64;
+                state[at + 4] = carry_lo;
+                state[at + 5] = carry_hi;
+                state[at + 6] = pending;
+                state[at + 7] = rounding;
+                state[at + 8] = sticky;
+                state[at + 9] = below;
+                state[at + 10] = rem_carry;
+                state[at + 11] = top;
+                if pair {
+                    state[at + 12] = carry_lo_j;
+                    state[at + 13] = carry_hi_j;
+                    state[at + 14] = pending_j;
+                    state[at + 15] = rounding_j;
+                    state[at + 16] = sticky_j;
+                    state[at + 17] = below_j;
+                    state[at + 18] = rem_carry_j;
+                    state[at + 19] = top_j;
+                }
             }
         }
     }
@@ -773,7 +835,7 @@ pub(crate) struct CarryColumns<'a> {
     pub(crate) remainder: Option<&'a Column>,
 }
 
-/// What a normalization hands over beside its output, in the launch that normalizes.
+/// What a normalization hands over beside its output, in the same walk.
 #[derive(Clone, Copy)]
 pub(crate) enum Taken<'a> {
     /// The carry of its rounding.
@@ -820,7 +882,7 @@ pub(crate) fn normalize<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: 
     launch::<RT>(res, res_base2k, res_k, offset, Source::Limbs(a), a_base2k, None);
 }
 
-/// [`normalize`] of an `i128` source, which also writes what `taken` names in the same launch: the carry of its
+/// [`normalize`] of an `i128` source, which also writes what `taken` names in the same walk: the carry of its
 /// rounding into its columns, or the sum it rounds, the source, into its column, zero past the limbs of the
 /// source. `res`, of no limb, is then a column of the degree of `a` bound to any storage. What is taken
 /// overlaps no other operand.
@@ -971,8 +1033,8 @@ pub(crate) fn normalize_products<RT: GpuRuntime>(
 
 /// Normalizes every limb of `res` from `dft + addend`, `dft` holding the
 /// output of the inverse transform and `addend` contributing its first
-/// `dft.size` limbs. With `taken`, the same launch writes what it names: the
-/// carry of the rounding into its columns, as [`normalize_carry`] does, or the
+/// `dft.size` limbs. With `taken`, the same walk writes what it names: the
+/// carry of the rounding into its columns, as [`normalize_taking`] does, or the
 /// sum that is rounded into its column.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn normalize_residues<RT: GpuRuntime>(
@@ -1123,86 +1185,136 @@ fn launch<RT: GpuRuntime>(
     } else {
         &remainder.binding
     };
-    launch!(
-        RT, label, res.n * (res.size * 8 + source_bytes + carry_bytes), normalize_kernel, (units, RT::GROUP, RT::GROUP);
-        [
-            res.binding => u64,
-            a.binding => u64,
-            *dft.map_or(&a.binding, |dft| &dft.binding) => u32,
-            basis => u32,
-            *term(0).map_or(&a.binding, |term| &term.0.binding) => u64,
-            *term(1).map_or(&a.binding, |term| &term.0.binding) => u64,
-            *term(2).map_or(&a.binding, |term| &term.0.binding) => u64,
-            *term(3).map_or(&a.binding, |term| &term.0.binding) => u64,
-            *term(0).map_or(&a.binding, |term| &term.1.binding) => u64,
-            *term(1).map_or(&a.binding, |term| &term.1.binding) => u64,
-            *term(2).map_or(&a.binding, |term| &term.1.binding) => u64,
-            *term(3).map_or(&a.binding, |term| &term.1.binding) => u64,
-            quotient.binding => u64,
-            *carry_binding => u64,
-        ];
-        [
-            res.n as u32,
-            units as u32,
-            res.base,
-            res.stride,
-            res.size as u32,
-            a.base,
-            a.stride,
-            a_size as u32,
-            a.words,
-            a_base2k as u32,
-            res_base2k as u32,
-            active_size as u32,
-            precision_padding as u32,
-            drop,
-            insert,
-            dft.map_or(0, |dft| dft.base),
-            dft.map_or(0, |dft| dft.stride),
-            dft.map_or(0, |dft| dft.size as u32),
-            scalars(0)[0],
-            scalars(0)[1],
-            scalars(0)[2],
-            scalars(0)[3],
-            scalars(0)[4],
-            scalars(0)[5],
-            scalars(0)[6],
-            scalars(1)[0],
-            scalars(1)[1],
-            scalars(1)[2],
-            scalars(1)[3],
-            scalars(1)[4],
-            scalars(1)[5],
-            scalars(1)[6],
-            scalars(2)[0],
-            scalars(2)[1],
-            scalars(2)[2],
-            scalars(2)[3],
-            scalars(2)[4],
-            scalars(2)[5],
-            scalars(2)[6],
-            scalars(3)[0],
-            scalars(3)[1],
-            scalars(3)[2],
-            scalars(3)[3],
-            scalars(3)[4],
-            scalars(3)[5],
-            scalars(3)[6],
-            a_first as u32,
-            quotient.base,
-            quotient.stride,
-            carry.map_or(sum.map_or(0, |sum| sum.size as u32), |carry| carry.quotient.size as u32),
-            remainder.base,
-            remainder.stride,
-            r_size as u32,
-            limbs_below.stream,
-            limbs_below.skip,
-            limbs_below.top,
-            limbs_below.top_bits,
-            limbs_below.pad,
-        ];
-        [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, carry.is_some(), sum.is_some()]
-    );
+    // Field zero alone may discard billions of bits. Run whole refills of it first, retaining
+    // the carry and sticky bits. Leave its last piece and the rounding bit to the ordinary walk.
+    // A carry reads the discarded bits as individual fields from the outset.
+    let ab = a_base2k as u64;
+    let discard_bits = LIMBS_PER_LAUNCH * ab;
+    let prefix = if carry.is_none() {
+        drop.saturating_sub(2) / discard_bits
+    } else {
+        0
+    };
+    let lead = limbs_below.stream + limbs_below.top as u64;
+    let fields = active_size as u64 + carry.map_or(2, |carry| lead + carry.quotient.size as u64);
+    // Output fields can take several refills when the radix grows.
+    let step = discard_bits / ab.max(res_base2k as u64);
+    let walk = prefix + fields.div_ceil(step);
+    // Copy or clear the remaining limbs once the walk has read the source (possibly in place).
+    let mut tail = (res.size - active_size) as u64;
+    if let Some(sum) = sum {
+        let read = (drop + res_k as u64).saturating_sub(insert).div_ceil(ab);
+        tail = tail
+            .max((source_size as u64).saturating_sub(read))
+            .max(sum.size.saturating_sub(source_size) as u64);
+    }
+    tail = tail.max((r_size as u64).saturating_sub(lead));
+    let passes = walk + tail.div_ceil(LIMBS_PER_LAUNCH).saturating_sub(1);
+    let bytes = res.n * (res.size * 8 + source_bytes + carry_bytes);
+    let issue = |state: &Binding, pass: u64, start: u64, end: u64, drop: u64| {
+        launch!(
+            RT, label, if pass == 0 { bytes } else { 2 * units * STATE_WORDS * size_of::<u64>() }, normalize_kernel, (units, RT::GROUP, RT::GROUP);
+            [
+                res.binding => u64,
+                a.binding => u64,
+                *dft.map_or(&a.binding, |dft| &dft.binding) => u32,
+                basis => u32,
+                *term(0).map_or(&a.binding, |term| &term.0.binding) => u64,
+                *term(1).map_or(&a.binding, |term| &term.0.binding) => u64,
+                *term(2).map_or(&a.binding, |term| &term.0.binding) => u64,
+                *term(3).map_or(&a.binding, |term| &term.0.binding) => u64,
+                *term(0).map_or(&a.binding, |term| &term.1.binding) => u64,
+                *term(1).map_or(&a.binding, |term| &term.1.binding) => u64,
+                *term(2).map_or(&a.binding, |term| &term.1.binding) => u64,
+                *term(3).map_or(&a.binding, |term| &term.1.binding) => u64,
+                quotient.binding => u64,
+                *carry_binding => u64,
+                *state => u64,
+            ];
+            [
+                pass,
+                passes,
+                start,
+                end,
+                (pass + 1).saturating_sub(walk) * LIMBS_PER_LAUNCH,
+                if pass + 1 >= walk { LIMBS_PER_LAUNCH as u32 } else { 0u32 },
+                res.n as u32,
+                units as u32,
+                res.base,
+                res.stride,
+                res.size as u32,
+                a.base,
+                a.stride,
+                a_size as u32,
+                a.words,
+                a_base2k as u32,
+                res_base2k as u32,
+                active_size as u32,
+                precision_padding as u32,
+                drop,
+                insert,
+                dft.map_or(0, |dft| dft.base),
+                dft.map_or(0, |dft| dft.stride),
+                dft.map_or(0, |dft| dft.size as u32),
+                scalars(0)[0],
+                scalars(0)[1],
+                scalars(0)[2],
+                scalars(0)[3],
+                scalars(0)[4],
+                scalars(0)[5],
+                scalars(0)[6],
+                scalars(1)[0],
+                scalars(1)[1],
+                scalars(1)[2],
+                scalars(1)[3],
+                scalars(1)[4],
+                scalars(1)[5],
+                scalars(1)[6],
+                scalars(2)[0],
+                scalars(2)[1],
+                scalars(2)[2],
+                scalars(2)[3],
+                scalars(2)[4],
+                scalars(2)[5],
+                scalars(2)[6],
+                scalars(3)[0],
+                scalars(3)[1],
+                scalars(3)[2],
+                scalars(3)[3],
+                scalars(3)[4],
+                scalars(3)[5],
+                scalars(3)[6],
+                a_first as u32,
+                quotient.base,
+                quotient.stride,
+                carry.map_or(sum.map_or(0, |sum| sum.size as u32), |carry| carry.quotient.size as u32),
+                remainder.base,
+                remainder.stride,
+                r_size as u32,
+                limbs_below.stream,
+                limbs_below.top,
+                limbs_below.top_bits,
+                limbs_below.pad,
+            ];
+            [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, carry.is_some(), sum.is_some(), passes > 1]
+        )
+    };
+    if passes == 1 {
+        // The unsplit kernel never reads state, so this alias costs no binding.
+        return issue(&res.binding, 0, 0, fields, drop);
+    }
+    let words = units.checked_mul(STATE_WORDS).expect("normalization state size overflow");
+    assert!(u32::try_from(words).is_ok(), "normalization state exceeds device word range");
+    GpuHandle::<RT>::with_device_temp(words * size_of::<u64>(), |temp| {
+        let state = temp.view().binding().expect("temporary holds storage");
+        for pass in 0..prefix {
+            issue(&state, pass, 0, 1, discard_bits + 1);
+        }
+        for pass in prefix..passes {
+            let start = fields.min((pass - prefix) * step);
+            issue(&state, pass, start, fields.min(start + step), drop - prefix * discard_bits);
+        }
+    });
 }
 
 /// The bits of a source of `source_size` limbs at `a_base2k` scaled by `2^offset` below the precision `res_k`, and
@@ -1223,9 +1335,6 @@ fn shift_bits(source_size: usize, a_base2k: usize, res_k: usize, offset: i64) ->
 struct LimbsBelow {
     /// The limbs below the first that the stream fills, from the least significant.
     stream: u64,
-    /// Those above them: sign extension alone, which repeat the last one filled. At most the limbs of the
-    /// column, and one when it has none.
-    skip: u64,
     /// 1 when the remainder has a limb: the rounding drops a bit.
     top: u32,
     top_bits: u32,
@@ -1244,10 +1353,11 @@ impl LimbsBelow {
         // Past the bits of the source and the 128 of the carry between its limbs, a limb is sign extension
         // alone, and from the second such limb each is the one before it.
         let settled = (pad + (source_size - first) * a_base2k + 192).div_ceil(a_base2k) + 2;
-        let stream = (limbs - 1).min(settled);
+        // Each stored sign digit can be emitted as an ordinary field. Beyond the column one
+        // settled digit suffices for rounding even at an extreme negative offset.
+        let stream = (limbs - 1).min(settled + r_size.max(1));
         Self {
             stream: stream as u64,
-            skip: (limbs - 1 - stream).min(r_size.max(1)) as u64,
             top: 1,
             top_bits: (res_k.div_ceil(a_base2k) * a_base2k - res_k) as u32,
             pad: pad as u32,

@@ -34,6 +34,9 @@ pub fn refuse_prng(id: PRNGId) -> ! {
 }
 
 /// A family of byte streams: `stream(seed, c)` of the sampling laws.
+///
+/// Implementations must erase each stream's key, counters and buffered output on drop,
+/// including when the stream is owned by a [`Source`](crate::source::Source).
 pub trait PRNG: Sized + 'static {
     /// The identity a module stores to select this PRNG.
     const ID: PRNGId;

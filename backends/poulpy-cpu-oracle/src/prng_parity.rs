@@ -87,7 +87,7 @@ where
 }
 
 /// The integers `module` adds with `noise` under `seed` to column 1 of a zero `VecZnx` at degree `n`, rebuilt from
-/// their canonical digits at `BASE2K` and `K`.
+/// their limbs at `BASE2K` and `K`.
 fn add_noise<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, noise: Noise, seed: &PrivateSeed) -> Vec<IBig>
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,

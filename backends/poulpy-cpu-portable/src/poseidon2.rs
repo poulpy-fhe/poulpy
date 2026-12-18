@@ -68,6 +68,12 @@ pub struct Poseidon2 {
 }
 
 impl Poseidon2 {
+    /// Builds the shared permutation when a CPU module selects Poseidon2.
+    #[doc(hidden)]
+    pub fn prepare() {
+        permutation();
+    }
+
     fn refill(&mut self) {
         let mut state: [Goldilocks; WIDTH] = [
             self.key[0],

@@ -309,8 +309,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
                 empty
             })
         };
-        // The launch that normalizes writes what a witness takes: from the same walk of each coefficient, the
-        // quotient and the remainder of a carry, or the limbs of the sum, which is the source.
+        // The same walk of each coefficient writes the quotient and the remainder of a carry, or the source
+        // limbs of a sum.
         match taken.flatten() {
             Some(columns) => {
                 let res = column_mut(res, res_col).unwrap_or_else(|| columns.no_destination());

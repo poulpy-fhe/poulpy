@@ -1366,7 +1366,7 @@ where
 {
     $crate::__private::poulpy_cpu_portable::hal_impl_vec_znx_big_without_normalize!(NTT4x30VecZnxBigDefault, Rg);
 
-    // The walk that normalizes writes the carry: no scratch.
+    // The native carry kernel needs no scratch per worker.
     fn vec_znx_big_normalize_carry_tmp_bytes(
         _module: &Module<Self>,
         _res_size: usize,
@@ -1406,7 +1406,6 @@ where
             );
         }
         match witness {
-            // The walk that normalizes writes the carry.
             Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
                 return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
                     res,
@@ -1965,6 +1964,8 @@ where
 mod ntt4x30_rayon_tests {
     #[allow(unused_imports)]
     use super::*;
+
+    $crate::rayon_carry_test_suite!($base, $rayon);
 
     /// Above the parallel floor of every tuning, so the kernels run as tasks on a pool of more than one thread.
     const COEFF_LEN: usize = 1 << 18;

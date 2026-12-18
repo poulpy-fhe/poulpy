@@ -32,6 +32,12 @@ macro_rules! impl_sampling_host {
         {
             const MODULE_SUPPORTED: bool = true;
 
+            fn prepare_prng() {
+                if P::ID == ::poulpy_hal::prng::PRNGId::Poseidon2 {
+                    $crate::Poseidon2::prepare();
+                }
+            }
+
             fn scalar_znx_fill_distribution(
                 _module: &::poulpy_hal::layouts::Module<$be>,
                 res: &mut ::poulpy_hal::layouts::ScalarZnxBackendMut<'_, $be, Rg>,

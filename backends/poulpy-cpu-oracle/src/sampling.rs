@@ -346,6 +346,12 @@ where
 unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Oracle<F> {
     const MODULE_SUPPORTED: bool = matches!(P::ID, PRNGId::ChaCha8 | PRNGId::Poseidon2);
 
+    fn prepare_prng() {
+        if P::ID == PRNGId::Poseidon2 {
+            crate::poseidon2::permutation();
+        }
+    }
+
     fn scalar_znx_fill_distribution(
         _module: &Module<Self>,
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,

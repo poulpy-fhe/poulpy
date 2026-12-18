@@ -1,4 +1,7 @@
-use std::sync::atomic::{Ordering, compiler_fence};
+use std::{
+    panic::{RefUnwindSafe, UnwindSafe},
+    sync::atomic::{Ordering, compiler_fence},
+};
 
 use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use rand_core::{Infallible, Rng, TryRng};
@@ -79,7 +82,8 @@ impl From<[u8; 32]> for PublicSeed {
 /// word a draw of bytes does not take are not drawn again.
 ///
 /// The stream is as secret as its seed: a `Source` that draws secrets is seeded with 32 bytes the caller
-/// keeps secret. Its key, counters and buffered output are erased when it is dropped.
+/// keeps secret. On drop, `Source` erases its built-in ChaCha8 state and relies on a
+/// custom [`PRNG`] to erase its own key, counters and buffered output.
 pub struct Source {
     source: Stream,
 }
@@ -96,12 +100,12 @@ enum Stream {
 }
 
 /// The words of a stream of a PRNG.
-trait Words: Send {
+trait Words: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn next_u32(&mut self) -> u32;
     fn next_u64(&mut self) -> u64;
 }
 
-impl<P: PRNG + Send> Words for P {
+impl<P: PRNG + Send + Sync + UnwindSafe + RefUnwindSafe> Words for P {
     fn next_u32(&mut self) -> u32 {
         PRNG::next_u32(self)
     }
@@ -112,7 +116,7 @@ impl<P: PRNG + Send> Words for P {
 }
 
 impl Source {
-    /// Creates a new `Source` from a 32-byte seed.
+    /// Creates a new ChaCha8 `Source` from a 32-byte seed.
     ///
     /// The same seed always produces the same pseudorandom sequence.
     pub fn new(seed: [u8; 32]) -> Source {
@@ -121,9 +125,9 @@ impl Source {
         }
     }
 
-    /// Creates a `Source` that draws stream zero of `seed` under `P`: under [`ChaCha8`](crate::prng::ChaCha8), the
-    /// stream of [`Source::new`].
-    pub fn from_prng<P: PRNG + Send>(seed: [u8; 32]) -> Source {
+    /// Creates a `Source` that draws stream zero of `seed` under `P`. With [`ChaCha8`](crate::prng::ChaCha8)
+    /// this gives the stream of [`Source::new`]. The generator `P` must erase its own state on drop.
+    pub fn from_prng<P: PRNG + Send + Sync + UnwindSafe + RefUnwindSafe>(seed: [u8; 32]) -> Source {
         Source {
             source: Stream::Prng(Box::new(P::stream(&PrivateSeed(seed), 0))),
         }
@@ -131,9 +135,8 @@ impl Source {
 
     /// Derives an independent child `Source` for sub-stream splitting.
     ///
-    /// Draws a fresh public seed from `self` and returns both the seed and
-    /// a new `Source` seeded with it. The parent and child streams are
-    /// statistically independent.
+    /// Draws exactly 32 bytes from `self` and returns the resulting public seed and
+    /// its ChaCha8 stream from [`Source::new`], regardless of the parent's PRNG.
     pub fn branch(&mut self) -> (PublicSeed, Self) {
         let seed: PublicSeed = self.new_public_seed();
         (seed, Source::new(seed.0))
@@ -263,6 +266,8 @@ mod tests {
 
     #[test]
     fn test_source_from_prng_chacha8_is_the_plain_source() {
+        fn require_traits<T: Send + Sync + UnwindSafe + RefUnwindSafe>() {}
+        require_traits::<Source>();
         let (mut plain, mut from) = (Source::new([5u8; 32]), Source::from_prng::<crate::prng::ChaCha8>([5u8; 32]));
         for len in [3usize, 32, 5, 1, 64] {
             let (mut a, mut b) = (vec![0u8; len], vec![0u8; len]);

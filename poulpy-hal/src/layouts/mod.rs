@@ -559,6 +559,20 @@ macro_rules! impl_backend_from {
         impl $crate::layouts::Backend for $be {
             $crate::impl_backend_from!(@storage $from $(, $executor)?);
 
+            // A storage-only implementation can supply its own coefficient layout.
+            // A full delegate must pass the source backend's entire allocation to its hooks.
+            fn vec_znx_bytes_of(n: usize, cols: usize, size: usize) -> usize {
+                <$from as $crate::layouts::Backend>::vec_znx_bytes_of(n, cols, size)
+            }
+
+            fn scalar_znx_bytes_of(n: usize, cols: usize) -> usize {
+                <$from as $crate::layouts::Backend>::scalar_znx_bytes_of(n, cols)
+            }
+
+            fn mat_znx_bytes_of(n: usize, rows: usize, cols_in: usize, cols_out: usize, size: usize) -> usize {
+                <$from as $crate::layouts::Backend>::mat_znx_bytes_of(n, rows, cols_in, cols_out, size)
+            }
+
             fn declare_encoded<Rg: $crate::layouts::Ring>(
                 module: &$crate::layouts::Module<Self>,
                 role: $crate::layouts::EncodedRole,

@@ -381,6 +381,11 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
     /// accepted by the module's sampling dispatch on both rings.
     const MODULE_SUPPORTED: bool = true;
 
+    /// Builds the tables for the backend's implementation of `P::ID` on both rings.
+    /// [`Module::with_prng`] calls this once through the standard ring during construction.
+    /// The default needs no tables.
+    fn prepare_prng() {}
+
     /// `scalar_znx_fill_distribution` under `P`.
     fn scalar_znx_fill_distribution(
         module: &Module<Self>,

@@ -1501,7 +1501,7 @@ fn wide_limbs(n: usize, size: usize, seed: &mut u64) -> Vec<u8> {
     bytes
 }
 
-/// The kernel that writes the carry of a rounding in the launch that normalizes agrees with the portable backend:
+/// The kernel that writes the carry as it normalizes agrees with the portable backend:
 /// at the radices it handles and those that take the host stage, at a precision of zero and into a destination
 /// without a limb, at offsets that leave the source far below the precision, where the limbs of the remainder
 /// past the source are sign extension, or that lift every limb above one, and into remainders of fewer and of
@@ -1571,6 +1571,15 @@ fn big_normalize_carry_matches_portable() {
         }
     }
     assert!(cases > 1000);
+    // At one source bit per limb, 62 bits per digit and 4096 source limbs, a launch ends partway
+    // through the remainder. The next launch resumes with the previous carry and sticky bits.
+    let (n, size) = (8usize, 4096usize);
+    let bytes = wide_limbs(n, size, &mut seed);
+    let before = coefficients(n * size, &mut seed);
+    let case: Carried = (1, 62, 2, 101, -3, 1, Some(size));
+    let have = big_carried!(Gpu, &bytes, &before, n, size, case);
+    let want = big_carried!(poulpy_cpu_portable::NTT4x30Portable, &bytes, &before, n, size, case);
+    assert!(have == want, "carry across launches");
 }
 
 /// `vec_znx_big_normalize` under a witness that takes the sum writes the output of the call without one, and the
@@ -2612,6 +2621,10 @@ fn empty_results_refuse_operand_columns_out_of_range() {
         refuses("vec_znx_dft_add", &mut || {
             module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &a_dft, 2, &a_dft, 0)
         });
+        // The last column is valid, even though its base would exceed u32 if there were a limb.
+        let col = (u32::MAX as usize / (4 * N)) + 1;
+        let source = VecZnxDftOwned::<Gpu>::from_data(Gpu::alloc_zeroed_bytes(storage * 4), N, col + 1, 0);
+        module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &source.to_backend_ref(), col, &a_dft, 0);
     }
 }
 
