@@ -491,6 +491,7 @@ pub fn gglwe_product_idft_normalize_reference<BE, M, Rg: Ring>(
         + VecZnxGadgetDecomposeTmpBytes,
 {
     crate::layouts::assert_gglwe_product_idft_normalize("gglwe_product_idft_normalize", res, res_dft, a, key, addends, body);
+    poulpy_hal::oep::check_rounding_parameters::<BE>(res.size(), res_base2k, res_k, a_base2k, false);
     assert!(
         scratch.available()
             >= gglwe_product_idft_normalize_tmp_bytes_reference(module, res.size(), res_dft.size(), a.size(), key),

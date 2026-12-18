@@ -20,7 +20,7 @@ use poulpy_hal::{
         VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref,
         vec_znx_dft_backend_ref_from_mut,
     },
-    oep::HalVecZnxDftImpl,
+    oep::{HalVecZnxDftImpl, check_rounding_parameters},
 };
 
 use crate::{
@@ -314,6 +314,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         assert_gglwe_product_idft_normalize("gglwe_product_idft_normalize", res, res_dft, a, key, addends, body);
+        check_rounding_parameters::<Self>(res.size(), res_base2k, res_k, a_base2k, false);
         assert!(
             scratch.available()
                 >= <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_tmp_bytes(
@@ -404,6 +405,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 addend(i),
                 body[i],
             );
+            check_rounding_parameters::<Self>(res[i].size(), res_base2k, res_k, a_base2k, false);
             need = need.max(
                 <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_tmp_bytes(
                     module,

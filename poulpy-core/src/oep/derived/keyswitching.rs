@@ -292,6 +292,7 @@ mod gglwe_product {
                 addend(i),
                 body[i],
             );
+            poulpy_hal::oep::check_rounding_parameters::<BE>(res[i].size(), res_base2k, res_k, a_base2k, false);
             need = need.max(BE::gglwe_product_idft_normalize_tmp_bytes(
                 module,
                 res[i].size(),

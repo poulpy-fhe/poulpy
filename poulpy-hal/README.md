@@ -94,7 +94,7 @@ An encoder calls `Backend::declare_encoded` with `EncodedRole::Constant` for fix
 
 ### **poulpy-hal/prng** and **poulpy-hal/sampling**
 
-`sampling` defines secret distributions and noise laws, with entry checks in `Distribution::check_fill` and `Noise::check_add`. The `api` documentation specifies the draws for a given PRNG, seed, law and degree. `prng` provides the `PRNG` trait, the `ChaCha8` implementation and the stream length `STREAM_CHUNK`.
+`sampling` defines secret distributions and noise laws, with entry checks in `Distribution::check_fill` and `Noise::check_add`. The `api` documentation specifies the draws for a given PRNG, seed, law and degree. `prng` provides the `PRNG` trait and the `ChaCha8` implementation. Its `STREAM_CHUNK` constant counts the coefficients served by one stream in a full chunk.
 
 HAL names each PRNG by its `PRNGId`. `PRNGId::Poseidon2` identifies width-12 Poseidon2 over the Goldilocks field. The oracle defines its streams, and each supporting backend checks its draws against the oracle. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` and calls `prepare_prng` to build any tables the backend needs. Unsupported IDs in generic dispatch are refused with `prng::refuse_prng`.
 

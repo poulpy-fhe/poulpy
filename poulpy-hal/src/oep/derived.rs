@@ -795,8 +795,7 @@ where
         .expect("IDFT normalization scratch size overflow")
 }
 
-/// Check the rounding parameters common to a wide normalization and an inverse transform.
-/// A carry is decomposed into digits at the source radix by the narrow normalizer.
+/// Check the operands of a wide normalization or an inverse transform.
 #[allow(clippy::too_many_arguments)]
 fn check_rounding<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
     res: &VecZnxBackendMut<'_, BE, Rg>,
@@ -810,6 +809,17 @@ fn check_rounding<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
 ) {
     assert!(res.n() == a.n(), "normalize: operand degree differs from the result degree");
     assert!(res_col < res.cols() && a_col < a.cols(), "operand column out of range");
+    check_rounding_parameters::<BE>(res.size(), res_base2k, res_k, a_base2k, carry);
+}
+
+/// Check normalization before an inverse or a fused product writes its first column.
+/// A carry is decomposed into digits at the source radix by the narrow normalizer.
+///
+/// # Panics
+///
+/// On a radix outside the backend's bounds or a precision exceeding the destination.
+#[doc(hidden)]
+pub fn check_rounding_parameters<BE: Backend>(res_size: usize, res_base2k: usize, res_k: usize, a_base2k: usize, carry: bool) {
     let wide = BE::size_of_big_word() == size_of::<i128>();
     assert!(
         (1..=if wide { 64 } else { 62 }).contains(&res_base2k),
@@ -820,7 +830,7 @@ fn check_rounding<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
         "normalize: source radix out of range"
     );
     assert!(
-        res_k.div_ceil(res_base2k) <= res.size(),
+        res_k.div_ceil(res_base2k) <= res_size,
         "normalize: precision exceeds the destination"
     );
 }

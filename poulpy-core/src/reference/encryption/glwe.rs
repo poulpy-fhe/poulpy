@@ -719,8 +719,9 @@ where
             &source_xe.new_private_seed(),
         );
 
-        if matches!(pt, Some((_, 0))) {
-            self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0, 0, &mut scratch_2.borrow());
+        // GGSW rows must be canonical even when the plaintext targets a mask column.
+        if pt.is_some() {
+            self.vec_znx_normalize_assign(base2k, k, 0, &mut c0, 0, &mut scratch_2.borrow());
         }
         self.vec_znx_copy(res, 0, &c0.to_backend_ref(), 0);
     }
