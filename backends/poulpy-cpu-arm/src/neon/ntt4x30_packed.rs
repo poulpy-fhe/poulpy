@@ -67,6 +67,21 @@ pub(crate) const DOT_CHUNK: usize = 24;
 /// Largest number of products for which the Montgomery step of an accumulator has magnitude below `q`.
 pub(crate) const DOT_SHORT: usize = 8;
 
+// The bounds of `redc_acc`, checked by the build for each prime: with `|m| <= 2^31`, `S - m * q` fits a signed lane and
+// its high word is below `2 q`, or below `q` for `DOT_SHORT` products, and `4 q` fits a word.
+const _: () = {
+    let mut p = 0;
+    while p < 4 {
+        let q = Q[p] as u128;
+        let half = (q - 1) / 2;
+        let chunk = DOT_CHUNK as u128 * half * half + (q << 31);
+        assert!(chunk < 1 << 63 && chunk < q << 33);
+        assert!(DOT_SHORT as u128 * half * half + (q << 31) < q << 32);
+        assert!(4 * q <= 1 << 32);
+        p += 1;
+    }
+};
+
 /// Per-plane constants.
 #[derive(Clone, Copy)]
 pub(crate) struct Plane {

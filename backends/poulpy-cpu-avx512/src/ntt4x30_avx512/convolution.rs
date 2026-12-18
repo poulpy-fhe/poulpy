@@ -1,24 +1,22 @@
 use bytemuck::{cast_slice, cast_slice_mut};
 use core::arch::x86_64::{
-    __m128i, __m256i, __m512i, _mm_cvtsi64_si128, _mm_loadu_si128, _mm256_broadcastsi128_si256, _mm256_loadu_si256,
-    _mm256_storeu_si256, _mm512_add_epi64, _mm512_and_si512, _mm512_cvtepi64_epi32, _mm512_cvtepu32_epi64, _mm512_loadu_si512,
-    _mm512_mul_epu32, _mm512_set1_epi64, _mm512_setzero_si512, _mm512_shuffle_i64x2, _mm512_srl_epi64, _mm512_srli_epi64,
-    _mm512_sub_epi64,
+    __m256i, __m512i, _mm_cvtsi64_si128, _mm256_loadu_si256, _mm256_storeu_si256, _mm512_add_epi64, _mm512_and_si512,
+    _mm512_cvtepi64_epi32, _mm512_cvtepu32_epi64, _mm512_mul_epu32, _mm512_set1_epi64, _mm512_setzero_si512, _mm512_srl_epi64,
+    _mm512_srli_epi64, _mm512_sub_epi64,
 };
 use poulpy_cpu_portable::kernels::SendPtr;
-use poulpy_cpu_portable::kernels::ntt4x30::{mat_vec::BbcMeta, primes::Primes30, vec_znx_dft::NttMetaHandle};
-use poulpy_cpu_portable::kernels::{RightRead, right_read_ntt, vec_znx::embedding_gap_portable};
+use poulpy_cpu_portable::kernels::ntt4x30::{fused, mat_vec::BbcMeta, primes::Primes30, vec_znx_dft::NttMetaHandle};
+use poulpy_cpu_portable::kernels::vec_znx::embedding_gap_portable;
 use poulpy_hal::execution::TaskExecutor;
-use poulpy_hal::layouts::Ring;
 use poulpy_hal::layouts::{
     Backend, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, CrtWord, DataView, DataViewMut,
-    HostDataMut, HostDataRef, Module, VecZnxBackendRef, VecZnxDftBackendMut, ZnxView, ZnxViewMut, check_degree,
+    HostDataMut, HostDataRef, Module, Ring, VecZnxBackendRef, VecZnxDftBackendMut, ZnxView, ZnxViewMut, check_degree,
 };
 use std::mem::size_of;
 
 use super::{
     NTT4x30Avx512,
-    arithmetic_avx512::{BARRETT_MU, POW32, Q_VEC, bcast_quad, cond_sub_512, reduce_b_to_canonical_512},
+    arithmetic_avx512::{BARRETT_MU, POW32, Q_VEC, bcast_quad, canonical, cond_sub_512},
 };
 
 const GROUP: usize = 8;
@@ -58,7 +56,7 @@ unsafe fn reduce_accum(meta: &BbcMeta<Primes30>, lo: __m512i, hi: __m512i) -> __
         let hi_hi = _mm512_srl_epi64(hi, _mm_cvtsi64_si128(meta.h as i64));
         let x = _mm512_add_epi64(lo, _mm512_mul_epu32(hi_lo, s2l));
         let x = _mm512_add_epi64(x, _mm512_mul_epu32(hi_hi, s2h));
-        reduce_b_to_canonical_512(
+        canonical(
             x,
             bcast_quad(Q_VEC.as_ptr()),
             bcast_quad(BARRETT_MU.as_ptr()),
@@ -82,152 +80,6 @@ unsafe fn load_pair(row: *const u32, pair: usize) -> __m512i {
     unsafe { _mm512_cvtepu32_epi64(_mm256_loadu_si256(row.add(8 * pair) as *const __m256i)) }
 }
 
-/// The four residues of one slot duplicated into both halves of a pair, for two destination slots that read the same source slot.
-#[inline(always)]
-unsafe fn load_slot_dup(slot: *const u32) -> __m512i {
-    unsafe { _mm512_cvtepu32_epi64(_mm256_broadcastsi128_si256(_mm_loadu_si128(slot as *const __m128i))) }
-}
-
-/// A pair of `b` read as stored.
-const B_PAIR: u8 = 0;
-/// A stored pair with its two slots swapped.
-const B_SWAP: u8 = 1;
-/// One stored slot in both halves of a pair.
-const B_DUP: u8 = 2;
-
-#[inline(always)]
-unsafe fn load_b<const MODE: u8>(p: *const u32) -> __m512i {
-    unsafe {
-        match MODE {
-            B_DUP => load_slot_dup(p),
-            B_SWAP => {
-                let v = load_pair(p, 0);
-                _mm512_shuffle_i64x2::<0b01_00_11_10>(v, v)
-            }
-            _ => load_pair(p, 0),
-        }
-    }
-}
-
-/// The reduced sum over `rows` rows of pair `pair` of row `a_start + row` of `a` times row `b_off + row` of `b`,
-/// `b` read through `MODE`.
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-unsafe fn pair_product<const PAIRWISE: bool, const MODE: u8>(
-    meta: &BbcMeta<Primes30>,
-    q: __m512i,
-    a0: &[u32],
-    a1: &[u32],
-    a_size: usize,
-    a_start: usize,
-    group: usize,
-    pair: usize,
-    b0: &[u32],
-    b1: &[u32],
-    b_off: usize,
-    rows: usize,
-) -> __m512i {
-    unsafe {
-        let mut lo = _mm512_setzero_si512();
-        let mut hi = _mm512_setzero_si512();
-        for row in 0..rows {
-            let ao = packed_row_offset(a_size, a_start + row, group);
-            let ro = row * 4 * GROUP;
-            let mut av = load_pair(a0.as_ptr().add(ao), pair);
-            let mut bv = load_b::<MODE>(b0.as_ptr().add(b_off + ro));
-            if PAIRWISE {
-                let bv1 = load_b::<MODE>(b1.as_ptr().add(b_off + ro));
-                av = cond_sub_512(_mm512_add_epi64(av, load_pair(a1.as_ptr().add(ao), pair)), q);
-                bv = cond_sub_512(_mm512_add_epi64(bv, bv1), q);
-            }
-            accumulate_product(&mut lo, &mut hi, av, bv);
-        }
-        reduce_accum(meta, lo, hi)
-    }
-}
-
-/// With `B_GATHER`, `b` is read through `b_read`, whose [`RightRead::lane_table`] is `b_lanes`; with `DUP` too,
-/// both slots of a pair read one slot (an embedded read), otherwise one stored pair, straight or swapped.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::needless_range_loop,
-    reason = "the kernel takes both operand pairs and the read; iterating `b_pairs` instead of the pair range changes the identity-path code"
-)]
-#[target_feature(enable = "avx512f")]
-unsafe fn conv_group<const ACC: bool, const PAIRWISE: bool, const B_GATHER: bool, const DUP: bool>(
-    meta: &BbcMeta<Primes30>,
-    res: SendPtr<u32>,
-    res_col: usize,
-    n: usize,
-    res_cols: usize,
-    min_size: usize,
-    offset: usize,
-    group: usize,
-    a0: &[u32],
-    a1: &[u32],
-    a_size: usize,
-    b0: &[u32],
-    b1: &[u32],
-    b_size: usize,
-    b_read: RightRead,
-    b_lanes: &[[u8; GROUP]; GROUP],
-) {
-    unsafe {
-        let q = bcast_quad(Q_VEC.as_ptr());
-        // Row-0 offset of what each pair reads and whether it comes swapped; limb rows are `4 * GROUP` u32 apart.
-        // A dense read maps an aligned destination pair onto one aligned stored pair (`lane_table` with `W = 2`).
-        let b_pairs: [(usize, bool); GROUP / 2] = if B_GATHER {
-            let (src, key) = b_read.block::<GROUP>(group);
-            let (base, lanes) = (packed_row_offset(b_size, 0, src), &b_lanes[key]);
-            std::array::from_fn(|pair| {
-                let lane = lanes[2 * pair] as usize;
-                if DUP {
-                    (base + 4 * lane, false)
-                } else {
-                    (base + 4 * (lane & !1), lane & 1 == 1)
-                }
-            })
-        } else {
-            [(0, false); GROUP / 2]
-        };
-        for k in 0..min_size {
-            let k_abs = k + offset;
-            let j_min = k_abs.saturating_sub(a_size - 1);
-            let j_max = (k_abs + 1).min(b_size);
-            let a_start = k_abs + 1 - j_max;
-            let b_start = b_size - j_max;
-            let rows = j_max - j_min;
-            for pair in 0..GROUP / 2 {
-                let value = if B_GATHER {
-                    let (off, swap) = b_pairs[pair];
-                    let b_off = off + b_start * 4 * GROUP;
-                    if DUP {
-                        pair_product::<PAIRWISE, B_DUP>(meta, q, a0, a1, a_size, a_start, group, pair, b0, b1, b_off, rows)
-                    } else if swap {
-                        pair_product::<PAIRWISE, B_SWAP>(meta, q, a0, a1, a_size, a_start, group, pair, b0, b1, b_off, rows)
-                    } else {
-                        pair_product::<PAIRWISE, B_PAIR>(meta, q, a0, a1, a_size, a_start, group, pair, b0, b1, b_off, rows)
-                    }
-                } else {
-                    let b_off = packed_row_offset(b_size, b_start, group) + 8 * pair;
-                    pair_product::<PAIRWISE, B_PAIR>(meta, q, a0, a1, a_size, a_start, group, pair, b0, b1, b_off, rows)
-                };
-                let dst = res.get().add((k * res_cols + res_col) * 4 * n + group * 4 * GROUP + pair * 8);
-                if ACC {
-                    let old = _mm512_cvtepu32_epi64(_mm256_loadu_si256(dst as *const __m256i));
-                    _mm256_storeu_si256(
-                        dst as *mut __m256i,
-                        _mm512_cvtepi64_epi32(cond_sub_512(_mm512_add_epi64(old, value), q)),
-                    );
-                } else {
-                    _mm256_storeu_si256(dst as *mut __m256i, _mm512_cvtepi64_epi32(value));
-                }
-            }
-        }
-    }
-}
-
-/// One output column of the rank-1 kernel: column `col` of a buffer of `cols` columns.
 #[derive(Clone, Copy)]
 struct Rank1Dst {
     ptr: SendPtr<u32>,
@@ -307,34 +159,15 @@ pub(crate) fn cnv_pvec_prepare_tmp_bytes(n: usize) -> usize {
     4 * n * size_of::<u64>()
 }
 
-#[target_feature(enable = "avx512f")]
-unsafe fn pack_prepared_limb(dst: *mut u32, src: &[u64], n: usize, size: usize, limb: usize) {
-    unsafe {
-        let q = bcast_quad(Q_VEC.as_ptr());
-        let mu = bcast_quad(BARRETT_MU.as_ptr());
-        let pow32 = bcast_quad(POW32.as_ptr());
-        for group in 0..n / GROUP {
-            let dst_off = packed_row_offset(size, limb, group);
-            for pair in 0..GROUP / 2 {
-                let src_off = group * 4 * GROUP + pair * 8;
-                let x = _mm512_loadu_si512(src.as_ptr().add(src_off) as *const __m512i);
-                let x = reduce_b_to_canonical_512(x, q, mu, pow32);
-                _mm256_storeu_si256(dst.add(dst_off + pair * 8) as *mut __m256i, _mm512_cvtepi64_epi32(x));
-            }
-        }
-    }
-}
-
 /// Prepares `a` into `left`, `right`, or both; `right` alone takes `a` of any power-of-two degree dividing its own.
-///
-/// `dft(n, dst, src)` is the forward transform of `src`, embedded at degree `n`, into `dst`, one `u64` per residue.
+/// `base` is the module of `NTT4x30Avx512` that `module` shares its handle with.
 fn prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx512>,
     module: &Module<BE>,
     left: Option<&mut CnvPVecLBackendMut<'_, BE, Rg>>,
     right: Option<&mut CnvPVecRBackendMut<'_, BE, Rg>>,
     a: &VecZnxBackendRef<'_, BE, Rg>,
     tmp: &mut [u64],
-    dft: impl Fn(usize, &mut [u64], &[i64]) + Send + Sync,
 ) where
     BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,
@@ -360,6 +193,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         assert_eq!(r.size(), l.size(), "right.size():{} != left.size():{}", r.size(), l.size());
     }
     let min_size = size.min(a.size());
+    let tables = super::split_tables(base);
     let mut left = left.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let mut right = right.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));
     let task_count = cols * size;
@@ -379,9 +213,9 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
             let dst_l = left_ptr.map(|ptr| (ptr.get().add(col * stride), limb));
             let dst_r = right_ptr.map(|ptr| (ptr.get().add(col * stride), size - 1 - limb));
             if limb < min_size {
-                dft(n, tmp, a.at(col, limb));
+                fused::forward_ring::<NTT4x30Avx512, Rg>(tables, n, a.at(col, limb), tmp);
                 for (dst, row) in dst_l.into_iter().chain(dst_r) {
-                    pack_prepared_limb(dst, tmp, n, size, row);
+                    super::split::pack(dst.add(32 * row), tmp, n, size);
                 }
             } else {
                 for (dst, row) in dst_l.into_iter().chain(dst_r) {
@@ -399,12 +233,12 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
         let mut dst_l = left.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         let mut dst_r = right.as_deref_mut().map(|data| col_slice_mut(data, n, size, col));
         for limb in 0..min_size {
-            dft(n, tmp, a.at(col, limb));
-            if let Some(dst) = dst_l.as_deref_mut() {
-                unsafe { pack_prepared_limb(dst.as_mut_ptr(), tmp, n, size, limb) };
-            }
-            if let Some(dst) = dst_r.as_deref_mut() {
-                unsafe { pack_prepared_limb(dst.as_mut_ptr(), tmp, n, size, size - 1 - limb) };
+            fused::forward_ring::<NTT4x30Avx512, Rg>(tables, n, a.at(col, limb), tmp);
+            // SAFETY: each column holds `size` rows of 4 * n words; `pack` writes row `row` of every group.
+            for (dst, row) in [(dst_l.as_deref_mut(), limb), (dst_r.as_deref_mut(), size - 1 - limb)] {
+                if let Some(dst) = dst {
+                    unsafe { super::split::pack(dst.as_mut_ptr().add(32 * row), tmp, n, size) };
+                }
             }
         }
         for limb in min_size..size {
@@ -423,194 +257,51 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
 }
 
 pub(crate) fn cnv_pvec_left_prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx512>,
     module: &Module<BE>,
     res: &mut CnvPVecLBackendMut<'_, BE, Rg>,
     a: &VecZnxBackendRef<'_, BE, Rg>,
     tmp: &mut [u64],
-    dft: impl Fn(usize, &mut [u64], &[i64]) + Send + Sync,
 ) where
     BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    prepare::<BE, E, Rg>(module, Some(res), None, a, tmp, dft);
+    prepare::<BE, E, Rg>(base, module, Some(res), None, a, tmp);
 }
 
 pub(crate) fn cnv_pvec_right_prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx512>,
     module: &Module<BE>,
     res: &mut CnvPVecRBackendMut<'_, BE, Rg>,
     a: &VecZnxBackendRef<'_, BE, Rg>,
     tmp: &mut [u64],
-    dft: impl Fn(usize, &mut [u64], &[i64]) + Send + Sync,
 ) where
     BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    prepare::<BE, E, Rg>(module, None, Some(res), a, tmp, dft);
+    prepare::<BE, E, Rg>(base, module, None, Some(res), a, tmp);
 }
 
 pub(crate) fn cnv_pvec_self_prepare<BE, E: TaskExecutor, Rg: Ring>(
+    base: &Module<NTT4x30Avx512>,
     module: &Module<BE>,
     left: &mut CnvPVecLBackendMut<'_, BE, Rg>,
     right: &mut CnvPVecRBackendMut<'_, BE, Rg>,
     a: &VecZnxBackendRef<'_, BE, Rg>,
     tmp: &mut [u64],
-    dft: impl Fn(usize, &mut [u64], &[i64]) + Send + Sync,
 ) where
     BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    prepare::<BE, E, Rg>(module, Some(left), Some(right), a, tmp, dft);
+    prepare::<BE, E, Rg>(base, module, Some(left), Some(right), a, tmp);
 }
 
 pub(crate) fn cnv_apply_dft_tmp_bytes(_res_size: usize, _a_size: usize, _b_size: usize) -> usize {
     0
 }
-
-#[allow(clippy::too_many_arguments)]
-unsafe fn apply<BE, E: TaskExecutor, const ACC: bool, const PAIRWISE: bool, Rg: Ring>(
-    module: &Module<BE>,
-    meta: &BbcMeta<Primes30>,
-    cnv_offset: usize,
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &CnvPVecLBackendRef<'_, BE, Rg>,
-    a0_col: usize,
-    a1_col: usize,
-    b: &CnvPVecRBackendRef<'_, BE, Rg>,
-    b0_col: usize,
-    b1_col: usize,
-    b_galois: i64,
-) where
-    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
-    for<'a> BE::BufRef<'a>: HostDataRef,
-    for<'a> BE::BufMut<'a>: HostDataMut,
-{
-    let (n, res_size, a_size, b_size) = (res.n(), res.size(), a.size(), b.size());
-    check_degree::<BE>(module.n(), n);
-    assert_eq!(a.n(), n, "a.n():{} != res.n():{n}", a.n());
-    let b_read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
-    if res_size == 0 || a_size == 0 || b_size == 0 {
-        if !ACC {
-            for limb in 0..res_size {
-                zero_res_limb(res, res_col, limb);
-            }
-        }
-        return;
-    }
-    let bound = a_size + b_size - 1;
-    let offset = cnv_offset.min(bound);
-    let min_size = res_size.min(bound - offset);
-    let a_raw: &[u32] = cast_slice(a.raw());
-    let b_raw: &[u32] = cast_slice(b.raw());
-    let a0 = col_slice(a_raw, n, a_size, a0_col);
-    let a1 = col_slice(a_raw, n, a_size, a1_col);
-    let b0 = col_slice(b_raw, b.n(), b_size, b0_col);
-    let b1 = col_slice(b_raw, b.n(), b_size, b1_col);
-    let res_cols = res.cols();
-    assert!(res_col < res_cols, "convolution: result column out of range");
-    let res_ptr = SendPtr(cast_slice_mut::<_, u32>(res.raw_mut()).as_mut_ptr());
-    let b_lanes = if b_read.is_direct() {
-        [[0; GROUP]; GROUP]
-    } else {
-        b_read.lane_table::<GROUP>()
-    };
-    let lanes = &b_lanes;
-    E::for_each(n / GROUP, |group| unsafe {
-        if b_read.is_direct() {
-            conv_group::<ACC, PAIRWISE, false, false>(
-                meta, res_ptr, res_col, n, res_cols, min_size, offset, group, a0, a1, a_size, b0, b1, b_size, b_read, lanes,
-            )
-        } else if b_read.log_gap() > 0 {
-            conv_group::<ACC, PAIRWISE, true, true>(
-                meta, res_ptr, res_col, n, res_cols, min_size, offset, group, a0, a1, a_size, b0, b1, b_size, b_read, lanes,
-            )
-        } else {
-            conv_group::<ACC, PAIRWISE, true, false>(
-                meta, res_ptr, res_col, n, res_cols, min_size, offset, group, a0, a1, a_size, b0, b1, b_size, b_read, lanes,
-            )
-        }
-    });
-    if !ACC {
-        for limb in min_size..res_size {
-            zero_res_limb(res, res_col, limb);
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn cnv_apply_dft<BE, E: TaskExecutor, Rg: Ring>(
-    module: &Module<BE>,
-    meta: &BbcMeta<Primes30>,
-    cnv_offset: usize,
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &CnvPVecLBackendRef<'_, BE, Rg>,
-    a_col: usize,
-    b: &CnvPVecRBackendRef<'_, BE, Rg>,
-    b_col: usize,
-    b_galois: i64,
-) where
-    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
-    for<'a> BE::BufRef<'a>: HostDataRef,
-    for<'a> BE::BufMut<'a>: HostDataMut,
-{
-    unsafe {
-        apply::<BE, E, false, false, Rg>(
-            module, meta, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
-        )
-    };
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn cnv_apply_dft_add<BE, E: TaskExecutor, Rg: Ring>(
-    module: &Module<BE>,
-    meta: &BbcMeta<Primes30>,
-    cnv_offset: usize,
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &CnvPVecLBackendRef<'_, BE, Rg>,
-    a_col: usize,
-    b: &CnvPVecRBackendRef<'_, BE, Rg>,
-    b_col: usize,
-    b_galois: i64,
-) where
-    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
-    for<'a> BE::BufRef<'a>: HostDataRef,
-    for<'a> BE::BufMut<'a>: HostDataMut,
-{
-    unsafe {
-        apply::<BE, E, true, false, Rg>(
-            module, meta, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
-        )
-    };
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn cnv_pairwise_apply_dft<BE, E: TaskExecutor, Rg: Ring>(
-    module: &Module<BE>,
-    meta: &BbcMeta<Primes30>,
-    cnv_offset: usize,
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &CnvPVecLBackendRef<'_, BE, Rg>,
-    b: &CnvPVecRBackendRef<'_, BE, Rg>,
-    i: usize,
-    j: usize,
-) where
-    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
-    for<'a> BE::BufRef<'a>: HostDataRef,
-    for<'a> BE::BufMut<'a>: HostDataMut,
-{
-    if i == j {
-        unsafe { apply::<BE, E, false, false, Rg>(module, meta, cnv_offset, res, res_col, a, i, i, b, i, i, 1) };
-    } else {
-        unsafe { apply::<BE, E, false, true, Rg>(module, meta, cnv_offset, res, res_col, a, i, j, b, i, j, 1) };
-    }
-}
-
 /// `d0 = a0 * b0` and `d2 = a1 * b1` into columns 0 and 1 of `diag`, `d1 = a0 * b1 + a1 * b0` into
 /// column 0 of `cross`.
 pub(crate) unsafe fn cnv_tensor_rank1_cross_dft<R: Ring, E: TaskExecutor>(

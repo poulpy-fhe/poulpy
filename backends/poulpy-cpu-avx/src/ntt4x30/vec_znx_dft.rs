@@ -6,11 +6,10 @@ use core::arch::x86_64::{
 };
 use poulpy_cpu_portable::kernels::ntt4x30::ntt::{NttTable, NttTableInv};
 use poulpy_cpu_portable::kernels::ntt4x30::{
-    NttDFTExecute, NttFromZnx64, NttToZnx128,
+    NttDFTExecute, fused,
     primes::{PrimeSet, Primes30},
-    vec_znx_dft::{NttAutomorphismPlan, NttModuleHandle},
+    vec_znx_dft::NttAutomorphismPlan,
 };
-use poulpy_cpu_portable::kernels::spread_embedded_portable;
 use poulpy_cpu_portable::ntt4x30::drivers::for_each_limb;
 use poulpy_hal::execution::TaskExecutor;
 use poulpy_hal::layouts::Ring;
@@ -19,10 +18,7 @@ use poulpy_hal::layouts::{
     ZnxView, ZnxViewMut, check_degree,
 };
 
-use super::{
-    NTT4x30Avx,
-    arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, reduce_b_to_canonical},
-};
+use super::NTT4x30Avx;
 
 const Q32X8: [u32; 8] = [
     Primes30::Q[0],
@@ -65,38 +61,6 @@ pub(crate) unsafe fn pack_two_q120(a: __m256i, b: __m256i) -> __m256i {
 }
 
 #[target_feature(enable = "avx2")]
-pub(crate) unsafe fn pack_limb_q120(n: usize, dst: &mut [u32], src: &[u64]) {
-    assert!(dst.len() >= 4 * n);
-    assert!(src.len() >= 4 * n);
-    unsafe {
-        let q = _mm256_loadu_si256(Q_VEC.as_ptr() as *const __m256i);
-        let mu = _mm256_loadu_si256(BARRETT_MU.as_ptr() as *const __m256i);
-        let pow32 = _mm256_loadu_si256(POW32.as_ptr() as *const __m256i);
-        for pair in 0..n / 2 {
-            let a = _mm256_loadu_si256(src.as_ptr().add(8 * pair) as *const __m256i);
-            let b = _mm256_loadu_si256(src.as_ptr().add(8 * pair + 4) as *const __m256i);
-            let a = reduce_b_to_canonical(a, q, mu, pow32);
-            let b = reduce_b_to_canonical(b, q, mu, pow32);
-            _mm256_storeu_si256(dst.as_mut_ptr().add(8 * pair) as *mut __m256i, pack_two_q120(a, b));
-        }
-    }
-}
-
-#[target_feature(enable = "avx2")]
-pub(crate) unsafe fn canonicalize_limb_q120(n: usize, src: &mut [u64]) {
-    assert!(src.len() >= 4 * n);
-    unsafe {
-        let q = _mm256_loadu_si256(Q_VEC.as_ptr() as *const __m256i);
-        let mu = _mm256_loadu_si256(BARRETT_MU.as_ptr() as *const __m256i);
-        let pow32 = _mm256_loadu_si256(POW32.as_ptr() as *const __m256i);
-        for coeff in 0..n {
-            let ptr = src.as_mut_ptr().add(4 * coeff) as *mut __m256i;
-            _mm256_storeu_si256(ptr, reduce_b_to_canonical(_mm256_loadu_si256(ptr), q, mu, pow32));
-        }
-    }
-}
-
-#[target_feature(enable = "avx2")]
 pub(crate) unsafe fn unpack_limb_q120(n: usize, dst: &mut [u64], src: &[u32]) {
     assert!(dst.len() >= 4 * n);
     assert!(src.len() >= 4 * n);
@@ -111,40 +75,12 @@ pub(crate) unsafe fn unpack_limb_q120(n: usize, dst: &mut [u64], src: &[u32]) {
     }
 }
 
-/// Forward transform of `src` into `dst`, one `u64` per residue.
-///
-/// `src` holds `n` coefficients, or a power-of-two divisor of `n` of them read as their image at degree `n`.
-pub(crate) fn dft_limb_wide<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u64], src: &[i64])
-where
-    NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
-{
-    NTT4x30Avx::ntt_from_znx64(dst, src);
-    spread_embedded_portable(&mut dst[..4 * n], 4, n / src.len());
-    NTT4x30Avx::ntt_dft_execute(NttModuleHandle::<R>::get_ntt_table_for(module, n), dst);
-}
-
-pub(crate) fn dft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u32], src: Option<&[i64]>)
-where
-    NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
-{
-    if let Some(src) = src {
-        // The q120 form takes twice the destination limb, and `vec_znx_dft_apply` has no scratch.
-        poulpy_cpu_portable::kernels::with_thread_buffer(4 * n, |tmp| {
-            dft_limb_wide(module, n, tmp, src);
-            unsafe { pack_limb_q120(n, dst, tmp) };
-        });
-    } else {
-        dst.fill(0);
+/// The packed forward transform of a limb, or zeros without a source.
+pub(crate) fn dft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u32], src: Option<&[i64]>) {
+    match src {
+        Some(src) => fused::dft_limb::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src),
+        None => dst.fill(0),
     }
-}
-
-pub(crate) fn idft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64])
-where
-    NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
-{
-    unsafe { unpack_limb_q120(n, tmp, src) };
-    NTT4x30Avx::ntt_dft_execute(NttModuleHandle::<R>::get_intt_table_for(module, n), tmp);
-    NTT4x30Avx::ntt_to_znx128(dst, n, tmp);
 }
 
 #[inline(always)]
@@ -272,7 +208,7 @@ pub(crate) fn vec_znx_dft_apply<R: Ring>(
     for limb in 0..res_size {
         let dst = packed_limb_mut(res_data, n, cols, res_col, limb);
         let src_limb = offset + limb * step;
-        dft_limb(module, n, dst, (src_limb < a_size).then(|| a.at(a_col, src_limb)));
+        dft_limb::<R>(module, n, dst, (src_limb < a_size).then(|| a.at(a_col, src_limb)));
     }
 }
 
@@ -299,8 +235,8 @@ pub(crate) fn vec_znx_idft_apply<R: Ring>(
     let a_cols = a.cols();
     let a_data: &[u32] = cast_slice(a.data());
     for limb in 0..min_size {
-        idft_limb(
-            module,
+        fused::idft_limb::<NTT4x30Avx, R>(
+            super::split_tables(module),
             n,
             res.at_mut(res_col, limb),
             packed_limb(a_data, n, a_cols, a_col, limb),
@@ -327,19 +263,13 @@ pub(crate) fn idft_compact_in_place<R: Ring>(
     let size = a.size();
     let data: &mut [u32] = cast_slice_mut(a.data_mut());
     for limb in 0..size {
-        idft_compact_limb(module, n, packed_limb_mut(data, n, cols, a_col, limb), tmp);
+        fused::idft_limb_compact::<NTT4x30Avx, R>(
+            super::split_tables(module),
+            n,
+            packed_limb_mut(data, n, cols, a_col, limb),
+            tmp,
+        );
     }
-}
-
-/// Replaces one packed limb by its `n` coefficients, as `i128` in the same storage.
-pub(crate) fn idft_compact_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, slot: &mut [u32], tmp: &mut [u64])
-where
-    NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
-{
-    unsafe { unpack_limb_q120(n, tmp, slot) };
-    NTT4x30Avx::ntt_dft_execute(NttModuleHandle::<R>::get_intt_table_for(module, n), tmp);
-    let dst = unsafe { std::slice::from_raw_parts_mut(slot.as_mut_ptr() as *mut i128, n) };
-    NTT4x30Avx::ntt_to_znx128(dst, n, tmp);
 }
 
 pub(crate) fn vec_znx_dft_add<R: Ring, E: TaskExecutor>(

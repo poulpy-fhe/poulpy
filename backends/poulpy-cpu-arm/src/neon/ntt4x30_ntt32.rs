@@ -34,7 +34,8 @@ use super::ntt4x30_packed::{Q, R1, mont_mul, plane, sub_mod};
 /// Smallest degree the kernels accept: the two last levels work on pairs of registers.
 pub(crate) const MIN_N: usize = 8;
 
-/// Elements of a block that is finished level by level before moving to the next one.
+/// Elements of a block that is finished level by level before moving to the next one: `2^13` residues of four bytes fill
+/// a 32 KiB L1 data cache.
 const BLOCK: usize = 1 << 13;
 
 /// `round(w * 2^31 / q)`.
@@ -302,6 +303,19 @@ unsafe fn halve(x: uint32x4_t, q: uint32x4_t) -> uint32x4_t {
 unsafe fn mul_w(y: int32x4_t, w: int32x4_t, wp: int32x4_t, q: int32x4_t) -> int32x4_t {
     unsafe { vmlsq_s32(vmulq_s32(y, w), vqrdmulhq_s32(y, wp), q) }
 }
+
+// The magnitudes of the transform, checked by the build for each prime: `reduce` subtracts `round(x / 2^30)` times `q`, at
+// most two of them for a word, and leaves less than `0.56 q`; two values within `q`, or within `0.56 q` and `q`, add
+// within a signed word.
+const _: () = {
+    let mut p = 0;
+    while p < 4 {
+        let q = Q[p] as i64;
+        assert!(q < 1 << 30 && 2 * ((1 << 30) - q) + (1 << 29) < q * 56 / 100);
+        assert!(2 * q < 1 << 31);
+        p += 1;
+    }
+};
 
 /// Maps any value to a congruent one of magnitude below `0.56 * q`.
 #[inline(always)]
@@ -643,6 +657,30 @@ const HALF_Q_LIMBS: [u64; 3] = [
     ((HALF_Q >> 30) & 0x3FFF_FFFF) as u64,
     (HALF_Q >> 60) as u64,
 ];
+
+// The sums of `crt`, checked by the build: each limb sum below `2^63`, the total below five multiples of `2^120`, the
+// entries of the table, and less than `2 Q` left after the table.
+const _: () = {
+    let mut j = 0;
+    while j < 3 {
+        let mut limb = HALF_Q_LIMBS[j] as u128;
+        let mut p = 0;
+        while p < 4 {
+            limb += (Q[p] as u128 - 1) * QM_LIMBS[p][j] as u128;
+            p += 1;
+        }
+        assert!(limb < 1 << 63);
+        j += 1;
+    }
+    let mut total = HALF_Q;
+    let mut p = 0;
+    while p < 4 {
+        total += (Q[p] as u128 - 1) * QM[p];
+        p += 1;
+    }
+    let k = total >> 120;
+    assert!(k < TOTAL_Q_MULT.len() as u128 && ((k + 1) << 120) - k * TOTAL_Q <= 2 * TOTAL_Q);
+};
 
 /// CRT reconstruction of `n` coefficients from four planes of canonical residues already multiplied by the CRT constants.
 ///

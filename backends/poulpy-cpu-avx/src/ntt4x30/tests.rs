@@ -2,10 +2,13 @@ use std::mem::size_of;
 
 use poulpy_hal::{backend_test_suite, cross_backend_test_suite};
 use poulpy_hal::{
-    layouts::{Backend, Module, PrepareHint, Standard},
-    test_suite::convolution::{
-        test_convolution, test_convolution_add, test_convolution_by_const, test_convolution_by_const_add,
-        test_convolution_pairwise, test_convolution_sum,
+    layouts::{Backend, MAX_RING_DEGREE, Module, PrepareHint, Standard},
+    test_suite::{
+        TestParams,
+        convolution::{
+            test_convolution, test_convolution_add, test_convolution_by_const, test_convolution_by_const_add,
+            test_convolution_pairwise, test_convolution_sum,
+        },
     },
 };
 
@@ -282,13 +285,10 @@ backend_test_suite! {
     }
 }
 
-// NTT CHANGE_MODE_N boundary tests.
-// CHANGE_MODE_N = 1024: for n <= 1024 the AVX NTT runs fully by-block;
-// for n > 1024 it first completes upper levels by-level then switches to
-// by-block for the remaining levels. These suites ensure both modes are
-// exercised and agree with the oracle.
+// The split transform runs subtrees of 1024 coefficients, after passes over the whole limb above that degree:
+// these degrees reach both, at the boundary and several passes above it.
 
-// n = 1024: last size that uses by-block only.
+// n = 1024: one subtree, no upper pass.
 cross_backend_test_suite! {
     mod ntt_n1024,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -300,7 +300,7 @@ cross_backend_test_suite! {
     }
 }
 
-// n = 8192: large size exercising many by-level stages.
+// n = 8192: a radix-2 pass, then upper passes over eight subtrees.
 cross_backend_test_suite! {
     mod ntt_n8192,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -312,7 +312,7 @@ cross_backend_test_suite! {
     }
 }
 
-// n = 16384: largest size before the AVX NTT switches to by-level mode only.
+// n = 16384: radix-4 upper passes only, over 16 subtrees.
 cross_backend_test_suite! {
     mod ntt_n16384,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -324,7 +324,7 @@ cross_backend_test_suite! {
     }
 }
 
-// n = 32768: largest size (still by-level only) included in the test suite.
+// n = 32768: a radix-2 pass, then upper passes over 32 subtrees.
 cross_backend_test_suite! {
     mod ntt_n32768,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -371,17 +371,18 @@ fn test_gglwe_product_digits_strided_bit_identical_rayon() {
 #[test]
 fn test_gglwe_product_digits_strided_rayon_scratch_workers() {
     use poulpy_core::oep::GGLWEProductDigitsStridedImpl;
+    use poulpy_cpu_portable::kernels::ntt4x30::fused::gadget_product_tmp_bytes;
 
     type BE = crate::NTT4x30AvxRayon;
     let module = Module::<BE>::new(64);
     let dsize = 4;
-    let metadata = 4 * dsize * std::mem::size_of::<u64>();
-    let one_worker = crate::ntt4x30::vmp::vmp_apply_digits_strided_tmp_bytes_avx(1, 28, dsize, 7, 1, 1);
+    let digits = gadget_product_tmp_bytes(1, 28, dsize, 0);
+    let one_worker = gadget_product_tmp_bytes(1, 28, dsize, 1);
     let workers = poulpy_cpu_rayon::workers(<BE as poulpy_hal::execution::ScratchWorkers>::VMP);
     let actual = <BE as GGLWEProductDigitsStridedImpl<Standard>>::gglwe_product_digits_strided_tmp_bytes(
         &module, 28, 1, 28, dsize, 7, 1, 2, 28,
     );
-    assert_eq!(actual, metadata + workers * (one_worker - metadata));
+    assert_eq!(actual, digits + workers * (one_worker - digits));
 }
 
 // Fused-op conformance on Rayon; native degrees cross the parallel-work floors, while emulated CI bounds the degree.
@@ -448,4 +449,116 @@ poulpy_hal::backend_test_suite! {
         test_vec_znx_dft_rejects_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_rejects_invalid_operands,
         test_vec_znx_dft_transforms_reject_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_transforms_reject_invalid_operands,
     }
+}
+
+// The fused kernels at the bootstrap degree, on both backends.
+cross_backend_test_suite! {
+    mod vec_znx_dft_full_degree,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
+    backend_test = crate::NTT4x30Avx,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_vec_znx_idft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_apply,
+        test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+    }
+}
+
+#[cfg(feature = "enable-rayon")]
+cross_backend_test_suite! {
+    mod vec_znx_dft_full_degree_rayon,
+    backend_ref = crate::NTT4x30Avx,
+    backend_test = crate::NTT4x30AvxRayon,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_vec_znx_idft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_apply,
+        test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+    }
+}
+
+backend_test_suite! {
+    mod convolution_full_degree,
+    backend = crate::NTT4x30Avx,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_convolution_embed => poulpy_hal::test_suite::convolution::test_convolution_embed,
+        test_convolution_embed_right_prepare => poulpy_hal::test_suite::convolution::test_convolution_embed_right_prepare,
+        test_convolution_galois => poulpy_hal::test_suite::convolution::test_convolution_galois,
+    }
+}
+
+#[cfg(feature = "enable-rayon")]
+backend_test_suite! {
+    mod convolution_full_degree_rayon,
+    backend = crate::NTT4x30AvxRayon,
+    params = TestParams { size: 1 << 16, base2k: 50, n: 1 << 16 },
+    tests = {
+        test_convolution_embed => poulpy_hal::test_suite::convolution::test_convolution_embed,
+        test_convolution_embed_right_prepare => poulpy_hal::test_suite::convolution::test_convolution_embed_right_prepare,
+        test_convolution_galois => poulpy_hal::test_suite::convolution::test_convolution_galois,
+    }
+}
+
+/// The lane identities the bounds of the fused kernels rest on, for the AVX2 `canonical`, `fold` and `mul`.
+#[test]
+fn bound_extremes() {
+    use std::arch::x86_64::__m256i;
+
+    use super::{
+        arithmetic_avx::{BARRETT_MU, POW32, Q_VEC, canonical},
+        split::{fold, mul},
+    };
+
+    let lanes = |v: __m256i| -> [u64; 4] { unsafe { std::mem::transmute(v) } };
+    let vector = |x: [u64; 4]| -> __m256i { unsafe { std::mem::transmute(x) } };
+    poulpy_cpu_portable::test_suite::fused::test_fused_bounds(
+        |v| lanes(unsafe { canonical(vector([v; 4]), vector(Q_VEC), vector(BARRETT_MU), vector(POW32)) }),
+        |x| lanes(unsafe { fold(vector([x as u64; 4])) }),
+        |x, w| lanes(unsafe { mul(vector([x as u64; 4]), vector(w)) }),
+    );
+}
+
+#[test]
+fn split_parity() {
+    // Emulated CI stops at 2^13, which still runs the radix-2 pass and the passes over several subtrees.
+    let degree = MAX_RING_DEGREE as usize;
+    let params = crate::tests::bounded_emulation_params(
+        TestParams {
+            size: degree,
+            base2k: 50,
+            n: degree,
+        },
+        1 << 13,
+    );
+    poulpy_cpu_portable::test_suite::fused::test_fused_split_transform::<NTT4x30Avx>(params.n);
+}
+
+#[test]
+fn gadget_product_rejects_shape_mismatch() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_shape_mismatch(&Module::<NTT4x30Avx>::new(64));
+}
+
+#[cfg(feature = "enable-rayon")]
+#[test]
+fn gadget_product_rejects_shape_mismatch_rayon() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_shape_mismatch(
+        &Module::<crate::NTT4x30AvxRayon>::new(64),
+    );
+}
+
+#[test]
+fn gadget_product_rejects_zero_dsize() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_zero_dsize(&Module::<NTT4x30Avx>::new(64));
+}
+
+#[cfg(feature = "enable-rayon")]
+#[test]
+fn gadget_product_rejects_zero_dsize_rayon() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_zero_dsize(&Module::<crate::NTT4x30AvxRayon>::new(
+        64,
+    ));
+}
+
+#[test]
+fn kernels_reject_out_of_bounds_shapes() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_kernels_reject_out_of_bounds_shapes::<NTT4x30Avx>();
 }

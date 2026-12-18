@@ -1,54 +1,39 @@
 use super::{FFT64Neon, NTT4x30Neon};
 #[cfg(feature = "enable-rayon")]
 use super::{FFT64NeonRayon, NTT4x30NeonRayon};
-use poulpy_core::{
-    impl_gglwe_product_digits_strided_reference_full, impl_glwe_tensoring_reference_full,
-    reference::keyswitching::GGLWEProductDigitsStridedReference,
-};
+use poulpy_core::{impl_gglwe_product_digits_strided_reference_full, impl_glwe_tensoring_reference_full};
 use poulpy_hal::layouts::{
     ConjugateInvariant, DataView, DataViewMut, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef,
     VmpPMatBackendRef,
 };
+use std::mem::size_of;
 
-use crate::ntt4x30::vmp::{STRIDED_MAX_DSIZE, vmp_apply_dft_to_dft_digits_strided_neon, vmp_apply_digits_strided_tmp_bytes_neon};
+use crate::ntt4x30::vmp::{vmp_apply_dft_to_dft_digits_strided_neon, vmp_apply_digits_strided_tmp_bytes_neon};
 
 impl_glwe_tensoring_reference_full!(FFT64Neon);
 impl_glwe_tensoring_reference_full!(NTT4x30Neon);
 impl_gglwe_product_digits_strided_reference_full!(FFT64Neon);
 
-/// Interleaved-digit product hook of the NTT backends, fused up to `STRIDED_MAX_DSIZE` digits.
+/// Interleaved-digit product hook of the NTT backends, fused for every shape.
 macro_rules! impl_ntt_digits_strided {
     ($be:ident, $ring:ty, $executor:ty, $workers:expr) => {
         unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<$ring> for $be {
             fn gglwe_product_digits_strided_tmp_bytes(
-                module: &Module<Self>,
-                res_size: usize,
+                _module: &Module<Self>,
+                _res_size: usize,
                 a_cols: usize,
                 a_size: usize,
                 dsize: usize,
-                pmat_rows: usize,
-                pmat_cols_in: usize,
-                pmat_cols_out: usize,
-                pmat_size: usize,
+                _pmat_rows: usize,
+                _pmat_cols_in: usize,
+                _pmat_cols_out: usize,
+                _pmat_size: usize,
             ) -> usize {
-                if dsize > STRIDED_MAX_DSIZE {
-                    return GGLWEProductDigitsStridedReference::<Self, $ring>::gglwe_product_digits_strided_tmp_bytes_reference(
-                        module,
-                        res_size,
-                        a_cols,
-                        a_size,
-                        dsize,
-                        pmat_rows,
-                        pmat_cols_in,
-                        pmat_cols_out,
-                        pmat_size,
-                    );
-                }
-                $workers * vmp_apply_digits_strided_tmp_bytes_neon(a_cols, a_size)
+                vmp_apply_digits_strided_tmp_bytes_neon(a_cols, a_size, dsize, $workers)
             }
 
             fn gglwe_product_digits_strided(
-                module: &Module<Self>,
+                _module: &Module<Self>,
                 res: &mut VecZnxDftBackendMut<'_, Self, $ring>,
                 a: &VecZnxDftBackendRef<'_, Self, $ring>,
                 dsize: usize,
@@ -56,12 +41,13 @@ macro_rules! impl_ntt_digits_strided {
                 pmat: &VmpPMatBackendRef<'_, Self, $ring>,
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
-                if dsize > STRIDED_MAX_DSIZE {
-                    return module.gglwe_product_digits_strided_reference(res, a, dsize, product_limbs, pmat, scratch);
-                }
-                let per_worker = vmp_apply_digits_strided_tmp_bytes_neon(a.cols(), a.size());
-                let workers = ($workers).min(scratch.available() / per_worker).max(1);
-                let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), workers * per_worker / 8);
+                let digits = vmp_apply_digits_strided_tmp_bytes_neon(a.cols(), a.size(), dsize, 0);
+                let per_worker = vmp_apply_digits_strided_tmp_bytes_neon(a.cols(), a.size(), dsize, 1) - digits;
+                let workers = ($workers)
+                    .min(scratch.available().saturating_sub(digits) / per_worker)
+                    .max(1);
+                let words = vmp_apply_digits_strided_tmp_bytes_neon(a.cols(), a.size(), dsize, workers) / size_of::<u64>();
+                let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), words);
                 let res_shape = res.shape();
                 vmp_apply_dft_to_dft_digits_strided_neon::<$ring, $executor>(
                     &mut poulpy_hal::layouts::VecZnxDft::from_shape(&mut **res.data_mut(), res_shape),

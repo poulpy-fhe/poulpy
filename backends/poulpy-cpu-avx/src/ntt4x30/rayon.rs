@@ -2,35 +2,37 @@
 
 use std::mem::size_of;
 
-use poulpy_cpu_rayon::RayonTaskExecutor;
-use poulpy_hal::layouts::{
-    ConjugateInvariant, DataView, DataViewMut, Module, ScratchArena, Standard, VecZnxDft, VecZnxDftBackendMut,
-    VecZnxDftBackendRef, VmpPMat, VmpPMatBackendRef,
+use poulpy_cpu_portable::kernels::ntt4x30::fused;
+use poulpy_cpu_rayon::{NTT4x30PortableRayon, RayonTaskExecutor};
+use poulpy_hal::{
+    execution::ScratchWorkers,
+    layouts::{ConjugateInvariant, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
 };
 
 use super::{NTT4x30Avx, NTT4x30AvxRayon, convolution, vec_znx_dft, vmp};
+use crate::hal_impl::take_host_typed;
 
-poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers);
-poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, drivers);
+poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, Standard, drivers, cnv_apply_dft_sum);
+poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx, ConjugateInvariant, drivers, cnv_apply_dft_sum);
 
 /// The drivers bound by [`poulpy_cpu_rayon::impl_packed_ntt4x30_base!`], under the names and arguments of `PackedNtt4x30Base`.
 #[allow(clippy::too_many_arguments)]
 mod drivers {
     use poulpy_cpu_portable::kernels::ntt4x30::{
-        NttDFTExecute,
+        NttDFTExecute, fused,
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
-        vec_znx_dft::NttMetaHandle,
     };
     use poulpy_cpu_rayon::ntt4x30::PackedWord;
     use poulpy_hal::{
         execution::TaskExecutor,
         layouts::{
-            CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, HostDataMut, HostDataRef, Module,
-            Ring, VecZnxBackendRef, VecZnxDftBackendMut,
+            CnvDftAccTerm, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, HostDataMut,
+            HostDataRef, Module, Ring, VecZnxBackendRef, VecZnxDftBackendMut,
         },
     };
 
+    use super::super::split_tables;
     use super::{NTT4x30Avx, convolution, vec_znx_dft};
 
     pub(super) use super::convolution::cnv_pvec_prepare_tmp_bytes;
@@ -59,7 +61,7 @@ mod drivers {
     where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        vec_znx_dft::dft_limb(module, n, dst, src)
+        vec_znx_dft::dft_limb::<R>(module, n, dst, src)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -73,7 +75,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        vec_znx_dft::idft_limb(module, n, dst, src, tmp)
+        fused::idft_limb::<NTT4x30Avx, R>(split_tables(module), n, dst, src, tmp)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -86,7 +88,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        vec_znx_dft::idft_compact_limb(module, n, slot, tmp)
+        fused::idft_limb_compact::<NTT4x30Avx, R>(split_tables(module), n, slot, tmp)
     }
 
     pub(super) fn cnv_pvec_left_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -100,9 +102,7 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        convolution::cnv_pvec_left_prepare::<BE, E, R>(module, res, a, tmp, |n, dst, src| {
-            vec_znx_dft::dft_limb_wide(base, n, dst, src)
-        })
+        convolution::cnv_pvec_left_prepare::<BE, E, R>(base, module, res, a, tmp)
     }
 
     pub(super) fn cnv_pvec_right_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -116,9 +116,7 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        convolution::cnv_pvec_right_prepare::<BE, E, R>(module, res, a, tmp, |n, dst, src| {
-            vec_znx_dft::dft_limb_wide(base, n, dst, src)
-        })
+        convolution::cnv_pvec_right_prepare::<BE, E, R>(base, module, res, a, tmp)
     }
 
     pub(super) fn cnv_pvec_self_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -133,9 +131,24 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        convolution::cnv_pvec_self_prepare::<BE, E, R>(module, left, right, a, tmp, |n, dst, src| {
-            vec_znx_dft::dft_limb_wide(base, n, dst, src)
-        })
+        convolution::cnv_pvec_self_prepare::<BE, E, R>(base, module, left, right, a, tmp)
+    }
+
+    /// The fused sum of convolutions, which takes every sum.
+    pub(super) fn cnv_apply_dft_sum<R: Ring, BE: PackedWord, E: TaskExecutor>(
+        base: &Module<NTT4x30Avx>,
+        module: &Module<BE>,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, BE, R>,
+        res_col: usize,
+        terms: &[CnvDftAccTerm<'_, BE, R>],
+        _tmp: &mut [u32],
+    ) where
+        for<'a> BE::BufRef<'a>: HostDataRef,
+        for<'a> BE::BufMut<'a>: HostDataMut,
+    {
+        let _ = base;
+        fused::cnv_apply_dft_sum::<NTT4x30Avx, R, BE, E>(module, cnv_offset, res, res_col, terms);
     }
 
     pub(super) fn cnv_apply_dft<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -154,20 +167,10 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        unsafe {
-            convolution::cnv_apply_dft::<BE, E, R>(
-                module,
-                base.get_bbc_meta(),
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-            )
-        }
+        let _ = base;
+        fused::convolve::<NTT4x30Avx, R, BE, E, false, false>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        );
     }
 
     pub(super) fn cnv_apply_dft_add<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -186,20 +189,10 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        unsafe {
-            convolution::cnv_apply_dft_add::<BE, E, R>(
-                module,
-                base.get_bbc_meta(),
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-            )
-        }
+        let _ = base;
+        fused::convolve::<NTT4x30Avx, R, BE, E, false, true>(
+            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        );
     }
 
     pub(super) fn cnv_pairwise_apply_dft<R: Ring, BE: PackedWord, E: TaskExecutor>(
@@ -217,8 +210,11 @@ mod drivers {
         for<'a> BE::BufRef<'a>: HostDataRef,
         for<'a> BE::BufMut<'a>: HostDataMut,
     {
-        unsafe {
-            convolution::cnv_pairwise_apply_dft::<BE, E, R>(module, base.get_bbc_meta(), cnv_offset, res, res_col, a, b, i, j)
+        let _ = base;
+        if i != j {
+            fused::convolve::<NTT4x30Avx, R, BE, E, true, false>(module, cnv_offset, res, res_col, a, i, j, b, i, j, 1)
+        } else {
+            fused::convolve::<NTT4x30Avx, R, BE, E, false, false>(module, cnv_offset, res, res_col, a, i, i, b, i, i, 1)
         }
     }
 }
@@ -259,18 +255,16 @@ macro_rules! impl_digits_strided {
                 a_cols: usize,
                 a_size: usize,
                 dsize: usize,
-                pmat_rows: usize,
-                pmat_cols_in: usize,
+                _pmat_rows: usize,
+                _pmat_cols_in: usize,
                 _pmat_cols_out: usize,
                 _pmat_size: usize,
             ) -> usize {
-                vmp::vmp_apply_digits_strided_tmp_bytes_avx(
+                fused::gadget_product_tmp_bytes(
                     a_cols,
                     a_size,
                     dsize,
-                    pmat_rows,
-                    pmat_cols_in,
-                    poulpy_cpu_rayon::workers(<Self as poulpy_hal::execution::ScratchWorkers>::VMP),
+                    poulpy_cpu_rayon::workers(<Self as ScratchWorkers>::VMP),
                 )
             }
 
@@ -283,35 +277,17 @@ macro_rules! impl_digits_strided {
                 pmat: &VmpPMatBackendRef<'_, Self, $ring>,
                 scratch: &mut ScratchArena<'_, Self>,
             ) {
-                let metadata_bytes = 4 * dsize * size_of::<u64>();
-                let per_worker =
-                    vmp::vmp_apply_digits_strided_tmp_bytes_avx(a.cols(), a.size(), dsize, pmat.rows(), pmat.cols_in(), 1)
-                        - metadata_bytes;
+                let _ = module;
+                let digits = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 0);
+                let per_worker = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) - digits;
                 let workers = poulpy_cpu_rayon::workers_within(
-                    <Self as poulpy_hal::execution::ScratchWorkers>::VMP,
+                    <Self as ScratchWorkers>::VMP,
                     per_worker,
-                    scratch.available().saturating_sub(metadata_bytes),
+                    scratch.available().saturating_sub(digits),
                 );
-                let bytes = metadata_bytes + workers * per_worker;
-                let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-                let res_shape = res.shape();
-                vmp::vmp_apply_dft_to_dft_digits_strided_avx::<$ring, RayonTaskExecutor>(
-                    module.reinterpret(),
-                    &mut VecZnxDft::from_shape(&mut **res.data_mut(), res_shape),
-                    &VecZnxDft::from_shape(&**a.data(), a.shape()),
-                    dsize,
-                    product_limbs,
-                    &VmpPMat::from_data(
-                        &**pmat.data(),
-                        pmat.n(),
-                        pmat.rows(),
-                        pmat.cols_in(),
-                        pmat.cols_out(),
-                        pmat.size(),
-                        pmat.hint(),
-                    ),
-                    tmp,
-                );
+                let words = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, workers) / size_of::<u64>();
+                let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), words);
+                fused::gadget_product::<NTT4x30Avx, RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat, tmp);
             }
 
             ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring);
@@ -322,11 +298,12 @@ macro_rules! impl_digits_strided {
 impl_digits_strided!(Standard);
 impl_digits_strided!(ConjugateInvariant);
 
-impl poulpy_hal::execution::ScratchWorkers for NTT4x30AvxRayon {
-    const PREPARE: usize = 4;
-    const APPLY: usize = 8;
-    const VMP: usize = 8;
-    const IDFT: usize = 8;
+/// The caps of [`NTT4x30PortableRayon`], so that the pool sets the workers at run time as it does there.
+impl ScratchWorkers for NTT4x30AvxRayon {
+    const PREPARE: usize = <NTT4x30PortableRayon as ScratchWorkers>::PREPARE;
+    const APPLY: usize = <NTT4x30PortableRayon as ScratchWorkers>::APPLY;
+    const VMP: usize = <NTT4x30PortableRayon as ScratchWorkers>::VMP;
+    const IDFT: usize = <NTT4x30PortableRayon as ScratchWorkers>::IDFT;
 }
 
 impl poulpy_cpu_rayon::RayonTuning for NTT4x30AvxRayon {

@@ -240,13 +240,10 @@ backend_test_suite! {
     }
 }
 
-// NTT CHANGE_MODE_N boundary tests.
-// CHANGE_MODE_N = 1024: for n <= 1024 the AVX NTT runs fully by-block;
-// for n > 1024 it first completes upper levels by-level then switches to
-// by-block for the remaining levels. These suites ensure both modes are
-// exercised and agree with the oracle.
+// The NEON transform runs each plane in blocks of `2^13` residues, after the levels that span more than a block have
+// run over the whole plane: these degrees reach both, below and at the block size and one and two levels above it.
 
-// n = 1024: last size that uses by-block only.
+// n = 1024: one block.
 cross_backend_test_suite! {
     mod ntt_n1024,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -258,7 +255,7 @@ cross_backend_test_suite! {
     }
 }
 
-// n = 8192: large size exercising many by-level stages.
+// n = 8192: one block, the largest.
 cross_backend_test_suite! {
     mod ntt_n8192,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -270,7 +267,7 @@ cross_backend_test_suite! {
     }
 }
 
-// n = 16384: largest size before the AVX NTT switches to by-level mode only.
+// n = 16384: one level over the plane, then two blocks.
 cross_backend_test_suite! {
     mod ntt_n16384,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -282,7 +279,7 @@ cross_backend_test_suite! {
     }
 }
 
-// n = 32768: largest size (still by-level only) included in the test suite.
+// n = 32768: two levels over the plane, then four blocks.
 cross_backend_test_suite! {
     mod ntt_n32768,
     backend_ref =  poulpy_cpu_portable::NTT4x30Portable,
@@ -473,4 +470,30 @@ poulpy_hal::backend_test_suite! {
         test_vec_znx_dft_rejects_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_rejects_invalid_operands,
         test_vec_znx_dft_transforms_reject_invalid_operands => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_transforms_reject_invalid_operands,
     }
+}
+
+#[test]
+fn gadget_product_rejects_shape_mismatch() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_shape_mismatch(&Module::<NTT4x30Neon>::new(64));
+}
+
+#[cfg(feature = "enable-rayon")]
+#[test]
+fn gadget_product_rejects_shape_mismatch_rayon() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_shape_mismatch(
+        &Module::<crate::NTT4x30NeonRayon>::new(64),
+    );
+}
+
+#[test]
+fn gadget_product_rejects_zero_dsize() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_zero_dsize(&Module::<NTT4x30Neon>::new(64));
+}
+
+#[cfg(feature = "enable-rayon")]
+#[test]
+fn gadget_product_rejects_zero_dsize_rayon() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_product_rejects_zero_dsize(
+        &Module::<crate::NTT4x30NeonRayon>::new(64),
+    );
 }

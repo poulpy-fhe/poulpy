@@ -87,6 +87,9 @@
 pub mod arithmetic;
 pub mod conjugate_invariant;
 pub mod convolution;
+/// Shared parts of the fused NTT4x30 kernels of the SIMD backends.
+#[doc(hidden)]
+pub mod fused;
 pub mod mat_vec;
 pub mod ntt;
 pub mod primes;

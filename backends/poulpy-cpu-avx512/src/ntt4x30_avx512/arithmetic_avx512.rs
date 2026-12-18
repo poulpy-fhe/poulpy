@@ -44,24 +44,14 @@ use core::arch::x86_64::{
     _mm512_mul_epu32, _mm512_or_si512, _mm512_permutex2var_epi64, _mm512_set_epi64, _mm512_set1_epi64, _mm512_setzero_si512,
     _mm512_slli_epi64, _mm512_srli_epi64, _mm512_storeu_si512, _mm512_sub_epi64, _mm512_test_epi64_mask,
 };
-use poulpy_cpu_portable::kernels::ntt4x30::primes::PrimeSetCrt4;
-
-use poulpy_cpu_portable::kernels::ntt4x30::{
-    mat_vec::BbbMeta,
-    primes::{PrimeSet, Primes30},
+pub(crate) use poulpy_cpu_portable::kernels::ntt4x30::fused::{
+    CRT_VEC, POW32, Q_VEC, QM_HI, QM_LO, QM_MID, TOTAL_Q, TOTAL_Q_MULT,
 };
+use poulpy_cpu_portable::kernels::ntt4x30::{mat_vec::BbbMeta, primes::Primes30};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Primes30-specific compile-time constants
 // ─────────────────────────────────────────────────────────────────────────────
-
-/// `Q[k]` as `u64`, one per prime, broadcast across SIMD lanes.
-pub(crate) const Q_VEC: [u64; 4] = [
-    Primes30::Q[0] as u64,
-    Primes30::Q[1] as u64,
-    Primes30::Q[2] as u64,
-    Primes30::Q[3] as u64,
-];
 
 /// `oq[k] = Q[k] - (2^63 mod Q[k])`.
 ///
@@ -91,29 +81,6 @@ pub(crate) const BARRETT_MU: [u64; 4] = {
     }
     mu
 };
-
-/// `pow32[k] = 2^32 mod Q[k]`.
-///
-/// Used in `c_from_b_avx512` and `b_to_znx128_avx512`:
-/// - Combines `x_hi_r * pow32 + x_lo` to reduce a 63-bit q120b value.
-/// - Computes `r_shift = r * pow32 mod Q[k]` (i.e., `r * 2^32 mod Q[k]`).
-pub(crate) const POW32: [u64; 4] = {
-    let mut p = [0u64; 4];
-    let mut k = 0usize;
-    while k < 4 {
-        p[k] = ((1u128 << 32) % Q_VEC[k] as u128) as u64;
-        k += 1;
-    }
-    p
-};
-
-/// `CRT_CST[k]` as u64, for `b_to_znx128_avx512`.
-pub(crate) const CRT_VEC: [u64; 4] = [
-    Primes30::CRT_CST[0] as u64,
-    Primes30::CRT_CST[1] as u64,
-    Primes30::CRT_CST[2] as u64,
-    Primes30::CRT_CST[3] as u64,
-];
 
 /// `pow32_crt[k] = (pow32[k] * CRT_CST[k]) mod Q[k]`.
 ///
@@ -145,61 +112,6 @@ pub(crate) const POW16_CRT: [u64; 4] = {
     }
     r
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CRT accumulation constants
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// `qm[k] = total_q / Q[k]` as u128 (product of the three complementary primes).
-const QM: [u128; 4] = {
-    let q0 = Primes30::Q[0] as u128;
-    let q1 = Primes30::Q[1] as u128;
-    let q2 = Primes30::Q[2] as u128;
-    let q3 = Primes30::Q[3] as u128;
-    [q1 * q2 * q3, q0 * q2 * q3, q0 * q1 * q3, q0 * q1 * q2]
-};
-
-/// High 64-bit limb of `qm[k]`: `QM_HI[k] = qm[k] >> 64`.
-///
-/// `qm[k] < (2^30)^3 = 2^90`, so `QM_HI[k] < 2^26` — fits in 32 bits,
-/// enabling `_mm256_mul_epu32(t, QM_HI_VEC)` without overflow.
-pub(crate) const QM_HI: [u64; 4] = [
-    (QM[0] >> 64) as u64,
-    (QM[1] >> 64) as u64,
-    (QM[2] >> 64) as u64,
-    (QM[3] >> 64) as u64,
-];
-
-/// Middle 32-bit limb of `qm[k]`: `(qm[k] >> 32) & 0xFFFF_FFFF`.
-pub(crate) const QM_MID: [u64; 4] = [
-    ((QM[0] >> 32) & 0xFFFF_FFFF) as u64,
-    ((QM[1] >> 32) & 0xFFFF_FFFF) as u64,
-    ((QM[2] >> 32) & 0xFFFF_FFFF) as u64,
-    ((QM[3] >> 32) & 0xFFFF_FFFF) as u64,
-];
-
-/// Low 32-bit limb of `qm[k]`: `qm[k] & 0xFFFF_FFFF`.
-pub(crate) const QM_LO: [u64; 4] = [
-    (QM[0] & 0xFFFF_FFFF) as u64,
-    (QM[1] & 0xFFFF_FFFF) as u64,
-    (QM[2] & 0xFFFF_FFFF) as u64,
-    (QM[3] & 0xFFFF_FFFF) as u64,
-];
-
-/// `total_q = Q[0] * Q[1] * Q[2] * Q[3]` as u128.
-pub(crate) const TOTAL_Q: u128 = {
-    let q0 = Primes30::Q[0] as u128;
-    let q1 = Primes30::Q[1] as u128;
-    let q2 = Primes30::Q[2] as u128;
-    let q3 = Primes30::Q[3] as u128;
-    q0 * q1 * q2 * q3
-};
-
-/// `[0, total_q, 2·total_q, 3·total_q]` — lookup table for table-based modular reduction.
-///
-/// Replaces 3 conditional subtracts with 1 shift + 1 table load + 1 unconditional subtract
-/// + at most 1 correction subtract (proved: `q_real - q_approx ≤ 1` for Primes30).
-pub(crate) const TOTAL_Q_MULT: [u128; 4] = [0, TOTAL_Q, TOTAL_Q * 2, TOTAL_Q * 3];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AVX-512F helpers (2 q120b coefficients per __m512i; per-prime constants
@@ -242,18 +154,35 @@ pub(crate) unsafe fn barrett_reduce_512(tmp: __m512i, q: __m512i, mu: __m512i) -
     }
 }
 
-/// Reduce a pair of q120b values to canonical residues `[0, Q[k])` (8 lanes).
+/// The canonical residue in `[0, Q[k])` of any `u64` lane, for each prime, in the low 32 bits of the lane.
+///
+/// `t = low word + high word * (2^32 mod q)` is below `2^60`; one Barrett quotient of `t` then leaves less than `2q`.
 #[inline(always)]
-pub(crate) unsafe fn reduce_b_to_canonical_512(x: __m512i, q: __m512i, mu: __m512i, pow32: __m512i) -> __m512i {
+pub(crate) unsafe fn canonical(v: __m512i, q: __m512i, mu: __m512i, pow32: __m512i) -> __m512i {
     unsafe {
-        let mask32 = _mm512_set1_epi64(u32::MAX as i64);
-        let x_hi = _mm512_srli_epi64::<32>(x);
-        let x_lo = _mm512_and_si512(x, mask32);
-        let x_hi_r = cond_sub_512(x_hi, q);
-        let tmp = _mm512_add_epi64(_mm512_mul_epu32(x_hi_r, pow32), x_lo);
-        barrett_reduce_512(tmp, q, mu)
+        let t = _mm512_add_epi64(
+            _mm512_and_si512(v, _mm512_set1_epi64(u32::MAX as i64)),
+            _mm512_mul_epu32(_mm512_srli_epi64::<32>(v), pow32),
+        );
+        let quo = _mm512_srli_epi64::<33>(_mm512_mul_epu32(_mm512_srli_epi64::<28>(t), mu));
+        cond_sub_512(_mm512_sub_epi64(t, _mm512_mul_epu32(quo, q)), q)
     }
 }
+
+// The bounds `canonical` rests on, checked by the build for each prime.
+const _: () = {
+    let max = u64::MAX as u128;
+    let mut p = 0;
+    while p < 4 {
+        let (q, mu, pow) = (Q_VEC[p] as u128, BARRETT_MU[p] as u128, POW32[p] as u128);
+        // For any u64, t = low word + high word * (2^32 mod q) and the products fit 64 bits.
+        let t = 0xffff_ffff + (max >> 32) * pow;
+        assert!(t >> 28 < 1 << 32 && mu < 1 << 32 && (t >> 28) * mu <= max && t / q < 1 << 32);
+        // quo falls short of t / q by less than 1 + 2^28 / q + t / 2^61, so t - quo * q < 2q.
+        assert!(q * t < (q - (1 << 28)) << 61);
+        p += 1;
+    }
+};
 
 /// Fused q120b reduce + CRT multiply (AVX-512F): `t[k] = (x * CRT_CST[k]) mod Q[k]`
 /// computed in a single Barrett pass across 8 lanes (= 2 coefficients).
@@ -609,7 +538,7 @@ pub(crate) unsafe fn c_from_b_avx512(nn: usize, res: &mut [u32], a: &[u64]) {
         let pairs = nn / 2;
         for _ in 0..pairs {
             let xv = _mm512_loadu_si512(a_ptr);
-            let r = reduce_b_to_canonical_512(xv, q_512, mu_512, pow32_512);
+            let r = canonical(xv, q_512, mu_512, pow32_512);
             let r_shift = barrett_reduce_512(_mm512_mul_epu32(r, pow32_512), q_512, mu_512);
             let packed = _mm512_or_si512(r, _mm512_slli_epi64::<32>(r_shift));
             _mm512_storeu_si512(r_ptr, packed);
@@ -650,7 +579,7 @@ pub(crate) unsafe fn pack_left_1blk_x2_avx512(dst: &mut [u32], a: &[u64], row_co
 
         for _ in 0..row_count {
             let a01 = _mm512_loadu_si512(a_ptr);
-            let r01 = reduce_b_to_canonical_512(a01, q_512, mu_512, pow32_512);
+            let r01 = canonical(a01, q_512, mu_512, pow32_512);
             _mm512_storeu_si512(dst_ptr, r01);
 
             a_ptr = (a_ptr as *const u64).add(row_stride) as *const __m512i;
@@ -712,8 +641,8 @@ pub(crate) unsafe fn pairwise_pack_left_1blk_x2_avx512(
         for _ in 0..row_count {
             let av = _mm512_loadu_si512(a_ptr);
             let bv = _mm512_loadu_si512(b_ptr);
-            let r = reduce_b_to_canonical_512(av, q_512, mu_512, pow32_512);
-            let s = reduce_b_to_canonical_512(bv, q_512, mu_512, pow32_512);
+            let r = canonical(av, q_512, mu_512, pow32_512);
+            let s = canonical(bv, q_512, mu_512, pow32_512);
             _mm512_storeu_si512(dst_ptr, cond_sub_512(_mm512_add_epi64(r, s), q_512));
 
             a_ptr = (a_ptr as *const u64).add(row_stride) as *const __m512i;

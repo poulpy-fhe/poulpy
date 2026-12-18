@@ -63,6 +63,28 @@ fn glwe_copy() {
     }
 }
 
+// The fused NTT4x30 gadget product at the bootstrap degree.
+poulpy_core::core_parity_test_suite! {
+    mod core_parity_ntt4x30_full_degree,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
+    backend_test = crate::NTT4x30Avx,
+    params = TestParams { size: 1<<16, base2k: 50, n: 1<<16 },
+    tests = {
+        gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
+    }
+}
+
+#[cfg(feature = "enable-rayon")]
+poulpy_core::core_parity_test_suite! {
+    mod core_parity_ntt4x30_full_degree_rayon,
+    backend_ref = crate::NTT4x30Avx,
+    backend_test = crate::NTT4x30AvxRayon,
+    params = TestParams { size: 1<<16, base2k: 50, n: 1<<16 },
+    tests = {
+        gglwe_product_digits_strided => poulpy_core::test_suite::parity::test_gglwe_product_digits_strided_parity,
+    }
+}
+
 poulpy_core::core_parity_test_suite! {
     mod core_parity_fft64,
     backend_ref = poulpy_cpu_portable::FFT64Portable,

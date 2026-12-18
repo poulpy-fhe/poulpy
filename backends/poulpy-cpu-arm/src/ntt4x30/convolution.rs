@@ -29,8 +29,6 @@ use crate::neon::ntt4x30_packed::{
 
 /// `u32` per limb of a block.
 const ROW: usize = 16;
-/// Blocks per parallel task.
-const TASK_BLOCKS: usize = 64;
 
 #[inline(always)]
 fn packed_row_offset(size: usize, limb: usize, blk: usize) -> usize {
@@ -555,7 +553,12 @@ unsafe fn apply<BE, E: TaskExecutor, const ACC: bool, const PAIRWISE: bool, Rg: 
 {
     let (n, res_size, a_size, b_size) = (res.n(), res.size(), a.size(), b.size());
     check_degree::<BE>(module.n(), n);
-    assert_eq!(a.n(), n, "a.n():{} != res.n():{n}", a.n());
+    check_cnv_dft_term::<BE, Rg>(n, a, a0_col, b, b0_col, b_galois);
+    if PAIRWISE {
+        check_cnv_dft_term::<BE, Rg>(n, a, a1_col, b, b1_col, b_galois);
+    }
+    let res_cols = res.cols();
+    assert!(res_col < res_cols, "convolution: result column out of range");
     assert!(n.is_multiple_of(4));
     let b_read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
     if res_size == 0 || a_size == 0 || b_size == 0 {
@@ -575,38 +578,34 @@ unsafe fn apply<BE, E: TaskExecutor, const ACC: bool, const PAIRWISE: bool, Rg: 
     let a1 = col_slice(a_raw, n, a_size, a1_col);
     let b0 = col_slice(b_raw, b.n(), b_size, b0_col);
     let b1 = col_slice(b_raw, b.n(), b_size, b1_col);
-    let res_cols = res.cols();
-    assert!(res_col < res_cols, "convolution: result column out of range");
     let res_u32 = cast_slice_mut::<_, u32>(res.raw_mut());
     assert!(res_u32.len() >= min_size * res_cols * 4 * n);
     let res_ptr = SendPtr(res_u32.as_mut_ptr());
     let n_blocks = n / 4;
     // SAFETY: NEON is in the aarch64 baseline.
     let tbls = unsafe { lane_tables(b_read) };
-    E::for_each(n_blocks.div_ceil(TASK_BLOCKS), |task| unsafe {
-        let c = planes();
-        let end = ((task + 1) * TASK_BLOCKS).min(n_blocks);
-        for blk in (task * TASK_BLOCKS..end).step_by(RUN) {
-            conv_run::<ACC, PAIRWISE>(
-                &c,
-                res_ptr.get(),
-                res_col,
-                n,
-                res_cols,
-                min_size,
-                offset,
-                blk,
-                RUN.min(end - blk),
-                a0.as_ptr(),
-                a1.as_ptr(),
-                a_size,
-                b0.as_ptr(),
-                b1.as_ptr(),
-                b_size,
-                b_read,
-                &tbls,
-            )
-        }
+    // One task per run: the executor hands each worker a contiguous span of them.
+    E::for_each(n_blocks.div_ceil(RUN), |run| unsafe {
+        let blk = run * RUN;
+        conv_run::<ACC, PAIRWISE>(
+            &planes(),
+            res_ptr.get(),
+            res_col,
+            n,
+            res_cols,
+            min_size,
+            offset,
+            blk,
+            RUN.min(n_blocks - blk),
+            a0.as_ptr(),
+            a1.as_ptr(),
+            a_size,
+            b0.as_ptr(),
+            b1.as_ptr(),
+            b_size,
+            b_read,
+            &tbls,
+        )
     });
     if !ACC {
         for limb in min_size..res_size {
@@ -718,7 +717,6 @@ pub(crate) unsafe fn cnv_apply_dft_sum_neon<BE, E: TaskExecutor, Rg: Ring>(
         let mut limbs = 0;
         for (dst, term) in sum_terms.iter_mut().zip(group) {
             let (a_size, b_size) = (term.a.size(), term.b.size());
-            assert_eq!(term.a.n(), n, "a.n():{} != res.n():{n}", term.a.n());
             let b_read = right_read_ntt::<Rg>(n, term.b.n(), term.b_galois, BE::MIN_DEGREE);
             if a_size == 0 || b_size == 0 {
                 continue;
@@ -744,51 +742,50 @@ pub(crate) unsafe fn cnv_apply_dft_sum_neon<BE, E: TaskExecutor, Rg: Ring>(
         let res_u32 = cast_slice_mut::<_, u32>(res.raw_mut());
         assert!(res_u32.len() >= res_size * res_cols * 4 * n);
         let res_ptr = SendPtr(res_u32.as_mut_ptr());
-        E::for_each(n_blocks.div_ceil(TASK_BLOCKS), |task| unsafe {
+        // One task per run: the executor hands each worker a contiguous span of them.
+        E::for_each(n_blocks.div_ceil(RUN), |run| unsafe {
             let c = planes();
-            let end = ((task + 1) * TASK_BLOCKS).min(n_blocks);
+            let blk = run * RUN;
+            let len = RUN.min(n_blocks - blk);
             let mut stage = Stage::uninit();
             let sp = stage.as_mut_ptr() as *mut u32;
-            for blk in (task * TASK_BLOCKS..end).step_by(RUN) {
-                let len = RUN.min(end - blk);
-                let mut first = 0;
-                while first < limbs {
-                    let count = (limbs - first).min(STAGE_LIMBS);
-                    for b in 0..len {
-                        let galois: [Option<(usize, uint8x16_t)>; SUM_TERMS] = std::array::from_fn(|t| {
-                            sum_terms
-                                .get(t)
-                                .and_then(|term| galois_block(term.b_read, &term.tbls, blk + b, term.b_size))
-                        });
-                        for k in first..first + count {
-                            let mut acc = Acc::new();
-                            for (term, &galois) in sum_terms.iter().zip(&galois) {
-                                if k < term.limbs {
-                                    let k_abs = k + term.offset;
-                                    let j_min = k_abs.saturating_sub(term.a_size - 1);
-                                    let j_max = (k_abs + 1).min(term.b_size);
-                                    let a = term.a.add(packed_row_offset(term.a_size, k_abs + 1 - j_max, blk + b));
-                                    let b_row = term.b.add((term.b_size - j_max) * ROW);
-                                    acc = acc.push_block::<false>(
-                                        &c,
-                                        blk + b,
-                                        a,
-                                        a,
-                                        b_row,
-                                        b_row,
-                                        term.b_size,
-                                        term.b_read,
-                                        galois,
-                                        j_max - j_min,
-                                    );
-                                }
+            let mut first = 0;
+            while first < limbs {
+                let count = (limbs - first).min(STAGE_LIMBS);
+                for b in 0..len {
+                    let galois: [Option<(usize, uint8x16_t)>; SUM_TERMS] = std::array::from_fn(|t| {
+                        sum_terms
+                            .get(t)
+                            .and_then(|term| galois_block(term.b_read, &term.tbls, blk + b, term.b_size))
+                    });
+                    for k in first..first + count {
+                        let mut acc = Acc::new();
+                        for (term, &galois) in sum_terms.iter().zip(&galois) {
+                            if k < term.limbs {
+                                let k_abs = k + term.offset;
+                                let j_min = k_abs.saturating_sub(term.a_size - 1);
+                                let j_max = (k_abs + 1).min(term.b_size);
+                                let a = term.a.add(packed_row_offset(term.a_size, k_abs + 1 - j_max, blk + b));
+                                let b_row = term.b.add((term.b_size - j_max) * ROW);
+                                acc = acc.push_block::<false>(
+                                    &c,
+                                    blk + b,
+                                    a,
+                                    a,
+                                    b_row,
+                                    b_row,
+                                    term.b_size,
+                                    term.b_read,
+                                    galois,
+                                    j_max - j_min,
+                                );
                             }
-                            stage_store(sp, k - first, b, &acc.finish(&c));
                         }
+                        stage_store(sp, k - first, b, &acc.finish(&c));
                     }
-                    stage_flush(&c, sp, res_ptr.get(), res_col, res_cols, n, first, count, written, blk, len);
-                    first += count;
                 }
+                stage_flush(&c, sp, res_ptr.get(), res_col, res_cols, n, first, count, written, blk, len);
+                first += count;
             }
         });
         written = written.max(limbs);
@@ -813,8 +810,6 @@ pub(crate) unsafe fn cnv_pairwise_apply_dft<BE, E: TaskExecutor, Rg: Ring>(
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    check_cnv_dft_term::<BE, Rg>(res.n(), a, i, b, i, 1);
-    check_cnv_dft_term::<BE, Rg>(res.n(), a, j, b, j, 1);
     if i == j {
         unsafe { apply::<BE, E, false, false, Rg>(module, cnv_offset, res, res_col, a, i, i, b, i, i, 1) };
     } else {

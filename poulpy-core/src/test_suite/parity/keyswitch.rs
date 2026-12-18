@@ -58,39 +58,20 @@ where
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
     let mut source = Source::new([2u8; 32]);
-    let cases: [(usize, usize, usize, usize); 12] = [
-        (2, 1, 2, 4),
-        (2, 2, 1, 5),
-        (2, 1, 2, 24),
-        (3, 1, 2, 39),
-        (4, 1, 2, 48),
-        (5, 1, 2, 60),
-        (6, 1, 2, 72),
-        (7, 1, 2, 84),
-        (3, 1, 1, 7),
-        (3, 2, 2, 2),
-        (2, 1, 1, 1),
-        (3, 2, 1, 8),
-    ];
-
-    for (dsize, cols_in, cols_out, a_size, sparse) in cases.into_iter().flat_map(|case| {
-        let (dsize, cols_in, cols_out, a_size) = case;
-        [
-            (dsize, cols_in, cols_out, a_size, false),
-            (dsize, cols_in, cols_out, a_size, true),
-        ]
-    }) {
-        let rows = a_size.div_ceil(dsize);
-        let size_out = a_size;
-        let product_terms = module.n().saturating_mul(rows).saturating_mul(dsize).saturating_mul(cols_in);
-        let product_limbs = gadget_product_limbs(Base2K(base2k as u32), product_terms);
+    let mut check = |dsize: usize,
+                     (cols_in, cols_out): (usize, usize),
+                     rows: usize,
+                     a_size: usize,
+                     (key_size, res_size): (usize, usize),
+                     product_limbs: usize,
+                     sparse: bool| {
         let default_tmp = module.gglwe_product_digits_strided_tmp_bytes_reference(
-            size_out, cols_in, a_size, dsize, rows, cols_in, cols_out, size_out,
+            res_size, cols_in, a_size, dsize, rows, cols_in, cols_out, key_size,
         );
         let backend_tmp = BE::gglwe_product_digits_strided_tmp_bytes(
-            module, size_out, cols_in, a_size, dsize, rows, cols_in, cols_out, size_out,
+            module, res_size, cols_in, a_size, dsize, rows, cols_in, cols_out, key_size,
         );
-        let mut scratch = poisoned_scratch::<BE>(module.vmp_pmat_prepare_tmp_bytes(rows, cols_in, cols_out, size_out));
+        let mut scratch = poisoned_scratch::<BE>(module.vmp_pmat_prepare_tmp_bytes(rows, cols_in, cols_out, key_size));
 
         let mut a = module.vec_znx_alloc(module.n(), cols_in, a_size);
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a, &mut source);
@@ -107,20 +88,20 @@ where
             }
         }
 
-        let mut mat = module.mat_znx_alloc(module.n(), rows, cols_in, cols_out, size_out);
+        let mut mat = module.mat_znx_alloc(module.n(), rows, cols_in, cols_out, key_size);
         for row in 0..rows {
             for col in 0..cols_in {
                 let mut view = MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat, row, col);
                 for out in 0..cols_out {
-                    module.vec_znx_fill_uniform_source(base2k, size_out * base2k, &mut view, out, &mut source);
+                    module.vec_znx_fill_uniform_source(base2k, key_size * base2k, &mut view, out, &mut source);
                 }
             }
         }
-        let mut pmat = module.vmp_pmat_alloc(module.n(), rows, cols_in, cols_out, size_out, PrepareHint::Reuse);
+        let mut pmat = module.vmp_pmat_alloc(module.n(), rows, cols_in, cols_out, key_size, PrepareHint::Reuse);
         let mat = <MatZnx<BE::OwnedBuf, i64, Rg> as MatZnxToBackendRef<BE, Rg>>::to_backend_ref(&mat);
         module.vmp_pmat_prepare(&mut pmat.to_backend_mut(), &mat, &mut scratch.borrow());
 
-        let mut want = module.vec_znx_dft_alloc(module.n(), cols_out, size_out);
+        let mut want = module.vec_znx_dft_alloc(module.n(), cols_out, res_size);
         let sentinel = vec![1u8; BE::len_bytes(&want.data)];
         BE::copy_from_host(&mut want.data, &sentinel);
         let mut scratch = poisoned_scratch::<BE>(default_tmp);
@@ -133,7 +114,7 @@ where
             &mut scratch.borrow(),
         );
 
-        let mut have = module.vec_znx_dft_alloc(module.n(), cols_out, size_out);
+        let mut have = module.vec_znx_dft_alloc(module.n(), cols_out, res_size);
         BE::copy_from_host(&mut have.data, &sentinel);
         let mut scratch = poisoned_scratch::<BE>(backend_tmp);
         BE::gglwe_product_digits_strided(
@@ -151,8 +132,77 @@ where
         assert_ne!(want, sentinel, "reference VMP did not overwrite the destination");
         assert_eq!(
             have, want,
-            "strided VMP mismatch for dsize={dsize}, a_size={a_size}, sparse={sparse}"
+            "strided VMP mismatch for dsize={dsize}, cols {cols_in}->{cols_out}, rows={rows}, a_size={a_size}, \
+             key_size={key_size}, res_size={res_size}, product_limbs={product_limbs}, sparse={sparse}"
         );
+    };
+
+    let cases: [(usize, usize, usize, usize); 12] = [
+        (2, 1, 2, 4),
+        (2, 2, 1, 5),
+        (2, 1, 2, 24),
+        (3, 1, 2, 39),
+        (4, 1, 2, 48),
+        (5, 1, 2, 60),
+        (6, 1, 2, 72),
+        (7, 1, 2, 84),
+        (3, 1, 1, 7),
+        (3, 2, 2, 2),
+        (2, 1, 1, 1),
+        (3, 2, 1, 8),
+    ];
+    for (dsize, cols_in, cols_out, a_size) in cases {
+        let rows = a_size.div_ceil(dsize);
+        let product_terms = module.n().saturating_mul(rows).saturating_mul(dsize).saturating_mul(cols_in);
+        let product_limbs = gadget_product_limbs(Base2K(base2k as u32), product_terms);
+        for sparse in [false, true] {
+            check(
+                dsize,
+                (cols_in, cols_out),
+                rows,
+                a_size,
+                (a_size, a_size),
+                product_limbs,
+                sparse,
+            );
+        }
+    }
+
+    // Shapes on both sides of the gates an override may take: keys of one input and two output columns with one to
+    // seven rows and up to 16 digits, which a fused rank-one kernel may serve, and keys of any other shape; keys
+    // longer than the output and than 33 limbs; inputs shorter or longer than the key's digits; every spill width.
+    let mut state = 0x6a09_e667_f3bc_c909u64;
+    let mut below = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    for case in 0..96 {
+        let rank_one = case % 2 == 0;
+        let (cols_in, cols_out, rows, dsize) = if rank_one {
+            let rows = 1 + below(7);
+            (1, 2, rows, 1 + below((32 / rows).min(16)))
+        } else {
+            (1 + below(3), 1 + below(3), 1 + below(12), 1 + below(20))
+        };
+        let key_size = if rank_one { dsize + below(41 - dsize) } else { 1 + below(40) };
+        let a_size = 1 + below((rows * dsize + 2).min(40));
+        let res_size = 1 + below(key_size);
+        let product_limbs = below(dsize + 1);
+        check(
+            dsize,
+            (cols_in, cols_out),
+            rows,
+            a_size,
+            (key_size, res_size),
+            product_limbs,
+            false,
+        );
+    }
+    // Rank-one outputs of 33 and 34 limbs, on both sides of the most outputs a fused rank-one kernel may hold.
+    for res_size in [33, 34] {
+        check(8, (1, 2), 2, 16, (40, res_size), 8, false);
     }
 }
 

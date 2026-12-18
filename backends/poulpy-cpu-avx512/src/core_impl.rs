@@ -25,12 +25,13 @@ use poulpy_core::{
 };
 use poulpy_cpu_portable::kernels::{
     ntt4x30::{
-        NttDFTExecute,
+        NttDFTExecute, fused,
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
     },
     znx::ZnxAutomorphism,
 };
+use poulpy_hal::execution::SerialTaskExecutor;
 #[cfg(feature = "enable-rayon")]
 use poulpy_hal::layouts::{CnvPVecL, CnvPVecR, DataView};
 #[cfg(any(feature = "enable-ifma", feature = "enable-rayon"))]
@@ -1308,12 +1309,12 @@ where
         a_cols: usize,
         a_size: usize,
         dsize: usize,
-        pmat_rows: usize,
-        pmat_cols_in: usize,
+        _pmat_rows: usize,
+        _pmat_cols_in: usize,
         _pmat_cols_out: usize,
         _pmat_size: usize,
     ) -> usize {
-        super::ntt4x30_avx512::vmp::vmp_apply_digits_strided_tmp_bytes_avx(a_cols, a_size, dsize, pmat_rows, pmat_cols_in, 1)
+        fused::gadget_product_tmp_bytes(a_cols, a_size, dsize, 1)
     }
 
     fn gglwe_product_digits_strided(
@@ -1325,27 +1326,10 @@ where
         pmat: &VmpPMatBackendRef<'_, Self, R>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let bytes = Self::gglwe_product_digits_strided_tmp_bytes(
-            module,
-            res.size(),
-            a.cols(),
-            a.size(),
-            dsize,
-            pmat.rows(),
-            pmat.cols_in(),
-            pmat.cols_out(),
-            pmat.size(),
-        );
-        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), bytes / std::mem::size_of::<u64>());
-        super::ntt4x30_avx512::vmp::vmp_apply_dft_to_dft_digits_strided_avx::<_, poulpy_hal::execution::SerialTaskExecutor>(
-            module,
-            res,
-            a,
-            dsize,
-            product_limbs,
-            pmat,
-            tmp,
-        );
+        let _ = module;
+        let words = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) / std::mem::size_of::<u64>();
+        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), words);
+        fused::gadget_product::<NTT4x30Avx512, SerialTaskExecutor, R, Self>(res, a, dsize, product_limbs, pmat, tmp);
     }
 
     ::poulpy_core::impl_gglwe_product_digits_strided_reference!(R);

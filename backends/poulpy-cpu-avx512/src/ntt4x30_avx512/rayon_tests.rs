@@ -290,11 +290,11 @@ fn test_gglwe_product_digits_strided_scratch_workers() {
     type BE = NTT4x30Avx512Rayon;
     let module = Module::<BE>::new(64);
     let dsize = 4;
-    let metadata = 4 * dsize * std::mem::size_of::<u64>();
-    let one_worker = crate::ntt4x30_avx512::vmp::vmp_apply_digits_strided_tmp_bytes_avx(1, 28, dsize, 7, 1, 1);
+    let digits = poulpy_cpu_portable::kernels::ntt4x30::fused::gadget_product_tmp_bytes(1, 28, dsize, 0);
+    let one_worker = poulpy_cpu_portable::kernels::ntt4x30::fused::gadget_product_tmp_bytes(1, 28, dsize, 1);
     let workers = poulpy_cpu_rayon::workers(<BE as poulpy_hal::execution::ScratchWorkers>::VMP);
     let actual = <BE as poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard>>::gglwe_product_digits_strided_tmp_bytes(
         &module, 28, 1, 28, dsize, 7, 1, 2, 28,
     );
-    assert_eq!(actual, metadata + workers * (one_worker - metadata));
+    assert_eq!(actual, digits + workers * (one_worker - digits));
 }

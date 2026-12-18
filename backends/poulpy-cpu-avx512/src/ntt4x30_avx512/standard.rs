@@ -12,10 +12,7 @@ use poulpy_cpu_portable::kernels::{
 };
 use poulpy_hal::layouts::Standard;
 
-use super::{
-    NTT4x30Avx512,
-    ntt::{intt_avx512, ntt_avx512},
-};
+use super::NTT4x30Avx512;
 use crate::znx_avx512::{znx_automorphism_avx512, znx_automorphism_rotate_avx512};
 
 impl ZnxAutomorphism<Standard> for NTT4x30Avx512 {
@@ -40,8 +37,8 @@ impl ZnxAutomorphismRotate<Standard> for NTT4x30Avx512 {
 impl NttDFTExecute<NttTable<Primes30>> for NTT4x30Avx512 {
     #[inline(always)]
     fn ntt_dft_execute(table: &NttTable<Primes30>, data: &mut [u64]) {
-        // SAFETY: NTT4x30Avx512::new() verifies AVX-512F availability at construction time.
-        unsafe { ntt_avx512::<Primes30>(table, data) }
+        // Every AVX-512 transform runs through `split`; this keeps the trait for generic callers.
+        poulpy_cpu_portable::kernels::ntt4x30::standard::ntt_portable::<Primes30>(table, data)
     }
 
     fn ntt_automorphism_plan(n: usize, p: i64) -> NttAutomorphismPlan<Standard> {
@@ -52,8 +49,8 @@ impl NttDFTExecute<NttTable<Primes30>> for NTT4x30Avx512 {
 impl NttDFTExecute<NttTableInv<Primes30>> for NTT4x30Avx512 {
     #[inline(always)]
     fn ntt_dft_execute(table: &NttTableInv<Primes30>, data: &mut [u64]) {
-        // SAFETY: NTT4x30Avx512::new() verifies AVX-512F availability at construction time.
-        unsafe { intt_avx512::<Primes30>(table, data) }
+        // Every AVX-512 transform runs through `split`; this keeps the trait for generic callers.
+        poulpy_cpu_portable::kernels::ntt4x30::standard::intt_portable::<Primes30>(table, data)
     }
 
     fn ntt_automorphism_plan(n: usize, p: i64) -> NttAutomorphismPlan<Standard> {
