@@ -282,6 +282,13 @@ where
     quantize_coeffs_into(op, pt.data_mut(), base2k, k, layout, log_delta, log_budget, coeffs)
 }
 
+/// Largest number of magnitude bits of the signed integer codec.
+pub(crate) const MAX_DECODE_BITS: usize = i128::BITS as usize - 1;
+
+pub(crate) fn use_i64_codec(log_delta: usize, log_budget: usize) -> bool {
+    log_delta + log_budget < i64::BITS as usize
+}
+
 /// Quantizes `coeffs`, one per coefficient, at scale `2^log_delta` into the `k` bits of radix `base2k` of `data`, with
 /// shaped rounding on a replicated `layout`; a shaping refusal, or a coefficient past the limbs, under `op`.
 #[allow(clippy::too_many_arguments)]
@@ -306,7 +313,7 @@ where
     if let SlotLayout::Replicated(layout) = layout {
         return crate::shaping::shaped_encode_into(op, data, base2k, k, coeffs, &layout, log_delta, log_budget);
     }
-    if log_delta + log_budget <= 63 {
+    if use_i64_codec(log_delta, log_budget) {
         let values: Vec<i64> = coeffs
             .iter()
             .enumerate()
@@ -347,11 +354,11 @@ where
     D: HostDataRef,
 {
     anyhow::ensure!(
-        log_delta + log_budget <= 127,
-        "CKKS host decoding supports at most 127 torus bits, got {}",
+        log_delta + log_budget <= MAX_DECODE_BITS,
+        "CKKS host decoding supports at most {MAX_DECODE_BITS} torus bits, got {}",
         log_delta + log_budget,
     );
-    if log_delta + log_budget <= 63 {
+    if use_i64_codec(log_delta, log_budget) {
         let mut values = vec![0i64; coeffs.len()];
         data.decode_vec_i64(base2k, 0, k, &mut values);
         for (c, &i) in coeffs.iter_mut().zip(values.iter()) {

@@ -162,7 +162,7 @@ where
         let re = dyadic::<F>(slots, 1);
         let im = dyadic::<F>(slots, 2);
         // The invariant ring leaves workspace past its coefficients.
-        let coeffs = slot_coeff_count::<BE, Rg>(module, 2 * slots);
+        let coeffs = slot_coeff_count::<Rg>(2 * slots);
 
         let mut values = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&[re.as_slice(), im.as_slice()].concat());
         module.ckks_encoding_buffer_slots_to_coeffs_assign(&mut values).unwrap();
