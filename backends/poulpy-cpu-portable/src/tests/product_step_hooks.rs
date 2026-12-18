@@ -5,14 +5,16 @@
 //! `gglwe_product_idft_normalize`, on the exact budgets the queries return with the probes'
 //! extra scratch, and matches `FFT64Portable`.
 
-use crate::{FFT64Portable, hal_impl::delegating_backend::ProductStepsFFT64Portable as Probed};
+mod capacity;
+
+use crate::{FFT64Portable, NTT4x30Portable, hal_impl::delegating_backend::ProductStepsFFT64Portable as Probed};
 use poulpy_core::{
     GGLWEPreparedFactory, GLWEKeyswitch,
     layouts::{
         BackendGLWE, Base2K, Degree, Dnum, GGLWEInfos, GGLWELayout, GGLWEPreparedToBackendRef, GLWEAlloc, GLWELayout, LWEInfos,
-        Rank, TorusPrecision, prepared::GGLWEPreparedBackendRef,
+        Rank, TorusPrecision, assert_gglwe_products_sum, prepared::GGLWEPreparedBackendRef,
     },
-    oep::{GGLWEProductDigitsStridedImpl, gglwe_products_sum_derived},
+    oep::{GGLWEProductDigitsStridedImpl, gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived},
     reference::keyswitching::GGLWEProductDigitsStridedReference,
     test_suite::parity::{ParityShapes, test_linear_transformation_powers_of_two_parity},
     test_suite::{assert_refuses_before_scratch, with_scratch},
@@ -36,16 +38,21 @@ thread_local! {
     static PRODUCT_IDFT_NORMALIZE: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Counts a call in `counter`, then runs `body` on `scratch` past an `EXTRA` region whose
-/// pattern it must leave intact.
+// Make the smaller operand cost more, so a rounded-up limb count cannot stand in for the actual shape.
+fn sum_marker(a_size: usize) -> usize {
+    if a_size == 2 { 32 * 1024 } else { EXTRA }
+}
+
+/// Counts a call and checks that the body leaves the caller's workspace intact.
 fn probed(
     counter: &'static std::thread::LocalKey<Cell<usize>>,
+    bytes: usize,
     scratch: &mut ScratchArena<'_, Probed>,
     body: impl FnOnce(&mut ScratchArena<'_, Probed>),
 ) {
     counter.with(|calls| calls.set(calls.get() + 1));
-    let (mut marker, mut rest) = scratch.borrow().take_region(EXTRA);
-    Probed::copy_host_to_view(&mut marker, &[0x5A; EXTRA]);
+    let (marker, mut rest) = scratch.borrow().take_region(bytes);
+    marker.fill(0x5A);
     body(&mut rest);
     assert!(marker.iter().all(|&byte| byte == 0x5A), "the reference wrote past its share");
 }
@@ -167,7 +174,8 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for Probed
         if res_size == usize::MAX {
             return usize::MAX;
         }
-        EXTRA + Self::gglwe_product_fused_tmp_bytes(module, res_size, product_size, a_size, key_infos)
+        sum_marker(a_size)
+            + gglwe_products_sum_tmp_bytes_derived::<Self, _, Standard>(module, res_size, product_size, a_size, key_infos)
     }
 
     fn gglwe_products_sum(
@@ -180,8 +188,18 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for Probed
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        SUM_CALLS.set(SUM_CALLS.get() + 1);
-        gglwe_products_sum_derived(module, res, product_size, a, keys, term_count, accumulate, scratch);
+        assert_gglwe_products_sum(
+            module,
+            res,
+            product_size,
+            a,
+            keys,
+            scratch,
+            <Self as GGLWEProductDigitsStridedImpl<Standard>>::gglwe_products_sum_tmp_bytes,
+        );
+        probed(&SUM_CALLS, sum_marker(a[0].size()), scratch, |rest| {
+            gglwe_products_sum_derived(module, res, product_size, a, keys, term_count, accumulate, rest);
+        });
     }
 
     fn gglwe_products_from_dft_tmp_bytes<K>(
@@ -217,7 +235,7 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for Probed
         key: &GGLWEPreparedBackendRef<'_, Self, Standard>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        probed(&PRODUCTS_FROM_DFT, scratch, |rest| {
+        probed(&PRODUCTS_FROM_DFT, EXTRA, scratch, |rest| {
             module.gglwe_products_from_dft_reference(
                 p,
                 term_count,
@@ -268,7 +286,7 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for Probed
         a_base2k: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        probed(&PRODUCT_IDFT_NORMALIZE, scratch, |rest| {
+        probed(&PRODUCT_IDFT_NORMALIZE, EXTRA, scratch, |rest| {
             module.gglwe_product_idft_normalize_reference(
                 res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, rest,
             )
@@ -326,33 +344,71 @@ fn sum_layouts() -> (GLWELayout, GGLWELayout) {
 #[should_panic(expected = "glwe_keyswitch_dft_sum: scratch size overflows usize")]
 fn sum_rejects_overflow_adding_the_product_workspace() {
     let (a, key) = sum_layouts();
-    Module::<Probed>::new(64).glwe_keyswitch_dft_sum_tmp_bytes(usize::MAX, &a, &key);
+    GLWEKeyswitch::<Probed, Standard>::glwe_keyswitch_dft_sum_tmp_bytes(&Module::<Probed>::new(64), usize::MAX, &a, &key);
+}
+
+#[test]
+#[should_panic(expected = "gglwe_product_fused: scratch size overflows usize")]
+fn sum_rejects_overflow_inside_the_fused_product_query() {
+    let module = Module::<NTT4x30Portable>::new(64);
+    let (mut layout, mut key) = sum_layouts();
+    layout.k = TorusPrecision(216);
+    key.dnum = Dnum(9);
+    // The DFT buffer itself fits. Adding the product workspace must fail even in release.
+    let size = usize::MAX / module.vec_znx_dft_bytes_of(64, 2, 1);
+    GLWEKeyswitch::<NTT4x30Portable, Standard>::glwe_keyswitch_dft_sum_tmp_bytes(&module, size, &layout, &key);
 }
 
 #[test]
 fn keyswitch_sum_checks_all_terms_before_dispatching_bounded_batches() {
-    let module = Module::<Probed>::new(64);
     let (layout, key) = sum_layouts();
+    check_batches(layout, key);
+}
+
+#[test]
+fn keyswitch_sum_queries_the_exact_off_grid_operand() {
+    let (mut layout, mut key) = sum_layouts();
+    layout.k = TorusPrecision(13);
+    key.k_digit = layout.k;
+    key.k_aux = layout.k;
+    // At 13 bits the transform has one two-limb digit. Rounding to 24 bits would select two digits.
+    check_batches(layout, key);
+}
+
+fn check_batches(layout: GLWELayout, key: GGLWELayout) {
+    let module = Module::<Probed>::new(64);
     let input: BackendGLWE<Probed> = module.glwe_alloc_from_infos(&layout);
-    let prepared = module.gglwe_prepared_alloc_from_infos(&key);
+    let prepared = GGLWEPreparedFactory::<Probed, Standard>::gglwe_prepared_alloc_from_infos(&module, &key);
     let pk = prepared.to_backend_ref();
     let bad = module.glwe_alloc_from_infos(&GLWELayout {
         k: TorusPrecision(49),
         ..layout
     });
     let mut res = module.vec_znx_dft_alloc(64, 2, key.size());
-    let bytes = module.glwe_keyswitch_dft_sum_tmp_bytes(key.size(), &layout, &key);
+    let bytes = GLWEKeyswitch::<Probed, Standard>::glwe_keyswitch_dft_sum_tmp_bytes(&module, key.size(), &layout, &key);
     let operand = Probed::scratch_aligned(module.vec_znx_dft_bytes_of(64, 1, layout.size()));
-    let step = Probed::gglwe_products_sum_tmp_bytes(&module, key.size(), key.size(), layout.size(), &key);
-    assert_eq!(module.glwe_keyswitch_dft_sum_batch_size(&key), 2);
+    let step = <Probed as GGLWEProductDigitsStridedImpl<Standard>>::gglwe_products_sum_tmp_bytes(
+        &module,
+        key.size(),
+        key.size(),
+        layout.size(),
+        &key,
+    );
+    assert_eq!(
+        GLWEKeyswitch::<Probed, Standard>::glwe_keyswitch_dft_sum_batch_size(&module, &key),
+        2
+    );
     assert_eq!(bytes, 2 * operand + step);
     SUM_CALLS.set(0);
     assert_refuses_before_scratch::<Probed>(bytes, "the input is wider", |scratch| {
-        module.glwe_keyswitch_dft_sum(&mut res.to_backend_mut(), &[&input, &input, &bad], &[&pk; 3], false, scratch);
+        module.glwe_keyswitch_dft_sum(&mut res.to_backend_mut(), &[&input, &input, &bad], &[&pk; 3], scratch);
+    });
+    assert_refuses_before_scratch::<Probed>(bytes - 1, "scratch below its query", |scratch| {
+        module.glwe_keyswitch_dft_sum_add(&mut res.to_backend_mut(), &[&input; 5], &[&pk; 5], scratch);
     });
     assert_eq!(SUM_CALLS.get(), 0);
     with_scratch::<Probed, _>(bytes, |scratch| {
-        module.glwe_keyswitch_dft_sum(&mut res.to_backend_mut(), &[&input; 5], &[&pk; 5], false, scratch);
+        module.glwe_keyswitch_dft_sum(&mut res.to_backend_mut(), &[&input; 5], &[&pk; 5], scratch);
     });
     assert_eq!(SUM_CALLS.get(), 3);
 }

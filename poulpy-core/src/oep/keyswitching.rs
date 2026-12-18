@@ -153,10 +153,11 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
     /// product without addends or automorphism, each for `term_count` accumulated products. Takes
     /// equal, nonempty lists. Inputs share one size and keys share one layout.
     ///
-    /// Default body: `gglwe_products_sum_derived`, [`Self::gglwe_product_fused`] of each term in
-    /// order, the first storing or adding as `accumulate` says and the others adding, every term
-    /// and the scratch checked before the first write. Overrides must reproduce it bit for bit
-    /// within [`Self::gglwe_products_sum_tmp_bytes`].
+    /// The default checks every term and the selected scratch budget before the first write,
+    /// then applies [`Self::gglwe_product_fused`] to each term in order. The first stores or adds
+    /// as `accumulate` says and the others add. Overrides must reproduce it bit for bit within
+    /// [`Self::gglwe_products_sum_tmp_bytes`]. An override that calls `gglwe_products_sum_derived`
+    /// reserves `gglwe_products_sum_tmp_bytes_derived` beside its own workspace.
     fn gglwe_products_sum(
         module: &Module<Self>,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -167,7 +168,7 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
         accumulate: bool,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::derived::keyswitching::gglwe_products_sum_derived(
+        crate::oep::derived::keyswitching::gglwe_products_sum_with_query(
             module,
             res,
             product_size,
@@ -176,6 +177,7 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
             term_count,
             accumulate,
             scratch,
+            Self::gglwe_products_sum_tmp_bytes,
         )
     }
 
@@ -617,10 +619,9 @@ pub unsafe trait GLWEKeyswitchImpl<Rg: Ring = Standard>: Backend {
         1
     }
 
-    /// Scratch bound of [`Self::glwe_keyswitch_dft_sum`] for any positive input count; may report less than the reference,
-    /// never less than the body takes. Default body: that of the default
-    /// [`Self::glwe_keyswitch_dft_sum`], the larger of [`Self::glwe_keyswitch_dft_tmp_bytes`] and
-    /// [`Self::glwe_keyswitch_dft_add_tmp_bytes`].
+    /// Scratch bound of [`Self::glwe_keyswitch_dft_sum`] in both modes for any positive input count.
+    /// For mixed backing capacities take the largest query over the inputs. The default uses the
+    /// larger of [`Self::glwe_keyswitch_dft_tmp_bytes`] and [`Self::glwe_keyswitch_dft_add_tmp_bytes`].
     fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(module: &Module<Self>, res_size: usize, a_infos: &A, key_infos: &K) -> usize
     where
         A: GLWEInfos,
@@ -807,115 +808,120 @@ pub unsafe trait LWEKeyswitchImpl: Backend {
 /// Selects the portable HAL algorithms for this backend operation family.
 ///
 /// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
+/// Inside a manual [`GLWEKeyswitchImpl`] implementation, `($ring, without_sum)` supplies
+/// the single-switch methods and their queries, leaving the sum methods to the backend.
 #[macro_export]
 macro_rules! impl_glwe_keyswitch_reference_full {
     ($be:ty) => {
         $crate::impl_glwe_keyswitch_reference_full!($be, ::poulpy_hal::layouts::Standard);
         $crate::impl_glwe_keyswitch_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
     };
+    ($ring:ty, without_sum) => {
+        fn glwe_keyswitch_tmp_bytes<R, A, B>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res_infos: &R,
+            a_infos: &A,
+            key_infos: &B,
+        ) -> usize
+        where
+            R: $crate::layouts::GLWEInfos,
+            A: $crate::layouts::GLWEInfos,
+            B: $crate::layouts::GGLWEInfos,
+        {
+            $crate::reference::keyswitching::GLWEKeyswitchReference::<Self, $ring>::glwe_keyswitch_tmp_bytes_reference(
+                module, res_infos, a_infos, key_infos,
+            )
+        }
+
+        fn glwe_keyswitch<R, A>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut R,
+            a: &A,
+            key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<Self>,
+        ) where
+            R: $crate::layouts::GLWEToBackendMut<Self, $ring> + $crate::layouts::GLWEInfos,
+            A: $crate::layouts::GLWEToBackendRef<Self, $ring> + $crate::layouts::GLWEInfos,
+        {
+            $crate::reference::keyswitching::GLWEKeyswitchReference::<Self, $ring>::glwe_keyswitch_reference(
+                module, res, a, key, scratch,
+            )
+        }
+
+        fn glwe_keyswitch_assign<R>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut R,
+            key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<Self>,
+        ) where
+            R: $crate::layouts::GLWEToBackendMut<Self, $ring> + $crate::layouts::GLWEInfos,
+        {
+            $crate::reference::keyswitching::GLWEKeyswitchReference::<Self, $ring>::glwe_keyswitch_assign_reference(
+                module, res, key, scratch,
+            )
+        }
+
+        fn glwe_keyswitch_dft_tmp_bytes<A, K>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res_size: usize,
+            a_infos: &A,
+            key_infos: &K,
+        ) -> usize
+        where
+            A: $crate::layouts::GLWEInfos,
+            K: $crate::layouts::GGLWEInfos,
+        {
+            $crate::reference::keyswitching::GLWEKeyswitchReference::<Self, $ring>::glwe_keyswitch_dft_tmp_bytes_reference(
+                module, res_size, a_infos, key_infos,
+            )
+        }
+
+        fn glwe_keyswitch_dft<A>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
+            a: &A,
+            key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<Self>,
+        ) where
+            A: $crate::layouts::GLWEToBackendRef<Self, $ring> + $crate::layouts::GLWEInfos,
+        {
+            $crate::reference::keyswitching::GLWEKeyswitchReference::<Self, $ring>::glwe_keyswitch_dft_reference(
+                module, res, a, key, scratch,
+            )
+        }
+
+        fn glwe_keyswitch_dft_add_tmp_bytes<A, K>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res_size: usize,
+            a_infos: &A,
+            key_infos: &K,
+        ) -> usize
+        where
+            A: $crate::layouts::GLWEInfos,
+            K: $crate::layouts::GGLWEInfos,
+        {
+            $crate::reference::keyswitching::GLWEKeyswitchReference::<Self, $ring>::glwe_keyswitch_dft_add_tmp_bytes_reference(
+                module, res_size, a_infos, key_infos,
+            )
+        }
+
+        fn glwe_keyswitch_dft_add<A>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
+            a: &A,
+            key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<Self>,
+        ) where
+            A: $crate::layouts::GLWEToBackendRef<Self, $ring> + $crate::layouts::GLWEInfos,
+        {
+            $crate::reference::keyswitching::GLWEKeyswitchReference::<Self, $ring>::glwe_keyswitch_dft_add_reference(
+                module, res, a, key, scratch,
+            )
+        }
+    };
     ($be:ty, $ring:ty) => {
         unsafe impl $crate::oep::GLWEKeyswitchImpl<$ring> for $be {
-            fn glwe_keyswitch_tmp_bytes<R, A, B>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                res_infos: &R,
-                a_infos: &A,
-                key_infos: &B,
-            ) -> usize
-            where
-                R: $crate::layouts::GLWEInfos,
-                A: $crate::layouts::GLWEInfos,
-                B: $crate::layouts::GGLWEInfos,
-            {
-                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_tmp_bytes_reference(
-                    module, res_infos, a_infos, key_infos,
-                )
-            }
-
-            fn glwe_keyswitch<R, A>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                res: &mut R,
-                a: &A,
-                key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, $be, $ring>,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
-            ) where
-                R: $crate::layouts::GLWEToBackendMut<$be, $ring> + $crate::layouts::GLWEInfos,
-                A: $crate::layouts::GLWEToBackendRef<$be, $ring> + $crate::layouts::GLWEInfos,
-            {
-                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_reference(
-                    module, res, a, key, scratch,
-                )
-            }
-
-            fn glwe_keyswitch_assign<R>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                res: &mut R,
-                key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, $be, $ring>,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
-            ) where
-                R: $crate::layouts::GLWEToBackendMut<$be, $ring> + $crate::layouts::GLWEInfos,
-            {
-                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_assign_reference(
-                    module, res, key, scratch,
-                )
-            }
-
-            fn glwe_keyswitch_dft_tmp_bytes<A, K>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                res_size: usize,
-                a_infos: &A,
-                key_infos: &K,
-            ) -> usize
-            where
-                A: $crate::layouts::GLWEInfos,
-                K: $crate::layouts::GGLWEInfos,
-            {
-                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_tmp_bytes_reference(
-                    module, res_size, a_infos, key_infos,
-                )
-            }
-
-            fn glwe_keyswitch_dft<A>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
-                a: &A,
-                key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, $be, $ring>,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
-            ) where
-                A: $crate::layouts::GLWEToBackendRef<$be, $ring> + $crate::layouts::GLWEInfos,
-            {
-                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_reference(
-                    module, res, a, key, scratch,
-                )
-            }
-
-            fn glwe_keyswitch_dft_add_tmp_bytes<A, K>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                res_size: usize,
-                a_infos: &A,
-                key_infos: &K,
-            ) -> usize
-            where
-                A: $crate::layouts::GLWEInfos,
-                K: $crate::layouts::GGLWEInfos,
-            {
-                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_add_tmp_bytes_reference(
-                    module, res_size, a_infos, key_infos,
-                )
-            }
-
-            fn glwe_keyswitch_dft_add<A>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
-                a: &A,
-                key: &$crate::layouts::prepared::GGLWEPreparedBackendRef<'_, $be, $ring>,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<$be>,
-            ) where
-                A: $crate::layouts::GLWEToBackendRef<$be, $ring> + $crate::layouts::GLWEInfos,
-            {
-                $crate::reference::keyswitching::GLWEKeyswitchReference::<$be, $ring>::glwe_keyswitch_dft_add_reference(
-                    module, res, a, key, scratch,
-                )
-            }
+            $crate::impl_glwe_keyswitch_reference_full!($ring, without_sum);
 
             fn glwe_keyswitch_dft_sum_batch_size<K: $crate::layouts::GGLWEInfos>(
                 module: &::poulpy_hal::layouts::Module<$be>,

@@ -192,7 +192,7 @@ pub fn runner_glwe_keyswitch_dft_sum<BE, M: Measurement, const COMPOSED: bool>(
         };
         let size = gglwe_product_accumulation_output_size(&raised, &input, key, DFT_SUM_TERMS, 0);
         let cols = key.rank_out.as_usize() + 1;
-        let mut source = Source::new([0u8; 32]);
+        let mut source: Source = module.source([0u8; 32]);
         let inputs: [_; DFT_SUM_TERMS] = std::array::from_fn(|_| {
             let mut ct = module.glwe_alloc_from_infos(&input);
             module.glwe_fill_from_source(&mut ct, &mut source);
@@ -224,7 +224,7 @@ pub fn runner_glwe_keyswitch_dft_sum<BE, M: Measurement, const COMPOSED: bool>(
                     module.glwe_keyswitch_dft_add(&mut dst, ct, key, &mut scratch.borrow());
                 }
             } else {
-                module.glwe_keyswitch_dft_sum(&mut dst, &inputs.each_ref(), &views.each_ref(), false, &mut scratch.borrow());
+                module.glwe_keyswitch_dft_sum(&mut dst, &inputs.each_ref(), &views.each_ref(), &mut scratch.borrow());
             }
             module.synchronize();
         };
@@ -244,6 +244,7 @@ pub fn runner_glwe_keyswitch_dft_sum<BE, M: Measurement, const COMPOSED: bool>(
                     &mut acc.to_backend_mut(),
                     col,
                     base2k,
+                    None,
                     None,
                     &mut scratch.borrow(),
                 );

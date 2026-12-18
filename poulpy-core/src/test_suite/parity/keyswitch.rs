@@ -11,10 +11,11 @@ use poulpy_hal::{
         VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
-        Backend, HostDataMut, HostDataRef, MatZnx, MatZnxAtBackendMut, MatZnxToBackendRef, Module, PrepareHint, Ring,
+        Backend, DataView, HostDataMut, HostDataRef, MatZnx, MatZnxAtBackendMut, MatZnxToBackendRef, Module, PrepareHint, Ring,
         ScratchArena, ScratchOwned, VecZnx, VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
         VecZnxDftToBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, VmpPMat, VmpPMatToBackendMut, VmpPMatToBackendRef,
     },
+    source::Source,
     test_suite::{TestParams, download_mat_znx, download_vec_znx, upload_mat_znx, upload_vec_znx},
 };
 
@@ -1041,6 +1042,7 @@ where
             col,
             base2k,
             None,
+            None,
             &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(res_size, res_size)).borrow(),
         );
     }
@@ -1086,6 +1088,12 @@ where
         BE::copy_from_host(&mut res_dft.data, &vec![0x55; bytes]);
     }
     let addend_dfts: Vec<_> = addends.iter().map(|x| x.map(|(v, col)| (dft(v), col))).collect();
+    let snapshot = || {
+        let mut bytes = vec![BE::to_host_bytes(&a_dft.data)];
+        bytes.extend(addend_dfts.iter().flatten().map(|(x, _)| BE::to_host_bytes(&x.data)));
+        bytes
+    };
+    let before = snapshot();
     let addend_refs: Vec<_> = addend_dfts
         .iter()
         .map(|x| x.as_ref().map(|(v, col)| (v.to_backend_ref(), *col)))
@@ -1104,6 +1112,7 @@ where
         accumulate,
         &mut poisoned_scratch::<BE>(tmp).borrow(),
     );
+    assert!(snapshot() == before, "gglwe_product_fused modified a read-only vector");
     observe_dft(module, base2k, res_dft)
 }
 
@@ -1142,6 +1151,13 @@ pub fn test_gglwe_product_fused_parity<BR, BT, Rg: Ring>(
     for key_infos in layouts {
         let (rank_in, rank_out) = (key_infos.rank_in().as_usize(), key_infos.rank_out().as_usize());
         let (key_ref, key_test) = prepared_pair(module_ref, module_test, &key_infos, &mut source);
+        let snapshot = || {
+            (
+                BR::to_host_bytes(key_ref.data().data()),
+                BT::to_host_bytes(key_test.data().data()),
+            )
+        };
+        let before = snapshot();
         let (key_ref, key_test) = (key_ref.to_backend_ref(), key_test.to_backend_ref());
 
         let mut random = |cols: usize, size: usize| {
@@ -1153,7 +1169,15 @@ pub fn test_gglwe_product_fused_parity<BR, BT, Rg: Ring>(
         let a = random(rank_in, key_infos.dnum().as_usize() * key_infos.dsize().as_usize());
         let res = random(rank_out + 1, res_size);
         let (long, short) = (random(2, res_size + 1), random(1, 2));
-        let addend_sets = [vec![], vec![Some((&long, 1))], vec![None, Some((&short, 0))]];
+        let mut addend_sets = vec![vec![], vec![Some((&long, 1))], vec![None, Some((&short, 0))]];
+        // Five output columns let the AVX backends exercise both sides of their four-addend limit.
+        let extra;
+        if rank_out >= 4 {
+            extra = random(5, res_size);
+            for count in [4, 5] {
+                addend_sets.push((0..count).map(|col| Some((&extra, col))).collect());
+            }
+        }
         for product_size in [res_size, res_size - 1].into_iter().filter(|&size| size > 0) {
             for term_count in [1, 3] {
                 for accumulate in [false, true] {
@@ -1193,6 +1217,7 @@ pub fn test_gglwe_product_fused_parity<BR, BT, Rg: Ring>(
                 }
             }
         }
+        assert!(snapshot() == before, "gglwe_product_fused modified a prepared key");
     }
 }
 
@@ -1213,6 +1238,14 @@ where
     let (size, product_size, a_size) = (res.size(), res.size() - 1, a[0].size());
     let (narrow, other);
     let inputs: Vec<_> = a.iter().map(|x| fixture_dft(module, x)).collect();
+    let snapshot = || {
+        inputs
+            .iter()
+            .map(|x| BE::to_host_bytes(&x.data))
+            .chain(keys.iter().map(|key| BE::to_host_bytes(key.data().data())))
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot();
     let inputs: Vec<_> = inputs.iter().map(|x| x.to_backend_ref()).collect();
     let keys: Vec<_> = keys.iter().map(|k| k.to_backend_ref()).collect();
     let (base2k, count) = (keys[0].base2k().as_usize(), a.len());
@@ -1281,6 +1314,7 @@ where
             &mut poisoned_scratch::<BE>(bytes).borrow(),
         );
     }
+    assert!(snapshot() == before, "a product step modified an input or a key");
     observe_dft(module, base2k, res)
 }
 
@@ -1299,7 +1333,7 @@ pub fn test_gglwe_products_sum_parity<BR, BT, Rg: Ring>(
 {
     let n = params.n.min(64.max(BR::MIN_DEGREE).max(BT::MIN_DEGREE));
     let base2k = params.base2k.min(30);
-    let mut source = Source::new([13; 32]);
+    let mut source = module_ref.source([13; 32]);
     for (dsize, limbs, count) in [(1, 2, 3), (2, 2, 65), (2, 18, 33)] {
         if !shapes.ranks.contains(&1) || !shapes.dsizes(limbs * base2k, base2k).contains(&dsize) {
             continue;
@@ -1364,14 +1398,17 @@ where
             module.glwe_keyswitch_dft_add(&mut acc.to_backend_mut(), x, key, &mut poisoned_scratch::<BE>(bytes).borrow());
         }
     } else {
-        let bytes = module.glwe_keyswitch_dft_sum_tmp_bytes(size, a[0], keys[0]);
-        module.glwe_keyswitch_dft_sum(
-            &mut acc.to_backend_mut(),
-            a,
-            keys,
-            accumulate,
-            &mut poisoned_scratch::<BE>(bytes).borrow(),
-        );
+        let bytes = a
+            .iter()
+            .map(|&x| module.glwe_keyswitch_dft_sum_tmp_bytes(size, x, keys[0]))
+            .max()
+            .unwrap();
+        let mut scratch = poisoned_scratch::<BE>(bytes);
+        if accumulate {
+            module.glwe_keyswitch_dft_sum_add(&mut acc.to_backend_mut(), a, keys, &mut scratch.borrow());
+        } else {
+            module.glwe_keyswitch_dft_sum(&mut acc.to_backend_mut(), a, keys, &mut scratch.borrow());
+        }
     }
     let mut res: BackendGLWE<BE, Rg> = module.glwe_alloc_from_infos(res_infos);
     let (base2k, res_k) = (res_infos.base2k.as_usize(), res_infos.k.as_usize());
@@ -1386,6 +1423,7 @@ where
             &mut acc.to_backend_mut(),
             col,
             base2k,
+            None,
             None,
             &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
         );
@@ -1414,7 +1452,7 @@ where
     let key_b = module.gglwe_prepared_alloc_from_infos(&dense);
     let ka = key_a.with_k_digit(TorusPrecision((2 * base2k) as u32)).unwrap();
     let kb = key_b.to_backend_ref();
-    let mut source = Source::new([14; 32]);
+    let mut source = module.source([14; 32]);
     let x = ref_glwe(module, &layout, &mut source);
     let y = ref_glwe(module, &layout, &mut source);
     let narrow = module.glwe_alloc_from_infos(&GLWELayout {
@@ -1432,7 +1470,7 @@ where
     let bytes = query(&ka).max(query(&kb));
     let mut reject = |message: &str, a: &[&BackendGLWE<BE, Rg>], keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>]| {
         assert_sum_refusal(&mut res, bytes, message, |dst, scratch| {
-            module.glwe_keyswitch_dft_sum(dst, a, keys, false, scratch)
+            module.glwe_keyswitch_dft_sum(dst, a, keys, scratch)
         });
     };
     reject("glwe_keyswitch_dft_sum: no inputs", &[], &[]);
@@ -1449,14 +1487,13 @@ where
                 &mut res,
                 short,
                 "glwe_keyswitch_dft_sum: scratch below its query",
-                |dst, scratch| module.glwe_keyswitch_dft_sum(dst, &[&x, &y], &[key, key], false, scratch),
+                |dst, scratch| module.glwe_keyswitch_dft_sum(dst, &[&x, &y], &[key, key], scratch),
             );
         }
         module.glwe_keyswitch_dft_sum(
             &mut res.to_backend_mut(),
             &[&x, &y],
             &[key, key],
-            false,
             &mut poisoned_scratch::<BE>(bytes).borrow(),
         );
     }
@@ -1487,7 +1524,7 @@ pub fn test_glwe_keyswitch_dft_sum_parity<BR, BT, Rg: Ring>(
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
     let n = params.n as u32;
     let base2k = params.base2k;
-    let k_in = 4 * base2k + 1;
+    let precisions = [4 * base2k + 1, 0, base2k - 1, base2k, base2k + 1];
     let mut source = module_ref.source([12u8; 32]);
     let mut long_sum = true;
     if shapes.ranks.contains(&1) {
@@ -1496,7 +1533,14 @@ pub fn test_glwe_keyswitch_dft_sum_parity<BR, BT, Rg: Ring>(
     for k_offset in [0, base2k + 3] {
         for &rank_in in &shapes.ranks {
             for &rank_out in &shapes.ranks {
-                for k_digit in shapes.k_digits(k_in, base2k, rank_in.max(rank_out)) {
+                // A zero-precision operand still switches against a nonempty key.
+                let widths = precisions.into_iter().flat_map(|k| {
+                    shapes
+                        .k_digits(k.max(1), base2k, rank_in.max(rank_out))
+                        .into_iter()
+                        .map(move |digit| (k, digit))
+                });
+                for (k_in, k_digit) in widths {
                     let a_infos = GLWELayout {
                         n: Degree(n),
                         base2k: Base2K(base2k as u32),
@@ -1514,7 +1558,7 @@ pub fn test_glwe_keyswitch_dft_sum_parity<BR, BT, Rg: Ring>(
                         k: TorusPrecision(res_k as u32),
                         rank: Rank(rank_out as u32),
                     };
-                    let key_infos = key_layout_offset(n, base2k, k_in, k_digit, k_offset, rank_in, rank_out);
+                    let key_infos = key_layout_offset(n, base2k, k_in.max(1), k_digit, k_offset, rank_in, rank_out);
                     let long = long_sum && key_infos.dsize().as_usize() >= 2;
                     long_sum &= !long;
                     let counts: &[usize] = if long { &[1, 3, 33] } else { &[1, 3] };
@@ -1523,7 +1567,12 @@ pub fn test_glwe_keyswitch_dft_sum_parity<BR, BT, Rg: Ring>(
                     let mut keys_ref = Vec::new();
                     let mut keys_test = Vec::new();
                     for t in 0..*counts.last().unwrap() {
-                        let a_ref = ref_glwe(module_ref, &a_infos, &mut source);
+                        let a_ref = if k_in == 0 {
+                            // The unique zero-precision input has no limbs to sample.
+                            module_ref.glwe_alloc_from_infos(&a_infos)
+                        } else {
+                            ref_glwe(module_ref, &a_infos, &mut source)
+                        };
                         let mut a_test = module_test.glwe_alloc_from_infos(&a_infos);
                         match t {
                             1 => unnormalized_twin::<BR, BT, Rg>(&a_ref, &mut a_test),
@@ -1543,6 +1592,14 @@ pub fn test_glwe_keyswitch_dft_sum_parity<BR, BT, Rg: Ring>(
                         keys_ref.push(key_ref);
                         keys_test.push(key_test);
                     }
+                    let snapshot = || {
+                        inputs_test
+                            .iter()
+                            .map(|x| BT::to_host_bytes(x.data.data()))
+                            .chain(keys_test.iter().map(|key| BT::to_host_bytes(key.data().data())))
+                            .collect::<Vec<_>>()
+                    };
+                    let before = snapshot();
                     let keys_ref: Vec<_> = keys_ref.iter().map(|key| key.to_backend_ref()).collect();
                     let keys_test: Vec<_> = keys_test.iter().map(|key| key.to_backend_ref()).collect();
                     let keys_ref: Vec<_> = keys_ref.iter().collect();
@@ -1552,7 +1609,7 @@ pub fn test_glwe_keyswitch_dft_sum_parity<BR, BT, Rg: Ring>(
                     for &count in counts {
                         for accumulate in [false, true] {
                             let shape = format!(
-                                "rank_in={rank_in} rank_out={rank_out} k_digit={k_digit} k_offset={k_offset} count={count} accumulate={accumulate}"
+                                "k={k_in} rank_in={rank_in} rank_out={rank_out} k_digit={k_digit} k_offset={k_offset} count={count} accumulate={accumulate}"
                             );
                             let want = keyswitch_dft_sum_driver(
                                 module_ref,
@@ -1584,6 +1641,7 @@ pub fn test_glwe_keyswitch_dft_sum_parity<BR, BT, Rg: Ring>(
                             assert_glwe_eq!(want, have, "glwe_keyswitch_dft_sum: {shape}");
                         }
                     }
+                    assert!(snapshot() == before, "glwe_keyswitch_dft_sum modified an input or a key");
                 }
             }
         }

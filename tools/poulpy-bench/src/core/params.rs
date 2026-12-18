@@ -58,7 +58,7 @@ pub fn switching_key_dnum_k_aux(input_k: u32, base2k: u32, dsize: u32) -> (u32, 
     key_dnum_k_aux(input_k.next_multiple_of(digit) + digit, base2k, dsize)
 }
 
-/// A batch of independent rank-one switches with a common key layout.
+/// A batch of independent switches with a common key layout.
 pub struct KeyswitchDftSumParams {
     pub key: GGLWELayout,
 }
@@ -70,13 +70,19 @@ impl Display for KeyswitchDftSumParams {
         let k = &self.key;
         write!(
             f,
-            "(n={},base2k={},terms={DFT_SUM_TERMS},dnum={},dsize={},key_limbs={},k_offset={})",
+            "(n={},base2k={},terms={DFT_SUM_TERMS},dnum={},dsize={},key_limbs={},k_offset={},\
+             k_digit={},k_aux={},rank_in={},rank_out={},stride={})",
             k.n.0,
             k.base2k.0,
             k.dnum.0,
             k.dsize().0,
             k.size(),
             k.k_offset.0,
+            k.k_digit.0,
+            k.k_aux.0,
+            k.rank_in.0,
+            k.rank_out.0,
+            k.stride,
         )
     }
 }
@@ -158,4 +164,21 @@ pub fn default_bench_params_encrypt_pk() -> Vec<CoreParams> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sum_ids_distinguish_equal_limb_counts() {
+        let [aligned, _] = default_bench_params_keyswitch_dft_sum();
+        let mut key = aligned.key;
+        key.k_digit.0 -= 1;
+        key.k_aux.0 += 1;
+        assert_eq!(aligned.key.dsize(), key.dsize());
+        assert_eq!(aligned.key.size(), key.size());
+        assert_ne!(aligned.key.max_input_k(), key.max_input_k());
+        assert_ne!(aligned.to_string(), KeyswitchDftSumParams { key }.to_string());
+    }
 }

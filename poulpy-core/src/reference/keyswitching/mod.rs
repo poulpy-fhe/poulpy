@@ -74,11 +74,18 @@ pub trait GLWEKeyswitchReference<BE: Backend, Rg: Ring = Standard> {
     /// selected by [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full).
     fn glwe_keyswitch_dft_sum_batch_size_reference<K: GGLWEInfos>(&self, key_infos: &K) -> usize;
 
+    /// Scratch for [`Self::glwe_keyswitch_dft_sum_reference`] in both modes, selected for
+    /// [`GLWEKeyswitch::glwe_keyswitch_dft_sum_tmp_bytes`](crate::GLWEKeyswitch::glwe_keyswitch_dft_sum_tmp_bytes)
+    /// by [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full).
     fn glwe_keyswitch_dft_sum_tmp_bytes_reference<A, K>(&self, res_size: usize, a_infos: &A, key_infos: &K) -> usize
     where
         A: GLWEInfos,
         K: GGLWEInfos;
 
+    /// Reference selected by [`impl_glwe_keyswitch_reference_full!`](crate::impl_glwe_keyswitch_reference_full)
+    /// for [`GLWEKeyswitch::glwe_keyswitch_dft_sum`](crate::GLWEKeyswitch::glwe_keyswitch_dft_sum)
+    /// and, when `accumulate` is set, [`GLWEKeyswitch::glwe_keyswitch_dft_sum_add`](crate::GLWEKeyswitch::glwe_keyswitch_dft_sum_add).
+    /// Both use [`Self::glwe_keyswitch_dft_sum_tmp_bytes_reference`].
     fn glwe_keyswitch_dft_sum_reference<A>(
         &self,
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,

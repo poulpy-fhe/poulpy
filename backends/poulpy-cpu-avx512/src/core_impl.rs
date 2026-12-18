@@ -18,14 +18,15 @@ use poulpy_core::{
     impl_gglwe_product_digits_strided_reference_full, impl_glwe_tensoring_reference_full,
     layouts::{Degree, GGLWEInfos, GGLWEPreparedToBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
     normalize_input_limb_bound_guarded,
-    oep::GLWETensoringImpl,
+    oep::{GGLWEProductDigitsStridedImpl, GLWETensoringImpl},
     prod_dft_size,
     reference::keyswitching::glwe::GGLWEProductReference,
     reference::operations::GLWETensoringReference,
 };
+use poulpy_cpu_portable::impl_ntt4x30_gadget_product;
 use poulpy_cpu_portable::kernels::{
     ntt4x30::{
-        NttDFTExecute, fused,
+        NttDFTExecute,
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
     },
@@ -38,6 +39,8 @@ use poulpy_hal::execution::SerialTaskExecutor;
 use poulpy_hal::layouts::{CnvPVecL, CnvPVecR, DataView};
 #[cfg(any(feature = "enable-ifma", feature = "enable-rayon"))]
 use poulpy_hal::layouts::{DataViewMut, VecZnxDft};
+#[cfg(feature = "enable-ifma")]
+use poulpy_hal::layouts::{VecZnxDftBackendRef, VmpPMatBackendRef};
 use poulpy_hal::{
     api::{
         CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, ScratchArenaTakeVecZnxBig,
@@ -48,7 +51,7 @@ use poulpy_hal::{
     layouts::{
         Backend, CnvPVecLBackendRef, CnvPVecLToBackendRef, CnvPVecRBackendRef, CnvPVecRToBackendRef, ConjugateInvariant, Module,
         PrepareHint, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBigToBackendRef, VecZnxDftBackendMut,
-        VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VmpPMatBackendRef, vec_znx_dft_backend_ref_from_mut,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, vec_znx_dft_backend_ref_from_mut,
     },
 };
 
@@ -1303,136 +1306,13 @@ impl_rank_one_tensoring!(
     GLWETensoringReference::glwe_tensor_apply_prepared_right_reference
 );
 
-unsafe impl<R: Ring> poulpy_core::oep::GGLWEProductDigitsStridedImpl<R> for NTT4x30Avx512
+// SAFETY: the shared drivers reproduce the reference product and its scratch checks,
+// and the packed NTT kernels validate their operand spans before writing.
+unsafe impl<R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x30Avx512
 where
     Self: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>> + ZnxAutomorphism<R>,
 {
-    fn gglwe_product_digits_strided_tmp_bytes(
-        _module: &Module<Self>,
-        _res_size: usize,
-        a_cols: usize,
-        a_size: usize,
-        dsize: usize,
-        _pmat_rows: usize,
-        _pmat_cols_in: usize,
-        _pmat_cols_out: usize,
-        _pmat_size: usize,
-    ) -> usize {
-        fused::gadget_product_tmp_bytes(a_cols, a_size, dsize, 1)
-    }
-
-    fn gglwe_product_digits_strided(
-        module: &Module<Self>,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        a: &VecZnxDftBackendRef<'_, Self, R>,
-        dsize: usize,
-        product_limbs: usize,
-        pmat: &VmpPMatBackendRef<'_, Self, R>,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let _ = module;
-        let words = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) / std::mem::size_of::<u64>();
-        let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), words);
-        let size = res.size();
-        fused::gadget_product::<NTT4x30Avx512, SerialTaskExecutor, R, Self>(
-            res,
-            size,
-            a,
-            dsize,
-            product_limbs,
-            pmat,
-            &fused::Fold::NONE,
-            tmp,
-        );
-    }
-
-    fn gglwe_product_fused_tmp_bytes<K>(
-        module: &Module<Self>,
-        res_size: usize,
-        product_size: usize,
-        a_size: usize,
-        key_infos: &K,
-    ) -> usize
-    where
-        K: GGLWEInfos,
-    {
-        <Module<Self> as poulpy_core::reference::keyswitching::GGLWEProductDigitsStridedReference<Self, R>>::gglwe_product_fused_tmp_bytes_reference(
-            module,
-            res_size,
-            product_size,
-            a_size,
-            key_infos,
-        )
-    }
-
-    fn gglwe_product_fused(
-        module: &Module<Self>,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        product_size: usize,
-        a: &VecZnxDftBackendRef<'_, Self, R>,
-        key: &poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, R>,
-        term_count: usize,
-        addends: &[Option<(&VecZnxDftBackendRef<'_, Self, R>, usize)>],
-        automorphism: Option<&<Self as poulpy_hal::oep::HalVecZnxDftImpl<R>>::AutomorphismPlan>,
-        accumulate: bool,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        fused::gglwe_product_fused::<NTT4x30Avx512, SerialTaskExecutor, R, Self>(
-            module,
-            res,
-            product_size,
-            a,
-            key,
-            term_count,
-            addends,
-            automorphism,
-            accumulate,
-            scratch,
-            1,
-        );
-    }
-
-    fn gglwe_products_batch_size<K: GGLWEInfos>(key_infos: &K) -> usize {
-        fused::gglwe_products_batch_size(key_infos)
-    }
-
-    fn gglwe_products_sum_tmp_bytes<K>(
-        module: &Module<Self>,
-        res_size: usize,
-        product_size: usize,
-        a_size: usize,
-        key_infos: &K,
-    ) -> usize
-    where
-        K: GGLWEInfos,
-    {
-        fused::gglwe_products_sum_tmp_bytes::<R, Self, K>(module, res_size, product_size, a_size, key_infos)
-    }
-
-    fn gglwe_products_sum(
-        module: &Module<Self>,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        product_size: usize,
-        a: &[&VecZnxDftBackendRef<'_, Self, R>],
-        keys: &[&poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, R>],
-        term_count: usize,
-        accumulate: bool,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        fused::gglwe_products_sum::<NTT4x30Avx512, SerialTaskExecutor, R, Self>(
-            module,
-            res,
-            product_size,
-            a,
-            keys,
-            term_count,
-            accumulate,
-            scratch,
-            1,
-        );
-    }
-
-    ::poulpy_core::impl_gglwe_product_digits_strided_reference!(R, without_fused);
+    impl_ntt4x30_gadget_product!(R, NTT4x30Avx512, SerialTaskExecutor, 1);
 }
 
 #[cfg(feature = "enable-ifma")]

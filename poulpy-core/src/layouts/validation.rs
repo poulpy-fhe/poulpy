@@ -15,7 +15,6 @@ use crate::{
         Degree, GGLWEInfos, GGLWELayout, GLWEDiagonalProd, GLWEInfos, GLWELayout, GLWEPlaintextLayout, IntPolyInfos, LWEInfos,
         LinearTransformation, LinearTransformationBabySteps, TorusPrecision, operand_degree, prepared::GGLWEPreparedBackendRef,
     },
-    oep::GGLWEProductDigitsStridedImpl,
 };
 
 /// Check the destination shared by GLWE encryption and each entry of a public key
@@ -106,7 +105,7 @@ pub(crate) fn assert_glwe_keyswitch_dft_sum<BE: Backend, A: GLWEInfos, Rg: Ring>
     a: &[&A],
     keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
     scratch: &ScratchArena<'_, BE>,
-    query: impl FnOnce(&Module<BE>, usize, &A, &GGLWELayout) -> usize,
+    query: impl Fn(&Module<BE>, usize, &A, &GGLWELayout) -> usize,
 ) {
     assert!(!a.is_empty(), "glwe_keyswitch_dft_sum: no inputs");
     assert!(
@@ -126,25 +125,51 @@ pub(crate) fn assert_glwe_keyswitch_dft_sum<BE: Backend, A: GLWEInfos, Rg: Ring>
             "glwe_keyswitch_dft_sum: different key layouts"
         );
     }
-    assert!(
-        scratch.available() >= query(module, res.size(), a[0], &key_layout),
-        "glwe_keyswitch_dft_sum: scratch below its query"
-    );
+    // Equal logical layouts may have different capacities. Keep every limb for normalization,
+    // including pending carries, and cover any capacity-dependent single-switch workspace.
+    let mut need = query(module, res.size(), a[0], &key_layout);
+    for &input in &a[1..] {
+        if input.max_size() != a[0].max_size() {
+            need = need.max(query(module, res.size(), input, &key_layout));
+        }
+    }
+    assert!(scratch.available() >= need, "glwe_keyswitch_dft_sum: scratch below its query");
 }
 
-/// Checks every operand and the selected scratch budget of [`GGLWEProductDigitsStridedImpl::gglwe_products_sum`].
+/// Checks a fused product and its scratch before the product is formed.
+///
+/// # Panics
+///
+/// As [`assert_gglwe_product`], and on scratch below `query`.
+pub fn assert_gglwe_product_fused<BE: Backend, Rg: Ring>(
+    res: &VecZnxDftBackendMut<'_, BE, Rg>,
+    product_size: usize,
+    a: &VecZnxDftBackendRef<'_, BE, Rg>,
+    key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
+    addends: &[Option<(&VecZnxDftBackendRef<'_, BE, Rg>, usize)>],
+    scratch: &ScratchArena<'_, BE>,
+    query: impl FnOnce() -> usize,
+) {
+    assert_gglwe_product("gglwe_product_fused", res, product_size, a, key, addends);
+    assert!(scratch.available() >= query(), "gglwe_product_fused: scratch below its query");
+}
+
+/// Checks every operand and the supplied scratch budget of
+/// [`GGLWEProductDigitsStridedImpl::gglwe_products_sum`](crate::oep::GGLWEProductDigitsStridedImpl::gglwe_products_sum).
+/// Pass the query of the body that receives `scratch`.
 ///
 /// # Panics
 ///
 /// Panics on empty or unequal lists, an invalid product, inconsistent input sizes or key layouts,
-/// or scratch below the selected query.
-pub fn assert_gglwe_products_sum<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+/// or scratch below `query`.
+pub fn assert_gglwe_products_sum<BE: Backend, Rg: Ring>(
     module: &Module<BE>,
     res: &VecZnxDftBackendMut<'_, BE, Rg>,
     product_size: usize,
     a: &[&VecZnxDftBackendRef<'_, BE, Rg>],
     keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
     scratch: &ScratchArena<'_, BE>,
+    query: impl FnOnce(&Module<BE>, usize, usize, usize, &GGLWELayout) -> usize,
 ) {
     assert!(!a.is_empty(), "gglwe_products_sum: no terms");
     assert!(a.len() == keys.len(), "gglwe_products_sum: inputs and keys differ in length");
@@ -154,7 +179,7 @@ pub fn assert_gglwe_products_sum<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring
         assert!(input.size() == a[0].size(), "gglwe_products_sum: different input sizes");
         assert!(key.gglwe_layout() == layout, "gglwe_products_sum: different key layouts");
     }
-    let need = BE::gglwe_products_sum_tmp_bytes(module, res.size(), product_size, a[0].size(), keys[0]);
+    let need = query(module, res.size(), product_size, a[0].size(), &layout);
     assert!(scratch.available() >= need, "gglwe_products_sum: scratch below its query");
 }
 
