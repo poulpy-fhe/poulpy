@@ -8,7 +8,7 @@
 use core::arch::x86_64::*;
 use poulpy_cpu_portable::kernels::{
     SendPtr,
-    ntt4x30::fused::{CENTERED_TERMS, LAZY, check_gadget_general, check_rank_one, general_worker_words, spans},
+    ntt4x30::fused::{CENTERED_TERMS, Fold, GadgetTerm, LAZY, check_gadget_general, check_rank_one, general_worker_words, spans},
 };
 use poulpy_hal::execution::TaskExecutor;
 
@@ -60,17 +60,51 @@ impl Primes {
         }
     }
 
-    /// Stores the canonical residues of `z` as four packed coefficients at `dst`.
+    /// The canonical residues of `z` as four packed coefficients.
     #[inline(always)]
-    unsafe fn store(&self, dst: *mut u32, mut z: Pair) {
+    unsafe fn pack(&self, mut z: Pair) -> Z {
         unsafe {
             self.reduce(&mut z);
             // Lane c holds primes 0 and 1 of coefficient c, lane 4 + c primes 2 and 3.
             let u = _mm512_or_si512(z[0], _mm512_slli_epi64::<32>(z[1]));
-            _mm512_storeu_si512(
-                dst.cast(),
-                _mm512_permutexvar_epi64(_mm512_setr_epi64(0, 4, 1, 5, 2, 6, 3, 7), u),
-            );
+            _mm512_permutexvar_epi64(_mm512_setr_epi64(0, 4, 1, 5, 2, 6, 3, 7), u)
+        }
+    }
+}
+
+/// Where a task stores its outputs: block pair `bp` of the `res_cols` columns at `out`, with what `fold` adds.
+struct Sink<'a> {
+    out: *mut u32,
+    n: usize,
+    res_cols: usize,
+    bp: usize,
+    fold: &'a Fold<'a>,
+}
+
+impl Sink<'_> {
+    /// Stores the packed residues `v` of the four coefficients of output `f`, plus what the fold adds to them.
+    #[inline(always)]
+    unsafe fn store(&self, f: usize, mut v: Z) {
+        unsafe {
+            let dst = self.out.add(f * 4 * self.n + 16 * self.bp);
+            let q = _mm512_broadcast_i32x4(_mm_setr_epi32(
+                Q_VEC[0] as i32,
+                Q_VEC[1] as i32,
+                Q_VEC[2] as i32,
+                Q_VEC[3] as i32,
+            ));
+            // Canonical sums stay below 2q < 2^31: the wrapped difference is the larger when no subtraction is due.
+            let add = |v: Z, p: *const u32| {
+                let s = _mm512_add_epi32(v, _mm512_loadu_si512(p.cast()));
+                _mm512_min_epu32(s, _mm512_sub_epi32(s, q))
+            };
+            if self.fold.accumulate {
+                v = add(v, dst);
+            }
+            if let Some(limb) = self.fold.addend(self.n, self.res_cols, f) {
+                v = add(v, limb.as_ptr().add(16 * self.bp));
+            }
+            _mm512_storeu_si512(dst.cast(), v);
         }
     }
 }
@@ -124,8 +158,8 @@ unsafe fn tile<const R: usize, const A: usize, const T: usize>(
     digits: usize,
     bias: Pair,
     primes: &Primes,
-    dst: *mut u32,
-    stride: usize,
+    sink: &Sink<'_>,
+    f: usize,
 ) {
     unsafe {
         let mut z = [bias; T];
@@ -138,7 +172,7 @@ unsafe fn tile<const R: usize, const A: usize, const T: usize>(
             }
         }
         for (l, &zl) in z.iter().enumerate() {
-            primes.store(dst.add(l * stride), zl);
+            sink.store(f + l, primes.pack(zl));
         }
     }
 }
@@ -152,8 +186,7 @@ unsafe fn columns<const R: usize, const A: usize, const T: usize>(
     k: usize,
     o: usize,
     primes: &Primes,
-    dst: *mut u32,
-    stride: usize,
+    sink: &Sink<'_>,
 ) {
     unsafe {
         let mut bias = [[_mm512_setzero_si512(); 2]; MAX_DIGITS + 1];
@@ -169,28 +202,12 @@ unsafe fn columns<const R: usize, const A: usize, const T: usize>(
         }
         let mut col = 0;
         while col + T <= 2 * o.min(k + 1 - d) {
-            tile::<R, A, T>(
-                x.as_ptr(),
-                y.add(col * 2 * R),
-                d,
-                bias[d],
-                primes,
-                dst.add(col * stride),
-                stride,
-            );
+            tile::<R, A, T>(x.as_ptr(), y.add(col * 2 * R), d, bias[d], primes, sink, col);
             col += T;
         }
         while col < 2 * o {
             let live = d.min(k - col / 2);
-            tile::<R, A, 2>(
-                x.as_ptr(),
-                y.add(col * 2 * R),
-                live,
-                bias[live],
-                primes,
-                dst.add(col * stride),
-                stride,
-            );
+            tile::<R, A, 2>(x.as_ptr(), y.add(col * 2 * R), live, bias[live], primes, sink, col);
             col += 2;
         }
     }
@@ -207,7 +224,7 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
     bp: usize,
     src: *const u32,
     key: *const __m256i,
-    out: *mut u32,
+    sink: &Sink<'_>,
 ) {
     unsafe {
         let primes = Primes::new();
@@ -221,7 +238,7 @@ unsafe fn block<const R: usize, const A: usize, const T: usize>(
         for i in 0..a {
             x[(d - 1 - i % d) * A + i / d] = inputs::<true>(src.add(i * 4 * n + 16 * bp));
         }
-        columns::<R, A, T>(&x, key, d, k - skip, o, &primes, out.add(16 * bp), 4 * n);
+        columns::<R, A, T>(&x, key, d, k - skip, o, &primes, sink);
     }
 }
 
@@ -247,22 +264,30 @@ pub(super) fn apply<E: TaskExecutor>(
     src: &[u32],
     key: &[u32],
     out: &mut [u32],
+    fold: &Fold<'_>,
 ) -> bool {
     if !fast_shape(r, d) {
         return false;
     }
-    check_rank_one(n, r, d, a, k, o, src, key, out);
+    check_rank_one(n, r, d, a, k, o, src, key, out, fold);
     let a = a.min(d * r); // The key restricts the digit count in the reference too.
     let dst = SendPtr::new(out.as_mut_ptr());
-    // SAFETY: `check_rank_one` bounds the input limbs, the key limbs every output reads and the outputs, and each block
-    // writes its four coefficients of every output column; `spans` joins before returning.
+    // SAFETY: `check_rank_one` bounds the input limbs, the key limbs every output reads, the outputs and the addends,
+    // and each block reads and writes its four coefficients of every output column; `spans` joins before returning.
     spans::<E>(n / 4, |bp| unsafe {
+        let sink = Sink {
+            out: dst.get(),
+            n,
+            res_cols: 2,
+            bp,
+            fold,
+        };
         macro_rules! run {
             ($rows:expr) => {
                 if a <= d {
-                    block::<$rows, 1, 2>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), dst.get())
+                    block::<$rows, 1, 2>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), &sink)
                 } else {
-                    block::<$rows, $rows, TILE>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), dst.get())
+                    block::<$rows, $rows, TILE>(n, a, d, k, o, bp, src.as_ptr(), key.as_ptr().cast(), &sink)
                 }
             };
         }
@@ -280,69 +305,187 @@ pub(super) fn apply<E: TaskExecutor>(
     true
 }
 
-/// The gadget product of any shape of [`FusedKernels::gadget_general`](poulpy_cpu_portable::kernels::ntt4x30::fused::FusedKernels::gadget_general),
-/// on canonical operands: the sums reduce every [`LAZY`] products.
-#[allow(clippy::too_many_arguments)]
+/// The sum of gadget products of any shape of [`FusedKernels::gadget_general`](poulpy_cpu_portable::kernels::ntt4x30::fused::FusedKernels::gadget_general),
+/// on canonical operands: each output sums every term before it is stored, reducing every [`LAZY`] products.
 pub(super) fn general<E: TaskExecutor>(
     n: usize,
     out: &mut [u32],
     res_cols: usize,
     res_size: usize,
-    src: &[u32],
-    a_cols: usize,
-    a_size: usize,
-    dsize: usize,
-    digits: &[u64],
-    key: &[u64],
-    rows: usize,
-    cols_in: usize,
-    cols_out: usize,
-    k: usize,
+    terms: &[GadgetTerm<'_>],
     workers: &mut [u64],
+    fold: &Fold<'_>,
 ) {
-    check_gadget_general(
-        n, out, res_cols, res_size, src, a_cols, a_size, dsize, digits, key, rows, cols_in, cols_out, k,
-    );
-    let (nrows, ncols, res_flat) = (cols_in * rows, cols_out * k, res_cols * res_size);
-    // In u64: block pair, then column, then plane, then row of four coefficients.
-    let (col_stride, bp_stride) = (nrows * 8, ncols * nrows * 8);
+    check_gadget_general(n, out, res_cols, res_size, terms, fold);
+    if terms.len() > 1 {
+        return sum::<E>(n, out, res_cols, res_size, terms, workers, fold);
+    }
+    let res_flat = res_cols * res_size;
+    let input_limbs: usize = terms.iter().map(GadgetTerm::input_limbs).sum();
     let dst = SendPtr::new(out.as_mut_ptr());
-    // SAFETY: `check_gadget_general` bounds every digit's key columns, key rows and input limbs, and the outputs; each
-    // task writes the four coefficients of its block in every output column.
-    E::for_each_chunked(n / 4, workers, general_worker_words(a_cols, a_size), |x, bp| unsafe {
+    // SAFETY: `check_gadget_general` bounds every term's key columns, key rows and input limbs for each digit, the
+    // outputs and the addends; each task reads and writes the four coefficients of its block in every output column.
+    E::for_each_chunked(n / 4, workers, general_worker_words(input_limbs), |x, bp| unsafe {
         let primes = Primes::new();
-        // Each input takes 16 words, two registers.
+        let sink = Sink {
+            out: dst.get(),
+            n,
+            res_cols,
+            bp,
+            fold,
+        };
+        // Each input takes 16 words, two registers: the inputs of every term, one after another.
         let x = x.as_mut_ptr().cast::<Z>();
-        for flat in 0..a_size * a_cols {
-            let v = inputs::<false>(src.as_ptr().add(flat * 4 * n + 16 * bp));
-            _mm512_storeu_si512(x.add(2 * flat).cast(), v[0]);
-            _mm512_storeu_si512(x.add(2 * flat + 1).cast(), v[1]);
+        let mut at = 0;
+        for term in terms {
+            for flat in 0..term.input_limbs() {
+                let v = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
+                _mm512_storeu_si512(x.add(2 * (at + flat)).cast(), v[0]);
+                _mm512_storeu_si512(x.add(2 * (at + flat) + 1).cast(), v[1]);
+            }
+            at += term.input_limbs();
         }
         for f in 0..res_flat {
             let mut z = [_mm512_setzero_si512(); 2];
             let mut lazy = 0;
-            for (di, digit) in digits.chunks_exact(2).enumerate() {
-                let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
-                if f >= reach {
-                    continue;
-                }
-                let base = key.as_ptr().add(bp * bp_stride + (f + di * cols_out) * col_stride);
-                for r in 0..row_end {
-                    let xv = x.add(2 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
-                    let y = planes(base.add(4 * r).cast(), nrows);
-                    z[0] = _mm512_add_epi64(z[0], _mm512_mul_epu32(_mm512_loadu_si512(xv.cast()), y));
-                    z[1] = _mm512_add_epi64(
-                        z[1],
-                        _mm512_mul_epu32(_mm512_loadu_si512(xv.add(1).cast()), _mm512_srli_epi64::<32>(y)),
-                    );
-                    lazy += 1;
-                    if lazy == LAZY {
-                        primes.reduce(&mut z);
-                        lazy = 0;
+            let mut at = 0;
+            for term in terms {
+                let (a_cols, dsize, cols_out) = (term.a_cols, term.dsize, term.cols_out);
+                let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
+                // In u64: block pair, then column, then plane, then row of four coefficients.
+                let (col_stride, bp_stride) = (nrows * 8, ncols * nrows * 8);
+                let x = x.add(2 * at);
+                at += term.input_limbs();
+                for (di, digit) in term.digits.chunks_exact(2).enumerate() {
+                    let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
+                    if f >= reach {
+                        continue;
+                    }
+                    let base = term.key.as_ptr().add(bp * bp_stride + (f + di * cols_out) * col_stride);
+                    for r in 0..row_end {
+                        let xv = x.add(2 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
+                        let y = planes(base.add(4 * r).cast(), nrows);
+                        z[0] = _mm512_add_epi64(z[0], _mm512_mul_epu32(_mm512_loadu_si512(xv.cast()), y));
+                        z[1] = _mm512_add_epi64(
+                            z[1],
+                            _mm512_mul_epu32(_mm512_loadu_si512(xv.add(1).cast()), _mm512_srli_epi64::<32>(y)),
+                        );
+                        lazy += 1;
+                        if lazy == LAZY {
+                            primes.reduce(&mut z);
+                            lazy = 0;
+                        }
                     }
                 }
             }
-            primes.store(dst.get().add(f * 4 * n + 16 * bp), z);
+            sink.store(f, primes.pack(z));
         }
     });
+}
+
+/// Blocks of four coefficients one task of [`sum`] takes: its keys are read in one stretch per term.
+const SUM_BLOCKS: usize = 2;
+/// Outputs [`sum`] keeps per block between terms, on the stack.
+const SUM_OUTPUTS: usize = 64;
+
+/// [`general`] of several terms, checked by the caller: each task holds the sums of [`SUM_BLOCKS`] blocks and up to
+/// [`SUM_OUTPUTS`] outputs while it reads one term's key after the other, reducing them before they could exceed
+/// [`LAZY`] products.
+fn sum<E: TaskExecutor>(
+    n: usize,
+    out: &mut [u32],
+    res_cols: usize,
+    res_size: usize,
+    terms: &[GadgetTerm<'_>],
+    workers: &mut [u64],
+    fold: &Fold<'_>,
+) {
+    let res_flat = res_cols * res_size;
+    let input_limbs: usize = terms.iter().map(GadgetTerm::input_limbs).sum();
+    let blocks = n / 4;
+    let dst = SendPtr::new(out.as_mut_ptr());
+    // SAFETY: the caller checked every term's key columns, key rows and input limbs for each digit, the outputs and the
+    // addends with `check_gadget_general`; each task reads and writes the four coefficients of its blocks in every
+    // output column.
+    E::for_each_chunked(
+        blocks.div_ceil(SUM_BLOCKS),
+        workers,
+        general_worker_words(input_limbs),
+        |x, task| unsafe {
+            let primes = Primes::new();
+            // Each input takes 16 words, two registers.
+            let x = x.as_mut_ptr().cast::<Z>();
+            let first = task * SUM_BLOCKS;
+            let tile = SUM_BLOCKS.min(blocks - first);
+            let mut f0 = 0;
+            while f0 < res_flat {
+                let width = SUM_OUTPUTS.min(res_flat - f0);
+                let mut z = [[_mm512_setzero_si512(); 2]; SUM_BLOCKS * SUM_OUTPUTS];
+                // Products added to any sum since its last reduction.
+                let mut pending = 0;
+                for term in terms {
+                    let (a_cols, dsize, cols_out) = (term.a_cols, term.dsize, term.cols_out);
+                    let (nrows, ncols) = (term.cols_in * term.rows, cols_out * term.key_size);
+                    // In u64: block pair, then column, then plane, then row of four coefficients.
+                    let (col_stride, bp_stride) = (nrows * 8, ncols * nrows * 8);
+                    let products: usize = term.digits.chunks_exact(2).map(|digit| digit[1] as usize).sum();
+                    if pending > 0 && pending + products > LAZY {
+                        z.iter_mut().for_each(|zf| primes.reduce(zf));
+                        pending = 0;
+                    }
+                    // A term of more than `LAZY` products per output reduces as it goes.
+                    let inner = products > LAZY;
+                    for b in 0..tile {
+                        let bp = first + b;
+                        for flat in 0..term.input_limbs() {
+                            let v = inputs::<false>(term.src.as_ptr().add(flat * 4 * n + 16 * bp));
+                            _mm512_storeu_si512(x.add(2 * flat).cast(), v[0]);
+                            _mm512_storeu_si512(x.add(2 * flat + 1).cast(), v[1]);
+                        }
+                        for f in f0..f0 + width {
+                            let zf = &mut z[b * SUM_OUTPUTS + f - f0];
+                            let mut lazy = 0;
+                            for (di, digit) in term.digits.chunks_exact(2).enumerate() {
+                                let (reach, row_end) = (digit[0] as usize, digit[1] as usize);
+                                if f >= reach {
+                                    continue;
+                                }
+                                let base = term.key.as_ptr().add(bp * bp_stride + (f + di * cols_out) * col_stride);
+                                for r in 0..row_end {
+                                    let xv = x.add(2 * ((dsize - 1 - di + (r / a_cols) * dsize) * a_cols + r % a_cols));
+                                    let y = planes(base.add(4 * r).cast(), nrows);
+                                    zf[0] = _mm512_add_epi64(zf[0], _mm512_mul_epu32(_mm512_loadu_si512(xv.cast()), y));
+                                    zf[1] = _mm512_add_epi64(
+                                        zf[1],
+                                        _mm512_mul_epu32(_mm512_loadu_si512(xv.add(1).cast()), _mm512_srli_epi64::<32>(y)),
+                                    );
+                                    if inner {
+                                        lazy += 1;
+                                        if lazy == LAZY {
+                                            primes.reduce(zf);
+                                            lazy = 0;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    pending = if inner { LAZY - 1 } else { pending + products };
+                }
+                for b in 0..tile {
+                    let sink = Sink {
+                        out: dst.get(),
+                        n,
+                        res_cols,
+                        bp: first + b,
+                        fold,
+                    };
+                    for f in f0..f0 + width {
+                        sink.store(f, primes.pack(z[b * SUM_OUTPUTS + f - f0]));
+                    }
+                }
+                f0 += width;
+            }
+        },
+    );
 }

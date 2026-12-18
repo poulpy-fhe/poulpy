@@ -69,6 +69,26 @@ pub trait GLWEKeyswitchReference<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
+
+    fn glwe_keyswitch_dft_sum_tmp_bytes_reference<A, K>(
+        &self,
+        res_size: usize,
+        count: usize,
+        a_infos: &A,
+        key_infos: &K,
+    ) -> usize
+    where
+        A: GLWEInfos,
+        K: GGLWEInfos;
+
+    #[allow(clippy::type_complexity)]
+    fn glwe_keyswitch_dft_sum_reference<A>(
+        &self,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
 }
 
 impl<BE: Backend, Rg: Ring> GLWEKeyswitchReference<BE, Rg> for ::poulpy_hal::layouts::Module<BE>
@@ -166,6 +186,27 @@ where
         A: crate::layouts::GLWEToBackendRef<BE, Rg> + crate::layouts::GLWEInfos,
     {
         crate::reference::keyswitching::glwe::glwe_keyswitch_dft_reference::<BE, _, _, Rg>(self, res, a, key, scratch)
+    }
+
+    fn glwe_keyswitch_dft_sum_tmp_bytes_reference<A, K>(&self, res_size: usize, count: usize, a_infos: &A, key_infos: &K) -> usize
+    where
+        A: crate::layouts::GLWEInfos,
+        K: crate::layouts::GGLWEInfos,
+    {
+        crate::reference::keyswitching::glwe::glwe_keyswitch_dft_sum_tmp_bytes_reference::<BE, _, _, Rg>(
+            self, res_size, count, a_infos, key_infos,
+        )
+    }
+
+    fn glwe_keyswitch_dft_sum_reference<A>(
+        &self,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        terms: &[(&A, &GGLWEPreparedBackendRef<'_, BE, Rg>)],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+    {
+        crate::reference::keyswitching::glwe::glwe_keyswitch_dft_sum_reference(self, res, terms, scratch)
     }
 }
 

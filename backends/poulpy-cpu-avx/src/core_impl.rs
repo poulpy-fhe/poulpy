@@ -1,11 +1,17 @@
 use super::{FFT64Avx, NTT4x30Avx};
 #[cfg(feature = "enable-rayon")]
 use super::{FFT64AvxRayon, NTT4x30AvxRayon};
-use poulpy_core::{impl_gglwe_product_digits_strided_reference_full, impl_glwe_tensoring_reference_full};
+use poulpy_core::{
+    impl_gglwe_product_digits_strided_reference_full, impl_glwe_tensoring_reference_full,
+    layouts::{GGLWEInfos, prepared::GGLWEPreparedBackendRef},
+    reference::keyswitching::GGLWEProductDigitsStridedReference,
+};
 use poulpy_cpu_portable::kernels::{
     ntt4x30::{
         NttDFTExecute,
-        fused::{gadget_product, gadget_product_tmp_bytes},
+        fused::{
+            Fold, gadget_product, gadget_product_tmp_bytes, gglwe_product_fused, gglwe_products_sum, gglwe_products_sum_tmp_bytes,
+        },
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
     },
@@ -14,6 +20,7 @@ use poulpy_cpu_portable::kernels::{
 use poulpy_hal::{
     execution::SerialTaskExecutor,
     layouts::{Module, Ring, ScratchArena, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
+    oep::HalVecZnxDftImpl,
 };
 use std::mem::size_of;
 
@@ -59,10 +66,86 @@ where
         let _ = module;
         let words = gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) / size_of::<u64>();
         let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), words);
-        gadget_product::<NTT4x30Avx, SerialTaskExecutor, Rg, Self>(res, a, dsize, product_limbs, pmat, tmp);
+        let size = res.size();
+        gadget_product::<NTT4x30Avx, SerialTaskExecutor, Rg, Self>(res, size, a, dsize, product_limbs, pmat, &Fold::NONE, tmp);
     }
 
-    ::poulpy_core::impl_gglwe_product_digits_strided_reference!(Rg);
+    fn gglwe_product_fused_tmp_bytes<K>(
+        module: &Module<Self>,
+        res_size: usize,
+        product_size: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        K: GGLWEInfos,
+    {
+        module.gglwe_product_fused_tmp_bytes_reference(res_size, product_size, a_size, key_infos)
+    }
+
+    fn gglwe_product_fused(
+        module: &Module<Self>,
+        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        product_size: usize,
+        a: &VecZnxDftBackendRef<'_, Self, Rg>,
+        key: &GGLWEPreparedBackendRef<'_, Self, Rg>,
+        term_count: usize,
+        addends: &[Option<(&VecZnxDftBackendRef<'_, Self, Rg>, usize)>],
+        automorphism: Option<&<Self as HalVecZnxDftImpl<Rg>>::AutomorphismPlan>,
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        gglwe_product_fused::<NTT4x30Avx, SerialTaskExecutor, Rg, Self>(
+            module,
+            res,
+            product_size,
+            a,
+            key,
+            term_count,
+            addends,
+            automorphism,
+            accumulate,
+            scratch,
+            1,
+        );
+    }
+
+    fn gglwe_products_sum_tmp_bytes<K>(
+        module: &Module<Self>,
+        res_size: usize,
+        product_size: usize,
+        count: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        K: GGLWEInfos,
+    {
+        gglwe_products_sum_tmp_bytes::<Rg, Self, K>(module, res_size, product_size, count, a_size, key_infos)
+    }
+
+    fn gglwe_products_sum(
+        module: &Module<Self>,
+        res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        product_size: usize,
+        terms: &[(&VecZnxDftBackendRef<'_, Self, Rg>, &GGLWEPreparedBackendRef<'_, Self, Rg>)],
+        term_count: usize,
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        gglwe_products_sum::<NTT4x30Avx, SerialTaskExecutor, Rg, Self>(
+            module,
+            res,
+            product_size,
+            terms,
+            term_count,
+            accumulate,
+            scratch,
+            1,
+        );
+    }
+
+    ::poulpy_core::impl_gglwe_product_digits_strided_reference!(Rg, without_fused);
 }
 
 poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64Avx);

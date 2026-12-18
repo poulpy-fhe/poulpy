@@ -1,7 +1,7 @@
 //! The AVX2 kernels behind the fused drivers of `poulpy-cpu-portable`.
 use poulpy_cpu_portable::kernels::{
     SendPtr,
-    ntt4x30::fused::{FusedKernels, SplitPlan, Term},
+    ntt4x30::fused::{Fold, FusedKernels, GadgetTerm, SplitPlan, Term},
 };
 use poulpy_hal::execution::TaskExecutor;
 
@@ -10,7 +10,8 @@ use super::{NTT4x30Avx, center, dot, split};
 // SAFETY: every safe kernel asserts its bounds at entry, the transforms through `SplitPlan::check`, the gadget products
 // through `check_rank_one` and `check_gadget_general`, `dense` through `check_dense` and the others by length, and the
 // unsafe ones take the bounds their trait docs state. Their outputs are those `FusedKernels` documents, which
-// `test_fused_split_transform`, hal's convolution suites and core's `test_gglwe_product_digits_strided` check.
+// `test_fused_split_transform`, hal's convolution suites and core's `test_gglwe_product_digits_strided` and
+// `test_gglwe_product_fused_parity` check.
 unsafe impl FusedKernels for NTT4x30Avx {
     fn forward<const CI: bool>(plan: &SplitPlan<'_>, n: usize, src: &[i64], tmp: &mut [u64]) {
         split::forward::<CI>(plan, n, src, tmp)
@@ -43,8 +44,9 @@ unsafe impl FusedKernels for NTT4x30Avx {
         src: &[u32],
         key: &[u32],
         out: &mut [u32],
+        fold: &Fold<'_>,
     ) -> bool {
-        center::apply::<E>(n, rows, dsize, a_size, key_size, res_size, src, key, out)
+        center::apply::<E>(n, rows, dsize, a_size, key_size, res_size, src, key, out, fold)
     }
 
     fn gadget_general<E: TaskExecutor>(
@@ -52,21 +54,11 @@ unsafe impl FusedKernels for NTT4x30Avx {
         out: &mut [u32],
         res_cols: usize,
         res_size: usize,
-        src: &[u32],
-        a_cols: usize,
-        a_size: usize,
-        dsize: usize,
-        digits: &[u64],
-        key: &[u64],
-        rows: usize,
-        cols_in: usize,
-        cols_out: usize,
-        key_size: usize,
+        terms: &[GadgetTerm<'_>],
         workers: &mut [u64],
+        fold: &Fold<'_>,
     ) {
-        center::general::<E>(
-            n, out, res_cols, res_size, src, a_cols, a_size, dsize, digits, key, rows, cols_in, cols_out, key_size, workers,
-        )
+        center::general::<E>(n, out, res_cols, res_size, terms, workers, fold)
     }
 
     unsafe fn sum<E: TaskExecutor, const PAIR: bool, const ACC: bool>(

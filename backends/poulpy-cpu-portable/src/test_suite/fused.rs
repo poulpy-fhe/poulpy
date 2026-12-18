@@ -18,7 +18,7 @@ use crate::{
     NTT4x30Portable,
     kernels::ntt4x30::{
         NttDFTExecute, NttFromZnx64, NttToZnx128,
-        fused::{FOLD, FusedKernels, INVERSE, Q_VEC, SplitTables, forward_ring, idft_limb, mul_bound, twiddle},
+        fused::{FOLD, Fold, FusedKernels, GadgetTerm, INVERSE, Q_VEC, SplitTables, forward_ring, idft_limb, mul_bound, twiddle},
         ntt::{NttTable, NttTableInv},
         primes::Primes30,
         vec_znx_dft::{NttPlan, NttPlanNew},
@@ -328,7 +328,7 @@ pub fn test_fused_kernels_reject_out_of_bounds_shapes<K: FusedKernels>() {
     refuses(
         &mut [0u32; 512],
         &|out| {
-            K::gadget_rank_one::<SerialTaskExecutor>(64, 1, 16, 16, 1, 1, &src, &key, out);
+            K::gadget_rank_one::<SerialTaskExecutor>(64, 1, 16, 16, 1, 1, &src, &key, out, &Fold::NONE);
         },
         "gadget product: the operands do not hold the rank-one kernel's shape",
     );
@@ -336,7 +336,21 @@ pub fn test_fused_kernels_reject_out_of_bounds_shapes<K: FusedKernels>() {
     let (src, key) = (vec![0u32; 32], vec![0u64; 16]);
     refuses(
         &mut [0u32; 64],
-        &|out| K::gadget_general::<SerialTaskExecutor>(8, out, 1, 2, &src, 1, 1, 1, &[2, 1], &key, 1, 1, 1, 1, &mut [0; 16]),
+        &|out| {
+            let term = GadgetTerm {
+                src: &src,
+                a_cols: 1,
+                a_size: 1,
+                dsize: 1,
+                digits: &[2, 1],
+                key: &key,
+                rows: 1,
+                cols_in: 1,
+                cols_out: 1,
+                key_size: 1,
+            };
+            K::gadget_general::<SerialTaskExecutor>(8, out, 1, 2, &[term], &mut [0; 16], &Fold::NONE)
+        },
         "gadget product: the operands do not hold the general kernel's shape",
     );
     // Two limbs from offset 1 of a product of two limbs.

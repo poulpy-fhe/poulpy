@@ -12,7 +12,7 @@
 //! ([`poulpy_core::layouts::GGLWEInfos::k_offset`]): the switch reads the term's
 //! digits as balanced integers and lowers them to the bottom of the raised
 //! width, which is the raise. The products of all terms are summed in the
-//! transform domain ([`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_add`]) and
+//! transform domain ([`poulpy_core::GLWEKeyswitch::glwe_keyswitch_dft_sum`]) and
 //! rounded once. Under sparse-secret encapsulation the raise secret is the
 //! sparse one, and these switches replace the sparse-to-dense one.
 
@@ -266,7 +266,8 @@ where
         factor.groups().count(),
         0,
     );
-    let carved = 3 * BE::scratch_aligned(BE::vec_znx_bytes_of(n, 2, small))
+    let groups = factor.groups().count();
+    let carved = (3 + groups) * BE::scratch_aligned(BE::vec_znx_bytes_of(n, 2, small))
         + BE::scratch_aligned(module.cnv_pvec_left_bytes_of(n, 2, small, PrepareHint::Reuse))
         + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, small))
         + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, acc_size))
@@ -278,7 +279,7 @@ where
         .max(module.glwe_copy_tmp_bytes(&small_layout, src_infos))
         .max(module.glwe_copy_tmp_bytes(&small_layout, &small_layout))
         .max(module.glwe_normalize_tmp_bytes())
-        .max(module.glwe_keyswitch_dft_add_tmp_bytes(acc_size, &small_layout, key_infos))
+        .max(module.glwe_keyswitch_dft_sum_tmp_bytes(acc_size, groups, &small_layout, key_infos))
         .max(module.glwe_shift_tmp_bytes(small))
         .max(module.vec_znx_normalize_tmp_bytes())
         .max(module.vec_znx_idft_normalize_tmp_bytes(dst_infos.size(), acc_size));
@@ -396,7 +397,15 @@ where
         let (mut rotated, scratch) = scratch.take_glwe_scratch(&small_layout);
         let (mut bodies, scratch) = scratch.take_vec_znx_scratch(n, 1, small);
         let (mut lowered, scratch) = scratch.take_vec_znx_scratch(n, 1, acc_size);
-        let (mut acc, scratch) = scratch.take_vec_znx_dft_scratch(n, 2, acc_size);
+        let (mut acc, mut scratch) = scratch.take_vec_znx_dft_scratch(n, 2, acc_size);
+        // The switched terms, kept until one call sums their products.
+        let mut switched = Vec::with_capacity(factor.groups().count());
+        for _ in 0..factor.groups().count() {
+            let (term, rest) = scratch.take_glwe_scratch(&small_layout);
+            switched.push(term);
+            scratch = rest;
+        }
+        let mut switch_keys = Vec::with_capacity(switched.len());
         let (mut raised_prepared, mut scratch) = scratch.take_cnv_pvec_left_scratch(n, 2, small, PrepareHint::Reuse);
 
         // The raise: the ciphertext as integers, its last bit `guard` bits (and the
@@ -464,18 +473,19 @@ where
                 continue;
             };
 
-            // The masked part of the switch joins the others in the transform domain;
+            // The masked parts of the switches are summed in the transform domain below;
             // the bodies are summed limb by limb, their integer part kept.
-            let key = first_factor_key(OP, keys, representative)?.to_backend_ref();
+            switch_keys.push(first_factor_key(OP, keys, representative)?.to_backend_ref());
+            module.glwe_copy(&mut switched[index], term, &mut scratch.borrow());
             let term_ref = term.to_backend_ref();
             if index == 0 {
-                module.glwe_keyswitch_dft(&mut acc.to_backend_mut(), term, &key, &mut scratch.borrow());
                 module.vec_znx_copy(&mut bodies, 0, term_ref.data(), 0);
             } else {
-                module.glwe_keyswitch_dft_add(&mut acc.to_backend_mut(), term, &key, &mut scratch.borrow());
                 module.vec_znx_add_assign(&mut bodies, 0, term_ref.data(), 0);
             }
         }
+        let switches: Vec<_> = switched.iter().zip(&switch_keys).collect();
+        module.glwe_keyswitch_dft_sum(&mut acc.to_backend_mut(), &switches, &mut scratch.borrow());
 
         // One inverse transform for the whole factor, the bodies lowered as the keys
         // lower the masks, rounded once to the raised precision.
