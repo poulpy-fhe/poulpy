@@ -22,7 +22,7 @@ use criterion::{Bencher, measurement::Measurement};
 use crate::core::params::{CoreParams, switching_key_dnum_k_aux};
 
 /// The ciphertext and the switching key of the point `cp`.
-fn layouts(cp: &CoreParams) -> (GLWELayout, GGLWELayout) {
+pub(crate) fn layouts(cp: &CoreParams) -> (GLWELayout, GGLWELayout) {
     let glwe = GLWELayout {
         n: Degree(cp.n),
         base2k: Base2K(cp.base2k),

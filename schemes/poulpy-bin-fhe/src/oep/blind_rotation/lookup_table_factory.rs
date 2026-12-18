@@ -16,11 +16,14 @@ pub unsafe trait LookupTableFactoryImpl: Backend {
     fn lookup_table_rotate_assign(module: &Module<Self>, k: i64, res: &mut LookupTable<Self::OwnedBuf, Self::ZnxWord>);
 }
 
-/// Selects canonical LUT encoding and rotation through HAL operations.
-#[macro_export]
-macro_rules! impl_lookup_table_factory_reference_full {
-    ($backend:ty) => {
-        unsafe impl $crate::oep::LookupTableFactoryImpl for $backend {
+bin_family! {
+    /// Selects canonical LUT encoding and rotation through HAL operations.
+    impl_lookup_table_factory_reference_full
+    ($backend:ty $(, [$($bounds:tt)+])?) => {
+        unsafe impl $(<$($bounds)+>)? $crate::oep::LookupTableFactoryImpl for $backend
+            where
+                ::poulpy_hal::layouts::Module<$backend>: $crate::reference::blind_rotation::LookupTableFactoryReference<$backend>
+            {
             fn lookup_table_set(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 k: usize,

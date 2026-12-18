@@ -1,5 +1,6 @@
 #[cfg(feature = "enable-blas")]
 mod blas_tests;
+mod captured;
 #[cfg(feature = "enable-ckks")]
 mod ckks_tests;
 #[cfg(feature = "enable-gbfv")]

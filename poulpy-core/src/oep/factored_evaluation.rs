@@ -52,16 +52,10 @@ pub unsafe trait GLWEFactoredEvaluationImpl<Rg: Ring = Standard>: Backend {
     }
 }
 
-/// Selects the derived factored evaluation schedule while preserving the caller's arithmetic policy.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_factored_evaluation_derived_full {
-    ($be:ty) => {
-        $crate::impl_glwe_factored_evaluation_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_factored_evaluation_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEFactoredEvaluationImpl<$ring> for $be {}
+crate::reference_family! {
+    /// Selects the derived factored evaluation schedule while preserving the caller's arithmetic policy.
+    crate::impl_glwe_factored_evaluation_derived_full<Rg> []
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEFactoredEvaluationImpl<$ring> for $be {}
     };
 }

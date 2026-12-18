@@ -62,11 +62,16 @@ pub unsafe trait CKKSCIRingMapImpl: Backend {
         GLWECITraceKeyPrepared<K, Self>: GGLWEPreparedToBackendRef<Self>;
 }
 
-/// Selects the reference implementation of `CKKSCIRingMapImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_ci_ring_map_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSCIRingMapImpl for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSCIRingMapImpl` for `$be`.
+    impl_ckks_ci_ring_map_reference_full
+    [
+        + crate::oep::CKKSCopyImpl + crate::oep::CKKSCopyImpl<poulpy_hal::layouts::ConjugateInvariant>
+        + crate::oep::CKKSRoundImpl + crate::oep::CKKSRoundImpl<poulpy_hal::layouts::ConjugateInvariant>
+        + poulpy_core::oep::GLWECIConversionImpl + poulpy_core::oep::GLWEKeyswitchImpl
+    ]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSCIRingMapImpl for $be {
             fn ckks_ci_embed_tmp_bytes<R, A, K>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
@@ -151,5 +156,3 @@ macro_rules! impl_ckks_ci_ring_map_reference_full {
         }
     };
 }
-
-pub use crate::impl_ckks_ci_ring_map_reference_full;

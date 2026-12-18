@@ -291,8 +291,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         )
     }
 
-    /// Default body: `glwe_public_key_generate_tmp_bytes_derived`, the larger of [`Self::glwe_encrypt_sk_tmp_bytes`]
-    /// and [`GLWENormalizeImpl::glwe_normalize_tmp_bytes`](crate::oep::GLWENormalizeImpl::glwe_normalize_tmp_bytes).
+    /// The default query is [`Self::glwe_encrypt_sk_tmp_bytes`] for one entry.
     fn glwe_public_key_generate_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
     where
         A: GLWEInfos,
@@ -300,8 +299,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         super::derived::encryption::glwe_public_key_generate_tmp_bytes_derived(module, infos)
     }
 
-    /// Default body: `glwe_public_key_generate_derived`, [`Self::glwe_encrypt_zero_sk`] then
-    /// [`GLWENormalizeImpl::glwe_normalize_assign`](crate::oep::GLWENormalizeImpl::glwe_normalize_assign) on each of
+    /// The default calls [`Self::glwe_encrypt_zero_sk`] on each of
     /// the `rank` entries, then the wipe of its query and the secret's noise estimate and distribution on `res`, within
     /// [`Self::glwe_public_key_generate_tmp_bytes`], under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint) of
     /// its prepared operands.
@@ -733,20 +731,15 @@ pub unsafe trait LWEKeyEncryptionImpl: Backend {
         R: GGLWEToBackendMut<Self> + GGLWEInfos;
 }
 
-/// Selects the HAL-based encryption algorithms and the same-layer derived defaults.
-///
-/// Implement `EncryptionImpl` directly to replace individual operations; unchanged
-/// primitive methods may call their corresponding `*Reference` helper.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_encryption_reference_full {
-    ($be:ty) => {
-        $crate::impl_encryption_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_encryption_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::EncryptionImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the HAL-based encryption algorithms and the same-layer derived defaults.
+    ///
+    /// Implement `EncryptionImpl` directly to replace individual operations; unchanged
+    /// primitive methods may call their corresponding `*Reference` helper.
+    crate::impl_encryption_reference_full<Rg>
+    [+ crate::oep::ReferenceProducts<Rg> + crate::oep::SecretImpl<Rg> + poulpy_hal::oep::HalSvpImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::EncryptionImpl<$ring> for $be {
     fn glwe_switching_key_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
     where
         A: $crate::layouts::GGLWEInfos {
@@ -1096,11 +1089,15 @@ macro_rules! impl_encryption_reference_full {
     };
 }
 
-/// Selects the HAL-based encryption algorithms of the LWE keys.
-#[macro_export]
-macro_rules! impl_lwe_key_encryption_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::LWEKeyEncryptionImpl for $be {
+crate::reference_family! {
+    /// Selects the HAL-based encryption algorithms of the LWE keys.
+    impl_lwe_key_encryption_reference_full
+    [
+        <ZnxWord = i64> + poulpy_hal::oep::HalScalarZnxImpl + poulpy_hal::oep::HalSvpImpl + poulpy_hal::oep::HalVmpImpl
+        + poulpy_hal::oep::HalVecZnxImpl
+    ]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::LWEKeyEncryptionImpl for $be {
             fn glwe_to_lwe_key_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
             where
                 A: $crate::layouts::GGLWEInfos,

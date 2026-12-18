@@ -186,17 +186,11 @@ pub unsafe trait GGSWExternalProductImpl<Rg: Ring = Standard>:
     }
 }
 
-/// Selects the portable HAL algorithms for this backend operation family.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_external_product_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_external_product_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_external_product_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWEExternalProductImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the portable HAL algorithms for this backend operation family.
+    crate::impl_glwe_external_product_reference_full<Rg> [+ crate::oep::ReferenceProducts<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEExternalProductImpl<$ring> for $be {
             fn glwe_external_product_dft_tmp_bytes<R, A, B>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
@@ -279,30 +273,20 @@ macro_rules! impl_glwe_external_product_reference_full {
     };
 }
 
-/// Selects the same-layer row composition for this backend.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_gglwe_external_product_derived_full {
-    ($be:ty) => {
-        $crate::impl_gglwe_external_product_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_gglwe_external_product_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GGLWEExternalProductImpl<$ring> for $be {}
+crate::reference_family! {
+    /// Selects the same-layer row composition for this backend.
+    crate::impl_gglwe_external_product_derived_full<Rg>
+    [+ crate::oep::GLWEExternalProductImpl<Rg> + crate::oep::GLWEZeroImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGLWEExternalProductImpl<$ring> for $be {}
     };
 }
 
-/// Selects the same-layer row composition for this backend.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_ggsw_external_product_derived_full {
-    ($be:ty) => {
-        $crate::impl_ggsw_external_product_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ggsw_external_product_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GGSWExternalProductImpl<$ring> for $be {}
+crate::reference_family! {
+    /// Selects the same-layer row composition for this backend.
+    crate::impl_ggsw_external_product_derived_full<Rg>
+    [+ crate::oep::GLWEExternalProductImpl<Rg> + crate::oep::GLWEZeroImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGSWExternalProductImpl<$ring> for $be {}
     };
 }

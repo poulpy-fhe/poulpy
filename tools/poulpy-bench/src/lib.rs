@@ -18,6 +18,8 @@
 //!   `blas_transpose`, `blas_sum_rows`, `blas_sum_cols`, `blas_rotate_rows`), and `blas::scale`, their validation at
 //!   large blocks.
 //! - [`libm`]: `poulpy-libm` function plans (`exp`, `log`, `pow`).
+//! - `vhe`, behind the feature of that name: the cost of a trace of `poulpy-vhe`, a `poulpy-core` operation on a
+//!   backend against the same operation on its capturing backend.
 //!
 //! [`heap`] holds a counting global allocator, which a binary installs to read the heap an operation holds.
 //!
@@ -90,6 +92,8 @@ pub mod hal;
 pub mod heap;
 pub mod libm;
 pub mod schemes;
+#[cfg(feature = "vhe")]
+pub mod vhe;
 
 use std::fmt::Display;
 use std::marker::PhantomData;

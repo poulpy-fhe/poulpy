@@ -159,11 +159,15 @@ pub unsafe trait GGSWConversionImpl<Rg: Ring = Standard>: Backend + crate::oep::
     }
 }
 
-/// Selects the portable HAL algorithms for this backend operation family.
-#[macro_export]
-macro_rules! impl_conversion_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::ConversionImpl for $be {
+crate::reference_family! {
+    /// Selects the portable HAL algorithms for this backend operation family.
+    impl_conversion_reference_full
+    [
+        <ZnxWord = i64> + crate::oep::GGLWEProductDigitsStridedImpl + crate::oep::GLWEKeyswitchImpl
+        + poulpy_hal::oep::HalVmpImpl + poulpy_hal::oep::HalVecZnxMonomialImpl
+    ]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::ConversionImpl for $be {
             fn lwe_sample_extract<R, A>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A)
             where
                 R: $crate::layouts::LWEToBackendMut<$be> + $crate::layouts::LWEInfos,
@@ -250,17 +254,12 @@ macro_rules! impl_conversion_reference_full {
     };
 }
 
-/// Selects the portable GGSW conversion algorithms.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_ggsw_conversion_reference_full {
-    ($be:ty) => {
-        $crate::impl_ggsw_conversion_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ggsw_conversion_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GGSWConversionImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the portable GGSW conversion algorithms.
+    crate::impl_ggsw_conversion_reference_full<Rg>
+    [+ crate::oep::GGLWEProductDigitsStridedImpl<Rg> + crate::oep::ReferenceProducts<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGSWConversionImpl<$ring> for $be {
             fn ggsw_expand_rows_assign_tmp_bytes<R, A>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res_infos: &R,

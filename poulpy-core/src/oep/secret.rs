@@ -201,18 +201,16 @@ pub unsafe trait SecretImpl<Rg: Ring = Standard>: Backend + HalVecZnxImpl<Rg> + 
         S: GLWESecretToBackendRef<Self, Rg>;
 }
 
-/// Selects the reference bodies of the required secret methods for this backend; the fills
-/// keep their derived defaults.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_secret_reference_full {
-    ($be:ty) => {
-        $crate::impl_secret_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_secret_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::SecretImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the reference bodies of the required secret methods for this backend; the fills
+    /// keep their derived defaults.
+    crate::impl_secret_reference_full<Rg>
+    [
+        <ZnxWord = i64> + poulpy_hal::oep::HalScalarZnxImpl<Rg> + poulpy_hal::oep::HalSvpImpl<Rg>
+        + poulpy_hal::oep::HalVecZnxDftImpl
+    ]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::SecretImpl<$ring> for $be {
             fn glwe_secret_prepare<R, O>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, other: &O)
             where
                 R: $crate::layouts::GLWESecretPreparedToBackendMut<$be, $ring> + $crate::GetDistributionMut,

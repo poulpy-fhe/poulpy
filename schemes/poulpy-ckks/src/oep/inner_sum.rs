@@ -101,15 +101,12 @@ pub unsafe trait CKKSInnerSumImpl<Rg: Ring = Standard>: Backend {
         H: GetAutomorphismKey<Self, Rg>;
 }
 
-/// Selects the reference implementation of `CKKSInnerSumImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_inner_sum_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_inner_sum_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_inner_sum_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSInnerSumImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSInnerSumImpl` for `$be`.
+    crate::impl_ckks_inner_sum_reference_full<Rg>
+    [+ crate::oep::CKKSPow2Impl<Rg> + crate::oep::CKKSRoundImpl<Rg> + poulpy_core::oep::GLWETraceImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSInnerSumImpl<$ring> for $be {
             fn ckks_inner_sum_galois_elements(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 n: ::poulpy_core::layouts::Degree,
@@ -219,4 +216,3 @@ macro_rules! impl_ckks_inner_sum_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_inner_sum_reference_full;

@@ -83,17 +83,14 @@ pub unsafe trait CKKSReplicatedImpl<Rg: Ring = Standard>:
     }
 }
 
-/// Selects the derived defaults of [`CKKSReplicatedImpl`] for `$be`, on both rings from `($be)` and on `$ring` from
-/// `($be, $ring)`.
-#[macro_export]
-macro_rules! impl_ckks_replicated_derived_full {
-    ($be:ty) => {
-        $crate::impl_ckks_replicated_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_replicated_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSReplicatedImpl<$ring> for $be {}
+poulpy_core::reference_family! {
+    /// Selects the derived defaults of [`CKKSReplicatedImpl`] for `$be`, on both rings from `($be)` and on `$ring` from
+    /// `($be, $ring)`.
+    crate::impl_ckks_replicated_derived_full<Rg>
+    [
+        + crate::oep::CKKSInnerSumImpl<Rg> + crate::oep::CKKSLinearTransformationImpl<Rg> + crate::oep::CKKSRoundImpl<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSReplicatedImpl<$ring> for $be {}
     };
 }
-
-pub use crate::impl_ckks_replicated_derived_full;

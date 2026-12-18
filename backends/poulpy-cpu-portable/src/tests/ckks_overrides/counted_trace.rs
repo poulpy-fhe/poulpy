@@ -166,11 +166,18 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for CKKSOv
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, Standard>, usize)>],
         body: Option<(&VecZnxBackendRef<'_, Self, Standard>, usize)>,
         a_base2k: usize,
+        witness: Option<&mut dyn poulpy_core::oep::GGLWEProductRoundings<Self, Standard>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        <Module<Self> as GGLWEProductDigitsStridedReference<Self, Standard>>::gglwe_product_idft_normalize_reference(
-            module, res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, scratch,
-        )
+        match witness {
+            None => <Module<Self> as GGLWEProductDigitsStridedReference<Self, Standard>>::gglwe_product_idft_normalize_reference(
+                module, res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, scratch,
+            ),
+            Some(witness) => poulpy_core::oep::gglwe_product_idft_normalize_witnessed_derived(
+                module, res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, witness,
+                scratch,
+            ),
+        }
     }
 
     fn gglwe_products_from_dft_tmp_bytes<K: GGLWEInfos>(

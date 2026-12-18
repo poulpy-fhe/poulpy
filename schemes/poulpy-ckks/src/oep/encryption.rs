@@ -63,15 +63,15 @@ pub unsafe trait CKKSEncryptionImpl<Rg: Ring = Standard>: Backend {
         S: GLWESecretPreparedToBackendRef<Self, Rg> + GLWEInfos;
 }
 
-/// Selects the reference implementation of `CKKSEncryptionImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_encryption_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_encryption_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_encryption_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSEncryptionImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSEncryptionImpl` for `$be`.
+    crate::impl_ckks_encryption_reference_full<Rg>
+    [
+        <ZnxWord = i64> + crate::oep::CKKSRoundImpl<Rg> + poulpy_core::oep::DecryptionImpl<Rg>
+        + poulpy_core::oep::EncryptionImpl<Rg> + poulpy_hal::oep::HalVecZnxImpl
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSEncryptionImpl<$ring> for $be {
             fn ckks_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<Self>, ct_infos: &A) -> usize
             where
                 A: $crate::CKKSCtBounds,
@@ -136,4 +136,3 @@ macro_rules! impl_ckks_encryption_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_encryption_reference_full;

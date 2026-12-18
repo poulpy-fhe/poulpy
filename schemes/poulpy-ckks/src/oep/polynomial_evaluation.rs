@@ -113,16 +113,15 @@ pub unsafe trait CKKSPolynomialEvaluationImpl<Rg: Ring = Standard>:
     }
 }
 
-/// Selects the derived BSGS operations on one or both rings.
-#[macro_export]
-macro_rules! impl_ckks_polynomial_evaluation_derived_full {
-    ($be:ty) => {
-        $crate::impl_ckks_polynomial_evaluation_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_polynomial_evaluation_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSPolynomialEvaluationImpl<$ring> for $be {}
+poulpy_core::reference_family! {
+    /// Selects the derived BSGS operations on one or both rings.
+    crate::impl_ckks_polynomial_evaluation_derived_full<Rg>
+    [
+        + crate::oep::CKKSCopyImpl<Rg> + crate::oep::CKKSFactoredPolynomialEvaluationImpl<Rg>
+        + crate::oep::CKKSPow2Impl<Rg> + crate::oep::CKKSMulImpl<Rg> + crate::oep::CKKSSubImpl<Rg>
+        + poulpy_core::oep::GLWENormalizeImpl<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSPolynomialEvaluationImpl<$ring> for $be {}
     };
 }
-
-pub use crate::impl_ckks_polynomial_evaluation_derived_full;
