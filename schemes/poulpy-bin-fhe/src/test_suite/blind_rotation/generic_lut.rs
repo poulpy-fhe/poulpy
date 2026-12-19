@@ -2,10 +2,11 @@ use poulpy_hal::AlignedBuf;
 use std::vec;
 
 use poulpy_core::api::TransferInto;
-use poulpy_core::layouts::{GLWEAlloc, ModuleCoreAlloc};
+use poulpy_core::layouts::{GLWEAlloc, ModuleCoreAlloc, Rank, SetK};
 use poulpy_hal::api::ModuleN;
 
-use crate::blind_rotation::{DivRound, LookUpTableLayout, LookUpTableRotationDirection, LookupTable, LookupTableFactory};
+use crate::blind_rotation::{LookUpTableLayout, LookUpTableRotationDirection, LookupTable, LookupTableFactory};
+use crate::test_suite::parity::assert_panics_with;
 
 pub fn test_lut_standard<M>(module: &M)
 where
@@ -31,10 +32,10 @@ where
     let mut lut: LookupTable<AlignedBuf, i64> = LookupTable::alloc(module, &lut_infos);
     lut.set(module, log_scale, &f);
 
-    let half_step: i64 = lut.domain_size().div_round(message_modulus << 1) as i64;
+    let half_step: i64 = (lut.domain_size() / (2 * message_modulus)) as i64;
     lut.rotate(module, half_step);
 
-    let step: usize = lut.domain_size().div_round(message_modulus);
+    let step: usize = lut.domain_size() / message_modulus;
 
     let mut lut_dec: Vec<i64> = vec![0i64; module.n()];
     lut.data[0].data().decode_vec_i64(base2k, 0, log_scale, &mut lut_dec);
@@ -70,21 +71,41 @@ where
     let mut lut: LookupTable<AlignedBuf, i64> = LookupTable::alloc(module, &lut_infos);
     lut.set(module, log_scale, &f);
 
-    let half_step: i64 = lut.domain_size().div_round(message_modulus << 1) as i64;
-    lut.rotate(module, half_step);
+    let half_step: i64 = (lut.domain_size() / (2 * message_modulus)) as i64;
+    // MAX is -1 modulo twice the (power-of-two) domain size.
+    lut.rotate(module, i64::MAX);
+    lut.rotate(module, half_step + 1);
 
-    let step: usize = module.n().div_round(message_modulus);
+    let step: usize = module.n() / message_modulus;
 
     let mut lut_dec: Vec<i64> = vec![0i64; module.n()];
 
     (0..extension_factor).for_each(|ext| {
         lut.data[ext].data().decode_vec_i64(base2k, 0, log_scale, &mut lut_dec);
-        (0..module.n()).step_by(step).for_each(|i| {
-            (0..step).for_each(|_| {
-                assert_eq!(f[i / step] % message_modulus as i64, lut_dec[i]);
-            });
-        });
+        for (coefficients, &sample) in lut_dec.chunks_exact(step).zip(&f) {
+            assert!(coefficients.iter().all(|&x| x == sample % message_modulus as i64));
+        }
     });
+
+    let assert_refused = |lut: &mut LookupTable<AlignedBuf, i64>, k, samples: &[i64], message| {
+        let before = lut.data.clone();
+        let drift = lut.drift;
+        assert_panics_with(message, || lut.set(module, k, samples));
+        assert_eq!(lut.data, before);
+        assert_eq!(lut.drift, drift);
+    };
+    assert_refused(&mut lut, 0, &f, "invalid lookup table message precision");
+    assert_refused(&mut lut, k_lut + 1, &f, "invalid lookup table message precision");
+    assert_refused(&mut lut, log_scale, &[1; 3], "invalid lookup table sample count");
+    let mut wide = module.glwe_alloc(lut_infos.base2k, (k_lut + base2k).into(), Rank(0));
+    wide.set_k(lut_infos.k);
+    lut.polynomials_mut()[1] = wide;
+    assert_refused(
+        &mut lut,
+        log_scale,
+        &f,
+        "lookup table polynomial layout differs from the table or module",
+    );
 }
 
 /// The upload carries `drift`, which `set` makes non-zero and `alloc` leaves at 0.

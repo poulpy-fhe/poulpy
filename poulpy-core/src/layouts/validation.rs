@@ -16,6 +16,24 @@ use crate::{
     },
 };
 
+/// Check the destination shared by GLWE encryption and each entry of a public key
+/// before taking a mutable view of either owner.
+pub(crate) fn assert_glwe_encryption_layout<BE: Backend>(
+    module_n: usize,
+    res: &impl GLWEInfos,
+    pt_n: Option<Degree>,
+    sk: &impl GLWEInfos,
+) {
+    assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
+    let n = operand_degree(module_n, &[res.n(), sk.n(), pt_n.unwrap_or(res.n())]);
+    poulpy_hal::layouts::check_degree::<BE>(module_n, n);
+    assert!(
+        poulpy_hal::sampling::valid_uniform_precision(res.base2k().as_usize(), res.k().as_usize()),
+        "GLWE encryption requires base2k in 1..=62 and positive precision"
+    );
+    assert!(res.size() <= res.max_size(), "ciphertext precision exceeds storage");
+}
+
 /// Checks that the secret an encryption reads has been sampled, before the encryption draws or carves.
 ///
 /// # Panics

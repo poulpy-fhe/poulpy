@@ -61,6 +61,7 @@ pub use backend::{FFT64Oracle, Handle, NTT4x30Oracle, Oracle};
 pub use chacha8::ChaCha8;
 pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
+pub use normalize::{centered_digits, round_ties_even};
 pub use ntt::{Ntt4x30, Primes30};
 #[cfg(feature = "enable-poseidon2")]
 pub use poseidon2::Poseidon2;

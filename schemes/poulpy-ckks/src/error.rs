@@ -31,6 +31,18 @@ pub enum CKKSError {
 }
 
 impl CKKSError {
+    /// Attribute an operand refusal to the public entry point, preserving nested failures.
+    pub(crate) fn at_operand_call(mut self, from: &'static str, to: &'static str) -> Self {
+        if let Self::Composition(
+            CKKSCompositionError::InvalidOperand { op, .. } | CKKSCompositionError::PlaintextCoefficientOverflow { op, .. },
+        ) = &mut self
+            && *op == from
+        {
+            *op = to;
+        }
+        self
+    }
+
     /// The semantic composition error, if this is one.
     pub fn composition(&self) -> Option<&CKKSCompositionError> {
         match self {

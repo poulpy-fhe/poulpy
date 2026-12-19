@@ -113,6 +113,9 @@ impl_encryption_delegate!(
     {
         BE::glwe_encrypt_sk_tmp_bytes(self, infos)
     },
+    fn glwe_encrypt_sk_with_plaintext_tmp_bytes<R: GLWEInfos, P: LWEInfos>(&self, res: &R, pt: &P) -> usize {
+        BE::glwe_encrypt_sk_with_plaintext_tmp_bytes(self, res, pt)
+    },
     fn glwe_encrypt_sk<R, P, S>(
         &self,
         res: &mut R,
@@ -516,6 +519,9 @@ impl_encryption_delegate!(
         A: GLWEInfos,
     {
         BE::glwe_compressed_encrypt_sk_tmp_bytes(self, infos)
+    },
+    fn glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes<R: GLWEInfos, P: LWEInfos>(&self, res: &R, pt: &P) -> usize {
+        BE::glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes(self, res, pt)
     },
     fn glwe_compressed_encrypt_sk<R, P, S>(
         &self,

@@ -200,14 +200,16 @@ crate::conjugate_invariant_core_test_suite!(
 poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     ckks_ci_fft64portable,
     crate::FFT64Portable,
-    poulpy_ckks::test_suite::BASE19_PARAMS_F64
+    poulpy_ckks::test_suite::BASE19_PARAMS_F64,
+    observer = shaping_observer
 );
 
 #[cfg(all(test, feature = "enable-ckks"))]
 poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     ckks_ci_ntt4x30portable,
     crate::NTT4x30Portable,
-    poulpy_ckks::test_suite::BASE52_PARAMS_F64
+    poulpy_ckks::test_suite::BASE52_PARAMS_F64,
+    observer = shaping_observer
 );
 
 /// The names of this crate's backends before it was renamed from `poulpy-cpu-ref`.

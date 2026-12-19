@@ -26,6 +26,22 @@ use crate::{
     },
 };
 
+#[cfg(feature = "test-capture")]
+use poulpy_hal::layouts::EncodedRole;
+#[cfg(feature = "test-capture")]
+use std::cell::RefCell;
+
+#[cfg(feature = "test-capture")]
+thread_local! {
+    pub(crate) static DECLARATIONS: RefCell<Option<Vec<EncodedRole>>> = const { RefCell::new(None) };
+}
+
+/// Start recording on this test thread and return the previous events, if any.
+#[cfg(feature = "test-capture")]
+pub(crate) fn take_declarations() -> Vec<EncodedRole> {
+    DECLARATIONS.replace(Some(Vec::new())).unwrap_or_default()
+}
+
 // The fixtures reuse the same independently implemented HAL surface under their
 // own marker types, so a test specializes one without modifying a production
 // backend or sharing prepared storage.

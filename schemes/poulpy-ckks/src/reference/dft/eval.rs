@@ -20,6 +20,7 @@
 //! packing (imag packed into the right half) through `coeffs_to_slots_repack` /
 //! `slots_to_coeffs_repack`.
 
+use crate::api::EncodingRole;
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::{
@@ -41,7 +42,7 @@ use crate::{
         CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSImagOps,
         CKKSLinearTransformationOps, CKKSRotateOps, CKKSSubOps, ckks_linear_transformation_output_layout,
     },
-    encoding::ckks_linear_transformation_encode_from_diagonals,
+    encoding::encode_diagonals_with_role,
     layouts::{
         CKKSDFTFactors, CKKSPlaintextOwned, ComplexDiagonals, DFTMatrix, DFTMatrixFactors, DFTMatrixPrepared, DFTPlan, DFTType,
         DftDirection, DftFormat, DftScalar,
@@ -113,13 +114,14 @@ where
                 fewest_limbs: coeffs_meta.fewest_limbs && !(i <= usize::from(plan.split_raise) && plan.first_factor_on_raise()),
                 ..coeffs_meta
             };
-            ckks_linear_transformation_encode_from_diagonals::<BE, F, Standard>(
+            encode_diagonals_with_role::<BE, F, Standard>(
                 module,
                 base2k,
                 coeffs_meta,
                 cd,
                 strategy,
                 false,
+                EncodingRole::CONSTANT,
                 scratch,
             )
         })

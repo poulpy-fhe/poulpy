@@ -103,7 +103,7 @@ macro_rules! impl_oracle_ckks_coeff_encodings {
     ($be:ty) => {
         unsafe impl ::poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for $be {
             fn ckks_paco_coeff_encodings_tmp_bytes<S, A>(
-                _module: &::poulpy_hal::layouts::Module<$be>,
+                module: &::poulpy_hal::layouts::Module<$be>,
                 _context: &::poulpy_ckks::layouts::PaCoContext<$be, S>,
                 _input: &A,
             ) -> CKKSResult<usize>
@@ -112,7 +112,7 @@ macro_rules! impl_oracle_ckks_coeff_encodings {
                 $be: ::poulpy_ckks::oep::CKKSEncodingImpl<S>,
                 A: ::poulpy_core::layouts::GLWEInfos,
             {
-                Ok(0)
+                Ok(::poulpy_core::GLWENormalize::<$be>::glwe_normalize_tmp_bytes(module))
             }
 
             fn ckks_paco_coeff_encodings<S, Src>(
@@ -127,17 +127,15 @@ macro_rules! impl_oracle_ckks_coeff_encodings {
                 Src: ::poulpy_core::layouts::GLWEToBackendRef<$be> + ::poulpy_ckks::CKKSCtBounds,
             {
                 use ::poulpy_ckks::layouts::CKKSCiphertextAlloc;
-                use ::poulpy_core::GLWECopy;
+                use ::poulpy_core::{GLWECopy, GLWENormalize};
                 let plan = context.plan();
-                if plan.n() > module.n() {
-                    return Err(CKKSError::Internal(anyhow::anyhow!(
-                        "PaCo plan degree {} exceeds the module degree {}",
-                        plan.n(),
-                        module.n()
-                    )));
-                }
+                ::poulpy_ckks::oep::validate_paco_input("ckks_paco_coeff_encodings", module, plan, ciphertext)?;
                 let mut owned = module.ckks_ciphertext_alloc_from_infos(ciphertext);
-                module.glwe_copy(&mut owned, ciphertext, scratch);
+                if ciphertext.is_canonical() {
+                    module.glwe_copy(&mut owned, ciphertext, scratch);
+                } else {
+                    module.glwe_normalize(&mut owned, ciphertext, scratch);
+                }
                 owned.set_meta_checked(ciphertext.meta())?;
                 Ok(::poulpy_ckks::encoding::ckks_paco_coeff_encodings_host::<$be, _, S>(
                     module,
@@ -213,7 +211,23 @@ macro_rules! impl_oracle_ckks {
                 profile: &::poulpy_ckks::shaping::ShapingProfile<Rg>,
                 lambda: usize,
             ) {
-                crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda);
+                crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda, |_, _| {});
+            }
+        }
+        unsafe impl<Rg: ::poulpy_hal::layouts::Ring> ::poulpy_ckks::oep::CKKSShapedRoundingObserveImpl<Rg> for $be {
+            fn ckks_shaped_round_observe(
+                _module: &::poulpy_hal::layouts::Module<Self>,
+                carry: &mut ::poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+                h: &mut ::poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+                low: &::poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+                profile: &::poulpy_ckks::shaping::ShapingProfile<Rg>,
+                lambda: usize,
+                observe: impl FnOnce(
+                    ::poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+                    ::poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+                ),
+            ) {
+                crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda, observe);
             }
         }
         ::poulpy_ckks::impl_ckks_round_reference_full!($be);

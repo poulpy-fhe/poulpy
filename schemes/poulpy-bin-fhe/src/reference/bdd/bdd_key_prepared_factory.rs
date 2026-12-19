@@ -1,5 +1,6 @@
 use crate::{bdd_arithmetic::*, blind_rotation::BlindRotationAlgo, circuit_bootstrapping::*};
 use poulpy_core::api::{GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory};
+use poulpy_core::layouts::GGLWEInfos;
 use poulpy_hal::layouts::*;
 /// Independently callable canonical implementation of [`BDDKeyPreparedFactory::bdd_key_prepare_tmp_bytes`].
 pub fn bdd_key_prepare_tmp_bytes_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>, A>(
@@ -28,14 +29,24 @@ pub fn bdd_key_prepare_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i
 ) where
     Module<BE>: Sized + CircuitBootstrappingKeyPreparedFactory<BRA, BE> + GLWEToLWEKeyPreparedFactory<BE>,
 {
+    // The extraction-key summary omits the row offset of keys supplied through parts_mut.
+    let ks_glwe = other.ks_glwe.as_ref().map(GGLWEInfos::gglwe_layout);
+    let ks_lwe = other.ks_lwe.gglwe_layout();
+    assert!(
+        res.ks_glwe.as_ref().map(GGLWEInfos::gglwe_layout) == ks_glwe
+            && res.ks_lwe.gglwe_layout() == ks_lwe
+            && ks_lwe.n.as_usize() == module.n()
+            && ks_glwe.is_none_or(|key| key.n == ks_lwe.n),
+        "BDD switching key layout or module degree mismatch"
+    );
+    assert!(
+        scratch.available() >= bdd_key_prepare_tmp_bytes_reference::<BRA, BE, _>(module, other),
+        "bdd_key_prepare: insufficient scratch"
+    );
     res.cbt.prepare(module, &other.cbt, scratch);
 
-    if let Some(key_prep) = &mut res.ks_glwe {
-        if let Some(other) = &other.ks_glwe {
-            module.glwe_switching_key_prepare(key_prep, other, scratch);
-        } else {
-            panic!("incompatible keys: res has Some(ks_glwe) but other has none")
-        }
+    if let (Some(key_prep), Some(key)) = (&mut res.ks_glwe, &other.ks_glwe) {
+        module.glwe_switching_key_prepare(key_prep, key, scratch);
     }
 
     module.glwe_to_lwe_key_prepare(&mut res.ks_lwe, &other.ks_lwe, scratch);

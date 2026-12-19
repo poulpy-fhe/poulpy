@@ -21,8 +21,8 @@ use poulpy_hal::{
 
 use super::{
     helpers::{
-        TestContextBackend, TestContextModule, TestScalar, alloc_scratch, assert_ckks_error, assert_invalid_operand,
-        ckks_encrypt, download_pt, gen_sk, test_vector_1,
+        TestContextBackend, TestContextModule, TestScalar, alloc_scratch, assert_ckks_error, assert_ckks_internal,
+        assert_invalid_operand, ckks_encrypt, download_pt, gen_sk, test_vector_1,
     },
     parity::helpers::{snapshot, with_scratch},
 };
@@ -275,6 +275,21 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
     );
     assert_eq!(digits(&periodic), periodic_before, "a rejected scale wrote the transform");
 
+    let changed = GLWEPlaintextMeta {
+        scale: Scale::Log(coeffs_meta.log_delta() - 1),
+        ..coeffs_meta.meta
+    };
+    let err = with_scratch::<BE, _>(bytes(&twos) - 1, |scratch| {
+        ckks_linear_transformation_encode_into(module, &mut lt, changed, &twos, strategy, scratch)
+    })
+    .unwrap_err();
+    assert_ckks_internal(
+        "short scratch",
+        &err,
+        "ckks_linear_transformation_encode_into needs a scratch arena",
+    );
+    assert!(digits(&lt) == before, "short scratch changed the transform");
+
     with_scratch::<BE, _>(bytes(&twos), |scratch| {
         ckks_linear_transformation_encode_into(module, &mut lt, coeffs_meta.meta, &twos, strategy, scratch)
     })
@@ -312,7 +327,7 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
         "a coefficient past one limb",
         &err,
         CKKSCompositionError::PlaintextCoefficientOverflow {
-            op: "ckks_quantize_coeffs_into",
+            op: "ckks_linear_transformation_encode_from_diagonals",
             encoded_k: base2k,
         },
     );

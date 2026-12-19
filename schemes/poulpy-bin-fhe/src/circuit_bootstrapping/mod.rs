@@ -60,4 +60,4 @@ pub(crate) fn trace_galois_elements(log_n: usize, cyclotomic_order: i64) -> Vec<
 pub use circuit::*;
 pub use key::*;
 pub use key_prepared::*;
-pub(crate) use log_gap::circuit_bootstrapping_log_gap_in;
+pub(crate) use log_gap::{circuit_bootstrapping_log_gap_in, circuit_bootstrapping_lut_shape};

@@ -51,8 +51,8 @@ use crate::{
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
     presets::bootstrapping::{
-        BootstrappingPreset, PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p22_s2c,
-        n15_d20_k389_p21_s2c, n16_d20_k763_p22_s2c_ffr_factored_subring, paper_eval_mod_spec, paper_spec,
+        PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c,
+        n16_d20_k763_p22_s2c_ffr_factored_subring, paper_eval_mod_spec, paper_spec,
     },
     shaping::ShapingUnit,
     test_suite::bootstrapping::{assert_eval_mod_refuses, assert_mod_raise_refuses},
@@ -70,6 +70,8 @@ pub const PRECISION_LOG_BUDGET: usize = 8;
 /// Failure probability, `2^-BOOTSTRAP_FAILURE_BITS` per bootstrap, the test and
 /// benchmark radix is selected for (see [`preset_for_backend`]).
 pub const BOOTSTRAP_FAILURE_BITS: usize = 128;
+
+use crate::presets::bootstrapping::BootstrappingPreset;
 
 /// The preset at the largest radix backend `BE` takes for a bootstrap failure
 /// probability of `2^-BOOTSTRAP_FAILURE_BITS` ([`BootstrappingPreset::max_backend_base2k`]):

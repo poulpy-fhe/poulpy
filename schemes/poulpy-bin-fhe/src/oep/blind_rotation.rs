@@ -387,12 +387,33 @@ macro_rules! impl_blind_rotation_key_decompress_reference_full {
 #[macro_export]
 macro_rules! impl_blind_rotation_reference_full {
     ($backend:ty) => {
+        impl $crate::oep::BlindRotationDeclare for $backend {}
+        $crate::impl_blind_rotation_mod_switch_reference_full!($backend);
         $crate::impl_blind_rotation_execute_reference_full!($backend);
+        $crate::impl_blind_rotation_reference_full!(@setup $backend);
+    };
+    (@setup $backend:ty) => {
         $crate::impl_blind_rotation_key_encrypt_sk_reference_full!($backend);
         $crate::impl_blind_rotation_key_compressed_encrypt_sk_reference_full!($backend);
         $crate::impl_blind_rotation_key_prepared_factory_reference_full!($backend);
-        $crate::impl_blind_rotation_mod_switch_reference_full!($backend);
         $crate::impl_blind_rotation_key_decompress_reference_full!($backend);
         $crate::impl_lookup_table_factory_reference_full!($backend);
     };
+}
+
+/// Identifies the scalars materialized during blind-rotation setup before their first use.
+/// The defaults do nothing.
+pub trait BlindRotationDeclare: Backend {
+    /// Identifies the zero-padded projection of coefficient `index` of source column zero.
+    /// The destination is reused for the next projection.
+    fn declare_coefficient(
+        _module: &Module<Self>,
+        _dst: &mut ScalarZnxBackendMut<'_, Self>,
+        _src: &ScalarZnxBackendRef<'_, Self>,
+        _index: usize,
+    ) {
+    }
+
+    /// Identifies the host-materialized scalar polynomial `X^power` in the negacyclic ring.
+    fn declare_monomial(_module: &Module<Self>, _dst: &mut ScalarZnxBackendMut<'_, Self>, _power: usize) {}
 }

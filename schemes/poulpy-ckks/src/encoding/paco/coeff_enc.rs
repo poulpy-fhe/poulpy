@@ -22,7 +22,7 @@ use poulpy_hal::layouts::{Backend, HostDataRef, Module, Standard, VecZnx};
 
 use crate::api::{CKKSEncodingOps, CKKSPaCoScalar};
 use crate::{
-    GLWEPlaintextMeta, Scale, SlotLayout,
+    CKKSCompositionError, GLWEPlaintextMeta, Scale, SlotLayout,
     layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc},
 };
 
@@ -181,15 +181,14 @@ where
 /// generation, and the complete scheme definition of
 /// [`CKKSPaCoOps::ckks_paco_coeff_encodings`](crate::api::CKKSPaCoOps::ckks_paco_coeff_encodings).
 ///
-/// This scheme-defining reference routine reads the limbs of a host-accessible
-/// ciphertext, owned or a view such as a scratch carve, and explicitly stages its
+/// This scheme-defining reference routine requires a canonical host-accessible
+/// ciphertext. Use [`CKKSPaCoOps::ckks_paco_coeff_encodings`](crate::api::CKKSPaCoOps::ckks_paco_coeff_encodings)
+/// to normalize a lazy ciphertext before encoding. This routine stages its
 /// scalar blocks into backend buffers. The block FFT
 /// and final slot encoding dispatch through the module's
-/// [`CKKSEncodingOps`](crate::api::CKKSEncodingOps). Device backends bypass
-/// this host reference path and implement the fused, arena-backed operation in
-/// [`CKKSPaCoCoeffEncodingImpl`](crate::oep::CKKSPaCoCoeffEncodingImpl).
+/// [`CKKSEncodingOps`](crate::api::CKKSEncodingOps).
 ///
-/// Returns an error for incompatible degree/rank/radix metadata,
+/// Returns an error for a flag-clear ciphertext, incompatible degree/rank/radix metadata,
 /// non-representable coefficients, or a failed encoding.
 pub fn ckks_paco_coeff_encodings_host<BE, D, F>(
     module: &Module<BE>,
@@ -198,34 +197,23 @@ pub fn ckks_paco_coeff_encodings_host<BE, D, F>(
     plan: &PaCoPlan,
 ) -> Result<[CKKSPlaintextOwned<BE>; 4]>
 where
-    // Host reference encoder: recomposes the ciphertext limbs through the i64
-    // `decode_vec_i64` path, so it applies only to an i64-word backend. Device
-    // backends bypass it via the OEP impl.
     BE: Backend<ZnxWord = i64>,
     Module<BE>: CKKSPlaintextAlloc<BE> + CKKSEncodingOps<BE, F>,
     D: HostDataRef,
     F: CKKSPaCoScalar,
 {
-    let log_delta = plan.log_delta_bsk();
-    let k_pt = log_delta
-        .checked_add(plan.log_beta_budget())
-        .context("PaCo coefficient-encoding torus width overflows usize")?;
+    crate::layouts::validation::validate_paco_encoding(module, plan, base2k)?;
     ensure!(
-        (1..=63).contains(&base2k.as_usize()),
-        "PaCo coefficient-encoding base2k must be in [1, 63], got {base2k}",
+        ct.is_canonical(),
+        CKKSCompositionError::InvalidOperand {
+            op: "ckks_paco_coeff_encodings_host",
+            reason: "PaCo host encoding requires a canonical ciphertext".into(),
+        }
     );
     ensure!(
         (1..=63).contains(&ct.base2k().as_usize()),
         "PaCo ciphertext base2k must be in [1, 63], got {}",
         ct.base2k(),
-    );
-    ensure!(
-        log_delta <= k_pt,
-        "PaCo plaintext scale {log_delta} exceeds plaintext width {k_pt}"
-    );
-    ensure!(
-        u32::try_from(k_pt).is_ok(),
-        "PaCo plaintext width {k_pt} exceeds the layout type's u32 range",
     );
     let (ct0, ct1) = exhausted_ciphertext_residues(ct, plan)?;
     let block_coeff_count = 4usize.checked_mul(plan.c()).context("4*C overflows usize")?;
@@ -255,13 +243,7 @@ where
             *re_slot = value.re;
             *im_slot = value.im;
         }
-        let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(plan.half_n(), base2k, k_pt.into());
-        pt.set_meta_checked(GLWEPlaintextMeta {
-            scale: Scale::Log(log_delta),
-            slots: SlotsKind::Complex,
-            log_sparsity: 0,
-            slot_layout: SlotLayout::Full,
-        })?;
+        let mut pt = alloc_beta(module, plan, base2k)?;
         encoding_values[..re.len()].copy_from_slice(&re);
         encoding_values[re.len()..].copy_from_slice(&im);
         encoding_buffer.copy_from_host::<BE>(&encoding_values);
@@ -274,6 +256,24 @@ where
             values.len()
         )
     })
+}
+
+/// Allocates one dense public beta column at its branch scale and precision.
+/// Requires an evaluation plan served by `module` and a radix in `1..=63`.
+pub fn paco_beta_plaintext<BE: Backend>(module: &Module<BE>, plan: &PaCoPlan, base2k: Base2K) -> Result<CKKSPlaintextOwned<BE>> {
+    crate::layouts::validation::validate_paco_encoding(module, plan, base2k)?;
+    alloc_beta(module, plan, base2k)
+}
+
+fn alloc_beta<BE: Backend>(module: &Module<BE>, plan: &PaCoPlan, base2k: Base2K) -> Result<CKKSPlaintextOwned<BE>> {
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(plan.half_n(), base2k, plan.beta_width().into());
+    pt.set_meta_checked(GLWEPlaintextMeta {
+        scale: Scale::Log(plan.log_delta_bsk()),
+        slots: SlotsKind::Complex,
+        log_sparsity: 0,
+        slot_layout: SlotLayout::Full,
+    })?;
+    Ok(pt)
 }
 
 /// Reads column `col` of a host-accessible GLWE data buffer as balanced

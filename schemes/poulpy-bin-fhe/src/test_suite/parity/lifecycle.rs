@@ -11,13 +11,13 @@ use crate::{
         Node,
     },
     blind_rotation::{BlindRotationKeyLayout, CGGI},
-    circuit_bootstrapping::CircuitBootstrappingKeyLayout,
+    circuit_bootstrapping::{CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyLayout},
     reference::{
         bdd::{BDDKeyEncryptSkReference, FheUintPreparedEncryptSkReference},
         circuit_bootstrapping::CircuitBootstrappingKeyEncryptSkReference,
     },
 };
-use poulpy_core::test_suite::with_scratch;
+use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{
     GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEExternalProduct, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     GLWEToLWEKeyEncryptSk, TransferInto,
@@ -26,8 +26,9 @@ use poulpy_core::{
         GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory, LWESecretSampling,
     },
     layouts::{
-        GGSWInfos, GGSWLayout, GGSWPreparedToBackendRef, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc,
-        GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWEInfos, LWESecretAlloc,
+        GGLWEInfos, GGSWInfos, GGSWLayout, GGSWPreparedToBackendRef, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout,
+        GLWESecretAlloc, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyAlloc,
+        GLWEToLWEKeyLayout, LWEInfos, LWESecretAlloc,
     },
 };
 use poulpy_hal::layouts::{HostBytesBackend, Module, WriterTo};
@@ -268,6 +269,25 @@ where
         let mut key_test = module_test.bdd_key_prepared_alloc_from_infos(&layout);
         check_prepared_allocation(module_ref, &layout, &key_ref);
         check_prepared_allocation(module_test, &layout, &key_test);
+        // A late switching-key refusal would already have changed the prepared block size.
+        let before = key_test.cbt.block_size();
+        assert_ne!(before, raw_test.cbt.block_size());
+        let mut invalid = BDDKey::alloc_from_infos(module_test, &layout);
+        raw_test.transfer_into(&mut invalid);
+        if let Some(mut ks) = layout.ks_glwe_layout {
+            ks.k_offset = 1usize.into();
+            invalid.ks_glwe = Some(module_test.glwe_switching_key_alloc_from_infos(&ks));
+        } else {
+            let mut ks = layout.ks_lwe_layout.gglwe_layout();
+            ks.k_offset = 1usize.into();
+            invalid.ks_lwe = module_test.glwe_to_lwe_key_alloc_from_infos(&ks);
+        }
+        assert_refuses_before_scratch::<BT>(
+            module_test.bdd_key_prepare_tmp_bytes(&layout),
+            "BDD switching key layout or module degree mismatch",
+            |s| module_test.bdd_key_prepare(&mut key_test, &invalid, s),
+        );
+        assert_eq!(before, key_test.cbt.block_size());
         with_scratch::<BR, _>(module_ref.bdd_key_prepare_tmp_bytes(&layout), |s| {
             module_ref.bdd_key_prepare(&mut key_ref, &raw_ref, s)
         });

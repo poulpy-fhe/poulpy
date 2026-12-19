@@ -25,6 +25,8 @@ use crate::{
 
 mod bootstrap;
 mod parallel;
+pub use parallel::paco_branch_encodings;
+pub use preflight::paco_branch_encodings_tmp_bytes;
 mod preflight;
 mod slot;
 

@@ -1,4 +1,5 @@
 use crate::CKKSResult as Result;
+use crate::shaping::ShapingProfile;
 
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef};
 
@@ -40,8 +41,10 @@ pub unsafe trait CKKSRoundImpl<Rg: Ring = Standard>: Backend {
 /// Inverse multiplication wraps modulo `2^64`. `low` and `h` have one column
 /// and one limb, `carry` one column and two limbs, all at the same degree, a
 /// multiple of `profile.period()`. The caller provides
-/// `0 < lambda <= profile.max_pass_bits()`, so the correction fits signed
-/// 64-bit words. Read every input before overwriting it. `low` is unchanged.
+/// `0 < lambda <= profile.max_pass_bits()` and coefficients of `low` that
+/// can be negated in `i64` (all except `i64::MIN`). Ordinary rounding supplies
+/// centered λ-bit digits. The difference may need 65 bits before division.
+/// Read every input before overwriting it. `low` is unchanged.
 /// No scratch beyond the supplied buffers is needed.
 pub unsafe trait CKKSShapedRoundingImpl<Rg: Ring = Standard>: Backend {
     fn ckks_shaped_round_correction(
@@ -49,8 +52,26 @@ pub unsafe trait CKKSShapedRoundingImpl<Rg: Ring = Standard>: Backend {
         carry: &mut VecZnxBackendMut<'_, Self, Rg>,
         h: &mut VecZnxBackendMut<'_, Self, Rg>,
         low: &VecZnxBackendRef<'_, Self, Rg>,
-        profile: &crate::shaping::ShapingProfile<Rg>,
+        profile: &ShapingProfile<Rg>,
         lambda: usize,
+    );
+}
+
+/// A shaping correction whose centered preimage and exact product can be observed before scratch reuse.
+///
+/// # Safety
+///
+/// The result and scratch contract are those of [`CKKSShapedRoundingImpl`].
+/// The observer receives the centered preimage and its exact product with the shaping polynomial once.
+pub unsafe trait CKKSShapedRoundingObserveImpl<Rg: Ring>: CKKSShapedRoundingImpl<Rg> {
+    fn ckks_shaped_round_observe(
+        module: &Module<Self>,
+        carry: &mut VecZnxBackendMut<'_, Self, Rg>,
+        h: &mut VecZnxBackendMut<'_, Self, Rg>,
+        low: &VecZnxBackendRef<'_, Self, Rg>,
+        profile: &ShapingProfile<Rg>,
+        lambda: usize,
+        observe: impl FnOnce(VecZnxBackendRef<'_, Self, Rg>, VecZnxBackendRef<'_, Self, Rg>),
     );
 }
 

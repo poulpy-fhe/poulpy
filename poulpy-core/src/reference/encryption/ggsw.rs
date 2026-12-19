@@ -1,6 +1,9 @@
 use poulpy_hal::{
-    api::{ModuleN, VecZnxDftBytesOf, VecZnxNormalizeTmpBytes},
-    layouts::{Backend, Module, Ring, ScalarZnxToBackendRef, ScratchArena, Standard, ZnxInfos},
+    api::{ModuleN, ScratchArenaTakeVecZnxDft, VecZnxDftApply, VecZnxDftBytesOf, VecZnxNormalizeTmpBytes},
+    layouts::{
+        Backend, Module, Ring, ScalarZnxBackendRef, ScalarZnxToBackendRef, ScratchArena, Standard, VecZnxDftToBackendRef,
+        ZnxInfos,
+    },
     oep::HalVecZnxImpl,
     source::Source,
 };
@@ -8,10 +11,11 @@ use poulpy_hal::{
 use crate::api::GLWEPlaintextBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
-    GLWEEncryptSk, GLWEEncryptSkInternal, ScratchArenaTakeGLWEPlaintext,
+    GLWEEncryptSk, GLWEEncryptSkInternal, GLWEEncryptSkPlaintext, ScratchArenaTakeGLWEPlaintext,
     api::GLWEFill,
+    gadget::gglwe_gadget_row_plaintext,
     layouts::{
-        GGSWAtViewMut, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWEToBackendRef, LWEInfos,
+        GGSWAtViewMut, GGSWInfos, GGSWLayout, GGSWToBackendMut, GLWEInfos, GLWEToBackendRef, LWEInfos,
         prepared::GLWESecretPreparedToBackendRef,
     },
 };
@@ -44,6 +48,7 @@ where
         + GLWEEncryptSkInternal<BE, Rg>
         + GLWEEncryptSk<BE, Rg>
         + GLWEFill<BE, Rg>
+        + VecZnxDftApply<BE, Rg>
         + VecZnxDftBytesOf
         + VecZnxNormalizeTmpBytes,
 {
@@ -51,10 +56,18 @@ where
     where
         A: GGSWInfos,
     {
-        operand_degree(self.n(), &[infos.n()]);
-
-        let lvl_0: usize = self.glwe_plaintext_bytes_of_from_infos(infos);
-        lvl_0 + self.glwe_encrypt_sk_tmp_bytes(infos).max(self.vec_znx_normalize_tmp_bytes())
+        let n = operand_degree(self.n(), &[infos.n()]);
+        let row_dft = if infos.rank().as_usize() > 1 {
+            BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, 1, infos.size()))
+        } else {
+            0
+        };
+        let encrypt = row_dft
+            .checked_add(self.glwe_encrypt_sk_tmp_bytes(infos))
+            .expect("GGSW encryption scratch overflow");
+        BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(infos))
+            .checked_add(encrypt.max(self.vec_znx_normalize_tmp_bytes()))
+            .expect("GGSW encryption scratch overflow")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -81,43 +94,75 @@ where
                 "scratch.available() < GGSWEncryptSk::ggsw_encrypt_sk_tmp_bytes"
             );
 
-            let base2k: usize = res.base2k().into();
-            let rank: usize = res.rank().into();
-            let k_digit: usize = res.k_digit().as_usize();
-            let (mut tmp_pt, mut scratch_1) = scratch.borrow().take_glwe_plaintext_scratch(res);
-            let tmp_pt_k = tmp_pt.k().as_usize();
-
-            for row_i in 0..res.dnum().into() {
-                crate::gadget::gglwe_gadget_row_plaintext(
-                    self,
-                    &mut tmp_pt.data,
-                    0,
-                    base2k,
-                    tmp_pt_k,
-                    row_i,
-                    k_digit,
-                    0,
-                    &pt.to_backend_ref(),
-                    0,
-                    &mut scratch_1.borrow(),
+            let layout = res.ggsw_layout();
+            ggsw_encrypt_rows(self, &layout, &pt.to_backend_ref(), scratch, |row, col, message, work| {
+                let mut ct = res.at_view_mut(row, col);
+                self.glwe_fill_mask_from_source(&mut ct, source_xa);
+                self.glwe_encrypt_sk_internal(
+                    layout.base2k.as_usize(),
+                    ct.k().as_usize(),
+                    &mut ct.data,
+                    message,
+                    sk,
+                    source_xe,
+                    work,
                 );
-                for col_j in 0..rank + 1 {
-                    let mut ct = res.at_view_mut(row_i, col_j);
-                    self.glwe_fill_mask_from_source(&mut ct, source_xa);
-                    self.glwe_encrypt_sk_internal(
-                        base2k,
-                        ct.k().as_usize(),
-                        &mut ct.data,
-                        Some((tmp_pt.to_backend_ref(), col_j)),
-                        sk,
-                        source_xe,
-                        &mut scratch_1.borrow(),
-                    );
-                }
-            }
-            drop(tmp_pt);
+            });
             scratch.wipe(self.ggsw_encrypt_sk_tmp_bytes_reference(res));
         }
         res.set_noise(metadata);
+    }
+}
+
+pub(super) fn ggsw_encrypt_rows<BE: Backend + HalVecZnxImpl<Rg>, Rg: Ring>(
+    module: &Module<BE>,
+    layout: &GGSWLayout,
+    pt: &ScalarZnxBackendRef<'_, BE, Rg>,
+    scratch: &mut ScratchArena<'_, BE>,
+    mut encrypt: impl FnMut(usize, usize, GLWEEncryptSkPlaintext<'_, BE, Rg>, &mut ScratchArena<'_, BE>),
+) where
+    Module<BE>: VecZnxDftApply<BE, Rg>,
+{
+    let (mut message, mut work) = scratch.borrow().take_glwe_plaintext_scratch(layout);
+    let rank = layout.rank.as_usize();
+    for row in 0..layout.dnum.as_usize() {
+        gglwe_gadget_row_plaintext(
+            module,
+            &mut message.data,
+            0,
+            layout.base2k.as_usize(),
+            layout.k().as_usize(),
+            row,
+            layout.k_digit.as_usize(),
+            0,
+            pt,
+            0,
+            &mut work.borrow(),
+        );
+        encrypt(
+            row,
+            0,
+            GLWEEncryptSkPlaintext::Body(Some(message.to_backend_ref())),
+            &mut work.borrow(),
+        );
+        if rank == 1 {
+            encrypt(
+                row,
+                1,
+                GLWEEncryptSkPlaintext::Mask(message.to_backend_ref()),
+                &mut work.borrow(),
+            );
+        } else if rank > 1 {
+            let (mut dft, mut rest) = work.borrow().take_vec_znx_dft_scratch(layout.n.as_usize(), 1, layout.size());
+            module.vec_znx_dft_apply(1, 0, &mut dft, 0, &message.to_backend_ref().data, 0);
+            for i in 0..rank {
+                encrypt(
+                    row,
+                    i + 1,
+                    GLWEEncryptSkPlaintext::MaskDft(dft.to_backend_ref(), i),
+                    &mut rest.borrow(),
+                );
+            }
+        }
     }
 }

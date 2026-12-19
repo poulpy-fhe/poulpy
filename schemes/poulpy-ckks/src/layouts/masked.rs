@@ -1,12 +1,15 @@
 //! Polynomial constants, each on its own plaintext.
 
+use crate::api::EncodingRole;
 use anyhow::{Context, Result};
 use poulpy_core::layouts::{Base2K, Degree, GLWEPlaintextInfos, GLWEPlaintextMeta, GetDegree, LWEInfos, TorusPrecision};
 use poulpy_hal::layouts::{Backend, HostBytesBackend, Module, Ring, ScratchArena};
 
+use crate::api::EncodingHostRole;
+
 use crate::{
     CKKSCompositionError, CKKSError, CKKSModuleInfos, CoeffsMeta, ReplicatedLayout, SetCKKSInfos, SlotLayout, SlotsKind,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar},
+    api::{CKKSEncodingOps, CKKSEncodingScalar},
     encoding::linear_transformation::period_degree,
     shaping::{conjugate_invariant, masked_constant},
 };
@@ -103,7 +106,7 @@ where
     F: CKKSEncodingScalar,
 {
     encode_constants(module, base2k, coeff_meta, values, |pt, value| {
-        Ok(module.ckks_encode_masked_constant_host_into(pt, value, F::zero(), scratch)?)
+        Ok(module.ckks_encode_masked_constant_host_with_role(pt, value, F::zero(), EncodingRole::CONSTANT, scratch)?)
     })
 }
 
@@ -198,7 +201,7 @@ where
     F: CKKSEncodingScalar,
 {
     encode_complex_constants(op, module, base2k, coeff_meta, re, im, |pt, re, im| {
-        Ok(module.ckks_encode_masked_constant_host_into(pt, re, im, scratch)?)
+        Ok(module.ckks_encode_masked_constant_host_with_role(pt, re, im, EncodingRole::CONSTANT, scratch)?)
     })
 }
 
@@ -276,7 +279,7 @@ where
             });
             let re: Vec<F> = (0..2 * half).map(|j| if j < half { value } else { value * re }).collect();
             let im: Vec<F> = (0..2 * half).map(|j| if j < half { F::zero() } else { value * im }).collect();
-            module.ckks_encode_slots_host_into(&mut pt, &re, &im, &mut scratch.borrow())?;
+            module.ckks_encode_slots_host_with_role(&mut pt, &re, &im, EncodingRole::CONSTANT, &mut scratch.borrow())?;
             Ok(pt)
         })
         .collect()

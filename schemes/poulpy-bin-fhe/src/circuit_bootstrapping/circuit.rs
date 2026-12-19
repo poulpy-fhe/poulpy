@@ -3,6 +3,8 @@ use crate::{
     circuit_bootstrapping::{CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared},
 };
 use poulpy_core::layouts::{GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWLayout, GGSWToBackendMut, LWEInfos, LWEToBackendRef};
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::Module;
 use poulpy_hal::layouts::{Backend, Data, ScratchArena};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CircuitBootstrappingOutput {
@@ -51,6 +53,17 @@ pub struct CircuitBootstrappingPlan<D: Data> {
 }
 
 impl<D: Data> CircuitBootstrappingPlan<D> {
+    #[cfg(feature = "capture")]
+    /// Declare the final table of a precomputed plan before execution.
+    /// Rebuild with the identical output mode, gaps, layout and domain on the verifier.
+    ///
+    /// # Panics
+    ///
+    /// As [`LookupTable::declare`], before declaring any column.
+    pub fn declare<BE: Backend<OwnedBuf = D, ZnxWord = i64>>(&mut self, module: &Module<BE>) {
+        self.lut.declare(module);
+    }
+
     /// Builds a plan from an already uploaded LUT and its circuit metadata.
     ///
     /// `log_gap_out = None` selects constant output; `Some(gap)` selects exponent

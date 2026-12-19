@@ -37,6 +37,47 @@ use poulpy_hal::layouts::{Backend, ConjugateInvariant, HostBytesBackend, Module,
 use std::cell::{Cell, RefCell};
 crate::impl_sampling_host!(OverrideBackend, fft64);
 
+#[test]
+fn slot_encoding_commits_only_on_success() {
+    use poulpy_ckks::{api::CKKSEncodingOps, layouts::CKKSEncodingBuffer};
+    #[cfg(feature = "test-capture")]
+    use {crate::hal_impl::delegating_backend::take_declarations, poulpy_hal::layouts::EncodedRole};
+
+    let module = Module::<OverrideBackend>::new(64);
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 8usize.into(), 8usize.into());
+    let mut values = CKKSEncodingBuffer::from_host::<OverrideBackend>(&[0.0f64; 64]);
+    #[cfg(feature = "test-capture")]
+    take_declarations();
+    module.ckks_encode_slots_into(&mut pt, &mut values).unwrap();
+    #[cfg(feature = "test-capture")]
+    module
+        .ckks_encode_coeffs_with_role(&mut pt, &values, EncodedRole::Constant)
+        .unwrap();
+
+    let original = [1024.0; 64];
+    values.copy_from_host::<OverrideBackend>(&original);
+    let before = snapshot::<OverrideBackend, _, Standard>(&pt);
+    let check = |op, result: CKKSResult<()>| {
+        assert_ckks_error(
+            op,
+            &result.unwrap_err(),
+            CKKSCompositionError::PlaintextCoefficientOverflow { op, encoded_k: 8 },
+        )
+    };
+    check("ckks_encode_slots_into", module.ckks_encode_slots_into(&mut pt, &mut values));
+    assert_eq!(values.as_slice(), original);
+    #[cfg(feature = "test-capture")]
+    {
+        check(
+            "ckks_encode_slots_with_role",
+            module.ckks_encode_slots_with_role(&mut pt, &mut values, EncodedRole::Constant),
+        );
+        assert_eq!(values.as_slice(), original);
+        assert_eq!(take_declarations(), [EncodedRole::Plaintext, EncodedRole::Constant]);
+    }
+    assert_eq!(snapshot::<OverrideBackend, _, Standard>(&pt), before);
+}
+
 thread_local! {
  static FACTORED_CALLS: Cell<usize> = const { Cell::new(0) };
  static FACTORED_EXTRA: Cell<usize> = const { Cell::new(FACTORED_EXTRA_DEFAULT) };

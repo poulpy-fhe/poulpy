@@ -1221,7 +1221,7 @@ where
     let wide_before = snapshot::<BE, _, Rg>(&wide);
     assert_invalid_encoding(
         &encoded(module, &mut wide, &values.0, &values.1).unwrap_err(),
-        "ckks_quantize_coeffs_into",
+        "ckks_encode_slots_host_into",
     );
     assert_eq!(snapshot::<BE, _, Rg>(&wide), wide_before);
 

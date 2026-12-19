@@ -1,6 +1,6 @@
 //! Backend-resident scalar workspace for CKKS encoding transforms.
 //!
-//! The buffer carries only a scalar count and opaque backend storage. It is
+//! The buffer carries a scalar count and opaque backend storage. It is
 //! deliberately not a Rust slice: a device backend can keep the values in
 //! device memory and run its FFT, slot permutation, and plaintext codec there.
 
@@ -8,9 +8,7 @@ use std::marker::PhantomData;
 
 use anyhow::{Result, ensure};
 use bytemuck::Pod;
-use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, Module, Ring};
-
-use crate::api::CKKSModuleInfos;
+use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, Ring};
 
 /// Shape information shared by owned and borrowed encoding buffers.
 pub trait CKKSEncodingBufferInfos {
@@ -34,6 +32,8 @@ pub struct CKKSEncodingBuffer<D: Data, F> {
     pub data: D,
     len: usize,
     _scalar: PhantomData<F>,
+    // Reused by direct slot encodes. Disposable staging buffers opt out.
+    saved: Option<Vec<u8>>,
 }
 
 impl<D: Data, F> CKKSEncodingBuffer<D, F> {
@@ -42,6 +42,7 @@ impl<D: Data, F> CKKSEncodingBuffer<D, F> {
             data,
             len,
             _scalar: PhantomData,
+            saved: Some(Vec::new()),
         }
     }
 
@@ -96,8 +97,8 @@ impl<D: Data, F: Pod> CKKSEncodingBuffer<D, F> {
 }
 
 /// Coefficients a transformed `len`-scalar slot buffer holds: `len` on the standard ring, `len / 2` on the invariant ring.
-pub(crate) fn slot_coeff_count<BE: Backend, Rg: Ring>(module: &Module<BE>, len: usize) -> usize {
-    len / 2 * (module.n() / module.ckks_max_slots::<Rg>())
+pub(crate) fn slot_coeff_count<Rg: Ring>(len: usize) -> usize {
+    len / crate::slots_of_degree::<Rg>(2)
 }
 
 pub type CKKSEncodingBufferBackendRef<'a, BE, F> = CKKSEncodingBuffer<<BE as Backend>::BufRef<'a>, F>;
@@ -111,6 +112,11 @@ pub struct CKKSEncodingBufferViewMut<'a, BE: Backend + 'a, F> {
 impl<'a, BE: Backend + 'a, F> CKKSEncodingBufferViewMut<'a, BE, F> {
     pub(crate) fn from_inner(inner: CKKSEncodingBufferBackendMut<'a, BE, F>) -> Self {
         Self { inner }
+    }
+
+    /// The slot values were staged for this call and have no lifetime after it.
+    pub(crate) fn disposable(&mut self) {
+        self.inner.saved = None;
     }
 
     pub fn into_inner(self) -> CKKSEncodingBufferBackendMut<'a, BE, F> {
@@ -132,6 +138,17 @@ pub trait CKKSEncodingBufferToBackendRef<BE: Backend, F>: CKKSEncodingBufferInfo
 /// Converts owned or scratch-borrowed encoding storage to a mutable backend-native view.
 pub trait CKKSEncodingBufferToBackendMut<BE: Backend, F>: CKKSEncodingBufferToBackendRef<BE, F> {
     fn to_backend_mut(&mut self) -> CKKSEncodingBufferBackendMut<'_, BE, F>;
+
+    /// Take and return the reusable rollback storage for a fallible slot transform.
+    /// A disposable staging view needs no rollback. Custom buffers can retain the
+    /// storage across calls by implementing both methods.
+    #[doc(hidden)]
+    fn take_saved_slots(&mut self) -> Option<Vec<u8>> {
+        Some(Vec::new())
+    }
+
+    #[doc(hidden)]
+    fn put_saved_slots(&mut self, _saved: Vec<u8>) {}
 }
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendRef<BE, F> for CKKSEncodingBuffer<BE::OwnedBuf, F> {
@@ -144,6 +161,14 @@ impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBuffe
     fn to_backend_mut(&mut self) -> CKKSEncodingBufferBackendMut<'_, BE, F> {
         CKKSEncodingBuffer::from_data(BE::view_mut(&mut self.data), self.len)
     }
+
+    fn take_saved_slots(&mut self) -> Option<Vec<u8>> {
+        self.saved.as_mut().map(std::mem::take)
+    }
+
+    fn put_saved_slots(&mut self, saved: Vec<u8>) {
+        self.saved = Some(saved);
+    }
 }
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendRef<BE, F> for CKKSEncodingBufferViewMut<'_, BE, F> {
@@ -155,6 +180,14 @@ impl<BE: Backend, F> CKKSEncodingBufferToBackendRef<BE, F> for CKKSEncodingBuffe
 impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBufferViewMut<'_, BE, F> {
     fn to_backend_mut(&mut self) -> CKKSEncodingBufferBackendMut<'_, BE, F> {
         CKKSEncodingBuffer::from_data(BE::view_mut_ref(&mut self.inner.data), self.inner.len)
+    }
+
+    fn take_saved_slots(&mut self) -> Option<Vec<u8>> {
+        self.inner.saved.as_mut().map(std::mem::take)
+    }
+
+    fn put_saved_slots(&mut self, saved: Vec<u8>) {
+        self.inner.saved = Some(saved);
     }
 }
 
@@ -175,6 +208,15 @@ where
 /// Size of the host chunks staging generated values through an encoding buffer.
 const TRANSFER_CHUNK: usize = 64;
 
+// SHIP also uses the upload adapter for private selectors.
+struct UploadChunk<F: Pod>([F; TRANSFER_CHUNK]);
+
+impl<F: Pod> Drop for UploadChunk<F> {
+    fn drop(&mut self) {
+        poulpy_hal::wipe_bytes(bytemuck::cast_slice_mut(&mut self.0));
+    }
+}
+
 /// Uploads `value(i)` to every index `i` of `dst`, staged through a fixed host
 /// chunk.
 pub(crate) fn upload_into_encoding_buffer<BE, F, C>(dst: &mut C, mut value: impl FnMut(usize) -> F)
@@ -185,16 +227,16 @@ where
 {
     let len = dst.len();
     let mut dst = dst.to_backend_mut();
-    let mut chunk = [F::zeroed(); TRANSFER_CHUNK];
+    let mut chunk = UploadChunk([F::zeroed(); TRANSFER_CHUNK]);
     for start in (0..len).step_by(TRANSFER_CHUNK) {
         let m = TRANSFER_CHUNK.min(len - start);
-        for (i, c) in chunk[..m].iter_mut().enumerate() {
+        for (i, c) in chunk.0[..m].iter_mut().enumerate() {
             *c = value(start + i);
         }
         let bytes = CKKSEncodingBuffer::<BE::BufMut<'_>, F>::bytes_of(m);
         let offset = CKKSEncodingBuffer::<BE::BufMut<'_>, F>::bytes_of(start);
         let mut region = BE::region_mut_ref(&mut dst.data, offset, bytes);
-        BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&chunk[..m]));
+        BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&chunk.0[..m]));
     }
 }
 

@@ -67,7 +67,7 @@ mod znx_base;
 pub use base2k::{MaxBase2k, max_base2k_fft64, max_base2k_ntt, max_base2k_ntt_squares};
 pub use convolution::*;
 pub use crt::*;
-pub use encoding::encode_i128_by_limb;
+pub use encoding::{encode_i64_by_limb, encode_i128_by_limb};
 pub use layout_compat::*;
 pub use mat_znx::*;
 pub use module::*;
@@ -538,6 +538,32 @@ pub trait HostStaged: Backend<ZnxWord = i64, OwnedBuf: CopyToHost + CopyFromHost
 
 impl<BE> HostStaged for BE where BE: Backend<ZnxWord = i64, OwnedBuf: CopyToHost + CopyFromHost> {}
 
+// Select the forwarding method here. A cfg in impl_backend_from! would
+// inspect the calling crate's features instead of poulpy-hal's.
+#[cfg(feature = "capture")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_encoded_from {
+    ($from:ty) => {
+        fn declare_encoded<Rg: $crate::layouts::Ring>(
+            module: &$crate::layouts::Module<Self>,
+            role: $crate::layouts::EncodedRole,
+            base2k: usize,
+            a: &mut $crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
+            col: usize,
+        ) {
+            <$from as $crate::layouts::Backend>::declare_encoded::<Rg>(module.reinterpret::<$from>(), role, base2k, a, col)
+        }
+    };
+}
+
+#[cfg(not(feature = "capture"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_encoded_from {
+    ($from:ty) => {};
+}
+
 /// Implement a backend marker by forwarding all storage- and handle-level
 /// behavior to an existing backend.
 ///
@@ -577,6 +603,8 @@ macro_rules! impl_backend_from {
             fn mat_znx_bytes_of(n: usize, rows: usize, cols_in: usize, cols_out: usize, size: usize) -> usize {
                 <$from as $crate::layouts::Backend>::mat_znx_bytes_of(n, rows, cols_in, cols_out, size)
             }
+
+            $crate::__impl_encoded_from!($from);
 
             fn source(
                 module: &$crate::layouts::Module<Self>,

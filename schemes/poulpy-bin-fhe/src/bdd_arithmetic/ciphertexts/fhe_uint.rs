@@ -1,7 +1,8 @@
+use poulpy_core::GetDistribution;
 use poulpy_core::layouts::prepared::GGLWEPreparedBackendRef;
 use poulpy_core::{
-    GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub, GLWETrace,
-    LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
+    Distribution, GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub,
+    GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
         Base2K, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc,
         GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
@@ -10,14 +11,17 @@ use poulpy_core::{
 };
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::ZnxWord;
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
 use poulpy_hal::{
     api::{ModuleLogN, ModuleN},
-    layouts::{Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostDataMut, HostDataRef, ScratchArena, Stats},
+    layouts::{Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena, Stats},
     source::Source,
 };
-use std::{collections::HashMap, marker::PhantomData, ops::Range};
+use std::{borrow::Borrow, collections::HashMap, marker::PhantomData, ops::Range};
 
 use crate::bdd_arithmetic::{FheUintPrepared, FromBits, GLWECmux, GetGGSWBit, ToBits, UnsignedInteger};
+use crate::check_mask_precision;
 use poulpy_core::layouts::prepared::GGSWPreparedToBackendRef;
 use poulpy_core::{GLWEBytesOf, GLWEPlaintextBytesOf};
 
@@ -111,6 +115,52 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> GLWEInfos for FheUint<D, T, W> {
     }
 }
 
+/// Encode the public word used by packed encryption, with two bits of precision.
+/// A verifier can run this on its own input to bind the interleaved polynomial.
+/// The module degree must be a multiple of the word width.
+pub fn encode_word_host<BE, T>(module: &Module<BE>, base2k: Base2K, word: T) -> GLWEPlaintext<BE::OwnedBuf, i64>
+where
+    BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
+    T: UnsignedInteger + ToBits,
+{
+    assert!(module.n().is_multiple_of(T::BITS as usize), "invalid packed word degree");
+    let mut bits = vec![0i64; module.n()];
+    let log_gap = module.log_n() - T::LOG_BITS as usize;
+    for i in 0..T::BITS as usize {
+        bits[T::bit_index(i) << log_gap] = word.bit(i) as i64;
+    }
+    let mut pt = module.glwe_plaintext_alloc(base2k, TorusPrecision(2));
+    pt.encode_vec_i64(&bits, TorusPrecision(2));
+    #[cfg(feature = "capture")]
+    BE::declare_encoded(
+        module,
+        EncodedRole::Plaintext,
+        base2k.as_usize(),
+        &mut vec_znx_backend_mut::<BE, _>(pt.data_mut()),
+        0,
+    );
+    pt
+}
+
+// Packed and prepared encryption must reject invalid secrets before declaring any plaintext.
+pub(crate) fn check_word_encryption<T: UnsignedInteger>(n: usize, res: &impl GLWEInfos, sk: &(impl GLWEInfos + GetDistribution)) {
+    assert!(
+        n.is_multiple_of(T::BITS as usize),
+        "the module degree is not a multiple of the integer width"
+    );
+    assert!(
+        res.n().as_usize() == n,
+        "the ciphertext degree differs from the module degree"
+    );
+    assert!(sk.n().as_usize() == n, "the secret degree differs from the module degree");
+    assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
+    check_mask_precision(res);
+    assert!(
+        *sk.dist() != Distribution::NONE,
+        "glwe secret distribution is NONE (have you prepared the key?)"
+    );
+}
+
 impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
     #[allow(clippy::too_many_arguments)]
     pub fn encrypt_sk<S, M, BE>(
@@ -125,48 +175,21 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
         BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
         GLWE<D, i64>: GLWEToBackendMut<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-        M: GLWEBytesOf<BE>
+        M: Borrow<Module<BE>>
+            + GLWEBytesOf<BE>
             + ModuleLogN
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + GLWEPlaintextAlloc
             + GLWEPlaintextBytesOf<BE>
             + GLWEEncryptSk<BE>,
     {
-        assert!(
-            module.n().is_multiple_of(T::BITS as usize),
-            "the module degree is not a multiple of the integer width"
-        );
-        assert!(
-            self.n() == module.n() as u32,
-            "the ciphertext degree differs from the module degree"
-        );
-        assert!(
-            sk_glwe.n() == module.n() as u32,
-            "the secret degree differs from the module degree"
-        );
+        check_word_encryption::<T>(module.n(), self, &sk_glwe.to_backend_ref());
         assert!(
             scratch.available() >= self.encrypt_sk_tmp_bytes(module),
             "encrypt_sk: insufficient scratch"
         );
 
-        let mut data_bits: Vec<i64> = vec![0i64; module.n()];
-
-        let log_gap: usize = module.log_n() - T::LOG_BITS as usize;
-
-        // Interleaves bytes
-        for i in 0..T::BITS as usize {
-            data_bits[T::bit_index(i) << log_gap] = data.bit(i) as i64
-        }
-
-        let pt_infos = GLWEPlaintextLayout {
-            n: self.n(),
-            base2k: self.base2k(),
-            k: 2_usize.into(),
-        };
-
-        let mut pt = module.glwe_plaintext_alloc_from_infos(&pt_infos);
-
-        pt.encode_vec_i64(&data_bits, TorusPrecision(2));
+        let pt = encode_word_host(module.borrow(), self.base2k(), data);
         module.glwe_encrypt_sk(&mut self.bits, &pt, sk_glwe, source_xe, source_xa, scratch);
     }
 
@@ -179,7 +202,7 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
             base2k: self.base2k(),
             k: 2_usize.into(),
         };
-        module.glwe_plaintext_bytes_of_from_infos(&pt_infos) + module.glwe_encrypt_sk_tmp_bytes(self)
+        module.glwe_plaintext_bytes_of_from_infos(&pt_infos) + module.glwe_encrypt_sk_with_plaintext_tmp_bytes(self, &pt_infos)
     }
 }
 
@@ -269,14 +292,29 @@ impl<D: HostDataRef, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
         let mut scratch_1 = scratch.borrow();
         module.glwe_decrypt(self, &mut pt, sk_glwe, &mut scratch_1);
 
-        let mut data_bits: Vec<i64> = vec![0i64; module.n()];
+        Self::decode_plaintext_host(&pt)
+    }
+
+    /// Reassembles the interleaved bits of [`encode_word_host`] from a checked plaintext.
+    /// The caller must ensure the selected coefficients encode bits, as a verifier
+    /// would do before returning its verified decryption output.
+    ///
+    /// # Panics
+    ///
+    /// If the plaintext precision differs from two or the degree is not a multiple of the word width.
+    pub fn decode_plaintext_host<P: HostDataRef>(pt: &GLWEPlaintext<P, i64>) -> T {
+        assert!(
+            pt.k().as_usize() == 2 && pt.n().as_usize().is_multiple_of(T::BITS as usize),
+            "invalid packed word"
+        );
+        let mut data_bits: Vec<i64> = vec![0i64; pt.n().as_usize()];
         pt.decode_vec_i64(&mut data_bits, TorusPrecision(2));
 
         let mut bits: Vec<u8> = vec![0u8; T::BITS as usize];
 
-        let log_gap: usize = module.log_n() - T::LOG_BITS as usize;
+        let log_gap: usize = pt.log_n() - T::LOG_BITS as usize;
 
-        // Retrives from interleaved bytes
+        // Retrieves from interleaved bytes
         for i in 0..T::BITS as usize {
             bits[i] = data_bits[T::bit_index(i) << log_gap] as u8
         }
@@ -749,12 +787,8 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> FheUint<D, T, W> {
                 rank: ks_glwe.rank_out(),
             };
             let (mut res_tmp, mut scratch_1) = scratch.borrow().take_glwe_scratch(&switched);
-            {
-                let mut scratch_op = scratch_1.borrow();
-                module.glwe_keyswitch(&mut res_tmp, &&a, ks_glwe, &mut scratch_op);
-            }
-            let mut scratch_op = scratch_1.borrow();
-            module.lwe_from_glwe(res, &res_tmp, T::bit_index(bit) << log_gap, ks_lwe, &mut scratch_op);
+            module.glwe_keyswitch(&mut res_tmp, &&a, ks_glwe, &mut scratch_1);
+            module.lwe_from_glwe(res, &res_tmp, T::bit_index(bit) << log_gap, ks_lwe, &mut scratch_1);
         } else {
             module.lwe_from_glwe(res, &&a, T::bit_index(bit) << log_gap, ks_lwe, scratch);
         }
@@ -835,7 +869,7 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
     ///
     /// # Panics
     ///
-    /// If `keys` lacks the key of the packing trace.
+    /// If the selector layout differs in degree, rank or radix, or a packing key is missing or incompatible.
     pub fn from_fhe_uint_prepared_tmp_bytes<R, A, H, M, BE>(module: &M, res_infos: &R, bit_infos: &A, keys: &H) -> usize
     where
         BE: Backend,
@@ -844,14 +878,39 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         H: GetAutomorphismKey<BE>,
         M: GLWECmux<BE> + GLWEPack<BE>,
     {
-        let atk = keys
-            .get_automorphism_key(-1, res_infos.k())
-            .unwrap_or_else(|e| panic!("packing rotation -1: {e}"));
-        module
-            .glwe_cmux_tmp_bytes(res_infos, res_infos, bit_infos)
-            .max(module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk))
+        // CMux reads the selected constant's limbs at the prepared bits' radix.
+        assert!(
+            res_infos.n() == bit_infos.n(),
+            "prepared bit degree differs from the output degree"
+        );
+        assert!(
+            res_infos.rank() == bit_infos.rank(),
+            "prepared bit rank differs from the output rank"
+        );
+        assert!(
+            res_infos.base2k() == bit_infos.base2k(),
+            "prepared bit radix differs from the output radix"
+        );
+        let mut bytes = module.glwe_cmux_tmp_bytes(res_infos, res_infos, bit_infos);
+        for p in module.glwe_pack_galois_elements(res_infos.n()) {
+            let atk = keys
+                .get_automorphism_key(p, res_infos.k())
+                .unwrap_or_else(|e| panic!("packing rotation {p}: {e}"));
+            assert!(
+                atk.rank_in() == res_infos.rank() && atk.rank_out() == res_infos.rank(),
+                "packing key rank differs from the output rank"
+            );
+            bytes = bytes.max(module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk));
+        }
+        bytes
     }
 
+    /// Converts the prepared bits into one packed word. With `capture`, declares the public constant one.
+    ///
+    /// # Panics
+    ///
+    /// Rejects incompatible degrees, ranks or radices, missing packing keys and short scratch
+    /// before declaring the constant or writing the output.
     pub fn from_fhe_uint_prepared<M, H, BE>(
         &mut self,
         module: &M,
@@ -860,7 +919,8 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
-        M: GLWEBytesOf<BE>
+        M: Borrow<Module<BE>>
+            + GLWEBytesOf<BE>
             + GLWECmux<BE>
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + GLWEAlloc
@@ -872,6 +932,10 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         H: GetAutomorphismKey<BE>,
     {
         assert!(
+            self.n().as_usize() == module.n() && module.n().is_multiple_of(T::BITS as usize),
+            "invalid packed word degree"
+        );
+        assert!(
             scratch.available() >= Self::from_fhe_uint_prepared_tmp_bytes(module, self, other, keys),
             "from_fhe_uint_prepared: insufficient scratch"
         );
@@ -879,17 +943,24 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         let mut one: GLWE<BE::OwnedBuf, BE::ZnxWord> = module.glwe_alloc_from_infos(self);
         one.data_mut().encode_coeff_i64(self.base2k().into(), 0, 2, 0, 1);
 
+        #[cfg(feature = "capture")]
+        BE::declare_encoded(
+            module.borrow(),
+            EncodedRole::Constant,
+            self.base2k().as_usize(),
+            &mut vec_znx_backend_mut::<BE, _>(one.data_mut()),
+            0,
+        );
+
         // TODO(device): this conversion still expands prepared bits into
         // host-owned temporary GLWEs before packing.
         let mut out_bits: Vec<GLWE<BE::OwnedBuf, BE::ZnxWord>> =
             (0..T::BITS as usize).map(|_| module.glwe_alloc_from_infos(self)).collect();
-        let mut scratch_1 = scratch.borrow();
-
         for (i, bits) in out_bits.iter_mut().enumerate().take(T::BITS as usize) {
-            module.glwe_cmux(bits, &one, &zero, &other.get_bit(i).to_backend_ref(), &mut scratch_1.borrow());
+            module.glwe_cmux(bits, &one, &zero, &other.get_bit(i).to_backend_ref(), scratch);
         }
 
-        self.pack(module, out_bits, keys, &mut scratch_1);
+        self.pack(module, out_bits, keys, scratch);
     }
 }
 
@@ -988,19 +1059,16 @@ impl<D: Data, T: UnsignedInteger> FheUint<D, T, i64> {
         // Extract MSB
         module.glwe_rotate(-rot, &mut sext, self);
         let log_n = sext.log_n();
-        module.glwe_trace_assign(&mut sext, 0..log_n, false, true, keys, &mut scratch_1.borrow());
+        module.glwe_trace_assign(&mut sext, 0..log_n, false, true, keys, &mut scratch_1);
 
         // Replicates MSB in byte
-        {
-            let (mut tmp, _) = scratch_1.borrow().take_glwe_scratch(self);
-            for i in 0..3 {
-                module.glwe_rotate(((1 << T::LOG_BYTES) << log_gap) << i, &mut tmp, &sext);
-                module.glwe_add_assign(&mut sext, &tmp);
-            }
+        let (mut tmp, scratch_2) = scratch_1.take_glwe_scratch(self);
+        for i in 0..3 {
+            module.glwe_rotate(((1 << T::LOG_BYTES) << log_gap) << i, &mut tmp, &sext);
+            module.glwe_add_assign(&mut sext, &tmp);
         }
 
         // Splice sext
-        let (mut tmp, scratch_2) = scratch_1.borrow().take_glwe_scratch(self);
         let (mut current, mut scratch_2) = scratch_2.take_glwe_scratch(self);
         module.glwe_copy(&mut current, self, &mut scratch_2);
         for i in (byte + 1)..(1 << T::LOG_BYTES) as usize {

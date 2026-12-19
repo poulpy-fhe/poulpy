@@ -76,6 +76,25 @@ impl<'a, B: Backend> ScratchArena<'a, B> {
         f(self.borrow())
     }
 
+    /// Runs `f` on the first `len` aligned bytes and wipes that whole region
+    /// on return or unwind, even if `f` advances its arena.
+    ///
+    /// # Panics
+    ///
+    /// Panics before calling `f` if fewer than `len` bytes are available.
+    pub fn with_wipe<R>(&mut self, len: usize, f: impl FnOnce(&mut ScratchArena<'_, B>) -> R) -> R {
+        struct Guard<'a, B: Backend>(ScratchArena<'a, B>);
+
+        impl<B: Backend> Drop for Guard<'_, B> {
+            fn drop(&mut self) {
+                self.0.wipe(self.0.available());
+            }
+        }
+
+        let mut guard = Guard(self.borrow().split_at(len).0);
+        f(&mut guard.0.borrow())
+    }
+
     /// Applies `f` to this arena through a temporary mutable borrow and returns the advanced arena.
     ///
     /// This is useful while migrating callers that still thread scratch by value around newer
@@ -123,7 +142,8 @@ impl<'a, B: Backend> ScratchArena<'a, B> {
 
     /// Splits off `len` aligned bytes from the front of this arena.
     pub fn split_at(self, len: usize) -> (Self, Self) {
-        let start: usize = align_up::<B>(self.start);
+        // An exhausted, unaligned tail can still provide an empty arena.
+        let start: usize = align_up::<B>(self.start).min(self.end);
         let mid: usize = start.checked_add(len).expect("scratch arena split overflow");
         assert!(mid <= self.end, "insufficient scratch arena capacity");
         (
@@ -208,6 +228,21 @@ mod tests {
             region[131..].iter().all(|&b| b == 0xA5),
             "a byte past the wiped length changed"
         );
+    }
+
+    #[test]
+    fn scratch_scope_wipes_the_original_region_on_unwind() {
+        let mut owner = poisoned_arena::<HostBytesBackend>(257);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            owner.arena().with_wipe(131, |arena| {
+                arena.consume(|a| ((), a.split_at(64).1));
+                panic!("abort after advancing scratch");
+            });
+        }));
+        assert!(result.is_err());
+        let (region, _) = owner.arena().take_region(257);
+        assert!(region[..131].iter().all(|&b| b == 0));
+        assert!(region[131..].iter().all(|&b| b == 0xA5));
     }
 
     #[test]

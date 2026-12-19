@@ -1,7 +1,23 @@
 //! Independent bin-FHE overrides and host staging with opaque storage.
 use crate::hal_impl::delegating_backend::BinFheOverrideFFT64 as OverrideBackend;
+#[cfg(feature = "test-capture")]
+use crate::hal_impl::delegating_backend::take_declarations;
 use poulpy_bin_fhe::{api::*, blind_rotation::*, oep::*};
+#[cfg(feature = "test-capture")]
+use poulpy_bin_fhe::{
+    bdd_arithmetic::{FheUint, encode_word_host},
+    circuit_bootstrapping::CircuitBootstrappingKeyInfos,
+    reference::bdd::for_each_word_bit,
+    test_suite::bdd_arithmetic::{
+        TestContext, test_fhe_uint_encrypt_sk_rejects_degree, test_fhe_uint_from_fhe_uint_prepared,
+        test_fhe_uint_prepared_encrypt_sk_rejects_degree,
+    },
+};
+#[cfg(feature = "test-capture")]
+use poulpy_core::test_suite::assert_refuses_before_scratch;
 use poulpy_core::{layouts::*, reference::keyswitching::GLWEKeyswitchReference};
+#[cfg(feature = "test-capture")]
+use poulpy_hal::AlignedBuf;
 use poulpy_hal::{api::*, layouts::*, oep::HalModuleImpl};
 use std::{cell::Cell, marker::PhantomData, ptr::NonNull};
 
@@ -200,6 +216,50 @@ fn capacity_sensitive_keyswitch_is_covered_by_the_extraction_budget() {
             a.get_bit_lwe(&module, 0, &mut lwe, ks_glwe, &ks_lwe, s)
         });
     }
+}
+
+thread_local! {
+    static PROJECTIONS: Cell<usize> = const { Cell::new(0) };
+    static MONOMIALS: Cell<usize> = const { Cell::new(0) };
+}
+
+impl BlindRotationDeclare for OverrideBackend {
+    fn declare_coefficient(
+        _: &Module<Self>,
+        dst: &mut ScalarZnxBackendMut<'_, Self>,
+        src: &ScalarZnxBackendRef<'_, Self>,
+        index: usize,
+    ) {
+        assert_eq!(dst.at(0, 0)[0], src.at(0, 0)[index]);
+        assert!(dst.at(0, 0)[1..].iter().all(|&x| x == 0));
+        PROJECTIONS.set(PROJECTIONS.get() + 1);
+    }
+
+    fn declare_monomial(module: &Module<Self>, dst: &mut ScalarZnxBackendMut<'_, Self>, power: usize) {
+        let n = module.n();
+        assert_eq!(power, MONOMIALS.get() % (2 * n));
+        for (i, &word) in dst.at(0, 0).iter().enumerate() {
+            let sign = if power < n { 1 } else { -1 };
+            assert_eq!(word, if i == power % n { sign } else { 0 });
+        }
+        MONOMIALS.set(MONOMIALS.get() + 1);
+    }
+}
+
+#[test]
+fn blind_rotation_declares_each_projection_only_after_preflight() {
+    use poulpy_bin_fhe::test_suite::{
+        blind_rotation::key_encryption::*, parity::blind_rotation::test_blind_rotation_key_lifecycle,
+    };
+
+    let module = Module::<OverrideBackend>::new(64);
+    PROJECTIONS.set(0);
+    test_blind_rotation_key_encrypt_sk_rejects_secret_shape(&module);
+    test_blind_rotation_key_compressed_encrypt_sk_rejects_secret_shape(&module);
+    assert_eq!(PROJECTIONS.get(), 0);
+    test_blind_rotation_key_lifecycle(&module);
+    // Four distributions, four rows, both formats, selected and reference bodies.
+    assert_eq!(PROJECTIONS.get(), 4 * 4 * 2 * 2);
 }
 
 poulpy_bin_fhe::impl_blind_rotation_key_encrypt_sk_reference_full!(OverrideBackend);
@@ -747,11 +807,69 @@ unsafe impl CircuitBootstrappingExecuteImpl<CGGI> for OverrideBackend {
 #[test]
 fn prepared_circuit_override_propagates_to_direct_scratch_queries() {
     PREPARED_CIRCUIT_CALLS.set(0);
+    MONOMIALS.set(0);
+    let tested = Module::<OverrideBackend>::new(64);
     poulpy_bin_fhe::test_suite::parity::circuit_bootstrapping::test_circuit_bootstrapping_parity(
         &Module::<crate::FFT64Portable>::new(64),
-        &Module::<OverrideBackend>::new(64),
+        &tested,
     );
+    // Two block keys, each preparing all powers modulo 2N.
+    assert_eq!(MONOMIALS.get(), 2 * 2 * tested.n());
     assert!(PREPARED_CIRCUIT_CALLS.get() > 0);
+}
+
+#[cfg(feature = "test-capture")]
+#[test]
+fn word_and_plan_declarations_follow_successful_materialization() {
+    let ctx = TestContext::<CGGI, OverrideBackend>::new();
+    let module = &ctx.module;
+    let layout = ctx.ggsw_infos();
+    take_declarations();
+    test_fhe_uint_encrypt_sk_rejects_degree(&ctx);
+    test_fhe_uint_prepared_encrypt_sk_rejects_degree(&ctx);
+    assert!(take_declarations().is_empty());
+
+    test_fhe_uint_from_fhe_uint_prepared(&ctx);
+    let mut expected = vec![EncodedRole::Plaintext; u32::BITS as usize];
+    expected.push(EncodedRole::Constant);
+    assert_eq!(take_declarations(), expected);
+
+    let word = 0xa5u8;
+    let pt = encode_word_host(module, layout.base2k, word);
+    assert_eq!(FheUint::<AlignedBuf, u8, i64>::decode_plaintext_host(&pt), word);
+    assert_eq!(take_declarations(), [EncodedRole::Plaintext]);
+    for_each_word_bit(module, layout.base2k, word, |i, digit| {
+        assert_eq!(take_declarations(), [EncodedRole::Plaintext]);
+        assert_eq!(digit.at(0, 0)[0], i64::from((word >> i) & 1));
+    });
+
+    let key = ctx.bdd_key.parts().0;
+    let mut output = module.ggsw_alloc_from_infos(&layout);
+    let input = module.lwe_alloc_from_infos(&LWELayout {
+        n: key.brk_infos().n_lwe,
+        base2k: layout.base2k,
+        k: layout.k(),
+    });
+    let bytes = module.circuit_bootstrapping_execute_to_constant_tmp_bytes(key.block_size(), 1, &layout, key);
+    let full = (module.n() / layout.dnum.as_usize().next_power_of_two()).ilog2() as usize;
+    assert_refuses_before_scratch::<OverrideBackend>(bytes, "LUT domain exceeds the available polynomial domain", |s| {
+        key.execute_to_constant(module, full, 1, &mut output, &input, s)
+    });
+    assert!(take_declarations().is_empty());
+    assert_refuses_before_scratch::<OverrideBackend>(bytes - 1, "insufficient circuit-bootstrapping scratch", |s| {
+        key.execute_to_constant(module, 1, 1, &mut output, &input, s)
+    });
+    assert!(take_declarations().is_empty());
+    let bytes = module.circuit_bootstrapping_execute_to_exponent_tmp_bytes(1, 1, key.block_size(), 1, &layout, key);
+    assert_refuses_before_scratch::<OverrideBackend>(bytes - 1, "insufficient circuit-bootstrapping scratch", |s| {
+        key.execute_to_exponent(module, 1, 1, 1, &mut output, &input, s)
+    });
+    assert!(take_declarations().is_empty());
+
+    let mut plan = key.prepare_to_constant(module, 1, 2, &layout);
+    assert_eq!(take_declarations(), [EncodedRole::Constant; 2]);
+    plan.declare(module);
+    assert_eq!(take_declarations(), [EncodedRole::Constant; 2]);
 }
 
 thread_local! {

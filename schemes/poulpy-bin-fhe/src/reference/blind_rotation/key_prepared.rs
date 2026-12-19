@@ -1,14 +1,15 @@
 #![allow(clippy::too_many_arguments)]
+use crate::oep::BlindRotationDeclare;
 use poulpy_hal::{AlignedBuf, alloc_aligned};
 use poulpy_hal::{
     api::{SvpPPolAlloc, SvpPPolPrepare},
     layouts::{Backend, Module, PrepareHint, ScalarZnx, ScratchArena, SvpPPolOwned},
 };
 
-use poulpy_core::{Distribution, api::GGSWPreparedFactory, layouts::LWEInfos};
+use poulpy_core::{Distribution, api::GGSWPreparedFactory, layouts::GGSWInfos};
 
 use crate::blind_rotation::{
-    BlindRotationAlgo, BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, utils::set_xai_plus_y,
+    BlindRotationAlgo, BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, utils::prepare_monomial,
 };
 
 /// Independently callable canonical implementation of
@@ -32,12 +33,25 @@ pub fn blind_rotation_key_prepare_reference<BE>(
     other: &BlindRotationKey<BE::OwnedBuf, CGGI, BE::ZnxWord>,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
-    BE: Backend<ZnxWord = i64>,
+    BE: Backend<ZnxWord = i64> + BlindRotationDeclare,
     Module<BE>: GGSWPreparedFactory<BE> + SvpPPolAlloc<BE> + SvpPPolPrepare<BE>,
 {
-    assert_eq!(res.data.len(), other.keys.len(), "blind-rotation key dimensions differ");
-
-    let n: usize = other.n().as_usize();
+    assert!(
+        !other.keys.is_empty() && res.data.len() == other.keys.len(),
+        "blind-rotation key dimensions differ"
+    );
+    let n = module.n();
+    let layout = other.ggsw_layout();
+    assert!(
+        layout.n.as_usize() == n
+            && other.keys.iter().all(|key| key.ggsw_layout() == layout)
+            && res.data.iter().all(|key| key.ggsw_layout() == layout),
+        "blind-rotation key layout or module degree mismatch"
+    );
+    assert!(
+        scratch.available() >= blind_rotation_key_prepare_tmp_bytes_reference(module, other),
+        "blind_rotation_key_prepare: insufficient scratch"
+    );
 
     for (a, b) in res.data.iter_mut().zip(other.keys.iter()) {
         module.ggsw_prepare(a, b, &mut scratch.borrow());
@@ -51,8 +65,8 @@ pub fn blind_rotation_key_prepare_reference<BE>(
         let mut buf: ScalarZnx<AlignedBuf, i64> =
             ScalarZnx::from_data(alloc_aligned::<u8>(ScalarZnx::<AlignedBuf, i64>::bytes_of(n, 1)), n, 1);
         (0..n << 1).for_each(|i| {
-            let mut res: SvpPPolOwned<BE> = module.svp_ppol_alloc(module.n(), 1, PrepareHint::Reuse);
-            set_xai_plus_y(module, i, 0, &mut res, &mut buf);
+            let mut res: SvpPPolOwned<BE> = module.svp_ppol_alloc(n, 1, PrepareHint::Reuse);
+            prepare_monomial(module, i, &mut res, &mut buf);
             x_pow_a.push(res);
         });
         res.x_pow_a = Some(x_pow_a);
@@ -76,7 +90,7 @@ pub trait BlindRotationKeyPreparedFactoryReference<BRA: BlindRotationAlgo, BE: B
     );
 }
 
-impl<BE: Backend<ZnxWord = i64>> BlindRotationKeyPreparedFactoryReference<CGGI, BE> for Module<BE>
+impl<BE: Backend<ZnxWord = i64> + BlindRotationDeclare> BlindRotationKeyPreparedFactoryReference<CGGI, BE> for Module<BE>
 where
     Module<BE>: GGSWPreparedFactory<BE> + SvpPPolAlloc<BE> + SvpPPolPrepare<BE>,
 {

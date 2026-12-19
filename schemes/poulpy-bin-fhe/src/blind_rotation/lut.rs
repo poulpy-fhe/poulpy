@@ -1,5 +1,7 @@
 use poulpy_core::api::TransferInto;
-use poulpy_core::layouts::{Base2K, Degree, GLWE, GLWEAlloc, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision};
+use poulpy_core::layouts::{Base2K, Degree, GLWE, GLWEAlloc, GLWEInfos, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision};
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::{Backend, EncodedRole, Module, VecZnxToBackendMut};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Data, ZnxWord};
 
 /// Specifies in which direction the LUT is rotated by the LWE constant term
@@ -99,7 +101,7 @@ impl LookupTableInfos for LookUpTableLayout {
 /// ## Invariants
 ///
 /// - `data` is non-empty; its length equals `extension_factor`.
-/// - All `VecZnx` elements share the same `n`, `base2k`, and `size`.
+/// - All polynomials have the same `n` and `base2k` and store exactly `ceil(k / base2k)` limbs.
 /// - `drift` records the half-step pre-rotation applied during encoding.
 pub struct LookupTable<D: Data, W: ZnxWord> {
     pub(crate) data: Vec<GLWE<D, W>>,
@@ -195,10 +197,16 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
 
     /// Encodes the function `f` into this lookup table using the given module.
     ///
-    /// Delegates to [`LookupTableFactory::lookup_table_set`].
+    /// Delegates to [`LookupTableFactory::lookup_table_set`], including its scaled sample bound.
     ///
     /// `k` is the number of message bits to encode (e.g., `1` for a binary
     /// outcome, `res.base2k * res.size()` for the full precision).
+    ///
+    /// # Panics
+    ///
+    /// Radix width must be in `1..=62` and `k` in `1..=self.base2k * self.size()`. The nonzero sample count
+    /// must divide the domain size and cannot exceed the module degree. Every
+    /// polynomial must match the layout and have no spare limbs.
     pub fn set<M>(&mut self, module: &M, k: usize, f: &[i64])
     where
         M: LookupTableFactory<D, W>,
@@ -237,17 +245,6 @@ where
     }
 }
 
-pub(crate) trait DivRound {
-    fn div_round(self, rhs: Self) -> Self;
-}
-
-impl DivRound for usize {
-    #[inline]
-    fn div_round(self, rhs: Self) -> Self {
-        (self + rhs / 2) / rhs
-    }
-}
-
 impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     /// Coefficient-domain polynomials available to backend execution overrides.
     pub fn polynomials(&self) -> &[GLWE<D, W>] {
@@ -267,5 +264,54 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     /// Records the half-step pre-rotation applied by a backend encoding override.
     pub fn set_drift(&mut self, drift: usize) {
         self.drift = drift;
+    }
+}
+
+fn check_radix(base2k: usize) {
+    assert!((1..=62).contains(&base2k), "lookup table radix must be in 1..=62");
+}
+
+// The generator and the encoder must allow the same magnitude after alignment to the final limb.
+pub(crate) fn lookup_table_scale(base2k: usize, k: usize) -> (i64, u64) {
+    check_radix(base2k);
+    let shift = (base2k - k % base2k) % base2k;
+    (1i64 << shift, 1u64 << (62 - shift))
+}
+
+impl<D: Data, W: ZnxWord> LookupTable<D, W> {
+    // Backend overrides can replace individual polynomials through polynomials_mut.
+    pub(crate) fn check_layout(&self, n: usize) {
+        check_radix(self.base2k.as_usize());
+        assert!(self.k.as_usize() > 0, "lookup table precision must be positive");
+        assert!(
+            self.data.iter().all(|poly| poly.n().as_usize() == n
+                && poly.rank() == Rank(0)
+                && poly.base2k() == self.base2k
+                && poly.k() == self.k
+                && poly.size() == poly.max_size()),
+            "lookup table polynomial layout differs from the table or module"
+        );
+    }
+
+    #[cfg(feature = "capture")]
+    /// Import a table built before the run, in its final rotated order.
+    /// The verifier rebuilds it with the agreed layout, samples, direction and drift
+    /// before making the same declaration. Do not redeclare an in-run factory result.
+    ///
+    /// # Panics
+    ///
+    /// Refuses a radix width outside `1..=62`, zero precision, spare limbs or a mismatch
+    /// in layout or module degree before declaring any column.
+    pub fn declare<B: Backend<OwnedBuf = D, ZnxWord = W>>(&mut self, module: &Module<B>) {
+        self.check_layout(module.n());
+        for poly in &mut self.data {
+            B::declare_encoded(
+                module,
+                EncodedRole::Constant,
+                self.base2k.into(),
+                &mut VecZnxToBackendMut::<B>::to_backend_mut(poly.data_mut()),
+                0,
+            );
+        }
     }
 }

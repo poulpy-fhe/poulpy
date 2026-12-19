@@ -17,7 +17,7 @@ use crate::{
         GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyCompressedAlloc, GLWECompressedAlloc, GLWELayout,
         GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEPublicKey, GLWEPublicKeyAlloc, GLWEPublicKeyCompressedAlloc, GLWESecret,
         GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKeyAlloc, GLWESwitchingKeyCompressedAlloc, GLWETensorKeyAlloc, LWEAlloc,
-        LWEPlaintextAlloc, LWESecret, LWESecretAlloc, Rank, TorusPrecision,
+        LWEPlaintextAlloc, LWESecret, LWESecretAlloc, Rank, SetK, Statement, TorusPrecision,
         prepared::{GLWEPublicKeyPrepared, GLWESecretPrepared},
     },
     test_suite::refusal::{assert_refused_untouched, glwe_state},
@@ -140,17 +140,31 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     // glwe_encrypt_sk, glwe_encrypt_zero_sk and glwe_encrypt_sk_with_mask; the degrees of the first two are pinned by
     // test_glwe_encrypt_degree_mismatch.
     let mut ct = module.glwe_alloc_from_infos::<_, Rg>(&glwe_layout(n, base2k, 2, 1));
+    ct.noise = crate::component_noise::fresh_sk_noise(LAW, &ct);
     let bytes: usize = module.glwe_encrypt_sk_tmp_bytes(&ct);
     let short = "scratch.available() < GLWE::encrypt_sk_tmp_bytes";
-    for (bytes, message, rank) in [(bytes, RANK, 2), (bytes - 1, short, 1)] {
-        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
-            module.glwe_encrypt_sk(r, &pt(n), &sk(n, rank), xe, xa, s)
-        });
+    let plain = pt(n);
+    let wide = module.glwe_plaintext_alloc_from_infos::<_, Rg>(&glwe_layout(n, base2k, 4, 0));
+    let wide_bytes = module.glwe_encrypt_sk_with_plaintext_tmp_bytes(&ct, &wide);
+    let mut overfull = pt(n);
+    overfull.set_k(TorusPrecision(2 * base2k.as_u32() + 1));
+    let pt_short = "plaintext precision exceeds storage";
+    let overfull_bytes = module.glwe_encrypt_sk_with_plaintext_tmp_bytes(&ct, &overfull);
+    let cases = [(bytes, RANK, 2, &plain), (bytes - 1, short, 1, &plain)];
+    for (bytes, message, rank, _) in cases {
         assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
             module.glwe_encrypt_zero_sk(r, &sk(n, rank), xe, xa, s)
         });
+    }
+    for (bytes, message, rank, input) in cases
+        .into_iter()
+        .chain([(wide_bytes - 1, short, 1, &wide), (overfull_bytes, pt_short, 1, &overfull)])
+    {
+        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
+            module.glwe_encrypt_sk(r, input, &sk(n, rank), xe, xa, s)
+        });
         assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
-            module.glwe_encrypt_sk_with_mask(r, &pt(n), &sk(n, rank), xe, s)
+            module.glwe_encrypt_sk_with_mask(r, input, &sk(n, rank), xe, s)
         });
     }
     if let Some(half) = half {
@@ -161,20 +175,60 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
         }
     }
 
-    // glwe_compressed_encrypt_sk and glwe_compressed_encrypt_zero_sk
-    let layout = glwe_layout(n, base2k, 2, 1);
-    let mut ct = module.glwe_compressed_alloc_from_infos::<_, Rg>(&layout);
-    let bytes: usize = module.glwe_compressed_encrypt_sk_tmp_bytes(&layout);
-    let short = "scratch.available() < GLWECompressedEncryptSk::glwe_compressed_encrypt_sk_tmp_bytes";
-    for (bytes, message, rank) in [(bytes, RANK, 2), (bytes - 1, short, 1)] {
+    let other_radix = if base2k == Base2K(8) { Base2K(16) } else { Base2K(8) };
+    let other = module.glwe_plaintext_alloc_from_infos::<_, Rg>(&glwe_layout(n, other_radix, 2, 0));
+    assert_refused_untouched(
+        module,
+        "the plaintext base2k differs",
+        bytes,
+        &mut ct,
+        glwe_state::<BE, Rg>,
+        |r, xe, xa, s| module.glwe_encrypt_sk(r, &other, &sk(n, 1), xe, xa, s),
+    );
+    ct.set_k(TorusPrecision(2 * base2k.as_u32() + 1));
+    ct.set_statement(Some(Statement::from(&b"test"[..])));
+    assert_refused_untouched(
+        module,
+        "ciphertext precision exceeds storage",
+        module.glwe_encrypt_sk_tmp_bytes(&ct),
+        &mut ct,
+        |r| (glwe_state::<BE, Rg>(r), r.statement().cloned()),
+        |r, xe, xa, s| module.glwe_encrypt_zero_sk(r, &sk(n, 1), xe, xa, s),
+    );
+    for (radix, k) in [(Base2K(63), 1), (base2k, 0)] {
+        let invalid = glwe_layout(n, radix, k, 1);
+        let mut ordinary = module.glwe_alloc_from_infos::<_, Rg>(&invalid);
+        let mut compressed = module.glwe_compressed_alloc_from_infos::<_, Rg>(&invalid);
+        ordinary.set_statement(Some(Statement::from(&b"test"[..])));
+        compressed.set_statement(ordinary.statement().cloned());
+        let message = "GLWE encryption requires";
         assert_refused_untouched(
             module,
             message,
-            bytes,
-            &mut ct,
-            |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, rank), [1u8; 32].into(), xe, s),
+            module.glwe_encrypt_sk_tmp_bytes(&invalid),
+            &mut ordinary,
+            |r| (glwe_state::<BE, Rg>(r), r.statement().cloned()),
+            |r, xe, xa, s| module.glwe_encrypt_zero_sk(r, &sk(n, 1), xe, xa, s),
         );
+        assert_refused_untouched(
+            module,
+            message,
+            module.glwe_compressed_encrypt_sk_tmp_bytes(&invalid),
+            &mut compressed,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, 1), [1; 32].into(), xe, s),
+        );
+    }
+    // glwe_compressed_encrypt_sk and glwe_compressed_encrypt_zero_sk
+    let layout = glwe_layout(n, base2k, 2, 1);
+    let mut ct = module.glwe_compressed_alloc_from_infos::<_, Rg>(&layout);
+    ct.noise = crate::component_noise::fresh_sk_noise(LAW, &ct);
+    let bytes: usize = module.glwe_compressed_encrypt_sk_tmp_bytes(&layout);
+    let short = "scratch.available() < GLWECompressedEncryptSk::glwe_compressed_encrypt_sk_tmp_bytes";
+    let wide_bytes = module.glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes(&layout, &wide);
+    let overfull_bytes = module.glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes(&layout, &overfull);
+    let cases = [(bytes, RANK, 2, &plain), (bytes - 1, short, 1, &plain)];
+    for (bytes, message, rank, _) in cases {
         assert_refused_untouched(
             module,
             message,
@@ -182,6 +236,19 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             &mut ct,
             |r| r.clone(),
             |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, rank), [1u8; 32].into(), xe, s),
+        );
+    }
+    for (bytes, message, rank, input) in cases
+        .into_iter()
+        .chain([(wide_bytes - 1, short, 1, &wide), (overfull_bytes, pt_short, 1, &overfull)])
+    {
+        assert_refused_untouched(
+            module,
+            message,
+            bytes,
+            &mut ct,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, input, &sk(n, rank), [1u8; 32].into(), xe, s),
         );
     }
     if let Some(half) = half {
@@ -309,6 +376,8 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     let layout = glwe_layout(n, base2k, 2, 1);
     let mut pk: GLWEPublicKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_public_key_alloc_from_infos(&layout);
     let mut pk_compressed = module.glwe_public_key_compressed_alloc_from_infos::<_, Rg>(&layout);
+    pk.noise = crate::component_noise::fresh_sk_noise(LAW, &pk);
+    pk_compressed.noise = pk.noise.clone();
     let pk_state =
         |pk: &GLWEPublicKey<BE::OwnedBuf, BE::ZnxWord, Rg>| (BE::to_host_bytes(pk.data.data()), pk.noise.clone(), pk.dist);
     let bytes: usize = module.glwe_public_key_generate_tmp_bytes(&layout);

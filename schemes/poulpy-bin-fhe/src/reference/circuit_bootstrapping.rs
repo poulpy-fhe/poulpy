@@ -3,31 +3,32 @@
 //! Plan preparation constructs its LUT on the host, then uploads it through the LUT factory.
 use crate::{
     blind_rotation::{
-        BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyInfos, BlindRotationKeyLayout,
-        BlindRotationKeyPreparedFactory, LookUpTableLayout, LookUpTableRotationDirection, LookupTable, LookupTableFactory,
+        BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookUpTableLayout,
+        LookUpTableRotationDirection, LookupTable, LookupTableFactory, lookup_table_scale,
     },
+    check_mask_precision,
     circuit_bootstrapping::{
         CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan,
         CircuitBootstrappingPlanLayout,
         circuit::{CircuitBootstrappingExecutionConfig, CircuitBootstrappingOutput},
-        circuit_bootstrapping_log_gap_in,
+        circuit_bootstrapping_log_gap_in, circuit_bootstrapping_lut_shape,
     },
 };
 use itertools::Itertools;
 use poulpy_core::{
-    Distribution, GGSWExpandRows, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECopy, GLWEPack, GLWERotate,
-    GLWETensorKeyEncryptSk, GLWETrace, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
+    GGSWExpandRows, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECopy, GLWEPack, GLWERotate, GLWETensorKeyEncryptSk, GLWETrace,
+    GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::GLWEAlloc,
     layouts::{
-        GGLWEInfos, GGLWELayout, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEAutomorphismKeyLayout, GLWEInfos,
-        GLWELayout, GLWESecretToBackendRef, GLWETensorKeyLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
-        LWEInfos, LWESecretToBackendRef, LWEToBackendRef, ModuleCoreAlloc, prepared::GGLWEToGGSWKeyPreparedToBackendRef,
+        GGLWEInfos, GGLWELayout, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWELayout,
+        GLWESecretToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LWESecretToBackendRef,
+        LWEToBackendRef, ModuleCoreAlloc, prepared::GGLWEToGGSWKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
     api::{ModuleLogN, ModuleN},
-    layouts::{Backend, Module, ScratchArena},
+    layouts::{Backend, Data, Module, ScratchArena, ZnxWord},
     source::Source,
 };
 use std::collections::HashMap;
@@ -90,55 +91,41 @@ where
 }
 /// Refuses, before the first key's encryption writes the scratch, what any of the three key encryptions of
 /// [`circuit_bootstrapping_key_encrypt_sk_reference`] would refuse later.
-pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks<A, S0, S1>(res: &A, sk_lwe: &S0, sk_glwe: &S1)
-where
-    A: CircuitBootstrappingKeyInfos,
-    S0: GetDistribution + LWEInfos,
-    S1: GLWEInfos + GetDistribution,
-{
-    let brk_infos: &BlindRotationKeyLayout = &res.brk_infos();
-    let atk_infos: &GLWEAutomorphismKeyLayout = &res.atk_infos();
-    let tsk_infos: &GLWETensorKeyLayout = &res.tsk_infos();
-
+pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks(
+    n: usize,
+    res: &CircuitBootstrappingKey<impl Data, impl BlindRotationAlgo, impl ZnxWord>,
+    sk_lwe: &(impl GetDistribution + LWEInfos),
+    sk_glwe: &(impl GLWEInfos + GetDistribution),
+) {
+    super::blind_rotation::check_key_encryption(n, res.brk.keys(), sk_lwe, sk_glwe);
+    let atk = res.atk_infos();
+    let tsk = res.tsk_infos();
     assert!(
-        sk_lwe.n() == brk_infos.n_lwe(),
-        "the LWE secret dimension differs from the blind rotation key's"
-    );
-    assert!(
-        sk_glwe.n() == brk_infos.n_glwe(),
-        "the GLWE secret degree differs from the blind rotation key's"
-    );
-    assert!(
-        sk_glwe.n() == atk_infos.n(),
+        sk_glwe.n() == atk.n(),
         "the GLWE secret degree differs from the automorphism key's"
     );
+    assert!(sk_glwe.n() == tsk.n(), "the GLWE secret degree differs from the tensor key's");
     assert!(
-        sk_glwe.n() == tsk_infos.n(),
-        "the GLWE secret degree differs from the tensor key's"
-    );
-    assert!(
-        sk_glwe.rank() == brk_infos.rank(),
-        "the GLWE secret rank differs from the blind rotation key's"
-    );
-    assert!(
-        sk_glwe.rank() == atk_infos.rank(),
+        sk_glwe.rank() == atk.rank(),
         "the GLWE secret rank differs from the automorphism key's"
     );
     assert!(
-        sk_glwe.rank() == tsk_infos.rank(),
+        sk_glwe.rank() == tsk.rank(),
         "the GLWE secret rank differs from the tensor key's"
     );
+    // The scratch query uses one layout per component, including a one-limb blind-rotation digit.
     assert!(
-        sk_glwe.dist() != &Distribution::NONE,
-        "glwe secret distribution is NONE (have you prepared the key?)"
+        res.brk.ggsw_layout() == res.brk_infos().ggsw_layout(),
+        "blind rotation key digit width differs from its radix"
     );
     assert!(
-        matches!(
-            sk_lwe.dist(),
-            Distribution::BinaryBlock(_) | Distribution::BinaryFixed(_) | Distribution::BinaryProb(_) | Distribution::ZERO
-        ),
-        "invalid GLWESecret distribution: must be BinaryBlock, BinaryFixed or BinaryProb (or ZERO for debugging)"
+        res.atk
+            .iter()
+            .all(|(p, key)| p & 1 == 1 && key.gglwe_layout() == atk.gglwe_layout()),
+        "invalid automorphism key element or layout"
     );
+    check_mask_precision(&atk);
+    check_mask_precision(&tsk);
 }
 pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
     module: &M,
@@ -159,32 +146,29 @@ pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
         + GLWESecretPreparedFactory<BE>
         + ModuleN,
 {
-    let brk_infos: &BlindRotationKeyLayout = &res.brk_infos();
-    circuit_bootstrapping_key_encrypt_sk_checks(res, sk_lwe, sk_glwe);
+    circuit_bootstrapping_key_encrypt_sk_checks(module.n(), res, sk_lwe, sk_glwe);
+    let bytes = circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(module, &*res);
     assert!(
-        scratch.available() >= circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(module, &*res),
+        scratch.available() >= bytes,
         "circuit_bootstrapping_key_encrypt_sk: insufficient scratch"
     );
+    scratch.with_wipe(bytes, |scratch| {
+        let gal_els: Vec<i64> = res.atk.keys().sorted().copied().collect();
+        for p in gal_els {
+            let atk = res.atk.get_mut(&p).unwrap();
+            module.glwe_automorphism_key_encrypt_sk(atk, p, sk_glwe, source_xe, source_xa, scratch);
+        }
 
-    let gal_els: Vec<i64> = res.atk.keys().sorted().copied().collect();
-    for p in gal_els {
-        let atk = res.atk.get_mut(&p).unwrap();
-        module.glwe_automorphism_key_encrypt_sk(atk, p, sk_glwe, source_xe, source_xa, scratch);
-    }
+        {
+            let (mut sk_glwe_prepared, mut op_scratch) = scratch
+                .borrow()
+                .take_glwe_secret_prepared_scratch(sk_glwe.n(), sk_glwe.rank());
+            module.glwe_secret_prepare(&mut sk_glwe_prepared, sk_glwe);
 
-    {
-        let (mut sk_glwe_prepared, mut op_scratch) = scratch
-            .borrow()
-            .take_glwe_secret_prepared_scratch(sk_glwe.n(), brk_infos.rank());
-        module.glwe_secret_prepare(&mut sk_glwe_prepared, sk_glwe);
-
-        module.blind_rotation_key_encrypt_sk(&mut res.brk, sk_lwe, &sk_glwe_prepared, source_xe, source_xa, &mut op_scratch);
-    }
-    module.glwe_tensor_key_encrypt_sk(&mut res.tsk, sk_glwe, source_xe, source_xa, scratch);
-
-    scratch.wipe(circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(
-        module, &*res,
-    ));
+            module.blind_rotation_key_encrypt_sk(&mut res.brk, sk_lwe, &sk_glwe_prepared, source_xe, source_xa, &mut op_scratch);
+        }
+        module.glwe_tensor_key_encrypt_sk(&mut res.tsk, sk_glwe, source_xe, source_xa, scratch);
+    });
 }
 pub fn circuit_bootstrapping_key_prepare_tmp_bytes_reference<A, M, BRA, BE>(module: &M, infos: &A) -> usize
 where
@@ -216,9 +200,20 @@ pub fn circuit_bootstrapping_key_prepare_reference<M, BRA, BE>(
         other.atk.len(),
         "circuit-bootstrap automorphism key count mismatch"
     );
+    let atk = other.atk_infos().gglwe_layout();
     assert!(
-        res.atk.keys().all(|p| other.atk.contains_key(p)),
+        atk.n == other.brk.n() && other.tsk.n() == other.brk.n(),
+        "circuit-bootstrap key degrees differ"
+    );
+    assert!(
+        res.atk
+            .iter()
+            .all(|(p, key)| key.gglwe_layout() == atk && other.atk.get(p).is_some_and(|src| src.gglwe_layout() == atk)),
         "circuit-bootstrap automorphism keys mismatch"
+    );
+    assert!(
+        scratch.available() >= circuit_bootstrapping_key_prepare_tmp_bytes_reference::<_, M, BRA, BE>(module, other),
+        "circuit_bootstrapping_key_prepare: insufficient scratch"
     );
     res.brk.prepare(module, &other.brk, scratch);
     module.gglwe_to_ggsw_key_prepare(&mut res.tsk, &other.tsk, scratch);
@@ -334,10 +329,7 @@ where
     R: GGSWInfos,
     M: GLWEAlloc + ModuleN + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64> + LookupTableFactory<BE::OwnedBuf, i64>,
 {
-    assert!(
-        extension_factor.is_power_of_two(),
-        "extension_factor must be a non-zero power of two"
-    );
+    let shape = circuit_bootstrapping_lut_shape(res_infos, log_domain, extension_factor);
     assert_eq!(res_infos.n(), key.brk.n());
     assert_eq!(res_infos.n().as_usize(), module.n());
     assert_eq!(res_infos.rank(), key.brk.rank());
@@ -348,38 +340,22 @@ where
     poulpy_core::layouts::assert_key_covers("circuit_bootstrapping", res_infos.k(), &key.tsk);
     let res_base2k = res_infos.base2k().as_usize();
     let dnum_res = res_infos.dnum().as_usize();
-    assert!(
-        dnum_res > 0,
-        "circuit-bootstrap output must have at least one decomposition row"
-    );
-    let alpha = dnum_res.next_power_of_two();
     let to_exponent = matches!(output, CircuitBootstrappingOutput::Exponent { .. });
-
-    validate_lut_coefficients(to_exponent, res_base2k, dnum_res, log_domain);
-
-    let domain = 1usize
-        .checked_shl(log_domain as u32)
-        .expect("circuit-bootstrap domain overflows usize");
-    let f_len = domain
-        .checked_mul(alpha)
-        .expect("circuit-bootstrap LUT length overflows usize");
-    assert!(
-        f_len <= module.n(),
-        "circuit-bootstrap LUT length exceeds the polynomial degree"
-    );
-    let mut f = vec![0i64; f_len];
     let lut_precision = res_base2k
         .checked_mul(dnum_res)
         .expect("circuit-bootstrap LUT precision overflows usize");
+    let (_, bound) = lookup_table_scale(key.brk.base2k().as_usize(), lut_precision);
+    validate_lut_coefficients(to_exponent, res_base2k, dnum_res, shape.domain, bound);
+    let mut f = vec![0i64; shape.len];
 
     if to_exponent {
         (0..dnum_res).for_each(|i| {
             f[i] = 1 << (res_base2k * (dnum_res - 1 - i));
         });
     } else {
-        (0..domain).for_each(|j| {
+        (0..shape.domain).for_each(|j| {
             (0..dnum_res).for_each(|i| {
-                f[j * alpha + i] = j as i64 * (1 << (res_base2k * (dnum_res - 1 - i)));
+                f[j * shape.alpha + i] = j as i64 * (1 << (res_base2k * (dnum_res - 1 - i)));
             });
         });
     }
@@ -398,22 +374,12 @@ where
         lut.set_rotation_direction(LookUpTableRotationDirection::Right);
     }
 
-    let gap = 2 * lut.drift / lut.extension_factor();
-    assert!(
-        gap > 0,
-        "circuit-bootstrap LUT domain exceeds the available polynomial domain"
-    );
-    let log_gap_in = (usize::BITS - (gap * alpha - 1).leading_zeros()) as usize;
-    debug_assert_eq!(
-        log_gap_in,
-        circuit_bootstrapping_log_gap_in(res_infos, log_domain, extension_factor)
-    );
     CircuitBootstrappingPlan {
         lut,
         output_layout: res_infos.ggsw_layout(),
         output,
         log_domain,
-        log_gap_in,
+        log_gap_in: shape.log_gap_in,
         extension_factor,
         key_layout: crate::circuit_bootstrapping::CircuitBootstrappingKeyLayout {
             brk_layout: key.brk_infos(),
@@ -424,22 +390,15 @@ where
     }
 }
 
-fn validate_lut_coefficients(to_exponent: bool, res_base2k: usize, dnum_res: usize, log_domain: usize) {
+fn validate_lut_coefficients(to_exponent: bool, res_base2k: usize, dnum_res: usize, domain: usize, bound: u64) {
     let coefficient_exponent = res_base2k
         .checked_mul(dnum_res.saturating_sub(1))
         .expect("LUT coefficient exponent overflows usize");
+    // Compare before shifting so the largest generated sample cannot overflow even in release.
+    let multiplier = if to_exponent { 1 } else { domain - 1 };
     assert!(
-        dnum_res == 0 || coefficient_exponent < i64::BITS as usize,
-        "LUT coefficient overflow: res_base2k={res_base2k} * (dnum_res-1)={} >= {} bits",
-        dnum_res.saturating_sub(1),
-        i64::BITS,
-    );
-    let scaled_exponent = log_domain
-        .checked_add(coefficient_exponent)
-        .expect("LUT scaled coefficient exponent overflows usize");
-    assert!(
-        to_exponent || scaled_exponent < i64::BITS as usize,
-        "LUT coefficient overflow: log_domain={log_domain} + res_base2k*(dnum_res-1) would exceed i64"
+        coefficient_exponent < i64::BITS as usize && multiplier as u64 <= bound >> coefficient_exponent,
+        "LUT coefficient overflow after alignment to the blind rotation radix"
     );
 }
 
@@ -961,12 +920,12 @@ mod tests {
 
     #[test]
     fn exponent_lut_does_not_apply_constant_message_scaling_bound() {
-        validate_lut_coefficients(true, 20, 3, 24);
+        validate_lut_coefficients(true, 20, 3, 1 << 24, 1 << 62);
     }
 
     #[test]
     #[should_panic(expected = "LUT coefficient overflow")]
     fn constant_lut_rejects_message_scaling_overflow() {
-        validate_lut_coefficients(false, 20, 3, 24);
+        validate_lut_coefficients(false, 20, 3, 1 << 24, 1 << 62);
     }
 }
