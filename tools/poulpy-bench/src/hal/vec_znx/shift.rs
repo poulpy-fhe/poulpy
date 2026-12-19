@@ -23,7 +23,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_lsh_tmp_bytes(sweep.size));
 
@@ -49,7 +49,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_lsh_tmp_bytes(sweep.size));
 
@@ -77,7 +77,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_rsh_tmp_bytes(sweep.size));
 
@@ -103,7 +103,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_rsh_tmp_bytes(sweep.size));
 
@@ -131,7 +131,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_lsh_tmp_bytes(sweep.size));
 
@@ -160,7 +160,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_lsh_tmp_bytes(sweep.size));
 
@@ -189,7 +189,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_rsh_tmp_bytes(sweep.size));
 
@@ -218,7 +218,7 @@ where
 
     let base2k: usize = 50;
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_rsh_tmp_bytes(sweep.size));
 

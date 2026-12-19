@@ -107,7 +107,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVScaledTraceImpl + GBFVMulImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE> + GLWEKeyswitch<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0xB7);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0xB7);
     let n: usize = module.n();
     let setup: GBFVBootstrappingSetup<BE> = keys_test_setup(module, 32);
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
@@ -175,7 +175,7 @@ where
     keyswitch_into(module, &mut sparse, &ct, &keys.dense_to_sparse);
     // The sparse secret is the first draw of its source, after the keys under the dense secret.
     let mut sparse_raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
-    module.glwe_secret_fill_ternary_hw(&mut sparse_raw, 32, &mut SeedRole::SparseSecret.source(KEYS_TAG));
+    module.glwe_secret_fill_ternary_hw(&mut sparse_raw, 32, &mut SeedRole::SparseSecret.source(module, KEYS_TAG));
     let mut sparse_sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
     module.glwe_secret_prepare(&mut sparse_sk, &sparse_raw);
     assert_decrypts_to(
@@ -222,7 +222,7 @@ where
             SeedRole::AutomorphismKeyError,
             SeedRole::AutomorphismKeyMask,
         ];
-        let [mut xs, mut xe, mut xa] = roles.map(|role| role.source(0x3A));
+        let [mut xs, mut xe, mut xa] = roles.map(|role| role.source(module, 0x3A));
         let Err(err) = with_scratch::<BE, _>(bytes, |scratch| {
             setup.generate_keys(module, sk, keys_layout, &mut xs, &mut xe, &mut xa, scratch)
         }) else {
@@ -232,7 +232,7 @@ where
         for (role, source) in roles.into_iter().zip([&mut xs, &mut xe, &mut xa]) {
             assert_eq!(
                 source.new_public_seed(),
-                role.source(0x3A).new_public_seed(),
+                role.source(module, 0x3A).new_public_seed(),
                 "{message}: drew from a source"
             );
         }

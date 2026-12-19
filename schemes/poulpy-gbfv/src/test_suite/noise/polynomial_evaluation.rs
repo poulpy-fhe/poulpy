@@ -236,7 +236,7 @@ where
     BE: GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x18);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x18);
     for (index, (label, t0, t)) in TestModuli::digit_removal().iter().enumerate() {
         let p: &UBig = t0.characteristic();
         let q: UBig = p * p;
@@ -353,7 +353,7 @@ where
     BE: GBFVPolynomialEvaluationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVPolynomialEvaluationOps<BE> + GBFVPolynomialPreparedFactory<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x19);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x19);
     let [(_, t0, t), (_, other_t0, other_t)] = TestModuli::digit_removal();
     let case: DigitRemovalCase<BE> = DigitRemovalCase::new(module, &t0, &t, 950, &mut sources);
     let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
@@ -582,7 +582,7 @@ where
             let sk = module.secret(&layout, tag);
             let tsk = module.tensor_key(&layout, tag, POLY_K + plain.prepared.t_k().as_usize());
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            module.encrypt(&mut ct, &pt, &plain.prepared, &sk, &mut EncryptionSources::new(tag));
+            module.encrypt(&mut ct, &pt, &plain.prepared, &sk, &mut EncryptionSources::new(module, tag));
             let mut poly: GBFVPolynomialPrepared<BE> = module
                 .prepare_polynomial(&plain.f, Some(&plain.el), Parity::Odd, &plain.prepared)
                 .unwrap();

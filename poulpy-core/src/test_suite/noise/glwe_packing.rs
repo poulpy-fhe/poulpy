@@ -39,9 +39,9 @@ pub fn test_glwe_packing<BE: crate::test_suite::noise::TestBackend + crate::oep:
         + GLWENoise<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source_xs: Source = Source::new([0u8; 32]);
-    let mut source_xe: Source = Source::new([0u8; 32]);
-    let mut source_xa: Source = Source::new([0u8; 32]);
+    let mut source_xs: Source = module.source([0u8; 32]);
+    let mut source_xe: Source = module.source([0u8; 32]);
+    let mut source_xa: Source = module.source([0u8; 32]);
 
     let n: usize = module.n();
     let base2k: usize = params.base2k;

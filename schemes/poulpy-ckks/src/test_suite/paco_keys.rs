@@ -33,7 +33,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{CnvPVecAlloc, ReimNew, ScratchOwnedBorrow},
     layouts::{CyclotomicOrder, HostBytesBackend, Module, Standard, galois_elements_from_rotations},
-    source::Source,
 };
 
 use crate::SlotsKind;
@@ -114,7 +113,7 @@ where
     let mut scratch = alloc_scratch(&params, &module);
 
     // ── Structured secret (Algorithm 1) into a real GLWE secret ────────────
-    let mut source = Source::new([7u8; 32]);
+    let mut source = module.source([7u8; 32]);
     let spec = PaCoSecretSpec::sample(&p, &mut source).unwrap();
     let glwe_infos = params.glwe_layout();
     let mut sk_host = host_module.glwe_secret_alloc_from_infos(&glwe_infos);

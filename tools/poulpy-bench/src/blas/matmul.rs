@@ -345,7 +345,7 @@ where
         let module = Module::<BE>::new(bp.n as u64);
         let client = Module::<BC>::new(bp.n as u64);
         let layout = block_layout::<Rg>(bp);
-        let mut xs = Source::new([0u8; 32]);
+        let mut xs = client.source([0u8; 32]);
         let mut sk_raw = client.glwe_secret_alloc_from_infos(&layout);
         client.glwe_secret_fill_ternary_hw(&mut sk_raw, HW, &mut xs);
         let mut sk = client.glwe_secret_prepared_alloc_from_infos(&layout);
@@ -356,6 +356,8 @@ where
         let prepare = module
             .glwe_tensor_key_prepare_tmp_bytes(&tsk_layout(bp))
             .max(module.glwe_automorphism_key_prepare_tmp_bytes(&atk_layout(bp)));
+        let xe = client.source([2u8; 32]);
+        let xa = client.source([1u8; 32]);
         Self {
             module,
             client,
@@ -363,8 +365,8 @@ where
             sk,
             arena: ScratchOwned::alloc(bytes),
             prepare: ScratchOwned::alloc(prepare),
-            xe: Source::new([2u8; 32]),
-            xa: Source::new([1u8; 32]),
+            xe,
+            xa,
         }
     }
 

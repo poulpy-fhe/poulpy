@@ -76,9 +76,9 @@ where
 
     let module: Module<BE> = Module::<BE>::new(n_glwe.as_u32() as u64);
 
-    let mut source_xs: Source = Source::new([1u8; 32]);
-    let mut source_xa: Source = Source::new([1u8; 32]);
-    let mut source_xe: Source = Source::new([1u8; 32]);
+    let mut source_xs: Source = module.source([1u8; 32]);
+    let mut source_xa: Source = module.source([1u8; 32]);
+    let mut source_xe: Source = module.source([1u8; 32]);
 
     let mut sk_lwe: LWESecret<Vec<u8>, i64> = module.lwe_secret_alloc(n_lwe);
     module.lwe_secret_fill_binary_block(&mut sk_lwe, params.block_size, &mut source_xs);

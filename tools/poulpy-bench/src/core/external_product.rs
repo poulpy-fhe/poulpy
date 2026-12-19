@@ -10,7 +10,6 @@ use poulpy_hal::api::ModuleSynchronize;
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, Module, ScratchOwned},
-    source::Source,
 };
 use std::hint::black_box;
 
@@ -54,7 +53,7 @@ where
     let (glwe_infos, ggsw_infos) = layouts(cp);
 
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut ct_glwe_in = module.glwe_alloc_from_infos(&glwe_infos);
     let mut ct_glwe_out = module.glwe_alloc_from_infos(&glwe_infos);
@@ -104,7 +103,7 @@ pub fn runner_glwe_external_product_assign<BE: Backend<ZnxWord = i64>, M: Measur
     let (glwe_infos, ggsw_infos) = layouts(cp);
 
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut ct_glwe = module.glwe_alloc_from_infos(&glwe_infos);
     let mut ct_ggsw: GGSW<BE::OwnedBuf, i64> = module.ggsw_alloc_from_infos(&ggsw_infos);

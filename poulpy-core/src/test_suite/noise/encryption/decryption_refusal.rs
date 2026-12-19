@@ -64,7 +64,7 @@ pub fn test_decryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
         (bytes, RANK, 2),
         (bytes - 1, "scratch.available() < GLWEDecrypt::glwe_decrypt_tmp_bytes", 1),
     ] {
-        assert_refused_untouched(message, bytes, &mut pt, glwe_state::<BE, Rg>, |pt, _, _, s| {
+        assert_refused_untouched(module, message, bytes, &mut pt, glwe_state::<BE, Rg>, |pt, _, _, s| {
             module.glwe_decrypt(&ct, pt, &secret(n, rank), s)
         });
     }
@@ -90,7 +90,7 @@ pub fn test_decryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
         cases.push((bytes, DEGREES, &ct, (half, 1)));
     }
     for (bytes, message, mask, (sk_n, sk_rank)) in cases {
-        assert_refused_untouched(message, bytes, &mut pt, glwe_state::<BE, Rg>, |pt, _, _, s| {
+        assert_refused_untouched(module, message, bytes, &mut pt, glwe_state::<BE, Rg>, |pt, _, _, s| {
             module.glwe_mask_inner_product(pt, mask, &secret(sk_n, sk_rank), s)
         });
     }
@@ -105,7 +105,7 @@ pub fn test_decryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
         (bytes, "the ciphertext dimension differs from the secret's dimension", n / 2),
         (bytes - 1, "scratch.available() < LWEDecrypt::lwe_decrypt_tmp_bytes", n),
     ] {
-        assert_refused_untouched(message, bytes, &mut lwe_pt, lwe_state, |pt, _, _, s| {
+        assert_refused_untouched(module, message, bytes, &mut lwe_pt, lwe_state, |pt, _, _, s| {
             module.lwe_decrypt(&lwe, pt, &lwe_secret(sk_n), s)
         });
     }
@@ -153,7 +153,7 @@ pub fn test_decryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     }
     for (bytes, message, pt_n, (sk_n, sk_rank), (tensor_n, tensor_rank)) in cases {
         let mut pt = plaintext(pt_n);
-        assert_refused_untouched(message, bytes, &mut pt, plaintext_state, |pt, _, _, s| {
+        assert_refused_untouched(module, message, bytes, &mut pt, plaintext_state, |pt, _, _, s| {
             module.glwe_tensor_decrypt(&tensor, pt, &secret(sk_n, sk_rank), &tensor_secret(tensor_n, tensor_rank), s)
         });
     }
@@ -190,7 +190,7 @@ pub fn test_decryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     }
     for (bytes, message, pt_layout, sk_n) in cases {
         let mut pt = module.glwe_alloc_from_infos::<_, Rg>(&pt_layout);
-        assert_refused_untouched(message, bytes, &mut pt, glwe_state::<BE, Rg>, |pt, _, _, s| {
+        assert_refused_untouched(module, message, bytes, &mut pt, glwe_state::<BE, Rg>, |pt, _, _, s| {
             module.lwe_matrix_decrypt(&matrix, pt, &lwe_secret(sk_n), s)
         });
     }

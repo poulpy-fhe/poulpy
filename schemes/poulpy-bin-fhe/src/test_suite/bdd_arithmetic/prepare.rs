@@ -48,10 +48,10 @@ pub fn test_bdd_prepare<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf = AlignedBu
     let sk_glwe_prep: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let bdd_key_prepared: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source: Source = Source::new([6u8; 32]);
+    let mut source: Source = module.source([6u8; 32]);
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     // GLWE(value)
     let mut c_enc: FheUint<BE::OwnedBuf, u32, BE::ZnxWord> = FheUint::alloc_from_infos(module, &glwe_infos);

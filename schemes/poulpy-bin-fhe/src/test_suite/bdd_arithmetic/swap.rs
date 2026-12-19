@@ -68,8 +68,8 @@ where
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut scratch = setup_scratch(module, &glwe_infos, &ggsw_infos);
 
@@ -132,8 +132,8 @@ where
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut scratch = setup_scratch(module, &glwe_infos, &ggsw_infos);
 
@@ -198,8 +198,8 @@ where
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut scratch = setup_scratch(module, &glwe_infos, &ggsw_infos);
 
@@ -257,8 +257,8 @@ where
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut scratch = setup_scratch(module, &glwe_infos, &ggsw_infos);
 
@@ -315,8 +315,8 @@ where
     let module: &Module<BE> = &test_context.module;
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut scratch = setup_scratch(module, &glwe_infos, &ggsw_infos);
 

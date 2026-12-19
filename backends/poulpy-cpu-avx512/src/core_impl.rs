@@ -1654,7 +1654,6 @@ mod relinearize_tests {
     use poulpy_hal::{
         api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxFillUniformSource, VecZnxFillUniformSourceAll},
         layouts::ScratchOwned,
-        source::Source,
     };
 
     macro_rules! check_relinearize {
@@ -1663,7 +1662,7 @@ mod relinearize_tests {
             fn $name() {
                 for (n, rank) in [(256usize, 1usize), (256, 2), (65536, 1)] {
                     let module = Module::<$be>::new(n as u64);
-                    let mut source = Source::new([41; 32]);
+                    let mut source = module.source([41; 32]);
                     // Whole-limb digits, then widths off the limb boundary, one under a limb and two above.
                     for (base2k, key_base2k, k_digit) in [
                         (52usize, 52usize, 52usize),
@@ -1765,7 +1764,7 @@ mod prepared_tensor_tests {
     #[test]
     fn prepared_tensor_matches_reference() {
         type BE = NTT3x42IfmaRayon;
-        let mut source = Source::new([67; 32]);
+        let mut source = Source::from_prng::<poulpy_cpu_portable::ChaCha8>([67; 32]);
         for (n, rank, base) in [
             (65536usize, 1usize, 52usize),
             (65536, 1, 26),

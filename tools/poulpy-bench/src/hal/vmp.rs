@@ -30,7 +30,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> =
         ScratchOwned::alloc(module.vmp_pmat_prepare_tmp_bytes(sweep.rows, sweep.cols_in, sweep.cols_out, sweep.size));
@@ -62,7 +62,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vmp_apply_dft_tmp_bytes(
         sweep.size,
@@ -100,7 +100,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vmp_apply_dft_to_dft_tmp_bytes(
         sweep.size,
@@ -139,7 +139,7 @@ pub fn runner_vmp_apply_dft_to_dft_add<B: Backend<ZnxWord = i64>, M: Measurement
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vmp_apply_dft_to_dft_add_tmp_bytes(
         sweep.size,

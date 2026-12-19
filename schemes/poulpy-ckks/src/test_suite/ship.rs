@@ -13,7 +13,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use crate::{
@@ -74,7 +73,7 @@ where
     Module<BE>: TestContextModule<BE>,
 {
     let glwe_infos = params.glwe_layout();
-    let mut source = Source::new(seed);
+    let mut source = module.source(seed);
     let mut sk_raw = module.glwe_secret_alloc_from_infos(&glwe_infos);
     module.glwe_secret_fill_ternary_hw(&mut sk_raw, params.hw, &mut source);
     let mut sk_host = host_module.glwe_secret_alloc_from_infos(&glwe_infos);
@@ -113,7 +112,7 @@ where
     let gamma = 2f64.powi(plan.log_gamma() as i32);
     let bases = plan.mux_bases();
 
-    let mut source = Source::new([42u8; 32]);
+    let mut source = _module.source([42u8; 32]);
     let spec = ShipSecretSpec::sample(&plan, &mut source);
     let mut s = vec![0i64; n];
     for &(idx, sign) in spec.support() {
@@ -271,8 +270,8 @@ where
     let (sk_host, _, sk) = gen_sk_with_host(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
 
-    let mut xe = Source::new([21u8; 32]);
-    let mut xa = Source::new([22u8; 32]);
+    let mut xe = module.source([21u8; 32]);
+    let mut xa = module.source([22u8; 32]);
     // Exercise the multi-limb gadget path. On exact backends this also covers
     // the shortened accumulator used when several mux products share one
     // normalization. Then digit widths off a limb boundary, which lay the
@@ -489,7 +488,7 @@ fn ship_bootstrap_case<BE, F, E>(
     let big = CKKSTestParams { k: kk, ..params };
 
     let (sk_dense_host, _, sk_dense) = gen_sk_with_host(&big, module, host_module, [0u8; 32]);
-    let mut source = Source::new([9u8; 32]);
+    let mut source = module.source([9u8; 32]);
     let spec = ShipSecretSpec::sample(&plan, &mut source);
 
     let keys_layout = ShipKeysLayout {
@@ -499,8 +498,8 @@ fn ship_bootstrap_case<BE, F, E>(
         complex,
     };
     let mut scratch = alloc_scratch(&big, module);
-    let mut xe = Source::new([11u8; 32]);
-    let mut xa = Source::new([12u8; 32]);
+    let mut xe = module.source([11u8; 32]);
+    let mut xa = module.source([12u8; 32]);
     let key_set = ShipKeySet::generate::<BE, F>(
         module,
         host_module,
@@ -655,7 +654,7 @@ pub fn test_ship_bootstrap_into_rejects_output_radix<BE, F, E>(
     let kk = plan.raised_k(base2k);
     let big = CKKSTestParams { k: kk, ..params };
     let (sk_dense_host, _, _) = gen_sk_with_host(&big, module, host_module, [0u8; 32]);
-    let spec = ShipSecretSpec::sample(&plan, &mut Source::new([9u8; 32]));
+    let spec = ShipSecretSpec::sample(&plan, &mut module.source([9u8; 32]));
     let keys_layout = ShipKeysLayout {
         mux_dsize: params.dsize,
         tensor_key: big.tsk_layout(),
@@ -671,8 +670,8 @@ pub fn test_ship_bootstrap_into_rejects_output_radix<BE, F, E>(
         &spec,
         &sk_dense_host,
         &keys_layout,
-        &mut Source::new([11u8; 32]),
-        &mut Source::new([12u8; 32]),
+        &mut module.source([11u8; 32]),
+        &mut module.source([12u8; 32]),
         &mut scratch.borrow(),
     )
     .unwrap();

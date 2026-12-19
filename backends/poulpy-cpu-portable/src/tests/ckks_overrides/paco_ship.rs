@@ -29,7 +29,6 @@ use poulpy_cpu_oracle::FFT64Oracle;
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
     layouts::{Backend, HostBytesBackend, Module, ScratchArena, ScratchOwned, Standard, VecZnxDftBackendMut},
-    source::Source,
 };
 use std::{
     collections::HashMap,
@@ -580,14 +579,14 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
     let mut scratch = alloc_scratch::<_, Standard>(&params, &module_ref);
 
     let (sk_dense_raw, sk_dense) = gen_sk_with_raw(&params, &module_ref, &host, [21u8; 32]);
-    let spec = PaCoSecretSpec::sample(&plan, &mut Source::new([22u8; 32])).unwrap();
+    let spec = PaCoSecretSpec::sample(&plan, &mut module_ref.source([22u8; 32])).unwrap();
     let glwe_infos = params.glwe_layout();
     let mut sk_paco_host = host.glwe_secret_alloc_from_infos(&glwe_infos);
     spec.fill_glwe_secret(&plan, &mut sk_paco_host).unwrap();
     let mut sk_paco_raw = module_ref.glwe_secret_alloc_from_infos(&sk_paco_host);
     sk_paco_host.transfer_into(&mut sk_paco_raw);
 
-    let (mut xa, mut xe) = (Source::new([1u8; 32]), Source::new([2u8; 32]));
+    let (mut xa, mut xe) = (module_ref.source([1u8; 32]), module_ref.source([2u8; 32]));
     let mut rotation_keys = HashMap::new();
     for element in plan.galois_elements() {
         let mut atk = module_ref.glwe_automorphism_key_alloc_from_infos(&params.atk_layout());
@@ -671,7 +670,7 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
     // A destination holding other digits, so a write or a refused call that writes shows.
     let dirty = || -> Out {
         let mut out = module_test.ckks_ciphertext_alloc(ctx.base2k(), out_k);
-        module_test.glwe_fill_from_source(&mut out, &mut Source::new([5u8; 32]));
+        module_test.glwe_fill_from_source(&mut out, &mut module_ref.source([5u8; 32]));
         out
     };
     let out = dirty();
@@ -864,7 +863,7 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
     let (sk_raw, sk) = gen_sk_with_raw(&big, &module_test, &host, [0u8; 32]);
     let mut sk_host = host.glwe_secret_alloc_from_infos(&big.glwe_layout());
     sk_raw.transfer_into(&mut sk_host);
-    let spec = ShipSecretSpec::sample(&plan, &mut Source::new([9u8; 32]));
+    let spec = ShipSecretSpec::sample(&plan, &mut module_ref.source([9u8; 32]));
     let gamma = 2f64.powi(plan.log_gamma() as i32);
     let hooks = [&SHIP_MASKING_CALLS, &SHIP_MUX_CALLS];
 
@@ -888,8 +887,8 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             &spec,
             &sk_host,
             &keys_layout,
-            &mut Source::new([11u8; 32]),
-            &mut Source::new([12u8; 32]),
+            &mut module_ref.source([11u8; 32]),
+            &mut module_ref.source([12u8; 32]),
             &mut scratch.borrow(),
         )
         .unwrap();
@@ -928,7 +927,7 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
 
         let keys = key_set.prepare(&module_test, &mut scratch.borrow()).unwrap();
         let mut out = alloc_ct(&big, &module_test, kk);
-        module_test.glwe_fill_from_source(&mut out, &mut Source::new([5u8; 32]));
+        module_test.glwe_fill_from_source(&mut out, &mut module_ref.source([5u8; 32]));
         let unchanged = snapshot::<OverrideBackend, _, Standard>(&out);
         for (label, extra, default) in [
             ("masking", &SHIP_MASKING_EXTRA, SHIP_MASKING_DEFAULT),

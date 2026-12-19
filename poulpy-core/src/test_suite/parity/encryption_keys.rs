@@ -5,7 +5,7 @@ use crate::oep::{LWEKeyDecompressionImpl, LWEKeyEncryptionImpl};
 use crate::{ComponentNoise, Distribution, GetDistributionMut, api::*, layouts::*};
 use poulpy_hal::{
     layouts::{Backend, DataView, DataViewMut, Module, Ring, ScalarZnx, Standard},
-    source::{PublicSeed, Source},
+    source::PublicSeed,
     test_suite::TestParams,
 };
 
@@ -134,8 +134,8 @@ pub fn test_key_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         *sk_in.dist_mut() = Distribution::TernaryProb(0.5);
         let mut skp = module.glwe_secret_prepared_alloc_from_infos(&sk);
         module.glwe_secret_prepare(&mut skp, &sk);
-        let mut e = Source::new([149; 32]);
-        let mut a = Source::new([151; 32]);
+        let mut e = module.source([149; 32]);
+        let mut a = module.source([151; 32]);
         let seed: PublicSeed = [157; 32].into();
         let mut result = Vec::new();
         let pt = scalar(module, n, rank);
@@ -417,8 +417,8 @@ where
         let coeffs: Vec<i64> = (0..n / 2).map(|i| (i % 3) as i64 - 1).collect();
         B::copy_from_host(lwe.data.data_mut(), bytemuck::cast_slice(&coeffs));
         lwe.dist = sk.dist;
-        let mut e = Source::new([149; 32]);
-        let mut a = Source::new([151; 32]);
+        let mut e = module.source([149; 32]);
+        let mut a = module.source([151; 32]);
         let mut result = Vec::new();
         // These three wrappers expose decompression without a corresponding
         // compressed-encryption entry point. Stage the body and seeds explicitly.

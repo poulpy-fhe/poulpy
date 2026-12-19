@@ -97,9 +97,9 @@ pub fn test_glwe_keyswitch_ignores_dirty_scratch<BE: crate::test_suite::noise::T
         let mut over_poisoned: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_out_infos);
         let mut pt_in: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&glwe_in_infos);
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
 
         module.vec_znx_fill_uniform_source(
             pt_in.base2k().into(),
@@ -227,9 +227,9 @@ pub fn test_glwe_external_product_ignores_dirty_scratch<BE: crate::test_suite::n
         let mut pt_ggsw: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> = module.scalar_znx_alloc(module.n(), 1);
         let mut pt_in: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&glwe_in_infos);
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
 
         module.vec_znx_fill_uniform_source(
             base2k,

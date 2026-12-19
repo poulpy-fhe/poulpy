@@ -67,7 +67,7 @@ pub fn test_goldschmidt_division_assign<BE, F, E>(
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let x = sample_interval::<F>(slots, 0.5, 1.5, 0x51);
+    let x = sample_interval::<F, _>(module, slots, 0.5, 1.5, 0x51);
     let im = vec![F::zero(); slots];
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
@@ -119,7 +119,7 @@ where
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let x = sample_interval::<F>(slots, 0.9, 1.1, 0x1b);
+    let x = sample_interval::<F, _>(module, slots, 0.9, 1.1, 0x1b);
     let x_half: Vec<F> = x.iter().map(|&v| v * F::from_f64(0.5).unwrap()).collect();
     let im = vec![F::zero(); slots];
 
@@ -190,7 +190,7 @@ pub fn test_inverse_negative_domain_assign<BE, F, E>(
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let x = sample_interval::<F>(slots, -1.5, -0.5, 0x2d);
+    let x = sample_interval::<F, _>(module, slots, -1.5, -0.5, 0x2d);
     let im = vec![F::zero(); slots];
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);
@@ -347,7 +347,7 @@ pub fn test_interval_normalization_assign<BE, F, E>(
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
     // Full range [0.5, Max]: values below 1 are kept, above 1 compressed toward 1.
-    let x = sample_interval::<F>(slots, 0.5, max, 0x41);
+    let x = sample_interval::<F, _>(module, slots, 0.5, max, 0x41);
     let im = vec![F::zero(); slots];
 
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0u8; 32]);

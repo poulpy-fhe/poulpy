@@ -22,7 +22,7 @@ use crate::{
 /// Backend-provided encryption, key generation and mask sampling.
 ///
 /// Methods that sample draw through the HAL sampling operations, whose draws the sampling laws of
-/// [`poulpy_hal::api`] fix, so a body is reproduced given the same sources.
+/// [`poulpy_hal::api`] fix, so a body is reproduced given the same sources and sampling PRNGs.
 ///
 /// # Safety
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
@@ -40,8 +40,8 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
     where
         R: GLWEToBackendMut<Self, Rg>;
 
-    /// Default body: `glwe_fill_mask_from_seed_derived`, [`Self::glwe_fill_mask_from_source`] on a `Source` built
-    /// from the seed.
+    /// `glwe_fill_mask_from_seed_derived` calls [`Self::glwe_fill_mask_from_source`] with
+    /// [`Module::public_mask_source`]. An override must reproduce the fixed ChaCha8 expansion.
     fn glwe_fill_mask_from_seed<R>(module: &Module<Self>, res: &mut R, seed_xa: PublicSeed)
     where
         R: GLWEToBackendMut<Self, Rg>,
@@ -63,8 +63,8 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
     where
         R: LWEToBackendMut<Self, Rg>;
 
-    /// Default body: `lwe_fill_mask_from_seed_derived`, [`Self::lwe_fill_mask_from_source`] on a `Source` built from
-    /// the seed.
+    /// `lwe_fill_mask_from_seed_derived` calls [`Self::lwe_fill_mask_from_source`] with
+    /// [`Module::public_mask_source`]. An override must reproduce the fixed ChaCha8 expansion.
     fn lwe_fill_mask_from_seed<R>(module: &Module<Self>, base2k: usize, res: &mut R, seed_xa: PublicSeed)
     where
         R: LWEToBackendMut<Self, Rg>,

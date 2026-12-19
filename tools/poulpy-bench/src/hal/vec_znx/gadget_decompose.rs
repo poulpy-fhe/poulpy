@@ -25,7 +25,7 @@ pub fn runner_vec_znx_gadget_decompose<B: Backend<ZnxWord = i64>, M: Measurement
     let sweep = &params.shape;
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a = random_normalization_vec_znx(module.n(), sweep.cols, params.a_size, &mut source);
     let a = upload_host_vec_znx::<B>(&a);

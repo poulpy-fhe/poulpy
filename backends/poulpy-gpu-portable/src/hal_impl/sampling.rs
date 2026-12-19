@@ -8,11 +8,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use poulpy_cpu_portable::ChaCha8;
 use poulpy_cpu_portable::kernels::noise::{gaussian_cumulative_table_portable, gaussian_rejection_constants_portable};
 use poulpy_hal::{
     layouts::{Module, Ring, ScalarZnxBackendMut, VecZnxBackendMut, VecZnxBigBackendMut},
     oep::HalSamplingImpl,
-    prng::ChaCha8,
     sampling::{Distribution, Noise},
     source::PrivateSeed,
 };
@@ -220,6 +220,15 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         let place = noise_placement(base2k, k);
         if let Some(res) = big_column_mut(res, res_col) {
             add_noise(module, &res, &place, noise, seed);
+        }
+    }
+}
+
+impl<RT: GpuRuntime> poulpy_hal::oep::HalSamplingPrngs for NTT4x30Gpu<RT> {
+    fn prepare_prng_id(id: poulpy_hal::prng::PRNGId) {
+        match id {
+            poulpy_hal::prng::PRNGId::ChaCha8 => <Self as HalSamplingImpl<ChaCha8>>::prepare_module_prng(),
+            id => poulpy_hal::prng::refuse_prng(id),
         }
     }
 }

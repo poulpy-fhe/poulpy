@@ -1,7 +1,6 @@
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc},
     layouts::{Backend, Module, Ring, ScratchOwned},
-    source::Source,
 };
 
 use super::{assert_refuses_before_scratch, poisoned_scratch};
@@ -19,8 +18,8 @@ where
 {
     let n = 2 * BE::MIN_DEGREE.max(16);
     let module = Module::<BE>::new(n as u64);
-    let mut xe = Source::new([1; 32]);
-    let mut xa = Source::new([2; 32]);
+    let mut xe = module.source([1; 32]);
+    let mut xa = module.source([2; 32]);
 
     for other_n in [n / 2, n * 2] {
         let other = Module::<BE>::new(other_n as u64);
@@ -82,7 +81,7 @@ pub fn test_gglwe_gadget_row_plaintext<BE: crate::test_suite::noise::TestBackend
 
     let n: usize = module.n();
     let b: usize = params.base2k;
-    let mut source = Source::new([5; 32]);
+    let mut source = module.source([5; 32]);
     // Column 0 holds small digits, column 1 digits near the normalization domain.
     let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> = module.scalar_znx_alloc(n, 2);
     for x in pt.at_mut(0, 0) {
@@ -101,7 +100,7 @@ pub fn test_gglwe_gadget_row_plaintext<BE: crate::test_suite::noise::TestBackend
             for (row, pt_col, res_col) in (0..dnum).flat_map(|r| [(r, 0, 0), (r, 1, 1), (r, 0, 1)]) {
                 let position: usize = k_offset + (row + 1) * k_digit;
                 let garbage = |v: &mut poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg>, seed: u8| {
-                    let mut s = Source::new([seed; 32]);
+                    let mut s = module.source([seed; 32]);
                     for col in 0..2 {
                         for j in 0..size {
                             v.at_mut(col, j).iter_mut().for_each(|x| *x = s.next_i64());

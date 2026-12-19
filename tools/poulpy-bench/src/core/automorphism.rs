@@ -11,7 +11,6 @@ use poulpy_hal::api::ModuleSynchronize;
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, Module, ScratchOwned},
-    source::Source,
 };
 use std::hint::black_box;
 
@@ -55,7 +54,7 @@ where
     };
 
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut atk: GLWEAutomorphismKey<BE::OwnedBuf, i64> = module.glwe_automorphism_key_alloc_from_infos(&atk_infos);
     fill_by_digit(&module, &mut atk, 1, &mut source);
@@ -148,7 +147,7 @@ fn glwe_automorphism_many<BE: Backend<ZnxWord = i64>, M: Measurement, const HOIS
     };
 
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
         module

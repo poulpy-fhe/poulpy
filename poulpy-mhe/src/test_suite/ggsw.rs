@@ -19,7 +19,6 @@ use poulpy_hal::{
         Backend, HostBackend, HostDataMut, HostDataRef, Module, ReaderFrom, ScalarZnx, ScratchOwned, WriterTo, ZnxView,
         ZnxViewMut,
     },
-    source::Source,
 };
 
 use super::fixtures::{
@@ -93,7 +92,7 @@ where
     let mut share = module.mhe_glwe_switching_key_share_alloc_from_infos(layout);
     for (i, ((u, _), (sk, _))) in ephemerals.iter().zip(secrets).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new(trial_seed(60 + i as u8, trial));
+        let mut source_xe = module.source(trial_seed(60 + i as u8, trial));
         module.mhe_glwe_switching_key_share_gen(dst, u, sk, trial_seed(2, trial).into(), &mut source_xe, &mut scratch.borrow());
         if i > 0 {
             module.mhe_glwe_switching_key_share_aggregate(&mut acc, &share);
@@ -116,7 +115,7 @@ where
         .map(|i| {
             let mut m: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
             m.at_mut(0, 0)
-                .copy_from_slice(&bounded_integers(module.n(), 2, [80 + i as u8; 32]));
+                .copy_from_slice(&bounded_integers(module, module.n(), 2, [80 + i as u8; 32]));
             m
         })
         .collect()
@@ -147,7 +146,7 @@ where
     let (mut secrets, mut ephemerals) = parties(module, layout.rank, trial);
     if binary {
         for (i, (secret, prepared)) in secrets.iter_mut().chain(&mut ephemerals).enumerate() {
-            module.glwe_secret_fill_binary_prob(secret, 0.5, &mut Source::new(trial_seed(180 + i as u8, trial)));
+            module.glwe_secret_fill_binary_prob(secret, 0.5, &mut module.source(trial_seed(180 + i as u8, trial)));
             module.glwe_secret_prepare(prepared, secret);
         }
     }
@@ -160,7 +159,7 @@ where
     let mut share = module.mhe_ggsw_share_alloc_from_infos(layout);
     for (i, (((_, sk), (_, u)), m)) in secrets.iter().zip(&ephemerals).zip(messages).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new(trial_seed(10 + i as u8, trial));
+        let mut source_xe = module.source(trial_seed(10 + i as u8, trial));
         let gen_bytes = module.mhe_ggsw_share_gen_tmp_bytes(layout);
         if i == 0 && trial == 0 {
             let before = dst.clone();
@@ -168,8 +167,8 @@ where
                 module.mhe_ggsw_share_gen(dst, m, sk, u, trial_seed(1, trial).into(), &mut source_xe, s)
             });
             assert!(*dst == before);
-            assert_eq!(source_xe.next_i64(), Source::new(trial_seed(10, trial)).next_i64());
-            source_xe = Source::new(trial_seed(10, trial));
+            assert_eq!(source_xe.next_i64(), module.source(trial_seed(10, trial)).next_i64());
+            source_xe = module.source(trial_seed(10, trial));
         }
         // The message and the secret-derived products would be left in the scratch.
         poulpy_core::test_suite::assert_wipes_scratch::<BE>(gen_bytes, |scratch| {
@@ -409,7 +408,7 @@ where
     let mut ggsw_prepared: GGSWPrepared<AlignedBuf, BE> = module.ggsw_prepared_alloc_from_infos(&layout);
     module.ggsw_prepare(&mut ggsw_prepared, &ggsw, &mut scratch.borrow());
 
-    let data = bounded_integers(n, LOG_MESSAGE, [90u8; 32]);
+    let data = bounded_integers(module, n, LOG_MESSAGE, [90u8; 32]);
     let ct = encrypt_integers(module, &glwe_layout, &data, &sk, &mut scratch);
     let mut res: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&glwe_layout);
     with_scratch::<BE, _>(
@@ -437,7 +436,7 @@ where
     let m: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
     let [mut a, b] = [0, 1].map(|i| {
         let mut share = module.mhe_ggsw_share_alloc_from_infos(&layout);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), |s| {
             module.mhe_ggsw_share_gen(
                 &mut share,
@@ -472,14 +471,14 @@ where
     let m: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
     let mut share = module.mhe_ggsw_share_alloc_from_infos(&layout);
     let before = share.clone();
-    let mut source_xe = Source::new([10u8; 32]);
+    let mut source_xe = module.source([10u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_ggsw_share_gen_tmp_bytes(&layout),
         "invalid share: ephemeral secret rank differs from the secret's",
         |s| module.mhe_ggsw_share_gen(&mut share, &m, &secrets[0].1, &u.1, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(share == before);
-    assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+    assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
 }
 
 pub fn test_mhe_ggsw_share_finalize_rejects_key_rank_mismatch<BE>(module: &Module<BE>)
@@ -582,12 +581,12 @@ where
             module.mhe_ggsw_share_alloc_from_infos(&layout)
         };
         let before = pat.clone();
-        let mut source_xe = Source::new([10u8; 32]);
+        let mut source_xe = small_module.source([10u8; 32]);
         assert_refuses_with::<BE>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), expected, |s| {
             module.mhe_ggsw_share_gen(&mut pat, &pt, sk, u, SEEDS[0].into(), &mut source_xe, s)
         });
         assert!(pat == before);
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), small_module.source([10u8; 32]).next_i64());
     }
 }
 
@@ -607,12 +606,12 @@ where
     for (sk, u) in [(&unset, &ephemerals[0].1), (&secrets[0].1, &unset)] {
         let mut share = module.mhe_ggsw_share_alloc_from_infos(&layout);
         let before = share.clone();
-        let mut source_xe = Source::new([10u8; 32]);
+        let mut source_xe = module.source([10u8; 32]);
         assert_refuses_with::<BE>(module.mhe_ggsw_share_gen_tmp_bytes(&layout), UNSET_SECRET, |s| {
             module.mhe_ggsw_share_gen(&mut share, &m, sk, u, SEEDS[0].into(), &mut source_xe, s)
         });
         assert!(share == before);
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
     }
 }
 

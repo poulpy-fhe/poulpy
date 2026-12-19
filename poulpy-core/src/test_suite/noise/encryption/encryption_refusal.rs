@@ -1,7 +1,6 @@
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{DataView, Module, Ring, ScalarZnx, ScratchOwned, Standard},
-    source::Source,
     test_suite::TestParams,
 };
 
@@ -129,6 +128,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
         (bytes - 1, "scratch.available() < LWEEncryptSk::lwe_encrypt_sk_tmp_bytes", n),
     ] {
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut lwe,
@@ -143,19 +143,19 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     let bytes: usize = module.glwe_encrypt_sk_tmp_bytes(&ct);
     let short = "scratch.available() < GLWE::encrypt_sk_tmp_bytes";
     for (bytes, message, rank) in [(bytes, RANK, 2), (bytes - 1, short, 1)] {
-        assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
+        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
             module.glwe_encrypt_sk(r, &pt(n), &sk(n, rank), xe, xa, s)
         });
-        assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
+        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
             module.glwe_encrypt_zero_sk(r, &sk(n, rank), xe, xa, s)
         });
-        assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
+        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
             module.glwe_encrypt_sk_with_mask(r, &pt(n), &sk(n, rank), xe, s)
         });
     }
     if let Some(half) = half {
         for (pt_n, sk_n) in [(half, n), (n, half)] {
-            assert_refused_untouched(DEGREES, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
+            assert_refused_untouched(module, DEGREES, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
                 module.glwe_encrypt_sk_with_mask(r, &pt(pt_n), &sk(sk_n, 1), xe, s)
             });
         }
@@ -168,6 +168,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     let short = "scratch.available() < GLWECompressedEncryptSk::glwe_compressed_encrypt_sk_tmp_bytes";
     for (bytes, message, rank) in [(bytes, RANK, 2), (bytes - 1, short, 1)] {
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut ct,
@@ -175,6 +176,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, rank), [1u8; 32].into(), xe, s),
         );
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut ct,
@@ -185,6 +187,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     if let Some(half) = half {
         for (pt_n, sk_n) in [(half, n), (n, half)] {
             assert_refused_untouched(
+                module,
                 DEGREES,
                 bytes,
                 &mut ct,
@@ -193,6 +196,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             );
         }
         assert_refused_untouched(
+            module,
             DEGREES,
             bytes,
             &mut ct,
@@ -224,6 +228,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     }
     for (bytes, bytes_compressed, message, pt_n, pt_cols, rank) in cases {
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut key,
@@ -232,6 +237,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
         );
         let message = message.replace("GGLWEEncryptSk::gglwe", "GGLWECompressedEncryptSk::gglwe_compressed");
         assert_refused_untouched(
+            module,
             &message,
             bytes_compressed,
             &mut key_compressed,
@@ -241,6 +247,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     }
     if let Some(half) = half {
         assert_refused_untouched(
+            module,
             DEGREES,
             bytes,
             &mut key,
@@ -248,6 +255,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             |r, xe, xa, s| module.gglwe_encrypt_sk(r, &scalar(n, 1), &sk(half, 1), xe, xa, s),
         );
         assert_refused_untouched(
+            module,
             DEGREES,
             bytes_compressed,
             &mut key_compressed,
@@ -279,6 +287,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     }
     for (bytes, bytes_compressed, message, pt_n, sk_n, rank) in cases {
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut ggsw,
@@ -287,6 +296,7 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
         );
         let message = message.replace("GGSWEncryptSk::ggsw", "GGSWCompressedEncryptSk::ggsw_compressed");
         assert_refused_untouched(
+            module,
             &message,
             bytes_compressed,
             &mut ggsw_compressed,
@@ -339,11 +349,12 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             *sk.dist_mut() = dist;
             sk
         };
-        assert_refused_untouched(message, bytes, &mut pk, pk_state, |r, xe, xa, s| {
+        assert_refused_untouched(module, message, bytes, &mut pk, pk_state, |r, xe, xa, s| {
             module.glwe_public_key_generate(r, &secret(), xe, xa, s)
         });
         let message = message.replace("insufficient scratch for GLWE", "insufficient scratch for compressed GLWE");
         assert_refused_untouched(
+            module,
             &message,
             bytes_compressed,
             &mut pk_compressed,
@@ -400,6 +411,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
         let mut key = module.glwe_switching_key_alloc_from_infos::<_, Rg>(&layout);
         let bytes: usize = module.glwe_switching_key_encrypt_sk_tmp_bytes(&layout) - shortfall;
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut key,
@@ -413,6 +425,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             "GLWESwitchingKeyCompressedEncryptSk::glwe_switching_key_compressed",
         );
         assert_refused_untouched(
+            module,
             &message,
             bytes,
             &mut key,
@@ -449,6 +462,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
         let bytes: usize =
             module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&gglwe_layout(n, base2k, rank_out, rank_out)) - shortfall;
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut key,
@@ -462,6 +476,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             "GLWEAutomorphismKeyCompressedEncryptSk::glwe_automorphism_key_compressed",
         );
         assert_refused_untouched(
+            module,
             &message,
             bytes,
             &mut key,
@@ -500,6 +515,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
         let mut key = module.glwe_tensor_key_alloc_from_infos::<_, Rg>(&layout);
         let bytes: usize = module.glwe_tensor_key_encrypt_sk_tmp_bytes(&layout) - shortfall;
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut key,
@@ -513,6 +529,7 @@ pub fn test_key_encryption_refuses_before_scratch<BE: crate::test_suite::noise::
             .replace("insufficient scratch for GLWE", "insufficient scratch for compressed GLWE")
             .replace("glwe_tensor_key_encrypt_sk:", "glwe_tensor_key_compressed_encrypt_sk:");
         assert_refused_untouched(
+            module,
             &message,
             bytes,
             &mut key,
@@ -601,11 +618,12 @@ pub fn test_public_key_encryption_refuses_before_scratch<BE: crate::test_suite::
         cases.push((bytes, DEGREES, (half, base2k), pk(pk_layout(1), LAW, None)));
     }
     for (bytes, message, (pt_n, pt_base2k), pk) in &cases {
-        assert_refused_untouched(message, *bytes, &mut ct, glwe_state::<BE, Rg>, |r, xu, xe, s| {
+        assert_refused_untouched(module, message, *bytes, &mut ct, glwe_state::<BE, Rg>, |r, xu, xe, s| {
             module.glwe_encrypt_pk(r, &pt(*pt_n, *pt_base2k), pk, xu, xe, s)
         });
     }
     assert_refused_untouched(
+        module,
         "invalid column: exceeds the output rank",
         bytes,
         &mut ct,
@@ -637,8 +655,8 @@ pub fn test_public_key_encryption_refuses_before_scratch<BE: crate::test_suite::
             pk(pk_layout(1), LAW, None),
         ),
     ] {
-        assert_refused_untouched(message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xu, xe, s| {
-            module.glwe_encrypt_pk_smudged(r, &pt(n, base2k), &pk, flood, xu, xe, &mut Source::new([9u8; 32]), s)
+        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xu, xe, s| {
+            module.glwe_encrypt_pk_smudged(r, &pt(n, base2k), &pk, flood, xu, xe, &mut module.source([9u8; 32]), s)
         });
     }
 
@@ -709,6 +727,7 @@ pub fn test_public_key_encryption_refuses_before_scratch<BE: crate::test_suite::
     }
     for (bytes, message, pt_n, pk) in &cases {
         assert_refused_untouched(
+            module,
             message,
             *bytes,
             &mut res,
@@ -777,6 +796,7 @@ pub fn test_lwe_key_encryption_refuses_before_scratch<BE: crate::test_suite::noi
         let mut key = module.gglwe_alloc_from_infos::<_, Standard>(&layout);
         let bytes: usize = module.glwe_to_lwe_key_encrypt_sk_tmp_bytes(&layout) - usize::from(message == short);
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut key,
@@ -825,6 +845,7 @@ pub fn test_lwe_key_encryption_refuses_before_scratch<BE: crate::test_suite::noi
         let bytes: usize = module.lwe_switching_key_encrypt_sk_tmp_bytes(&gglwe_layout(layout.n.as_usize(), base2k, 1, 1))
             - usize::from(message == short);
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut key,
@@ -857,6 +878,7 @@ pub fn test_lwe_key_encryption_refuses_before_scratch<BE: crate::test_suite::noi
             ..layout
         }) - usize::from(message == short);
         assert_refused_untouched(
+            module,
             message,
             bytes,
             &mut key,

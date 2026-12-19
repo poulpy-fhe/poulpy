@@ -34,7 +34,6 @@ use poulpy_core::{GLWEAutomorphism, GLWECopy, GLWEFill, GLWERotate, GLWEShift};
 use poulpy_cpu_oracle::FFT64Oracle;
 use poulpy_hal::api::ModuleN;
 use poulpy_hal::layouts::{Backend, ConjugateInvariant, HostBytesBackend, Module, ScratchArena, Standard};
-use poulpy_hal::source::Source;
 use std::cell::{Cell, RefCell};
 crate::impl_sampling_host!(OverrideBackend, fft64);
 
@@ -668,7 +667,7 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
         &module, &dst, &src, &params, &key_infos,
     );
     assert_eq!(bytes, OVERRIDE_SCRATCH);
-    module.glwe_fill_from_source(&mut dst, &mut Source::new([5u8; 32]));
+    module.glwe_fill_from_source(&mut dst, &mut module.source([5u8; 32]));
     let unchanged = snapshot::<OverrideBackend, _, Standard>(&dst);
     EVAL_MOD_CALLS.with(|calls| calls.set(0));
     let err = with_scratch::<OverrideBackend, _>(bytes, |s| {

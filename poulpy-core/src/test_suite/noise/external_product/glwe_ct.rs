@@ -82,9 +82,9 @@ where
             let mut pt_in: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&glwe_in_infos);
             let mut pt_out: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&glwe_out_infos);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             // Random input plaintext
             module.vec_znx_fill_uniform_source(
@@ -230,9 +230,9 @@ where
             let mut pt_ggsw: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
             let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&glwe_out_infos);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             // Random input plaintext
             module.vec_znx_fill_uniform_source(

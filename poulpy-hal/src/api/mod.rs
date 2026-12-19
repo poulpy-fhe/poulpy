@@ -109,8 +109,9 @@
 //!   to `rnd(v,k)` modulo 1, for `0 <= k <= L*b`.
 //! - `live(k,b) = ceil(k/b)` is the number of potentially nonzero limbs at
 //!   precision `k`, and `pad(k,b) = (-k) mod b` is the low-bit padding count.
-//! - `stream(seed,c)` is the sequence of bytes the module's PRNG gives
-//!   for the 32-byte `seed` and the stream index `c`, numbered from zero.
+//! - `stream(seed,c)` is the byte stream for the 32-byte `seed` and index
+//!   `c`, numbered from zero. The module's [`SamplingPrngs`](crate::prng::SamplingPrngs)
+//!   selects `secret` for distributions and `noise` for both widths of noise.
 //! - `w32(S,t)` and `w64(S,t)` are the little-endian integers of bytes
 //!   `4t..4t+3` and `8t..8t+7` of the stream `S`, so that
 //!   `w64(S,t) = w32(S,2t) + 2^32 * w32(S,2t+1)`.
@@ -118,9 +119,11 @@
 //!   significant.
 //! - `draw(s,t,b)` is the low `b` bits of the `t`-th 64-bit word drawn from
 //!   the stream `s`, numbered from zero, as an unsigned integer.
-//! - `reseed(source)` is the ChaCha8 stream of [`Source::new`](crate::source::Source::new)
-//!   seeded by exactly 32 bytes drawn from `source`. The child always uses ChaCha8,
-//!   regardless of the PRNG of `source` or the module.
+//! - `reseed(source)` draws exactly 32 bytes from `source` and opens stream
+//!   zero under [`Module::uniform_prng`](crate::layouts::Module::uniform_prng).
+//!   This is the module's `uniform` generator for ordinary and named sources.
+//!   A [`public_mask_source`](crate::layouts::Module::public_mask_source)
+//!   fixes both the seed stream and its expansion to ChaCha8.
 //! - `secret(dist,seed,n)` and `noise(noise,seed,n)` are the `n` integers
 //!   `# Sampling laws` defines.
 //! - `addend_limb(None,j) = 0`, while `addend_limb(Some((a,c)),j) = a[c,j]`

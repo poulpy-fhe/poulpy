@@ -3496,6 +3496,7 @@ dependencies = [
  "paste",
  "poulpy-core",
  "poulpy-hal",
+ "rand_chacha 0.10.0",
 ]
 
 [[package]]
@@ -3642,6 +3643,7 @@ dependencies = [
  "poulpy-libm",
  "poulpy-mhe",
  "rand 0.10.3",
+ "rand_chacha 0.10.0",
  "rand_distr",
 ]
 

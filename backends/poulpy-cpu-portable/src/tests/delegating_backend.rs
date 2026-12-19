@@ -25,7 +25,6 @@ use poulpy_hal::{
         Backend, Module, ScratchArena, ScratchOwned, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef,
         vec_znx_backend_mut,
     },
-    source::Source,
 };
 
 use crate::{FFT64Portable, hal_impl::delegating_backend::DelegatingFFT64Portable};
@@ -314,7 +313,7 @@ fn sample_glwe() -> GLWE<AlignedBuf, i64, Standard> {
     };
     let module: Module<FFT64Portable> = Module::new(256);
     let mut ct: GLWE<AlignedBuf, i64, Standard> = module.glwe_alloc_from_infos(&layout);
-    let mut source = Source::new([7u8; 32]);
+    let mut source = module.source([7u8; 32]);
     for col in 0..layout.rank.as_usize() + 1 {
         module.vec_znx_fill_uniform_source(
             40,
@@ -423,7 +422,7 @@ fn derived_ggsw_rotation_uses_selected_glwe_methods_and_scratch() {
         rank: Rank(2),
     };
     let mut input = reference.ggsw_alloc_from_infos(&layout);
-    let mut source = Source::new([43; 32]);
+    let mut source = reference.source([43; 32]);
     for row in 0..layout.dnum.as_usize() {
         for col in 0..layout.rank.as_usize() + 1 {
             let mut entry = GGSWAtViewMut::<FFT64Portable>::at_view_mut(&mut input, row, col);
@@ -465,7 +464,7 @@ fn derived_trace_uses_selected_assign_and_its_larger_scratch_query() {
     let module = Module::<DelegatingFFT64Portable>::new(256);
     let reference = Module::<FFT64Portable>::new(256);
     let mut input = sample_glwe();
-    reference.glwe_fill_from_source(&mut input, &mut Source::new([61; 32]));
+    reference.glwe_fill_from_source(&mut input, &mut reference.source([61; 32]));
     let saved_input = input.clone();
     let key_layout = GLWEAutomorphismKeyLayout {
         n: input.n(),
@@ -483,7 +482,7 @@ fn derived_trace_uses_selected_assign_and_its_larger_scratch_query() {
         false,
     )[0];
     let mut key = reference.glwe_automorphism_key_alloc_from_infos(&key_layout);
-    fill_by_digit(&reference, &mut key, 1, &mut Source::new([89; 32]));
+    fill_by_digit(&reference, &mut key, 1, &mut reference.source([89; 32]));
     key.set_p(p);
     let saved_key = key.clone();
     let mut prepared_actual = module.glwe_automorphism_key_prepared_alloc_from_infos(&key);

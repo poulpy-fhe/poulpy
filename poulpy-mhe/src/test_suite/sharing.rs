@@ -12,7 +12,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddScalarAssign},
     layouts::{HostBackend, HostDataMut, HostDataRef, Module, ScratchOwned},
-    source::Source,
 };
 
 use super::fixtures::{
@@ -48,7 +47,7 @@ where
             let flood = Noise::Gaussian { sigma };
             let parties = party_secrets(module);
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_encrypt_sk_tmp_bytes(&layout));
-            let m = bounded_integers(module.n(), LOG_MESSAGE, [30u8; 32]);
+            let m = bounded_integers(module, module.n(), LOG_MESSAGE, [30u8; 32]);
             let ct = encrypt_integers(module, &layout, &m, &ideal_secret(module, &parties), &mut scratch);
 
             let mut secrets: Vec<GLWEPlaintext<AlignedBuf, i64>> = (0..PARTIES)
@@ -59,8 +58,8 @@ where
             for (i, ((_, sk), secret)) in parties.iter().zip(secrets.iter_mut()).enumerate() {
                 let dst = if i == 0 { &mut acc } else { &mut public };
                 dst.inner.set_canonical(false);
-                let mut source_xm = Source::new([60 + i as u8; 32]);
-                let mut source_smudge = Source::new([90 + i as u8; 32]);
+                let mut source_xm = module.source([60 + i as u8; 32]);
+                let mut source_smudge = module.source([90 + i as u8; 32]);
                 let gen_bytes = module.mhe_glwe_enc_to_share_share_gen_tmp_bytes(&layout);
                 if i == 0 {
                     let (public_before, secret_before) = (dst.clone(), plaintext_state(secret));
@@ -68,9 +67,9 @@ where
                         module.mhe_glwe_enc_to_share_share_gen(dst, secret, &ct, sk, flood, &mut source_xm, &mut source_smudge, s)
                     });
                     assert!(*dst == public_before && plaintext_state(secret) == secret_before);
-                    assert_eq!(source_xm.next_i64(), Source::new([60u8; 32]).next_i64());
-                    assert_eq!(source_smudge.next_i64(), Source::new([90u8; 32]).next_i64());
-                    (source_xm, source_smudge) = (Source::new([60u8; 32]), Source::new([90u8; 32]));
+                    assert_eq!(source_xm.next_i64(), module.source([60u8; 32]).next_i64());
+                    assert_eq!(source_smudge.next_i64(), module.source([90u8; 32]).next_i64());
+                    (source_xm, source_smudge) = (module.source([60u8; 32]), module.source([90u8; 32]));
                 }
                 // The inner product with the party's secret would be left in the scratch.
                 poulpy_core::test_suite::assert_wipes_scratch::<BE>(gen_bytes, |scratch| {
@@ -140,7 +139,7 @@ where
         let parties = party_secrets(module);
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_decrypt_tmp_bytes(&out_layout));
         let shares: Vec<Vec<i64>> = (0..PARTIES)
-            .map(|i| bounded_integers(module.n(), K.as_usize(), [70 + i as u8; 32]))
+            .map(|i| bounded_integers(module, module.n(), K.as_usize(), [70 + i as u8; 32]))
             .collect();
 
         let mut acc = module.mhe_glwe_share_to_enc_share_alloc_from_infos(&out_layout);
@@ -148,7 +147,7 @@ where
         for (i, ((_, sk), data)) in parties.iter().zip(&shares).enumerate() {
             let dst = if i == 0 { &mut acc } else { &mut share };
             let secret = integer_plaintext(module, &in_layout, data);
-            let mut source_xe = Source::new([80 + i as u8; 32]);
+            let mut source_xe = module.source([80 + i as u8; 32]);
             let gen_bytes = module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&out_layout, &in_layout);
             if i == 0 {
                 let before = dst.clone();
@@ -156,8 +155,8 @@ where
                     module.mhe_glwe_share_to_enc_share_gen(dst, &secret, sk, SEEDS[0].into(), &mut source_xe, s)
                 });
                 assert!(*dst == before);
-                assert_eq!(source_xe.next_i64(), Source::new([80u8; 32]).next_i64());
-                source_xe = Source::new([80u8; 32]);
+                assert_eq!(source_xe.next_i64(), module.source([80u8; 32]).next_i64());
+                source_xe = module.source([80u8; 32]);
             }
             // The party's raised share would be left in the scratch.
             poulpy_core::test_suite::assert_wipes_scratch::<BE>(gen_bytes, |scratch| {
@@ -207,14 +206,14 @@ where
     let mut res = module.mhe_glwe_share_to_enc_share_alloc_from_infos(&layout);
 
     let before = res.clone();
-    let mut source_xe = Source::new(SEED_XE);
+    let mut source_xe = module.source(SEED_XE);
     assert_refuses_with::<BE>(
         module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&layout, &secret_layout),
         "invalid share: secret share more precise than the output",
         |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &secret, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
-    assert_eq!(source_xe.next_i64(), Source::new(SEED_XE).next_i64());
+    assert_eq!(source_xe.next_i64(), module.source(SEED_XE).next_i64());
 }
 
 /// A share less precise than the ciphertext panics.
@@ -237,8 +236,8 @@ where
     let mut secret: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&secret_layout);
     let public_before = public.inner.clone();
     let secret_before = plaintext_state(&secret);
-    let mut source_mask = Source::new([60u8; 32]);
-    let mut source_xe = Source::new(SEED_XE);
+    let mut source_mask = module.source([60u8; 32]);
+    let mut source_xe = module.source(SEED_XE);
     assert_refuses_with::<BE>(
         module.mhe_glwe_enc_to_share_share_gen_tmp_bytes(&ct_layout),
         "invalid share: share and mask layouts differ",
@@ -257,8 +256,8 @@ where
     );
     assert!(public.inner == public_before);
     assert!(plaintext_state(&secret) == secret_before);
-    assert_eq!(source_mask.next_i64(), Source::new([60u8; 32]).next_i64());
-    assert_eq!(source_xe.next_i64(), Source::new(SEED_XE).next_i64());
+    assert_eq!(source_mask.next_i64(), module.source([60u8; 32]).next_i64());
+    assert_eq!(source_xe.next_i64(), module.source(SEED_XE).next_i64());
 }
 
 /// Finalizing a share whose layout differs from the ciphertext's, or that is not of rank zero, panics.
@@ -309,8 +308,8 @@ where
     };
     let mut secret: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&layout);
     let (public_before, secret_before) = (public.clone(), plaintext_state(&secret));
-    let mut source_xm = Source::new([60u8; 32]);
-    let mut source_smudge = Source::new(SEED_XE);
+    let mut source_xm = module.source([60u8; 32]);
+    let mut source_smudge = module.source(SEED_XE);
     assert_refuses_with::<BE>(
         module.mhe_glwe_enc_to_share_share_gen_tmp_bytes(&layout),
         "invalid share: additive shares must have rank zero",
@@ -328,8 +327,8 @@ where
         },
     );
     assert!(public == public_before && plaintext_state(&secret) == secret_before);
-    assert_eq!(source_xm.next_i64(), Source::new([60u8; 32]).next_i64());
-    assert_eq!(source_smudge.next_i64(), Source::new(SEED_XE).next_i64());
+    assert_eq!(source_xm.next_i64(), module.source([60u8; 32]).next_i64());
+    assert_eq!(source_smudge.next_i64(), module.source(SEED_XE).next_i64());
 }
 
 /// Generating from an additive share that is not of rank zero panics before any draw.
@@ -345,14 +344,14 @@ where
     let share: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&layout);
     let mut res = module.mhe_glwe_share_to_enc_share_alloc_from_infos(&layout);
     let before = res.clone();
-    let mut source_xe = Source::new(SEED_XE);
+    let mut source_xe = module.source(SEED_XE);
     assert_refuses_with::<BE>(
         module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&layout, &layout),
         "invalid share: additive share must have rank zero",
         |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &share, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
-    assert_eq!(source_xe.next_i64(), Source::new(SEED_XE).next_i64());
+    assert_eq!(source_xe.next_i64(), module.source(SEED_XE).next_i64());
 }
 
 /// Generating under a secret of another rank than the mask's, or from a mask of rank zero, panics before any draw.
@@ -375,8 +374,8 @@ where
         };
         let mut secret: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&layout);
         let (public_before, secret_before) = (public.clone(), plaintext_state(&secret));
-        let mut source_xm = Source::new([60u8; 32]);
-        let mut source_smudge = Source::new(SEED_XE);
+        let mut source_xm = module.source([60u8; 32]);
+        let mut source_smudge = module.source(SEED_XE);
         assert_refuses_with::<BE>(
             module.mhe_glwe_enc_to_share_share_gen_tmp_bytes(&mask_layout),
             expected,
@@ -394,8 +393,8 @@ where
             },
         );
         assert!(public == public_before && plaintext_state(&secret) == secret_before);
-        assert_eq!(source_xm.next_i64(), Source::new([60u8; 32]).next_i64());
-        assert_eq!(source_smudge.next_i64(), Source::new(SEED_XE).next_i64());
+        assert_eq!(source_xm.next_i64(), module.source([60u8; 32]).next_i64());
+        assert_eq!(source_smudge.next_i64(), module.source(SEED_XE).next_i64());
     }
 }
 
@@ -415,14 +414,14 @@ where
         let sk: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(sk_rank);
         let mut res = module.mhe_glwe_share_to_enc_share_alloc_from_infos(&layout);
         let before = res.clone();
-        let mut source_xe = Source::new(SEED_XE);
+        let mut source_xe = module.source(SEED_XE);
         assert_refuses_with::<BE>(
             module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&layout, &layout),
             expected,
             |s| module.mhe_glwe_share_to_enc_share_gen(&mut res, &secret, &sk, SEEDS[0].into(), &mut source_xe, s),
         );
         assert!(res == before);
-        assert_eq!(source_xe.next_i64(), Source::new(SEED_XE).next_i64());
+        assert_eq!(source_xe.next_i64(), module.source(SEED_XE).next_i64());
     }
 }
 
@@ -458,8 +457,8 @@ where
             "invalid noise: uniform width outside the precision",
         ),
     ] {
-        let mut source_xm = Source::new([60u8; 32]);
-        let mut source_smudge = Source::new(SEED_XE);
+        let mut source_xm = module.source([60u8; 32]);
+        let mut source_smudge = module.source(SEED_XE);
         assert_refuses_with::<BE>(gen_bytes, message, |s| {
             module.mhe_glwe_enc_to_share_share_gen(
                 &mut public,
@@ -473,8 +472,8 @@ where
             )
         });
         assert!(public == public_before && plaintext_state(&secret) == secret_before);
-        assert_eq!(source_xm.next_i64(), Source::new([60u8; 32]).next_i64());
-        assert_eq!(source_smudge.next_i64(), Source::new(SEED_XE).next_i64());
+        assert_eq!(source_xm.next_i64(), module.source([60u8; 32]).next_i64());
+        assert_eq!(source_smudge.next_i64(), module.source(SEED_XE).next_i64());
     }
 }
 
@@ -494,8 +493,8 @@ where
     };
     let mut secret: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&layout);
     let (public_before, secret_before) = (public.clone(), plaintext_state(&secret));
-    let mut source_xm = Source::new([60u8; 32]);
-    let mut source_smudge = Source::new(SEED_XE);
+    let mut source_xm = module.source([60u8; 32]);
+    let mut source_smudge = module.source(SEED_XE);
     assert_refuses_with::<BE>(
         module.mhe_glwe_enc_to_share_share_gen_tmp_bytes(&layout),
         "invalid share: mask not canonical",
@@ -513,8 +512,8 @@ where
         },
     );
     assert!(public == public_before && plaintext_state(&secret) == secret_before);
-    assert_eq!(source_xm.next_i64(), Source::new([60u8; 32]).next_i64());
-    assert_eq!(source_smudge.next_i64(), Source::new(SEED_XE).next_i64());
+    assert_eq!(source_xm.next_i64(), module.source([60u8; 32]).next_i64());
+    assert_eq!(source_smudge.next_i64(), module.source(SEED_XE).next_i64());
 }
 
 /// `x` reduced modulo `2^k` into `[-2^(k-1), 2^(k-1))`.

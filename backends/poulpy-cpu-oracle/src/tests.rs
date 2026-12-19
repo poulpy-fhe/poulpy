@@ -16,10 +16,27 @@ mod conjugate_invariant;
 mod derived_scratch;
 mod dft_embedding;
 
-crate::oracle_prng_test_suite! {
-    #[cfg(feature = "enable-poseidon2")] samples crate::Poseidon2;
-    test_prng_parity_oracle_fft64: FFT64Oracle;
-    test_prng_parity_oracle_ntt4x30: NTT4x30Oracle;
+mod prng_parity {
+    crate::oracle_prng_test_suite! {
+        #[cfg(feature = "enable-poseidon2")] samples crate::Poseidon2;
+        test_prng_parity_fft64: crate::FFT64Oracle;
+        test_prng_parity_ntt4x30: crate::NTT4x30Oracle;
+    }
+}
+
+#[cfg(feature = "enable-poseidon2")]
+#[test]
+fn test_prng_parity_oracle() {
+    use poulpy_hal::prng::{PRNGId, SamplingPrngs};
+
+    let draws = SamplingPrngs {
+        uniform: PRNGId::Poseidon2,
+        noise: PRNGId::Poseidon2,
+        secret: PRNGId::ChaCha8,
+    };
+    let module = Module::<NTT4x30Oracle>::with_sampling_prngs(1024, draws);
+    assert_eq!((module.prng(), module.sampling_prngs()), (PRNGId::ChaCha8, draws));
+    crate::prng_parity::assert_prng_parity::<_, Standard>(&module);
 }
 
 #[test]
@@ -428,14 +445,14 @@ fn test_vec_znx_rsh_assign_multi_limb_matches_rsh() {
         ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxFillUniformSourceAll, VecZnxRsh, VecZnxRshAssign, VecZnxRshTmpBytes,
     };
     use poulpy_hal::layouts::ScratchOwned;
-    use poulpy_hal::source::Source;
+
     use poulpy_hal::test_suite::{download_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref};
 
     let n = 8usize;
     let module: Module<NTT4x30Oracle> = Module::<NTT4x30Oracle>::new(n as u64);
     let mut scratch: ScratchOwned<NTT4x30Oracle> = ScratchOwned::alloc(module.vec_znx_rsh_tmp_bytes(4));
     let base2k = 52usize;
-    let mut source = Source::new([3u8; 32]);
+    let mut source = module.source([3u8; 32]);
 
     // shifts spanning >= 2 limbs previously corrupted the in-place variant
     for size in [2usize, 3, 4] {
@@ -592,10 +609,9 @@ where
             VecZnxBigNormalizeTmpBytes, VecZnxFillUniformSourceAll, VecZnxSubNegateAssign,
         },
         layouts::{ScratchOwned, VecZnx, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxToBackendMut, ZnxView},
-        source::Source,
         test_suite::{vec_znx_backend_mut, vec_znx_backend_ref},
     };
-    let mut source = Source::new([2u8; 32]);
+    let mut source = module.source([2u8; 32]);
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.vec_znx_big_normalize_tmp_bytes());
     for a_base2k in 1..=51usize {
         for res_base2k in 1..=51usize {

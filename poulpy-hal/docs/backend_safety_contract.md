@@ -50,6 +50,13 @@ Implementors must uphold all of the following for **every** call:
   afterwards.
   Do not retain pointers past return, except for deferred work under the synchronization contract below.
 
+* **Sampling.** Validate all requested PRNGs and prepare any shared tables before
+  constructing a module with runtime selection. The distribution and noise
+  kernels use their respective sampling families on both rings. Uniform fills
+  resolve the column generator through `Module::uniform_prng` before advancing
+  the caller's source. Honor the fixed public-mask generator even when the
+  default source or the ordinary uniform generator differs.
+
 * **Synchronization**: The call must appear **logically synchronous** to the caller: every later call observes its complete effect.
   A backend may defer execution (e.g., CUDA streams) only under the following contract, which is the same for all backends.
 

@@ -1,3 +1,4 @@
+use crate::ChaCha8;
 #[cfg(feature = "enable-core")]
 use poulpy_cpu_oracle::NTT4x30Oracle;
 use poulpy_hal::api::{
@@ -7,7 +8,7 @@ use poulpy_hal::api::{
 use poulpy_hal::layouts::{
     ConjugateInvariant, HostDataRef, Ring, ScratchOwned, Standard, SvpPPolOwned, VecZnxBigOwned, VecZnxDftOwned, VmpPMatOwned,
 };
-use poulpy_hal::prng::{ChaCha8, PRNGId};
+use poulpy_hal::prng::PRNGId;
 use poulpy_hal::test_suite::TestBackend;
 use poulpy_hal::{AlignedBuf, backend_test_suite, cross_backend_test_suite};
 use poulpy_hal::{
@@ -52,6 +53,41 @@ mod prng_parity {
         test_prng_parity_fft64: crate::FFT64Portable;
         test_prng_parity_ntt4x30: crate::NTT4x30Portable;
     }
+}
+
+#[cfg(all(feature = "enable-core", feature = "enable-poseidon2"))]
+#[test]
+fn compressed_mask_replays_across_prngs() {
+    use poulpy_core::{api::*, layouts::*};
+
+    type B = NTT4x30Portable;
+    let m = Module::<B>::with_prng::<crate::Poseidon2>(64);
+    let reader = Module::<B>::new(64);
+    let shape = GLWELayout {
+        n: Degree(64),
+        base2k: Base2K(16),
+        k: TorusPrecision(49),
+        rank: Rank(2),
+    };
+    let mut sk: GLWESecret<AlignedBuf, i64> = m.glwe_secret_alloc_from_infos(&shape);
+    m.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut m.source([1; 32]));
+    let mut prepared = m.glwe_secret_prepared_alloc(shape.rank);
+    m.glwe_secret_prepare(&mut prepared, &sk);
+    let mut compressed = m.glwe_compressed_alloc_from_infos(&shape);
+    let bytes = <Module<B> as GLWECompressedEncryptSk<B>>::glwe_compressed_encrypt_sk_tmp_bytes(&m, &shape);
+    let mut scratch = ScratchOwned::<B>::alloc(bytes);
+    m.glwe_compressed_encrypt_zero_sk(
+        &mut compressed,
+        &prepared,
+        [2; 32].into(),
+        &mut m.source([3; 32]),
+        &mut scratch.arena(),
+    );
+    let mut expected = m.glwe_alloc_from_infos(&shape);
+    let mut actual = reader.glwe_alloc_from_infos(&shape);
+    m.glwe_decompress(&mut expected, &compressed);
+    reader.glwe_decompress(&mut actual, &compressed);
+    assert!(expected == actual);
 }
 
 /// A square's constant coefficient has mean `(2n - 1) * 2^(2K) / 12` on the conjugate-invariant ring: one radix past
@@ -357,7 +393,7 @@ fn test_gglwe_product_digits_strided_bit_identical() {
 #[test]
 fn test_glwe_encrypt_sk_partial_limb_headroom() {
     use poulpy_core::{api::*, layouts::*};
-    use poulpy_hal::{api::*, layouts::*, source::Source};
+    use poulpy_hal::{api::*, layouts::*};
 
     type B = NTT4x30Portable;
     let m = Module::<B>::new(1024);
@@ -369,14 +405,14 @@ fn test_glwe_encrypt_sk_partial_limb_headroom() {
             rank,
         };
         let mut sk: GLWESecret<AlignedBuf, i64> = m.glwe_secret_alloc_from_infos(&info);
-        m.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([1; 32]));
+        m.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut m.source([1; 32]));
         let mut prepared = m.glwe_secret_prepared_alloc(rank);
         m.glwe_secret_prepare(&mut prepared, &sk);
         let mut pt: GLWEPlaintext<AlignedBuf, i64> = m.glwe_plaintext_alloc_from_infos(&info);
         pt.data_mut().at_mut(0, 2).fill(7 << 58);
         let mut ct = m.glwe_alloc_from_infos(&info);
         let mut enc = ScratchOwned::<B>::alloc(<Module<B> as GLWEEncryptSk<B>>::glwe_encrypt_sk_tmp_bytes(&m, &info));
-        let (mut error, mut mask) = (Source::new([9; 32]), Source::new([43; 32]));
+        let (mut error, mut mask) = (m.source([9; 32]), m.source([43; 32]));
         m.glwe_encrypt_sk(&mut ct, &pt, &prepared, &mut error, &mut mask, &mut enc.arena());
         let mut dec = ScratchOwned::<B>::alloc(<Module<B> as GLWEDecrypt<B>>::glwe_decrypt_tmp_bytes(&m, &info));
         m.glwe_decrypt(&ct, &mut pt, &prepared, &mut dec.arena());
@@ -931,14 +967,14 @@ fn test_vec_znx_rsh_assign_multi_limb_matches_rsh() {
         ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxFillUniformSourceAll, VecZnxRsh, VecZnxRshAssign, VecZnxRshTmpBytes,
     };
     use poulpy_hal::layouts::ScratchOwned;
-    use poulpy_hal::source::Source;
+
     use poulpy_hal::test_suite::{download_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref};
 
     let n = 8usize;
     let module: Module<NTT4x30Portable> = Module::<NTT4x30Portable>::new(n as u64);
     let mut scratch: ScratchOwned<NTT4x30Portable> = ScratchOwned::alloc(module.vec_znx_rsh_tmp_bytes(4));
     let base2k = 52usize;
-    let mut source = Source::new([3u8; 32]);
+    let mut source = module.source([3u8; 32]);
 
     // shifts spanning >= 2 limbs previously corrupted the in-place variant
     for size in [2usize, 3, 4] {
@@ -1151,10 +1187,9 @@ where
             VecZnxBigNormalizeTmpBytes, VecZnxFillUniformSourceAll, VecZnxSubNegateAssign,
         },
         layouts::{ScratchOwned, VecZnx, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxToBackendMut, ZnxView},
-        source::Source,
         test_suite::{vec_znx_backend_mut, vec_znx_backend_ref},
     };
-    let mut source = Source::new([2u8; 32]);
+    let mut source = module.source([2u8; 32]);
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.vec_znx_big_normalize_tmp_bytes());
     for a_base2k in 1..=51usize {
         for res_base2k in 1..=51usize {

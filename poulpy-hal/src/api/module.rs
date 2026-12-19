@@ -35,6 +35,48 @@ pub trait ModuleSynchronize<B: Backend> {
     fn synchronize(&self);
 }
 
+/// A [`Source`](crate::source::Source) under the default source PRNG or under a named one, drawn by its backend's
+/// implementation: [`Module::source`](crate::layouts::Module::source) and
+/// [`Module::source_under`](crate::layouts::Module::source_under), for code generic over the module type.
+///
+/// The backend parity suite checks the words against an independent implementation.
+/// Neither method changes the module's coefficient sampling generators.
+///
+/// ```text
+/// op         source(seed)
+/// class      support
+/// mutation   none
+/// domain     -
+/// ensures    returns stream zero of seed under module.prng(), or calls refuse_prng on a storage-only backend
+/// override   required: Backend::source, the backend's own implementation of each PRNG it samples under
+/// test       none
+/// ```
+///
+/// ```text
+/// op         source_under(prng, seed)
+/// class      support
+/// mutation   none
+/// domain     -
+/// ensures    returns stream zero of seed under prng, whatever module.prng(), the same words on every backend that implements it; a backend that does not implement prng refuses it with refuse_prng
+/// override   required: Backend::source
+/// test       none
+/// ```
+pub trait ModuleSource {
+    /// A source of stream zero of `seed` under the module's default source PRNG.
+    ///
+    /// # Panics
+    ///
+    /// If this backend does not open sources.
+    fn source(&self, seed: [u8; 32]) -> crate::source::Source;
+
+    /// A source of stream zero of `seed` under `prng`.
+    ///
+    /// # Panics
+    ///
+    /// If the backend does not support `prng`.
+    fn source_under(&self, prng: crate::prng::PRNGId, seed: [u8; 32]) -> crate::source::Source;
+}
+
 /// Queries the ring degree `N` of a [`Module`](crate::layouts::Module).
 ///
 /// ```text

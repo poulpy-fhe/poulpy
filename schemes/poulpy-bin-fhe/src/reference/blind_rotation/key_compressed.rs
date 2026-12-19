@@ -60,7 +60,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
     {
         let sk_lwe = sk_lwe.to_backend_ref();
 
-        let mut source_xa: Source = Source::new(*seed_xa.as_bytes());
+        let mut source_xa = module.public_mask_source(seed_xa);
 
         let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
         let sk_ref = sk_lwe.data();

@@ -52,10 +52,10 @@ macro_rules! impl_sampling_host {
             $crate::kernels::ntt4x30::vec_znx_big::ntt4x30_vec_znx_big_add_noise_portable::<P, _, $be, Rg>
         );
     };
-    (@dispatch $ring:ty, $op:ident($module:ident, $($arg:ident),+)) => {
-        match $module.prng() {
+    (@dispatch $ring:ty, $role:ident, $op:ident($module:ident, $($arg:ident),+)) => {
+        match $module.sampling_prngs().$role {
             ::poulpy_hal::prng::PRNGId::ChaCha8 => {
-                <Self as ::poulpy_hal::oep::HalSamplingImpl<::poulpy_hal::prng::ChaCha8, $ring>>::$op($module, $($arg),+)
+                <Self as ::poulpy_hal::oep::HalSamplingImpl<$crate::ChaCha8, $ring>>::$op($module, $($arg),+)
             }
             ::poulpy_hal::prng::PRNGId::Poseidon2 => $crate::dispatch_poseidon2!(
                 <Self as ::poulpy_hal::oep::HalSamplingImpl<$crate::Poseidon2, $ring>>::$op($module, $($arg),+)
@@ -63,6 +63,18 @@ macro_rules! impl_sampling_host {
         }
     };
     (@impl $be:ty, $big_kernel:expr) => {
+        impl ::poulpy_hal::oep::HalSamplingPrngs for $be {
+            fn prepare_prng_id(id: ::poulpy_hal::prng::PRNGId) {
+                use ::poulpy_hal::{oep::HalSamplingImpl, prng::PRNGId};
+                match id {
+                    PRNGId::ChaCha8 => <Self as HalSamplingImpl<$crate::ChaCha8>>::prepare_module_prng(),
+                    PRNGId::Poseidon2 => $crate::dispatch_poseidon2!(
+                        <Self as HalSamplingImpl<$crate::Poseidon2>>::prepare_module_prng()
+                    ),
+                }
+            }
+        }
+
         unsafe impl<P: ::poulpy_hal::prng::PRNG, Rg: ::poulpy_hal::layouts::Ring>
             ::poulpy_hal::oep::HalSamplingImpl<P, Rg> for $be
         {

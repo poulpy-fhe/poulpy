@@ -15,7 +15,6 @@ use poulpy_hal::{
         MatZnx, MatZnxAtBackendMut, MatZnxToBackendRef, Module, PrepareHint, Ring, Standard, VecZnx, VecZnxDftToBackendMut,
         VecZnxDftToBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxViewMut,
     },
-    source::Source,
     test_suite::{TestParams, download_mat_znx, download_vec_znx, upload_mat_znx, upload_vec_znx},
 };
 
@@ -137,7 +136,7 @@ pub fn test_gglwe_product_digits_strided_parity<BR, BT, Rg: Ring>(
     Module<BT>: DigitParityModule<BT, Rg>,
 {
     let base2k = params.base2k;
-    let mut source = Source::new([127; 32]);
+    let mut source = r.source([127; 32]);
     for (dsize, cols_in, cols_out, size) in [(1usize, 1, 1, 1), (2, 1, 2, 5), (3, 2, 1, 8), (7, 1, 2, 15)] {
         for sparse in [false, true] {
             let mut a = r.vec_znx_alloc(params.n, cols_in, size);

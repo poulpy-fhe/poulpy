@@ -17,7 +17,7 @@ use poulpy_hal::{
         HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl, HalVmpImpl,
         vec_znx_big_normalize_carry_tmp_bytes_derived, vec_znx_big_normalize_witness_derived,
     },
-    prng::{ChaCha8, PRNGId},
+    prng::{PRNG, PRNGId},
     sampling::{Distribution, Noise, check_fill_uniform},
     source::{PrivateSeed, Source},
 };
@@ -25,6 +25,7 @@ use poulpy_hal::{
 #[cfg(feature = "enable-poseidon2")]
 use crate::Poseidon2;
 use crate::{
+    ChaCha8,
     backend::Oracle,
     embed::{with_vec_znx, with_vec_znx_big},
     family::{DFTFamily, Int},
@@ -61,6 +62,25 @@ fn switch_ring(res: &mut [i64], a: &[i64]) {
     }
 }
 
+// Draw a word per live coefficient, clearing the low bits of the final limb and all remaining limbs.
+fn fill_uniform<P: PRNG>(base2k: usize, k: usize, res: &mut impl ZnxViewMut<Scalar = i64>, col: usize, seed: &PrivateSeed) {
+    let mut stream = P::stream(seed, 0);
+    let size = k.div_ceil(base2k);
+    let (mask, half) = ((1u64 << base2k) - 1, 1i64 << (base2k - 1));
+    for j in 0..res.size() {
+        let limb = res.at_mut(col, j);
+        if j < size {
+            limb.iter_mut().for_each(|x| *x = (stream.next_u64() & mask) as i64 - half);
+        } else {
+            limb.fill(0);
+        }
+    }
+    if !k.is_multiple_of(base2k) {
+        let keep = !0i64 << (base2k - k % base2k);
+        res.at_mut(col, size - 1).iter_mut().for_each(|x| *x &= keep);
+    }
+}
+
 unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
     fn scalar_znx_fill_distribution(
         module: &Module<Self>,
@@ -69,7 +89,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
         dist: Distribution,
         seed: &PrivateSeed,
     ) {
-        match module.prng() {
+        match module.sampling_prngs().secret {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
             }
@@ -263,10 +283,8 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         map(res, res_col, a, a_col, |x| x);
     }
 
-    // Digits centered in [-2^(base2k-1), 2^(base2k-1)), low bits of the last
-    // limb cleared to precision k, limbs past k zero.
     fn vec_znx_fill_uniform_source(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -274,21 +292,12 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         source: &mut Source,
     ) {
         check_fill_uniform(base2k, k, res, res_col);
-        let size = k.div_ceil(base2k);
-        let mut source = Source::new(*source.new_private_seed().as_bytes());
-        let (range, half) = (1u64 << base2k, 1i64 << (base2k - 1));
-        for j in 0..res.size() {
-            let limb = res.at_mut(res_col, j);
-            if j < size {
-                limb.iter_mut()
-                    .for_each(|x| *x = source.next_u64n(range, range - 1) as i64 - half);
-            } else {
-                limb.fill(0);
-            }
-        }
-        if !k.is_multiple_of(base2k) {
-            let mask = !0i64 << (base2k - k % base2k);
-            res.at_mut(res_col, size - 1).iter_mut().for_each(|x| *x &= mask);
+        match module.uniform_prng(source) {
+            PRNGId::ChaCha8 => fill_uniform::<ChaCha8>(base2k, k, res, res_col, &source.new_private_seed()),
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
+            PRNGId::Poseidon2 => fill_uniform::<Poseidon2>(base2k, k, res, res_col, &source.new_private_seed()),
         }
     }
 
@@ -301,7 +310,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        match module.prng() {
+        match module.sampling_prngs().noise {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
@@ -618,7 +627,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        match module.prng() {
+        match module.sampling_prngs().noise {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }

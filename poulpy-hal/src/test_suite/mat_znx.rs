@@ -57,7 +57,7 @@ pub fn test_mat_znx_add_assign<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Rin
     Module<BR>: MatZnxAddAssign<BR, Rg> + MatZnxAlloc<BR> + VecZnxFillUniformSource<BR, Rg>,
     Module<BT>: MatZnxAddAssign<BT, Rg>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     for shape in [(1, 1, 1, 1), (2, 1, 2, 3), (3, 2, 3, 2)] {
         let (res, a) = (
@@ -141,7 +141,7 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     Module<BR>: MatZnxCopy<BR, Rg> + VecZnxCopy<BR, Rg> + VecZnxZero<BR, Rg> + MatZnxAlloc<BR> + VecZnxFillUniformSource<BR, Rg>,
     Module<BT>: MatZnxCopy<BT, Rg>,
 {
-    let mut source: Source = Source::new([2u8; 32]);
+    let mut source: Source = module_ref.source([2u8; 32]);
 
     for ((res_rows, res_size), (rows, cols_in, cols_out, size)) in [
         ((1, 1), (1, 1, 1, 1)),
@@ -249,7 +249,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
     Module<BT>: MatZnxNormalize<BT, Rg> + MatZnxNormalizeAssign<BT, Rg> + MatZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([1u8; 32]);
+    let mut source: Source = module_ref.source([1u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.mat_znx_normalize_tmp_bytes());
     let mut scratch_ref_assign: PoisonedArena<BR> = poisoned_arena(module_ref.mat_znx_normalize_tmp_bytes());
     let mut scratch_ref_oracle: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_normalize_tmp_bytes());

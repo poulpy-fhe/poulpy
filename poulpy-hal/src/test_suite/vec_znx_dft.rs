@@ -53,7 +53,7 @@ pub fn test_vec_znx_dft_rejects_invalid_operands<BE: crate::test_suite::TestBack
     assert!(other_n >= BE::MIN_DEGREE && other_n != n);
     let seeded = |degree, size| {
         let mut input = module.vec_znx_alloc(degree, cols, 2 * (size + 1));
-        module.vec_znx_fill_uniform_source_all(8, 8 * input.size(), &mut input, &mut Source::new([17; 32]));
+        module.vec_znx_fill_uniform_source_all(8, 8 * input.size(), &mut input, &mut module.source([17; 32]));
         dft_of_uploaded_vec_znx(module, &input, 1, 0).with_shape(VecZnxShape::new(degree, cols, size))
     };
     let plan = module.vec_znx_dft_automorphism_plan(n, 5);
@@ -156,7 +156,7 @@ pub fn test_vec_znx_dft_transforms_reject_invalid_operands<BE: crate::test_suite
     for size in [0, 3] {
         for (degree, res_col, a_col) in [(n, cols, 0), (n, 0, cols), (other_n, 0, 0)] {
             let mut input = module.vec_znx_alloc(degree, cols, 2 * (size + 1));
-            module.vec_znx_fill_uniform_source_all(8, 8 * input.size(), &mut input, &mut Source::new([23; 32]));
+            module.vec_znx_fill_uniform_source_all(8, 8 * input.size(), &mut input, &mut module.source([23; 32]));
             let a = dft_of_uploaded_vec_znx(module, &input, 1, 0).with_shape(VecZnxShape::new(degree, cols, size));
             let input = input.with_shape(VecZnxShape::new(degree, cols, size));
             let mut res = module
@@ -349,7 +349,7 @@ pub fn test_vec_znx_dft_add<BR: crate::test_suite::TestBackend<Rg>, BT: crate::t
     assert_eq!(module_ref.n(), module_test.n());
 
     let cols: usize = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     let mut scratch_ref = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -424,7 +424,7 @@ pub fn test_vec_znx_dft_add_assign<BR: crate::test_suite::TestBackend<Rg>, BT: c
     assert_eq!(module_ref.n(), module_test.n());
     let _n = params.n;
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     let mut scratch_ref = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -467,7 +467,7 @@ pub fn test_vec_znx_dft_rejects_zero_step<BE: crate::test_suite::TestBackend<Rg>
     Module<BE>: VecZnxDftAlloc<BE> + VecZnxDftApply<BE, Rg> + VecZnxDftCopy<BE, Rg>,
 {
     let (cols, size) = (1usize, 2usize);
-    let mut source = Source::new([7u8; 32]);
+    let mut source = module.source([7u8; 32]);
     let mut a_be = module.vec_znx_alloc(params.n, cols, size);
     module.vec_znx_fill_uniform_source_all(params.base2k, size * params.base2k, &mut a_be, &mut source);
     let mut seed = module.vec_znx_alloc(params.n, cols, size);
@@ -526,7 +526,7 @@ pub fn test_vec_znx_dft_copy<BR: crate::test_suite::TestBackend<Rg>, BT: crate::
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     let mut scratch_ref = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -677,7 +677,7 @@ pub fn test_vec_znx_idft_apply<BR: crate::test_suite::TestBackend<Rg>, BT: crate
 {
     assert_eq!(module_ref.n(), module_test.n());
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     let mut scratch_ref_idft = poisoned_arena(module_ref.vec_znx_idft_apply_tmp_bytes());
     let mut scratch_test_idft = poisoned_arena(module_test.vec_znx_idft_apply_tmp_bytes());
     let mut scratch_ref = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -748,7 +748,7 @@ pub fn test_vec_znx_dft_sub<BR: crate::test_suite::TestBackend<Rg>, BT: crate::t
     assert_eq!(module_ref.n(), module_test.n());
     let _n = params.n;
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     let mut scratch_ref = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -823,7 +823,7 @@ pub fn test_vec_znx_dft_sub_assign<BR: crate::test_suite::TestBackend<Rg>, BT: c
     assert_eq!(module_ref.n(), module_test.n());
     let _n = params.n;
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     let mut scratch_ref = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -886,7 +886,7 @@ pub fn test_vec_znx_dft_sub_negate_assign<
     assert_eq!(module_ref.n(), module_test.n());
     let _n = params.n;
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     let mut scratch_ref = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -941,7 +941,7 @@ fn contract_check_one_backend<BE, Rg: Ring>(
         + VecZnxBigNormalizeTmpBytes
         + VecZnxAutomorphism<BE, Rg>,
 {
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     for size in [1, 2, 3, 4] {
         let mut a = module.vec_znx_alloc(n, cols, size);
@@ -1045,7 +1045,7 @@ fn automorphism_add_check_one_backend<BE, Rg: Ring>(
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxBigNormalizeTmpBytes,
 {
-    let mut source = Source::new([1u8; 32]);
+    let mut source = module.source([1u8; 32]);
 
     for (a_size, res_size) in [(1, 1), (3, 3), (3, 4), (4, 4)] {
         let mut a = module.vec_znx_alloc(n, cols, a_size);
@@ -1160,7 +1160,7 @@ where
         + VecZnxBigNormalizeCarryTmpBytes
         + VecZnxIdftNormalizeCarryTmpBytes,
 {
-    let mut source = Source::new([2u8; 32]);
+    let mut source = module.source([2u8; 32]);
 
     let mut empty = VecZnxDftOwned::<BE, Rg>::alloc(n, 1, 0);
     let mut addend = module.vec_znx_alloc(n, 1, 1);
@@ -1505,7 +1505,7 @@ pub fn test_vec_znx_dft_apply<BR: crate::test_suite::TestBackend<Rg>, BT: crate:
     assert_eq!(module_ref.n(), module_test.n());
 
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -1581,7 +1581,7 @@ pub fn test_vec_znx_dft_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::
     assert_eq!(module_ref.n(), module_test.n());
 
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 

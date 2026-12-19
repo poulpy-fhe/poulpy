@@ -229,7 +229,7 @@ macro_rules! hal_impl_vec_znx_big_without_normalize {
     };
 }
 
-/// HAL `vec_znx_big_add_noise`, dispatched on the module's PRNG.
+/// HAL `vec_znx_big_add_noise`, dispatched on the module's noise PRNG.
 /// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_add_noise {
@@ -243,7 +243,7 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
             noise: ::poulpy_hal::sampling::Noise,
             seed: &::poulpy_hal::source::PrivateSeed,
         ) {
-            $crate::impl_sampling_host!(@dispatch $ring, vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed))
+            $crate::impl_sampling_host!(@dispatch $ring, noise, vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed))
         }
     };
 }

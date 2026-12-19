@@ -1804,7 +1804,6 @@ mod tests {
     #[test]
     fn block_scaled_last_factor_is_the_convolution() {
         use poulpy_core::layouts::Evaluate;
-        use poulpy_hal::source::Source;
 
         let (log_n, cosets) = (10usize, 8usize);
         let (n, half) = (1usize << log_n, 1usize << (log_n - 1));
@@ -1839,7 +1838,7 @@ mod tests {
         };
 
         // A complex input: coefficient `bitrev(k)` holds its real part, `N/2 + bitrev(k)` its imaginary part.
-        let mut source = Source::new([5; 32]);
+        let mut source = crate::test_prng::source([5; 32]);
         let z_re: Vec<f64> = (0..half).map(|_| source.next_f64(-1.0, 1.0)).collect();
         let z_im: Vec<f64> = (0..half).map(|_| source.next_f64(-1.0, 1.0)).collect();
         let mut coeffs = vec![0.0; n];

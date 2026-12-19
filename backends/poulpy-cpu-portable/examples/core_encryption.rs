@@ -38,9 +38,9 @@ fn main() {
     let mut pt_want: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&glwe_pt_infos);
     let mut pt_have: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&glwe_pt_infos);
 
-    let mut source_xs: Source = Source::new([0u8; 32]);
-    let mut source_xe: Source = Source::new([1u8; 32]);
-    let mut source_xa: Source = Source::new([2u8; 32]);
+    let mut source_xs: Source = module.source([0u8; 32]);
+    let mut source_xe: Source = module.source([1u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
 
     let mut scratch: ScratchOwned<BackendImpl> = ScratchOwned::alloc(
         <Module<BackendImpl> as GLWEEncryptSk<BackendImpl, Standard>>::glwe_encrypt_sk_tmp_bytes(&module, &glwe_ct_infos)

@@ -15,7 +15,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddScalarAssign},
     layouts::{Backend, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena, ScratchOwned},
-    source::Source,
 };
 
 use super::{
@@ -66,8 +65,8 @@ where
         let mut share = module.mhe_glwe_tensor_key_share_alloc_from_infos(&layout);
         for (i, (sk, _)) in parties.iter().enumerate() {
             let dst = if i == 0 { &mut acc } else { &mut share };
-            let mut source_xu = Source::new([20 + i as u8; 32]);
-            let mut source_xe = Source::new([10 + i as u8; 32]);
+            let mut source_xu = module.source([20 + i as u8; 32]);
+            let mut source_xe = module.source([10 + i as u8; 32]);
             let gen_bytes = module.mhe_glwe_tensor_key_share_gen_tmp_bytes(&layout, &pk_layout);
             if i == 0 {
                 let before = dst.clone();
@@ -75,9 +74,9 @@ where
                     module.mhe_glwe_tensor_key_share_gen(dst, sk, &pk, &mut source_xu, &mut source_xe, s)
                 });
                 assert!(*dst == before);
-                assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-                assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-                (source_xu, source_xe) = (Source::new([20u8; 32]), Source::new([10u8; 32]));
+                assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+                assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+                (source_xu, source_xe) = (module.source([20u8; 32]), module.source([10u8; 32]));
             }
             // The secret components and their encryptions would be left in the scratch.
             poulpy_core::test_suite::assert_wipes_scratch::<BE>(gen_bytes, |scratch| {
@@ -125,16 +124,16 @@ where
 
         *pk.dist_mut() = Distribution::BinaryProb(0.5);
         let before = share.clone();
-        let mut source_xu = Source::new([20u8; 32]);
-        let mut source_xe = Source::new([10u8; 32]);
+        let mut source_xu = module.source([20u8; 32]);
+        let mut source_xe = module.source([10u8; 32]);
         assert_refuses_with::<BE>(
             module.mhe_glwe_tensor_key_share_gen_tmp_bytes(&layout, &pk_layout),
             "invalid public key: ephemeral distribution differs from its secret provenance",
             |s| module.mhe_glwe_tensor_key_share_gen(&mut share, &parties[0].0, &pk, &mut source_xu, &mut source_xe, s),
         );
         assert!(share == before);
-        assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
     }
 }
 
@@ -156,16 +155,16 @@ where
     let pk: GLWEPublicKeyPrepared<AlignedBuf, BE> = module.glwe_public_key_prepared_alloc_from_infos(&pk_layout);
     let mut res = module.mhe_glwe_tensor_key_share_alloc_from_infos(&layout);
     let before = res.clone();
-    let mut source_a = Source::new([20u8; 32]);
-    let mut source_b = Source::new([10u8; 32]);
+    let mut source_a = module.source([20u8; 32]);
+    let mut source_b = module.source([10u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_glwe_tensor_key_share_gen_tmp_bytes(&layout, &pk_layout),
         "invalid share: public key less precise than the share",
         |s| module.mhe_glwe_tensor_key_share_gen(&mut res, &sk, &pk, &mut source_a, &mut source_b, s),
     );
     assert!(res == before);
-    assert_eq!(source_a.next_i64(), Source::new([20u8; 32]).next_i64());
-    assert_eq!(source_b.next_i64(), Source::new([10u8; 32]).next_i64());
+    assert_eq!(source_a.next_i64(), module.source([20u8; 32]).next_i64());
+    assert_eq!(source_b.next_i64(), module.source([10u8; 32]).next_i64());
 }
 
 /// Sharing with a secret whose degree differs from the key's panics.
@@ -187,20 +186,20 @@ where
         rank: RANK,
     };
     let mut sk: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc_from_infos(&sk_layout);
-    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([100u8; 32]));
+    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module.source([100u8; 32]));
     let pk: GLWEPublicKeyPrepared<AlignedBuf, BE> = module.glwe_public_key_prepared_alloc_from_infos(&pk_layout);
     let mut res = module.mhe_glwe_tensor_key_share_alloc_from_infos(&layout);
     let before = res.clone();
-    let mut source_a = Source::new([20u8; 32]);
-    let mut source_b = Source::new([10u8; 32]);
+    let mut source_a = module.source([20u8; 32]);
+    let mut source_b = module.source([10u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_glwe_tensor_key_share_gen_tmp_bytes(&layout, &pk_layout),
         "invalid share: secret degree differs from the key's",
         |s| module.mhe_glwe_tensor_key_share_gen(&mut res, &sk, &pk, &mut source_a, &mut source_b, s),
     );
     assert!(res == before);
-    assert_eq!(source_a.next_i64(), Source::new([20u8; 32]).next_i64());
-    assert_eq!(source_b.next_i64(), Source::new([10u8; 32]).next_i64());
+    assert_eq!(source_a.next_i64(), module.source([20u8; 32]).next_i64());
+    assert_eq!(source_b.next_i64(), module.source([10u8; 32]).next_i64());
 }
 
 pub(crate) fn tensor_key_layout<BE: Backend>(module: &Module<BE>, dnum: Dnum, dsize: Dsize) -> GLWETensorKeyLayout {
@@ -270,16 +269,16 @@ where
         }
         let mut res = module.mhe_glwe_tensor_key_share_alloc_from_infos(&layout);
         let before = res.clone();
-        let mut source_a = Source::new([20u8; 32]);
-        let mut source_b = Source::new([10u8; 32]);
+        let mut source_a = module.source([20u8; 32]);
+        let mut source_b = module.source([10u8; 32]);
         assert_refuses_with::<BE>(
             module.mhe_glwe_tensor_key_share_gen_tmp_bytes(&layout, &pk_layout),
             expected,
             |s| module.mhe_glwe_tensor_key_share_gen(&mut res, &sk, &pk, &mut source_a, &mut source_b, s),
         );
         assert!(res == before);
-        assert_eq!(source_a.next_i64(), Source::new([20u8; 32]).next_i64());
-        assert_eq!(source_b.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_a.next_i64(), module.source([20u8; 32]).next_i64());
+        assert_eq!(source_b.next_i64(), module.source([10u8; 32]).next_i64());
     }
 }
 
@@ -337,8 +336,8 @@ where
         };
         let sk = if case == 2 { &rank_one } else { &sk };
         let before = res.clone();
-        let mut source_a = Source::new([20u8; 32]);
-        let mut source_b = Source::new([10u8; 32]);
+        let mut source_a = small_module.source([20u8; 32]);
+        let mut source_b = small_module.source([10u8; 32]);
         let bytes = module.mhe_glwe_tensor_key_share_gen_tmp_bytes(&res_layout, &pk_layout);
         let call = |s: &mut ScratchArena<'_, BE>| {
             module.mhe_glwe_tensor_key_share_gen(&mut res, sk, &pk, &mut source_a, &mut source_b, s)
@@ -350,7 +349,7 @@ where
             assert_refuses_with::<BE>(bytes, expected, call);
         }
         assert!(res == before);
-        assert_eq!(source_a.next_i64(), Source::new([20u8; 32]).next_i64());
-        assert_eq!(source_b.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_a.next_i64(), small_module.source([20u8; 32]).next_i64());
+        assert_eq!(source_b.next_i64(), small_module.source([10u8; 32]).next_i64());
     }
 }

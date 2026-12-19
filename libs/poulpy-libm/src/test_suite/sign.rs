@@ -7,7 +7,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -131,7 +130,7 @@ where
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
 
-    let mut source = Source::new([0x7cu8; 32]);
+    let mut source = module.source([0x7cu8; 32]);
     let x: Vec<F> = (0..slots)
         .map(|_| {
             let mag = source.next_f64(tau, 1.0);
@@ -219,7 +218,7 @@ where
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
 
     // |x| >= 0.05: below the composite's resolution the sign is ill-defined.
-    let mut source = Source::new([0x59u8; 32]);
+    let mut source = module.source([0x59u8; 32]);
     let mut x: Vec<F> = (0..slots)
         .map(|_| {
             let mag = source.next_f64(0.05, 1.0);

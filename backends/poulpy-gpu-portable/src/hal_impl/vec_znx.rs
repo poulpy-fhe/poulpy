@@ -1,10 +1,11 @@
+use poulpy_cpu_portable::ChaCha8;
 use poulpy_hal::{
     layouts::{ConjugateInvariant, Module, Ring, ScalarZnxBackendMut, ScratchArena, VecZnxBackendMut, VecZnxBackendRef},
     oep::{
         HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxCIImpl, HalVecZnxImpl,
         HalVecZnxMonomialImpl,
     },
-    prng::{ChaCha8, PRNGId, refuse_prng},
+    prng::{PRNGId, refuse_prng},
     sampling::{Distribution, Noise, check_fill_uniform},
     source::{PrivateSeed, Source},
 };
@@ -263,7 +264,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_fill_uniform_source(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, R>,
@@ -271,6 +272,10 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         source: &mut Source,
     ) {
         check_fill_uniform(base2k, k, res, res_col);
+        match module.uniform_prng(source) {
+            PRNGId::ChaCha8 => {}
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+        }
         let live = k.div_ceil(base2k);
         let Some(res) = column_mut(res, res_col) else { return };
         fill_mask::<RT>(
@@ -299,7 +304,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        match module.prng() {
+        match module.sampling_prngs().noise {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
@@ -401,7 +406,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalScalarZnxImpl<R> for NTT4x30Gpu<RT> {
         dist: Distribution,
         seed: &PrivateSeed,
     ) {
-        match module.prng() {
+        match module.sampling_prngs().secret {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
             }

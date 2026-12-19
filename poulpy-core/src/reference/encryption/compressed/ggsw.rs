@@ -96,7 +96,7 @@ where
                 let (mut tmp_pt, mut scratch_1) = scratch.take_glwe_plaintext_scratch(&res);
                 let tmp_pt_k = tmp_pt.k().as_usize();
 
-                let mut source = Source::new(*seed_xa.as_bytes());
+                let mut source = self.public_mask_source(seed_xa);
 
                 for row_i in 0..res.dnum().into() {
                     scratch_1 = scratch_1.apply_mut(|scratch| {
@@ -119,7 +119,7 @@ where
                     for col_j in 0..rank + 1 {
                         // GLWE encrypt of vec_znx_pt into vec_znx_ct
 
-                        let (seed, _) = source.branch();
+                        let seed = source.new_public_seed();
 
                         seeds[row_i * cols + col_j] = seed;
 

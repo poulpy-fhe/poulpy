@@ -1989,7 +1989,7 @@ mod ntt4x30_rayon_tests {
     /// The operands come from one forward transform each, so the check stays cheap under emulation.
     #[test]
     fn test_vec_znx_dft_element_wise_on_parallel_limbs() {
-        use $crate::__private::poulpy_hal::{api::*, layouts::*, source::Source};
+        use $crate::__private::poulpy_hal::{api::*, layouts::*};
 
         let n = LIMB_TASKS_MIN_N;
         let cols = 2;
@@ -1999,7 +1999,7 @@ mod ntt4x30_rayon_tests {
             ($ring:ty) => {{
                 let dft = |seed: u8, size: usize| {
                     let mut coeffs = base.vec_znx_alloc::<$ring>(n, cols, size);
-                    base.vec_znx_fill_uniform_source_all(50, size * 50, &mut coeffs, &mut Source::new([seed; 32]));
+                    base.vec_znx_fill_uniform_source_all(50, size * 50, &mut coeffs, &mut rayon.source([seed; 32]));
                     let mut dft = base.vec_znx_dft_alloc::<$ring>(n, cols, size);
                     for col in 0..cols {
                         let coeffs = vec_znx_backend_ref::<$base, $ring>(&coeffs);

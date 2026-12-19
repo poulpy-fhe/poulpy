@@ -32,7 +32,7 @@ pub(crate) fn glwe_fill_mask_from_seed_derived<BE: EncryptionImpl<Rg>, R: GLWETo
     res: &mut R,
     seed_xa: PublicSeed,
 ) {
-    BE::glwe_fill_mask_from_source(module, res, &mut Source::new(*seed_xa.as_bytes()));
+    BE::glwe_fill_mask_from_source(module, res, &mut module.public_mask_source(seed_xa));
 }
 
 /// Reconstruct an LWE mask using the backend's source-driven mask sampler.
@@ -42,7 +42,7 @@ pub(crate) fn lwe_fill_mask_from_seed_derived<BE: EncryptionImpl<Rg>, R: LWEToBa
     res: &mut R,
     seed_xa: PublicSeed,
 ) {
-    BE::lwe_fill_mask_from_source(module, base2k, res, &mut Source::new(*seed_xa.as_bytes()));
+    BE::lwe_fill_mask_from_source(module, base2k, res, &mut module.public_mask_source(seed_xa));
 }
 
 pub(crate) fn glwe_public_key_generate_tmp_bytes_derived<BE: EncryptionImpl<Rg>, A: GLWEInfos, Rg: Ring>(
@@ -130,7 +130,7 @@ pub(crate) fn glwe_public_key_compressed_generate_derived<BE, R, S, Rg: Ring>(
         scratch.available() >= glwe_public_key_compressed_generate_tmp_bytes_derived(module, res),
         "insufficient scratch for compressed GLWE public key generation"
     );
-    let mut seeds = Source::new(*seed.as_bytes());
+    let mut seeds = module.public_mask_source(seed);
     let entry_seeds: Vec<PublicSeed> = (0..res.rank().as_usize()).map(|_| seeds.new_public_seed()).collect();
     {
         let mut pk = res.to_backend_mut();

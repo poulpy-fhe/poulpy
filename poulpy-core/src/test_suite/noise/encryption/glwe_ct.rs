@@ -77,10 +77,10 @@ pub fn test_glwe_encrypt_sk_with_mask<BE: crate::test_suite::noise::TestBackend<
             pt.k().as_usize(),
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
             0,
-            &mut Source::new([1u8; 32]),
+            &mut module.source([1u8; 32]),
         );
         let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&glwe_infos);
-        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([2u8; 32]));
+        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module.source([2u8; 32]));
         let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank.into());
         module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
@@ -89,17 +89,17 @@ pub fn test_glwe_encrypt_sk_with_mask<BE: crate::test_suite::noise::TestBackend<
             &mut want,
             &pt,
             &sk_prepared,
-            &mut Source::new([3u8; 32]),
-            &mut Source::new([4u8; 32]),
+            &mut module.source([3u8; 32]),
+            &mut module.source([4u8; 32]),
             &mut poisoned_scratch::<BE>(module.glwe_encrypt_sk_tmp_bytes(&glwe_infos)).borrow(),
         );
         let mut have: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_infos);
-        module.glwe_fill_mask_from_source(&mut have, &mut Source::new([4u8; 32]));
+        module.glwe_fill_mask_from_source(&mut have, &mut module.source([4u8; 32]));
         module.glwe_encrypt_sk_with_mask(
             &mut have,
             &pt,
             &sk_prepared,
-            &mut Source::new([3u8; 32]),
+            &mut module.source([3u8; 32]),
             &mut poisoned_scratch::<BE>(module.glwe_encrypt_sk_tmp_bytes(&glwe_infos)).borrow(),
         );
         for col in 0..rank + 1 {
@@ -150,9 +150,9 @@ where
         let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_infos);
         let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&pt_infos);
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
 
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_noise_tmp_bytes(&glwe_infos));
 
@@ -249,9 +249,9 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
 
         let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&pt_infos);
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
 
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_noise_tmp_bytes(&glwe_infos));
 
@@ -304,7 +304,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
         );
 
         let pt_zero: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
-        let mut source_xe_want: Source = Source::new([2u8; 32]);
+        let mut source_xe_want: Source = module.source([2u8; 32]);
         module.glwe_compressed_encrypt_sk(
             &mut ct_compressed,
             &pt_zero,
@@ -314,7 +314,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             &mut poisoned_scratch::<BE>(module.glwe_compressed_encrypt_sk_tmp_bytes(&glwe_infos)).borrow(),
         );
         let mut ct_zero: GLWECompressed<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_compressed_alloc_from_infos(&glwe_infos);
-        let mut source_xe_have: Source = Source::new([2u8; 32]);
+        let mut source_xe_have: Source = module.source([2u8; 32]);
         module.glwe_compressed_encrypt_zero_sk(
             &mut ct_zero,
             &sk_prepared,
@@ -359,9 +359,9 @@ pub fn test_glwe_encrypt_zero_sk<BE: crate::test_suite::noise::TestBackend<Rg>, 
 
         let pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([1u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([1u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
 
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
             module
@@ -400,7 +400,7 @@ pub fn test_glwe_encrypt_zero_sk<BE: crate::test_suite::noise::TestBackend<Rg>, 
             &mut vec_znx_backend_mut::<BE, Rg>(&mut error_expected.data),
             0,
             Noise::ENCRYPTION,
-            &Source::new([1u8; 32]).new_private_seed(),
+            &module.source([1u8; 32]).new_private_seed(),
         );
         module.glwe_normalize_assign(&mut error_expected, &mut scratch.borrow());
         let mut error_actual = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
@@ -451,10 +451,10 @@ where
         rank: 1_usize.into(),
     };
 
-    let mut source_xs: Source = Source::new([1u8; 32]);
-    let mut source_xe: Source = Source::new([2u8; 32]);
-    let mut source_xa: Source = Source::new([3u8; 32]);
-    let mut source_xu: Source = Source::new([4u8; 32]);
+    let mut source_xs: Source = module.source([1u8; 32]);
+    let mut source_xe: Source = module.source([2u8; 32]);
+    let mut source_xa: Source = module.source([3u8; 32]);
+    let mut source_xu: Source = module.source([4u8; 32]);
 
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_public_key_prepare_tmp_bytes(&infos));
 
@@ -566,7 +566,7 @@ where
                 // Pool independent encryptions so one polynomial's sampling variation
                 // does not decide the test. Every random role uses a distinct child stream.
                 const TRIALS: usize = 64;
-                let mut trial_seeds = Source::new([0u8; 32]);
+                let mut trial_seeds = module.source([0u8; 32]);
                 let mut noise_variance = 0.0;
                 let mut modeled_variance = 0.0;
                 let mut coefficient_zero = 0.0;
@@ -577,7 +577,7 @@ where
                     let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> =
                         module.glwe_plaintext_alloc_from_infos(&glwe_infos);
 
-                    let mut role_source = || Source::new(*trial_seeds.new_public_seed().as_bytes());
+                    let mut role_source = || module.source(*trial_seeds.new_public_seed().as_bytes());
                     let mut source_xs = role_source();
                     let mut source_xe = role_source();
                     let mut source_xa = role_source();
@@ -775,6 +775,7 @@ pub fn test_glwe_encrypt_pk_rejects_imprecise_key<BE: crate::test_suite::noise::
         let pt = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
         let pk = module.glwe_public_key_prepared_alloc_from_infos(&pk_layout);
         assert_refused_untouched(
+            module,
             &message,
             module.glwe_encrypt_pk_tmp_bytes(&glwe_infos, &pk_layout),
             &mut ct,
@@ -875,7 +876,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
             );
 
             let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&infos);
-            module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([1u8; 32]));
+            module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module.source([1u8; 32]));
             let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank.into());
             module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
@@ -884,13 +885,13 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                 module.glwe_public_key_generate(
                     &mut pk,
                     &sk_prepared,
-                    &mut Source::new([2u8; 32]),
-                    &mut Source::new([3u8; 32]),
+                    &mut module.source([2u8; 32]),
+                    &mut module.source([3u8; 32]),
                     scratch,
                 )
             });
 
-            let (mut xe, mut xa) = (Source::new([2u8; 32]), Source::new([3u8; 32]));
+            let (mut xe, mut xa) = (module.source([2u8; 32]), module.source([3u8; 32]));
             let keys_want: Vec<GLWE<BE::OwnedBuf, BE::ZnxWord, Rg>> = (0..rank)
                 .map(|_| {
                     let mut key: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&pk_infos);
@@ -918,13 +919,13 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                 pt.k().as_usize(),
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
                 0,
-                &mut Source::new([4u8; 32]),
+                &mut module.source([4u8; 32]),
             );
 
             let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&infos);
 
-            let mut source_xu: Source = Source::new([5u8; 32]);
-            let mut source_xe: Source = Source::new([6u8; 32]);
+            let mut source_xu: Source = module.source([5u8; 32]);
+            let mut source_xe: Source = module.source([6u8; 32]);
             let entries: Vec<GLWEPrepared<BE::OwnedBuf, BE, Rg>> = keys_want
                 .iter()
                 .map(|entry| {
@@ -1039,8 +1040,8 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                 &mut ct,
                 &pt,
                 &pk_prepared,
-                &mut Source::new([5u8; 32]),
-                &mut Source::new([6u8; 32]),
+                &mut module.source([5u8; 32]),
+                &mut module.source([6u8; 32]),
                 &mut poisoned_scratch::<BE>(module.glwe_encrypt_pk_tmp_bytes(&infos, &pk_infos)).borrow(),
             );
             want.noise = Some(
@@ -1065,8 +1066,8 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut ct,
                     &pt,
                     &pk_prepared,
-                    &mut Source::new([5u8; 32]),
-                    &mut Source::new([6u8; 32]),
+                    &mut module.source([5u8; 32]),
+                    &mut module.source([6u8; 32]),
                     &mut poisoned_scratch::<BE>(module.glwe_encrypt_pk_tmp_bytes(&infos, &pk_infos)).borrow(),
                 );
             }));
@@ -1080,8 +1081,8 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &mut ct,
                     &pt,
                     &pk_prepared,
-                    &mut Source::new([5u8; 32]),
-                    &mut Source::new([6u8; 32]),
+                    &mut module.source([5u8; 32]),
+                    &mut module.source([6u8; 32]),
                     scratch,
                 )
             });
@@ -1093,9 +1094,9 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                         &pt,
                         &pk_prepared,
                         Noise::Gaussian { sigma: 1024.0 },
-                        &mut Source::new([5u8; 32]),
-                        &mut Source::new([6u8; 32]),
-                        &mut Source::new([7u8; 32]),
+                        &mut module.source([5u8; 32]),
+                        &mut module.source([6u8; 32]),
+                        &mut module.source([7u8; 32]),
                         scratch,
                     )
                 },
@@ -1153,6 +1154,7 @@ fn encrypt_zero_pk_with_ephemeral<BE: crate::test_suite::noise::TestBackend<Rg>,
     let mut pk: GLWEPublicKeyPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_public_key_prepared_alloc_from_infos(&infos);
     *pk.dist_mut() = dist;
     assert_refused_untouched(
+        module,
         "invalid public key: zero ephemeral distribution",
         module.glwe_encrypt_pk_tmp_bytes(&infos, &infos),
         &mut ct,

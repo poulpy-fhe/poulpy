@@ -109,7 +109,7 @@ where
     let base2k: usize = params.base2k;
     let n: usize = module.n();
     let p: i64 = -5;
-    let mut source: Source = Source::new([17u8; 32]);
+    let mut source: Source = module.source([17u8; 32]);
 
     // (stored dsize, stored dnum, coarsening factor, rank).
     for (dsize, dnum, s, rank) in [(1usize, 8usize, 2usize, 1usize), (1, 12, 4, 2), (2, 8, 2, 1), (4, 8, 2, 1)] {
@@ -134,8 +134,8 @@ where
         let mut key = module.glwe_automorphism_key_alloc_from_infos(&stored);
         let mut key_twin = module.glwe_automorphism_key_alloc_from_infos(&twin);
         let seed: [u8; 32] = [7u8; 32];
-        fill_by_digit(module, &mut key.key, stride, &mut Source::new(seed));
-        fill_by_digit(module, &mut key_twin.key, 1, &mut Source::new(seed));
+        fill_by_digit(module, &mut key.key, stride, &mut module.source(seed));
+        fill_by_digit(module, &mut key_twin.key, 1, &mut module.source(seed));
         key.p = p;
         key_twin.p = p;
 
@@ -263,7 +263,7 @@ where
     let n: usize = module.n();
     let rank: usize = 1;
     let effective = TorusPrecision((2 * base2k) as u32);
-    let mut source: Source = Source::new([23u8; 32]);
+    let mut source: Source = module.source([23u8; 32]);
 
     // Deliberately unequal shapes: the set has no common layout.
     let shapes: [(usize, usize); 3] = [(1, 8), (1, 12), (2, 8)];
@@ -298,8 +298,8 @@ where
         // A distinct stream per rotation: the keys of a trace must differ.
         let mut seed: [u8; 32] = [11u8; 32];
         seed[0..8].copy_from_slice(&(salt as u64).to_le_bytes());
-        fill_by_digit(module, &mut key.key, stride, &mut Source::new(seed));
-        fill_by_digit(module, &mut key_twin.key, 1, &mut Source::new(seed));
+        fill_by_digit(module, &mut key.key, stride, &mut module.source(seed));
+        fill_by_digit(module, &mut key_twin.key, 1, &mut module.source(seed));
         key.p = *gal_el;
         key_twin.p = *gal_el;
 
@@ -354,7 +354,7 @@ where
 {
     let base2k: usize = params.base2k;
     let n: usize = module.n();
-    let mut source: Source = Source::new([29u8; 32]);
+    let mut source: Source = module.source([29u8; 32]);
 
     for (dsize, dnum, s, rank) in [(1usize, 12usize, 2usize, 1usize), (1, 12, 3, 2), (2, 8, 2, 1)] {
         let stored = GLWETensorKeyLayout {
@@ -377,8 +377,8 @@ where
         let mut tsk = module.glwe_tensor_key_alloc_from_infos(&stored);
         let mut tsk_twin = module.glwe_tensor_key_alloc_from_infos(&twin);
         let seed: [u8; 32] = [13u8; 32];
-        fill_by_digit(module, &mut tsk.0, stride, &mut Source::new(seed));
-        fill_by_digit(module, &mut tsk_twin.0, 1, &mut Source::new(seed));
+        fill_by_digit(module, &mut tsk.0, stride, &mut module.source(seed));
+        fill_by_digit(module, &mut tsk_twin.0, 1, &mut module.source(seed));
 
         let mut tsk_prep: GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_tensor_key_prepared_alloc_from_infos(&stored);
         let mut twin_prep: GLWETensorKeyPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_tensor_key_prepared_alloc_from_infos(&twin);

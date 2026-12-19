@@ -190,7 +190,7 @@ where
         rank_out: 1_usize.into(),
         stride: 1,
     };
-    let mut source_xs = Source::new([6u8; 32]);
+    let mut source_xs = module.source([6u8; 32]);
     let mut sk_ci: Secret<BE, ConjugateInvariant> = module.glwe_secret_alloc_from_infos(&GLWESecretLayout {
         n: (n / 2).into(),
         rank: 1_usize.into(),
@@ -203,7 +203,7 @@ where
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
     let bytes = module.glwe_ci_key_encrypt_sk_tmp_bytes(&layout);
     let short = "insufficient scratch for conjugate-invariant key encryption";
-    let (mut source_xe, mut source_xa) = (Source::new([7u8; 32]), Source::new([8u8; 32]));
+    let (mut source_xe, mut source_xa) = (module.source([7u8; 32]), module.source([8u8; 32]));
 
     let mut embed: GLWECIKey<BE::OwnedBuf, BE::ZnxWord, crate::layouts::CIEmbed> =
         GLWECIKey(module.glwe_switching_key_alloc_from_infos(&layout), PhantomData);
@@ -287,7 +287,7 @@ fn assert_ci_key_refusals<BE, M>(
             let before = res.clone();
             let mut scratch = poisoned_scratch::<BE>(bytes);
             let arena = BE::to_host_bytes(&scratch.data);
-            let (mut source_xe, mut source_xa) = (Source::new([7u8; 32]), Source::new([8u8; 32]));
+            let (mut source_xe, mut source_xa) = (module.source([7u8; 32]), module.source([8u8; 32]));
             let err = catch_unwind(AssertUnwindSafe(|| {
                 encrypt(&mut res, &sk_ci, &sk, &mut source_xe, &mut source_xa, &mut scratch.borrow())
             }))
@@ -300,7 +300,7 @@ fn assert_ci_key_refusals<BE, M>(
             );
             assert_eq!(
                 (source_xe.next_u128(), source_xa.next_u128()),
-                (Source::new([7u8; 32]).next_u128(), Source::new([8u8; 32]).next_u128()),
+                (module.source([7u8; 32]).next_u128(), module.source([8u8; 32]).next_u128()),
                 "a refused call drew from its sources"
             );
         }

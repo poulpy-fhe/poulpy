@@ -39,7 +39,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x16);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x16);
     let n: usize = module.n();
     for (rank, base2k) in RANK_RADIX {
         let (layout, narrow): (GLWELayout, GLWELayout) = (
@@ -111,7 +111,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAutomorphismImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x17);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x17);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct(n, 1);
     let sk = module.secret(&layout, 1);
@@ -215,7 +215,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVAutomorphismImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x17);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x17);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct(n, 1);
     let sk = module.secret(&layout, 1);

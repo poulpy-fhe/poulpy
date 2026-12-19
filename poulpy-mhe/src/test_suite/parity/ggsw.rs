@@ -10,7 +10,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::ScalarZnxAlloc,
     layouts::{Backend, DataView, DataViewMut, Module, ScalarZnx, ZnxViewMut, transfer_buf_into},
-    source::Source,
 };
 
 use super::{
@@ -67,7 +66,8 @@ where
         let (messages_ref, messages_test): (Vec<_>, Vec<_>) = (0..PARTIES)
             .map(|i| {
                 let mut m: ScalarZnx<AlignedBuf, i64> = module_ref.scalar_znx_alloc(n, 1);
-                m.at_mut(0, 0).copy_from_slice(&bounded_integers(n, 2, [80 + i as u8; 32]));
+                m.at_mut(0, 0)
+                    .copy_from_slice(&bounded_integers(module_ref, n, 2, [80 + i as u8; 32]));
                 let mut copy = module_test.scalar_znx_alloc(n, 1);
                 transfer_buf_into(m.data(), copy.data_mut());
                 (m, copy)
@@ -113,7 +113,7 @@ where
     let mut share = module_ref.mhe_glwe_switching_key_share_alloc_from_infos(layout);
     for (i, (u, sk)) in ephemerals.iter().zip(secrets).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new([60 + i as u8; 32]);
+        let mut source_xe = module_ref.source([60 + i as u8; 32]);
         with_scratch::<BR, _>(module_ref.mhe_glwe_switching_key_share_gen_tmp_bytes(layout), |scratch| {
             module_ref.mhe_glwe_switching_key_share_gen(dst, u, sk, SEEDS[1].into(), &mut source_xe, scratch)
         });
@@ -152,7 +152,7 @@ where
     for (i, ((sk, u), m)) in secrets.iter().zip(&ephemerals).zip(messages).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         dst.parts_mut().for_each(poison_gglwe_compressed::<BE, _>);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_ggsw_share_gen_tmp_bytes(layout), |scratch| {
             module.mhe_ggsw_share_gen(dst, m, sk, u, SEEDS[0].into(), &mut source_xe, scratch)
         });

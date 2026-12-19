@@ -45,7 +45,6 @@ use poulpy_hal::{
         Backend, ConjugateInvariant, HostBytesBackend, HostDataMut, HostDataRef, Module, Ring, ScratchArena, ScratchOwned,
         Standard, ZnxView,
     },
-    source::Source,
 };
 
 use crate::SlotsKind;
@@ -327,9 +326,9 @@ where
 
         let (sk_raw, sk) = gen_sk_with_raw(&tp, &module, &host_module, next_test_seed(0));
         let (mut src_xs, mut src_xa, mut src_xe) = (
-            Source::new(next_test_seed(7)),
-            Source::new(next_test_seed(1)),
-            Source::new(next_test_seed(2)),
+            module.source(next_test_seed(7)),
+            module.source(next_test_seed(1)),
+            module.source(next_test_seed(2)),
         );
         let key_set = with_scratch::<BE, _>(keys_layout.generate_tmp_bytes(&module), |s| {
             ctx.generate_keys(&module, &sk_raw, &keys_layout, &mut src_xs, &mut src_xe, &mut src_xa, s)
@@ -611,9 +610,9 @@ where
         let boot = preset.bootstrap_layout();
         let keys_layout = preset.keys_layout();
         let mut sk = module.glwe_secret_alloc_from_infos(&boot.glwe_layout);
-        module.glwe_secret_fill_ternary_hw(&mut sk, preset.dense_secret_hamming_weight(), &mut Source::new([9; 32]));
+        module.glwe_secret_fill_ternary_hw(&mut sk, preset.dense_secret_hamming_weight(), &mut module.source([9; 32]));
         let context = compile_context::<BE, f64>(&module, preset.base2k().into(), preset.plan());
-        let (mut xs, mut xa, mut xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+        let (mut xs, mut xa, mut xe) = (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
         let key_set = with_scratch::<BE, _>(keys_layout.generate_tmp_bytes(&module), |s| {
             preset
                 .plan()
@@ -1034,7 +1033,7 @@ where
         &ctx,
         &keys_layout,
     );
-    let (mut src_xs, mut src_xa, mut src_xe) = (Source::new([7u8; 32]), Source::new([1u8; 32]), Source::new([2u8; 32]));
+    let (mut src_xs, mut src_xa, mut src_xe) = (module.source([7u8; 32]), module.source([1u8; 32]), module.source([2u8; 32]));
     // `generate_keys` returns the keys *unprepared* (the serializable / GPU-resident
     // form); `prepare` preprocesses the whole set up front for this CPU path.
     let mut bsk = ctx
@@ -1394,7 +1393,7 @@ where
         &ctx,
         &keys_layout,
     );
-    let (mut src_xs, mut src_xa, mut src_xe) = (Source::new([7u8; 32]), Source::new([1u8; 32]), Source::new([2u8; 32]));
+    let (mut src_xs, mut src_xa, mut src_xe) = (module.source([7u8; 32]), module.source([1u8; 32]), module.source([2u8; 32]));
     // Generated unprepared (serializable / GPU-resident), then prepared up front.
     let bsk = ctx
         .generate_keys(
@@ -1737,7 +1736,7 @@ where
         &ctx,
         &keys_layout,
     );
-    let (mut src_xs, mut src_xa, mut src_xe) = (Source::new([7u8; 32]), Source::new([1u8; 32]), Source::new([2u8; 32]));
+    let (mut src_xs, mut src_xa, mut src_xe) = (module.source([7u8; 32]), module.source([1u8; 32]), module.source([2u8; 32]));
     let bsk = ctx
         .generate_keys(
             &module,

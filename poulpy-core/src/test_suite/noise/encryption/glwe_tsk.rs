@@ -52,9 +52,9 @@ pub fn test_gglwe_tensor_key_encrypt_sk<BE: crate::test_suite::noise::TestBacken
         let mut tensor_key: GLWETensorKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
             module.glwe_tensor_key_alloc_from_infos(&tensor_key_infos);
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
 
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
             module
@@ -139,8 +139,8 @@ pub fn test_gglwe_tensor_key_compressed_encrypt_sk<BE: crate::test_suite::noise:
         let mut tensor_key_compressed: GLWETensorKeyCompressed<BE::OwnedBuf, BE::ZnxWord, Rg> =
             module.glwe_tensor_key_compressed_alloc_from_infos(&tensor_key_infos);
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
 
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
             module

@@ -88,8 +88,8 @@
 //! and metadata with a caller-selected validated backend, allowing one backend
 //! to bootstrap another through transitive validation.
 //! Each backend prepares its own objects and uses its own advertised scratch
-//! budget. Encryption is compared on the same seeds, from which the sampling
-//! laws of [`poulpy_hal::api`] give modules of the same PRNG the same draws.
+//! budget. Encryption parity uses matching seeds, source streams and sampling
+//! PRNGs. Stored public mask seeds expand under ChaCha8 on every module.
 
 mod automorphism;
 mod ci_conversion;

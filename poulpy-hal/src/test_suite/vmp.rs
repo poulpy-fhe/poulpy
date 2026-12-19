@@ -56,7 +56,7 @@ pub fn test_vmp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
 
     let max_size: usize = 4;
     let max_cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     let mut scratch_ref_setup: PoisonedArena<BR> = poisoned_arena(
         module_ref
@@ -221,7 +221,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
     let max_size: usize = 4;
     let max_cols: usize = 2;
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     let mut scratch_ref_setup: PoisonedArena<BR> = poisoned_arena(
         module_ref
@@ -411,7 +411,7 @@ where
     Module<BE>: VmpPMatAlloc<BE> + VmpPMatPrepare<BE, Rg> + VmpPMatPrepareTmpBytes + VmpExtractSelectedRows<BE, Rg>,
 {
     let n: usize = params.n;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
     let (max_cols, size, rows) = (2usize, 4usize, 6usize);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vmp_pmat_prepare_tmp_bytes(rows, max_cols, max_cols, size));
 
@@ -590,7 +590,7 @@ pub fn test_vmp_apply_dft_to_dft_add<BR: crate::test_suite::TestBackend<Rg>, BT:
 
     let max_size: usize = 4;
     let max_cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     for cols_in in 1..max_cols + 1 {
         for cols_out in 1..max_cols + 1 {
@@ -672,7 +672,7 @@ pub fn test_vmp_apply_dft_to_dft_add_shape<
         + VecZnxBigNormalizeTmpBytes,
 {
     assert_eq!(module_ref.n(), module_test.n());
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_ref.source([0u8; 32]);
     vmp_apply_dft_to_dft_add_case(params, module_ref, module_test, shape, &mut source);
 }
 
@@ -985,7 +985,7 @@ pub fn test_vmp_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_sui
     let cols: usize = 2;
     let size: usize = 3;
     let rows: usize = cols;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     let mut scratch_ref_apply: PoisonedArena<BR> =
         poisoned_arena(module_ref.vmp_apply_dft_tmp_bytes(size, size, rows, cols, cols, size));
@@ -1118,7 +1118,7 @@ pub fn test_vmp_apply_dft_to_dft_rejects_column_mismatch<BE: crate::test_suite::
 {
     let (rows, cols, size) = (2usize, 2usize, 2usize);
     let base2k = params.base2k;
-    let mut source = Source::new([8u8; 32]);
+    let mut source = module.source([8u8; 32]);
     let mut mat = module.mat_znx_alloc(params.n, rows, cols, cols, size);
     for row in 0..rows {
         for col_in in 0..cols {

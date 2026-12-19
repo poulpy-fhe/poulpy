@@ -11,7 +11,6 @@ use poulpy_core::layouts::{
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
     layouts::{Backend, HostBytesBackend, HostDataMut, HostDataRef, Module, Ring, ScratchOwned, Standard},
-    source::Source,
 };
 
 use crate::{
@@ -64,8 +63,8 @@ where
         module,
         &half_sk_raw,
         &sk_raw,
-        &mut Source::new([33; 32]),
-        &mut Source::new([34; 32]),
+        &mut module.source([33; 32]),
+        &mut module.source([34; 32]),
         &mut scratch.borrow(),
     )
     .unwrap()

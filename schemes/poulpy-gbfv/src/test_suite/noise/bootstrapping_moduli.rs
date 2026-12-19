@@ -93,7 +93,7 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     use GBFVBootstrappingModulus::{P, PSquare, T, TSquare};
-    let mut sources: EncryptionSources = EncryptionSources::new(0x61);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x61);
     let n: usize = module.n();
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
     let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");

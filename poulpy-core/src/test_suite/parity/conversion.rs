@@ -13,7 +13,6 @@ use crate::{
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostDataMut, Module, ScratchOwned},
-    source::Source,
     test_suite::TestParams,
 };
 
@@ -47,7 +46,7 @@ where
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
     let b = params.base2k;
-    let mut source = Source::new([113; 32]);
+    let mut source = r.source([113; 32]);
     for &rank in &shapes.ranks {
         for k in [b - 1, 2 * b, 2 * b + 1] {
             let g = GLWELayout {

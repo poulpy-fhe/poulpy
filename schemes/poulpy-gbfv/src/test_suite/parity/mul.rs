@@ -47,7 +47,7 @@ where
         let n: usize = module.n();
         let layout: GLWELayout = *layout;
         let sk = module.secret(&layout, 1);
-        let mut sources: EncryptionSources = EncryptionSources::new(0x40 + index as u8);
+        let mut sources: EncryptionSources = EncryptionSources::new(module, 0x40 + index as u8);
         let pt_a: GBFVPlaintextOwned<BE> =
             module.plaintext_holding(&Host::pseudo_random(n, index as u64, 52), layout.base2k.as_usize());
         let prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(ptxt_mod, &layout, pt_a.encoded_k());
@@ -172,7 +172,7 @@ where
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let sk = module.secret(layout, 1);
-        let mut sources: EncryptionSources = EncryptionSources::new(0x50 + index as u8);
+        let mut sources: EncryptionSources = EncryptionSources::new(module, 0x50 + index as u8);
         let (pts, prepared) = plaintexts(module, layout, ptxt_mod, index);
         let tsk = module.tensor_key_raw(layout, 1, MUL_K + prepared.t_k().as_usize());
         let cts = pts.each_ref().map(|pt| {

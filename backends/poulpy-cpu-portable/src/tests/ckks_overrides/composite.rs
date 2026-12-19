@@ -30,7 +30,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, ConjugateInvariant, HostBytesBackend, HostStaged, Module, ScratchOwned, Standard},
-    source::Source,
 };
 use std::cell::Cell;
 
@@ -370,7 +369,7 @@ fn multiply_accumulate_enters_the_selected_addition_and_subtraction() {
 
     // The ciphertext forms under one tensor key, encrypted on the portable backend and prepared on each.
     let mut sk = module_ref.glwe_secret_alloc_from_infos(&layout(params(), 1, 64, 0, 0, SlotsKind::Complex));
-    module_ref.glwe_secret_fill_ternary_hw(&mut sk, params().hw, &mut Source::new([1u8; 32]));
+    module_ref.glwe_secret_fill_ternary_hw(&mut sk, params().hw, &mut module_test.source([1u8; 32]));
     let mut key = module_ref.glwe_tensor_key_alloc_from_infos(&tsk);
     let mut setup = ScratchOwned::<FFT64Portable>::alloc(
         <Module<FFT64Portable> as GLWETensorKeyEncryptSk<FFT64Portable, Standard>>::glwe_tensor_key_encrypt_sk_tmp_bytes(
@@ -385,8 +384,8 @@ fn multiply_accumulate_enters_the_selected_addition_and_subtraction() {
     module_ref.glwe_tensor_key_encrypt_sk(
         &mut key,
         &sk,
-        &mut Source::new([2u8; 32]),
-        &mut Source::new([3u8; 32]),
+        &mut module_test.source([2u8; 32]),
+        &mut module_test.source([3u8; 32]),
         &mut setup.borrow(),
     );
     let mut key_ref = module_ref.glwe_tensor_key_prepared_alloc_from_infos(&tsk);
@@ -578,7 +577,7 @@ where
         )
         .unwrap()
         .map_baby_steps_ref(|pt| upload_pt(module, pt));
-    let mut source = Source::new([51; 32]);
+    let mut source = module.source([51; 32]);
     let affine = [(); 2].map(|_| {
         let mut constant = module.ckks_plaintext_alloc::<Standard>(1usize.into(), 16usize.into(), 32usize.into());
         constant.set_meta(GLWEPlaintextMeta {

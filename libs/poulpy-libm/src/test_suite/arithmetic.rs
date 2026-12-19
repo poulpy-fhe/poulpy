@@ -6,7 +6,6 @@ use poulpy_core::layouts::{
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -40,7 +39,7 @@ where
     let params = params_for(&base, log_delta);
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0x35u8; 32]);
+    let mut source = module.source([0x35u8; 32]);
     let a: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.2, 0.2)).unwrap()).collect();
     let b: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.5, 0.5)).unwrap()).collect();
     let c: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.2, 0.2)).unwrap()).collect();

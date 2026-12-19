@@ -4,7 +4,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{VecZnxFillUniformSource, VecZnxFillUniformSourceAll},
     layouts::{Backend, ConjugateInvariant, MatZnx, MatZnxAtBackendMut, Module, ReaderFrom, Ring, Standard, WriterTo},
-    source::Source,
     test_suite::serialization::test_reader_writer_interface as check_roundtrip,
 };
 
@@ -152,7 +151,7 @@ where
     BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
     Module<BE>: GLWEFill<BE> + VecZnxFillUniformSource<BE> + VecZnxFillUniformSourceAll<BE>,
 {
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut glwe: [GLWE<AlignedBuf, i64>; 2] = [(); 2].map(|_| GLWE::alloc(N_GLWE, BASE2K, K, RANK));
     let mut glwe_c: [GLWECompressed<AlignedBuf, i64>; 2] = [(); 2].map(|_| GLWECompressed::alloc::<BE>(N_GLWE, BASE2K, K, RANK));

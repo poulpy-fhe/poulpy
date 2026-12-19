@@ -164,7 +164,7 @@ where
     let n = params.n;
     let base2k = params.base2k;
     let cols = 2;
-    let mut source = Source::new([7u8; 32]);
+    let mut source = module.source([7u8; 32]);
     for embed_n in embedded_degrees(n, 1) {
         for (a_size, b_size, res_size) in SIZES {
             for (a_n, b_n) in [(embed_n, n), (n, embed_n), (embed_n, embed_n), (embed_n, embed_n / 2)] {
@@ -381,7 +381,7 @@ where
     let n = params.n;
     let base2k = params.base2k;
     let cols = 2;
-    let mut source = Source::new([9u8; 32]);
+    let mut source = module.source([9u8; 32]);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
 
     let big_bin: [(&str, BigBin<'_, BE, Rg>); 2] = [
