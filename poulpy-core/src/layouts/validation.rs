@@ -2,7 +2,9 @@
 //! backend overrides, so that every implementation refuses the same inputs.
 
 use crate::layouts::BabyStepOperand;
-use poulpy_hal::layouts::{Backend, Module, Ring, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef};
+use poulpy_hal::layouts::{
+    Backend, DataView, Module, Ring, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+};
 
 use crate::{
     Distribution,
@@ -161,7 +163,7 @@ fn assert_linear_transformation_giant_steps<BE, P, L: BabyStepOperand<BE, Rg>, R
 /// # Panics
 ///
 /// On more addends than output columns, a product wider than `res`, operands or addends of
-/// another degree, operand columns other than the key's or an addend column out of range.
+/// another degree, operand columns other than the key's or an inaccessible addend column.
 pub fn assert_gglwe_product<BE: Backend, Rg: Ring>(
     op: &str,
     res: &VecZnxDftBackendMut<'_, BE, Rg>,
@@ -185,6 +187,13 @@ pub fn assert_gglwe_product<BE: Backend, Rg: Ring>(
             addend.n() == res.n() && *col < addend.cols(),
             "{op}: an addend of another degree or column"
         );
+        // The inverse may write the product into caller storage before adding these columns.
+        if addend.size() != 0 {
+            assert!(
+                BE::len_bytes_ref(addend.data()) >= BE::vec_znx_dft_bytes_of(addend.n(), addend.cols(), addend.size()),
+                "{op}: addend exceeds the backing buffer"
+            );
+        }
     }
 }
 
@@ -197,7 +206,7 @@ pub fn assert_gglwe_product<BE: Backend, Rg: Ring>(
 /// # Panics
 ///
 /// As [`assert_gglwe_product`], and on a destination of another degree or with fewer columns
-/// than the product, or a body of another degree or column.
+/// than the product, or a body of another degree or with an inaccessible column.
 pub fn assert_gglwe_product_idft_normalize<BE: Backend, Rg: Ring>(
     op: &str,
     res: &VecZnxBackendMut<'_, BE, Rg>,
@@ -217,6 +226,7 @@ pub fn assert_gglwe_product_idft_normalize<BE: Backend, Rg: Ring>(
             body.n() == res.n() && col < body.cols(),
             "{op}: a body of another degree or column"
         );
+        BE::check_znx_column::<BE::ZnxWord>(body.data(), body.shape(), col);
     }
 }
 

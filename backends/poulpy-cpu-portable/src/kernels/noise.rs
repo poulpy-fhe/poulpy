@@ -663,18 +663,13 @@ impl BitQueue {
     }
 }
 
-fn add_binomial<P: PRNG, R: ZnxViewMut>(
-    res: &mut R,
-    col: usize,
-    base2k: usize,
-    size: usize,
-    shift: usize,
-    eta: usize,
-    seed: &PrivateSeed,
-) where
+fn add_binomial<P: PRNG, R: ZnxViewMut>(res: &mut R, col: usize, base2k: usize, k: usize, eta: usize, seed: &PrivateSeed)
+where
     R::Scalar: NoiseWord,
 {
-    if (eta as u128) << shift < 1u128 << (base2k - 1) {
+    let size = k.div_ceil(base2k);
+    let shift = (base2k - k % base2k) % base2k;
+    if (Noise::CenteredBinomial { eta }).binomial_in_last_limb(base2k, k) {
         for (c, chunk) in res.at_mut(col, size - 1).chunks_mut(STREAM_CHUNK).enumerate() {
             let mut source = P::stream(seed, c as u64);
             let mut queue = BitQueue::default();
@@ -684,14 +679,20 @@ fn add_binomial<P: PRNG, R: ZnxViewMut>(
         }
         return;
     }
-    let limbs = size - small_limbs(base2k, size, eta.ilog2() as usize + 1)..size;
-    let mut queue = BitQueue::default();
-    add_by_limb::<P, R>(res, col, limbs, seed, |r, source, digits| {
-        if r == 0 {
-            queue = BitQueue::default();
+    // Only wide radices can exceed the raw bound. With eta <= 32 the balanced
+    // draw then needs at most two digits, even at maximum padding.
+    for (c, first) in (0..res.n()).step_by(STREAM_CHUNK).enumerate() {
+        let mut source = P::stream(seed, c as u64);
+        let mut queue = BitQueue::default();
+        for i in first..res.n().min(first + STREAM_CHUNK) {
+            let mut digits = [0; 2];
+            small_digits(queue.binomial(&mut source, eta), base2k, shift, &mut digits);
+            res.at_mut(col, size - 1)[i].add_noise_digit(digits[1]);
+            if size > 1 {
+                res.at_mut(col, size - 2)[i].add_noise_digit(digits[0]);
+            }
         }
-        small_digits(queue.binomial(source, eta), base2k, shift, digits);
-    });
+    }
 }
 
 /// Adds one full-width integer sample per coefficient at precision `k`, drawn under `seed` by the noise laws of
@@ -712,7 +713,7 @@ pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(
     let shift = (base2k - k % base2k) % base2k;
     match noise {
         Noise::Uniform { bits } => add_uniform::<P, R>(res, col, base2k, size, shift, bits, seed),
-        Noise::CenteredBinomial { eta } => add_binomial::<P, R>(res, col, base2k, size, shift, eta, seed),
+        Noise::CenteredBinomial { eta } => add_binomial::<P, R>(res, col, base2k, k, eta, seed),
         Noise::Gaussian { sigma } => {
             let (_, _, bound) = Noise::gaussian_parts(sigma);
             let limbs = size - small_limbs(base2k, size, bound.bit_len())..size;

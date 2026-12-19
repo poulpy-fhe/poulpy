@@ -1,7 +1,9 @@
 use super::{
-    TestParams, download_vec_znx, scalar_znx_backend_ref, upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut,
+    TestBackend, TestParams, download_vec_znx, scalar_znx_backend_ref, upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut,
     vec_znx_backend_ref,
 };
+use dashu_int::IBig;
+
 use crate::layouts::VecZnxBigToBackendMut;
 use crate::layouts::VecZnxBigToBackendRef;
 
@@ -11,14 +13,15 @@ use crate::{
         VecZnxAddAssign, VecZnxBigAdd, VecZnxBigAddAssign, VecZnxBigAddSmall, VecZnxBigAddSmallAssign, VecZnxBigAlloc,
         VecZnxBigAutomorphism, VecZnxBigAutomorphismAssign, VecZnxBigAutomorphismAssignTmpBytes, VecZnxBigColWeightedSum,
         VecZnxBigFromSmall, VecZnxBigInnerSum, VecZnxBigNegate, VecZnxBigNegateAssign, VecZnxBigNormalize,
-        VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSub, VecZnxBigSubAssign, VecZnxBigSubNegateAssign,
-        VecZnxBigSubSmallA, VecZnxBigSubSmallAssign, VecZnxBigSubSmallB, VecZnxBigSubSmallNegateAssign,
+        VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSub, VecZnxBigSubAssign,
+        VecZnxBigSubNegateAssign, VecZnxBigSubSmallA, VecZnxBigSubSmallAssign, VecZnxBigSubSmallB, VecZnxBigSubSmallNegateAssign,
         VecZnxFillUniformSourceAll, VecZnxSubNegateAssign,
     },
     layouts::{
-        DigestU64, HostDataRef, Module, Ring, ScalarZnx, ScalarZnxOwned, VecZnx, VecZnxOwned, VecZnxToBackendMut, ZnxView,
-        ZnxViewMut,
+        Backend, DataView, DigestU64, HostDataRef, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx, ScalarZnxOwned,
+        VecZnx, VecZnxBackendMut, VecZnxOwned, VecZnxShape, VecZnxToBackendMut, ZnxView, ZnxViewMut, rounding_remainder_size,
     },
+    oep::{HalVecZnxBigImpl, vec_znx_big_normalize_carry_tmp_bytes_derived},
     source::Source,
 };
 
@@ -121,6 +124,7 @@ where
             &backend.to_backend_ref(),
             a_base2k,
             j,
+            None,
             &mut scratch.arena(),
         );
     }
@@ -730,6 +734,472 @@ pub fn test_vec_znx_big_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: cr
                     "a_base={a_base} res_base={res_base} k={res_k} offset={offset}"
                 );
                 assert_canonical(&res_test, res_base, res_k);
+            }
+        }
+    }
+}
+
+/// A rounding of [`test_vec_znx_big_normalize_carry`]: `(a_base2k, res_base2k, res_k, res_offset)`.
+type Rounding = (usize, usize, usize, i64);
+
+/// What a carrying normalization writes, on the host: its output, the quotient, and the remainder when one is taken.
+type Carried<BE, Rg> = (
+    VecZnxOwned<<BE as Backend>::ZnxWord, Rg>,
+    VecZnxOwned<<BE as Backend>::ZnxWord, Rg>,
+    Option<VecZnxOwned<<BE as Backend>::ZnxWord, Rg>>,
+);
+
+/// What `vec_znx_big_normalize` writes for every column of `backend`: the output on `res_size` limbs, the
+/// quotient on `quotient_size` and the remainder on `remainder_size`, each column of the source to the same
+/// column of each, in an arena of the bytes the query names.
+#[doc(hidden)]
+pub fn normalize_carry_to_host<BE, Rg: Ring>(
+    module: &Module<BE>,
+    (a_base2k, res_base2k, res_k, res_offset): Rounding,
+    (res_size, quotient_size, remainder_size): (usize, usize, Option<usize>),
+    backend: &VecZnxBigOwned<BE, Rg>,
+) -> Carried<BE, Rg>
+where
+    BE: TestBackend<Rg>,
+    Module<BE>: VecZnxBigNormalize<BE, Rg> + VecZnxBigNormalizeCarryTmpBytes,
+{
+    let shape = backend.shape();
+    let dropped = remainder_size.map_or(0, |_| rounding_remainder_size(res_k, res_offset, shape.size(), a_base2k));
+    let mut scratch: PoisonedArena<BE> =
+        poisoned_arena(module.vec_znx_big_normalize_carry_tmp_bytes(res_size, quotient_size, dropped));
+    // Every output starts dirty: a limb the kernel leaves unwritten cannot pass for a zero of the model.
+    let mut res = dirty::<BE, Rg>(shape.n(), shape.cols(), res_size);
+    let mut quotient = dirty::<BE, Rg>(shape.n(), shape.cols(), quotient_size);
+    let mut remainder = remainder_size.map(|size| dirty::<BE, Rg>(shape.n(), shape.cols(), size));
+    for j in 0..shape.cols() {
+        module.vec_znx_big_normalize(
+            &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+            res_base2k,
+            res_k,
+            res_offset,
+            j,
+            &backend.to_backend_ref(),
+            a_base2k,
+            j,
+            Some(RoundingWitness::Carry(RoundingCarry {
+                quotient: (vec_znx_backend_mut::<BE, Rg>(&mut quotient), j),
+                remainder: remainder
+                    .as_mut()
+                    .map(|remainder| (vec_znx_backend_mut::<BE, Rg>(remainder), j)),
+            })),
+            &mut scratch.arena(),
+        );
+    }
+    (
+        download_vec_znx::<BE, Rg>(&res),
+        download_vec_znx::<BE, Rg>(&quotient),
+        remainder.as_ref().map(download_vec_znx::<BE, Rg>),
+    )
+}
+
+fn dirty<BE: Backend<ZnxWord = i64>, Rg: Ring>(n: usize, cols: usize, size: usize) -> VecZnx<BE::OwnedBuf, i64, Rg> {
+    let mut host = VecZnxOwned::alloc(n, cols, size);
+    host.raw_mut().fill(7);
+    upload_vec_znx::<BE, Rg>(&host)
+}
+
+// An empty source represents zero even when the shift puts the rounding boundary
+// above it. `normalize` sizes a carry by its query at the quotient and full remainder
+// limbs it is handed.
+pub(super) fn check_empty_normalize<BE: TestBackend<Rg>, Rg: Ring>(
+    n: usize,
+    mut normalize: impl FnMut(&mut VecZnxBackendMut<'_, BE, Rg>, i64, Option<RoundingWitness<'_, BE, Rg>>, Option<(usize, usize)>),
+) {
+    let check = |v: &VecZnx<BE::OwnedBuf, i64, Rg>| {
+        let host = download_vec_znx::<BE, Rg>(v);
+        for j in 0..host.size() {
+            assert!(host.at(0, j).iter().all(|&x| x == 7));
+            assert!(host.at(1, j).iter().all(|&x| x == 0));
+        }
+    };
+    for (size, offset) in [(0, -1), (1, -9)] {
+        let mut sum = VecZnxBigOwned::<BE, Rg>::alloc(n, 1, 0);
+        let mut q = dirty::<BE, Rg>(n, 2, 1);
+        let mut r = dirty::<BE, Rg>(n, 2, 2);
+        let carry = RoundingCarry {
+            quotient: (vec_znx_backend_mut::<BE, Rg>(&mut q), 1),
+            remainder: Some((vec_znx_backend_mut::<BE, Rg>(&mut r), 1)),
+        };
+        let dropped = rounding_remainder_size(size * 8, offset, 0, 8);
+        for (witness, extra) in [
+            (None, None),
+            (Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)), None),
+            (Some(RoundingWitness::Carry(carry)), Some((1, dropped))),
+        ] {
+            let mut res = dirty::<BE, Rg>(n, 2, size);
+            normalize(&mut vec_znx_backend_mut::<BE, Rg>(&mut res), offset, witness, extra);
+            check(&res);
+        }
+        check(&q);
+        check(&r);
+    }
+}
+
+// Interpret two 4-bit limbs as a signed numerator over 256. Round once with integer
+// division, then split the result and the exact error into centered digits. Neither
+// calculation relies on a backend normalizer or the production remainder query.
+fn check_carry<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg>, Rg: Ring>(module: &Module<BE>, n: usize)
+where
+    Module<BE>: VecZnxBigNormalizeTmpBytes + VecZnxBigNormalizeCarryTmpBytes,
+{
+    fn centered(x: i64, base: i64) -> i64 {
+        (x + base / 2).rem_euclid(base) - base / 2
+    }
+    let mut input = VecZnxOwned::<i64, Rg>::alloc(n, 1, 3);
+    // The logical source skips a nonzero limb. A dense read changes every answer.
+    input.at_mut(0, 1).fill(91);
+    for i in 0..n {
+        input.at_mut(0, 0)[i] = [8, -9, 7, -8, 24, -23, 0, 1][i % 8];
+        input.at_mut(0, 2)[i] = [8, -8, 8, -8, 7, -9, 1, -1][i % 8];
+    }
+    let big = big_from_small(module, &upload_vec_znx::<BE, Rg>(&input)).window_limbs(0, 2, 2);
+    for (width, k, offset, limbs) in [(4, 4, 0, 2), (5, 3, -1, 3), (3, 3, 2, 2)] {
+        let (res, q, r) = normalize_carry_to_host(module, (4, width, k, offset), (1, 1, Some(limbs)), &big);
+        let r = r.unwrap();
+        let bits = (8 - offset) as usize;
+        let divisor = 1_i64 << (bits - k);
+        for i in 0..n {
+            let x = 16 * input.at(0, 0)[i] + input.at(0, 2)[i];
+            let y = x.div_euclid(divisor);
+            let twice = 2 * x.rem_euclid(divisor);
+            let rounded = y + i64::from(twice > divisor || (twice == divisor && y % 2 != 0));
+            let scaled = rounded << (width - k);
+            let low = centered(scaled, 1 << width);
+            assert_eq!(res.at(0, 0)[i], low);
+            assert_eq!(q.at(0, 0)[i], centered((scaled - low) >> width, 1 << width));
+            let mut error = (x - divisor * rounded) << (4 * limbs - bits);
+            for j in (0..limbs).rev() {
+                let digit = centered(error, 16);
+                assert_eq!(r.at(0, j)[i], digit);
+                error = (error - digit) / 16;
+            }
+        }
+    }
+    for offset in (i64::MIN..=i64::MIN + 8).chain([i64::MAX]) {
+        let (res, q, _) = normalize_carry_to_host(module, (4, 8, 8, offset), (1, 1, None), &big);
+        for value in [res, q] {
+            assert!(value.at(0, 0).iter().all(|&x| x == 0));
+        }
+    }
+    let empty = VecZnxBigOwned::<BE, Rg>::alloc(n, 1, 0);
+    check_empty_normalize::<BE, Rg>(n, |res, offset, witness, carry| {
+        let bytes = carry.map_or_else(
+            || module.vec_znx_big_normalize_tmp_bytes(),
+            |(quotient, remainder)| module.vec_znx_big_normalize_carry_tmp_bytes(res.size(), quotient, remainder),
+        );
+        module.vec_znx_big_normalize(
+            res,
+            8,
+            res.size() * 8,
+            offset,
+            1,
+            &empty.to_backend_ref(),
+            8,
+            0,
+            witness,
+            &mut poisoned_arena::<BE>(bytes).arena(),
+        );
+    });
+    super::assert_refused("carry limb count overflow", || {
+        vec_znx_big_normalize_carry_tmp_bytes_derived::<BE, Rg>(module, usize::MAX, 1, 0);
+    });
+
+    let bytes = module.vec_znx_big_normalize_carry_tmp_bytes(input.size(), 1, 2);
+    let mut res = upload_vec_znx::<BE, Rg>(&input);
+    let mut q = dirty::<BE, Rg>(n, 1, 1);
+    let mut r = dirty::<BE, Rg>(n, 1, 2);
+    let before = [&big.data, res.data(), q.data(), r.data()].map(BE::to_host_bytes);
+    for (width, col, step, available, reason) in [
+        (63, 0, 1, Some(bytes), "source radix"),
+        (4, 1, 1, Some(bytes), "quotient has no such column"),
+        (4, 0, 2, Some(bytes), "exceeds the backing buffer"),
+        (4, 0, 1, bytes.checked_sub(1), "vec_znx_big_normalize: insufficient scratch"),
+    ] {
+        let Some(available) = available else { continue };
+        let shape = VecZnxShape::new(n, 1, 3).window_limbs(0, step, 2);
+        super::assert_refused(reason, || {
+            let carry = RoundingCarry {
+                quotient: (vec_znx_backend_mut::<BE, Rg>(&mut q), col),
+                remainder: Some((vec_znx_backend_mut::<BE, Rg>(&mut r).with_shape(shape), 0)),
+            };
+            module.vec_znx_big_normalize(
+                &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+                4,
+                4,
+                0,
+                0,
+                &big.to_backend_ref(),
+                width,
+                0,
+                Some(RoundingWitness::Carry(carry)),
+                &mut poisoned_arena::<BE>(available).arena(),
+            );
+        });
+        assert!(before == [&big.data, res.data(), q.data(), r.data()].map(BE::to_host_bytes));
+    }
+
+    // The sum must hold both logical source limbs even when the result takes only one.
+    let mut res = dirty::<BE, Rg>(n, 1, 1);
+    let mut sum = big_from_small(module, &res);
+    let before = [&big.data, res.data(), &sum.data].map(BE::to_host_bytes);
+    super::assert_refused("vec_znx_big_normalize: the witness has fewer limbs than the source", || {
+        module.vec_znx_big_normalize(
+            &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+            4,
+            4,
+            0,
+            0,
+            &big.to_backend_ref(),
+            4,
+            0,
+            Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)),
+            &mut poisoned_arena::<BE>(module.vec_znx_big_normalize_tmp_bytes()).arena(),
+        );
+    });
+    assert!(before == [&big.data, res.data(), &sum.data].map(BE::to_host_bytes));
+}
+
+/// `p * 2^-shift` rounded to the nearest integer, ties to the even one; a negative `shift` scales up exactly.
+fn model_round(p: &IBig, shift: i128) -> IBig {
+    if shift <= 0 {
+        return p << usize::try_from(-shift).unwrap();
+    }
+    let shift = usize::try_from(shift).unwrap();
+    let floor: IBig = p >> shift;
+    let rest: IBig = p - (&floor << shift);
+    let half: IBig = IBig::ONE << (shift - 1);
+    let odd: bool = &floor - ((&floor >> 1) << 1) != IBig::ZERO;
+    if rest > half || (rest == half && odd) {
+        floor + IBig::ONE
+    } else {
+        floor
+    }
+}
+
+/// The last `count` limbs, most significant first, of the canonical digits at radix width `b` of `y * 2^pad`: each
+/// limb in `[-2^(b-1), 2^(b-1))`, taken from the least significant up, the integer part above them dropped.
+fn model_digits(y: &IBig, b: usize, pad: usize, count: usize) -> Vec<i64> {
+    let (base, half): (IBig, IBig) = (IBig::ONE << b, IBig::ONE << (b - 1));
+    let mut z: IBig = y << pad;
+    let mut digits: Vec<i64> = vec![0; count];
+    for digit in digits.iter_mut().rev() {
+        let mut low: IBig = &z - ((&z >> b) << b);
+        if low >= half {
+            low -= &base;
+        }
+        z = (z - &low) >> b;
+        *digit = i64::try_from(low).unwrap();
+    }
+    digits
+}
+
+/// What the contract of `vec_znx_big_normalize` defines for one coefficient of a carrying normalization of the
+/// source limbs `a`, computed exactly from its definition and notation: the output on `res_size` limbs, the
+/// quotient on `quotient_size` and the remainder on `remainder_size`. No backend, normalizer or production size
+/// takes part.
+fn carry_model(
+    a: &[i64],
+    (a_base2k, res_base2k, res_k, res_offset): Rounding,
+    (res_size, quotient_size, remainder_size): (usize, usize, usize),
+) -> [Vec<i64>; 3] {
+    let (w, k, offset): (i128, i128, i128) = (a_base2k as i128, res_k as i128, res_offset as i128);
+    let (mut res, mut quotient, mut remainder) = (vec![0; res_size], vec![0; quotient_size], vec![0; remainder_size]);
+    // v is the scaled sum over the limbs from the first that weighs less than one, as n / 2^e.
+    let first: i128 = offset.div_euclid(w).max(0);
+    if first >= a.len() as i128 {
+        return [res, quotient, remainder];
+    }
+    let e: i128 = w * a.len() as i128 - offset;
+    let n: IBig = a[first as usize..]
+        .iter()
+        .fold(IBig::ZERO, |sum, &limb| (sum << a_base2k) + IBig::from(limb));
+    // rnd(v, res_k) * 2^res_k. Its canonical digits at precision res_k are the output, and the m above them those
+    // of canon(v * 2^(-b * m), b, b * m + res_k, m + res.size()), whose first m limbs are the quotient.
+    let rounded: IBig = model_round(&n, e - k);
+    let live: usize = res_k.div_ceil(res_base2k);
+    let digits: Vec<i64> = model_digits(&rounded, res_base2k, live * res_base2k - res_k, quotient_size + live);
+    quotient.copy_from_slice(&digits[..quotient_size]);
+    res[..live].copy_from_slice(&digits[quotient_size..]);
+    // R from its definition: B = a_base2k * a.size() - res_offset bits, none past res_k when B <= res_k.
+    let limbs: usize = if e <= k {
+        0
+    } else {
+        usize::try_from((e + w - 1).div_euclid(w) - (k + w - 1).div_euclid(w) + 1).unwrap()
+    };
+    if limbs > 0 {
+        // (v - rnd(v, res_k)) * 2^(a_base2k * (l - 1)) is error / 2^g, with l = ceil(res_k / a_base2k).
+        let l: i128 = (k + w - 1).div_euclid(w);
+        let error: IBig = (&n << res_k) - (&rounded << usize::try_from(e).unwrap());
+        let g: i128 = e + k - w * (l - 1);
+        let digits: Vec<i64> = model_digits(&model_round(&error, g - w * limbs as i128), a_base2k, 0, limbs);
+        let shared: usize = limbs.min(remainder_size);
+        remainder[..shared].copy_from_slice(&digits[..shared]);
+    }
+    [res, quotient, remainder]
+}
+
+/// The coefficients the exact model checks: it is slow, and the first 64 and last 8 of each column keep the
+/// emulated lanes fast while covering both ends of every limb.
+fn model_coefficients(n: usize) -> impl Iterator<Item = usize> {
+    (0..n.min(64)).chain(n.saturating_sub(8).max(64)..n)
+}
+
+/// Checks `vec_znx_big_normalize` with a carry against the reference backend and an exact model. Covers one- and
+/// two-limb quotients and exact, short, extended and omitted remainders. A sum witness receives the whole source
+/// with zero extension. A shorter witness is refused before any write. Both witnesses preserve the ordinary result
+/// across radices, precisions on and between limb boundaries, zero precision and offsets of both signs.
+pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg> + HalVecZnxBigImpl<Rg>, Rg: Ring>(
+    params: &TestParams,
+    module_ref: &Module<BR>,
+    module_test: &Module<BT>,
+) where
+    Module<BR>: VecZnxBigAlloc<BR>
+        + VecZnxBigFromSmall<BR, Rg>
+        + VecZnxBigNormalize<BR, Rg>
+        + VecZnxBigNormalizeCarryTmpBytes
+        + VecZnxAddAssign<BR, Rg>
+        + VecZnxSubNegateAssign<BR, Rg>,
+    Module<BT>: VecZnxBigAlloc<BT>
+        + VecZnxBigFromSmall<BT, Rg>
+        + VecZnxBigNormalize<BT, Rg>
+        + VecZnxBigNormalizeTmpBytes
+        + VecZnxBigNormalizeCarryTmpBytes,
+{
+    let base2k = params.base2k;
+    assert_eq!(module_ref.n(), module_test.n());
+
+    check_carry::<BT, Rg>(module_test, params.n);
+    let mut source: Source = Source::new([7u8; 32]);
+    let cols: usize = 2;
+    let mut scratch_plain: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
+
+    for a_size in [1, 2, 3, 4] {
+        // 2x - y (x at radix 62, y at radix 1) is uniform on [-2^62, 2^62): the widest words the kernel takes.
+        let mut a = module_ref.vec_znx_alloc(params.n, cols, a_size);
+        let mut x = module_ref.vec_znx_alloc(params.n, cols, a_size);
+        module_ref.vec_znx_fill_uniform_source_all(1, a_size, &mut a, &mut source);
+        module_ref.vec_znx_fill_uniform_source_all(62, a_size * 62, &mut x, &mut source);
+        for col in 0..cols {
+            module_ref.vec_znx_sub_negate_assign(
+                &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
+                col,
+                &vec_znx_backend_ref::<BR, Rg>(&x),
+                col,
+            );
+            module_ref.vec_znx_add_assign(
+                &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
+                col,
+                &vec_znx_backend_ref::<BR, Rg>(&x),
+                col,
+            );
+        }
+        let source_host = download_vec_znx::<BR, Rg>(&a);
+        let a_ref = big_from_small(module_ref, &a);
+        let a_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&source_host));
+
+        for res_size in [1, 2, 4] {
+            let mut roundings: Vec<Rounding> = vec![(base2k, base2k, 0, 0)];
+            for res_offset in [0, 5, -3, base2k as i64, -(base2k as i64) - 1] {
+                roundings.push((base2k, base2k, res_size * base2k, res_offset));
+                roundings.push((base2k, base2k, res_size * base2k - 1, res_offset));
+            }
+            roundings.extend(super::vec_znx::cross_normalization_cases(a_size, res_size));
+            // A source far below the precision: the limbs of the remainder past it are its sign extension, zero
+            // from a radix width of 2 on, and -1 over a positive value at a radix width of 1.
+            roundings.push((base2k, base2k, res_size * base2k, -(((a_size + 140) * base2k) as i64) - 1));
+            roundings.push((1, 1, res_size, -(a_size as i64 + 140) - 1));
+
+            for rounding in roundings {
+                let (a_base2k, res_base2k, res_k, res_offset) = rounding;
+                let dropped: usize = rounding_remainder_size(res_k, res_offset, a_size, a_base2k);
+                let plain = normalize_big_to_host_with_precision(
+                    module_test,
+                    (a_base2k, res_base2k),
+                    res_k,
+                    res_offset,
+                    res_size,
+                    &a_test,
+                    &mut scratch_plain,
+                );
+                for (quotient_size, remainder_size) in [
+                    (1, None),
+                    (1, Some(dropped.max(1))),
+                    (2, Some(dropped + 1)),
+                    (2, Some(dropped.saturating_sub(1).max(1))),
+                ] {
+                    let sizes = (res_size, quotient_size, remainder_size);
+                    let want = normalize_carry_to_host(module_ref, rounding, sizes, &a_ref);
+                    let have = normalize_carry_to_host(module_test, rounding, sizes, &a_test);
+                    let case = format!(
+                        "a_size={a_size} a_base2k={a_base2k} res_size={res_size} res_base2k={res_base2k} k={res_k} \
+                         offset={res_offset} quotient_size={quotient_size} remainder_size={remainder_size:?}"
+                    );
+                    assert_eq!(plain, have.0, "the carrying kernel rounds to another output: {case}");
+                    assert_eq!(want.0, have.0, "output: {case}");
+                    assert_eq!(want.1, have.1, "quotient: {case}");
+                    assert_eq!(want.2, have.2, "remainder: {case}");
+                    for col in 0..cols {
+                        for i in model_coefficients(params.n) {
+                            let limbs: Vec<i64> = (0..a_size).map(|j| source_host.at(col, j)[i]).collect();
+                            let [res, quotient, remainder] =
+                                carry_model(&limbs, rounding, (res_size, quotient_size, remainder_size.unwrap_or(0)));
+                            let at = |v: &VecZnxOwned<i64, Rg>, j: usize| v.at(col, j)[i];
+                            for (j, &digit) in res.iter().enumerate() {
+                                assert_eq!(at(&have.0, j), digit, "output limb {j} != model at {col},{i}: {case}");
+                            }
+                            for (j, &digit) in quotient.iter().enumerate() {
+                                assert_eq!(at(&have.1, j), digit, "quotient limb {j} != model at {col},{i}: {case}");
+                            }
+                            if let Some(have) = &have.2 {
+                                for (j, &digit) in remainder.iter().enumerate() {
+                                    assert_eq!(at(have, j), digit, "remainder limb {j} != model at {col},{i}: {case}");
+                                }
+                            }
+                        }
+                    }
+                }
+                for sum_size in [a_size, a_size + 1] {
+                    let case = format!(
+                        "a_size={a_size} a_base2k={a_base2k} res_size={res_size} res_base2k={res_base2k} k={res_k} \
+                         offset={res_offset} sum_size={sum_size}"
+                    );
+                    let mut res = module_test.vec_znx_alloc(params.n, cols, res_size);
+                    // The column of the witness starts from unrelated content.
+                    let mut before = module_ref.vec_znx_alloc(params.n, cols, sum_size);
+                    module_ref.vec_znx_fill_uniform_source_all(base2k, sum_size * base2k, &mut before, &mut source);
+                    let mut sum = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&before)));
+                    for col in 0..cols {
+                        module_test.vec_znx_big_normalize(
+                            &mut vec_znx_backend_mut::<BT, Rg>(&mut res),
+                            res_base2k,
+                            res_k,
+                            res_offset,
+                            col,
+                            &a_test.to_backend_ref(),
+                            a_base2k,
+                            col,
+                            Some(RoundingWitness::Sum(sum.to_backend_mut(), col)),
+                            &mut scratch_plain.arena(),
+                        );
+                    }
+                    assert_eq!(
+                        plain,
+                        download_vec_znx::<BT, Rg>(&res),
+                        "a sum witness changes the output: {case}"
+                    );
+                    // Both are dense and limb-major, of one degree and one column count.
+                    let (taken, source) = (BT::to_host_bytes(sum.data()), BT::to_host_bytes(a_test.data()));
+                    assert!(taken.starts_with(&source), "the sum is not the source: {case}");
+                    assert!(
+                        taken[source.len()..].iter().all(|byte| *byte == 0),
+                        "the sum is not zero past the source: {case}"
+                    );
+                }
             }
         }
     }

@@ -1,4 +1,5 @@
 /// HAL `VecZnx` methods excluding normalization.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_without_normalize {
     ($ring:ty) => {
@@ -35,6 +36,7 @@ macro_rules! hal_impl_vec_znx_gadget_decompose {
 
 /// HAL `VecZnx` methods excluding normalization and the gadget digit layout,
 /// for a backend that provides both.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
     ($ring:ty) => {
@@ -192,17 +194,16 @@ macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
             noise: ::poulpy_hal::sampling::Noise,
             seed: &::poulpy_hal::source::PrivateSeed,
         ) {
-            match module.prng() {
-                ::poulpy_hal::prng::PRNGId::ChaCha8 => <Self as ::poulpy_hal::oep::HalSamplingImpl<
-                    ::poulpy_hal::prng::ChaCha8,
-                    $ring,
-                >>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed),
-            }
+            $crate::impl_sampling_host!(@dispatch $ring, vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed))
         }
     };
 }
 
 /// HAL `ScalarZnx` methods.
+///
+/// The scalar, narrow and wide sampling macros require [`HalSamplingImpl<P, Rg>`](poulpy_hal::oep::HalSamplingImpl)
+/// on each ring for ChaCha8 and, with `enable-poseidon2`, Poseidon2.
+/// [`impl_sampling_host!`](crate::impl_sampling_host) supplies these implementations.
 #[macro_export]
 macro_rules! hal_impl_scalar_znx {
     ($ring:ty) => {
@@ -213,12 +214,7 @@ macro_rules! hal_impl_scalar_znx {
             dist: ::poulpy_hal::sampling::Distribution,
             seed: &::poulpy_hal::source::PrivateSeed,
         ) {
-            match module.prng() {
-                ::poulpy_hal::prng::PRNGId::ChaCha8 => <Self as ::poulpy_hal::oep::HalSamplingImpl<
-                    ::poulpy_hal::prng::ChaCha8,
-                    $ring,
-                >>::scalar_znx_fill_distribution(module, res, res_col, dist, seed),
-            }
+            $crate::impl_sampling_host!(@dispatch $ring, scalar_znx_fill_distribution(module, res, res_col, dist, seed))
         }
     };
 }
@@ -362,6 +358,7 @@ macro_rules! hal_impl_vec_znx_normalize {
     };
 }
 
+/// HAL `VecZnx` methods. Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx {
     ($ring:ty) => {

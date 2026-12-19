@@ -13,6 +13,7 @@ documentation = "https://docs.rs/poulpy-cpu-rayon"
 doctest = false
 
 [features]
+enable-poseidon2 = ["poulpy-cpu-portable/enable-poseidon2", "poulpy-cpu-oracle/enable-poseidon2"]
 # Scheme layers of the portable Rayon backends this crate defines.
 enable-core = ["dep:poulpy-core", "poulpy-cpu-portable/enable-core"]
 enable-ckks = ["enable-core", "dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks"]

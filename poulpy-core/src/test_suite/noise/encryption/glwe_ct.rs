@@ -994,6 +994,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                             &big.to_backend_ref(),
                             base2k,
                             0,
+                            None,
                             &mut scratch.borrow(),
                         );
                         for limb in 0..pt.size() {
@@ -1021,6 +1022,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch.borrow(),
                 );
             }

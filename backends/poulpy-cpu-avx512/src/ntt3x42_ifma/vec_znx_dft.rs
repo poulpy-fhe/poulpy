@@ -1,6 +1,8 @@
 //! Packed NTT-domain SIMD helpers for [`NTT3x42Ifma`](crate::NTT3x42Ifma).
 
 use crate::NTT3x42Ifma;
+#[cfg(feature = "enable-rayon")]
+use crate::NTT3x42IfmaRayon;
 use crate::ntt3x42_ifma::{
     execution::{SendPtr, for_index_exec, for_index_with},
     kernels::{cond_sub_2q_si512, harvey_modmul_si512},
@@ -17,9 +19,14 @@ use core::arch::x86_64::{
     _mm512_permutex2var_epi64, _mm512_set_epi64, _mm512_set1_epi64, _mm512_setzero_si512, _mm512_slli_epi64, _mm512_srai_epi64,
     _mm512_srli_epi64, _mm512_storeu_si512, _mm512_sub_epi64,
 };
+#[cfg(feature = "enable-rayon")]
+use poulpy_cpu_rayon::RayonTaskExecutor;
+#[cfg(feature = "enable-rayon")]
+use poulpy_hal::execution::SerialTaskExecutor;
+use poulpy_hal::execution::TaskExecutor;
 use poulpy_hal::layouts::{
-    DataView, DataViewMut, Module, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxInfos,
-    ZnxView, ZnxViewMut, check_degree,
+    DataView, DataViewMut, Module, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxBigBackendRef,
+    VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxInfos, ZnxView, ZnxViewMut, check_degree,
 };
 use poulpy_hal::layouts::{PrimeSet, Ring};
 
@@ -572,10 +579,39 @@ pub(crate) fn idft_compact_in_place_ifma<R: Ring, E: poulpy_hal::execution::Task
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn idft_normalize_ifma<R: Ring, E: poulpy_hal::execution::TaskExecutor>(
+/// The inverse transform of column `a_col` of `a` in place, plus the optional `addend`: the sum
+/// [`idft_normalize_ifma`] normalizes, left in `a` as a big-word column.
+pub(crate) fn idft_add_assign_ifma<R: Ring, E: TaskExecutor>(
     module: &Module<NTT3x42Ifma>,
-    res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, NTT3x42Ifma, R>,
+    a: &mut VecZnxDftBackendMut<'_, NTT3x42Ifma, R>,
+    a_col: usize,
+    addend: Option<(&VecZnxBackendRef<'_, NTT3x42Ifma, R>, usize)>,
+    tmp: &mut [u64],
+) where
+    NTT3x42Ifma: Ntt3x42IfmaDFTExecute<Ntt3x42IfmaTable<Primes42, R>> + Ntt3x42IfmaDFTExecute<Ntt3x42IfmaTableInv<Primes42, R>>,
+{
+    #[cfg(feature = "enable-rayon")]
+    if E::is_parallel() && RayonTaskExecutor::should_serialize_inner() {
+        return idft_add_assign_ifma::<R, SerialTaskExecutor>(module, a, a_col, addend, tmp);
+    }
+    let n = a.n();
+    idft_compact_in_place_ifma::<R, E>(module, a, a_col, addend.filter(|(add, _)| add.n() == n), tmp);
+    let shape = a.shape();
+    if let Some((add, add_col)) = addend.filter(|(add, _)| add.n() != n) {
+        let mut big: VecZnxBigBackendMut<'_, NTT3x42Ifma, R> = VecZnxBig::from_shape(&mut **a.data_mut(), shape);
+        poulpy_cpu_portable::kernels::ntt4x30::vec_znx_big::ntt4x30_vec_znx_big_add_small_assign_portable::<_, _, NTT3x42Ifma, R>(
+            &mut &mut big,
+            a_col,
+            &add,
+            add_col,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn idft_normalize_ifma<R: Ring, E: TaskExecutor>(
+    module: &Module<NTT3x42Ifma>,
+    res: &mut VecZnxBackendMut<'_, NTT3x42Ifma, R>,
     res_base2k: usize,
     res_k: usize,
     res_offset: i64,
@@ -589,30 +625,18 @@ pub(crate) fn idft_normalize_ifma<R: Ring, E: poulpy_hal::execution::TaskExecuto
     NTT3x42Ifma: Ntt3x42IfmaDFTExecute<Ntt3x42IfmaTable<Primes42, R>> + Ntt3x42IfmaDFTExecute<Ntt3x42IfmaTableInv<Primes42, R>>,
 {
     #[cfg(feature = "enable-rayon")]
-    if E::is_parallel() && poulpy_cpu_rayon::RayonTaskExecutor::should_serialize_inner() {
-        return idft_normalize_ifma::<R, poulpy_hal::execution::SerialTaskExecutor>(
+    if E::is_parallel() && RayonTaskExecutor::should_serialize_inner() {
+        return idft_normalize_ifma::<R, SerialTaskExecutor>(
             module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, tmp,
         );
     }
-    let n = a.n();
-    assert_eq!(res.n(), n);
-    idft_compact_in_place_ifma::<R, E>(module, a, a_col, addend.filter(|(add, _)| add.n() == n), tmp);
+    assert_eq!(res.n(), a.n());
+    idft_add_assign_ifma::<R, E>(module, a, a_col, addend, tmp);
     let shape = a.shape();
-    if let Some((add, add_col)) = addend.filter(|(add, _)| add.n() != n) {
-        let mut big: VecZnxBigBackendMut<'_, NTT3x42Ifma, R> =
-            poulpy_hal::layouts::VecZnxBig::from_shape(&mut **a.data_mut(), shape);
-        poulpy_cpu_portable::kernels::ntt4x30::vec_znx_big::ntt4x30_vec_znx_big_add_small_assign_portable::<_, _, NTT3x42Ifma, R>(
-            &mut &mut big,
-            a_col,
-            &add,
-            add_col,
-        );
-    }
-    let big: poulpy_hal::layouts::VecZnxBigBackendRef<'_, NTT3x42Ifma, R> =
-        poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), shape);
+    let big: VecZnxBigBackendRef<'_, NTT3x42Ifma, R> = VecZnxBig::from_shape(&**a.data(), shape);
     #[cfg(feature = "enable-rayon")]
     if E::is_parallel() {
-        return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_par::<NTT3x42Ifma, crate::NTT3x42IfmaRayon, R>(
+        return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_par::<NTT3x42Ifma, NTT3x42IfmaRayon, R>(
             res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col,
         );
     }
@@ -1186,6 +1210,7 @@ mod finish_tests {
                             1,
                             base2k,
                             (add_size != 0).then_some((&add_ref, 0)),
+                            None,
                             &mut scratch.arena(),
                         );
                         poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<

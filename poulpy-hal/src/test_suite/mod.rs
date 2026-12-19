@@ -6,6 +6,8 @@
 //! Tests validate correctness against the reference implementation in
 //! [`poulpy-cpu-portable`](https://docs.rs/poulpy-cpu-portable).
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::AlignedBuf;
 use crate::layouts::{
     Backend, DataView, HostDataRef, MatZnx, Ring, ScalarZnx, ScalarZnxBackendMut, ScalarZnxBackendRef, ScalarZnxToBackendMut,
@@ -350,21 +352,35 @@ macro_rules! cross_backend_test_suite {
     };
 }
 
+/// Checks that `call` is refused for the expected reason.
+///
+/// # Panics
+///
+/// Panics if `call` returns or its panic message does not contain `reason`.
+#[track_caller]
+pub(crate) fn assert_refused(reason: &str, call: impl FnOnce()) {
+    let panic = catch_unwind(AssertUnwindSafe(call)).expect_err("invalid call succeeded");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(message.contains(reason), "expected {reason:?}, got {message:?}");
+}
+
 #[cfg(test)]
 mod tests {
-    use super::poisoned_arena;
+    use super::{assert_refused, poisoned_arena};
     use crate::layouts::HostBytesBackend;
 
     #[test]
-    fn poisoned_arena_is_exact() {
+    fn test_poisoned_arena_is_exact() {
         let mut owner = poisoned_arena::<HostBytesBackend>(511);
         assert_eq!(owner.arena().available(), 511);
         let (region, _) = owner.arena().take_region(511);
         assert!(region.iter().all(|&b| b == 0xA5), "the arena is not poisoned");
-        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert_refused("insufficient scratch arena capacity", || {
             owner.arena().take_region(512);
-        }))
-        .is_err();
-        assert!(refused, "a 511-byte arena accepted a 512-byte carve");
+        });
     }
 }

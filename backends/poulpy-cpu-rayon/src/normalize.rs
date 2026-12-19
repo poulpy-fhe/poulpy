@@ -7,11 +7,14 @@ use poulpy_cpu_portable::kernels::{
         vec_znx_gadget_decompose_portable, vec_znx_gadget_decompose_range_raw_portable, vec_znx_normalize_assign_portable,
         vec_znx_normalize_assign_range_raw_portable, vec_znx_normalize_portable, vec_znx_normalize_range_raw_portable,
     },
-    vec_znx_big_normalize::{vec_znx_big_normalize_portable, vec_znx_big_normalize_range_raw_portable},
+    vec_znx_big_normalize::{
+        CarryLimbs, vec_znx_big_normalize_carry_portable, vec_znx_big_normalize_carry_range_raw_portable,
+        vec_znx_big_normalize_portable, vec_znx_big_normalize_range_raw_portable,
+    },
     znx_normalize::ZnxNormalize,
 };
 use poulpy_hal::layouts::{
-    Backend, Ring, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef, ZnxView, ZnxViewMut,
+    Backend, Ring, RoundingCarry, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef, ZnxView, ZnxViewMut,
 };
 use rayon::prelude::*;
 
@@ -228,6 +231,87 @@ pub fn vec_znx_big_normalize_par<B, T, Rg: Ring>(
             )
         }
     });
+}
+
+/// Parallel [`vec_znx_big_normalize`](poulpy_hal::api::VecZnxBigNormalize::vec_znx_big_normalize) with a carry, `B`
+/// being the serial kernel backend: the carry of a coefficient is its own, so the columns are the serial ones bit
+/// for bit.
+#[allow(clippy::too_many_arguments)]
+pub fn vec_znx_big_normalize_carry_par<B, T, Rg: Ring>(
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    carry: RoundingCarry<'_, B, Rg>,
+    a: &VecZnxBigBackendRef<'_, B, Rg>,
+    a_base2k: usize,
+    a_col: usize,
+) where
+    B: ZnxNormalize,
+    for<'x> B: Backend<BufRef<'x> = &'x [u8], BufMut<'x> = &'x mut [u8]>,
+    B: 'static,
+    T: RayonTuning,
+{
+    let n = a.n();
+    let tasks = normalize_tasks::<T>(n);
+    if tasks < 2 {
+        return vec_znx_big_normalize_carry_portable::<B, Rg>(
+            res, res_base2k, res_k, res_offset, res_col, carry, a, a_base2k, a_col,
+        );
+    }
+
+    let limbs = CarryLimbs::new(res, res_col, carry, n);
+    let a_shape = a.shape();
+    let a_data: &[u8] = a.data;
+    for_each_range(n, tasks, |start, len| {
+        let a_view: VecZnxBigBackendRef<'_, B, Rg> = VecZnxBig::from_shape(a_data, a_shape);
+        // SAFETY: `limbs` are columns of degree `n`, bounds-checked by `CarryLimbs::new`, exclusive and apart from
+        // one another and from `a`; tasks write disjoint coefficient ranges.
+        unsafe {
+            vec_znx_big_normalize_carry_range_raw_portable::<B, Rg>(
+                limbs, res_base2k, res_k, res_offset, &a_view, a_base2k, a_col, start, len,
+            )
+        }
+    });
+}
+
+/// One carry on both rings at the first degree that splits, even under a single-threaded test runner.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! rayon_carry_test_suite {
+    ($base:ty, $twin:ty) => {
+        #[test]
+        fn test_vec_znx_big_normalize_split_carry() {
+            use $crate::__private::poulpy_hal::{
+                api::VecZnxBigAlloc,
+                layouts::{ConjugateInvariant, Module, Standard, ZnxViewMut},
+                test_suite::vec_znx_big::normalize_carry_to_host,
+            };
+            let n = 2 * <$twin as $crate::RayonTuning>::NORMALIZE_MIN_TASK;
+            let pool = $crate::__private::rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build()
+                .unwrap();
+            pool.install(|| {
+                assert_eq!($crate::normalize::normalize_tasks::<$twin>(n), 2);
+                macro_rules! carry {
+                    ($be:ty, $ring:ty) => {{
+                        let module = Module::<$be>::new(n as u64);
+                        let mut a = module.vec_znx_big_alloc::<$ring>(n, 1, 2);
+                        for limb in 0..2 {
+                            for (i, x) in a.at_mut(0, limb).iter_mut().enumerate() {
+                                *x = ((i + limb) as i32 - (n / 2) as i32).into();
+                            }
+                        }
+                        normalize_carry_to_host(&module, (5, 4, 4, 0), (1, 1, Some(2)), &a)
+                    }};
+                }
+                assert_eq!(carry!($base, Standard), carry!($twin, Standard));
+                assert_eq!(carry!($base, ConjugateInvariant), carry!($twin, ConjugateInvariant));
+            });
+        }
+    };
 }
 
 #[cfg(test)]

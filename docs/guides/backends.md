@@ -99,7 +99,9 @@ CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the norm
 Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
 CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
 GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding, a reference family of two core products, runs on the device.
-Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks` and `poulpy-gbfv`; the backend implements their step hooks with fused launches: the gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform, the products of several sources against one key share a launch that reads the key once, a square reads one prepared operand, the giant-step products of a linear transformation are written a batch per launch, and the terms of a sum by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring) are summed in one launch.
+Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks` and `poulpy-gbfv`. The backend implements their step hooks with fused launches.
+The gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform. Products of several sources against one key share a launch that reads the key once. A square reads one prepared operand. Each launch writes a batch of giant-step products of a linear transformation.
+For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
 
 A sequence of calls that is repeated on the same buffers (a bootstrap, say) can be recorded once and replayed as one CubeCL graph:
 

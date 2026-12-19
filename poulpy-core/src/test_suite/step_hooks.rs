@@ -11,7 +11,7 @@ use poulpy_hal::{
         Backend, DataView, Module, Ring, ScratchOwned, VecZnx, VecZnxDft, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
         VecZnxToBackendRef,
     },
-    test_suite::{TestParams, vec_znx_backend_mut},
+    test_suite::{TestParams, vec_znx_backend_mut, vec_znx_backend_mut_sized},
 };
 
 use crate::{
@@ -142,8 +142,8 @@ where
     }
 }
 
-/// `gglwe_product_idft_normalize` refuses a destination of fewer columns than the product, a
-/// body column out of range and a scratch below its query, before writing `res`.
+/// `gglwe_product_idft_normalize` refuses too few destination columns or limbs, a body column
+/// out of range and a scratch below its query, before writing `res`.
 pub fn test_gglwe_product_idft_normalize_rejects_invalid_operands<BE, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
     BE: Backend + GGLWEProductDigitsStridedImpl<Rg>,
@@ -157,27 +157,29 @@ where
     let a = module.vec_znx_dft_alloc(n, 1, 2);
     let body = module.vec_znx_alloc(n, 1, 2);
     let body = VecZnxToBackendRef::<BE, Rg>::to_backend_ref(&body);
+    let empty = BE::gglwe_product_idft_normalize_tmp_bytes(module, 0, size, 2, &key);
     let cases = [
         (
             "gglwe_product_idft_normalize: the destination differs from the product in degree or columns",
-            1,
+            (1, 2),
             None,
             Some(0),
         ),
+        ("normalize: precision exceeds the destination", (2, 0), None, Some(empty)),
         (
             "gglwe_product_idft_normalize: a body of another degree or column",
-            2,
+            (2, 2),
             Some(1),
             Some(0),
         ),
         (
             "gglwe_product_idft_normalize: scratch below its query",
-            2,
+            (2, 2),
             None,
             wide.checked_sub(1),
         ),
     ];
-    for (message, cols, body_col, scratch) in cases {
+    for (message, (cols, limbs), body_col, scratch) in cases {
         // A query of zero bytes has no scratch to refuse.
         let Some(scratch) = scratch else { continue };
         let mut state = (
@@ -191,7 +193,7 @@ where
             |(res, res_dft)| {
                 BE::gglwe_product_idft_normalize(
                     module,
-                    &mut vec_znx_backend_mut::<BE, Rg>(&mut res[0]),
+                    &mut vec_znx_backend_mut_sized::<BE, Rg>(&mut res[0], limbs),
                     base2k,
                     2 * base2k,
                     0,
@@ -222,41 +224,49 @@ where
     let size = key.size();
     let wide = BE::gglwe_product_idft_normalize_tmp_bytes(module, 2, size, 2, &key);
     let a = module.vec_znx_dft_alloc(n, 1, 2);
+    let mixed = wide.max(BE::gglwe_product_idft_normalize_tmp_bytes(module, 0, size, 2, &key));
+    // The second destination can be too narrow even when the first fits.
     let cases = [
         (
             "gglwe_products_idft_normalize: items of different lengths",
-            [2, 2],
+            (2, 2),
             1,
             Some(0),
         ),
         (
             "gglwe_products_idft_normalize: the destination differs from the product in degree or columns",
-            [2, 1],
+            (1, 2),
             2,
             Some(0),
         ),
+        ("normalize: precision exceeds the destination", (2, 0), 2, Some(mixed)),
         (
             "gglwe_products_idft_normalize: scratch below its query",
-            [2, 2],
+            (2, 2),
             2,
             wide.checked_sub(1),
         ),
     ];
-    for (message, cols, products, scratch) in cases {
+    for (message, (cols, limbs), products, scratch) in cases {
         // A query of zero bytes has no scratch to refuse.
         let Some(scratch) = scratch else { continue };
         let mut state = (
-            cols.iter().map(|&cols| module.vec_znx_alloc(n, cols, 2)).collect::<Vec<_>>(),
+            [module.vec_znx_alloc(n, 2, 2), module.vec_znx_alloc(n, cols, 2)],
             (0..products)
                 .map(|_| module.vec_znx_dft_alloc(n, 2, size))
                 .collect::<Vec<_>>(),
         );
+        // The zero key would overwrite the first destination with zeros.
+        BE::copy_from_host(state.0[0].data_mut(), &vec![0xa5; module.vec_znx_bytes_of(n, 2, 2)]);
         assert_refusal(
             message,
             &mut state,
             |(res, _)| coefficient_bytes::<BE, Rg>(res),
-            |(res, res_dft)| {
-                let mut res: Vec<_> = res.iter_mut().map(|v| vec_znx_backend_mut::<BE, Rg>(v)).collect();
+            |([first, second], res_dft)| {
+                let mut res = [
+                    vec_znx_backend_mut::<BE, Rg>(first),
+                    vec_znx_backend_mut_sized::<BE, Rg>(second, limbs),
+                ];
                 let mut res_dft: Vec<_> = res_dft.iter_mut().map(|v| v.to_backend_mut()).collect();
                 BE::gglwe_products_idft_normalize(
                     module,

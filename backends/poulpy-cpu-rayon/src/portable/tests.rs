@@ -10,6 +10,14 @@ use poulpy_hal::{
 
 use super::FFT64PortableRayon;
 
+mod prng_parity {
+    poulpy_cpu_oracle::oracle_prng_test_suite! {
+        #[cfg(feature = "enable-poseidon2")] samples poulpy_cpu_portable::Poseidon2;
+        test_prng_parity_fft64: crate::FFT64PortableRayon;
+        test_prng_parity_ntt4x30: crate::NTT4x30PortableRayon;
+    }
+}
+
 // The size crosses the parallel-work floors of the overrides that have them.
 cross_backend_test_suite! {
     mod vec_znx_dft_fft64,
@@ -22,6 +30,7 @@ cross_backend_test_suite! {
         test_vec_znx_idft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_apply,
         test_vec_znx_dft_automorphism_add => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_automorphism_add,
         test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_gadget_decompose => poulpy_hal::test_suite::vec_znx::test_vec_znx_gadget_decompose,
     }
 }
@@ -106,6 +115,7 @@ cross_backend_test_suite! {
         test_vec_znx_dft_apply => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_apply,
         test_vec_znx_dft_automorphism_add => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_dft_automorphism_add,
         test_vec_znx_idft_normalize => poulpy_hal::test_suite::vec_znx_dft::test_vec_znx_idft_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_gadget_decompose => poulpy_hal::test_suite::vec_znx::test_vec_znx_gadget_decompose,
     }
 }

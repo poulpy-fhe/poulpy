@@ -3,9 +3,10 @@
 use std::{marker::PhantomData, ptr::NonNull};
 
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
-use poulpy_hal::layouts::{Backend, CrtWord, Device};
+use poulpy_hal::layouts::{Backend, CrtWord, Device, VecZnxShape};
 
 use crate::{
+    hal_impl::column_layout,
     module::GpuHandle,
     runtime::{GpuBuf, GpuMut, GpuRef, GpuRuntime},
 };
@@ -83,6 +84,13 @@ impl<RT: GpuRuntime> Backend for NTT4x30Gpu<RT> {
 
     fn len_bytes_mut(buf: &Self::BufMut<'_>) -> usize {
         buf.len()
+    }
+
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
+        // Binding can launch a deferred zero fill. Check the same address range without binding.
+        if shape.size() != 0 {
+            column_layout(view.offset(), view.len(), shape, col, size_of::<W>() / size_of::<u64>());
+        }
     }
 
     fn view(buf: &Self::OwnedBuf) -> Self::BufRef<'_> {

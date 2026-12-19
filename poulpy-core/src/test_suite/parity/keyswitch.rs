@@ -286,6 +286,7 @@ where
             col,
             base2k,
             None,
+            None,
             &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
         );
     }

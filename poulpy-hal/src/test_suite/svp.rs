@@ -140,6 +140,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                     &res_big_ref.to_backend_ref(),
                     base2k,
                     j,
+                    None,
                     &mut scratch_ref.arena(),
                 );
                 module_test.vec_znx_big_normalize(
@@ -151,6 +152,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                     &res_big_test.to_backend_ref(),
                     base2k,
                     j,
+                    None,
                     &mut scratch_test.arena(),
                 );
             }
@@ -326,6 +328,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                     &res_big_ref.to_backend_ref(),
                     base2k,
                     j,
+                    None,
                     &mut scratch_ref.arena(),
                 );
                 module_test.vec_znx_big_normalize(
@@ -337,6 +340,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                     &res_big_test.to_backend_ref(),
                     base2k,
                     j,
+                    None,
                     &mut scratch_test.arena(),
                 );
             }
@@ -469,6 +473,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
                 &res_big_ref.to_backend_ref(),
                 base2k,
                 j,
+                None,
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_big_normalize(
@@ -480,6 +485,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
                 &res_big_test.to_backend_ref(),
                 base2k,
                 j,
+                None,
                 &mut scratch_test.arena(),
             );
         }

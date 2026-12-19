@@ -6,7 +6,7 @@ use dashu_int::{IBig, UBig, ops::BitTest};
 use poulpy_hal::{
     layouts::{Module, ScalarZnxBackendMut, VecZnxBackendMut, VecZnxBigBackendMut, ZnxViewMut},
     oep::HalSamplingImpl,
-    prng::{PRNG, STREAM_CHUNK},
+    prng::{PRNG, PRNGId, STREAM_CHUNK},
     sampling::{Distribution, Noise},
     source::PrivateSeed,
 };
@@ -314,8 +314,8 @@ fn noise_model<P: PRNG>(noise: Noise, seed: &PrivateSeed, n: usize) -> Vec<IBig>
     }
 }
 
-// The oracle draws with the model of the sampling laws, on big integers, and places each integer as balanced
-// digits. It shares no sampling code with the production kernels. Its arguments have passed `Noise::check_add`.
+// The oracle draws with the model of the sampling laws, on big integers, and places each integer
+// according to the limb rule of the law. Its arguments have passed `Noise::check_add`.
 fn add_noise<P: PRNG, R: ZnxViewMut>(base2k: usize, k: usize, res: &mut R, col: usize, noise: Noise, seed: &PrivateSeed)
 where
     R::Scalar: Int,
@@ -326,6 +326,11 @@ where
     let half = &radix >> 1;
     for (coefficient, sample) in noise_model::<P>(noise, seed, res.n()).into_iter().enumerate() {
         let mut value = sample << padding;
+        if noise.binomial_in_last_limb(base2k, k) {
+            let dst = &mut res.at_mut(col, active - 1)[coefficient];
+            *dst = dst.add(R::Scalar::from(i64::try_from(value).unwrap()));
+            continue;
+        }
         for limb in (0..active).rev() {
             let carry = (&value + &half) >> base2k;
             let digit = i64::try_from(&value - &carry * &radix).unwrap();
@@ -339,6 +344,18 @@ where
 // Safety: the oracle draws by the sampling laws and writes only the selected column and the limbs below the
 // precision, after the checks every sampler makes.
 unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Oracle<F> {
+    const MODULE_SUPPORTED: bool = match P::ID {
+        PRNGId::ChaCha8 => true,
+        PRNGId::Poseidon2 => cfg!(feature = "enable-poseidon2"),
+    };
+
+    #[cfg(feature = "enable-poseidon2")]
+    fn prepare_prng() {
+        if P::ID == PRNGId::Poseidon2 {
+            crate::poseidon2::permutation();
+        }
+    }
+
     fn scalar_znx_fill_distribution(
         _module: &Module<Self>,
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,

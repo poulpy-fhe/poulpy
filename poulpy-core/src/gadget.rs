@@ -383,6 +383,7 @@ pub fn gglwe_gadget_dft_apply_from_dft<BE, M, Rg: Ring>(
             c + 1,
             a_base2k,
             None,
+            None,
             &mut scratch_1.borrow(),
         );
         gglwe_gadget_dft_apply(

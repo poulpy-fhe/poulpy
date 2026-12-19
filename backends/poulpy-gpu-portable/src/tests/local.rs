@@ -3,20 +3,25 @@
 //! device keystream against `rand_chacha`, the device mask against the
 //! portable backend, and the refusals of this crate's own checks.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use once_cell::sync::Lazy;
 use poulpy_core::reference::{keyswitching::GGLWEProductDigitsStridedReference, operations::GLWETensoringReference};
 use poulpy_hal::{
     AlignedBuf,
     api::{
-        CnvOps, CnvPVecAlloc, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAlloc, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
+        CnvOps, CnvPVecAlloc, ScratchArenaTakeVecZnx, ScratchOwnedAlloc, VecZnxAdd, VecZnxAddNoise, VecZnxBigAdd,
+        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigFromSmall, VecZnxBigNegate, VecZnxBigNormalize,
+        VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxCIEmbed, VecZnxCITrace, VecZnxCopy, VecZnxDftAdd,
         VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismPlan, VecZnxDftCopy,
-        VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
-        VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
+        VecZnxFillUniformSource, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
+        VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes, VecZnxNegate, VmpPMatAlloc,
+        VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
-        Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, ScratchOwned, Standard, VecZnx,
-        VecZnxBigToBackendMut, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut,
-        VmpPMatToBackendRef, ZnxView,
+        Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchOwned,
+        Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
+        VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView, rounding_remainder_size,
     },
     sampling::Noise,
     source::{PrivateSeed, Source},
@@ -353,6 +358,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                         col,
                         52,
                         body,
+                        None,
                         &mut scratch.arena(),
                     );
                     crate::hal_impl::idft_normalize_after_tail(
@@ -441,6 +447,7 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                         col,
                         52,
                         (col == 0).then_some((&body, 0)),
+                        None,
                         &mut scratch.arena(),
                     );
                 }
@@ -829,6 +836,88 @@ fn glwe_mul_columns_rejects_a_right_operand_below_the_minimum_degree() {
     );
 }
 
+/// The buffers one launch of each kernel that reads residues binds on ring `R`, `table` of them the table of
+/// the basis change: the reconstruction of wide words, the one that clears its residues, and the normalization,
+/// without an addend and with one.
+fn residue_launches_bind<R: Ring>(module: &Module<Gpu>, table: u64) {
+    let (n, size) = (N, 3);
+    let residues = transformed::<R>(module, n, 1, size, &mut 13);
+    let dft = crate::ntt4x30::DftColumn {
+        binding: residues.data().view().binding().expect("vector holds storage"),
+        base: 0,
+        stride: (4 * n) as u32,
+        n,
+        size,
+    };
+    let wide = poulpy_hal::layouts::VecZnxBig::<<Gpu as Backend>::OwnedBuf, i128, Gpu, R>::from_data(
+        Gpu::from_host_bytes(&coefficients(2 * n * size, &mut 17)),
+        n,
+        1,
+        size,
+    );
+    let big = crate::znx::Column {
+        binding: wide.data().view().binding().expect("vector holds storage"),
+        base: 0,
+        stride: (2 * n) as u32,
+        words: 2,
+        n,
+        size,
+    };
+    let (narrow, added) = (vector::<R>(n, 1, size, &mut 19), vector::<R>(n, 1, size, &mut 23));
+    let small = |vector: &VecZnx<<Gpu as Backend>::OwnedBuf, i64, R>| crate::znx::Column {
+        binding: vector.data().view().binding().expect("vector holds storage"),
+        base: 0,
+        stride: n as u32,
+        words: 1,
+        n,
+        size,
+    };
+    let (res, addend) = (small(&narrow), small(&added));
+    let tables = crate::module::handle(module).tables::<R>();
+    let bound = |label: &str, launch: &dyn Fn()| -> u64 {
+        crate::reset_launch_counters();
+        launch();
+        let kernels = crate::launch_breakdown();
+        let kernel = kernels
+            .iter()
+            .find(|kernel| kernel.label == label)
+            .unwrap_or_else(|| panic!("no launch of {label}"));
+        assert_eq!(kernel.launches, 1, "launches of {label}");
+        kernel.buffers
+    };
+    type RT = super::Runtime;
+    let normalize = |addend: Option<&crate::znx::Column>| {
+        crate::znx::normalize_residues::<RT>(tables, &res, 50, size * 50, 0, &dft, addend, 50, None)
+    };
+    // The destination and the residues.
+    assert_eq!(
+        bound("crt.to_big", &|| crate::ntt4x30::to_big::<RT>(tables, &big, &dft)),
+        2 + table
+    );
+    assert_eq!(bound("normalize.residues", &|| normalize(None)), 2 + table);
+    assert_eq!(bound("normalize.residues", &|| normalize(Some(&addend))), 3 + table);
+    // Last: it clears the residues.
+    assert_eq!(
+        bound("crt.to_big_clearing", &|| crate::ntt4x30::to_big_clearing::<RT>(
+            tables, &big, &dft
+        )),
+        2 + table
+    );
+}
+
+/// A launch that reads residues binds the table of the basis change over the conjugate-invariant ring alone,
+/// the one ring whose kernels read it: over the standard ring it binds the buffers it reads and writes, and no
+/// other. Each buffer a launch binds costs.
+#[test]
+fn residue_launches_bind_the_basis_change_where_it_is_read() {
+    // The module first: a test that builds it launches, and would wait for the access taken below.
+    let module = &*MODULE;
+    // The counters are those of the process: no other test launches meanwhile.
+    let _exclusive = crate::runtime::access::exclusive();
+    residue_launches_bind::<Standard>(module, 0);
+    residue_launches_bind::<ConjugateInvariant>(module, 1);
+}
+
 /// The reconstruction that clears its temporary gives the values of the plain
 /// one, limbs past the temporary's included, and leaves every residue it read
 /// zero: over the conjugate-invariant ring, a unit clears the residues of a
@@ -1094,6 +1183,7 @@ macro_rules! bootstrap_shapes {
                     &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
                     base2k,
                     col,
+                    None,
                     &mut arena(module.vec_znx_big_normalize_tmp_bytes()).arena(),
                 );
             }
@@ -1290,6 +1380,7 @@ macro_rules! big_normalized {
             &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
             $a_base2k,
             0,
+            None,
             &mut scratch.arena(),
         );
         B::to_host_bytes(res.data())
@@ -1338,6 +1429,390 @@ fn big_normalize_at_wide_radices_matches_portable() {
     }
 }
 
+/// A rounding that hands over its carry: the radices of the source and of the destination, the limbs and the
+/// precision of the destination, the offset, the limbs of the quotient, and those of the remainder when it is taken.
+type Carried = (usize, usize, usize, usize, i64, usize, Option<usize>);
+
+/// `vec_znx_big_normalize` on the backend `$be` for the rounding `$case` of the same `i128` limbs, into
+/// columns that start from the same unrelated content: the output, the quotient and the remainder.
+macro_rules! big_carried {
+    ($be:ty, $ring:ty, $bytes:expr, $before:expr, $n:expr, $size:expr, $case:expr) => {{
+        type B = $be;
+        let (a_base2k, res_base2k, res_size, res_k, offset, quotient_size, remainder_size): Carried = $case;
+        let module = Module::<B>::new(64);
+        let dropped = rounding_remainder_size(res_k, offset, $size, a_base2k);
+        let mut scratch = ScratchOwned::<B>::alloc(module.vec_znx_big_normalize_carry_tmp_bytes(
+            res_size,
+            quotient_size,
+            if remainder_size.is_some() { dropped } else { 0 },
+        ));
+        let big = VecZnxBigOwned::<B, $ring>::from_data(B::from_host_bytes($bytes), $n, 1, $size);
+        let column = |size: usize| -> VecZnx<<B as Backend>::OwnedBuf, i64, $ring> {
+            VecZnx::from_data(B::from_host_bytes(&$before[..$n * size * 8]), $n, 1, size)
+        };
+        let (mut res, mut quotient, mut remainder) = (column(res_size), column(quotient_size), column(remainder_size.unwrap_or(1)));
+        module.vec_znx_big_normalize(
+            &mut vec_znx_backend_mut::<B, $ring>(&mut res),
+            res_base2k,
+            res_k,
+            offset,
+            0,
+            &VecZnxBigToBackendRef::to_backend_ref(&big),
+            a_base2k,
+            0,
+            Some(poulpy_hal::layouts::RoundingWitness::Carry(RoundingCarry {
+                quotient: (vec_znx_backend_mut::<B, $ring>(&mut quotient), 0),
+                remainder: remainder_size.map(|_| (vec_znx_backend_mut::<B, $ring>(&mut remainder), 0)),
+            })),
+            &mut scratch.arena(),
+        );
+        (
+            B::to_host_bytes(res.data()),
+            B::to_host_bytes(quotient.data()),
+            B::to_host_bytes(remainder.data()),
+        )
+    }};
+}
+
+/// One column of `size` limbs of `i128` words of degree `n`: values of up to 120 bits, both signs, and
+/// coefficients that are zero and the two smallest values.
+fn wide_limbs(n: usize, size: usize, seed: &mut u64) -> Vec<u8> {
+    let mut bytes: Vec<u8> = coefficients(2 * n * size, seed)
+        .chunks(16)
+        .flat_map(|pair| {
+            let (lo, hi) = (
+                i64::from_le_bytes(pair[..8].try_into().unwrap()),
+                i64::from_le_bytes(pair[8..].try_into().unwrap()),
+            );
+            (((hi as i128) << 70) ^ (lo as i128)).to_le_bytes()
+        })
+        .collect();
+    for (i, value) in [0i128, -1, 1, 0].into_iter().enumerate() {
+        for limb in 0..size {
+            let at = (limb * n + i) * 16;
+            bytes[at..at + 16].copy_from_slice(&(if limb == size - 1 { value } else { 0 }).to_le_bytes());
+        }
+    }
+    bytes
+}
+
+/// The kernel that writes the carry as it normalizes agrees with the portable backend:
+/// at the radices it handles and those that take the host stage, at a precision of zero and into a destination
+/// without a limb, at offsets that leave the source far below the precision, where the limbs of the remainder
+/// past the source are sign extension, or that lift every limb above one, and into remainders of fewer and of
+/// more limbs than the rounding leaves.
+#[test]
+fn big_normalize_carry_matches_portable() {
+    let (n, size) = (16usize, 3usize);
+    let mut seed = 0x0f1e_2d3c_4b5a_6978u64;
+    let bytes: Vec<u8> = wide_limbs(n, size, &mut seed);
+    let mut cases = 0usize;
+    for (a_base2k, res_base2k) in [
+        (17usize, 17usize),
+        (52, 52),
+        (1, 1),
+        (1, 7),
+        (62, 62),
+        (13, 50),
+        (50, 13),
+        (2, 3),
+        (60, 64),
+        (62, 63),
+    ] {
+        let source_bits = (size * a_base2k) as i64;
+        let offsets = [
+            0,
+            5,
+            -3,
+            a_base2k as i64,
+            -(a_base2k as i64) - 1,
+            2 * a_base2k as i64 + 3,
+            source_bits - 1,
+            source_bits,
+            source_bits + 7,
+            // Past the source and the width of the carry between its limbs: limbs of sign extension alone.
+            -(192 + 4 * a_base2k as i64),
+            -(192 + 9 * a_base2k as i64) - 1,
+            -(1000 + 40 * a_base2k as i64),
+        ];
+        for res_size in [0usize, 1, 2, 4] {
+            let full = res_size * res_base2k;
+            let mut precisions = vec![full, 0];
+            if full > 1 {
+                precisions.push(full - 1);
+            }
+            precisions.dedup();
+            for res_k in precisions {
+                for (rank, &offset) in offsets.iter().enumerate() {
+                    let dropped = rounding_remainder_size(res_k, offset, size, a_base2k);
+                    let (quotient_size, remainder_size) = [
+                        (1, None),
+                        (2, Some(dropped.max(1))),
+                        (3, Some(dropped + 2)),
+                        (1, Some(dropped.saturating_sub(1).max(1))),
+                        (2, Some(1)),
+                    ][(rank + res_size + res_k) % 5];
+                    let case: Carried = (a_base2k, res_base2k, res_size, res_k, offset, quotient_size, remainder_size);
+                    // Every column starts from the same unrelated content on both backends.
+                    let before = coefficients(n * (dropped + 4).max(res_size), &mut seed);
+                    let have = big_carried!(Gpu, Standard, &bytes, &before, n, size, case);
+                    let want = big_carried!(poulpy_cpu_portable::NTT4x30Portable, Standard, &bytes, &before, n, size, case);
+                    assert!(have.0 == want.0, "output of {case:?}");
+                    assert!(have.1 == want.1, "quotient of {case:?}");
+                    assert!(have.2 == want.2, "remainder of {case:?}");
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert!(cases > 1000);
+    // At one source bit per limb, 62 bits per digit and 4096 source limbs, a launch ends partway
+    // through the remainder. The next launch resumes with the previous carry and sticky bits.
+    let (n, size) = (8usize, 4096usize);
+    let bytes = wide_limbs(n, size, &mut seed);
+    let before = coefficients(n * size, &mut seed);
+    let case: Carried = (1, 62, 2, 101, -3, 1, Some(size));
+    let have = big_carried!(Gpu, Standard, &bytes, &before, n, size, case);
+    let want = big_carried!(poulpy_cpu_portable::NTT4x30Portable, Standard, &bytes, &before, n, size, case);
+    assert!(have == want, "carry across launches");
+}
+
+/// `vec_znx_big_normalize` under a witness that takes the sum writes the output of the call without one, and the
+/// whole source in the witness, with any extra limbs zeroed. Covers the kernel and host paths, source radices
+/// past 62, offsets that leave limbs of the source unread above or below, and a destination without a limb.
+#[test]
+fn big_normalize_sum_is_the_source() {
+    type BigColumn = poulpy_hal::layouts::VecZnxBig<<Gpu as Backend>::OwnedBuf, i128, Gpu>;
+    let (n, size) = (16usize, 3usize);
+    let mut seed = 0x1827_3645_5463_7281u64;
+    let bytes: Vec<u8> = wide_limbs(n, size, &mut seed);
+    let module = Module::<Gpu>::new(64);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_big_normalize_tmp_bytes());
+    let big = BigColumn::from_data(Gpu::from_host_bytes(&bytes), n, 1, size);
+    let mut cases = 0usize;
+    for (a_base2k, res_base2k) in [
+        (17usize, 17usize),
+        (52, 52),
+        (1, 1),
+        (1, 7),
+        (62, 62),
+        (13, 50),
+        (50, 13),
+        (60, 64),
+        (62, 63),
+        (63, 17),
+        (100, 52),
+        (127, 64),
+    ] {
+        let source_bits = (size * a_base2k) as i64;
+        let offsets = [
+            0,
+            5,
+            -3,
+            a_base2k as i64,
+            -(a_base2k as i64) - 1,
+            2 * a_base2k as i64 + 3,
+            source_bits + 7,
+            -(192 + 9 * a_base2k as i64) - 1,
+        ];
+        for res_size in [0usize, 1, 2, 4] {
+            let full = res_size * res_base2k;
+            let mut precisions = vec![full, 0];
+            if full > 1 {
+                precisions.push(full - 1);
+            }
+            precisions.dedup();
+            for res_k in precisions {
+                for (rank, &offset) in offsets.iter().enumerate() {
+                    let sum_size = [size, size + 1, size + 3][(rank + res_size + res_k) % 3];
+                    let case = (a_base2k, res_base2k, res_size, res_k, offset, sum_size);
+                    // The destination and the sum start from unrelated content.
+                    let before = coefficients(n * (2 * sum_size).max(res_size), &mut seed);
+                    let mut round = |sum: Option<&mut BigColumn>| -> Vec<u8> {
+                        let mut res: VecZnx<<Gpu as Backend>::OwnedBuf, i64> =
+                            VecZnx::from_data(Gpu::from_host_bytes(&before[..n * res_size * 8]), n, 1, res_size);
+                        module.vec_znx_big_normalize(
+                            &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
+                            res_base2k,
+                            res_k,
+                            offset,
+                            0,
+                            &VecZnxBigToBackendRef::to_backend_ref(&big),
+                            a_base2k,
+                            0,
+                            sum.map(|sum| RoundingWitness::Sum(VecZnxBigToBackendMut::to_backend_mut(sum), 0)),
+                            &mut scratch.arena(),
+                        );
+                        Gpu::to_host_bytes(res.data())
+                    };
+                    let mut sum = BigColumn::from_data(Gpu::from_host_bytes(&before[..n * sum_size * 16]), n, 1, sum_size);
+                    let want = round(None);
+                    let have = round(Some(&mut sum));
+                    assert!(have == want, "output of {case:?}");
+                    let taken = Gpu::to_host_bytes(sum.data());
+                    assert!(taken.starts_with(&bytes), "sum of {case:?}");
+                    assert!(
+                        taken[bytes.len()..].iter().all(|byte| *byte == 0),
+                        "sum past the source of {case:?}"
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert!(cases > 700);
+}
+
+/// The carry `vec_znx_idft_normalize` hands over on ring `R` is the one of the carrying normalization of its sum,
+/// the inverse transform plus the addend, at offsets around the source and far below it.
+fn idft_normalize_carry_on<R: Ring>() {
+    let module = &*MODULE;
+    let (n, size, a_base2k) = (N, 3usize, 50usize);
+    let mut seed = 0x1357_9bdf_0246_8aceu64;
+    // Every case: an output of at most four limbs, a quotient of two, a remainder of at most 64.
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        module
+            .vec_znx_idft_normalize_carry_tmp_bytes(4, size, 2, 64)
+            .max(module.vec_znx_idft_apply_tmp_bytes())
+            .max(module.vec_znx_big_normalize_carry_tmp_bytes(4, 2, 64)),
+    );
+    let source_bits = (size * a_base2k) as i64;
+    for (res_base2k, res_size) in [(50usize, 3usize), (13, 4), (1, 4), (50, 0)] {
+        for offset in [
+            0,
+            -7,
+            3,
+            50,
+            source_bits - 1,
+            source_bits,
+            -(192 + 9 * a_base2k as i64) - 1,
+            -2500,
+        ] {
+            for (res_k, with_addend, with_remainder) in [
+                (res_size * res_base2k, true, true),
+                ((res_size * res_base2k).saturating_sub(1), false, true),
+                (0, true, false),
+            ] {
+                let source = vector::<R>(n, 1, size, &mut seed);
+                let addend = vector::<R>(n, 1, size, &mut seed);
+                let addend_ref = vec_znx_backend_ref::<Gpu, R>(&addend);
+                let dropped = rounding_remainder_size(res_k, offset, size, a_base2k);
+                let transform = || {
+                    let mut dft = module.vec_znx_dft_alloc(n, 1, size);
+                    module.vec_znx_dft_apply(1, 0, &mut dft.to_backend_mut(), 0, &vec_znx_backend_ref::<Gpu, R>(&source), 0);
+                    dft
+                };
+                let mut carried = Vec::new();
+                for fused in [true, false] {
+                    let mut res = vector::<R>(n, 1, res_size, &mut seed.clone());
+                    let mut quotient = vector::<R>(n, 1, 2, &mut seed.clone());
+                    let mut remainder = vector::<R>(n, 1, dropped + 1, &mut seed.clone());
+                    let carry = RoundingCarry {
+                        quotient: (vec_znx_backend_mut::<Gpu, R>(&mut quotient), 0),
+                        remainder: with_remainder.then(|| (vec_znx_backend_mut::<Gpu, R>(&mut remainder), 0)),
+                    };
+                    let mut dft = transform();
+                    if fused {
+                        module.vec_znx_idft_normalize(
+                            &mut vec_znx_backend_mut::<Gpu, R>(&mut res),
+                            res_base2k,
+                            res_k,
+                            offset,
+                            0,
+                            &mut dft.to_backend_mut(),
+                            0,
+                            a_base2k,
+                            with_addend.then_some((&addend_ref, 0)),
+                            Some(RoundingWitness::Carry(carry)),
+                            &mut scratch.arena(),
+                        );
+                    } else {
+                        let mut sum = module.vec_znx_big_alloc(n, 1, size);
+                        module.vec_znx_idft_apply(&mut sum.to_backend_mut(), 0, &dft.to_backend_ref(), 0, &mut scratch.arena());
+                        if with_addend {
+                            module.vec_znx_big_add_small_assign(&mut sum.to_backend_mut(), 0, &addend_ref, 0);
+                        }
+                        module.vec_znx_big_normalize(
+                            &mut vec_znx_backend_mut::<Gpu, R>(&mut res),
+                            res_base2k,
+                            res_k,
+                            offset,
+                            0,
+                            &VecZnxBigToBackendRef::to_backend_ref(&sum),
+                            a_base2k,
+                            0,
+                            Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)),
+                            &mut scratch.arena(),
+                        );
+                    }
+                    carried.push((
+                        Gpu::to_host_bytes(res.data()),
+                        Gpu::to_host_bytes(quotient.data()),
+                        Gpu::to_host_bytes(remainder.data()),
+                    ));
+                }
+                let case = format!(
+                    "radix {a_base2k} to {res_base2k}, {res_size} limbs at precision {res_k}, offset {offset}, \
+                     addend {with_addend}, remainder {with_remainder}"
+                );
+                assert!(carried[0].0 == carried[1].0, "output: {case}");
+                assert!(carried[0].1 == carried[1].1, "quotient: {case}");
+                assert!(carried[0].2 == carried[1].2, "remainder: {case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn idft_normalize_carry_is_the_carry_of_its_sum() {
+    idft_normalize_carry_on::<Standard>();
+    idft_normalize_carry_on::<ConjugateInvariant>();
+
+    // At 2,114 fields per launch, the two reflected coefficients must each resume their own
+    // remainder and carry. Adding the source to its inverse transform gives twice each input limb.
+    type R = ConjugateInvariant;
+    let (n, size, offset, k) = (16, 5301, -3, 303);
+    let dropped = rounding_remainder_size(k, offset, size, 1);
+    let mut seed = 0x1357_9bdf_0246_8aceu64;
+    let bytes = coefficients(n * size, &mut seed);
+    let sum: Vec<u8> = bytes
+        .chunks_exact(8)
+        .flat_map(|x| (2 * i128::from(i64::from_le_bytes(x.try_into().unwrap()))).to_le_bytes())
+        .collect();
+    let case: Carried = (1, 62, 5, k, offset, 2300, Some(dropped + 1));
+    let before = coefficients(n * (dropped + 1), &mut seed.clone());
+    let want = big_carried!(poulpy_cpu_portable::NTT4x30Portable, R, &sum, &before, n, size, case);
+    let module = Module::<Gpu>::new(n as u64);
+    let source = VecZnx::from_data(Gpu::from_host_bytes(&bytes), n, 1, size);
+    let addend = vec_znx_backend_ref::<Gpu, R>(&source);
+    let mut dft = module.vec_znx_dft_alloc(n, 1, size);
+    module.vec_znx_dft_apply(1, 0, &mut dft.to_backend_mut(), 0, &addend, 0);
+    let mut res = vector::<R>(n, 1, 5, &mut seed.clone());
+    let mut quotient = vector::<R>(n, 1, 2300, &mut seed.clone());
+    let mut remainder = vector::<R>(n, 1, dropped + 1, &mut seed);
+    let carry = RoundingCarry {
+        quotient: (vec_znx_backend_mut::<Gpu, R>(&mut quotient), 0),
+        remainder: Some((vec_znx_backend_mut::<Gpu, R>(&mut remainder), 0)),
+    };
+    let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_idft_normalize_carry_tmp_bytes(5, size, 2300, dropped));
+    module.vec_znx_idft_normalize(
+        &mut vec_znx_backend_mut::<Gpu, R>(&mut res),
+        62,
+        k,
+        offset,
+        0,
+        &mut dft.to_backend_mut(),
+        0,
+        1,
+        Some((&addend, 0)),
+        Some(RoundingWitness::Carry(carry)),
+        &mut scratch.arena(),
+    );
+    assert!(Gpu::to_host_bytes(res.data()) == want.0, "output across launches");
+    assert!(Gpu::to_host_bytes(quotient.data()) == want.1, "quotient across launches");
+    assert!(Gpu::to_host_bytes(remainder.data()) == want.2, "remainder across launches");
+}
+
 /// `vec_znx_idft_normalize` on the backend `$be` at the radices `$a_base2k`
 /// to `$res_base2k`, from the transform of the same limbs plus an addend.
 macro_rules! idft_normalized {
@@ -1367,6 +1842,7 @@ macro_rules! idft_normalized {
             0,
             $a_base2k,
             Some((&vec_znx_backend_ref::<B, Standard>(&addend), 0)),
+            None,
             &mut scratch.arena(),
         );
         B::to_host_bytes(res.data())
@@ -1466,7 +1942,8 @@ fn idft_normalize_windows() {
     let (n, base2k) = (N / 2, 50usize);
     let mut seed = 0x0bad_cafe_0bad_cafeu64;
     // (coeff_offset, limb_offset, limb_step, limbs) inside vectors of degree `N`.
-    for (coeff_offset, limb_offset, limb_step, limbs) in [(N / 4, 1, 2, 2), (0, 0, 1, 3), (N / 2, 2, 3, 2)] {
+    for (coeff_offset, limb_offset, limb_step, limbs) in [(N / 4, 1, 2, 2), (0, 0, 1, 3), (N / 2, 2, 3, 2), (0, 3, usize::MAX, 1)]
+    {
         let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_idft_normalize_tmp_bytes(limbs, 3));
         let shape = VecZnxShape::new(N, 1, 6)
             .window_coeffs(coeff_offset, n)
@@ -1510,6 +1987,7 @@ fn idft_normalize_windows() {
                     0,
                     base2k,
                     with_addend.then_some((&addend, 0)),
+                    None,
                     &mut scratch.arena(),
                 );
             }
@@ -1525,6 +2003,7 @@ fn idft_normalize_windows() {
                     0,
                     base2k,
                     with_addend.then_some((&addend, 0)),
+                    None,
                     &mut scratch.arena(),
                 );
             }
@@ -1546,6 +2025,63 @@ fn idft_normalize_windows() {
             }
         }
     }
+}
+
+/// A zero-limb view has no address and a single limb has no stride.
+/// A second limb beyond the device index range must fail before the inverse.
+#[test]
+fn test_idft_normalize_witness_stride() {
+    fn check<R: Ring>() {
+        const STEP: usize = 1 << 26; // STEP * N is one past the largest u32.
+        let module = &*MODULE;
+        let bytes = module.vec_znx_idft_normalize_carry_tmp_bytes(1, 2, 1, 2);
+        let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+        let mut run = |step, limbs| {
+            let mut dft = transformed::<R>(module, N, 1, 2, &mut 11);
+            let mut seed = 42;
+            let [mut res, mut q, mut r] = std::array::from_fn(|_| vector::<R>(N, 1, 2, &mut seed));
+            let before = [res.data(), q.data(), r.data(), dft.data(), &scratch.data].map(Gpu::to_host_bytes);
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                let (empty, mut work) = scratch.arena().take_vec_znx_scratch::<R>(N, STEP, 0);
+                let remainder = if limbs == 0 {
+                    (empty.into_inner(), STEP - 1)
+                } else {
+                    let shape = VecZnxShape::new(N, 1, STEP + 1).window_limbs(0, step, limbs);
+                    (vec_znx_backend_mut::<Gpu, R>(&mut r).with_shape(shape), 0)
+                };
+                let witness = RoundingWitness::Carry(RoundingCarry {
+                    quotient: (vec_znx_backend_mut::<Gpu, R>(&mut q).window_limbs(0, step, 1), 0),
+                    remainder: Some(remainder),
+                });
+                let mut dst = vec_znx_backend_mut::<Gpu, R>(&mut res).window_limbs(0, step, 1);
+                let mut a = dft.to_backend_mut();
+                module.vec_znx_idft_normalize(&mut dst, 50, 50, 0, 0, &mut a, 0, 50, None, Some(witness), &mut work);
+            }));
+            let after = [res.data(), q.data(), r.data(), dft.data(), &scratch.data].map(Gpu::to_host_bytes);
+            if limbs == 2 {
+                assert_eq!(
+                    refusal_message(outcome.unwrap_err()),
+                    "device column ends beyond the 32-bit word range"
+                );
+                assert_eq!(before, after);
+            } else {
+                outcome.unwrap();
+                for i in 0..3 {
+                    assert_eq!(before[i][N * 8..], after[i][N * 8..]);
+                }
+                if limbs == 0 {
+                    assert_eq!(before[2], after[2]);
+                }
+            }
+            after
+        };
+        let dense = run(1, 1);
+        assert_eq!(dense[..3], run(STEP, 1)[..3]);
+        assert_eq!(dense[..2], run(STEP, 0)[..2]);
+        run(STEP, 2);
+    }
+    check::<Standard>();
+    check::<ConjugateInvariant>();
 }
 
 /// The device generator is ChaCha8: its keystream of each stream matches
@@ -2083,4 +2619,235 @@ fn right_prepare_embeds_across_two_launches() {
     let params = TestParams { size: n, n, base2k: 12 };
     test_convolution_embed_right_prepare::<_, Standard>(&params, &module);
     test_convolution_embed_right_prepare::<_, ConjugateInvariant>(&params, &module);
+}
+
+/// An empty result still refuses an operand column out of range, with storage and no limbs or with no storage.
+#[test]
+fn empty_results_refuse_operand_columns_out_of_range() {
+    let module = &*MODULE;
+    let mut seed = 7;
+    let a = vector::<Standard>(N, 2, 2, &mut seed);
+    let a = vec_znx_backend_ref::<Gpu, Standard>(&a);
+    let a_big = module.vec_znx_big_alloc(N, 2, 2);
+    let a_dft = transformed::<Standard>(module, N, 2, 2, &mut seed);
+    let empty = VecZnxShape::new(N, 2, 0);
+    let refuses = |op: &str, run: &mut dyn FnMut()| {
+        assert!(
+            catch_unwind(AssertUnwindSafe(run)).is_err(),
+            "{op} accepted column 2 of 2 into an empty result"
+        );
+    };
+    for storage in [2, 0] {
+        let mut res = vector::<Standard>(N, 2, storage, &mut seed).with_shape(empty);
+        let mut res = vec_znx_backend_mut::<Gpu, Standard>(&mut res);
+        refuses("vec_znx_add", &mut || module.vec_znx_add(&mut res, 0, &a, 2, &a, 0));
+        refuses("vec_znx_copy", &mut || module.vec_znx_copy(&mut res, 0, &a, 2));
+
+        let mut big = module.vec_znx_big_alloc(N, 2, storage).with_shape(empty);
+        let a_big = a_big.to_backend_ref();
+        refuses("vec_znx_big_add", &mut || {
+            module.vec_znx_big_add(&mut big.to_backend_mut(), 0, &a_big, 2, &a_big, 0)
+        });
+        refuses("vec_znx_big_from_small", &mut || {
+            module.vec_znx_big_from_small(&mut big.to_backend_mut(), 0, &a, 2)
+        });
+
+        let mut dft = module.vec_znx_dft_alloc(N, 2, storage).with_shape(empty);
+        let a_dft = a_dft.to_backend_ref();
+        refuses("vec_znx_dft_add", &mut || {
+            module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &a_dft, 2, &a_dft, 0)
+        });
+        // The last column is valid, even though its base would exceed u32 if there were a limb.
+        let col = (u32::MAX as usize / (4 * N)) + 1;
+        let source = VecZnxDftOwned::<Gpu>::from_data(Gpu::alloc_zeroed_bytes(storage * 4), N, col + 1, 0);
+        module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &source.to_backend_ref(), col, &a_dft, 0);
+    }
+}
+
+/// An empty operand keeps the degree and limb count of its layout: a request they make invalid is refused and
+/// leaves the destination as it was, whether the empty operand has storage or none.
+#[test]
+fn empty_operands_are_checked_on_their_layout() {
+    let module = Module::<Gpu>::new(16);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_gadget_decompose_tmp_bytes());
+    macro_rules! refuses {
+        ($dst:ident, $op:expr, $name:literal) => {{
+            let before = Gpu::to_host_bytes($dst.data());
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| $op)).is_err(),
+                "{} accepted an invalid request",
+                $name
+            );
+            assert!(before == Gpu::to_host_bytes($dst.data()), "{} wrote before refusing", $name);
+        }};
+    }
+    for bytes in [256, 0] {
+        let a = VecZnx::<_, i64, Standard>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+        let a_ci = VecZnx::<_, i64, ConjugateInvariant>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+        let a_big = VecZnxBigOwned::<Gpu, Standard>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+
+        // A decomposition writes a nonzero number of limbs.
+        let mut empty = VecZnx::<_, i64, Standard>::from_data(Gpu::alloc_zeroed_bytes(bytes), 8, 1, 0);
+        let source = module.vec_znx_alloc::<Standard>(8, 1, 1);
+        refuses!(
+            empty,
+            module.vec_znx_gadget_decompose(
+                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut empty),
+                0,
+                &vec_znx_backend_ref::<Gpu, Standard>(&source),
+                0,
+                8,
+                8,
+                &mut scratch.arena()
+            ),
+            "vec_znx_gadget_decompose"
+        );
+
+        // A negation is between equal degrees.
+        let mut res = VecZnx::<_, i64, Standard>::from_data(Gpu::from_host_bytes(&[0x5a; 128]), 16, 1, 1);
+        refuses!(
+            res,
+            module.vec_znx_negate(
+                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
+                0,
+                &vec_znx_backend_ref::<Gpu, Standard>(&a),
+                0
+            ),
+            "vec_znx_negate"
+        );
+        let mut res_big = VecZnxBigOwned::<Gpu, Standard>::from_data(Gpu::from_host_bytes(&[0x5a; 256]), 16, 1, 1);
+        refuses!(
+            res_big,
+            module.vec_znx_big_negate(&mut res_big.to_backend_mut(), 0, &a_big.to_backend_ref(), 0),
+            "vec_znx_big_negate"
+        );
+
+        // The ring maps are between degrees `2n` and `n`.
+        let mut res = VecZnx::<_, i64, Standard>::from_data(Gpu::from_host_bytes(&[0x5a; 64]), 8, 1, 1);
+        refuses!(
+            res,
+            module.vec_znx_ci_embed(
+                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
+                0,
+                &vec_znx_backend_ref::<Gpu, ConjugateInvariant>(&a_ci),
+                0
+            ),
+            "vec_znx_ci_embed"
+        );
+        let mut res_ci = VecZnx::<_, i64, ConjugateInvariant>::from_data(Gpu::from_host_bytes(&[0x5a; 64]), 8, 1, 1);
+        refuses!(
+            res_ci,
+            module.vec_znx_ci_trace(
+                &mut vec_znx_backend_mut::<Gpu, ConjugateInvariant>(&mut res_ci),
+                0,
+                &vec_znx_backend_ref::<Gpu, Standard>(&a),
+                0
+            ),
+            "vec_znx_ci_trace"
+        );
+    }
+}
+
+/// `limbs` wide limbs of degree one on the device, the first holding `first`, the others zero.
+fn wide_source(limbs: usize, first: i128) -> VecZnxBigOwned<Gpu, Standard> {
+    let mut data = Gpu::alloc_zeroed_bytes(limbs * 16);
+    Gpu::copy_from_host(&mut data, &first.to_ne_bytes());
+    VecZnxBigOwned::<Gpu, Standard>::from_data(data, 1, 1, limbs)
+}
+
+/// A sum spanning multiple launches includes every discarded limb. Just over one launch's worth of limbs
+/// keeps both the source and its full witness small.
+#[test]
+fn big_normalize_sum_across_launches() {
+    let module = Module::<Gpu>::new(16);
+    let limbs = (1usize << 17) + 2;
+    let digits: Vec<i128> = (1..=limbs as i128).collect();
+    let bytes = bytemuck::cast_slice(&digits);
+    let a = VecZnxBigOwned::<Gpu, Standard>::from_data(Gpu::from_host_bytes(bytes), 1, 1, limbs);
+    let mut sum = module.vec_znx_big_alloc::<Standard>(1, 1, limbs);
+    let mut out = module.vec_znx_alloc::<Standard>(1, 1, 1);
+    module.vec_znx_big_normalize(
+        &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
+        62,
+        62,
+        0,
+        0,
+        &a.to_backend_ref(),
+        62,
+        0,
+        Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)),
+        &mut ScratchOwned::<Gpu>::alloc(module.vec_znx_big_normalize_tmp_bytes()).arena(),
+    );
+    assert_eq!(download_vec_znx::<Gpu, Standard>(&out).at(0, 0)[0], 1);
+    // The device allocation can include alignment padding after the logical column.
+    assert!(Gpu::to_host_bytes(sum.data()).starts_with(bytes));
+}
+
+/// A normalization that drops `2^32` bits below its precision drops them all, with or without a carry.
+#[test]
+#[ignore = "full size: a source of 1 GiB"]
+fn normalize_drops_more_than_32_bits_of_counts() {
+    let module = Module::<Gpu>::new(16);
+    let limbs = ((1usize << 32) + 8).div_ceil(62);
+    let offset = 62 * limbs - (1usize << 32) - 8;
+    let first = 1i128 << (62 - offset - 8);
+    let a = wide_source(limbs, first);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(0);
+    for with_carry in [false, true] {
+        let mut out = module.vec_znx_alloc::<Standard>(1, 1, 1);
+        let mut quotient = module.vec_znx_alloc::<Standard>(1, 1, 1);
+        let witness = with_carry.then_some(RoundingWitness::Carry(RoundingCarry {
+            quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
+            remainder: None,
+        }));
+        module.vec_znx_big_normalize(
+            &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
+            8,
+            8,
+            offset as i64,
+            0,
+            &a.to_backend_ref(),
+            62,
+            0,
+            witness,
+            &mut scratch.arena(),
+        );
+        // `first` weighs `2^-8` once scaled: one digit at radix and precision 8.
+        assert_eq!(
+            download_vec_znx::<Gpu, Standard>(&out).at(0, 0)[0],
+            1,
+            "with_carry={with_carry}"
+        );
+    }
+}
+
+/// A normalization that inserts `2^32` zero bits below its source inserts them all.
+#[test]
+#[ignore = "full size: a destination of 529 MiB"]
+fn normalize_inserts_more_than_32_bits_of_counts() {
+    let module = Module::<Gpu>::new(16);
+    let precision = (1usize << 32) + 62;
+    let a = wide_source(1, 1);
+    let mut out = module.vec_znx_alloc::<Standard>(1, 1, precision.div_ceil(62));
+    let mut quotient = module.vec_znx_alloc::<Standard>(1, 1, 1);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(0);
+    module.vec_znx_big_normalize(
+        &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
+        62,
+        precision,
+        0,
+        0,
+        &a.to_backend_ref(),
+        62,
+        0,
+        Some(RoundingWitness::Carry(RoundingCarry {
+            quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
+            remainder: None,
+        })),
+        &mut scratch.arena(),
+    );
+    // The source weighs `2^-62`: the leading limb of the output is its digit.
+    let mut leading = [0u8; 8];
+    Gpu::copy_to_host(out.data(), &mut leading);
+    assert_eq!(i64::from_ne_bytes(leading), 1);
 }

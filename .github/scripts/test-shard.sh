@@ -42,6 +42,9 @@ case "$stage" in
       # Listed outside the process substitution so a binary that cannot start fails the shard.
       all=$("${runner[@]}" "$pack/$executable" --list --format terse < /dev/null)
       selected=$("${runner[@]}" "$pack/$executable" --list --format terse "${filters[@]}" < /dev/null)
+      if [[ "$executable" == poulpy_cpu_avx512-* && "${filters[0]:-}" != blas_parity ]]; then
+        bash .github/scripts/check-hal-suites.sh 6 <<< "$selected"
+      fi
       # Round-robin over the unfiltered sorted list covers each test once, even when shards of one
       # run pick different filters (native or emulated runners).
       mapfile -t tests < <(awk -v k="$shard" -v n="$shards" \

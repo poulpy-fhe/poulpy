@@ -134,7 +134,12 @@ fn first_limb(place: &Placement, bound: usize) -> usize {
 fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &PrivateSeed) {
     match noise {
         Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, seed.as_bytes()),
-        Noise::CenteredBinomial { eta } => add_binomial::<RT>(res, place, first_limb(place, eta), eta, seed.as_bytes()),
+        Noise::CenteredBinomial { eta } => {
+            let k = place.size * place.base2k - place.shift;
+            let raw = noise.binomial_in_last_limb(place.base2k, k);
+            let first = if raw { place.size - 1 } else { first_limb(place, eta) };
+            add_binomial::<RT>(res, place, first, raw, eta, seed.as_bytes());
+        }
         Noise::Gaussian { sigma } => match &*gaussian_plan(module, sigma) {
             GaussianPlan::Table { table, entries } => {
                 let binding = table.view().binding().expect("the table holds storage");
@@ -150,7 +155,9 @@ fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, plac
 
 /// The device samplers. They follow the sampling laws, so a draw depends only
 /// on the seed, the degree, the law and the placement, and its values are
-/// those of every backend.
+/// those of every backend. Only ChaCha8 has device kernels today. Until a
+/// native Poseidon2 sampler is available, module construction excludes it
+/// and the dispatch guards prevent a silent switch to ChaCha8.
 unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<RT> {
     fn scalar_znx_fill_distribution(
         module: &Module<Self>,

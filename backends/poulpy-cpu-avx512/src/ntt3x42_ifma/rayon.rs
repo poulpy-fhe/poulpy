@@ -19,11 +19,15 @@ use poulpy_hal::{
     execution::{SerialTaskExecutor, TaskExecutor},
     layouts::{
         CnvDftAccTerm, CnvPVecL, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecR, CnvPVecRBackendMut, CnvPVecRBackendRef,
-        DataView, DataViewMut, MatZnxBackendRef, Module, Ring, ScalarZnxBackendRef, ScratchArena, Standard, SvpPPol,
-        SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxDft,
-        VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMat, VmpPMatBackendMut, VmpPMatBackendRef, ZnxView, ZnxViewMut,
+        DataView, DataViewMut, MatZnxBackendRef, Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, Standard,
+        SvpPPol, SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut,
+        VecZnxBigBackendRef, VecZnxDft, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMat, VmpPMatBackendMut, VmpPMatBackendRef,
+        ZnxView, ZnxViewMut,
     },
-    oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl},
+    oep::{
+        HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
+        check_idft_normalize,
+    },
 };
 
 use super::{NTT3x42Ifma, NTT3x42IfmaRayon, NTT3x42IfmaRayonExecutor};
@@ -54,9 +58,7 @@ fn base_big_mut<'a, R: Ring>(a: &'a mut VecZnxBigBackendMut<'_, NTT3x42IfmaRayon
     VecZnxBig::from_shape(&mut **a.data_mut(), shape)
 }
 
-fn base_big_ref<'a, R: Ring>(
-    a: &'a poulpy_hal::layouts::VecZnxBigBackendRef<'_, NTT3x42IfmaRayon, R>,
-) -> poulpy_hal::layouts::VecZnxBigBackendRef<'a, NTT3x42Ifma, R> {
+fn base_big_ref<'a, R: Ring>(a: &'a VecZnxBigBackendRef<'_, NTT3x42IfmaRayon, R>) -> VecZnxBigBackendRef<'a, NTT3x42Ifma, R> {
     VecZnxBig::from_shape(&**a.data(), a.shape())
 }
 
@@ -368,18 +370,68 @@ where
 {
     poulpy_cpu_portable::hal_impl_vec_znx_big_without_normalize!(NTT4x30VecZnxBigDefault, Rg);
 
-    fn vec_znx_big_normalize(
+    // The native carry kernel needs no scratch per worker.
+    fn vec_znx_big_normalize_carry_tmp_bytes(
         _module: &Module<Self>,
+        _res_size: usize,
+        _quotient_size: usize,
+        _remainder_size: usize,
+    ) -> usize {
+        0
+    }
+
+    fn vec_znx_big_normalize(
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
         res_offset: i64,
         res_col: usize,
-        a: &poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
+        a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<RoundingWitness<'_, Self, Rg>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if let Some(witness) = &witness {
+            poulpy_hal::oep::check_big_normalize::<Self, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_base2k,
+                a_col,
+                witness,
+                <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+                scratch,
+            );
+        }
+        match witness {
+            Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                return poulpy_cpu_rayon::normalize::vec_znx_big_normalize_carry_par::<NTT3x42Ifma, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    poulpy_hal::layouts::RoundingCarry {
+                        quotient: carry.quotient,
+                        remainder: carry.remainder,
+                    },
+                    &base_big_ref::<Rg>(a),
+                    a_base2k,
+                    a_col,
+                );
+            }
+            // The sum is the source.
+            Some(poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
+            }
+            None => {}
+        }
         poulpy_cpu_rayon::normalize::vec_znx_big_normalize_par::<NTT3x42Ifma, Self, Rg>(
             res,
             res_base2k,
@@ -403,6 +455,24 @@ where
         poulpy_cpu_rayon::workers(<Self as poulpy_hal::execution::ScratchWorkers>::IDFT) * 3 * module.n() * size_of::<u64>()
     }
 
+    // The transform's scratch is free again when the carrying normalization runs.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res_size, a_size).max(
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(
+                module,
+                res_size,
+                quotient_size,
+                remainder_size,
+            ),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
@@ -415,10 +485,26 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_idft_normalize::<Self, Rg>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_col,
+            a_base2k,
+            addend,
+            witness.as_ref(),
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
+            scratch,
+        );
         let n = a.n();
-        poulpy_hal::layouts::check_degree::<NTT3x42Ifma>(module.n(), n);
         let workers = poulpy_cpu_rayon::workers_within(
             a.size().min(<Self as poulpy_hal::execution::ScratchWorkers>::IDFT),
             3 * n * size_of::<u64>(),
@@ -427,6 +513,29 @@ where
         let (tmp, _) = crate::hal_impl::take_host_typed::<Self, u64>(scratch.borrow(), workers * 3 * n);
         let mut a_base = base_dft_mut::<Rg>(a);
         let add_base = addend.map(|(add, col)| (poulpy_hal::layouts::VecZnx::from_shape(&**add.data(), add.shape()), col));
+        if let Some(witness) = witness {
+            super::vec_znx_dft::idft_add_assign_ifma::<_, NTT3x42IfmaRayonExecutor>(
+                base_module(module),
+                &mut a_base,
+                a_col,
+                add_base.as_ref().map(|(add, col)| (add, *col)),
+                tmp,
+            );
+            let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a.shape());
+            return Self::vec_znx_big_normalize(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &big,
+                a_base2k,
+                a_col,
+                Some(witness),
+                scratch,
+            );
+        }
         super::vec_znx_dft::idft_normalize_ifma::<_, NTT3x42IfmaRayonExecutor>(
             base_module(module),
             res,
@@ -1384,6 +1493,8 @@ mod tests {
     use poulpy_cpu_portable::kernels::znx::{ZnxAdd, ZnxMulPowerOfTwo};
 
     use super::NTT3x42IfmaRayon;
+
+    poulpy_cpu_rayon::rayon_carry_test_suite!(super::NTT3x42Ifma, NTT3x42IfmaRayon);
 
     #[test]
     fn parallel_coefficient_ops_match_wrapping_arithmetic() {

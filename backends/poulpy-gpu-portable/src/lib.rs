@@ -19,13 +19,14 @@
 //! # Fused steps
 //!
 //! Scheme operations are the reference bodies of `poulpy-core`,
-//! `poulpy-ckks` and `poulpy-gbfv`; with `enable-core`, the backend implements their step
-//! hooks with fused launches: the gadget product adds, rotates and
-//! accumulates as it stores, or runs the first launch of its inverse
-//! transform, the products of several sources against one key share a launch
-//! that reads the key once, a square reads one prepared operand, the
-//! giant-step products of a linear transformation are written a batch per
-//! launch, and the terms of a sum by constants are summed in one launch.
+//! `poulpy-ckks` and `poulpy-gbfv`. With `enable-core`, the backend implements
+//! their step hooks with fused launches. The gadget product adds, rotates
+//! and accumulates as it stores, or runs the first launch of its inverse
+//! transform. Products of several sources against one key share a launch
+//! that reads the key once. A square reads one prepared operand. Each launch
+//! writes a batch of giant-step products of a linear transformation.
+//! For sums of products by constants, the kernel adds the terms as it
+//! normalizes each column. Long columns take multiple launches.
 //!
 //! # Tuning
 //!

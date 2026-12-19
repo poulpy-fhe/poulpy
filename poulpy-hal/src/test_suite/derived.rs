@@ -39,18 +39,18 @@ use crate::{
     layouts::{
         CnvDftAccTerm, CnvPVecLOwned, CnvPVecLToBackendMut, CnvPVecLToBackendRef, CnvPVecROwned, CnvPVecRToBackendMut,
         CnvPVecRToBackendRef, ConjugateInvariant, HostDataRef, MatZnx, MatZnxAtBackendMut, MatZnxInfos, MatZnxToBackendRef,
-        Module, PrepareHint, Ring, ScalarZnx, ScalarZnxAsVecZnxBackendMut, Standard, SvpPPolOwned, SvpPPolToBackendMut,
-        SvpPPolToBackendRef, VecZnx, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
-        VecZnxInfos, VecZnxOwned, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxInfos, ZnxView, ZnxViewMut, vec_znx_backend_mut,
-        vec_znx_backend_ref,
+        Module, PrepareHint, Ring, RoundingWitness, ScalarZnx, ScalarZnxAsVecZnxBackendMut, Standard, SvpPPolOwned,
+        SvpPPolToBackendMut, SvpPPolToBackendRef, VecZnx, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut,
+        VecZnxDftToBackendRef, VecZnxInfos, VecZnxOwned, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxInfos, ZnxView, ZnxViewMut,
+        vec_znx_backend_mut, vec_znx_backend_ref,
     },
     oep::{
         HalCnvImpl, HalScalarZnxCIImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxMonomialImpl, HalVmpImpl,
         cnv_apply_dft_add_derived, cnv_apply_dft_add_tmp_bytes_derived, cnv_apply_dft_sum_derived,
         cnv_apply_dft_sum_tmp_bytes_derived, cnv_by_const_apply_add_derived, cnv_by_const_apply_add_tmp_bytes_derived,
         cnv_pairwise_apply_dft_derived, cnv_pairwise_apply_dft_tmp_bytes_derived, cnv_pvec_self_prepare_derived,
-        cnv_pvec_self_prepare_tmp_bytes_derived, vmp_apply_dft_derived, vmp_apply_dft_to_dft_add_derived,
-        vmp_apply_dft_to_dft_add_tmp_bytes_derived,
+        cnv_pvec_self_prepare_tmp_bytes_derived, vec_znx_idft_normalize_derived, vec_znx_idft_normalize_tmp_bytes_derived,
+        vmp_apply_dft_derived, vmp_apply_dft_to_dft_add_derived, vmp_apply_dft_to_dft_add_tmp_bytes_derived,
     },
     source::Source,
     test_suite::{
@@ -179,6 +179,7 @@ pub fn test_vmp_apply_dft_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg> + HalVmpI
             &big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch_setup.borrow(),
         );
         module.vec_znx_idft_apply(
@@ -197,6 +198,7 @@ pub fn test_vmp_apply_dft_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg> + HalVmpI
             &big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch_setup.borrow(),
         );
 
@@ -377,6 +379,7 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
                     &big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch_setup.borrow(),
                 );
                 module.vec_znx_idft_apply(
@@ -395,6 +398,7 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
                     &big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch_setup.borrow(),
                 );
                 module.vec_znx_idft_apply(
@@ -413,6 +417,7 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
                     &big.to_backend_ref(),
                     base2k,
                     0,
+                    None,
                     &mut scratch_setup.borrow(),
                 );
 
@@ -1577,6 +1582,7 @@ pub fn test_vec_znx_big_add_small_derived<BE: TestBackend<Rg> + HalVecZnxBigImpl
             &want_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
         module.vec_znx_big_normalize(
@@ -1588,6 +1594,7 @@ pub fn test_vec_znx_big_add_small_derived<BE: TestBackend<Rg> + HalVecZnxBigImpl
             &have_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
 
@@ -1612,6 +1619,7 @@ pub fn test_vec_znx_big_add_small_derived<BE: TestBackend<Rg> + HalVecZnxBigImpl
             &got_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
 
@@ -1730,6 +1738,7 @@ pub fn test_vec_znx_big_sub_small_a_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
             &want_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
         module.vec_znx_big_normalize(
@@ -1741,6 +1750,7 @@ pub fn test_vec_znx_big_sub_small_a_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
             &have_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
 
@@ -1765,6 +1775,7 @@ pub fn test_vec_znx_big_sub_small_a_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
             &got_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
 
@@ -1883,6 +1894,7 @@ pub fn test_vec_znx_big_sub_small_b_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
             &want_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
         module.vec_znx_big_normalize(
@@ -1894,6 +1906,7 @@ pub fn test_vec_znx_big_sub_small_b_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
             &have_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
 
@@ -1918,6 +1931,7 @@ pub fn test_vec_znx_big_sub_small_b_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
             &got_big.to_backend_ref(),
             base2k,
             0,
+            None,
             &mut scratch.borrow(),
         );
 
@@ -1972,9 +1986,8 @@ pub fn test_vec_znx_idft_normalize_derived<BE: TestBackend<Rg> + HalVecZnxDftImp
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut addend_backend, &mut source);
         let addend_ref = vec_znx_backend_ref::<BE, Rg>(&addend_backend);
 
-        let mut scratch: PoisonedArena<BE> = poisoned_arena(crate::oep::vec_znx_idft_normalize_tmp_bytes_derived::<BE, Rg>(
-            module, res_size, a_size,
-        ));
+        let mut scratch: PoisonedArena<BE> =
+            poisoned_arena(vec_znx_idft_normalize_tmp_bytes_derived::<BE, Rg>(module, res_size, a_size));
 
         for (with_addend, res_offset) in [(false, 0i64), (true, 0), (false, 7), (true, -5)] {
             let addend_arg = with_addend.then_some((&addend_ref, 0));
@@ -1997,7 +2010,7 @@ pub fn test_vec_znx_idft_normalize_derived<BE: TestBackend<Rg> + HalVecZnxDftImp
             let mut have_backend = upload_vec_znx::<BE, Rg>(&res_template);
             let mut want_backend = upload_vec_znx::<BE, Rg>(&res_template);
 
-            crate::oep::vec_znx_idft_normalize_derived::<BE, Rg>(
+            vec_znx_idft_normalize_derived::<BE, Rg>(
                 module,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut have_backend),
                 base2k,
@@ -2008,6 +2021,7 @@ pub fn test_vec_znx_idft_normalize_derived<BE: TestBackend<Rg> + HalVecZnxDftImp
                 0,
                 base2k,
                 addend_arg,
+                None,
                 &mut scratch.borrow(),
             );
 
@@ -2033,6 +2047,7 @@ pub fn test_vec_znx_idft_normalize_derived<BE: TestBackend<Rg> + HalVecZnxDftImp
                 &big.to_backend_ref(),
                 base2k,
                 0,
+                None,
                 &mut oracle_scratch.borrow(),
             );
 
@@ -2041,6 +2056,44 @@ pub fn test_vec_znx_idft_normalize_derived<BE: TestBackend<Rg> + HalVecZnxDftImp
                 download_vec_znx::<BE, Rg>(&have_backend),
                 "vec_znx_idft_normalize: default body != independent oracle (a_size {a_size} res_size {res_size} \
                  addend {with_addend} res_offset {res_offset})"
+            );
+
+            // With a witness the default body lands the inverse transform in it: the same result, and the sum.
+            let mut witnessed_dft = module.vec_znx_dft_alloc(params.n, 1, a_size);
+            module.vec_znx_dft_apply(
+                1,
+                0,
+                &mut witnessed_dft.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BE, Rg>(&a_backend),
+                0,
+            );
+            let mut witnessed_backend = upload_vec_znx::<BE, Rg>(&res_template);
+            let mut witness = module.vec_znx_big_alloc(params.n, 1, a_size);
+            vec_znx_idft_normalize_derived::<BE, Rg>(
+                module,
+                &mut vec_znx_backend_mut::<BE, Rg>(&mut witnessed_backend),
+                base2k,
+                res_size * base2k,
+                res_offset,
+                0,
+                &mut witnessed_dft.to_backend_mut(),
+                0,
+                base2k,
+                addend_arg,
+                Some(RoundingWitness::Sum(witness.to_backend_mut(), 0)),
+                &mut scratch.borrow(),
+            );
+            assert_eq!(
+                download_vec_znx::<BE, Rg>(&want_backend),
+                download_vec_znx::<BE, Rg>(&witnessed_backend),
+                "vec_znx_idft_normalize: default body with a witness != independent oracle (a_size {a_size} res_size \
+                 {res_size} addend {with_addend} res_offset {res_offset})"
+            );
+            assert!(
+                BE::to_host_bytes(&witness.data) == BE::to_host_bytes(&big.data),
+                "vec_znx_idft_normalize: the witness of the default body is not the sum of the oracle (a_size {a_size} \
+                 res_size {res_size} addend {with_addend} res_offset {res_offset})"
             );
         }
     }
@@ -2164,6 +2217,7 @@ pub fn test_vec_znx_dft_automorphism_add_with_plan_derived<
                             &big.to_backend_ref(),
                             base2k,
                             0,
+                            None,
                             &mut oracle_scratch.borrow(),
                         );
                     }
@@ -2271,6 +2325,7 @@ pub fn test_vec_znx_dft_automorphism_derived<BE: TestBackend<Rg> + HalVecZnxDftI
                         &big.to_backend_ref(),
                         base2k,
                         0,
+                        None,
                         &mut oracle_scratch.borrow(),
                     );
                 }
@@ -2423,6 +2478,7 @@ pub fn test_svp_apply_dft_derived<BE: TestBackend<Rg> + HalSvpImpl<Rg> + HalSvpI
                         &big.to_backend_ref(),
                         base2k,
                         0,
+                        None,
                         &mut oracle_scratch.borrow(),
                     );
                 }
@@ -2998,6 +3054,7 @@ pub fn test_cnv_by_const_apply_add_derived<BE: TestBackend<Rg> + HalCnvImpl<Rg> 
                 &big.to_backend_ref(),
                 base2k,
                 0,
+                None,
                 &mut scratch.borrow(),
             );
             download_vec_znx::<BE, Rg>(&backend)
@@ -3097,6 +3154,7 @@ where
         &big.to_backend_ref(),
         base2k,
         0,
+        None,
         &mut scratch.borrow(),
     );
     download_vec_znx::<BE, Rg>(&backend)

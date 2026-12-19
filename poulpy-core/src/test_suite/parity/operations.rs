@@ -1849,6 +1849,7 @@ fn plain_sum_dft<BE, R, AP, BP, Rg: Ring>(
             col,
             base2k.as_usize(),
             None,
+            None,
             &mut scratch.borrow(),
         );
     }

@@ -584,9 +584,14 @@ macro_rules! view_common {
 view_common!(GpuRef);
 view_common!(GpuMut);
 
-// Host staging: the CKKS encoding and the tests.
-#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
 impl<RT: GpuRuntime> GpuRef<'_, RT> {
+    /// The byte offset for checking a view before binding it can trigger a deferred fill.
+    pub(crate) fn offset(&self) -> usize {
+        self.offset
+    }
+
+    // Host staging: the CKKS encoding and the tests.
+    #[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
     pub(crate) fn to_host(&self) -> Vec<u8> {
         let mut bytes = vec![0u8; self.len];
         read::<RT>(&self.allocation, self.offset, &mut bytes);

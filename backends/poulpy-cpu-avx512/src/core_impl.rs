@@ -31,6 +31,8 @@ use poulpy_cpu_portable::kernels::{
     },
     znx::ZnxAutomorphism,
 };
+#[cfg(all(feature = "enable-ifma", feature = "enable-rayon"))]
+use poulpy_hal::api::VecZnxDftSubAssign;
 use poulpy_hal::execution::SerialTaskExecutor;
 #[cfg(feature = "enable-rayon")]
 use poulpy_hal::layouts::{CnvPVecL, CnvPVecR, DataView};
@@ -40,8 +42,8 @@ use poulpy_hal::{
     api::{
         CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, ScratchArenaTakeVecZnxBig,
         ScratchArenaTakeVecZnxDft, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxCopy,
-        VecZnxDftBytesOf, VecZnxDftSubAssign, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize,
-        VecZnxIdftNormalizeTmpBytes, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxSubAssign,
+        VecZnxDftBytesOf, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+        VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxSubAssign,
     },
     layouts::{
         Backend, CnvPVecLBackendRef, CnvPVecLToBackendRef, CnvPVecRBackendRef, CnvPVecRToBackendRef, ConjugateInvariant, Module,
@@ -94,6 +96,7 @@ trait RankOneTensorDft<Rg: Ring>: Backend {
             &big.to_backend_ref(),
             a_base2k,
             0,
+            None,
             &mut scratch,
         );
     }
@@ -868,6 +871,7 @@ macro_rules! impl_rank_one_tensoring {
                         i,
                         key.base2k().as_usize(),
                         Some((a.data(), i)),
+                        None,
                         &mut scratch,
                     );
                 }

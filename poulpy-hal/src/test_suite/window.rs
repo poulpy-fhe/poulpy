@@ -13,9 +13,9 @@ use crate::{
         VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign, VecZnxRshSub, VecZnxRshTmpBytes, VecZnxSub, VecZnxZero,
     },
     layouts::{
-        Backend, CnvPVecLToBackendMut, DataView, HostDataRef, Module, PrepareHint, Ring, Standard, VecZnx, VecZnxBig,
-        VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxOwned, VecZnxShape, ZnxView,
-        ZnxViewMut, ZnxWord,
+        Backend, CnvPVecLToBackendMut, DataView, HostDataRef, Module, PrepareHint, Ring, RoundingWitness, Standard, VecZnx,
+        VecZnxBig, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxOwned, VecZnxShape,
+        ZnxView, ZnxViewMut, ZnxWord,
     },
     sampling::Noise,
     source::Source,
@@ -666,6 +666,9 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
                 module.vec_znx_big_from_small(&mut big_am.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&am_be), col);
             }
             let mut rm_be = upload_vec_znx::<BE, Rg>(&rm);
+            // Only column 1 receives the sum. Seed column 0 with unrelated data.
+            let mut sum = VecZnxBigOwned::<BE, Rg>::alloc(shape.n(), cols, wsize);
+            module.vec_znx_big_from_small(&mut sum.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&rm_be), 0);
             for col in 0..cols {
                 module.vec_znx_big_normalize(
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
@@ -676,6 +679,7 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
                     &big_a.to_backend_ref().with_shape(shape),
                     base2k,
                     col,
+                    (col == 1).then(|| RoundingWitness::Sum(sum.to_backend_mut(), 1)),
                     &mut scratch.arena(),
                 );
                 module.vec_znx_big_normalize(
@@ -687,9 +691,16 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
                     &big_am.to_backend_ref(),
                     base2k,
                     col,
+                    None,
                     &mut scratch.arena(),
                 );
             }
+            let marker = upload_vec_znx::<BE, Rg>(&rm);
+            module.vec_znx_big_from_small(&mut big_am.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&marker), 0);
+            assert!(
+                BE::to_host_bytes(sum.data()) == BE::to_host_bytes(big_am.data()),
+                "wrong sum for {w:?}"
+            );
             let res_after = download_vec_znx::<BE, Rg>(&res_be);
             assert_eq!(
                 materialize(&res_after, shape),

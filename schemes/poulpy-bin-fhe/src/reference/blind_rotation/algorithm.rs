@@ -413,6 +413,7 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
                         &acc_add_big_ref,
                         base2k,
                         0,
+                        None,
                         &mut scratch7.borrow(),
                     );
                 }
@@ -568,6 +569,7 @@ fn execute_block_binary<R, L, M, BE: Backend<ZnxWord = i64>>(
                 &acc_add_big_ref,
                 base2k,
                 0,
+                None,
                 &mut scratch_4.borrow(),
             );
         }

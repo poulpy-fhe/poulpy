@@ -420,6 +420,7 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
                     col,
                     base2k,
                     None,
+                    None,
                     &mut scratch.borrow(),
                 );
             }

@@ -162,6 +162,7 @@ where
                         &tmp_scalar.to_backend_ref(),
                         base2k,
                         0,
+                        None,
                         &mut scratch_2.borrow(),
                     )
                 }

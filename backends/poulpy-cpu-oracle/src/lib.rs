@@ -15,6 +15,10 @@
 //! `ZqMul`, `ZqFromIBig`, `ZqToIBig` and `ZqModulusNew`.
 //! `enable-gbfv` registers the `poulpy-gbfv` encoding hooks over [`ZqOracle`] and every reference family
 //! (`impl_gbfv_reference_full!`), on both oracle types.
+//!
+//! The oracle uses `rand_chacha` for ChaCha8. With `enable-poseidon2` it defines the Poseidon2 stream using
+//! Plonky3's width-12 Goldilocks permutation. [`oracle_prng_test_suite!`] registers [`prng_parity`] checks
+//! against these streams.
 
 mod backend;
 #[cfg(feature = "enable-bin-fhe")]
@@ -42,6 +46,9 @@ mod limbs;
 mod mhe;
 mod normalize;
 mod ntt;
+#[cfg(feature = "enable-poseidon2")]
+mod poseidon2;
+pub mod prng_parity;
 mod ring;
 mod sampling;
 mod zq;
@@ -53,6 +60,8 @@ pub use backend::{FFT64Oracle, Handle, NTT4x30Oracle, Oracle};
 pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
 pub use ntt::{Ntt4x30, Primes30};
+#[cfg(feature = "enable-poseidon2")]
+pub use poseidon2::Poseidon2;
 pub use ring::OracleRing;
 pub use sampling::gaussian_thresholds;
 pub use zq::{ZqModulusOracle, ZqOracle};
