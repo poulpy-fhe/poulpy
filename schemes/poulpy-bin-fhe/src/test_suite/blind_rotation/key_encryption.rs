@@ -133,7 +133,7 @@ pub fn test_blind_rotation_key_encrypt_sk_rejects_secret_shape<
 {
     let layout = layout(module);
     let bytes = module.blind_rotation_key_encrypt_sk_tmp_bytes(&layout);
-    let short = "scratch.available() < GGSWEncryptSk::ggsw_encrypt_sk_tmp_bytes";
+    let short = "blind_rotation_key_encrypt_sk: insufficient scratch";
     for (sk_lwe, sk_glwe, bytes, message) in refused_cases(module, &layout, bytes, short) {
         let mut res: BlindRotationKey<BE::OwnedBuf, CGGI, i64> = BlindRotationKey::alloc(module, &layout);
         let before = res.clone();
@@ -162,7 +162,7 @@ pub fn test_blind_rotation_key_compressed_encrypt_sk_rejects_secret_shape<
 {
     let layout = layout(module);
     let bytes = module.blind_rotation_key_compressed_encrypt_sk_tmp_bytes(&layout);
-    let short = "scratch.available() < GGSWCompressedEncryptSk::ggsw_compressed_encrypt_sk_tmp_bytes";
+    let short = "blind_rotation_key_compressed_encrypt_sk: insufficient scratch";
     for (sk_lwe, sk_glwe, bytes, message) in refused_cases(module, &layout, bytes, short) {
         let mut res = module.blind_rotation_key_compressed_alloc_from_infos(&layout);
         let before = res.clone();

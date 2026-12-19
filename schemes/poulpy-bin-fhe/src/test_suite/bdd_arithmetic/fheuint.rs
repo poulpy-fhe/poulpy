@@ -18,6 +18,7 @@ use poulpy_hal::{
     source::Source,
 };
 use rand::Rng;
+use std::borrow::Borrow;
 
 use crate::test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext};
 use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_glwe};
@@ -49,7 +50,8 @@ where
 fn encrypt<BE, M, S>(module: &M, a: &mut Uint<BE>, value: u32, sk: &S, source_xe: &mut Source, source_xa: &mut Source)
 where
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
-    M: GLWEPlaintextBytesOf<BE>
+    M: Borrow<Module<BE>>
+        + GLWEPlaintextBytesOf<BE>
         + GLWEPlaintextAlloc
         + poulpy_core::GLWEBytesOf<BE>
         + poulpy_hal::api::ModuleLogN
@@ -397,6 +399,11 @@ pub fn test_fhe_uint_from_fhe_uint_prepared<
     let mut c_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &TEST_GLWE_INFOS);
     let bytes = Uint::<BE>::from_fhe_uint_prepared_tmp_bytes(module, &c_enc, &prepared, keys);
     let before = snapshot_glwe::<BE, _>(&c_enc);
+    // The first rotation is present. The next one must be checked before processing any bits.
+    assert_refuses_before_scratch::<BE>(bytes, "packing rotation 5", |s| {
+        c_enc.from_fhe_uint_prepared(module, &prepared, &keys.cbt.atk[&-1], s)
+    });
+    assert_eq!(before, snapshot_glwe::<BE, _>(&c_enc));
     assert_short_scratch_panics::<BE, _>(bytes, "from_fhe_uint_prepared: insufficient scratch", |s| {
         c_enc.from_fhe_uint_prepared(module, &prepared, keys, s)
     });

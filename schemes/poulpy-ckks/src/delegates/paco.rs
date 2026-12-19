@@ -1,5 +1,6 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendRef};
+use poulpy_core::oep::GLWERotateImpl;
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
     layouts::{Backend, Module, ScratchArena, ScratchOwned},
@@ -9,12 +10,12 @@ use crate::{
     CKKSCtBounds,
     api::{CKKSPaCoOps, CKKSPaCoScalar},
     layouts::{CKKSCiphertextOwned, CKKSPlaintextOwned, PaCoContext, PaCoKeys, PaCoWorker},
-    oep::{CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSPaCoImpl},
+    oep::{CKKSCopyImpl, CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSPaCoImpl},
 };
 
 impl<BE, F> CKKSPaCoOps<BE, F> for Module<BE>
 where
-    BE: Backend + CKKSPaCoImpl + CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F>,
+    BE: Backend + CKKSPaCoImpl + CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
     F: CKKSPaCoScalar,
 {
     fn ckks_paco_bootstrap_direct_tmp_bytes<K, Src>(
@@ -59,6 +60,28 @@ where
         Src: GLWEToBackendRef<BE> + CKKSCtBounds,
     {
         BE::ckks_paco_coeff_encodings(self, ciphertext, context, scratch)
+    }
+
+    fn ckks_paco_branch_coeff_encodings_tmp_bytes<Src: CKKSCtBounds>(
+        &self,
+        input: &Src,
+        context: &PaCoContext<BE, F>,
+        shifted: bool,
+    ) -> Result<usize> {
+        BE::ckks_paco_branch_coeff_encodings_tmp_bytes(self, input, context, shifted)
+    }
+
+    fn ckks_paco_branch_coeff_encodings<Src>(
+        &self,
+        input: &Src,
+        context: &PaCoContext<BE, F>,
+        shift: i64,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<[CKKSPlaintextOwned<BE>; 4]>
+    where
+        Src: GLWEToBackendRef<BE> + CKKSCtBounds,
+    {
+        BE::ckks_paco_branch_coeff_encodings(self, input, context, shift, scratch)
     }
 
     fn ckks_paco_bootstrap_direct_into<K, Src>(

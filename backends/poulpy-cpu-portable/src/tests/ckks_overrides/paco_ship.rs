@@ -11,8 +11,12 @@ use poulpy_ckks::{
         ShipPlan,
     },
     layouts::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared},
-    oep::CKKSEncodingImpl,
-    reference::{CKKSDotProductReference, paco::CKKSPaCoReference, ship::CKKSShipReference},
+    oep::{CKKSCopyImpl, CKKSEncodingImpl},
+    reference::{
+        CKKSDotProductReference,
+        paco::{CKKSPaCoReference, with_paco_branch, with_paco_branch_tmp_bytes},
+        ship::CKKSShipReference,
+    },
     test_suite::{
         BASE19_PARAMS_F64,
         helpers::{assert_ckks_error, assert_ckks_internal},
@@ -24,6 +28,8 @@ use poulpy_core::{
     layouts::{
         GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
     },
+    oep::GLWERotateImpl,
+    test_suite::refuse_before_scratch,
 };
 use poulpy_cpu_oracle::FFT64Oracle;
 use poulpy_hal::{
@@ -31,6 +37,7 @@ use poulpy_hal::{
     layouts::{Backend, HostBytesBackend, Module, ScratchArena, ScratchOwned, Standard, VecZnxDftBackendMut},
 };
 use std::{
+    cell::RefCell,
     collections::HashMap,
     sync::{
         Mutex, MutexGuard, PoisonError,
@@ -38,21 +45,27 @@ use std::{
     },
 };
 
-// PaCo branches run on worker threads, so the probe state is static and its tests take turns.
+// The ordered backend must visit all scheduled branches on the calling thread.
+thread_local! {
+    static PACO_SHIFTS: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+}
 static PROBE: Mutex<()> = Mutex::new(());
 static PACO_ENCODING_CALLS: AtomicUsize = AtomicUsize::new(0);
 static SHIP_MASKING_CALLS: AtomicUsize = AtomicUsize::new(0);
 static SHIP_MUX_CALLS: AtomicUsize = AtomicUsize::new(0);
 const PACO_ENCODING_DEFAULT: usize = 4352;
+const PACO_BRANCH_DEFAULT: usize = 5120;
 const SHIP_MASKING_DEFAULT: usize = 4608;
 const SHIP_MUX_DEFAULT: usize = 4864;
 static PACO_ENCODING_EXTRA: AtomicUsize = AtomicUsize::new(PACO_ENCODING_DEFAULT);
+static PACO_BRANCH_EXTRA: AtomicUsize = AtomicUsize::new(PACO_BRANCH_DEFAULT);
 static SHIP_MASKING_EXTRA: AtomicUsize = AtomicUsize::new(SHIP_MASKING_DEFAULT);
 static SHIP_MUX_EXTRA: AtomicUsize = AtomicUsize::new(SHIP_MUX_DEFAULT);
 
 /// Takes the probe and restores its default workspaces.
 fn probe() -> MutexGuard<'static, ()> {
     let guard = PROBE.lock().unwrap_or_else(PoisonError::into_inner);
+    PACO_BRANCH_EXTRA.store(PACO_BRANCH_DEFAULT, Relaxed);
     PACO_ENCODING_EXTRA.store(PACO_ENCODING_DEFAULT, Relaxed);
     SHIP_MASKING_EXTRA.store(SHIP_MASKING_DEFAULT, Relaxed);
     SHIP_MUX_EXTRA.store(SHIP_MUX_DEFAULT, Relaxed);
@@ -67,6 +80,40 @@ fn count<const N: usize, R>(counters: [&AtomicUsize; N], call: impl FnOnce() -> 
 }
 
 unsafe impl poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for OverrideBackend {
+    fn ckks_paco_branch_coeff_encodings_tmp_bytes<F, Src>(
+        module: &Module<Self>,
+        input: &Src,
+        context: &PaCoContext<Self, F>,
+        shifted: bool,
+    ) -> poulpy_ckks::CKKSResult<usize>
+    where
+        F: CKKSPaCoScalar,
+        Src: CKKSCtBounds,
+        Self: CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
+    {
+        Ok(PACO_BRANCH_EXTRA.load(Relaxed) + with_paco_branch_tmp_bytes(module, input, context, shifted)?)
+    }
+
+    fn ckks_paco_branch_coeff_encodings<F, Src>(
+        module: &Module<Self>,
+        source: &Src,
+        context: &PaCoContext<Self, F>,
+        shift: i64,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> poulpy_ckks::CKKSResult<[CKKSPlaintextOwned<Self>; 4]>
+    where
+        F: CKKSPaCoScalar,
+        Self: CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
+        Src: GLWEToBackendRef<Self> + CKKSCtBounds,
+    {
+        with_paco_branch(module, source, context, shift, scratch, |ct, rest| {
+            PACO_SHIFTS.with_borrow_mut(|shifts| shifts.push(shift));
+            with_marked_bytes(PACO_BRANCH_EXTRA.load(Relaxed), rest, |s| {
+                Self::ckks_paco_coeff_encodings(module, ct, context, s)
+            })
+        })
+    }
+
     fn ckks_paco_coeff_encodings_tmp_bytes<F, A>(
         module: &Module<Self>,
         _context: &PaCoContext<Self, F>,
@@ -106,6 +153,8 @@ unsafe impl poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for OverrideBackend {
 }
 // Every method forwards to its reference.
 unsafe impl poulpy_ckks::oep::CKKSPaCoImpl for OverrideBackend {
+    const ORDERED_BRANCHES: bool = true;
+
     fn ckks_paco_bootstrap_direct_tmp_bytes<F, K, Src>(
         module: &Module<Self>,
         output: &CKKSCiphertextOwned<Self>,
@@ -531,8 +580,8 @@ unsafe impl poulpy_ckks::oep::CKKSDotProductImpl<Standard> for OverrideBackend {
 }
 
 /// Key material and inputs are built once on the oracle and shared with the probe. Each PaCo driver, sequential and
-/// parallel, direct and encapsulated, enters the coefficient encoding once per branch on its exact poisoned query, a
-/// parallel worker on exactly the branch share, the queries take the hook's workspace one for one,
+/// parallel, direct and encapsulated, visits each scheduled shift on the caller thread with the exact poisoned
+/// query and checks any worker's branch share. The queries take each hook's workspace one for one,
 /// the outputs equal the oracle's sequential ones bit for bit, and a refused input, arena or worker enters no hook.
 #[test]
 fn paco_drivers_enter_the_selected_coefficient_encoding() {
@@ -674,16 +723,21 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
         out
     };
     let out = dirty();
-    let set = |bytes| PACO_ENCODING_EXTRA.store(bytes, Relaxed);
-    assert_query_takes_extra("ckks_paco_bootstrap_direct_tmp_bytes, coefficient encoding", set, || {
-        module_test
-            .ckks_paco_bootstrap_direct_tmp_bytes(&out, &ct_in, &ctx, &keys)
-            .unwrap()
-    });
-    assert_query_takes_extra("ckks_paco_bootstrap_tmp_bytes, coefficient encoding", set, || {
-        module_test.ckks_paco_bootstrap_tmp_bytes(&out, &ct_in, &ctx, &keys).unwrap()
-    });
-    PACO_ENCODING_EXTRA.store(PACO_ENCODING_DEFAULT, Relaxed);
+    for (extra, default) in [
+        (&PACO_ENCODING_EXTRA, PACO_ENCODING_DEFAULT),
+        (&PACO_BRANCH_EXTRA, PACO_BRANCH_DEFAULT),
+    ] {
+        let set = |bytes| extra.store(bytes, Relaxed);
+        assert_query_takes_extra("ckks_paco_bootstrap_direct_tmp_bytes", set, || {
+            module_test
+                .ckks_paco_bootstrap_direct_tmp_bytes(&out, &ct_in, &ctx, &keys)
+                .unwrap()
+        });
+        assert_query_takes_extra("ckks_paco_bootstrap_tmp_bytes", set, || {
+            module_test.ckks_paco_bootstrap_tmp_bytes(&out, &ct_in, &ctx, &keys).unwrap()
+        });
+        set(default);
+    }
     let encapsulated_bytes = module_test.ckks_paco_bootstrap_tmp_bytes(&out, &ct_in, &ctx, &keys).unwrap();
     let direct_bytes = module_test
         .ckks_paco_bootstrap_direct_tmp_bytes(&out, &ct_in, &ctx, &keys)
@@ -697,6 +751,7 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
         )]
     };
     let hooks = [&PACO_ENCODING_CALLS];
+    let shifts = ctx.branch_shifts(ct_in.meta().log_sparsity).unwrap().collect::<Vec<_>>();
 
     let mut drivers: [(&str, &Snapshot, usize, Run<'_>); 4] = [
         (
@@ -739,6 +794,7 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
             ),
         );
         assert_eq!(calls, [0], "{label}: a refused arena entered a hook");
+        assert!(PACO_SHIFTS.take().is_empty());
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&out),
             unchanged,
@@ -747,6 +803,7 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
         let (result, calls) = count(hooks, || with_scratch::<OverrideBackend, _>(*bytes, |s| run(&mut out, s)));
         result.unwrap();
         assert_eq!(calls, [kappa], "{label}: hook calls");
+        assert_eq!(PACO_SHIFTS.take(), shifts, "{label}: ordered branches");
         assert_eq!(
             &snapshot::<OverrideBackend, _, Standard>(&out),
             *want,
@@ -758,6 +815,38 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
     let mut wide = module_test.ckks_ciphertext_alloc(params.base2k.into(), (k_in + 1).into());
     SetCKKSInfos::set_meta(&mut wide, ct_in.meta());
     let width = format!("PaCo input torus width {} does not match plan log_q {k_in}", k_in + 1);
+    // Standalone replay checks the original input and schedule before the first copy or encoding.
+    let shift = shifts[1];
+    let replay = |ct: &Out, shift| {
+        let bytes = module_test
+            .ckks_paco_branch_coeff_encodings_tmp_bytes(ct, &ctx, shift != 0)
+            .unwrap();
+        super::COPY_CALLS.set(0);
+        let (result, [calls]) = count(hooks, || {
+            with_scratch::<OverrideBackend, _>(bytes, |s| {
+                module_test.ckks_paco_branch_coeff_encodings(ct, &ctx, shift, s).map(|_| ())
+            })
+        });
+        (result, calls, super::COPY_CALLS.get())
+    };
+    let (result, calls, copies) = replay(&ct_in, shift);
+    result.unwrap();
+    assert_eq!(PACO_SHIFTS.take(), [shift]);
+    assert_eq!((calls, copies), (1, 1));
+    let mut sparse = ct_in.clone();
+    sparse.set_log_sparsity(plan.log_n());
+    for (ct, shift) in [(&wide, shift), (&ct_in, -1), (&sparse, 0)] {
+        let (result, calls, copies) = replay(ct, shift);
+        assert!(matches!(
+            result,
+            Err(poulpy_ckks::CKKSError::Composition(CKKSCompositionError::InvalidOperand {
+                op: "ckks_paco_branch_coeff_encodings",
+                ..
+            }))
+        ));
+        assert_eq!((calls, copies), (0, 0));
+        assert!(PACO_SHIFTS.take().is_empty());
+    }
     let mut refusals: [(&str, Run<'_>); 4] = [
         ("ckks_paco_bootstrap_into", &mut |out, s| {
             module_test.ckks_paco_bootstrap_into(out, &wide, &ctx, &keys, s)
@@ -785,6 +874,7 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
             },
         );
         assert_eq!(calls, [0], "{label}: a refused input entered a hook");
+        assert!(PACO_SHIFTS.take().is_empty());
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&out),
             unchanged,
@@ -805,13 +895,17 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
     for (label, bytes, run) in refusals.iter_mut() {
         let mut out = dirty();
         let unchanged = snapshot::<OverrideBackend, _, Standard>(&out);
-        let (result, calls) = count(hooks, || with_scratch::<OverrideBackend, _>(*bytes, |s| run(&mut out, s)));
+        // Even the encapsulating key switch must leave caller scratch untouched on refusal.
+        let (result, calls) = count(hooks, || {
+            refuse_before_scratch::<OverrideBackend, _>(*bytes, |s| run(&mut out, s)).unwrap()
+        });
         assert_ckks_internal(
             &format!("{label}: short worker"),
             &result.unwrap_err(),
             &format!("PaCo worker 1 needs {branch_bytes} scratch bytes, but only {short} are available"),
         );
         assert_eq!(calls, [0], "{label}: a refused worker entered a hook");
+        assert!(PACO_SHIFTS.take().is_empty());
         assert_eq!(
             snapshot::<OverrideBackend, _, Standard>(&out),
             unchanged,

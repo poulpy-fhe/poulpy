@@ -77,13 +77,29 @@ pub trait LWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: LWESecretToBackendRef<BE, Rg>;
 }
 
+/// Secret-key GLWE encryption computes `canon(-sum_i a[i] * s[i] + m + e)`.
+/// The body is normalized once at the ciphertext precision, including for encryption of zero.
+/// The error `e` is the raw draw of [`crate::Noise::ENCRYPTION`] at that precision.
+///
+/// The plaintext must use the ciphertext radix and degree. Every active limb
+/// of column zero contributes, including those below the output precision.
+/// Mask columns are drawn from `source_xa` in increasing order, except that
+/// [`Self::glwe_encrypt_sk_with_mask`] keeps the supplied masks. All variants
+/// then draw one private seed from `source_xe` for the error, set the fresh
+/// noise estimate and mark the result canonical.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Refuses a missing secret distribution, incompatible operands, unsupported
+/// mask radix or precision, and insufficient scratch before any draw or write.
 pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
-    fn glwe_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
-    where
-        A: GLWEInfos;
+    /// Scratch for [`Self::glwe_encrypt_zero_sk`] and for messages with at most
+    /// as many active limbs as the destination.
+    fn glwe_encrypt_sk_tmp_bytes<A: GLWEInfos>(&self, infos: &A) -> usize;
+
+    /// Scratch for [`Self::glwe_encrypt_sk`] and [`Self::glwe_encrypt_sk_with_mask`],
+    /// including when the plaintext has more limbs than the destination.
+    fn glwe_encrypt_sk_with_plaintext_tmp_bytes<R: GLWEInfos, P: LWEInfos>(&self, res: &R, pt: &P) -> usize;
 
     fn glwe_encrypt_sk<R, P, S>(
         &self,
@@ -111,9 +127,10 @@ pub trait GLWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
 
     /// Encrypts `pt` under `sk` over the mask columns already in `res`, which
     /// are kept: the body becomes `pt - Sum_k mask_k s_k + e`. The masks must be
-    /// uniform, and two encryptions over the same masks under the same secret
+    /// uniform and canonical at `res.k()`, with zero spare limbs, as produced by
+    /// [`GLWEFill::glwe_fill_mask_from_source`]. Two encryptions over the same masks under the same secret
     /// reveal the difference of their plaintexts. `pt` must be normalized.
-    /// Scratch is [`glwe_encrypt_sk_tmp_bytes`](Self::glwe_encrypt_sk_tmp_bytes).
+    /// Scratch is [`Self::glwe_encrypt_sk_with_plaintext_tmp_bytes`].
     fn glwe_encrypt_sk_with_mask<R, P, S>(
         &self,
         res: &mut R,
@@ -488,13 +505,22 @@ pub trait GLWEAutomorphismKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretToBackendRef<BE, Rg> + GLWEInfos;
 }
 
+/// Compressed encryption follows [`GLWEEncryptSk`] with the module's public mask
+/// source initialized from `seed_xa`. It stores the canonical body, the mask seed
+/// and the same fresh noise estimate.
+///
 /// # Panics
 ///
-/// When the encrypting secret has the `NONE` distribution, before any draw or write.
+/// Refuses a missing secret distribution, incompatible operands, unsupported
+/// mask radix or precision, and insufficient scratch before any draw or write.
 pub trait GLWECompressedEncryptSk<BE: Backend, Rg: Ring = Standard> {
-    fn glwe_compressed_encrypt_sk_tmp_bytes<A>(&self, infos: &A) -> usize
-    where
-        A: GLWEInfos;
+    /// Scratch for [`Self::glwe_compressed_encrypt_zero_sk`] and for messages with at most
+    /// as many active limbs as the destination.
+    fn glwe_compressed_encrypt_sk_tmp_bytes<A: GLWEInfos>(&self, infos: &A) -> usize;
+
+    /// Scratch for [`Self::glwe_compressed_encrypt_sk`],
+    /// including when the plaintext has more limbs than the destination.
+    fn glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes<R: GLWEInfos, P: LWEInfos>(&self, res: &R, pt: &P) -> usize;
 
     fn glwe_compressed_encrypt_sk<R, P, S>(
         &self,

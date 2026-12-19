@@ -20,20 +20,22 @@ use poulpy_core::{
     api::GLWESecretPreparedFactory,
     layouts::{
         GLWEAutomorphismKeyAlloc, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc, LWEInfos,
-        Rank,
+        Rank, SetK,
     },
 };
 use poulpy_hal::{
     api::{CnvPVecAlloc, ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, ScratchOwned, ZnxView},
+    layouts::{HostBytesBackend, Module, ScratchOwned, Standard, ZnxView, ZnxViewMut},
 };
 
 use crate::SlotsKind;
 use crate::{
-    CKKSCompositionError, CKKSInfos, GLWEPlaintextMeta, SlotLayout,
+    CKKSCompositionError, CKKSInfos, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
     api::{CKKSLinearTransformationOps, CKKSPaCoOps, CKKSPaCoScalar},
+    encoding::ckks_paco_coeff_encodings_host,
     layouts::{
-        CKKSCiphertextAlloc, PaCoContext, PaCoDFTPlan, PaCoKeySet, PaCoKeysPrepared, PaCoPlan, PaCoSecretSpec, PaCoWorker,
+        CKKSCiphertextAlloc, CKKSCiphertextOwned, PaCoContext, PaCoDFTPlan, PaCoKeySet, PaCoKeysPrepared, PaCoPlan,
+        PaCoSecretSpec, PaCoWorker,
     },
     test_suite::reference_encoder::ReferenceEncoder,
     test_suite::{
@@ -42,7 +44,7 @@ use crate::{
             TestContextBackend, TestContextModule, TestScalar, alloc_scratch, assert_ckks_error, ckks_encrypt,
             ckks_encrypt_coeffs, ckks_spec, gen_atk, gen_tsk,
         },
-        parity::helpers::with_scratch,
+        parity::helpers::{snapshot, with_scratch},
     },
 };
 
@@ -231,6 +233,37 @@ pub fn test_paco_parallel_bootstrap<BE, F, E>(
     // `D = KAPPA*C` live coefficients, one per branch class, which is exactly
     // the set this test verifies below.
     ct_in.set_log_sparsity(stride.trailing_zeros() as usize);
+
+    // Both signs of half a unit at k_in round to zero, with or without a spare limb.
+    let zero = module.ckks_ciphertext_alloc(ctx.base2k(), ct_in.k());
+    let encode_host =
+        |ct: &CKKSCiphertextOwned<BE>| ckks_paco_coeff_encodings_host::<BE, _, F>(&module, ctx.base2k(), ct, ctx.plan());
+    let expected = encode_host(&zero).unwrap().map(|pt| snapshot::<BE, _, Standard>(&pt));
+    let half = 1i64 << (params.base2k - 1 - k_in % params.base2k);
+    for capacity in [k_in + 1, k_in + 1 + params.base2k] {
+        let mut lazy = module.ckks_ciphertext_alloc(ctx.base2k(), capacity.into());
+        lazy.set_meta(ct_in.meta());
+        let digit = lazy.data_mut().at_mut(0, k_in / params.base2k);
+        digit[0] = half;
+        digit[stride] = -half;
+        lazy.set_k(ct_in.k());
+        let before = snapshot::<BE, _, Standard>(&lazy);
+        assert!(matches!(
+            encode_host(&lazy).err().unwrap().downcast_ref::<CKKSCompositionError>(),
+            Some(CKKSCompositionError::InvalidOperand {
+                op: "ckks_paco_coeff_encodings_host",
+                ..
+            })
+        ));
+        for shift in [0, stride as i64] {
+            let bytes = module
+                .ckks_paco_branch_coeff_encodings_tmp_bytes(&lazy, &ctx, shift != 0)
+                .unwrap();
+            let beta = with_scratch::<BE, _>(bytes, |s| module.ckks_paco_branch_coeff_encodings(&lazy, &ctx, shift, s)).unwrap();
+            assert_eq!(beta.map(|pt| snapshot::<BE, _, Standard>(&pt)), expected);
+        }
+        assert_eq!(snapshot::<BE, _, Standard>(&lazy), before);
+    }
 
     // Public-entry validation must reject malformed schedules and layouts
     // before touching the caller's output.

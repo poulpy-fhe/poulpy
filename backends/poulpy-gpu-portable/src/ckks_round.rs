@@ -100,9 +100,11 @@ fn correction_kernel(
     if i < n {
         let c = low[(low_base + i) as usize];
         let gh = product(h, table, i, n, h_base, table_base + terms, terms, invariant);
-        let difference = c - gh;
-        let sign = 0u64 - (difference >> 63u64);
-        carry[(carry_base + i) as usize] = (difference >> lambda as u64) | (sign << (64u64 - lambda as u64));
+        // Signed shifts before subtraction are exact because the low bits agree.
+        let extend = 64u64 - lambda as u64;
+        let c_hi = (c >> lambda as u64) | ((0u64 - (c >> 63u64)) << extend);
+        let gh_hi = (gh >> lambda as u64) | ((0u64 - (gh >> 63u64)) << extend);
+        carry[(carry_base + i) as usize] = c_hi - gh_hi;
         carry[(carry_base + carry_stride + i) as usize] = 0u64 - c;
     }
 }

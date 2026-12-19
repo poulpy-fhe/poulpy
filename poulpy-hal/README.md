@@ -90,6 +90,14 @@ Pass `None` before scratch to normalize without requesting a witness. A witnesse
 
 ---------
 
+### **Public encoder declarations**
+
+Enable `capture` on `poulpy-ckks` or `poulpy-bin-fhe` to have that scheme report each public column after encoding and before its first use. Both features enable `poulpy-core/capture` and `poulpy-hal/capture`. Enabling only the HAL feature exposes the hook without enabling calls in either scheme.
+
+A tracing backend can implement `Backend::declare_encoded` to distinguish a fixed `EncodedRole::Constant` from a per-input `EncodedRole::Plaintext`. The default method does nothing. `impl_backend_from!` forwards declarations to the underlying backend.
+
+---------
+
 ### **poulpy-hal/prng** and **poulpy-hal/sampling**
 
 A `Source` draws seed bytes. A sampler expands a seed into coefficients. HAL names the generators with `PRNGId`, and the backend implements their streams. `STREAM_CHUNK` counts the coefficients served by one full chunk.

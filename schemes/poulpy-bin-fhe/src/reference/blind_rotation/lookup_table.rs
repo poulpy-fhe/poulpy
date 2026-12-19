@@ -1,8 +1,12 @@
-use crate::blind_rotation::host_znx::{znx_rotate, znx_switch_ring};
-use crate::blind_rotation::{DivRound, LookupTable};
+use crate::blind_rotation::{
+    LookupTable,
+    host_znx::{znx_rotate, znx_switch_ring},
+};
 use poulpy_core::layouts::LWEInfos;
-use poulpy_hal::AlignedBuf;
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::EncodedRole;
 use poulpy_hal::{
+    AlignedBuf, alloc_aligned,
     api::{
         ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxRotateAssign,
         VecZnxRotateAssignTmpBytes,
@@ -24,11 +28,16 @@ where
     Module<BE>: VecZnxNormalizeAssign<BE> + VecZnxNormalizeTmpBytes + VecZnxRotateAssign<BE> + VecZnxRotateAssignTmpBytes,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    assert!(f.len() <= module.n());
+    res.check_layout(module.n());
+    let domain_size = res.domain_size();
+    assert!(
+        !f.is_empty() && f.len() <= module.n() && domain_size.is_multiple_of(f.len()),
+        "invalid lookup table sample count"
+    );
 
     let base2k: usize = res.base2k.into();
 
-    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.vec_znx_normalize_tmp_bytes().max(res.domain_size() << 3));
+    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.vec_znx_normalize_tmp_bytes().max(domain_size << 3));
 
     // Get the number minimum limb to store the message modulus
     let limbs: usize = k.div_ceil(base2k);
@@ -48,12 +57,6 @@ where
         scale <<= base2k - (k % base2k);
     }
 
-    // #elements in lookup table
-    let f_len: usize = f.len();
-
-    // If LUT size > TakeScalarZnx
-    let domain_size: usize = res.domain_size();
-
     let size: usize = res.k.as_usize().div_ceil(base2k);
 
     // Equivalent to AUTO([f(0), -f(n-1), -f(n-2), ..., -f(1)], -1)
@@ -63,12 +66,9 @@ where
 
     let lut_at: &mut [i64] = &mut lut_full_limbs[limbs - 1];
 
-    let step: usize = domain_size.div_round(f_len);
-
-    for (i, fi) in f.iter().enumerate() {
-        let start: usize = i * step;
-        let end: usize = start + step;
-        lut_at[start..end].fill(fi * scale);
+    let step = domain_size / f.len();
+    for (chunk, fi) in lut_at.chunks_exact_mut(step).zip(f) {
+        chunk.fill(fi * scale);
     }
 
     let drift: usize = step >> 1;
@@ -82,7 +82,7 @@ where
                 res.data[i].n().as_usize(),
                 1,
                 res.data[i].size(),
-                poulpy_hal::alloc_aligned::<u8>(VecZnx::<AlignedBuf, i64>::bytes_of(
+                alloc_aligned::<u8>(VecZnx::<AlignedBuf, i64>::bytes_of(
                     res.data[i].n().as_usize(),
                     1,
                     res.data[i].size(),
@@ -104,7 +104,7 @@ where
             res.data[0].n().as_usize(),
             1,
             res.data[0].size(),
-            poulpy_hal::alloc_aligned::<u8>(VecZnx::<AlignedBuf, i64>::bytes_of(
+            alloc_aligned::<u8>(VecZnx::<AlignedBuf, i64>::bytes_of(
                 res.data[0].n().as_usize(),
                 1,
                 res.data[0].size(),
@@ -117,7 +117,9 @@ where
     }
 
     for a in res.data.iter_mut() {
-        let mut a_data = <VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendMut<BE>>::to_backend_mut(a.data_mut());
+        let mut a_data = VecZnxToBackendMut::<BE>::to_backend_mut(a.data_mut());
+        #[cfg(feature = "capture")]
+        BE::declare_encoded(module, EncodedRole::Constant, res.base2k.into(), &mut a_data, 0);
         module.vec_znx_normalize_assign(res.base2k.into(), res.k.as_usize(), 0, &mut a_data, 0, &mut scratch.borrow());
     }
 
@@ -149,18 +151,12 @@ where
     let k_lo: usize = k_pos % extension_factor;
 
     (0..extension_factor - k_lo).for_each(|i| {
-        let mut data: poulpy_hal::layouts::VecZnxBackendMut<'_, BE> =
-            <poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendMut<BE>>::to_backend_mut(
-                res.data[i].data_mut(),
-            );
+        let mut data = VecZnxToBackendMut::<BE>::to_backend_mut(res.data[i].data_mut());
         module.vec_znx_rotate_assign(k_hi as i64, &mut data, 0, &mut scratch.borrow());
     });
 
     (extension_factor - k_lo..extension_factor).for_each(|i| {
-        let mut data: poulpy_hal::layouts::VecZnxBackendMut<'_, BE> =
-            <poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendMut<BE>>::to_backend_mut(
-                res.data[i].data_mut(),
-            );
+        let mut data = VecZnxToBackendMut::<BE>::to_backend_mut(res.data[i].data_mut());
         module.vec_znx_rotate_assign(k_hi as i64 + 1, &mut data, 0, &mut scratch.borrow());
     });
 

@@ -310,6 +310,9 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
         // TODO: first & last iterations can be optimized
         for (aii, skii) in izip!(ai.iter(), ski.iter()) {
             let ai_pos: usize = ((aii + two_n_ext as i64) & (two_n_ext - 1) as i64) as usize;
+            if ai_pos == 0 {
+                continue;
+            }
             let ai_hi: usize = ai_pos / extension_factor;
             let ai_lo: usize = ai_pos & (extension_factor - 1);
 
@@ -327,67 +330,18 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
                 });
             }
 
-            // Trivial case: no rotation between polynomials, we can directly multiply with (X^{-ai} - 1)
-            if ai_lo == 0 {
-                // Sets acc_add_dft[i] = (acc[i] * sk) * X^{-ai} - (acc[i] * sk)
-                if ai_hi != 0 {
-                    // DFT X^{-ai}
-                    for j in 0..extension_factor {
-                        for i in 0..cols {
-                            let x_pow_a_ref = x_pow_a[ai_hi].to_backend_ref();
-                            let vmp_res_j_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[j]);
-                            {
-                                let mut vmp_xai_backend = vmp_xai.to_backend_mut();
-                                module.svp_apply_dft_to_dft(&mut vmp_xai_backend, 0, &x_pow_a_ref, 0, &vmp_res_j_ref, i);
-                            }
-                            let vmp_res_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[j]);
-                            let vmp_xai_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_xai);
-                            module.vec_znx_dft_add_assign(&mut acc_add_dft[j], i, &vmp_xai_ref, 0);
-                            module.vec_znx_dft_sub_assign(&mut acc_add_dft[j], i, &vmp_res_ref, i);
-                        }
-                    }
-                }
-
-            // Non trivial case: rotation between polynomials
-            // In this case we can't directly multiply with (X^{-ai} - 1) because of the
-            // ring homomorphism R^{N} -> prod R^{N/extension_factor}, so we split the
-            // computation in two steps: acc_add_dft = (acc * sk) * (-1) + (acc * sk) * X^{-ai}
-            } else {
-                // Sets acc_add_dft[0..ai_lo] += (acc[extension_factor - ai_lo..extension_factor] * sk) * X^{-ai+1}
-                if (ai_hi + 1) & (two_n - 1) != 0 {
-                    for (i, j) in (0..ai_lo).zip(extension_factor - ai_lo..extension_factor) {
-                        for k in 0..cols {
-                            let x_pow_a_ref = x_pow_a[ai_hi + 1].to_backend_ref();
-                            let vmp_res_j_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[j]);
-                            {
-                                let mut vmp_xai_backend = vmp_xai.to_backend_mut();
-                                module.svp_apply_dft_to_dft(&mut vmp_xai_backend, 0, &x_pow_a_ref, 0, &vmp_res_j_ref, k);
-                            }
-                            let vmp_xai_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_xai);
-                            let vmp_res_i_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[i]);
-                            module.vec_znx_dft_add_assign(&mut acc_add_dft[i], k, &vmp_xai_ref, 0);
-                            module.vec_znx_dft_sub_assign(&mut acc_add_dft[i], k, &vmp_res_i_ref, k);
-                        }
-                    }
-                }
-
-                // Sets acc_add_dft[ai_lo..extension_factor] += (acc[0..extension_factor - ai_lo] * sk) * X^{-ai}
-                if ai_hi != 0 {
-                    // Sets acc_add_dft[ai_lo..extension_factor] += (acc[0..extension_factor - ai_lo] * sk) * X^{-ai}
-                    for (i, j) in (ai_lo..extension_factor).zip(0..extension_factor - ai_lo) {
-                        for k in 0..cols {
-                            let x_pow_a_ref = x_pow_a[ai_hi].to_backend_ref();
-                            let vmp_res_j_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[j]);
-                            {
-                                let mut vmp_xai_backend = vmp_xai.to_backend_mut();
-                                module.svp_apply_dft_to_dft(&mut vmp_xai_backend, 0, &x_pow_a_ref, 0, &vmp_res_j_ref, k);
-                            }
-                            let vmp_xai_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_xai);
-                            let vmp_res_i_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[i]);
-                            module.vec_znx_dft_add_assign(&mut acc_add_dft[i], k, &vmp_xai_ref, 0);
-                            module.vec_znx_dft_sub_assign(&mut acc_add_dft[i], k, &vmp_res_i_ref, k);
-                        }
-                    }
+            // A zero exponent still transfers a different polynomial when ai_lo != 0.
+            for (i, dst) in acc_add_dft.iter_mut().enumerate() {
+                let j = (i + extension_factor - ai_lo) % extension_factor;
+                let exponent = (ai_hi + usize::from(i < ai_lo)) % two_n;
+                let power = x_pow_a[exponent].to_backend_ref();
+                let src = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[j]);
+                let old = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[i]);
+                for col in 0..cols {
+                    module.svp_apply_dft_to_dft(&mut vmp_xai.to_backend_mut(), 0, &power, 0, &src, col);
+                    let shifted = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_xai);
+                    module.vec_znx_dft_add_assign(dst, col, &shifted, 0);
+                    module.vec_znx_dft_sub_assign(dst, col, &old, col);
                 }
             }
         }

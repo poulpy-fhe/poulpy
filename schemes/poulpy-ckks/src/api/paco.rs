@@ -74,9 +74,8 @@ impl CKKSPaCoScalar for crate::Quad {
 /// bounds: the delegating impl on `Module<BE>` requires the
 /// [`CKKSPaCoImpl`](crate::oep::CKKSPaCoImpl) family, whose coefficient
 /// encoding is [`CKKSPaCoCoeffEncodingImpl`](crate::oep::CKKSPaCoCoeffEncodingImpl),
-/// and the [`CKKSEncodingImpl`](crate::oep::CKKSEncodingImpl) seam at the impl
-/// level, and a backend overrides those seams independently of any bounds
-/// the reference implementation carries.
+/// [`CKKSEncodingImpl`](crate::oep::CKKSEncodingImpl) and the copy and rotation
+/// operations used by the default branch encoder.
 pub trait CKKSPaCoOps<BE: Backend, F: CKKSPaCoScalar> {
     /// Scratch bytes required by direct sequential or parallel PaCo.
     ///
@@ -119,16 +118,48 @@ pub trait CKKSPaCoOps<BE: Backend, F: CKKSPaCoScalar> {
     fn ckks_paco_coeff_encodings_tmp_bytes<A: GLWEInfos>(&self, context: &PaCoContext<BE, F>, input: &A) -> Result<usize>;
 
     /// Builds the four input-dependent beta plaintexts used by PaCo's blind
-    /// rotation. This is the only PaCo primitive intended for native backend
-    /// specialization; the bootstrap itself composes existing CKKS/core ops.
+    /// rotation. A lazy ciphertext is normalized at its active precision
+    /// before extracting residues, with ties rounded to even. Backends may
+    /// specialize coefficient encoding alone or fuse it with branch rotation.
     /// The signature imposes no FFT engine, encoder, or host codec: a backend
     /// may implement the whole step as one fused kernel from the ciphertext
     /// residues, as long as its β packing agrees numerically with the
     /// `2C`-block packing used at key generation.
+    /// Incompatible ciphertext layouts return [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand)
+    /// before reading any coefficients or writing scratch.
     fn ckks_paco_coeff_encodings<Src>(
         &self,
         ciphertext: &Src,
         context: &PaCoContext<BE, F>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<[CKKSPlaintextOwned<BE>; 4]>
+    where
+        Src: GLWEToBackendRef<BE> + CKKSCtBounds;
+
+    /// Scratch for [`Self::ckks_paco_branch_coeff_encodings`], including the rotated
+    /// ciphertext when `shifted` is true. Set `shifted` to `shift != 0`.
+    fn ckks_paco_branch_coeff_encodings_tmp_bytes<Src: CKKSCtBounds>(
+        &self,
+        input: &Src,
+        context: &PaCoContext<BE, F>,
+        shifted: bool,
+    ) -> Result<usize>;
+
+    /// Rebuilds the four public β plaintexts for a shift from [`PaCoContext::branch_shifts`].
+    /// Direct replay uses the original input under the structured PaCo secret.
+    /// For encapsulated replay, obtain the prepared key from [`PaCoKeys::encapsulation_key`].
+    /// Allocate a ciphertext with the dense input's degree, rank and precision and
+    /// `context.base2k()`. Size scratch with `GLWEKeyswitch::<BE>::glwe_keyswitch_tmp_bytes`, then call
+    /// `module.glwe_keyswitch` once with `GGLWEPreparedToBackendRef::to_backend_ref(key)`.
+    /// Call `switched.set_meta_checked(input.meta())` and use `switched` for every
+    /// branch query and encoding. The branch encoder performs no key switch.
+    /// Invalid inputs and unscheduled shifts return [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand)
+    /// before any copy or rotation. A short arena returns [`Internal`](crate::CKKSError::Internal).
+    fn ckks_paco_branch_coeff_encodings<Src>(
+        &self,
+        input: &Src,
+        context: &PaCoContext<BE, F>,
+        shift: i64,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<[CKKSPlaintextOwned<BE>; 4]>
     where

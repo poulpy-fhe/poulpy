@@ -3,8 +3,8 @@
 //! Plan preparation constructs its LUT on the host, then uploads it through the LUT factory.
 use crate::{
     blind_rotation::{
-        BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyInfos, BlindRotationKeyLayout,
-        BlindRotationKeyPreparedFactory, LookUpTableLayout, LookUpTableRotationDirection, LookupTable, LookupTableFactory,
+        BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookUpTableLayout,
+        LookUpTableRotationDirection, LookupTable, LookupTableFactory,
     },
     circuit_bootstrapping::{
         CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan,
@@ -15,19 +15,19 @@ use crate::{
 };
 use itertools::Itertools;
 use poulpy_core::{
-    Distribution, GGSWExpandRows, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECopy, GLWEPack, GLWERotate,
-    GLWETensorKeyEncryptSk, GLWETrace, GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
+    GGSWExpandRows, GLWEAutomorphismKeyEncryptSk, GLWEBytesOf, GLWECopy, GLWEPack, GLWERotate, GLWETensorKeyEncryptSk, GLWETrace,
+    GetDistribution, ScratchArenaTakeGLWE, ScratchArenaTakeGLWESecretPrepared,
     api::{GGLWEToGGSWKeyPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     layouts::GLWEAlloc,
     layouts::{
-        GGLWEInfos, GGLWELayout, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEAutomorphismKeyLayout, GLWEInfos,
-        GLWELayout, GLWESecretToBackendRef, GLWETensorKeyLayout, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey,
-        LWEInfos, LWESecretToBackendRef, LWEToBackendRef, ModuleCoreAlloc, prepared::GGLWEToGGSWKeyPreparedToBackendRef,
+        GGLWEInfos, GGLWELayout, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWELayout,
+        GLWESecretToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LWESecretToBackendRef,
+        LWEToBackendRef, ModuleCoreAlloc, prepared::GGLWEToGGSWKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
     api::{ModuleLogN, ModuleN},
-    layouts::{Backend, Module, ScratchArena},
+    layouts::{Backend, Data, Module, ScratchArena, ZnxWord},
     source::Source,
 };
 use std::collections::HashMap;
@@ -90,55 +90,41 @@ where
 }
 /// Refuses, before the first key's encryption writes the scratch, what any of the three key encryptions of
 /// [`circuit_bootstrapping_key_encrypt_sk_reference`] would refuse later.
-pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks<A, S0, S1>(res: &A, sk_lwe: &S0, sk_glwe: &S1)
-where
-    A: CircuitBootstrappingKeyInfos,
-    S0: GetDistribution + LWEInfos,
-    S1: GLWEInfos + GetDistribution,
-{
-    let brk_infos: &BlindRotationKeyLayout = &res.brk_infos();
-    let atk_infos: &GLWEAutomorphismKeyLayout = &res.atk_infos();
-    let tsk_infos: &GLWETensorKeyLayout = &res.tsk_infos();
-
+pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks(
+    n: usize,
+    res: &CircuitBootstrappingKey<impl Data, impl BlindRotationAlgo, impl ZnxWord>,
+    sk_lwe: &(impl GetDistribution + LWEInfos),
+    sk_glwe: &(impl GLWEInfos + GetDistribution),
+) {
+    super::blind_rotation::check_key_encryption(n, res.brk.keys(), sk_lwe, sk_glwe);
+    let atk = res.atk_infos();
+    let tsk = res.tsk_infos();
     assert!(
-        sk_lwe.n() == brk_infos.n_lwe(),
-        "the LWE secret dimension differs from the blind rotation key's"
-    );
-    assert!(
-        sk_glwe.n() == brk_infos.n_glwe(),
-        "the GLWE secret degree differs from the blind rotation key's"
-    );
-    assert!(
-        sk_glwe.n() == atk_infos.n(),
+        sk_glwe.n() == atk.n(),
         "the GLWE secret degree differs from the automorphism key's"
     );
+    assert!(sk_glwe.n() == tsk.n(), "the GLWE secret degree differs from the tensor key's");
     assert!(
-        sk_glwe.n() == tsk_infos.n(),
-        "the GLWE secret degree differs from the tensor key's"
-    );
-    assert!(
-        sk_glwe.rank() == brk_infos.rank(),
-        "the GLWE secret rank differs from the blind rotation key's"
-    );
-    assert!(
-        sk_glwe.rank() == atk_infos.rank(),
+        sk_glwe.rank() == atk.rank(),
         "the GLWE secret rank differs from the automorphism key's"
     );
     assert!(
-        sk_glwe.rank() == tsk_infos.rank(),
+        sk_glwe.rank() == tsk.rank(),
         "the GLWE secret rank differs from the tensor key's"
     );
+    // The scratch query uses one layout per component, including a one-limb blind-rotation digit.
     assert!(
-        sk_glwe.dist() != &Distribution::NONE,
-        "glwe secret distribution is NONE (have you prepared the key?)"
+        res.brk.ggsw_layout() == res.brk_infos().ggsw_layout(),
+        "blind rotation key digit width differs from its radix"
     );
     assert!(
-        matches!(
-            sk_lwe.dist(),
-            Distribution::BinaryBlock(_) | Distribution::BinaryFixed(_) | Distribution::BinaryProb(_) | Distribution::ZERO
-        ),
-        "invalid GLWESecret distribution: must be BinaryBlock, BinaryFixed or BinaryProb (or ZERO for debugging)"
+        res.atk
+            .iter()
+            .all(|(p, key)| p & 1 == 1 && key.gglwe_layout() == atk.gglwe_layout()),
+        "invalid automorphism key element or layout"
     );
+    super::check_mask_precision(&atk);
+    super::check_mask_precision(&tsk);
 }
 pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
     module: &M,
@@ -159,32 +145,29 @@ pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
         + GLWESecretPreparedFactory<BE>
         + ModuleN,
 {
-    let brk_infos: &BlindRotationKeyLayout = &res.brk_infos();
-    circuit_bootstrapping_key_encrypt_sk_checks(res, sk_lwe, sk_glwe);
+    circuit_bootstrapping_key_encrypt_sk_checks(module.n(), res, sk_lwe, sk_glwe);
+    let bytes = circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(module, &*res);
     assert!(
-        scratch.available() >= circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(module, &*res),
+        scratch.available() >= bytes,
         "circuit_bootstrapping_key_encrypt_sk: insufficient scratch"
     );
+    scratch.with_wipe(bytes, |scratch| {
+        let gal_els: Vec<i64> = res.atk.keys().sorted().copied().collect();
+        for p in gal_els {
+            let atk = res.atk.get_mut(&p).unwrap();
+            module.glwe_automorphism_key_encrypt_sk(atk, p, sk_glwe, source_xe, source_xa, scratch);
+        }
 
-    let gal_els: Vec<i64> = res.atk.keys().sorted().copied().collect();
-    for p in gal_els {
-        let atk = res.atk.get_mut(&p).unwrap();
-        module.glwe_automorphism_key_encrypt_sk(atk, p, sk_glwe, source_xe, source_xa, scratch);
-    }
+        {
+            let (mut sk_glwe_prepared, mut op_scratch) = scratch
+                .borrow()
+                .take_glwe_secret_prepared_scratch(sk_glwe.n(), sk_glwe.rank());
+            module.glwe_secret_prepare(&mut sk_glwe_prepared, sk_glwe);
 
-    {
-        let (mut sk_glwe_prepared, mut op_scratch) = scratch
-            .borrow()
-            .take_glwe_secret_prepared_scratch(sk_glwe.n(), brk_infos.rank());
-        module.glwe_secret_prepare(&mut sk_glwe_prepared, sk_glwe);
-
-        module.blind_rotation_key_encrypt_sk(&mut res.brk, sk_lwe, &sk_glwe_prepared, source_xe, source_xa, &mut op_scratch);
-    }
-    module.glwe_tensor_key_encrypt_sk(&mut res.tsk, sk_glwe, source_xe, source_xa, scratch);
-
-    scratch.wipe(circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference::<_, M, BRA, BE>(
-        module, &*res,
-    ));
+            module.blind_rotation_key_encrypt_sk(&mut res.brk, sk_lwe, &sk_glwe_prepared, source_xe, source_xa, &mut op_scratch);
+        }
+        module.glwe_tensor_key_encrypt_sk(&mut res.tsk, sk_glwe, source_xe, source_xa, scratch);
+    });
 }
 pub fn circuit_bootstrapping_key_prepare_tmp_bytes_reference<A, M, BRA, BE>(module: &M, infos: &A) -> usize
 where
@@ -216,9 +199,20 @@ pub fn circuit_bootstrapping_key_prepare_reference<M, BRA, BE>(
         other.atk.len(),
         "circuit-bootstrap automorphism key count mismatch"
     );
+    let atk = other.atk_infos().gglwe_layout();
     assert!(
-        res.atk.keys().all(|p| other.atk.contains_key(p)),
+        atk.n == other.brk.n() && other.tsk.n() == other.brk.n(),
+        "circuit-bootstrap key degrees differ"
+    );
+    assert!(
+        res.atk
+            .iter()
+            .all(|(p, key)| key.gglwe_layout() == atk && other.atk.get(p).is_some_and(|src| src.gglwe_layout() == atk)),
         "circuit-bootstrap automorphism keys mismatch"
+    );
+    assert!(
+        scratch.available() >= circuit_bootstrapping_key_prepare_tmp_bytes_reference::<_, M, BRA, BE>(module, other),
+        "circuit_bootstrapping_key_prepare: insufficient scratch"
     );
     res.brk.prepare(module, &other.brk, scratch);
     module.gglwe_to_ggsw_key_prepare(&mut res.tsk, &other.tsk, scratch);

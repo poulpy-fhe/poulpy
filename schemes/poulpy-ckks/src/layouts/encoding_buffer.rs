@@ -196,6 +196,8 @@ where
         let mut region = BE::region_mut_ref(&mut dst.data, offset, bytes);
         BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&chunk[..m]));
     }
+    // SHIP also uses this adapter for private selectors.
+    poulpy_hal::wipe_bytes(bytemuck::cast_slice_mut(&mut chunk));
 }
 
 /// Downloads every index `i` of `src` to `sink(i, value)`, staged through a

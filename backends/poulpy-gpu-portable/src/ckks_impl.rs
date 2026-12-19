@@ -14,11 +14,11 @@ use poulpy_ckks::{
         CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef,
         CKKSEncodingBufferInfos, CKKSPlaintextOwned, PaCoContext, PaCoPlan, ShipCoeffEncodings, ShipPlan, ckks_plaintext_one,
     },
-    oep::CKKSEncodingImpl,
+    oep::{CKKSEncodingImpl, validate_paco_input},
     reference::encoding::{CKKSSlotEmbedding, ckks_dequantize_coeffs_into_reference, ckks_quantize_coeffs_into_reference},
 };
 use poulpy_core::{
-    ComponentNoise, GLWECopy,
+    ComponentNoise, GLWECopy, GLWENormalize,
     layouts::{
         Base2K, Degree, GLWE, GLWEAlloc, GLWEBackendMut, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEToBackendMut,
         GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, SetK, TorusPrecision,
@@ -79,7 +79,7 @@ where
                 if let Some(one) = cache.get(&key) {
                     return Ok(one.clone());
                 }
-                let one = Arc::new(ckks_plaintext_one::<_, _, R>(module, base2k, slot_layout, log_delta)?);
+                let one = Arc::new(ckks_plaintext_one::<_, R>(module, base2k, slot_layout, log_delta)?);
                 cache.insert(key, one.clone());
                 Ok(one)
             },
@@ -302,17 +302,9 @@ where
 /// A host copy of the ciphertext `ct`, whose public coefficients the PaCo and
 /// SHIP coefficient encodings read.
 macro_rules! staged_ciphertext {
-    ($module:ident, $ct:ident, $plan:ident, $scratch:ident, $name:literal) => {{
-        if $plan.n() > $module.n() {
-            return Err(CKKSError::from(anyhow::anyhow!(
-                "{} plan degree {} exceeds the module degree {}",
-                $name,
-                $plan.n(),
-                $module.n()
-            )));
-        }
+    ($module:ident, $ct:ident, $scratch:ident, $stage:ident) => {{
         let mut owned = $module.ckks_ciphertext_alloc_from_infos($ct);
-        $module.glwe_copy(&mut owned, $ct, $scratch);
+        $module.$stage(&mut owned, $ct, $scratch);
         owned.set_meta_checked($ct.meta())?;
         owned.to_host_owned::<BE>()
     }};
@@ -330,11 +322,16 @@ fn paco_coeff_encodings<BE, F, Src>(
 ) -> CKKSResult<[CKKSPlaintextOwned<BE>; 4]>
 where
     BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F>,
-    Module<BE>: ModuleN + CKKSCiphertextAlloc<BE> + CKKSEncodingOps<BE, F> + GLWECopy<BE>,
+    Module<BE>: CKKSCiphertextAlloc<BE> + CKKSEncodingOps<BE, F> + GLWECopy<BE> + GLWENormalize<BE>,
     F: CKKSPaCoScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
-    let host = staged_ciphertext!(module, ct, plan, scratch, "PaCo");
+    validate_paco_input("ckks_paco_coeff_encodings", module, plan, ct)?;
+    let host = if ct.is_canonical() {
+        staged_ciphertext!(module, ct, scratch, glwe_copy)
+    } else {
+        staged_ciphertext!(module, ct, scratch, glwe_normalize)
+    };
     ckks_paco_coeff_encodings_host::<BE, _, F>(module, base2k, &host, plan).map_err(CKKSError::from)
 }
 
@@ -353,7 +350,14 @@ where
     F: CKKSShipScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
-    let host = staged_ciphertext!(module, ct, plan, scratch, "SHIP");
+    if plan.n() > module.n() {
+        return Err(CKKSError::from(anyhow::anyhow!(
+            "SHIP plan degree {} exceeds the module degree {}",
+            plan.n(),
+            module.n()
+        )));
+    }
+    let host = staged_ciphertext!(module, ct, scratch, glwe_copy);
     ckks_ship_coeff_encodings_host::<BE, _, F>(module, base2k, complex, &host, plan).map_err(CKKSError::from)
 }
 
@@ -405,7 +409,7 @@ macro_rules! impl_ckks_standard {
 
         unsafe impl ::poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for $be {
             fn ckks_paco_coeff_encodings_tmp_bytes<F, A>(
-                _module: &Module<$be>,
+                module: &Module<$be>,
                 _context: &PaCoContext<$be, F>,
                 _input: &A,
             ) -> CKKSResult<usize>
@@ -414,7 +418,7 @@ macro_rules! impl_ckks_standard {
                 $be: CKKSEncodingImpl<F>,
                 A: ::poulpy_core::layouts::GLWEInfos,
             {
-                Ok(0)
+                Ok(GLWENormalize::<$be>::glwe_normalize_tmp_bytes(module))
             }
 
             fn ckks_paco_coeff_encodings<F, Src>(

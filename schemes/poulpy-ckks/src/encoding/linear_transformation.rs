@@ -7,12 +7,15 @@
 //! diagonals — `diag_i[j] = M[j][(j+i) mod cols]` — with no manual
 //! `rot(diag, -n1·j)` pre-rotation needed.
 
+use crate::api::EncodingRole;
 use anyhow::{Context, Result};
 use poulpy_core::layouts::{
     Base2K, Degree, GLWELayout, GLWEPlaintextMeta, GetDegree, IntPolyInfos, LWEInfos, LinearTransformationLayout,
     LinearTransformationStrategy, Rank, TorusPrecision, galois_inverse,
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
+
+use crate::api::EncodingHostRole;
 
 use crate::api::CKKSModuleInfos;
 use crate::{
@@ -145,6 +148,34 @@ where
     Module<BE>: CKKSLinearTransformationAlloc<BE> + CKKSEncodingOps<BE, F, Rg>,
     F: CKKSEncodingScalar,
 {
+    encode_diagonals_with_role(
+        module,
+        base2k,
+        coeffs_meta,
+        diagonals,
+        strategy,
+        transpose,
+        EncodingRole::PLAINTEXT,
+        scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_diagonals_with_role<BE, F, Rg: Ring>(
+    module: &Module<BE>,
+    base2k: Base2K,
+    coeffs_meta: CoeffsMeta,
+    diagonals: &ComplexDiagonals<F>,
+    strategy: LinearTransformationStrategy,
+    transpose: bool,
+    role: EncodingRole,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<LinearTransformation<CKKSPlaintextOwned<BE, Rg>>>
+where
+    BE: Backend,
+    Module<BE>: CKKSLinearTransformationAlloc<BE> + CKKSEncodingOps<BE, F, Rg>,
+    F: CKKSEncodingScalar,
+{
     const OP: &str = "ckks_linear_transformation_encode_from_diagonals";
     coeffs_meta.ensure_width(OP)?;
     if !(1..=63).contains(&base2k.as_usize()) {
@@ -183,7 +214,7 @@ where
         meta: coeffs_meta.meta,
     };
     let mut lt = module.ckks_linear_transformation_alloc_from_infos(&layout, &infos);
-    ckks_linear_transformation_encode_into(module, &mut lt, coeffs_meta.meta, cd, strategy, scratch)
+    encode_into_with_role(module, &mut lt, coeffs_meta.meta, cd, strategy, role, scratch)
         .context("cannot encode a linear-transformation diagonal")?;
     Ok(lt)
 }
@@ -235,6 +266,23 @@ pub fn ckks_linear_transformation_encode_into<BE, M, F, Rg: Ring>(
     meta: GLWEPlaintextMeta,
     diagonals: &ComplexDiagonals<F>,
     strategy: LinearTransformationStrategy,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> CKKSResult<()>
+where
+    BE: Backend,
+    M: CKKSModuleInfos + CKKSEncodingOps<BE, F, Rg>,
+    F: CKKSEncodingScalar,
+{
+    encode_into_with_role(module, res, meta, diagonals, strategy, EncodingRole::PLAINTEXT, scratch)
+}
+
+fn encode_into_with_role<BE, M, F, Rg: Ring>(
+    module: &M,
+    res: &mut LinearTransformation<CKKSPlaintextOwned<BE, Rg>>,
+    meta: GLWEPlaintextMeta,
+    diagonals: &ComplexDiagonals<F>,
+    strategy: LinearTransformationStrategy,
+    role: EncodingRole,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> CKKSResult<()>
 where
@@ -327,7 +375,7 @@ where
         .flat_map(|(gs, label)| gs.diagonals.iter_mut().map(move |dst| (label, dst)));
     // The builder visits the diagonals in the schedule's order, the one checked above.
     diagonals.build_transform(strategy, |re, im| match targets.next() {
-        Some((label, dst)) => encode_diagonal(module, &mut dst.plaintext, meta, label, re, im, scratch),
+        Some((label, dst)) => encode_diagonal(module, &mut dst.plaintext, meta, label, (re, im), role, scratch),
         None => Ok(()),
     })?;
     Ok(())
@@ -340,8 +388,8 @@ fn encode_diagonal<BE, M, F, Rg: Ring>(
     pt: &mut CKKSPlaintextOwned<BE, Rg>,
     meta: GLWEPlaintextMeta,
     label: SlotLayout,
-    re: &[F],
-    im: &[F],
+    (re, im): (&[F], &[F]),
+    role: EncodingRole,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> CKKSResult<()>
 where
@@ -351,7 +399,7 @@ where
 {
     pt.set_meta(meta);
     pt.set_slot_layout(label);
-    module.ckks_encode_all_slots_host_into(pt, re, im, scratch)?;
+    module.ckks_encode_all_slots_host_with_role(pt, re, im, role, scratch)?;
     // The twisted label only steers the quantization: the map runs on an input labelled full.
     pt.set_slot_layout(SlotLayout::Full);
     Ok(())

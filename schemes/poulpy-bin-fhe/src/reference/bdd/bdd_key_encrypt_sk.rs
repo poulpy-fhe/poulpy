@@ -79,25 +79,25 @@ pub fn bdd_key_encrypt_sk_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord 
         sk_lwe.n() <= ks_lwe.n(),
         "the LWE secret dimension exceeds the GLWE-to-LWE key's degree"
     );
-    circuit_bootstrapping_key_encrypt_sk_checks(&res.cbt, sk_lwe, sk_glwe);
-    assert!(
-        scratch.available() >= bdd_key_encrypt_sk_tmp_bytes_reference::<BRA, BE, _>(module, &*res),
-        "bdd_key_encrypt_sk: insufficient scratch"
-    );
-
-    if let Some(key) = &mut res.ks_glwe {
-        // On scratch, so that the wipe below erases it.
-        let (mut sk_out, mut scratch_1) = scratch.borrow().take_glwe_secret_scratch(key.n(), key.rank_out());
-        module.glwe_secret_fill_ternary_prob(&mut sk_out, 0.5, source_xe);
-        module.glwe_switching_key_encrypt_sk(key, sk_glwe, &sk_out, source_xe, source_xa, &mut scratch_1);
-        module.glwe_to_lwe_key_encrypt_sk(&mut res.ks_lwe, sk_lwe, &sk_out, source_xe, source_xa, &mut scratch_1);
-    } else {
-        module.glwe_to_lwe_key_encrypt_sk(&mut res.ks_lwe, sk_lwe, sk_glwe, source_xe, source_xa, scratch);
+    circuit_bootstrapping_key_encrypt_sk_checks(module.n(), &res.cbt, sk_lwe, sk_glwe);
+    crate::reference::check_mask_precision(ks_lwe);
+    if let Some(key) = &res.ks_glwe {
+        crate::reference::check_mask_precision(key);
     }
+    let bytes = bdd_key_encrypt_sk_tmp_bytes_reference::<BRA, BE, _>(module, &*res);
+    assert!(scratch.available() >= bytes, "bdd_key_encrypt_sk: insufficient scratch");
+    scratch.with_wipe(bytes, |scratch| {
+        if let Some(key) = &mut res.ks_glwe {
+            let (mut sk_out, mut scratch_1) = scratch.borrow().take_glwe_secret_scratch(key.n(), key.rank_out());
+            module.glwe_secret_fill_ternary_prob(&mut sk_out, 0.5, source_xe);
+            module.glwe_switching_key_encrypt_sk(key, sk_glwe, &sk_out, source_xe, source_xa, &mut scratch_1);
+            module.glwe_to_lwe_key_encrypt_sk(&mut res.ks_lwe, sk_lwe, &sk_out, source_xe, source_xa, &mut scratch_1);
+        } else {
+            module.glwe_to_lwe_key_encrypt_sk(&mut res.ks_lwe, sk_lwe, sk_glwe, source_xe, source_xa, scratch);
+        }
 
-    module.circuit_bootstrapping_key_encrypt_sk(&mut res.cbt, sk_lwe, sk_glwe, source_xe, source_xa, scratch);
-
-    scratch.wipe(bdd_key_encrypt_sk_tmp_bytes_reference::<BRA, BE, _>(module, &*res));
+        module.circuit_bootstrapping_key_encrypt_sk(&mut res.cbt, sk_lwe, sk_glwe, source_xe, source_xa, scratch);
+    });
 }
 
 /// Reference bodies of the [`BDDKeyEncryptSkImpl`](crate::oep::BDDKeyEncryptSkImpl) methods, which

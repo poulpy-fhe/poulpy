@@ -548,10 +548,15 @@ impl PaCoPlan {
         self.consumed_bits
     }
 
+    /// The plan constructor checks this sum against the layout's u32 limit.
+    pub(crate) fn beta_width(&self) -> usize {
+        self.log_delta_bsk + self.log_beta_budget
+    }
+
     /// Widest plaintext torus width used by β, CoeffsToSlots, or
     /// SlotsToCoeffs. Constructor validation guarantees the additions fit.
     pub fn max_plaintext_width(&self) -> usize {
-        (self.log_delta_bsk + self.log_beta_budget)
+        self.beta_width()
             .max(self.c2s.log_delta + self.c2s.log_budget)
             .max(self.stc.log_delta + self.stc.log_budget)
     }

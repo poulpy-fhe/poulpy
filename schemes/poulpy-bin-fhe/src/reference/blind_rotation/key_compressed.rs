@@ -1,14 +1,17 @@
 #![allow(clippy::too_many_arguments)]
 
+use crate::oep::BlindRotationDeclare;
 use poulpy_core::{
-    Distribution, GGSWCompressedEncryptSk, GetDistribution,
+    GGSWCompressedEncryptSk, GetDistribution,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
 };
 use poulpy_hal::{
-    layouts::{Backend, Module, ScalarZnx, ScratchArena},
+    api::VecZnxSwitchRing,
+    layouts::{Backend, Module, ScratchArena},
     source::{PublicSeed, Source},
 };
 
+use super::key::{check_key_encryption, project_secret};
 use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyCompressed, CGGI};
 
 /// Independently callable canonical implementation of
@@ -20,7 +23,7 @@ where
     BE: Backend<ZnxWord = i64>,
     Module<BE>: GGSWCompressedEncryptSk<BE>,
 {
-    module.ggsw_compressed_encrypt_sk_tmp_bytes(infos)
+    BE::scratch_aligned(BE::scalar_znx_bytes_of(module.n(), 1)) + module.ggsw_compressed_encrypt_sk_tmp_bytes(infos)
 }
 
 /// Independently callable canonical implementation of
@@ -37,51 +40,26 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
 ) where
     S0: LWESecretToBackendRef<BE> + LWEInfos + GetDistribution,
     S1: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-    BE: Backend<ZnxWord = i64>,
-    Module<BE>: GGSWCompressedEncryptSk<BE>,
+    BE: Backend<ZnxWord = i64> + BlindRotationDeclare,
+    Module<BE>: GGSWCompressedEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {
+    check_key_encryption(module.n(), &res.keys, sk_lwe, &sk_glwe.to_backend_ref());
+    let bytes = blind_rotation_key_compressed_encrypt_sk_tmp_bytes_reference(module, &res.keys[0]);
     assert!(
-        res.keys.len() as u32 == sk_lwe.n(),
-        "the key count differs from the LWE secret dimension"
+        scratch.available() >= bytes,
+        "blind_rotation_key_compressed_encrypt_sk: insufficient scratch"
     );
-    assert!(sk_glwe.n() <= module.n() as u32, "operand degree exceeds the module degree");
-    assert!(
-        sk_glwe.rank() == res.keys[0].rank(),
-        "the GLWE secret rank differs from the key rank"
-    );
-
-    match sk_lwe.dist() {
-        Distribution::BinaryBlock(_) | Distribution::BinaryFixed(_) | Distribution::BinaryProb(_) | Distribution::ZERO => {}
-        _ => {
-            panic!("invalid GLWESecret distribution: must be BinaryBlock, BinaryFixed or BinaryProb (or ZERO for debugging)")
-        }
-    }
-
-    {
-        let sk_lwe = sk_lwe.to_backend_ref();
-
-        let mut source_xa = module.public_mask_source(seed_xa);
-
-        let mut pt: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
-        let sk_ref = sk_lwe.data();
-        let mut sk_host = vec![0u8; BE::scalar_znx_bytes_of(sk_ref.n(), sk_ref.cols())];
-        BE::copy_view_to_host(&BE::region_ref(&sk_ref.data, 0, sk_host.len()), &mut sk_host);
-        let mut pt_host = vec![0u8; BE::scalar_znx_bytes_of(pt.n(), pt.cols())];
-
-        for (i, ggsw) in res.keys.iter_mut().enumerate() {
-            let word_bytes = core::mem::size_of::<i64>();
-            pt_host[..word_bytes].copy_from_slice(&sk_host[i * word_bytes..(i + 1) * word_bytes]);
-            BE::copy_from_host(&mut pt.data, &pt_host);
-            let mut scratch_iter = scratch.borrow();
-            module.ggsw_compressed_encrypt_sk(ggsw, &pt, sk_glwe, source_xa.new_public_seed(), source_xe, &mut scratch_iter);
-        }
-    }
-    res.dist = *sk_lwe.dist();
-
-    scratch.wipe(blind_rotation_key_compressed_encrypt_sk_tmp_bytes_reference(
+    let mut source_xa = module.public_mask_source(seed_xa);
+    let secret = sk_lwe.to_backend_ref();
+    project_secret(
         module,
-        &res.keys[0],
-    ));
+        secret.data(),
+        |i, pt, rest| {
+            module.ggsw_compressed_encrypt_sk(&mut res.keys[i], pt, sk_glwe, source_xa.new_public_seed(), source_xe, rest);
+        },
+        scratch.borrow().split_at(bytes).0,
+    );
+    res.dist = *sk_lwe.dist();
 }
 
 /// Reference bodies of the
@@ -107,9 +85,9 @@ pub trait BlindRotationKeyCompressedEncryptSkReference<BRA: BlindRotationAlgo, B
         S1: GLWESecretPreparedToBackendRef<BE> + GLWEInfos;
 }
 
-impl<BE: Backend<ZnxWord = i64>> BlindRotationKeyCompressedEncryptSkReference<CGGI, BE> for Module<BE>
+impl<BE: Backend<ZnxWord = i64> + BlindRotationDeclare> BlindRotationKeyCompressedEncryptSkReference<CGGI, BE> for Module<BE>
 where
-    Module<BE>: GGSWCompressedEncryptSk<BE>,
+    Module<BE>: GGSWCompressedEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {
     fn blind_rotation_key_compressed_encrypt_sk_tmp_bytes_reference<A>(&self, infos: &A) -> usize
     where

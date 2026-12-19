@@ -38,7 +38,7 @@ use crate::{
 use num_traits::{Float, FromPrimitive, ToPrimitive};
 use poulpy_core::{
     GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWECIKeyEncryptSk, GLWEDecrypt, GLWEFill, GLWEKeyswitch, GLWENormalize,
-    GLWESub, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, TransferInto,
+    GLWESub, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWECIKeyPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory,
         GLWETensorKeyPreparedFactory,
@@ -593,9 +593,7 @@ pub fn upload_pt<BE, Rg: Ring>(module: &Module<BE>, pt: &CKKSPlaintextOwned<Host
 where
     BE: HostStaged,
 {
-    let mut inner = module.glwe_plaintext_alloc_from_infos(&pt.inner);
-    pt.inner.transfer_into(&mut inner);
-    CKKSPlaintext::from_inner(inner, pt.meta())
+    pt.transfer_to(module)
 }
 
 /// Downloads a backend plaintext to the host.

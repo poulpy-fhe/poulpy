@@ -18,16 +18,13 @@ use poulpy_ckks::{
     api::{CKKSEncodingOps, CKKSPaCoScalar},
     encoding::ckks_paco_coeff_encodings_host,
     layouts::{CKKSPlaintextOwned, PaCoPlan},
-    oep::CKKSEncodingImpl,
+    oep::{CKKSEncodingImpl, validate_paco_input},
 };
 use poulpy_core::{
     GLWEBytesOf, GLWENormalize, ScratchArenaTakeGLWE,
-    layouts::{Base2K, GLWEInfos, GLWEToBackendRef, LWEInfos},
+    layouts::{Base2K, GLWEInfos, GLWEToBackendRef},
 };
-use poulpy_hal::{
-    api::ModuleN,
-    layouts::{Backend, HostDataRef, Module, ScratchArena},
-};
+use poulpy_hal::layouts::{Backend, HostDataRef, Module, ScratchArena};
 
 /// Scratch of [`paco_coeff_encodings_staged`] for an input of the layout `ct`: its rounded copy beside the
 /// normalization.
@@ -42,13 +39,13 @@ where
 
 /// Runs the scheme-defining [`ckks_paco_coeff_encodings_host`] with the prepared
 /// encoding material on the small modulus-q ciphertext `ct`, owned or a view
-/// such as a scratch carve, as copied into its own layout: limbs past its
-/// width of a non-canonical `ct` are rounded in, into a copy carved from
-/// `scratch`, and any other `ct` is read in place.
+/// such as a scratch carve. A non-canonical input is rounded to its precision
+/// in scratch, including when only the last live limb has discarded bits.
+/// A canonical input is read in place.
 ///
 /// Returns an error for incompatible degree/rank/radix metadata, a scale
 /// above the ciphertext's width, an arena below
-/// [`paco_coeff_encodings_staged_tmp_bytes`] for a copy, non-representable
+/// [`paco_coeff_encodings_staged_tmp_bytes`], non-representable
 /// coefficients, or a failed encoding.
 pub fn paco_coeff_encodings_staged<BE, F, Src>(
     module: &Module<BE>,
@@ -60,38 +57,20 @@ pub fn paco_coeff_encodings_staged<BE, F, Src>(
 where
     BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F>,
     for<'x> BE::BufRef<'x>: HostDataRef,
-    Module<BE>: ModuleN + CKKSEncodingOps<BE, F> + GLWEBytesOf<BE> + GLWENormalize<BE>,
+    Module<BE>: CKKSEncodingOps<BE, F> + GLWEBytesOf<BE> + GLWENormalize<BE>,
     F: CKKSPaCoScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
-    ensure!(
-        plan.n() <= module.n(),
-        "PaCo plan degree {} exceeds the module degree {}",
-        plan.n(),
-        module.n()
-    );
-    ensure!(
-        ct.n().as_usize() == plan.n(),
-        "PaCo ciphertext degree {} does not match plan degree {}",
-        ct.n(),
-        plan.n()
-    );
-    ensure!(
-        ct.log_delta() <= ct.k().as_usize(),
-        "PaCo ciphertext scale {} exceeds its width {}",
-        ct.log_delta(),
-        ct.k()
-    );
-    let layout = ct.glwe_layout();
-    let ct_ref = ct.to_backend_ref();
-    if ct_ref.is_canonical() || ct_ref.max_size() <= layout.max_size() {
-        return ckks_paco_coeff_encodings_host::<BE, _, F>(module, base2k, &ct_ref, plan);
-    }
+    validate_paco_input("ckks_paco_coeff_encodings", module, plan, ct)?;
     ensure!(
         scratch.available() >= paco_coeff_encodings_staged_tmp_bytes(module, ct),
         "PaCo coefficient encoding: scratch below its query"
     );
-    let (mut rounded, mut scratch) = scratch.borrow().take_glwe_scratch(&layout);
+    let ct_ref = ct.to_backend_ref();
+    if ct_ref.is_canonical() {
+        return ckks_paco_coeff_encodings_host::<BE, _, F>(module, base2k, &ct_ref, plan);
+    }
+    let (mut rounded, mut scratch) = scratch.borrow().take_glwe_scratch(&ct.glwe_layout());
     module.glwe_normalize(&mut rounded, ct, &mut scratch);
     ckks_paco_coeff_encodings_host::<BE, _, F>(module, base2k, &rounded.to_backend_ref(), plan)
 }

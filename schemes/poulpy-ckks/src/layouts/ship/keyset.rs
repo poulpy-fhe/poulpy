@@ -35,11 +35,13 @@ use poulpy_hal::{
 
 use crate::{
     CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SlotLayout,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncryptOps, CKKSLeftOperandPreparedFactory, CKKSShipScalar},
+    api::{CKKSEncryptOps, CKKSLeftOperandPreparedFactory, CKKSShipScalar},
     encoding::ship::masks::ship_mask_slot_vectors,
     layouts::{
-        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSLeftOperandPrepared, CKKSPlaintextAlloc, CKKSPlaintextOwned,
+        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSEncodingBuffer, CKKSLeftOperandPrepared,
+        CKKSPlaintextAlloc, CKKSPlaintextOwned, ScratchArenaTakeCKKSEncodingBuffer, upload_into_encoding_buffer,
     },
+    oep::CKKSEncodingImpl,
     znx_automorphism_host,
 };
 
@@ -432,7 +434,7 @@ impl<D: Data> ShipKeySet<D, i64> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<Self>
     where
-        BE: HostStaged + Backend<OwnedBuf = D>,
+        BE: HostStaged + Backend<OwnedBuf = D> + CKKSEncodingImpl<F>,
         D: HostDataRef + HostDataMut,
         F: CKKSShipScalar,
         Module<BE>: GLWESwitchingKeyEncryptSk<BE>
@@ -442,8 +444,7 @@ impl<D: Data> ShipKeySet<D, i64> {
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + CKKSCiphertextAlloc<BE>
             + CKKSPlaintextAlloc<BE>
-            + CKKSEncryptOps<BE>
-            + CKKSEncodingOps<BE, F>,
+            + CKKSEncryptOps<BE>,
         CKKSCiphertextOwned<BE>: GLWEToBackendRef<BE>,
         CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE>,
     {
@@ -475,6 +476,13 @@ impl<D: Data> ShipKeySet<D, i64> {
             slot_layout: SlotLayout::Full,
         };
 
+        let encoding_bytes = CKKSEncodingBuffer::<D, F>::bytes_of(2 * m);
+        ensure!(
+            scratch.available() >= encoding_bytes,
+            "insufficient SHIP mask encoding scratch"
+        );
+        let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(m, base2k, kk.into());
+        pt.set_meta_checked(mask_meta)?;
         let mut sk_dense = module.glwe_secret_alloc_from_infos(sk_dense_host);
         sk_dense_host.transfer_into(&mut sk_dense);
         let mut sk_dense_prepared = module.glwe_secret_prepared_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) });
@@ -490,12 +498,16 @@ impl<D: Data> ShipKeySet<D, i64> {
 
                 let mut encrypt_masks = |omega2: bool| -> Result<Vec<CKKSCiphertextOwned<BE>>> {
                     ship_mask_slot_vectors::<F>(plan, slot, j, s_j, u, omega2)
-                        .into_iter()
-                        .map(|re| {
-                            let im = vec![F::zero(); m];
-                            let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(m, base2k, kk.into());
-                            pt.set_meta_checked(mask_meta)?;
-                            module.ckks_encode_slots_host_into(&mut pt, &re, &im, scratch)?;
+                        .map(|mask| {
+                            // Selectors depend on the sparse secret. Use the backend materializer
+                            // directly so they never enter the public declaration stream.
+                            let encoded = scratch.scope(|arena| {
+                                let (mut slots, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * m);
+                                upload_into_encoding_buffer::<BE, F, _>(&mut slots, mask);
+                                BE::ckks_materialize_slots_into(module, &mut pt, &mut slots)
+                            });
+                            scratch.wipe(encoding_bytes);
+                            encoded?;
                             let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos(&GLWELayout {
                                 n,
                                 base2k,
@@ -571,6 +583,7 @@ impl<D: Data> ShipKeySet<D, i64> {
                 conjugation_key,
             )
         })();
+        poulpy_hal::wipe_bytes(DataViewMut::data_mut(pt.inner.data_mut()).as_mut());
         wipe_secret(&mut sk_sparse_host);
         wipe_secret(&mut sk_sparse);
         wipe_secret(&mut sk_dense);

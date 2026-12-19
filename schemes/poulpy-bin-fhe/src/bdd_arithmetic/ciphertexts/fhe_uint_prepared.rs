@@ -197,7 +197,8 @@ where
 {
     pub fn decrypt<M, S, H>(&self, module: &M, sk: &S, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> T
     where
-        M: GLWEAlloc
+        M: std::borrow::Borrow<Module<BE>>
+            + GLWEAlloc
             + GLWEPlaintextAlloc
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + ModuleLogN

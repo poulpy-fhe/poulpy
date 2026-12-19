@@ -6,6 +6,7 @@
 //! keys, and the seqPaCo branch evaluation the sequential and parallel
 //! drivers share.
 use crate::SlotLayout;
+use crate::layouts::CKKSPlaintextOwned;
 
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand, invalid_operand};
 use anyhow::Context;
@@ -201,41 +202,7 @@ where
         keys.parameters(),
         PaCoKeyParameters::from_plan(plan),
     );
-    ckks_ensure_operand!(
-        op,
-        plan.n() <= module.n(),
-        "PaCo plan degree {} exceeds the module degree {}",
-        plan.n(),
-        module.n()
-    );
-    ckks_ensure_operand!(
-        op,
-        input.n().as_usize() == plan.n(),
-        "PaCo input degree {} does not match plan degree {}",
-        input.n(),
-        plan.n()
-    );
-    ckks_ensure_operand!(
-        op,
-        input.rank().as_usize() == 1,
-        "PaCo input must have rank 1, got {}",
-        input.rank()
-    );
-    ckks_ensure_operand!(
-        op,
-        input.k().as_usize() == plan.log_q() as usize,
-        "PaCo input torus width {} does not match plan log_q {}",
-        input.k(),
-        plan.log_q(),
-    );
-    ckks_ensure_operand!(
-        op,
-        input.log_delta() <= input.k().as_usize(),
-        "PaCo input scale {} exceeds its torus width {}",
-        input.log_delta(),
-        input.k()
-    );
-    validate_backend_storage_capacity::<BE, _, Standard>("PaCo input", input).map_err(|e| invalid_operand(op, e))?;
+    crate::layouts::validation::validate_paco_input(op, module, plan, input)?;
 
     ckks_ensure_operand!(
         op,
@@ -360,12 +327,14 @@ pub(super) fn branch_work_layout(n: usize, base2k: Base2K, working_k: usize) -> 
 /// key, so `output` is under the key that encrypts those ciphertexts. Runtime
 /// validation is completed before the output is mutated. The accumulator and the
 /// temporary of the branch are carved from `scratch`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paco_bootstrap_branch_validated_into<BE, F, K, Dst, Src>(
     module: &Module<BE>,
     output: &mut Dst,
     input: &Src,
     context: &PaCoContext<BE, F>,
     keys: &K,
+    beta: &[CKKSPlaintextOwned<BE>; 4],
     output_meta: (usize, usize),
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
@@ -395,16 +364,6 @@ where
     let scratch = &mut scratch_rest;
     let destination = output;
     let output = &mut work;
-
-    // Step 1 — Coefficient encoding. Turn the input ciphertext's public
-    // coefficients into the four input-dependent β plaintexts the blind
-    // rotation consumes (each β slot on the unit circle at scale
-    // `2^log_delta_bsk`). Runs in a nested scope so the β scratch is released
-    // before the circuit proper.
-    let beta = scratch.scope(|arena| {
-        let mut arena = arena;
-        BE::ckks_paco_coeff_encodings::<F, _>(module, input, context, &mut arena)
-    })?;
 
     // Step 2 — Blind rotation. Assemble the encrypted phase as the inner
     // product `Σ_t Enc(σ_t)·β_t` over the four structured-secret ciphertexts,

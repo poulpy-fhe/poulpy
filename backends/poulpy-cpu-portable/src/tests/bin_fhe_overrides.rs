@@ -202,6 +202,37 @@ fn capacity_sensitive_keyswitch_is_covered_by_the_extraction_budget() {
     }
 }
 
+thread_local! { static PROJECTIONS: Cell<usize> = const { Cell::new(0) }; }
+
+impl BlindRotationDeclare for OverrideBackend {
+    fn declare_coefficient(
+        _: &Module<Self>,
+        dst: &mut ScalarZnxBackendMut<'_, Self>,
+        src: &ScalarZnxBackendRef<'_, Self>,
+        index: usize,
+    ) {
+        assert_eq!(dst.at(0, 0)[0], src.at(0, 0)[index]);
+        assert!(dst.at(0, 0)[1..].iter().all(|&x| x == 0));
+        PROJECTIONS.set(PROJECTIONS.get() + 1);
+    }
+}
+
+#[test]
+fn blind_rotation_declares_each_projection_only_after_preflight() {
+    use poulpy_bin_fhe::test_suite::{
+        blind_rotation::key_encryption::*, parity::blind_rotation::test_blind_rotation_key_lifecycle,
+    };
+
+    let module = Module::<OverrideBackend>::new(64);
+    PROJECTIONS.set(0);
+    test_blind_rotation_key_encrypt_sk_rejects_secret_shape(&module);
+    test_blind_rotation_key_compressed_encrypt_sk_rejects_secret_shape(&module);
+    assert_eq!(PROJECTIONS.get(), 0);
+    test_blind_rotation_key_lifecycle(&module);
+    // Four distributions, four rows, both formats, selected and reference bodies.
+    assert_eq!(PROJECTIONS.get(), 4 * 4 * 2 * 2);
+}
+
 poulpy_bin_fhe::impl_blind_rotation_key_encrypt_sk_reference_full!(OverrideBackend);
 poulpy_bin_fhe::impl_blind_rotation_key_compressed_encrypt_sk_reference_full!(OverrideBackend);
 poulpy_bin_fhe::impl_blind_rotation_key_decompress_reference_full!(OverrideBackend);

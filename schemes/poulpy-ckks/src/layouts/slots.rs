@@ -18,7 +18,9 @@ use crate::{GLWEPlaintextMeta, Scale, SetCKKSInfos, layouts::CKKSPlaintextAlloc}
 use crate::{SlotLayout, numerics::CKKSFloat, scalar::Quad, shaping::conjugate_invariant};
 use num_traits::{Float, FromPrimitive};
 use poulpy_core::layouts::{Base2K, GLWEToBackendMut, IntPolyInfos, TorusPrecision};
-use poulpy_hal::layouts::{Backend, Ring, ScratchArena, encode_i128_by_limb, galois_element};
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::EncodedRole;
+use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, encode_i128_by_limb, galois_element};
 
 /// The one of `slot_layout` that add-one and sub-one add, allocated: the plaintext their default bodies carve from
 /// scratch, for a backend that keeps it, once per module, ring, radix, slot layout and scale. On a full layout it is
@@ -26,21 +28,21 @@ use poulpy_hal::layouts::{Backend, Ring, ScratchArena, encode_i128_by_limb, galo
 /// at scale `2^log_delta`, one on the data slots and zero on the guards: a plaintext of degree `2R` in
 /// `Y = X^(N/(2R))` with coefficients `cos(π·j/(2R))/R`, quantized with shaped rounding, which the
 /// conjugate-invariant ring holds by its first `R` coefficients. Refusals carry `ckks_plaintext_one`.
-pub fn ckks_plaintext_one<BE, M, Rg: Ring>(
-    module: &M,
+pub fn ckks_plaintext_one<BE, Rg: Ring>(
+    module: &Module<BE>,
     base2k: Base2K,
     slot_layout: SlotLayout,
     log_delta: usize,
 ) -> Result<CKKSPlaintextOwned<BE, Rg>>
 where
     BE: Backend,
-    M: CKKSPlaintextAlloc<BE> + ?Sized,
+    Module<BE>: CKKSPlaintextAlloc<BE>,
     CKKSPlaintextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
 {
     let mut one = one_coeffs::<Rg>("ckks_plaintext_one", slot_layout, log_delta)?;
     let mut pt = module.ckks_plaintext_alloc(one.n.into(), base2k, one.k.into());
     pt.set_meta(one.meta);
-    write_one::<BE, _, Rg>(&mut pt, base2k, &mut one.data[..one.n]);
+    write_one::<BE, _, Rg>(module, &mut pt, base2k, &mut one.data[..one.n]);
     Ok(pt)
 }
 
@@ -83,12 +85,13 @@ pub(crate) fn one_pt_tmp_bytes<BE: Backend>(res_size: usize) -> usize {
 
 /// The one of [`one_coeffs`], carved from `scratch`.
 pub(crate) fn take_one_pt<'a, BE: Backend + 'a, Rg: Ring>(
+    module: &Module<BE>,
     base2k: Base2K,
     mut one: OneCoeffs,
     scratch: ScratchArena<'a, BE>,
 ) -> (CKKSPlaintextViewMut<'a, BE, Rg>, ScratchArena<'a, BE>) {
     let (mut pt, scratch) = scratch.take_ckks_plaintext_scratch::<_, Rg>(&one.layout(base2k), one.meta);
-    write_one::<BE, _, Rg>(&mut pt, base2k, &mut one.data[..one.n]);
+    write_one::<BE, _, Rg>(module, &mut pt, base2k, &mut one.data[..one.n]);
     (pt, scratch)
 }
 
@@ -170,7 +173,7 @@ pub(crate) fn one_coeffs<Rg: Ring>(op: &'static str, slot_layout: SlotLayout, lo
 }
 
 /// Writes the integer coefficients `data` into the limbs of `pt`, at its encoded width in base `2^base2k`.
-fn write_one<BE, P, Rg: Ring>(pt: &mut P, base2k: Base2K, data: &mut [i128])
+fn write_one<BE, P, Rg: Ring>(_module: &Module<BE>, pt: &mut P, base2k: Base2K, data: &mut [i128])
 where
     BE: Backend,
     P: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
@@ -192,6 +195,8 @@ where
             BE::copy_host_to_view(&mut region, bytemuck::cast_slice(digits));
         },
     );
+    #[cfg(feature = "capture")]
+    BE::declare_encoded(_module, EncodedRole::Constant, base2k.as_usize(), backend.data_mut(), 0);
 }
 
 #[cfg(test)]

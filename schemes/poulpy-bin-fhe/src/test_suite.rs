@@ -28,7 +28,7 @@ macro_rules! bin_fhe_backend_test_suite {
                 use $crate::{
                     blind_rotation::CGGI,
                     test_suite::blind_rotation::{
-                        generic_blind_rotation::test_blind_rotation,
+                        generic_blind_rotation::{test_blind_rotation, test_blind_rotation_extended_digits},
                         generic_lut::{test_lut_extended, test_lut_standard, test_lut_transfer_into_carries_scalars},
                         key_encryption::{
                             test_blind_rotation_key_compressed_encrypt_sk_rejects_secret_shape,
@@ -72,6 +72,12 @@ macro_rules! bin_fhe_backend_test_suite {
                 fn block_binary() {
                     let module: Module<$backend> = Module::<$backend>::new(512);
                     test_blind_rotation::<CGGI, _, $backend>(&module, 224, 7, 1);
+                }
+
+                #[test]
+                fn block_binary_extended_digits() {
+                    let module = Module::<$backend>::new(16.max(<$backend as ::poulpy_hal::layouts::Backend>::MIN_DEGREE) as u64);
+                    test_blind_rotation_extended_digits::<CGGI, _, $backend>(&module);
                 }
 
                 #[test]

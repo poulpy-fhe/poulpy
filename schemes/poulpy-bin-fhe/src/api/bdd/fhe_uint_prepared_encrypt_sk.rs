@@ -8,8 +8,17 @@ use poulpy_hal::{layouts::*, source::Source};
 /// form is not needed.  Each bit is encrypted independently as a constant GGSW
 /// and then immediately DFT-prepared in place.
 pub trait FheUintPreparedEncryptSk<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>> {
-    /// Workspace for encrypting and preparing each bit sequentially.
+    /// Workspace for encrypting and preparing one bit at a time, including
+    /// the reference implementation's reusable scalar and temporary GGSW.
     fn fhe_uint_prepared_encrypt_sk_tmp_bytes<A: GGSWInfos>(&self, infos: &A) -> usize;
+    /// Encrypts bits from least to most significant. With `capture`, each
+    /// plaintext digit is declared before its mask and error draws. The
+    /// operation wipes the full queried workspace on return.
+    ///
+    /// # Panics
+    ///
+    /// Refuses incompatible degrees or ranks, a missing secret distribution,
+    /// invalid mask parameters or insufficient scratch before any draw or write.
     #[allow(clippy::too_many_arguments)]
     fn fhe_uint_prepared_encrypt_sk<S>(
         &self,

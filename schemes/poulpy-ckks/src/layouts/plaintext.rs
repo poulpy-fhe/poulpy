@@ -1,5 +1,8 @@
 use poulpy_core::layouts::IntPolyInfos;
+use poulpy_core::{api::TransferInto, layouts::GLWEPlaintextAlloc};
 use poulpy_hal::AlignedBuf;
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
 use std::{
     fmt::{self},
     ops::{Deref, DerefMut},
@@ -11,7 +14,7 @@ use poulpy_core::layouts::{
     GLWEPlaintextReborrowBackendMut, GLWEPlaintextReborrowBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, Rank,
     SetBSGSMeta, SetBase2k, SetGLWEPlaintextInfos, SetK, TorusPrecision,
 };
-use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, Ring, Standard, VecZnx, ZnxWord};
+use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, HostStaged, Module, Ring, Standard, VecZnx, ZnxWord};
 
 use crate::{CKKSInfos, SetCKKSInfos, SlotLayout, ckks_log_delta};
 
@@ -22,6 +25,31 @@ pub struct CKKSPlaintext<D: Data, W: ZnxWord, Rg: Ring = Standard> {
     /// Raw GLWE plaintext limb storage; its plaintext metadata holds the CKKS
     /// scale and slot kind.
     pub(crate) inner: GLWEPlaintext<D, W, Rg>,
+}
+
+impl<Rg: Ring> CKKSPlaintext<AlignedBuf, i64, Rg> {
+    pub(crate) fn check_transfer_degree(&self, max_n: usize) {
+        assert!(self.n().as_usize() <= max_n, "CKKS plaintext exceeds module degree");
+    }
+
+    /// Uploads an encoded public plaintext. With `capture`, declares its integer column before preparation.
+    ///
+    /// # Panics
+    /// Panics before allocation if the plaintext exceeds the module degree.
+    pub fn transfer_to<BE: HostStaged>(&self, module: &Module<BE>) -> CKKSPlaintextOwned<BE, Rg> {
+        self.check_transfer_degree(module.max_n());
+        let mut inner = module.glwe_plaintext_alloc_from_infos(&self.inner);
+        self.inner.transfer_into(&mut inner);
+        #[cfg(feature = "capture")]
+        BE::declare_encoded(
+            module,
+            EncodedRole::Plaintext,
+            self.base2k().as_usize(),
+            &mut vec_znx_backend_mut::<BE, Rg>(inner.data_mut()),
+            0,
+        );
+        CKKSPlaintext::from_inner(inner, self.meta())
+    }
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> CKKSPlaintext<D, W, Rg> {
