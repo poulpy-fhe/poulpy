@@ -55,3 +55,13 @@ suite do not constrain the operation contracts or paired execution interface.
 references against selected operations on one backend, from the same seeds. It
 requires the reference bodies' lower-layer capabilities; replacement
 backends can use the paired suite without these extra requirements.
+
+**Declarations.**
+During blind-rotation key setup, `oep::BlindRotationDeclare` identifies the secret projections and monomials before use.
+Its methods do nothing by default. Ordinary and compressed setup project each coefficient directly into a reusable scalar in backend scratch.
+
+With `poulpy-bin-fhe/capture`, the factory declares each table before normalization during setup.
+For a table or plan built outside the run, this feature provides `declare`. Call it once before use.
+
+Regenerate the public word with `encode_word_host` for packed encryption or `reference::bdd::for_each_word_bit` for prepared encryption.
+Reassemble a verified two-bit plaintext with `FheUint::decode_plaintext_host`.

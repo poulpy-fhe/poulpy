@@ -140,8 +140,20 @@ impl ShipPlan {
 
     /// Raised torus precision: one masking plaintext product plus `tree_depth`
     /// ciphertext products, the output value and its budget, limb-aligned.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a zero radix width or if the precision exceeds `usize`.
     pub fn raised_k(&self, base2k: usize) -> usize {
-        ((self.tree_depth() + 2) * self.log_delta_work + self.log_budget_out).next_multiple_of(base2k)
+        self.checked_raised_k(base2k)
+            .expect("invalid SHIP radix or raised precision overflow")
+    }
+
+    pub(super) fn checked_raised_k(&self, base2k: usize) -> Option<usize> {
+        (self.tree_depth() + 2)
+            .checked_mul(self.log_delta_work)?
+            .checked_add(self.log_budget_out)?
+            .checked_next_multiple_of(base2k)
     }
 
     /// Rotation candidates left above the absorbed low digit.

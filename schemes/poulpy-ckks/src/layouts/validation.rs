@@ -26,10 +26,11 @@ use crate::{
     api::{BSGSPolynomialInfos, Basis, CKKSBootstrappingOps, LtDiagonalMeta},
     checked_log_budget_sub, ckks_bail, ckks_ensure, ckks_ensure_operand, ckks_log_delta,
     error::ensure_plaintext_operand,
+    invalid_operand,
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeys, BootstrappingLinearKeys, BootstrappingPipeline, CKKSCiphertextOwned,
         CKKSDFTFactors, CKKSEvalModInfos, CKKSModRaiseInfos, CKKSPlaintextOwned, CKKSRightOperandPrepared, DFTPlan, DFTType,
-        EncodedLut, EvalMod, EvalModPlan, EvalModType, ModRaiseFirstFactor, ModRaisePlan,
+        EncodedLut, EvalMod, EvalModPlan, EvalModType, ModRaiseFirstFactor, ModRaisePlan, PaCoPlan,
         dft::{charge_factor_keys, charge_key, trace_galois_element},
         slots::{OneCoeffs, one_coeffs},
     },
@@ -274,6 +275,104 @@ where
         key.size(),
     );
     Ok(())
+}
+
+/// Layout requirements shared by PaCo compilation and the public beta encoder.
+pub fn validate_paco_encoding<BE: Backend>(module: &Module<BE>, plan: &PaCoPlan, base2k: Base2K) -> Result<()> {
+    plan.check_evaluation().context("invalid PaCo evaluation plan")?;
+    ensure!(
+        plan.n() <= module.n(),
+        "PaCo plan degree {} exceeds the module degree {}",
+        plan.n(),
+        module.n()
+    );
+    ensure!(
+        (1..=63).contains(&base2k.as_usize()),
+        "PaCo base2k must be in [1, 63], got {}",
+        base2k,
+    );
+    Ok(())
+}
+
+/// Checks a PaCo ciphertext's layout and storage before staging or rotating it.
+/// Returns `InvalidOperand` for `op` if the module, plan and input are incompatible.
+pub fn validate_paco_input<BE: Backend>(
+    op: &'static str,
+    module: &Module<BE>,
+    plan: &PaCoPlan,
+    input: &(impl GLWEToBackendRef<BE> + CKKSCtBounds),
+) -> CKKSResult<()> {
+    ckks_ensure_operand!(
+        op,
+        plan.n() <= module.n(),
+        "PaCo plan degree {} exceeds the module degree {}",
+        plan.n(),
+        module.n()
+    );
+    ckks_ensure_operand!(
+        op,
+        input.n().as_usize() == plan.n(),
+        "PaCo input degree {} does not match plan degree {}",
+        input.n(),
+        plan.n()
+    );
+    ckks_ensure_operand!(
+        op,
+        input.rank().as_usize() == 1,
+        "PaCo input must have rank 1, got {}",
+        input.rank()
+    );
+    ckks_ensure_operand!(
+        op,
+        input.k().as_usize() == plan.log_q() as usize,
+        "PaCo input torus width {} does not match plan log_q {}",
+        input.k(),
+        plan.log_q(),
+    );
+    ckks_ensure_operand!(
+        op,
+        input.log_delta() <= input.k().as_usize(),
+        "PaCo input scale {} exceeds its torus width {}",
+        input.log_delta(),
+        input.k()
+    );
+    validate_backend_storage_capacity::<BE, _, Standard>("PaCo input", input).map_err(|e| invalid_operand(op, e))
+}
+
+/// Branch schedule for an input at `log_sparsity`: the number of branches
+/// `kappa` and the coefficient stride between them.
+///
+/// A ciphertext at `log_sparsity = s` carries `M(X^(2^s))`, so its live
+/// coefficients are the `N/2^s` multiples of `2^s`. One branch refreshes `C`
+/// coefficient classes at gap `N/C` from position 0, and branch `b` is
+/// evaluated on the input pre-rotated by `-b*stride`, so `kappa` branches
+/// cover the multiples of `stride = N/(kappa*C)`. Taking
+/// `kappa = N/(C*2^s)` makes that stride exactly `2^s`: every live
+/// coefficient is refreshed once, and no branch spends work on a coefficient
+/// the sparsity guarantees is zero.
+pub(crate) fn paco_branch_schedule(op: &'static str, plan: &PaCoPlan, log_sparsity: usize) -> CKKSResult<(usize, usize)> {
+    let (n, c) = (plan.n(), plan.c());
+    let stride = u32::try_from(log_sparsity).ok().and_then(|log| 1usize.checked_shl(log));
+    let live = stride.and_then(|stride| c.checked_mul(stride)).filter(|&live| live <= n);
+    let (Some(stride), Some(live)) = (stride, live) else {
+        let coefficients = stride.map_or(0, |stride| n / stride);
+        return Err(invalid_operand(
+            op,
+            format!(
+                "PaCo input at log_sparsity={log_sparsity} has {coefficients} live coefficients, fewer than the plan's C={c} classes"
+            ),
+        ));
+    };
+    ckks_ensure!(
+        n.is_multiple_of(live),
+        "PaCo C*2^log_sparsity={live} must divide the ring degree {n}"
+    );
+    let kappa = n / live;
+    ckks_ensure!(
+        kappa.is_power_of_two(),
+        "PaCo branch count N/(C*2^log_sparsity)={kappa} is not a power of two"
+    );
+    Ok((kappa, stride))
 }
 
 /// The common slot layout of a product's operands.
@@ -1417,7 +1516,7 @@ pub(crate) fn checked_one<BE: Backend, Dst: CKKSCtBounds, Rg: Ring>(
     module: &Module<BE>,
     dst: &Dst,
 ) -> CKKSResult<OneCoeffs> {
-    let one = one_coeffs::<Rg>(op, dst.slot_layout(), dst.log_delta())?;
+    let one = one_coeffs::<Rg>(op, dst.base2k(), dst.slot_layout(), dst.log_delta())?;
     let layout = one.layout(dst.base2k());
     check_add_pt(op, module, dst, &layout)?;
     ensure_plaintext_operand(op, dst.base2k().as_usize(), dst.n().as_usize(), dst.log_budget(), &layout)?;

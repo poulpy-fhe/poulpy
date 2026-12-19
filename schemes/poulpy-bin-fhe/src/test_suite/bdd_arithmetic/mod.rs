@@ -301,7 +301,17 @@ pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
     };
     let full = bdd_key_layout(n, [n; 3], [rank; 3], true, 1);
     let direct = bdd_key_layout(n, [n; 3], [rank; 3], false, rank);
+    let mut invalid_mask = full;
+    invalid_mask.cbt_layout.brk_layout.base2k = Base2K(63);
+    invalid_mask.cbt_layout.brk_layout.k_aux = 63usize.into();
     let cases = [
+        (
+            invalid_mask,
+            glwe_secret(module, rank, true),
+            lwe_secret(8, true),
+            0,
+            "invalid uniform mask radix or precision",
+        ),
         (
             full,
             glwe_secret(&wide, rank, true),
@@ -349,14 +359,14 @@ pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
             glwe_secret(module, rank, true),
             lwe_secret(9, true),
             0,
-            "the LWE secret dimension differs from the blind rotation key's",
+            "the key count differs from the LWE secret dimension",
         ),
         (
             full,
             glwe_secret(&half, rank, true),
             lwe_secret(8, true),
             0,
-            "the GLWE secret degree differs from the blind rotation key's",
+            "operand degrees differ",
         ),
         (
             bdd_key_layout(n, [n, n / 2, n], [rank; 3], true, 1),
@@ -377,7 +387,7 @@ pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
             glwe_secret(module, rank, true),
             lwe_secret(8, true),
             0,
-            "the GLWE secret rank differs from the blind rotation key's",
+            "the GLWE secret rank differs from the key rank",
         ),
         (
             bdd_key_layout(n, [n; 3], [rank, 1, rank], true, 1),

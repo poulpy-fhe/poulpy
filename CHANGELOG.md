@@ -4,6 +4,9 @@
 
 ### `poulpy-hal`
 
+- `layouts::encode_i64_by_limb` emits the same signed digits as `VecZnx::encode_vec_i64` using caller-provided buffers, alongside `encode_i128_by_limb`.
+- The optional `capture` feature adds `Backend::declare_encoded` and `layouts::EncodedRole` for public columns. The default hook does nothing. `impl_backend_from!` forwards it. Enable `capture` on each scheme that should report columns. Both schemes forward the feature through `poulpy-core` to `poulpy-hal`.
+- `ScratchArena::with_wipe` erases its entire borrowed region on return or unwind. `sampling::valid_uniform_precision` checks the radix and precision before staging a message for uniform mask sampling.
 - Add `VecZnxShape::checked_scalar_offset` to detect arithmetic overflow in a windowed view before accessing a block.
 - `layouts::TransferInto` moves here from `poulpy-core`, which re-exports it as `poulpy_core::api::TransferInto`.
 - **Breaking:** `vec_znx_big_normalize` and `vec_znx_idft_normalize` now take an optional `layouts::RoundingWitness` immediately before scratch in both the API and the backend traits. Pass `None` for the previous behavior.
@@ -26,6 +29,9 @@
 
 ### CPU backends
 
+- `poulpy-cpu-portable/test-capture` runs the declaration checks for CKKS and binary FHE with both scheme features enabled. The observer is compiled only in unit tests.
+- `poulpy-cpu-oracle` exports `round_ties_even` and `centered_digits`, the rounding and the centered limbs of its normalization. A shift beyond the magnitude returns zero without constructing a power of two.
+- The CPU types and the oracle implement `CKKSShapedRoundingObserveImpl` (`impl_cpu_ckks_shaped_rounding!` of `poulpy-cpu-portable`, and `poulpy_cpu_portable::ckks_round::observed`).
 - `ZnxNormalize::znx_normalize_big_carry` writes the quotient while normalizing on portable, ARM, AVX, AVX-512 and IFMA. A different radix or a sufficiently far shift can require a second walk for the remainder. Sign extension stops at the requested remainder length even at `i64::MIN`. Rayon divides the coefficients among workers. `vec_znx_big_normalize_carry_tmp_bytes` is zero, and an in-place IDFT with a carry needs no column beyond its transform. Each Rayon variant checks its carry against the serial backend on both rings in a two-worker pool.
 - **Breaking:** `hal_impl_scalar_znx!`, `hal_impl_vec_znx!`, `hal_impl_vec_znx_big!` and their sampling variants require `HalSamplingImpl<P, Rg>` on each ring for ChaCha8 and, when `enable-poseidon2` is enabled on `poulpy-cpu-portable`, for `poulpy_cpu_portable::Poseidon2`. Use `impl_sampling_host!(Backend, fft64)` or `impl_sampling_host!(Backend, ntt4x30)` as appropriate, or implement restricted dispatch directly.
 - Enable `enable-poseidon2` on a CPU backend to add `poulpy_cpu_portable::Poseidon2`. Default builds omit Plonky3. The CPU and oracle backends prepare the permutation when a module selects Poseidon2 or a caller opens a Poseidon2 stream. The portable, oracle, ARM, AVX, AVX-512 and applicable Rayon types register direct carry tests, and check scalar, narrow and wide draws under ChaCha8 and, when enabled, Poseidon2 against the oracle's (`oracle_prng_test_suite!` with `samples`). The carry suite checks the output, quotient and remainder of every case against an exact model of the contract as well as comparing backends.
@@ -204,7 +210,16 @@
 
 ### `poulpy-core`
 
-- **Fix:** Secret-key GLWE encryption bounds the accumulated plaintext and mask products before adding the error. This preserves the carry at wide radices, including during ordinary and compressed public-key generation. Ordinary and compressed GGSW encryption normalize the body of every row after adding the error.
+- **Behaviour:** Ordinary and compressed GGSW encryption reuse a row transform across mask columns. Refresh both scratch queries for ranks above one.
+- `impl_encryption_reference_full!(@other BE, Rg)` selects the reference methods for a backend that supplies ordinary secret-key GLWE encryption, encryption with an existing mask, encryption of zero and their queries. `EncryptionImpl` no longer requires `GLWENormalizeImpl`.
+- **Breaking, behaviour:** Secret-key GLWE encryption now normalizes `-sum_i a[i] * s[i] + m + e` once at the ciphertext precision.
+  This includes zero, compressed ciphertexts and evaluation-key rows, keeps the carry at wide radices, and leaves the body of every GGSW row canonical. Refresh scratch sizes with the
+  corresponding queries and remove any normalization added solely to finish an encryption of zero.
+- **Fix:** Secret-key GLWE encryption uses the active precision to size, use and wipe scratch even when the destination has more capacity. A refused operation preserves its existing noise and statement metadata. Both public-key generators check the rank and supported degree before clearing noise.
+- **Breaking:** Secret-key GLWE encryption rejects a plaintext of another radix. For more active plaintext limbs than result limbs, use
+  `glwe_encrypt_sk_with_plaintext_tmp_bytes(res, pt)` or `glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes(res, pt)` to retain the low limbs through rounding.
+  The single-layout queries still cover zero and shorter or equal messages. Direct implementations of the encryption traits must provide the new queries.
+- Compressed encryption uses the selected ordinary encryption and its scratch query. A zero-bit plaintext encrypts as zero.
 - **Fix:** Gadget products check addend storage and the inverse body before writing the transform. Inverse products validate both radix widths and the output precision for every item before writing, including zero-limb outputs.
 - `test_gglwe_product_digits_strided` of the parity suite also compares 96 seeded random shapes, half of them rank one with up to seven rows, keys narrower and wider than the input and every `product_limbs` up to `dsize`, and rank-one outputs of 33 and 34 limbs.
 
@@ -223,6 +238,21 @@
 
 ### `poulpy-ckks`
 
+- **Breaking, behaviour:** Align the plaintext before GLWE encryption. Refresh the scratch size with `ckks_encrypt_sk_tmp_bytes`.
+  Replicated encryption still applies its shaped rounding to the wider ciphertext.
+- **Fix:** CKKS encryption rejects unsupported mask parameters before staging the plaintext or changing metadata.
+- **Breaking, behaviour:** PaCo normalizes lazy inputs before coefficient encoding. Pass a canonical ciphertext to `ckks_paco_coeff_encodings_host` or use the module operation.
+- With `capture`, `CKKSEncodingOps` wrappers can keep forwarding ordinary encodes. To support fixed scheme tables, forward `ckks_encode_slots_with_role` and `ckks_encode_coeffs_with_role` too. Their defaults reject `Constant` before writing. `Module` handles both roles through `CKKSEncodingImpl` and declares each column once on success. Backend overrides of the numeric codec belong in `ckks_materialize_slots_into` and `ckks_materialize_coeffs_into`, which also serve private inputs without public declarations.
+- **Fix:** A failed slot encode preserves the caller's slot values. The default direct encoder retains one reusable copy buffer. Host adapters check dimensions before staging. Wrappers can forward `ckks_encoding_max_degree` to check their module limit there too. Coefficient overflow reports the public operation.
+- **Fix:** A rejected masked constant encoding preserves the previous slot kind. Encoding a linear transformation checks scratch before changing the first diagonal. The parallel PaCo driver checks worker scratch before encapsulating its input.
+- **Breaking:** `ShipKeySet::generate` now requires `BE: CKKSEncodingImpl<F>` in place of `Module<BE>: CKKSEncodingOps<BE, F>` so it can encode private selectors without declaring them as public.
+- `CKKSPlaintext::transfer_to` uploads a public plaintext. With `capture`, it also declares it once. It and `EncodedLut::transfer_to` check the destination module's degree before uploading.
+- **Breaking:** `ckks_plaintext_one` loses its module type parameter. Use `base2k` in `2..=63` and a degree served by the module. At `base2k = 2` it and the add-one and sub-one operations use two limbs to represent the full-layout unit.
+- **Fix:** SHIP generation checks the selector scale, `base2k` in `2..=62`, tensor coverage at raised precision and conjugation coverage at the product tree root before source draws. Refresh `ShipKeySet::generate_tmp_bytes` to include the selector plaintext in wiped scratch. Selector rotations wrap across multiple turns.
+- Add `CKKSShapedRoundingObserveImpl` and `ShapingProfile::polynomial`. The observer receives the centered preimage and its exact product before correction. Direct callers must supply low coefficients that can be negated in `i64`.
+- **Breaking:** Direct implementations of `CKKSPaCoOps` must forward `ckks_paco_branch_coeff_encodings` and `ckks_paco_branch_coeff_encodings_tmp_bytes` to `CKKSPaCoCoeffEncodingImpl`. The module implementation also requires `CKKSCopyImpl` and `GLWERotateImpl`. Reconstruct the four plaintexts from a shift in `PaCoContext::branch_shifts` and the ciphertext under the PaCo secret. Direct mode uses the original input. Encapsulated mode first applies the same key switch as the driver. Set `CKKSPaCoImpl::ORDERED_BRANCHES` to run branches on the calling thread. Refresh scratch queries to cover both input layouts and the final rotation.
+- PaCo coefficient encoders validate the input before staging it. Backends can share `oep::validate_paco_input`. Host slot and masked-constant encoders report operand errors under the called method.
+- `impl_ckks_reference_full!(@evaluation $be, $ring)` selects every family but encryption, for a backend that supplies its own. `oep::validate_slots`, `oep::validate_coefficients` and `encoding::paco_beta_plaintext` are exported, hidden.
 - **Breaking:** Replace `n16_d35_k685_p19_s2c_ffr_ci` with `n16_d35_k685_p19_s2c_ffr_ci_subring` and `n16_d20_k763_p22_s2c_ffr_factored` with `n16_d20_k763_p22_s2c_ffr_factored_subring`.
   Regenerate evaluation keys and recompile contexts for both presets.
 - `BootstrappingPlan::with_log_subring_gap` and `BootstrappingPreset::with_log_subring_gap` group return switches on full slots and project trace levels on factored replicated slots.
@@ -245,8 +275,24 @@
 - `ckks_quantize_coeffs_into` and `encode_host_floats` share one quantization, and `ckks_dequantize_coeffs_into` and `decode_host_floats` one dequantization; a coefficient not representable at the plaintext scale is reported with its index and the scale by both.
 - **Breaking, behaviour:** PaCo computes its blind rotation with `ckks_dot_product_pt`, the four products summed in the transform domain and rounded once instead of rounded one by one and added, and its trace `Tr_{N/2→slots}` with `ckks_inner_sum_assign`, which applies the fold rotations smallest first; the bootstrapped output bits change. `CKKSPaCoImpl` loses `ckks_slot_trace_assign` and its scratch query, with their reference bodies: a backend that implements `CKKSPaCoImpl` by hand drops the two methods, and one that registers `impl_ckks_paco_reference_full!` also needs `CKKSDotProductImpl` and `CKKSInnerSumImpl`, which `CKKSImpl` already requires. The branch query counts `ckks_dot_product_pt_tmp_bytes` and `ckks_inner_sum_tmp_bytes` in place of the product and trace queries. `paco_slot_trace` checks the inner sum against the PaCo cleartext fold, and `slot_trace_assign_rejects_missing_later_key` is removed, the inner sum's suite testing its refusals.
 
+### `poulpy-bin-fhe`
+
+- **Breaking:** Add `oep::BlindRotationDeclare` for secret projections and monomials. `impl_blind_rotation_reference_full!` selects the no-op defaults. Backends selecting key families individually implement the trait themselves (`impl BlindRotationDeclare for B {}`).
+  Both key-encryption reference implementations and the `test_blind_rotation_key_lifecycle` suite now require `Module<BE>: VecZnxSwitchRing<BE>`. Refresh ordinary, compressed and enclosing setup scratch queries. The projection uses a reusable backend scalar and the operation wipes its scratch budget on return or unwind.
+- **Breaking:** Generic callers of `FheUint::encrypt_sk`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` must pass the module directly or add `M: Borrow<Module<BE>>` to their module wrapper bounds.
+- **Fix:** Circuit and BDD key generation and preparation validate the blind-rotation entries before writing keys. Lookup table import and construction require exactly the stored width implied by the table precision. Sample counts must be nonzero, at most the module degree and divide the table domain. LUT setup checks the radix width and message precision before declaration. Rotation validates every polynomial and accepts the full signed offset range.
+- **Breaking:** `lookup_table_set_reference` now uses the module's selected rotation. Standalone callers and users of `LookupTableFactoryReference` need `Module<BE>: LookupTableFactory<BE::OwnedBuf, BE::ZnxWord>`. The existing `impl_lookup_table_factory_reference_full!` registration provides this bound.
+- **Breaking, behaviour:** `FheUint::from_fhe_uint_prepared` and its scratch query reject a different output radix. Allocate the packed word at the prepared bits' radix. All packing keys are checked before constructing the constant one.
+- With `capture`, the reference bodies declare lookup tables and the trivial one of BDD evaluation as `Constant`, and integer plaintexts as `Plaintext`. Add `LookupTable::declare` and `CircuitBootstrappingPlan::declare` for a table or plan built before the run.
+- **Breaking:** Generic callers of `GLWEBlindRotationReference::glwe_blind_rotation_reference` also need `Self: GLWEBlindRotation<BE>`.
+- **Fix:** Circuit plans reject a zero gap or an overflowing sample after radix alignment before declaring the table. BDD key preparation checks switching-key row offsets before modifying any component.
+- **Behaviour:** Query `fhe_uint_prepared_encrypt_sk_tmp_bytes` again. It now includes the temporary GGSW and scalar reused across the word. Each bit uploads one coefficient.
+- Both configurations provide `encode_word_host` and `FheUint::decode_plaintext_host` for packed words, and `reference::bdd::for_each_word_bit` for prepared words.
+- **Fix:** the extended blind rotation (extension factor above 1) no longer drops the term of a mask whose high exponent is zero, or wraps, while it moves the accumulator between polynomials. `test_blind_rotation_extended_digits` checks every digit and shift.
+
 ### `poulpy-gpu-portable`
 
+- **Fix:** CKKS slot encoding keeps the transformed values in the existing host stage until quantization succeeds, preserving device inputs on refusal and avoiding a second download.
 - Transforms and gadget products are faster, with unchanged results. The transforms exchange lanes through shared memory without bank conflicts and share twiddles between the limbs of a prime; the gadget product forms each limb of its result whole and reads every key word once, which gains most on keys of few rows (large digits).
 - A rank-1 key switch finishes the inverse transforms of both columns in one launch, which makes 6 launches instead of 7 from degree `2^13`.
 - **Performance:** `glwe_mul_prepared_relinearize_sum`, and so `ckks_dot_product_prepared`, forms the columns of its pairs in one launch per four pairs (`cnv.tensor_sum`, through `glwe_mul_columns_sum`), in place of a tensor launch and three column additions per pair. The 512-pair dot product of [#602](https://github.com/poulpy-fhe/poulpy/issues/602) at `n = 2^15` takes 2.0 to 4.1 ms in place of 13.3 ms on an RTX PRO 6000. The output is bit-identical.

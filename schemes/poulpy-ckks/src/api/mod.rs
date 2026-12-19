@@ -56,3 +56,5 @@ pub use round::CKKSRoundOps;
 pub use ship::{CKKSShipOps, CKKSShipScalar};
 pub use sub::CKKSSubOps;
 pub use tmp_bytes::{CKKSAllOpsTmpBytes, CKKSAllOpsTmpBytesAt};
+
+pub(crate) use encoding::{EncodingHostRole, EncodingRole};

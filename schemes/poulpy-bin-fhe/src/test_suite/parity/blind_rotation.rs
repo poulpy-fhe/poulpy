@@ -1,8 +1,10 @@
 //! Blind rotation compares coefficient-domain fixtures prepared separately.
 use super::{ParityBackend, assert_panics_with, fixture_ggsw, fixture_glwe, snapshot_glwe};
+use crate::oep::BlindRotationDeclare;
 use crate::{api::*, blind_rotation::*, reference::blind_rotation::*};
-use poulpy_core::test_suite::with_scratch;
+use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{api::GGSWPreparedFactory, layouts::*, *};
+use poulpy_hal::api::VecZnxSwitchRing;
 use poulpy_hal::layouts::*;
 use std::marker::PhantomData;
 
@@ -61,18 +63,22 @@ fn reject_mismatched_preparation<BE: ParityBackend>(
         )
     };
     let before = snapshot(prepared);
-    let invalid_layout = BlindRotationKeyLayout {
+    let short = BlindRotationKeyLayout {
         n_lwe: (layout.n_lwe.as_usize() - 1).into(),
         ..*layout
     };
-    let invalid_key = key(module, &invalid_layout, Distribution::BinaryBlock(1));
-    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_scratch::<BE, _>(module.blind_rotation_key_prepare_tmp_bytes(layout), |scratch| {
-            module.blind_rotation_key_prepare(prepared, &invalid_key, scratch)
+    let mut invalid = key(module, &short, Distribution::BinaryBlock(1));
+    let mut reject = |key: &BlindRotationKey<BE::OwnedBuf, CGGI, i64>, message| {
+        assert_refuses_before_scratch::<BE>(module.blind_rotation_key_prepare_tmp_bytes(layout), message, |scratch| {
+            module.blind_rotation_key_prepare(prepared, key, scratch)
         });
-    }));
-    assert!(failure.is_err(), "mismatched key dimensions must be rejected");
-    assert_eq!(before, snapshot(prepared), "failed preparation changed the destination");
+        assert_eq!(before, snapshot(prepared), "failed preparation changed the destination");
+    };
+    reject(&invalid, "blind-rotation key dimensions differ");
+    let mut last = layout.ggsw_layout();
+    last.k_aux = (last.k_aux.as_usize() + 1).into();
+    invalid.keys.push(fixture_ggsw(module, &last, 44));
+    reject(&invalid, "blind-rotation key layout or module degree mismatch");
 }
 
 /// The byte query counts the allocated GGSWs, and both forms refuse a key of
@@ -237,8 +243,9 @@ fn compressed_ggsw_bytes<BE: ParityBackend>(ggsw: &GGSWCompressed<BE::OwnedBuf, 
 /// compositions on the same backend, from the same seeds.
 pub fn test_blind_rotation_key_lifecycle<BE>(module: &Module<BE>)
 where
-    BE: ParityBackend,
-    Module<BE>: BlindRotationKeyEncryptSk<CGGI, BE>
+    BE: ParityBackend + BlindRotationDeclare,
+    Module<BE>: VecZnxSwitchRing<BE>
+        + BlindRotationKeyEncryptSk<CGGI, BE>
         + BlindRotationKeyCompressedEncryptSk<CGGI, BE>
         + BlindRotationKeyCompressedFactory<CGGI, BE>
         + BlindRotationKeyDecompress<CGGI, BE>

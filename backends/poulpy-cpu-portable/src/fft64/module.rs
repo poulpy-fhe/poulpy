@@ -14,6 +14,9 @@
 
 use std::ptr::NonNull;
 
+#[cfg(all(test, feature = "test-capture"))]
+use poulpy_hal::layouts::{EncodedRole, Module, VecZnxBackendMut};
+
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
     layouts::{Backend, Host, Ring, VecZnxShape},
@@ -58,6 +61,21 @@ impl Backend for FFT64Portable {
     type BufMut<'a> = &'a mut [u8];
     type Handle = FFT64PortableHandle;
     type Location = Host;
+
+    #[cfg(all(test, feature = "test-capture"))]
+    fn declare_encoded<Rg: Ring>(
+        _: &Module<Self>,
+        role: EncodedRole,
+        _: usize,
+        _: &mut VecZnxBackendMut<'_, Self, Rg>,
+        _: usize,
+    ) {
+        crate::hal_impl::delegating_backend::DECLARATIONS.with_borrow_mut(|events| {
+            if let Some(events) = events {
+                events.push(role);
+            }
+        });
+    }
 
     fn source(
         _module: &poulpy_hal::layouts::Module<Self>,

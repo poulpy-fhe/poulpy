@@ -9,10 +9,12 @@ use poulpy_core::{
     GLWEZero, TransferInto,
     api::{GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
     layouts::{BackendGLWESecret, GGLWEInfos, GLWESecretAlloc, LWEInfos, prepared::GLWESecretPrepared},
+    test_suite::assert_wipes_scratch,
 };
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
+    layouts::{HostBytesBackend, Module, ScratchArena, ScratchOwned, Standard},
+    source::Source,
 };
 
 use crate::{
@@ -31,7 +33,8 @@ use crate::{
 
 use super::helpers::{
     TestContextBackend, TestContextModule, TestScalar, alloc_ct, alloc_scratch, assert_ckks_error, assert_ckks_internal,
-    assert_decrypt_precision, ckks_decrypt_decode, ckks_encrypt, ckks_encrypt_pt, ckks_spec, test_vector_1, want_rotate,
+    assert_decrypt_precision, ckks_decrypt_decode, ckks_encrypt, ckks_encrypt_pt, ckks_spec, refused_before_scratch,
+    test_vector_1, want_rotate,
 };
 use super::parity::helpers::{fixture_ciphertext, snapshot, with_scratch};
 use poulpy_core::api::GLWESecretSampling;
@@ -193,7 +196,7 @@ where
                         if c != u0 {
                             continue;
                         }
-                        let src = (i + 2 * m - (p + c)) % m;
+                        let src = (i + m - (p + c) % m) % m;
                         for k4 in 0..4 {
                             acc.0 += pi[k4][src].0 * masks[k4][src];
                             acc.1 += pi[k4][src].1 * masks[k4][src];
@@ -498,21 +501,95 @@ fn ship_bootstrap_case<BE, F, E>(
         complex,
     };
     let mut scratch = alloc_scratch(&big, module);
-    let mut xe = module.source([11u8; 32]);
-    let mut xa = module.source([12u8; 32]);
-    let key_set = ShipKeySet::generate::<BE, F>(
-        module,
-        host_module,
-        &plan,
-        base2k.into(),
-        &spec,
-        &sk_dense_host,
-        &keys_layout,
-        &mut xe,
-        &mut xa,
-        &mut scratch.borrow(),
+    let generate =
+        |plan: &ShipPlan, layout: &ShipKeysLayout, xe: &mut Source, xa: &mut Source, arena: &mut ScratchArena<'_, BE>| {
+            ShipKeySet::generate::<BE, F>(
+                module,
+                host_module,
+                plan,
+                base2k.into(),
+                &spec,
+                &sk_dense_host,
+                layout,
+                xe,
+                xa,
+                arena,
+            )
+        };
+    let oversized = ShipPlan::new(n.ilog2() as usize, 1, usize::MAX, 1, 1, 1, 2, 1).unwrap();
+    let err = ShipKeySet::generate_tmp_bytes::<BE, F>(module, &oversized, base2k.into(), &keys_layout).unwrap_err();
+    assert_eq!(err.to_string(), "SHIP raised precision exceeds the layout width");
+    let err = ShipKeySet::generate_tmp_bytes::<BE, F>(module, &plan, 1usize.into(), &keys_layout).unwrap_err();
+    assert_eq!(err.to_string(), "SHIP base2k must be in [2, 62]");
+    let bytes = ShipKeySet::generate_tmp_bytes::<BE, F>(module, &plan, base2k.into(), &keys_layout).unwrap();
+    let refuse_generation = |plan: &ShipPlan, layout: &ShipKeysLayout, available, message: &str| {
+        let mut xe = module.source([11u8; 32]);
+        let mut xa = module.source([12u8; 32]);
+        let err = refused_before_scratch::<BE, _, _>(available, |arena| generate(plan, layout, &mut xe, &mut xa, arena));
+        assert_eq!(err.to_string(), message);
+        assert_eq!(xe.new_public_seed(), module.source([11u8; 32]).new_public_seed());
+        assert_eq!(xa.new_public_seed(), module.source([12u8; 32]).new_public_seed());
+    };
+    refuse_generation(&plan, &keys_layout, bytes - 1, "insufficient SHIP key generation scratch");
+    let refuse_setup = |plan: &ShipPlan, layout: &ShipKeysLayout, message: &str| {
+        let err = ShipKeySet::generate_tmp_bytes::<BE, F>(module, plan, base2k.into(), layout).unwrap_err();
+        assert_eq!(err.to_string(), message);
+        refuse_generation(plan, layout, bytes, message);
+    };
+    // Both keys would pass a check based on the total precision including the auxiliary bits.
+    let mut narrow = keys_layout;
+    narrow.tensor_key.dnum = 1usize.into();
+    narrow.tensor_key.k_digit = (kk - 1).into();
+    narrow.tensor_key.k_aux = (kk - 1).into();
+    refuse_setup(&plan, &narrow, "SHIP tensor key does not cover the raised precision");
+    let root_k = kk - (plan.tree_depth() + 1) * plan.log_delta_work();
+    let mut narrow = keys_layout;
+    narrow.conjugation_key.dnum = 1usize.into();
+    narrow.conjugation_key.k_digit = (root_k - 1).into();
+    narrow.conjugation_key.k_aux = kk.into();
+    refuse_setup(&plan, &narrow, "SHIP conjugation key does not cover the product tree root");
+    narrow.conjugation_key.k_digit = root_k.into();
+    ShipKeySet::generate_tmp_bytes::<BE, F>(module, &plan, base2k.into(), &narrow).unwrap();
+    narrow.conjugation_key.k_digit = 0usize.into();
+    refuse_setup(&plan, &narrow, "invalid SHIP key digit size or precision");
+    narrow.conjugation_key.k_digit = 1usize.into();
+    narrow.conjugation_key.k_aux = (u32::MAX as usize).into();
+    refuse_setup(&plan, &narrow, "invalid SHIP key digit size or precision");
+    let unrepresentable = ShipPlan::new(
+        plan.log_n(),
+        plan.log_gamma(),
+        127,
+        plan.log_budget_out(),
+        plan.sparse_hamming_weight(),
+        plan.window(),
+        plan.mux_base(),
+        plan.theta(),
     )
     .unwrap();
+    let wide = CKKSTestParams {
+        k: unrepresentable.raised_k(base2k),
+        ..params
+    };
+    let wide_layout = ShipKeysLayout {
+        tensor_key: wide.tsk_layout(),
+        conjugation_key: wide.atk_layout(),
+        ..keys_layout
+    };
+    refuse_setup(&unrepresentable, &wide_layout, "SHIP selector scale cannot represent one");
+    let mut key_set = None;
+    assert_wipes_scratch::<BE>(bytes, |arena| {
+        key_set = Some(
+            generate(
+                &plan,
+                &keys_layout,
+                &mut module.source([11u8; 32]),
+                &mut module.source([12u8; 32]),
+                arena,
+            )
+            .unwrap(),
+        );
+    });
+    let key_set = key_set.unwrap();
     let keys = key_set.prepare(module, &mut scratch.borrow()).unwrap();
 
     // Bottom ciphertext: torus content sum round(q0 * mu_i / gamma) X^i, i.e.

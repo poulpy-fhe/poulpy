@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use poulpy_hal::{
-    api::{ModuleN, VecZnxCopy},
+    api::{ModuleN, VecZnxCopy, VecZnxDftApply},
     layouts::{Backend, Module, Ring, ScalarZnxToBackendRef, ScratchArena, Standard},
     oep::HalVecZnxImpl,
     source::{PublicSeed, Source},
@@ -9,10 +9,10 @@ use poulpy_hal::{
 
 use crate::layouts::operand_degree;
 use crate::{
-    ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
-    encryption::{GGSWEncryptSk, GLWEEncryptSkInternal, GLWEFill},
+    ScratchArenaTakeGLWE,
+    encryption::{GGSWEncryptSk, GLWEEncryptSkInternal, GLWEFill, ggsw::ggsw_encrypt_rows},
     layouts::{
-        GGSWCompressedSeedMut, GGSWInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, compressed::GGSWCompressedToBackendMut,
+        GGSWCompressedSeedMut, GGSWInfos, GLWEInfos, GLWEToBackendRef, LWEInfos, compressed::GGSWCompressedToBackendMut,
         prepared::GLWESecretPreparedToBackendRef,
     },
 };
@@ -41,7 +41,12 @@ pub trait GGSWCompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
 
 impl<BE: Backend + HalVecZnxImpl<Rg>, Rg: Ring> GGSWCompressedEncryptSkReference<BE, Rg> for Module<BE>
 where
-    Self: ModuleN + GLWEEncryptSkInternal<BE, Rg> + GGSWEncryptSk<BE, Rg> + GLWEFill<BE, Rg> + VecZnxCopy<BE, Rg>,
+    Self: ModuleN
+        + GLWEEncryptSkInternal<BE, Rg>
+        + GGSWEncryptSk<BE, Rg>
+        + GLWEFill<BE, Rg>
+        + VecZnxCopy<BE, Rg>
+        + VecZnxDftApply<BE, Rg>,
 {
     fn ggsw_compressed_encrypt_sk_tmp_bytes_reference<A>(&self, infos: &A) -> usize
     where
@@ -49,7 +54,9 @@ where
     {
         let n: usize = operand_degree(self.n(), &[infos.n()]);
         let full_ct = self.vec_znx_bytes_of(n, infos.rank().as_usize() + 1, infos.size());
-        self.ggsw_encrypt_sk_tmp_bytes(infos) + full_ct
+        self.ggsw_encrypt_sk_tmp_bytes(infos)
+            .checked_add(BE::scratch_aligned(full_ct))
+            .expect("compressed GGSW encryption scratch overflow")
     }
 
     fn ggsw_compressed_encrypt_sk_reference<R, P, S>(
@@ -70,7 +77,6 @@ where
             let base2k: usize = res.base2k().into();
             let rank: usize = res.rank().into();
             let cols: usize = rank + 1;
-            let k_digit: usize = res.k_digit().as_usize();
 
             let sk_ref = sk.to_backend_ref();
             let pt_backend = pt.to_backend_ref();
@@ -86,64 +92,26 @@ where
                 "scratch.available() < GGSWCompressedEncryptSk::ggsw_compressed_encrypt_sk_tmp_bytes"
             );
 
-            let mut seeds: Vec<PublicSeed> =
-                vec![PublicSeed::from([0u8; 32]); res.dnum().as_usize() * (res.rank().as_usize() + 1)];
-
-            {
-                let mut res = res.to_backend_mut();
-
-                let scratch = scratch.borrow();
-                let (mut tmp_pt, mut scratch_1) = scratch.take_glwe_plaintext_scratch(&res);
-                let tmp_pt_k = tmp_pt.k().as_usize();
-
-                let mut source = self.public_mask_source(seed_xa);
-
-                for row_i in 0..res.dnum().into() {
-                    scratch_1 = scratch_1.apply_mut(|scratch| {
-                        let mut tmp_pt_backend = tmp_pt.to_backend_mut();
-                        crate::gadget::gglwe_gadget_row_plaintext(
-                            self,
-                            &mut tmp_pt_backend.data,
-                            0,
-                            base2k,
-                            tmp_pt_k,
-                            row_i,
-                            k_digit,
-                            0,
-                            &pt_backend,
-                            0,
-                            scratch,
-                        )
-                    });
-
-                    for col_j in 0..rank + 1 {
-                        // GLWE encrypt of vec_znx_pt into vec_znx_ct
-
-                        let seed = source.new_public_seed();
-
-                        seeds[row_i * cols + col_j] = seed;
-
-                        let tmp_pt_backend = tmp_pt.to_backend_ref();
-                        let base2k = res.base2k().into();
-                        let scratch_full = scratch_1.borrow();
-                        let (mut full_ct, mut scratch_2) = scratch_full.take_glwe_scratch(&res);
-                        self.glwe_fill_mask_from_seed(&mut full_ct, seed);
-                        self.glwe_encrypt_sk_internal(
-                            base2k,
-                            full_ct.k().as_usize(),
-                            &mut full_ct.data,
-                            Some((tmp_pt_backend, col_j)),
-                            sk,
-                            source_xe,
-                            &mut scratch_2,
-                        );
-                        let full_ct_ref = full_ct.to_backend_ref();
-                        let mut ct = res.at_view_mut(row_i, col_j);
-                        self.vec_znx_copy(&mut ct.data, 0, &full_ct_ref.data, 0);
-                    }
-                }
-            };
-
+            let layout = res.ggsw_layout();
+            let mut source = self.public_mask_source(seed_xa);
+            let mut dst = res.to_backend_mut();
+            ggsw_encrypt_rows(self, &layout, &pt_backend, scratch, |row, col, message, work| {
+                let seed = source.new_public_seed();
+                dst.seed_mut()[row * cols + col] = seed;
+                let (mut full_ct, mut rest) = work.borrow().take_glwe_scratch(&layout);
+                self.glwe_fill_mask_from_seed(&mut full_ct, seed);
+                self.glwe_encrypt_sk_internal(
+                    base2k,
+                    full_ct.k().as_usize(),
+                    &mut full_ct.data,
+                    message,
+                    sk,
+                    source_xe,
+                    &mut rest,
+                );
+                self.vec_znx_copy(&mut dst.at_view_mut(row, col).data, 0, &full_ct.to_backend_ref().data, 0);
+            });
+            let seeds = dst.into_inner().seed;
             res.seed_mut().copy_from_slice(&seeds);
             scratch.wipe(self.ggsw_compressed_encrypt_sk_tmp_bytes_reference(res));
         }

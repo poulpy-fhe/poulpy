@@ -8,6 +8,7 @@ pub(crate) mod dot_product;
 pub(crate) mod encoding;
 pub(crate) mod linear_transformation;
 pub(crate) mod mul;
+pub(crate) mod paco;
 pub(crate) mod polynomial_evaluation;
 pub(crate) mod pow2;
 pub(crate) mod replicated;

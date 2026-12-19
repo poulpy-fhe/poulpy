@@ -69,6 +69,11 @@ pub trait BlindRotationKeyPreparedFactory<BRA: BlindRotationAlgo, BE: Backend> {
     ///
     /// For the `BinaryBlock` distribution this also pre-computes the
     /// `X^{a_i}` scalar polynomial products used in the batched CMux loop.
+    ///
+    /// # Panics
+    ///
+    /// Rejects empty keys, mismatched layouts or module degrees and short scratch
+    /// before changing `res` or declaring a monomial.
     fn blind_rotation_key_prepare(
         &self,
         res: &mut BlindRotationKeyPrepared<BE::OwnedBuf, BRA, BE>,

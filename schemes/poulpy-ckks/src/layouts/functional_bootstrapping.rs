@@ -7,15 +7,14 @@
 
 use anyhow::{Result, anyhow, ensure};
 use num_traits::{Float, FloatConst};
-use poulpy_core::api::TransferInto;
 use poulpy_core::layouts::Base2K;
-use poulpy_core::layouts::{GLWEPlaintextAlloc, ModuleCoreAlloc};
+use poulpy_core::layouts::ModuleCoreAlloc;
 use poulpy_hal::layouts::{Backend, HostBytesBackend, HostStaged, Module};
 
 use crate::{
     CKKSInfos, CoeffsMeta,
     eval_lut::{cos_hermite_binary, trig_hermite_lut},
-    layouts::{CKKSPlaintext, CKKSPlaintextOwned, CKKSScalar, masked::encode_host_constants},
+    layouts::{CKKSPlaintextOwned, CKKSScalar, masked::encode_host_constants},
     polynomial::{BSGSPolynomial, CKKSPolynomialEncode, Polynomial, SplitStrategy},
 };
 
@@ -151,16 +150,29 @@ impl EncodedLut<CKKSPlaintextOwned<HostBytesBackend>> {
 
     /// Uploads every encoded coefficient to `module`'s backend while
     /// preserving the LUT kind and message-ratio metadata.
+    ///
+    /// # Panics
+    /// Panics before uploading any coefficient if one exceeds the module degree.
     pub fn transfer_to<BE>(&self, module: &Module<BE>) -> EncodedLut<CKKSPlaintextOwned<BE>>
     where
         BE: Backend + HostStaged,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>,
     {
-        self.map(|pt| {
-            let mut inner = module.glwe_plaintext_alloc_from_infos(&pt.inner);
-            pt.inner.transfer_into(&mut inner);
-            CKKSPlaintext::from_inner(inner, pt.meta())
-        })
+        let polynomial = match &self.kind {
+            EncodedLutKind::General(series) => series,
+            EncodedLutKind::Binary { cos, chain } => {
+                if let Some(chain) = chain {
+                    for pt in chain.steps().iter().chain([chain.last()]) {
+                        pt.check_transfer_degree(module.max_n());
+                    }
+                }
+                cos
+            }
+        };
+        for pt in polynomial.baby_steps().iter().flatten() {
+            pt.check_transfer_degree(module.max_n());
+        }
+        self.map(|pt| pt.transfer_to(module))
     }
 }
 

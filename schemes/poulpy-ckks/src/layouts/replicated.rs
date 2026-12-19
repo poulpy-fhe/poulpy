@@ -1,6 +1,7 @@
 //! Linear maps and conversions of a replicated slot layout, the
 //! small-batch scheme of [ePrint 2026/2513](https://eprint.iacr.org/2026/2513)
 //! (see `docs/guides/replicated.md`).
+use crate::api::EncodingRole;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, ensure};
@@ -17,9 +18,7 @@ use poulpy_hal::{
 use crate::{
     CKKSCtBounds, CKKSLayout, CKKSModuleInfos, CoeffsMeta, ReplicatedLayout, SlotLayout,
     api::{CKKSEncodingOps, CKKSEncodingScalar, CKKSInnerSumOps, CKKSLinearTransformationOps},
-    encoding::linear_transformation::{
-        ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_tmp_bytes, period_degree,
-    },
+    encoding::linear_transformation::{ckks_linear_transformation_encode_tmp_bytes, encode_diagonals_with_role, period_degree},
     layouts::{
         CKKSLinearTransformationAlloc, CKKSPlaintextOwned, ComplexDiagonals,
         dft::{DftScalar, charge_factor_keys, charge_key},
@@ -305,7 +304,16 @@ where
     let diagonals = &factor.diagonals;
     let strategy = factor_schedule(diagonals.galois(), diagonals.slots(), factor.fitted_giant_step, None).strategy;
     let coeffs_meta = factor_coeffs_meta(diagonals, factor.log_delta_diag, factor.shaped.then_some(layout));
-    ckks_linear_transformation_encode_from_diagonals(module, base2k, coeffs_meta, diagonals, strategy, false, scratch)
+    encode_diagonals_with_role(
+        module,
+        base2k,
+        coeffs_meta,
+        diagonals,
+        strategy,
+        false,
+        EncodingRole::CONSTANT,
+        scratch,
+    )
 }
 
 /// The metadata of a factor of `diagonals` at scale `2^log_delta`: a budget of the bits of its largest weight, a sign and

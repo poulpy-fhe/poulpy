@@ -334,12 +334,19 @@ impl Noise {
     }
 }
 
+const UNIFORM_RADIX: std::ops::RangeInclusive<usize> = 1..=62;
+
+/// Whether uniform sampling supports this radix and precision, independent of storage.
+pub fn valid_uniform_precision(base2k: usize, k: usize) -> bool {
+    UNIFORM_RADIX.contains(&base2k) && k > 0
+}
+
 /// Refuses, before any write and before `source` is read, a call `vec_znx_fill_uniform_source(base2k, k, res, res_col,
 /// source)` outside its domain, in this order: a radix `base2k` outside `1..=62`, a zero precision `k`, a precision
 /// past the limbs of `res`, and a column outside `res`. Every implementation of `vec_znx_fill_uniform_source` calls it
 /// first.
 pub fn check_fill_uniform(base2k: usize, k: usize, res: &impl VecZnxInfos, res_col: usize) {
-    assert!((1..=62).contains(&base2k), "uniform fill radix must be in 1..=62");
+    assert!(UNIFORM_RADIX.contains(&base2k), "uniform fill radix must be in 1..=62");
     assert!(k > 0, "uniform fill precision must be positive");
     assert!(
         k.div_ceil(base2k) <= res.size(),

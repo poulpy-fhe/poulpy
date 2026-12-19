@@ -26,6 +26,9 @@
 //!   such as addition, subtraction, bitwise logic, and shifts over `u32` are
 //!   provided out of the box, evaluated bit-by-bit through GGSW-based CMux
 //!   gates.
+use poulpy_core::layouts::LWEInfos;
+use poulpy_hal::sampling::valid_uniform_precision;
+
 pub mod bdd_arithmetic;
 pub mod blind_rotation;
 pub mod circuit_bootstrapping;
@@ -36,3 +39,10 @@ mod delegates;
 pub mod oep;
 pub mod reference;
 pub use api::*;
+
+pub(crate) fn check_mask_precision(infos: &impl LWEInfos) {
+    assert!(
+        valid_uniform_precision(infos.base2k().as_usize(), infos.k().as_usize()),
+        "invalid uniform mask radix or precision"
+    );
+}

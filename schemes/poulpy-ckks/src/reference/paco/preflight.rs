@@ -3,6 +3,9 @@
 //! Everything here inspects layouts, keys, and plans without mutating a ciphertext: conservative per-branch scratch bounds, the public tmp-bytes entry point, the branch-schedule arithmetic, and the encapsulation-key checks.
 //! The concurrency-bearing branch drivers live in [`parallel`](super::parallel); keeping them free of validation logic keeps that code independently reviewable.
 use crate::SlotLayout;
+use crate::oep::CKKSCopyImpl;
+use crate::oep::CKKSPaCoCoeffEncodingImpl;
+use poulpy_core::oep::GLWERotateImpl;
 
 use crate::layouts::CKKSCiphertextOwned;
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand, invalid_operand};
@@ -27,7 +30,7 @@ use crate::layouts::paco::{
 use crate::{
     CKKSCtBounds, CKKSInfos, CKKSLayout,
     api::{
-        CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSDotProductOps, CKKSInnerSumOps, CKKSLinearTransformationOps,
+        CKKSAddOps, CKKSConjugateOps, CKKSCopyOps, CKKSDotProductOps, CKKSInnerSumOps, CKKSLinearTransformationOps, CKKSPaCoOps,
         CKKSPaCoScalar, CKKSSubOps,
     },
     oep::CKKSEncodingImpl,
@@ -101,6 +104,35 @@ where
         .map_err(Into::into)
 }
 
+/// Scratch for one public branch encoding, including the rotated ciphertext when its shift is nonzero.
+pub fn paco_branch_encodings_tmp_bytes<BE, F, Src>(
+    module: &Module<BE>,
+    input: &Src,
+    context: &PaCoContext<BE, F>,
+    shifted: bool,
+) -> Result<usize>
+where
+    BE: CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
+    Src: CKKSCtBounds,
+    F: CKKSPaCoScalar,
+{
+    BE::ckks_paco_branch_coeff_encodings_tmp_bytes(module, input, context, shifted)
+}
+
+fn encoding_bound(query: impl Fn(bool) -> Result<usize>) -> Result<usize> {
+    Ok(query(false)?.max(query(true)?))
+}
+
+#[test]
+fn test_paco_encoding_bound() {
+    for larger in [false, true] {
+        assert_eq!(
+            encoding_bound(|shifted| Ok(if shifted == larger { 128 } else { 64 })).unwrap(),
+            128
+        );
+    }
+}
+
 /// Computes a conservative scratch bound for one shifted branch on `input` after
 /// the common runtime layouts have been validated: the shifted input, the
 /// accumulator and the temporary it carves, and its largest stage.
@@ -139,17 +171,12 @@ where
         max_size: working_k.div_ceil(canonical.base2k().as_usize()),
         meta: canonical.meta(),
     };
-    let beta_k = plan
-        .log_delta_bsk()
-        .checked_add(plan.log_beta_budget())
-        .context("PaCo coefficient-encoding torus width overflows usize")?;
     let degree = u32::try_from(plan.n()).context("PaCo degree does not fit the layout type")?;
-    let beta_k = u32::try_from(beta_k).context("PaCo coefficient-encoding width does not fit the layout type")?;
     let beta_layout = CKKSLayout {
         glwe_layout: poulpy_core::layouts::GLWELayout {
             n: Degree(degree),
             base2k: context.base2k(),
-            k: TorusPrecision(beta_k),
+            k: plan.beta_width().into(),
             rank: Rank(1),
         },
         meta: GLWEPlaintextMeta {
@@ -214,10 +241,7 @@ where
         .max(module.ckks_add_tmp_bytes(branch_layout.size()))
         .max(module.ckks_sub_tmp_bytes(branch_layout.size()))
         .max(module.ckks_copy_tmp_bytes(&branch_layout, &branch_layout))
-        .max(module.ckks_copy_tmp_bytes(output, &branch_layout))
-        .max(module.ckks_copy_tmp_bytes(input, input))
-        .max(module.ckks_copy_tmp_bytes(&structured, &structured))
-        .max(module.glwe_rotate_tmp_bytes());
+        .max(module.ckks_copy_tmp_bytes(output, &branch_layout));
 
     // The transforms run through `ckks_linear_transformation_eval_self_assign`, each on its own schedule, with a
     // key per rotation.
@@ -255,25 +279,18 @@ where
             ));
         }
     }
-    required = required
-        .max(BE::ckks_paco_coeff_encodings_tmp_bytes::<F, _>(module, context, input)?)
-        .max(BE::ckks_paco_coeff_encodings_tmp_bytes::<F, _>(module, context, &structured)?);
-
-    // The shifted input, the accumulator and the temporary coexist through the whole branch.
-    let work = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&branch_work_layout(
-        context.plan().n(),
-        canonical.base2k(),
-        working_k,
-    )?));
-    let shifted = module
-        .glwe_bytes_of_from_infos(input)
-        .max(module.glwe_bytes_of_from_infos(&structured));
-    BE::scratch_aligned(shifted)
-        .checked_add(work)
-        .and_then(|bytes| bytes.checked_add(work))
+    // The branch holds its shifted input only until the four encodings are ready.
+    let encode = encoding_bound(|shifted| module.ckks_paco_branch_coeff_encodings_tmp_bytes(input, context, shifted))?.max(
+        encoding_bound(|shifted| module.ckks_paco_branch_coeff_encodings_tmp_bytes(&structured, context, shifted))?,
+    );
+    let work =
+        BE::scratch_aligned(module.glwe_bytes_of_from_infos(&branch_work_layout(plan.n(), canonical.base2k(), working_k)?));
+    let evaluate = work
+        .checked_mul(2)
         .and_then(|bytes| bytes.checked_add(required))
-        .context("PaCo branch scratch size overflows usize")
-        .map_err(Into::into)
+        .context("PaCo branch scratch size overflows usize")?;
+    // A fused input encoder can avoid the in-place rotation still used to recombine outputs.
+    Ok(encode.max(evaluate).max(module.glwe_rotate_tmp_bytes()))
 }
 
 /// [`branch_tmp_bytes_validated`] of the sequential driver, which carves its branch output, of `output`'s layout,
@@ -416,46 +433,6 @@ where
         scratch.available(),
     );
     Ok((output_meta, direct))
-}
-
-/// Branch schedule for an input at `log_sparsity`: the number of branches
-/// `kappa` and the coefficient stride between them.
-///
-/// A ciphertext at `log_sparsity = s` carries `M(X^(2^s))`, so its live
-/// coefficients are the `N/2^s` multiples of `2^s`. One branch refreshes `C`
-/// coefficient classes at gap `N/C` from position 0, and branch `b` is
-/// evaluated on the input pre-rotated by `-b*stride`, so `kappa` branches
-/// cover the multiples of `stride = N/(kappa*C)`. Taking
-/// `kappa = N/(C*2^s)` makes that stride exactly `2^s`: every live
-/// coefficient is refreshed once, and no branch spends work on a coefficient
-/// the sparsity guarantees is zero.
-pub(super) fn branch_schedule<BE: Backend, F: CKKSPaCoScalar>(
-    op: &'static str,
-    context: &PaCoContext<BE, F>,
-    log_sparsity: usize,
-) -> Result<(usize, usize)> {
-    let (n, c) = (context.plan().n(), context.plan().c());
-    let stride = u32::try_from(log_sparsity).ok().and_then(|log| 1usize.checked_shl(log));
-    let live = stride.and_then(|stride| c.checked_mul(stride)).filter(|&live| live <= n);
-    let (Some(stride), Some(live)) = (stride, live) else {
-        let coefficients = stride.map_or(0, |stride| n / stride);
-        return Err(invalid_operand(
-            op,
-            format!(
-                "PaCo input at log_sparsity={log_sparsity} has {coefficients} live coefficients, fewer than the plan's C={c} classes"
-            ),
-        ));
-    };
-    ckks_ensure!(
-        n.is_multiple_of(live),
-        "PaCo C*2^log_sparsity={live} must divide the ring degree {n}"
-    );
-    let kappa = n / live;
-    ckks_ensure!(
-        kappa.is_power_of_two(),
-        "PaCo branch count N/(C*2^log_sparsity)={kappa} is not a power of two"
-    );
-    Ok((kappa, stride))
 }
 
 pub(super) fn checked_branch_shift(branch: usize, stride: usize) -> Result<i64> {

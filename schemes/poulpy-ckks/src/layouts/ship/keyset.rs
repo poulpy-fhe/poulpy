@@ -8,19 +8,20 @@
 //! the backend-ready [`ShipKeysPrepared`] with the masks prepared as the left
 //! operands of [`ckks_dot_product_prepared_pt`](crate::api::CKKSDotProductOps::ckks_dot_product_prepared_pt).
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use poulpy_core::{Distribution, GetDistribution, GetDistributionMut};
 use poulpy_core::{
     GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, TransferInto,
     api::{
-        GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory,
+        GLWEAutomorphismKeyPreparedFactory, GLWEPlaintextBytesOf, GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory,
         GLWETensorKeyPreparedFactory,
     },
     layouts::{
-        Base2K, GGLWEInfos, GGLWEToBackendRef, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
+        Base2K, Degree, GGLWEInfos, GGLWEToBackendRef, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
         GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWESecret, GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKey,
         GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey, GLWETensorKeyAlloc,
         GLWETensorKeyLayout, GLWETensorKeyPrepared, GLWEToBackendRef, GetGaloisElement, LWEInfos, ModuleCoreAlloc, Rank,
+        TorusPrecision,
     },
 };
 use poulpy_hal::AlignedBuf;
@@ -34,12 +35,15 @@ use poulpy_hal::{
 };
 
 use crate::{
-    CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SlotLayout,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncryptOps, CKKSLeftOperandPreparedFactory, CKKSShipScalar},
+    CKKSCtBounds, CKKSInfos, CKKSLayout, GLWEPlaintextMeta, Scale, SlotLayout,
+    api::{CKKSEncryptOps, CKKSLeftOperandPreparedFactory, CKKSShipScalar},
     encoding::ship::masks::ship_mask_slot_vectors,
     layouts::{
-        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSLeftOperandPrepared, CKKSPlaintextAlloc, CKKSPlaintextOwned,
+        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSEncodingBuffer, CKKSLeftOperandPrepared,
+        ScratchArenaTakeCKKSEncodingBuffer, ScratchArenaTakeCKKSPlaintext, plaintext::quantize_coefficient,
+        upload_into_encoding_buffer,
     },
+    oep::CKKSEncodingImpl,
     znx_automorphism_host,
 };
 
@@ -372,16 +376,7 @@ where
     let mut sk_out = module.glwe_secret_alloc_from_infos(&sk_out_host);
     sk_out_host.transfer_into(&mut sk_out);
 
-    let ksk_infos = GLWESwitchingKeyLayout {
-        n,
-        base2k,
-        dnum: k_ct.div_ceil(k_digit).into(),
-        k_aux: k_digit.into(),
-        rank_in: Rank(2),
-        rank_out: Rank(1),
-        k_digit: k_digit.into(),
-        k_offset: poulpy_core::layouts::TorusPrecision(0),
-    };
+    let ksk_infos = switching_layout(n, base2k, Rank(2), k_ct, k_digit);
     let mut key = module.glwe_switching_key_alloc_from_infos(&ksk_infos);
     module.glwe_switching_key_encrypt_sk(&mut key, &sk_in, &sk_out, source_xe, source_xa, scratch);
     wipe_secret(&mut sk_in_host);
@@ -389,6 +384,80 @@ where
     wipe_secret(&mut sk_in);
     wipe_secret(&mut sk_out);
     Ok(HMuxRotKey { key, gal_el })
+}
+
+fn switching_layout(n: Degree, base2k: Base2K, rank_in: Rank, k_ct: usize, k_digit: usize) -> GLWESwitchingKeyLayout {
+    GLWESwitchingKeyLayout {
+        n,
+        base2k,
+        dnum: k_ct.div_ceil(k_digit).into(),
+        k_aux: k_digit.into(),
+        rank_in,
+        rank_out: Rank(1),
+        k_digit: k_digit.into(),
+        k_offset: TorusPrecision(0),
+    }
+}
+
+fn mask_layout(plan: &ShipPlan, base2k: Base2K) -> Result<GLWELayout> {
+    // At radix two the centered digits cannot encode a positive selector.
+    ensure!((2..=62).contains(&base2k.as_usize()), "SHIP base2k must be in [2, 62]");
+    let k = plan
+        .checked_raised_k(base2k.as_usize())
+        .and_then(|k| u32::try_from(k).ok())
+        .context("SHIP raised precision exceeds the layout width")?;
+    Ok(GLWELayout {
+        n: plan.n().into(),
+        base2k,
+        k: k.into(),
+        rank: Rank(1),
+    })
+}
+
+/// Check the rank before deriving the tensor key's input pair count and the
+/// digit sizes before computing the key's total precision.
+fn key_coverage(mask: &GLWELayout, key: &impl GGLWEInfos) -> Result<TorusPrecision> {
+    ensure!(
+        key.n() == mask.n
+            && key.base2k() == mask.base2k
+            && key.rank_out() == Rank(1)
+            && key.rank_in() == Rank(1)
+            && key.k_offset() == TorusPrecision(0),
+        "SHIP key layout does not match the plan"
+    );
+    let key = key.gglwe_layout();
+    ensure!(
+        key.k_digit.0 > 0
+            && key.k_aux >= key.k_digit
+            && key
+                .dnum
+                .0
+                .checked_mul(key.k_digit.0)
+                .and_then(|k| k.checked_add(key.k_aux.0))
+                .is_some(),
+        "invalid SHIP key digit size or precision"
+    );
+    Ok(key.max_input_k())
+}
+
+/// The first tensor product consumes the unmasked leaf at the raised precision.
+/// The deepest masked leaf loses one scale to masking and one per tree level.
+fn validate_evaluation_keys(
+    plan: &ShipPlan,
+    mask: &GLWELayout,
+    tensor: &impl GGLWEInfos,
+    conjugation: &impl GGLWEInfos,
+) -> Result<()> {
+    ensure!(
+        key_coverage(mask, tensor)? >= mask.k,
+        "SHIP tensor key does not cover the raised precision"
+    );
+    let root_k = mask.k.as_usize() - (plan.tree_depth() + 1) * plan.log_delta_work();
+    ensure!(
+        key_coverage(mask, conjugation)?.as_usize() >= root_k,
+        "SHIP conjugation key does not cover the product tree root"
+    );
+    Ok(())
 }
 
 /// Zeroes `values` through volatile writes, which the compiler keeps although the buffer is dropped next.
@@ -410,14 +479,75 @@ fn wipe_secret<D: HostDataMut, W: ZnxWord>(sk: &mut GLWESecret<D, W>) {
 // i64>`), so the material it uploads carries that backend's word. Because it
 // returns `Self`, the word cannot be constrained per-method and lands here.
 impl<D: Data> ShipKeySet<D, i64> {
+    /// Scratch for [`Self::generate`], including the selected mask and key encryptions.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unsupported degree or radix, an unrepresentable selector scale,
+    /// a mismatched key layout, insufficient key coverage or an unusable mux digit size.
+    pub fn generate_tmp_bytes<BE, F>(
+        module: &Module<BE>,
+        plan: &ShipPlan,
+        base2k: Base2K,
+        layout: &ShipKeysLayout,
+    ) -> Result<usize>
+    where
+        BE: Backend<OwnedBuf = D>,
+        F: CKKSShipScalar,
+        Module<BE>:
+            GLWESwitchingKeyEncryptSk<BE> + GLWEAutomorphismKeyEncryptSk<BE> + GLWETensorKeyEncryptSk<BE> + CKKSEncryptOps<BE>,
+    {
+        let b2k = base2k.as_usize();
+        ensure!(
+            (BE::MIN_DEGREE..=module.n()).contains(&plan.n()),
+            "SHIP plan degree is not served by the module"
+        );
+        let mask = mask_layout(plan, base2k)?;
+        let n = mask.n;
+        // The inverse transform of a zero-one selector has magnitude at most one.
+        ensure!(
+            quantize_coefficient(F::one(), plan.log_delta_work(), mask.k.as_usize()).is_some(),
+            "SHIP selector scale cannot represent one"
+        );
+        validate_evaluation_keys(plan, &mask, &layout.tensor_key, &layout.conjugation_key)?;
+        let d2s = switching_layout(n, base2k, Rank(1), b2k, b2k);
+        let encryption = module.ckks_encrypt_sk_tmp_bytes(&CKKSLayout {
+            glwe_layout: mask,
+            meta: GLWEPlaintextMeta::default(),
+        });
+        let selector = BE::scratch_aligned(module.glwe_plaintext_bytes_of_from_infos(&mask))
+            .checked_add(CKKSEncodingBuffer::<D, F>::bytes_of(plan.n()).max(encryption))
+            .context("SHIP selector scratch size overflows usize")?;
+        let mut bytes = selector
+            .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&d2s))
+            .max(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&layout.tensor_key))
+            .max(module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&layout.conjugation_key));
+        if plan.mux_candidates() > 1 {
+            let digit = layout.mux_dsize.checked_mul(b2k).unwrap_or(0);
+            ensure!(
+                digit > 0 && mask.k.as_usize().div_ceil(digit) < u32::MAX as usize / digit,
+                "invalid SHIP mux digit size"
+            );
+            let mux = switching_layout(n, base2k, Rank(2), mask.k.as_usize(), digit);
+            bytes = bytes.max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&mux));
+        }
+        Ok(bytes)
+    }
+
     /// Generates the full SHIP key set for `sk_dense_host` and the sparse
     /// support of `spec`.
     ///
     /// Key generation is host-side (mux input/output secrets are permuted host
     /// polynomials); the masks are encoded and encrypted through the module's
     /// backend-resident CKKS operations at working scalar precision `F`.
-    /// `scratch` must hold the largest of the key-encrypt, mask-encrypt, and
-    /// slot-encode scratch requirements.
+    /// The caller provides one source for errors and one for masks. The operation
+    /// encrypts selectors in support order, followed by their mux groups, then
+    /// the dense-to-sparse, tensor and conjugation keys. It wipes its scratch budget.
+    ///
+    /// # Errors
+    ///
+    /// The refusals of [`Self::generate_tmp_bytes`], a mismatched secret or
+    /// support, and a short arena precede any scratch write or source draw.
     #[allow(clippy::too_many_arguments)]
     pub fn generate<BE, F>(
         module: &Module<BE>,
@@ -432,7 +562,7 @@ impl<D: Data> ShipKeySet<D, i64> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<Self>
     where
-        BE: HostStaged + Backend<OwnedBuf = D>,
+        BE: HostStaged + Backend<OwnedBuf = D> + CKKSEncodingImpl<F>,
         D: HostDataRef + HostDataMut,
         F: CKKSShipScalar,
         Module<BE>: GLWESwitchingKeyEncryptSk<BE>
@@ -441,11 +571,8 @@ impl<D: Data> ShipKeySet<D, i64> {
             + GLWESecretPreparedFactory<BE>
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + CKKSCiphertextAlloc<BE>
-            + CKKSPlaintextAlloc<BE>
-            + CKKSEncryptOps<BE>
-            + CKKSEncodingOps<BE, F>,
+            + CKKSEncryptOps<BE>,
         CKKSCiphertextOwned<BE>: GLWEToBackendRef<BE>,
-        CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE>,
     {
         let n = sk_dense_host.n();
         ensure!(
@@ -459,14 +586,26 @@ impl<D: Data> ShipKeySet<D, i64> {
             "SHIP dense secret must have rank 1, got {}",
             sk_dense_host.rank()
         );
-        let b2k = base2k.as_usize();
-        ensure!((1..63).contains(&b2k), "SHIP base2k must be in [1, 63), got {b2k}");
+        ensure!(*sk_dense_host.dist() != Distribution::NONE, "SHIP dense secret is unset");
+        ensure!(
+            spec.support().len() == plan.sparse_hamming_weight()
+                && spec
+                    .support()
+                    .iter()
+                    .enumerate()
+                    .all(|(slot, &(j, _))| j < plan.n() && spec.offset(plan, slot) <= 2 * plan.window()),
+            "SHIP sparse support does not match the plan"
+        );
+        let bytes = Self::generate_tmp_bytes::<BE, F>(module, plan, base2k, layout)?;
+        ensure!(scratch.available() >= bytes, "insufficient SHIP key generation scratch");
 
+        let b2k = base2k.as_usize();
         let m = plan.half_n();
         let h = plan.sparse_hamming_weight();
         let theta = plan.theta();
         let bases = plan.mux_bases();
-        let kk = plan.raised_k(b2k);
+        let mask_infos = mask_layout(plan, base2k)?;
+        let kk = mask_infos.k.as_usize();
         let ld = plan.log_delta_work();
         let mask_meta = GLWEPlaintextMeta {
             scale: Scale::Log(ld),
@@ -483,26 +622,27 @@ impl<D: Data> ShipKeySet<D, i64> {
         let mut sk_sparse = module.glwe_secret_alloc_from_infos(&sk_sparse_host);
 
         // Every secret copy is wiped after the keys, on every return.
-        let keys = (|| -> Result<Self> {
+        let keys = scratch.with_wipe(bytes, |scratch| -> Result<Self> {
             let mut index_keys = Vec::with_capacity(h);
             for (slot, &(j, s_j)) in spec.support().iter().enumerate() {
                 let u = spec.offset(plan, slot);
 
                 let mut encrypt_masks = |omega2: bool| -> Result<Vec<CKKSCiphertextOwned<BE>>> {
+                    let (mut pt, mut work) = scratch
+                        .borrow()
+                        .take_ckks_plaintext_scratch::<_, Standard>(&mask_infos, mask_meta);
                     ship_mask_slot_vectors::<F>(plan, slot, j, s_j, u, omega2)
-                        .into_iter()
-                        .map(|re| {
-                            let im = vec![F::zero(); m];
-                            let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(m, base2k, kk.into());
-                            pt.set_meta_checked(mask_meta)?;
-                            module.ckks_encode_slots_host_into(&mut pt, &re, &im, scratch)?;
-                            let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos(&GLWELayout {
-                                n,
-                                base2k,
-                                k: kk.into(),
-                                rank: Rank(1),
-                            });
-                            module.ckks_encrypt_sk(&mut ct, &pt, &sk_dense_prepared, source_xe, source_xa, scratch)?;
+                        .map(|mask| {
+                            // Selectors depend on the sparse secret. Use the backend materializer
+                            // directly so they never enter the public declaration stream.
+                            work.scope(|arena| {
+                                let (mut slots, _) = arena.take_ckks_encoding_buffer_scratch::<F>(plan.n());
+                                slots.disposable();
+                                upload_into_encoding_buffer::<BE, F, _>(&mut slots, mask);
+                                BE::ckks_materialize_slots_into(module, &mut pt, &mut slots)
+                            })?;
+                            let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos(&mask_infos);
+                            module.ckks_encrypt_sk(&mut ct, &pt, &sk_dense_prepared, source_xe, source_xa, &mut work)?;
                             Ok(ct)
                         })
                         .collect()
@@ -540,16 +680,7 @@ impl<D: Data> ShipKeySet<D, i64> {
             // object encrypted under the sparse secret.
             spec.fill_glwe_secret(plan, &mut sk_sparse_host)?;
             sk_sparse_host.transfer_into(&mut sk_sparse);
-            let d2s_infos = GLWESwitchingKeyLayout {
-                n,
-                base2k,
-                dnum: 1usize.into(),
-                k_aux: b2k.into(),
-                rank_in: Rank(1),
-                rank_out: Rank(1),
-                k_digit: b2k.into(),
-                k_offset: poulpy_core::layouts::TorusPrecision(0),
-            };
+            let d2s_infos = switching_layout(n, base2k, Rank(1), b2k, b2k);
             let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&d2s_infos);
             module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, &sk_dense, &sk_sparse, source_xe, source_xa, scratch);
 
@@ -570,7 +701,7 @@ impl<D: Data> ShipKeySet<D, i64> {
                 tensor_key,
                 conjugation_key,
             )
-        })();
+        });
         wipe_secret(&mut sk_sparse_host);
         wipe_secret(&mut sk_sparse);
         wipe_secret(&mut sk_dense);
@@ -591,7 +722,9 @@ fn validate_material<D: Data, W: ZnxWord>(
     let plan = &parameters.plan;
     let n = plan.n();
     let base2k = parameters.base2k;
-    let kk = plan.raised_k(base2k);
+    let mask = mask_layout(plan, base2k.into())?;
+    let kk = mask.k.as_usize();
+    validate_evaluation_keys(plan, &mask, tensor_key, conjugation_key)?;
     let bases = plan.mux_bases();
     let mask_count = 4 * plan.theta();
 
@@ -662,22 +795,9 @@ fn validate_material<D: Data, W: ZnxWord>(
         "SHIP dense -> sparse key layout does not match the plan"
     );
     ensure!(
-        tensor_key.n().as_usize() == n && tensor_key.base2k().as_usize() == base2k,
-        "SHIP tensor key layout does not match the plan"
-    );
-    ensure!(
-        conjugation_key.n().as_usize() == n && conjugation_key.base2k().as_usize() == base2k,
-        "SHIP conjugation key layout does not match the plan"
-    );
-    ensure!(
         conjugation_key.p() == -1,
         "SHIP conjugation key must use Galois element -1, got {}",
         conjugation_key.p()
-    );
-    ensure!(
-        tensor_key.k().as_usize() >= kk,
-        "SHIP tensor key width {} is narrower than the raised precision {kk}",
-        tensor_key.k()
     );
     Ok(())
 }

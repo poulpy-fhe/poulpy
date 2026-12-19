@@ -28,6 +28,11 @@ where
     /// The three sub-key components are encrypted in order: ATK, BRK, TSK.
     /// Scratch is reused across sub-key encryptions. The BRK phase also retains
     /// a prepared GLWE secret, included in its advertised peak requirement.
+    ///
+    /// # Panics
+    ///
+    /// Rejects inconsistent key layouts, invalid mask precision, incompatible secrets
+    /// and short scratch before any key write, scratch write or random draw.
     #[allow(clippy::too_many_arguments)]
     fn circuit_bootstrapping_key_encrypt_sk<S0, S1>(
         &self,

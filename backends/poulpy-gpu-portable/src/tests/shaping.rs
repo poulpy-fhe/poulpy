@@ -12,19 +12,21 @@ type BE = crate::NTT4x30Gpu<Runtime>;
 
 fn correction<R: Ring>(module: &Module<BE>, profile: &ShapingProfile<R>, lambda: usize, replay: bool) {
     let n = module.n();
-    let values: Vec<i64> = (0..n)
+    let mut values: Vec<i64> = (0..n)
         .map(|i| {
             let word = (i as u64 + 3).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(i as u32);
             (word as i64) >> (64 - lambda)
         })
         .collect();
+    values[0] = i64::MAX;
+    values[1] = -i64::MAX;
     let mut h = vec![0; n];
     let mut gh = vec![0; n];
     profile.shaped_multiple_host(lambda, &values, &mut h, &mut gh);
     let carry: Vec<i64> = values
         .iter()
         .zip(gh)
-        .map(|(&c, gh)| (c - gh) >> lambda)
+        .map(|(&c, gh)| ((i128::from(c) - i128::from(gh)) >> lambda) as i64)
         .chain(values.iter().map(|&c| -c))
         .collect();
     let low = VecZnx::<_, i64, R>::from_data(BE::from_host_bytes(bytemuck::cast_slice(&values)), n, 1, 1);

@@ -10,7 +10,7 @@ use crate::{
         CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared,
     },
 };
-use poulpy_core::test_suite::with_scratch;
+use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{
     LWEEncryptSk, TransferInto,
     api::{
@@ -206,10 +206,29 @@ where
         let mut input_test = module_test.lwe_alloc_from_infos(&lwe_infos);
         input_ref.transfer_into(&mut input_test);
         for extension in [0, 3] {
-            let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert_panics_with("extension_factor must be a non-zero power of two", || {
                 key_test.prepare_to_constant(module_test, 1, extension, &output)
-            }));
-            assert!(rejected.is_err(), "plan accepted a non-power-of-two extension");
+            });
+        }
+        assert_panics_with("circuit-bootstrap LUT domain exceeds the available polynomial domain", || {
+            key_test.prepare_to_constant(module_test, n.ilog2() as usize - 1, 1, &output)
+        });
+        if rank == 1 {
+            // The first row fits before the 16-bit alignment shift, then exceeds i64.
+            let mut scaled = layout;
+            scaled.brk_layout.base2k = 20usize.into();
+            scaled.brk_layout.k_aux = 26usize.into();
+            scaled.tsk_layout.dnum = 10usize.into();
+            let key = module_test.circuit_bootstrapping_key_prepared_alloc_from_infos(&scaled);
+            let wide = GGSWLayout {
+                base2k: 16usize.into(),
+                k_digit: 16usize.into(),
+                dnum: 4usize.into(),
+                ..output
+            };
+            let message = "LUT coefficient overflow after alignment to the blind rotation radix";
+            assert_panics_with(message, || key.prepare_to_constant(module_test, 2, 1, &wide));
+            assert_panics_with(message, || key.prepare_to_exponent(module_test, 1, 2, 1, &wide));
         }
         for extension in [1, 2] {
             for gap in [None, Some(n.ilog2() as usize - 1), Some(1)] {
@@ -264,6 +283,20 @@ where
                         ),
                     };
                     actual = fixture_ggsw(module_test, &output, 43);
+                    if !legacy && bytes > 0 {
+                        let before = snapshot_ggsw::<BT, _>(&actual);
+                        assert_refuses_before_scratch::<BT>(
+                            bytes - 1,
+                            "insufficient circuit-bootstrapping scratch",
+                            |s| match gap {
+                                None => key_test.execute_to_constant(module_test, 1, extension, &mut actual, &input_test, s),
+                                Some(gap) => {
+                                    key_test.execute_to_exponent(module_test, gap, 1, extension, &mut actual, &input_test, s)
+                                }
+                            },
+                        );
+                        assert_eq!(before, snapshot_ggsw::<BT, _>(&actual));
+                    }
                     with_scratch::<BT, _>(bytes, |s| match gap {
                         None => key_test.execute_to_constant(module_test, 1, extension, &mut actual, &input_test, s),
                         Some(gap) => key_test.execute_to_exponent(module_test, gap, 1, extension, &mut actual, &input_test, s),
