@@ -38,11 +38,13 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
             + CKKSRoundOps<BE, Rg>,
     {
         let plain = |infos: &GLWELayout| {
+            let nested = self
+                .glwe_encrypt_sk_tmp_bytes(infos)
+                .max(self.vec_znx_lsh_tmp_bytes(infos.size()))
+                .max(self.vec_znx_rsh_tmp_bytes(infos.size()));
             BE::scratch_aligned(self.glwe_plaintext_bytes_of_from_infos(infos))
-                + self
-                    .glwe_encrypt_sk_tmp_bytes(infos)
-                    .max(self.vec_znx_lsh_tmp_bytes(infos.size()))
-                    .max(self.vec_znx_rsh_tmp_bytes(infos.size()))
+                .checked_add(nested)
+                .expect("CKKS encryption scratch overflow")
         };
         let layout = CKKSLayout {
             glwe_layout: ct_infos.glwe_layout(),
@@ -53,7 +55,8 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
         wide.glwe_layout.k = (ct_infos.k().as_usize() + MAX_PASS_BITS).into();
         plain(&layout.glwe_layout).max(
             BE::scratch_aligned(self.glwe_bytes_of_from_infos(&wide.glwe_layout))
-                + plain(&wide.glwe_layout).max(self.ckks_round_tmp_bytes(&layout, &wide)),
+                .checked_add(plain(&wide.glwe_layout).max(self.ckks_round_tmp_bytes(&layout, &wide)))
+                .expect("CKKS encryption scratch overflow"),
         )
     }
 

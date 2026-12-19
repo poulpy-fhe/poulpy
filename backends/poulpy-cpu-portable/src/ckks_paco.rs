@@ -18,7 +18,7 @@ use poulpy_ckks::{
     api::{CKKSEncodingOps, CKKSPaCoScalar},
     encoding::ckks_paco_coeff_encodings_host,
     layouts::{CKKSPlaintextOwned, PaCoPlan},
-    oep::{CKKSEncodingImpl, validate_paco_input},
+    oep::{CKKSEncodingImpl, validate_paco_encoding, validate_paco_input},
 };
 use poulpy_core::{
     GLWEBytesOf, GLWENormalize, ScratchArenaTakeGLWE,
@@ -34,7 +34,9 @@ where
     Module<BE>: GLWEBytesOf<BE> + GLWENormalize<BE>,
     A: GLWEInfos,
 {
-    BE::scratch_aligned(module.glwe_bytes_of_from_infos(&ct.glwe_layout())) + module.glwe_normalize_tmp_bytes()
+    BE::scratch_aligned(module.glwe_bytes_of_from_infos(&ct.glwe_layout()))
+        .checked_add(module.glwe_normalize_tmp_bytes())
+        .expect("PaCo coefficient encoding scratch overflow")
 }
 
 /// Runs the scheme-defining [`ckks_paco_coeff_encodings_host`] with the prepared
@@ -43,7 +45,7 @@ where
 /// in scratch, including when only the last live limb has discarded bits.
 /// A canonical input is read in place.
 ///
-/// Returns an error for incompatible degree/rank/radix metadata, a scale
+/// Returns an error for a plan without an evaluation schedule, incompatible degree/rank/radix metadata, a scale
 /// above the ciphertext's width, an arena below
 /// [`paco_coeff_encodings_staged_tmp_bytes`], non-representable
 /// coefficients, or a failed encoding.
@@ -70,6 +72,7 @@ where
     if ct_ref.is_canonical() {
         return ckks_paco_coeff_encodings_host::<BE, _, F>(module, base2k, &ct_ref, plan);
     }
+    validate_paco_encoding(module, plan, base2k)?;
     let (mut rounded, mut scratch) = scratch.borrow().take_glwe_scratch(&ct.glwe_layout());
     module.glwe_normalize(&mut rounded, ct, &mut scratch);
     ckks_paco_coeff_encodings_host::<BE, _, F>(module, base2k, &rounded.to_backend_ref(), plan)

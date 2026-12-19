@@ -6,6 +6,7 @@ use crate::{
         BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookUpTableLayout,
         LookUpTableRotationDirection, LookupTable, LookupTableFactory,
     },
+    check_mask_precision,
     circuit_bootstrapping::{
         CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan,
         CircuitBootstrappingPlanLayout,
@@ -123,8 +124,8 @@ pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks(
             .all(|(p, key)| p & 1 == 1 && key.gglwe_layout() == atk.gglwe_layout()),
         "invalid automorphism key element or layout"
     );
-    super::check_mask_precision(&atk);
-    super::check_mask_precision(&tsk);
+    check_mask_precision(&atk);
+    check_mask_precision(&tsk);
 }
 pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
     module: &M,

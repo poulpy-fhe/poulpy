@@ -22,7 +22,7 @@ use crate::{
     CKKSCompositionError, CKKSLayout, CKKSResult, CoeffsMeta, ReplicatedLayout, SetCKKSInfos, SetGLWEPlaintextInfos, SlotLayout,
     api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, LinearTransformation},
     ckks_ensure_operand, ckks_log_delta,
-    layouts::{CKKSLinearTransformationAlloc, CKKSPlaintextOwned, ComplexDiagonals},
+    layouts::{CKKSLinearTransformationAlloc, CKKSPlaintextOwned, ComplexDiagonals, validation::ensure_scratch},
     shaping::ensure_shaped_quantizable,
     znx_automorphism_host,
 };
@@ -260,6 +260,7 @@ where
 /// `diagonals`; and on a replicated layout the shaping refusals of the encoder for each diagonal's twisted layout, all
 /// before anything is written; then a coefficient not representable at the scale of `meta`, or past the limbs of its
 /// diagonal ([`CKKSCompositionError::PlaintextCoefficientOverflow`]), after which the content of `res` is unspecified.
+/// A short scratch arena returns [`Internal`](crate::CKKSError::Internal) before any diagonal is changed.
 pub fn ckks_linear_transformation_encode_into<BE, M, F, Rg: Ring>(
     module: &M,
     res: &mut LinearTransformation<CKKSPlaintextOwned<BE, Rg>>,
@@ -368,6 +369,7 @@ where
             }
         }
     }
+    ensure_scratch(OP, scratch, module.ckks_encoding_host_tmp_bytes(period))?;
     let mut targets = res
         .giant_steps
         .iter_mut()

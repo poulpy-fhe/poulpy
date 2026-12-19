@@ -355,6 +355,8 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     let layout = glwe_layout(n, base2k, 2, 1);
     let mut pk: GLWEPublicKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_public_key_alloc_from_infos(&layout);
     let mut pk_compressed = module.glwe_public_key_compressed_alloc_from_infos::<_, Rg>(&layout);
+    pk.noise = crate::component_noise::fresh_sk_noise(LAW, &pk);
+    pk_compressed.noise = pk.noise.clone();
     let pk_state =
         |pk: &GLWEPublicKey<BE::OwnedBuf, BE::ZnxWord, Rg>| (BE::to_host_bytes(pk.data.data()), pk.noise.clone(), pk.dist);
     let bytes: usize = module.glwe_public_key_generate_tmp_bytes(&layout);

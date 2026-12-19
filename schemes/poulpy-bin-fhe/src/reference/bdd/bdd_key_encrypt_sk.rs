@@ -1,5 +1,5 @@
 use crate::{
-    bdd_arithmetic::*, blind_rotation::BlindRotationAlgo, circuit_bootstrapping::*,
+    bdd_arithmetic::*, blind_rotation::BlindRotationAlgo, check_mask_precision, circuit_bootstrapping::*,
     reference::circuit_bootstrapping::circuit_bootstrapping_key_encrypt_sk_checks,
 };
 use poulpy_core::{layouts::*, *};
@@ -80,9 +80,9 @@ pub fn bdd_key_encrypt_sk_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord 
         "the LWE secret dimension exceeds the GLWE-to-LWE key's degree"
     );
     circuit_bootstrapping_key_encrypt_sk_checks(module.n(), &res.cbt, sk_lwe, sk_glwe);
-    crate::reference::check_mask_precision(ks_lwe);
+    check_mask_precision(ks_lwe);
     if let Some(key) = &res.ks_glwe {
-        crate::reference::check_mask_precision(key);
+        check_mask_precision(key);
     }
     let bytes = bdd_key_encrypt_sk_tmp_bytes_reference::<BRA, BE, _>(module, &*res);
     assert!(scratch.available() >= bytes, "bdd_key_encrypt_sk: insufficient scratch");

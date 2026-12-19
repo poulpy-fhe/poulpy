@@ -197,14 +197,14 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
 
     /// Encodes the function `f` into this lookup table using the given module.
     ///
-    /// Delegates to [`LookupTableFactory::lookup_table_set`].
+    /// Delegates to [`LookupTableFactory::lookup_table_set`], including its scaled sample bound.
     ///
     /// `k` is the number of message bits to encode (e.g., `1` for a binary
     /// outcome, `res.base2k * res.size()` for the full precision).
     ///
     /// # Panics
     ///
-    /// As in [`LookupTableFactory::lookup_table_set`], the nonzero sample count
+    /// Radix width must be in `1..=62` and `k` in `1..=self.base2k * self.size()`. The nonzero sample count
     /// must divide the domain size and cannot exceed the module degree. Every
     /// polynomial must match the layout and have no spare limbs.
     pub fn set<M>(&mut self, module: &M, k: usize, f: &[i64])
@@ -271,6 +271,11 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     // Backend overrides can replace individual polynomials through polynomials_mut.
     pub(crate) fn check_layout(&self, n: usize) {
         assert!(
+            (1..=62).contains(&self.base2k.as_usize()),
+            "lookup table radix must be in 1..=62"
+        );
+        assert!(self.k.as_usize() > 0, "lookup table precision must be positive");
+        assert!(
             self.data.iter().all(|poly| poly.n().as_usize() == n
                 && poly.rank() == Rank(0)
                 && poly.base2k() == self.base2k
@@ -287,8 +292,8 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     ///
     /// # Panics
     ///
-    /// If any polynomial has spare limbs, the wrong layout or the wrong module degree,
-    /// before declaring any column.
+    /// Refuses a radix width outside `1..=62`, zero precision, spare limbs or a mismatch
+    /// in layout or module degree before declaring any column.
     pub fn declare<B: Backend<OwnedBuf = D, ZnxWord = W>>(&mut self, module: &Module<B>) {
         self.check_layout(module.n());
         for poly in &mut self.data {

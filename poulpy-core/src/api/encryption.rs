@@ -81,8 +81,9 @@ pub trait LWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
 /// The body is normalized once at the ciphertext precision, including for encryption of zero.
 /// The error `e` is the raw draw of [`crate::Noise::ENCRYPTION`] at that precision.
 ///
-/// The plaintext must use the ciphertext radix and degree. Every active limb
-/// of column zero contributes, including those below the output precision.
+/// The plaintext must use the ciphertext radix and degree. The module must
+/// support transforms at that degree. Every active limb of column zero
+/// contributes, including those below the output precision.
 /// Mask columns are drawn from `source_xa` in increasing order, except that
 /// [`Self::glwe_encrypt_sk_with_mask`] keeps the supplied masks. All variants
 /// then draw one private seed from `source_xe` for the error, set the fresh
@@ -227,6 +228,11 @@ pub trait GLWEPublicKeyGenerate<BE: Backend, Rg: Ring = Standard> {
     /// The `rank` entries are generated in order, each a normalized encryption of
     /// zero under `sk` (mask from `source_xa`, error from `source_xe`), and the
     /// key takes the secret's distribution.
+    ///
+    /// # Panics
+    ///
+    /// Refuses a missing or encapsulated secret, incompatible rank, degree,
+    /// radix or precision, and insufficient scratch before any draw or write.
     fn glwe_public_key_generate<R, S>(
         &self,
         res: &mut R,
@@ -249,6 +255,11 @@ pub trait GLWEPublicKeyCompressedGenerate<BE: Backend, Rg: Ring = Standard> {
     /// entry `l` is the body of a normalized encryption of zero under `sk`
     /// whose mask is drawn from the `l`-th seed derived from `seed` under ChaCha8, and the key
     /// takes the secret's distribution.
+    ///
+    /// # Panics
+    ///
+    /// As for [`GLWEPublicKeyGenerate::glwe_public_key_generate`], with scratch
+    /// sized by [`Self::glwe_public_key_compressed_generate_tmp_bytes`].
     fn glwe_public_key_compressed_generate<R, S>(
         &self,
         res: &mut R,

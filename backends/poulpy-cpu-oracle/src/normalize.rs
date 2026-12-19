@@ -15,6 +15,9 @@ pub fn round_ties_even(value: IBig, drop: usize) -> IBig {
     if drop == 0 {
         return value;
     }
+    if drop > value.bit_len() {
+        return IBig::ZERO;
+    }
     let floor = &value >> drop;
     let rem = value - (&floor << drop);
     let half = IBig::ONE << (drop - 1);
@@ -49,7 +52,13 @@ fn digits(
     write_centered_digits(value, size, base2k, k, output);
 }
 
-/// Writes the centered radix limbs of a coefficient rounded to precision `k`, including its trailing padding.
+/// Writes the centered radix-`2^base2k` limbs of `value`, already rounded to `k` bits.
+/// Calls `output(index, digit)` from the least significant active limb down to index zero,
+/// then zeroes the unused limbs. The low limb includes its padding bits.
+///
+/// # Panics
+///
+/// Panics if `base2k` is outside `1..=64` or `size` limbs cannot hold `k` bits.
 pub fn centered_digits(value: IBig, size: usize, base2k: usize, k: usize, output: impl FnMut(usize, i64)) {
     assert_digit_layout(size, base2k, k);
     write_centered_digits(value, size, base2k, k, output);
@@ -61,7 +70,7 @@ fn assert_digit_layout(size: usize, base2k: usize, k: usize) {
 
 fn write_centered_digits(mut value: IBig, size: usize, base2k: usize, k: usize, mut output: impl FnMut(usize, i64)) {
     let active = k.div_ceil(base2k);
-    let padding = active * base2k - k;
+    let padding = (base2k - k % base2k) % base2k;
     value <<= padding;
     let radix = IBig::ONE << base2k;
     let half = IBig::ONE << (base2k - 1);
@@ -195,6 +204,7 @@ mod tests {
 
     #[test]
     fn wide_inputs_and_extreme_offsets() {
+        assert_eq!(round_ties_even(IBig::from(-1), usize::MAX), IBig::ZERO);
         assert_eq!(normalize_digits(&[i128::MAX], 64, 64, 64, 0), [-1, 0, 0]);
         assert_eq!(normalize_digits(&[i128::MIN], 64, 64, 64, 0), [0, 0, 0]);
         for offset in [i64::MIN, i64::MAX] {

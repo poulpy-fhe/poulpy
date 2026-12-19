@@ -16,14 +16,14 @@ use crate::{
     },
 };
 
-/// Portable implementation using HAL operations.
-///
-/// Backend implementations may call this helper without changing their override selection.
+/// Reference bodies of [`crate::GLWECompressedEncryptSk`] selected by
+/// [`impl_encryption_reference_full!`](crate::impl_encryption_reference_full).
 pub trait GLWECompressedEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
     fn glwe_compressed_encrypt_sk_tmp_bytes_reference<A>(&self, infos: &A) -> usize
     where
         A: GLWEInfos;
 
+    /// Reference query for [`crate::GLWECompressedEncryptSk::glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes`].
     fn glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes_reference<R: GLWEInfos, P: LWEInfos>(
         &self,
         infos: &R,

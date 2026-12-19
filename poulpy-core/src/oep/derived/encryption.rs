@@ -68,7 +68,7 @@ pub(crate) fn glwe_public_key_generate_derived<BE, R, S, Rg: Ring>(
     {
         let sk_ref = sk.to_backend_ref();
 
-        operand_degree(module.n(), &[res.n(), sk_ref.n()]);
+        crate::layouts::assert_glwe_encryption_layout::<BE>(module.n(), res, None, &sk_ref);
 
         match sk_ref.dist {
             Distribution::NONE => panic!("invalid sk: SecretDistribution::NONE"),
@@ -116,7 +116,7 @@ pub(crate) fn glwe_public_key_compressed_generate_derived<BE, R, S, Rg: Ring>(
 {
     {
         let sk_ref = sk.to_backend_ref();
-        operand_degree(module.n(), &[res.n(), sk_ref.n()]);
+        crate::layouts::assert_glwe_encryption_layout::<BE>(module.n(), res, None, &sk_ref);
         match sk_ref.dist {
             Distribution::NONE => panic!("invalid sk: SecretDistribution::NONE"),
             Distribution::ENCAPSULATED(_) => {

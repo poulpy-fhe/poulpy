@@ -33,7 +33,14 @@ use crate::{CKKSCtBounds, CKKSInfos, SetCKKSInfos};
 /// key degrees differ or exceed the module degree, before changing the ciphertext
 /// or consuming randomness. Returns `InvalidOperand` before staging the message
 /// if the mask radix is outside `1..=62` or the precision is zero.
+///
+/// # Panics
+///
+/// A prepared secret with an unset distribution or a rank different from the
+/// ciphertext's is rejected before any write or draw.
 pub trait CKKSEncryptOps<BE: Backend, Rg: Ring = Standard> {
+    /// Scratch for [`Self::ckks_encrypt_sk`], including plaintext alignment and
+    /// shaped rounding for replicated slots. Panics on scratch size overflow.
     fn ckks_encrypt_sk_tmp_bytes<A>(&self, ct_infos: &A) -> usize
     where
         A: CKKSCtBounds;

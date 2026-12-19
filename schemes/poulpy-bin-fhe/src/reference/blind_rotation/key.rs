@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments)]
-use crate::oep::BlindRotationDeclare;
+use crate::{check_mask_precision, oep::BlindRotationDeclare};
 use poulpy_hal::{
     api::{ScratchArenaTakeScalarZnx, VecZnxSwitchRing},
     layouts::{
@@ -27,7 +27,7 @@ pub(crate) fn check_key_encryption(
     );
     assert!(sk_glwe.n().as_usize() <= n, "operand degree exceeds the module degree");
     let layout = keys[0].ggsw_layout();
-    crate::reference::check_mask_precision(&layout);
+    check_mask_precision(&layout);
     assert!(
         sk_glwe.rank() == layout.rank,
         "the GLWE secret rank differs from the key rank"

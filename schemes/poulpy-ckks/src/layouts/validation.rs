@@ -278,7 +278,7 @@ where
 }
 
 /// Layout requirements shared by PaCo compilation and the public beta encoder.
-pub(crate) fn validate_paco_encoding<BE: Backend>(module: &Module<BE>, plan: &PaCoPlan, base2k: Base2K) -> Result<()> {
+pub fn validate_paco_encoding<BE: Backend>(module: &Module<BE>, plan: &PaCoPlan, base2k: Base2K) -> Result<()> {
     plan.check_evaluation().context("invalid PaCo evaluation plan")?;
     ensure!(
         plan.n() <= module.n(),
@@ -1516,7 +1516,7 @@ pub(crate) fn checked_one<BE: Backend, Dst: CKKSCtBounds, Rg: Ring>(
     module: &Module<BE>,
     dst: &Dst,
 ) -> CKKSResult<OneCoeffs> {
-    let one = one_coeffs::<Rg>(op, dst.slot_layout(), dst.log_delta())?;
+    let one = one_coeffs::<Rg>(op, dst.base2k(), dst.slot_layout(), dst.log_delta())?;
     let layout = one.layout(dst.base2k());
     check_add_pt(op, module, dst, &layout)?;
     ensure_plaintext_operand(op, dst.base2k().as_usize(), dst.n().as_usize(), dst.log_budget(), &layout)?;

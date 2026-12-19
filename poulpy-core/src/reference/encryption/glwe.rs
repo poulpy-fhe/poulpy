@@ -11,7 +11,6 @@ use poulpy_hal::{
         VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, scalar_znx_as_vec_znx_backend_ref_from_mut,
         vec_znx_backend_ref_from_mut,
     },
-    sampling::valid_uniform_precision,
     source::Source,
 };
 
@@ -67,14 +66,14 @@ where
     }
 }
 
-/// Portable implementation using HAL operations.
-///
-/// Backend implementations may call this helper without changing their override selection.
+/// Reference bodies of [`crate::GLWEEncryptSk`] selected by
+/// [`impl_encryption_reference_full!`](crate::impl_encryption_reference_full).
 pub trait GLWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
     fn glwe_encrypt_sk_tmp_bytes_reference<A>(&self, infos: &A) -> usize
     where
         A: GLWEInfos;
 
+    /// Reference query for [`crate::GLWEEncryptSk::glwe_encrypt_sk_with_plaintext_tmp_bytes`].
     fn glwe_encrypt_sk_with_plaintext_tmp_bytes_reference<R: GLWEInfos, P: LWEInfos>(&self, infos: &R, pt: &P) -> usize;
 
     fn glwe_encrypt_sk_reference<R, P, S>(
@@ -122,13 +121,7 @@ pub(super) fn glwe_encrypt_sk_checks<BE: Backend, Rg: Ring>(
     sk: &impl GLWESecretPreparedToBackendRef<BE, Rg>,
 ) {
     let sk = sk.to_backend_ref();
-    assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
-    operand_degree(module_n, &[res.n(), sk.n(), pt.map_or(res.n(), LWEInfos::n)]);
-    assert!(
-        valid_uniform_precision(res.base2k().as_usize(), res.k().as_usize()),
-        "GLWE encryption requires base2k in 1..=62 and positive precision"
-    );
-    assert!(res.size() <= res.max_size(), "ciphertext precision exceeds storage");
+    crate::layouts::assert_glwe_encryption_layout::<BE>(module_n, res, pt.map(LWEInfos::n), &sk);
     if let Some(pt) = pt {
         assert!(
             pt.base2k() == res.base2k(),

@@ -63,9 +63,10 @@ pub(crate) fn ship_mask_slot_vectors<F: CKKSShipScalar>(
     // Generate each planar [re | im] directly into the caller's encoding buffer.
     (0..4 * theta).map(move |index| {
         let (c, band) = (index / 4, index % 4);
+        let rotation = (p + c) % m;
         move |i| {
             if i < m && c == u0 {
-                F::from_f64(mask((i + 2 * m - (p + c)) % m)[band]).expect("band values are exact")
+                F::from_f64(mask((i + m - rotation) % m)[band]).expect("band values are exact")
             } else {
                 F::zero()
             }
@@ -87,6 +88,14 @@ mod tests {
                 assert_eq!(total, 1.0, "j={j} s_j={s_j} i={i}");
             }
         }
+    }
+
+    #[test]
+    fn selector_rotation_spans_two_turns() {
+        let plan = ShipPlan::new(4, 6, 24, 12, 4, 7, 4, 15).unwrap();
+        // Slot 1 has rotation 5. The last candidate adds 14, across two turns of 8.
+        let mut masks = ship_mask_slot_vectors::<f64>(&plan, 1, 11, 1, 14, false);
+        assert_eq!(masks.nth(4 * 14 + 1).unwrap()(0), 1.0);
     }
 
     #[test]

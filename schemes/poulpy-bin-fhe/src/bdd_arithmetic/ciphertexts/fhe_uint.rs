@@ -21,6 +21,7 @@ use poulpy_hal::{
 use std::{collections::HashMap, marker::PhantomData, ops::Range};
 
 use crate::bdd_arithmetic::{FheUintPrepared, FromBits, GLWECmux, GetGGSWBit, ToBits, UnsignedInteger};
+use crate::check_mask_precision;
 use poulpy_core::layouts::prepared::GGSWPreparedToBackendRef;
 use poulpy_core::{GLWEBytesOf, GLWEPlaintextBytesOf};
 
@@ -153,7 +154,7 @@ pub(crate) fn check_word_encryption<T: UnsignedInteger>(n: usize, res: &impl GLW
     );
     assert!(sk.n().as_usize() == n, "the secret degree differs from the module degree");
     assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
-    crate::reference::check_mask_precision(res);
+    check_mask_precision(res);
     assert!(
         *sk.dist() != Distribution::NONE,
         "glwe secret distribution is NONE (have you prepared the key?)"

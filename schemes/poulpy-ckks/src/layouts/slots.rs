@@ -9,11 +9,11 @@
 //! [`CKKSConjugateOps`](crate::api::CKKSConjugateOps) performs
 //! `conj(rotate(·, k))` in a single keyswitch.
 
-use crate::CKKSResult as Result;
 use crate::SlotsKind;
 use crate::layouts::CKKSPlaintextOwned;
 use crate::layouts::{CKKSPlaintextViewMut, ScratchArenaTakeCKKSPlaintext};
 use crate::shaping::MAX_COEFFS;
+use crate::{CKKSResult as Result, ckks_ensure_operand};
 use crate::{GLWEPlaintextMeta, Scale, SetCKKSInfos, layouts::CKKSPlaintextAlloc};
 use crate::{SlotLayout, numerics::CKKSFloat, scalar::Quad, shaping::conjugate_invariant};
 use num_traits::{Float, FromPrimitive};
@@ -27,7 +27,13 @@ use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, encode_i128_by_li
 /// the monomial `2` at scale `2`, which `log_delta` does not change. On a replicated layout it is the masked one `π_S`
 /// at scale `2^log_delta`, one on the data slots and zero on the guards: a plaintext of degree `2R` in
 /// `Y = X^(N/(2R))` with coefficients `cos(π·j/(2R))/R`, quantized with shaped rounding, which the
-/// conjugate-invariant ring holds by its first `R` coefficients. Refusals carry `ckks_plaintext_one`.
+/// conjugate-invariant ring holds by its first `R` coefficients.
+///
+/// # Errors
+///
+/// Refuses a radix outside `2..=63`, a degree above the module's, or a shaping or coefficient
+/// overflow. Radix two (`base2k = 1`) has only the centered digits `-1` and `0` and cannot
+/// encode a positive unit. Refusals carry `ckks_plaintext_one`.
 pub fn ckks_plaintext_one<BE, Rg: Ring>(
     module: &Module<BE>,
     base2k: Base2K,
@@ -39,7 +45,15 @@ where
     Module<BE>: CKKSPlaintextAlloc<BE>,
     CKKSPlaintextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
 {
-    let mut one = one_coeffs::<Rg>("ckks_plaintext_one", slot_layout, log_delta)?;
+    const OP: &str = "ckks_plaintext_one";
+    let mut one = one_coeffs::<Rg>(OP, base2k, slot_layout, log_delta)?;
+    ckks_ensure_operand!(
+        OP,
+        one.n <= module.n(),
+        "unit degree {} exceeds the module degree {}",
+        one.n,
+        module.n()
+    );
     let mut pt = module.ckks_plaintext_alloc(one.n.into(), base2k, one.k.into());
     pt.set_meta(one.meta);
     write_one::<BE, _, Rg>(module, &mut pt, base2k, &mut one.data[..one.n]);
@@ -123,7 +137,14 @@ impl OneCoeffs {
 /// on the guards, a plaintext of degree `2R` in `Y = X^(N/(2R))` with coefficients `cos(π·j/(2R))/R`, quantized with
 /// shaped rounding. It is invariant, and the conjugate-invariant ring holds it as a plaintext of degree `R`, its first
 /// `R` coefficients. Refusals carry `op`.
-pub(crate) fn one_coeffs<Rg: Ring>(op: &'static str, slot_layout: SlotLayout, log_delta: usize) -> Result<OneCoeffs> {
+pub(crate) fn one_coeffs<Rg: Ring>(
+    op: &'static str,
+    base2k: Base2K,
+    slot_layout: SlotLayout,
+    log_delta: usize,
+) -> Result<OneCoeffs> {
+    let radix = base2k.as_usize();
+    ckks_ensure_operand!(op, (2..=63).contains(&radix), "unit base2k must be in [2, 63], got {radix}");
     let mut data = [0i128; MAX_COEFFS];
     match slot_layout {
         SlotLayout::Full => {
@@ -134,7 +155,9 @@ pub(crate) fn one_coeffs<Rg: Ring>(op: &'static str, slot_layout: SlotLayout, lo
                 log_sparsity: 0,
                 slot_layout,
             };
-            Ok(OneCoeffs { n: 1, k: 1, meta, data })
+            // In base four the centered expansion of 2 is [1, -2].
+            let k = if radix == 2 { 3 } else { 1 };
+            Ok(OneCoeffs { n: 1, k, meta, data })
         }
         SlotLayout::Replicated(layout) => {
             let r = 1usize << layout.log_r();
@@ -156,6 +179,8 @@ pub(crate) fn one_coeffs<Rg: Ring>(op: &'static str, slot_layout: SlotLayout, lo
                 &mut h[..m],
                 &mut gh[..m],
             )?;
+            let bits = (log_delta + 1).next_multiple_of(radix);
+            super::validation::ensure_coefficients_fit(op, radix, bits, data[..m].iter().copied())?;
             let meta = GLWEPlaintextMeta {
                 scale: Scale::Log(log_delta),
                 slots: SlotsKind::Real,

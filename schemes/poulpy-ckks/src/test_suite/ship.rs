@@ -12,7 +12,8 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
+    layouts::{HostBytesBackend, Module, ScratchArena, ScratchOwned, Standard},
+    source::Source,
 };
 
 use crate::{
@@ -31,7 +32,8 @@ use crate::{
 
 use super::helpers::{
     TestContextBackend, TestContextModule, TestScalar, alloc_ct, alloc_scratch, assert_ckks_error, assert_ckks_internal,
-    assert_decrypt_precision, ckks_decrypt_decode, ckks_encrypt, ckks_encrypt_pt, ckks_spec, test_vector_1, want_rotate,
+    assert_decrypt_precision, ckks_decrypt_decode, ckks_encrypt, ckks_encrypt_pt, ckks_spec, refused_before_scratch,
+    test_vector_1, want_rotate,
 };
 use super::parity::helpers::{fixture_ciphertext, snapshot, with_scratch};
 use poulpy_core::api::GLWESecretSampling;
@@ -193,7 +195,7 @@ where
                         if c != u0 {
                             continue;
                         }
-                        let src = (i + 2 * m - (p + c)) % m;
+                        let src = (i + m - (p + c) % m) % m;
                         for k4 in 0..4 {
                             acc.0 += pi[k4][src].0 * masks[k4][src];
                             acc.1 += pi[k4][src].1 * masks[k4][src];
@@ -500,19 +502,29 @@ fn ship_bootstrap_case<BE, F, E>(
     let mut scratch = alloc_scratch(&big, module);
     let mut xe = module.source([11u8; 32]);
     let mut xa = module.source([12u8; 32]);
-    let key_set = ShipKeySet::generate::<BE, F>(
-        module,
-        host_module,
-        &plan,
-        base2k.into(),
-        &spec,
-        &sk_dense_host,
-        &keys_layout,
-        &mut xe,
-        &mut xa,
-        &mut scratch.borrow(),
-    )
-    .unwrap();
+    let generate = |xe: &mut Source, xa: &mut Source, arena: &mut ScratchArena<'_, BE>| {
+        ShipKeySet::generate::<BE, F>(
+            module,
+            host_module,
+            &plan,
+            base2k.into(),
+            &spec,
+            &sk_dense_host,
+            &keys_layout,
+            xe,
+            xa,
+            arena,
+        )
+    };
+    let oversized = ShipPlan::new(n.ilog2() as usize, 1, usize::MAX, 1, 1, 1, 2, 1).unwrap();
+    let err = ShipKeySet::generate_tmp_bytes::<BE, F>(module, &oversized, base2k.into(), &keys_layout).unwrap_err();
+    assert_eq!(err.to_string(), "SHIP raised precision exceeds the layout width");
+    let bytes = ShipKeySet::generate_tmp_bytes::<BE, F>(module, &plan, base2k.into(), &keys_layout).unwrap();
+    let err = refused_before_scratch::<BE, _, _>(bytes - 1, |arena| generate(&mut xe, &mut xa, arena));
+    assert_eq!(err.to_string(), "insufficient SHIP key generation scratch");
+    assert_eq!(xe.new_public_seed(), module.source([11u8; 32]).new_public_seed());
+    assert_eq!(xa.new_public_seed(), module.source([12u8; 32]).new_public_seed());
+    let key_set = with_scratch::<BE, _>(bytes, |arena| generate(&mut xe, &mut xa, arena)).unwrap();
     let keys = key_set.prepare(module, &mut scratch.borrow()).unwrap();
 
     // Bottom ciphertext: torus content sum round(q0 * mu_i / gamma) X^i, i.e.

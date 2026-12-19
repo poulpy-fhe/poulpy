@@ -1,3 +1,4 @@
+use crate::api::LookupTableFactory;
 use crate::blind_rotation::{
     LookupTable,
     host_znx::{znx_rotate, znx_switch_ring},
@@ -20,12 +21,11 @@ use poulpy_hal::{
 ///
 /// Encodes host function samples using the canonical LUT layout and HAL operations.
 /// The destination must have compatible dimensions and sufficient precision for
-/// the message-bit count `k`. Rotation of the encoded samples uses the canonical
-/// LUT rotation composition.
+/// the message-bit count `k`. The module's selected rotation applies the half-step drift.
 pub fn lookup_table_set_reference<BE>(module: &Module<BE>, k: usize, res: &mut LookupTable<BE::OwnedBuf, BE::ZnxWord>, f: &[i64])
 where
     BE: Backend<ZnxWord = i64>,
-    Module<BE>: VecZnxNormalizeAssign<BE> + VecZnxNormalizeTmpBytes + VecZnxRotateAssign<BE> + VecZnxRotateAssignTmpBytes,
+    Module<BE>: VecZnxNormalizeAssign<BE> + VecZnxNormalizeTmpBytes + LookupTableFactory<BE::OwnedBuf, BE::ZnxWord>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
     res.check_layout(module.n());
@@ -37,27 +37,18 @@ where
 
     let base2k: usize = res.base2k.into();
 
-    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.vec_znx_normalize_tmp_bytes().max(domain_size << 3));
+    let size = res.data[0].size();
+    let limbs = k.div_ceil(base2k);
+    assert!((1..=size).contains(&limbs), "invalid lookup table message precision");
 
-    // Get the number minimum limb to store the message modulus
-    let limbs: usize = k.div_ceil(base2k);
-
-    #[cfg(debug_assertions)]
-    {
-        assert!(
-            (max_bit_size(f) + (k % base2k) as u32) < i64::BITS,
-            "overflow: max(|f|) << (k%base2k) > i64::BITS"
-        );
-        assert!(limbs <= res.data[0].size());
-    }
-
-    // Scaling factor
-    let mut scale = 1;
-    if !k.is_multiple_of(base2k) {
-        scale <<= base2k - (k % base2k);
-    }
-
-    let size: usize = res.k.as_usize().div_ceil(base2k);
+    // Align the message to the top of its final limb before normalization.
+    let shift = (base2k - k % base2k) % base2k;
+    debug_assert!(
+        f.iter().all(|x| x.unsigned_abs() <= 1u64 << (62 - shift)),
+        "scaled lookup table sample exceeds the normalization bound"
+    );
+    let scale = 1i64 << shift;
+    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.vec_znx_normalize_tmp_bytes());
 
     // Equivalent to AUTO([f(0), -f(n-1), -f(n-2), ..., -f(1)], -1)
     // but staged purely in host vectors so we do not need to allocate a
@@ -123,7 +114,7 @@ where
         module.vec_znx_normalize_assign(res.base2k.into(), res.k.as_usize(), 0, &mut a_data, 0, &mut scratch.borrow());
     }
 
-    lookup_table_rotate_assign_reference(module, -(drift as i64), res);
+    res.rotate(module, -(drift as i64));
 
     res.drift = drift
 }
@@ -139,13 +130,14 @@ where
     Module<BE>: VecZnxRotateAssign<BE> + VecZnxRotateAssignTmpBytes,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
+    res.check_layout(module.n());
     let extension_factor: usize = res.extension_factor();
     let two_n: usize = 2 * res.data[0].n().as_usize();
     let two_n_ext: usize = two_n * extension_factor;
 
     let mut scratch: ScratchOwned<_> = ScratchOwned::alloc(module.vec_znx_rotate_assign_tmp_bytes());
 
-    let k_pos: usize = ((k + two_n_ext as i64) % two_n_ext as i64) as usize;
+    let k_pos: usize = k.rem_euclid(two_n_ext as i64) as usize;
 
     let k_hi: usize = k_pos / extension_factor;
     let k_lo: usize = k_pos % extension_factor;
@@ -163,14 +155,6 @@ where
     res.data.rotate_right(k_lo);
 }
 
-#[allow(dead_code)]
-fn max_bit_size(vec: &[i64]) -> u32 {
-    vec.iter()
-        .map(|&v| if v == 0 { 0 } else { v.unsigned_abs().ilog2() + 1 })
-        .max()
-        .unwrap_or(0)
-}
-
 /// Reference bodies of the [`LookupTableFactoryImpl`](crate::oep::LookupTableFactoryImpl) methods, which
 /// [`impl_lookup_table_factory_reference_full!`](crate::impl_lookup_table_factory_reference_full) forwards to.
 pub trait LookupTableFactoryReference<BE: Backend> {
@@ -181,7 +165,11 @@ pub trait LookupTableFactoryReference<BE: Backend> {
 
 impl<BE: Backend<ZnxWord = i64>> LookupTableFactoryReference<BE> for Module<BE>
 where
-    Module<BE>: VecZnxNormalizeAssign<BE> + VecZnxNormalizeTmpBytes + VecZnxRotateAssign<BE> + VecZnxRotateAssignTmpBytes,
+    Module<BE>: VecZnxNormalizeAssign<BE>
+        + VecZnxNormalizeTmpBytes
+        + VecZnxRotateAssign<BE>
+        + VecZnxRotateAssignTmpBytes
+        + LookupTableFactory<BE::OwnedBuf, BE::ZnxWord>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
     fn lookup_table_set_reference(&self, k: usize, res: &mut LookupTable<BE::OwnedBuf, BE::ZnxWord>, f: &[i64]) {
