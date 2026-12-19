@@ -265,7 +265,7 @@ where
         .map(|len| {
             let layout = CKKSLayout {
                 glwe_layout: GLWELayout {
-                    n: slot_coeff_count::<BE, Rg>(module, len).into(),
+                    n: slot_coeff_count::<Rg>(len).into(),
                     ..layout.glwe_layout
                 },
                 ..layout
@@ -275,6 +275,15 @@ where
                 .collect();
             let mut slots = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&input);
             let mut pt = fixture_plaintext(module, &layout, 53);
+            if len == 16 {
+                let invalid = vec![F::max_value(); len];
+                slots.copy_from_host::<BE>(&invalid);
+                let before = snapshot::<BE, _, Rg>(&pt);
+                assert!(BE::ckks_encode_slots_into(module, &mut pt, &mut slots).is_err());
+                assert!(snapshot::<BE, _, Rg>(&pt) == before);
+                assert!(slots.to_host::<BE>() == invalid);
+                slots.copy_from_host::<BE>(&input);
+            }
             BE::ckks_encode_slots_into(module, &mut pt, &mut slots).unwrap();
             let mut decoded = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&vec![F::nan(); len]);
             let before = snapshot::<BE, _, Rg>(&pt);

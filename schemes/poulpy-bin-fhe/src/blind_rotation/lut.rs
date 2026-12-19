@@ -267,13 +267,21 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     }
 }
 
+fn check_radix(base2k: usize) {
+    assert!((1..=62).contains(&base2k), "lookup table radix must be in 1..=62");
+}
+
+// The generator and the encoder must allow the same magnitude after alignment to the final limb.
+pub(crate) fn lookup_table_scale(base2k: usize, k: usize) -> (i64, u64) {
+    check_radix(base2k);
+    let shift = (base2k - k % base2k) % base2k;
+    (1i64 << shift, 1u64 << (62 - shift))
+}
+
 impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     // Backend overrides can replace individual polynomials through polynomials_mut.
     pub(crate) fn check_layout(&self, n: usize) {
-        assert!(
-            (1..=62).contains(&self.base2k.as_usize()),
-            "lookup table radix must be in 1..=62"
-        );
+        check_radix(self.base2k.as_usize());
         assert!(self.k.as_usize() > 0, "lookup table precision must be positive");
         assert!(
             self.data.iter().all(|poly| poly.n().as_usize() == n

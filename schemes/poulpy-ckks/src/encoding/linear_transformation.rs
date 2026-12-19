@@ -215,6 +215,7 @@ where
     };
     let mut lt = module.ckks_linear_transformation_alloc_from_infos(&layout, &infos);
     encode_into_with_role(module, &mut lt, coeffs_meta.meta, cd, strategy, role, scratch)
+        .map_err(|e| e.at_operand_call("ckks_linear_transformation_encode_into", OP))
         .context("cannot encode a linear-transformation diagonal")?;
     Ok(lt)
 }
@@ -401,7 +402,9 @@ where
 {
     pt.set_meta(meta);
     pt.set_slot_layout(label);
-    module.ckks_encode_all_slots_host_with_role(pt, re, im, role, scratch)?;
+    module
+        .ckks_encode_all_slots_host_with_role(pt, re, im, role, scratch)
+        .map_err(|e| e.at_operand_call("ckks_encode_all_slots_host_into", "ckks_linear_transformation_encode_into"))?;
     // The twisted label only steers the quantization: the map runs on an input labelled full.
     pt.set_slot_layout(SlotLayout::Full);
     Ok(())

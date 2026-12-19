@@ -9,7 +9,7 @@ pub use crate::api::GGLWEEncryptSk;
 use crate::api::GLWEPlaintextBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
-    GLWEEncryptSk, GLWEEncryptSkInternal, ScratchArenaTakeGLWEPlaintext,
+    GLWEEncryptSk, GLWEEncryptSkInternal, GLWEEncryptSkPlaintext, ScratchArenaTakeGLWEPlaintext,
     api::GLWEFill,
     layouts::{GGLWEInfos, GGLWEToBackendMut, GLWEToBackendRef, LWEInfos, prepared::GLWESecretPreparedToBackendRef},
 };
@@ -136,7 +136,7 @@ where
                         base2k,
                         res_view.k().as_usize(),
                         &mut res_view.data,
-                        Some((tmp_pt.to_backend_ref(), 0)),
+                        GLWEEncryptSkPlaintext::Body(Some(tmp_pt.to_backend_ref())),
                         sk,
                         source_xe,
                         &mut scratch_1.borrow(),

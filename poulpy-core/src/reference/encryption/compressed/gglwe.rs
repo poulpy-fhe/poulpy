@@ -11,7 +11,7 @@ use crate::api::GLWEPlaintextBytesOf;
 use crate::layouts::operand_degree;
 use crate::{
     ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
-    encryption::{GLWEEncryptSk, GLWEEncryptSkInternal, GLWEFill},
+    encryption::{GLWEEncryptSk, GLWEEncryptSkInternal, GLWEEncryptSkPlaintext, GLWEFill},
     layouts::{
         GGLWECompressedSeedMut, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
         compressed::GGLWECompressedToBackendMut, prepared::GLWESecretPreparedToBackendRef,
@@ -148,7 +148,7 @@ where
                             base2k,
                             full_ct.k().as_usize(),
                             &mut full_ct.data,
-                            Some((tmp_pt_backend, 0)),
+                            GLWEEncryptSkPlaintext::Body(Some(tmp_pt_backend)),
                             sk,
                             source_xe,
                             &mut scratch_2,

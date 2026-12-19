@@ -10,6 +10,12 @@ use poulpy_hal::layouts::{Backend, ScratchArena};
 
 /// Public dispatch for circuit execution, reusable plans, and their scratch queries.
 /// Backends opt in through the corresponding OEP contract.
+///
+/// # Panics
+///
+/// Plan construction rejects a zero input gap or a generated sample whose
+/// magnitude exceeds `2^62` after alignment to the blind rotation radix.
+/// Direct execution also checks its scratch requirement before declaring the LUT.
 pub trait CircuitBootstrappingExecute<BRA, BE>
 where
     BRA: BlindRotationAlgo,

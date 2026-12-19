@@ -45,8 +45,7 @@ env:
     poulpy-cpu-rayon/enable-gbfv
     poulpy-cpu-rayon/enable-poseidon2
     poulpy-bin-fhe/enable-bin-fhe
-    poulpy-bin-fhe/capture
-    poulpy-ckks/capture
+    poulpy-cpu-portable/test-capture
   AVX_FEATURES: >-
     poulpy-core/enable-core
     poulpy-cpu-portable/enable-core
@@ -257,7 +256,7 @@ jobs:
         # Per-backend split of PORTABLE_FEATURES.
         include:
           - backend: portable
-            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 poulpy-ckks/capture poulpy-bin-fhe/capture
+            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 test-capture
           - backend: oracle
             features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2
           - backend: rayon

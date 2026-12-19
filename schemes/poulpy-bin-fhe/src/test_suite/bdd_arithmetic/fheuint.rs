@@ -21,7 +21,7 @@ use rand::Rng;
 use std::borrow::Borrow;
 
 use crate::test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext};
-use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_glwe};
+use crate::test_suite::parity::{assert_panics_with, assert_short_scratch_panics, snapshot_glwe};
 use crate::{
     bdd_arithmetic::{
         BDDKeyPrepared, FheUint, FheUintPrepared, FheUintPreparedEncryptSk, FheUintPreparedFactory, GLWECmux, ToBits,
@@ -399,6 +399,20 @@ pub fn test_fhe_uint_from_fhe_uint_prepared<
     let mut c_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &TEST_GLWE_INFOS);
     let bytes = Uint::<BE>::from_fhe_uint_prepared_tmp_bytes(module, &c_enc, &prepared, keys);
     let before = snapshot_glwe::<BE, _>(&c_enc);
+    let reject = |bits: GGSWLayout, message| {
+        assert_panics_with(message, || {
+            Uint::<BE>::from_fhe_uint_prepared_tmp_bytes(module, &c_enc, &bits, keys)
+        });
+    };
+    let mut bits = ggsw_infos;
+    bits.n = (module.n() / 2).into();
+    reject(bits, "prepared bit degree differs from the output degree");
+    bits = ggsw_infos;
+    bits.rank = (bits.rank.as_usize() + 1).into();
+    reject(bits, "prepared bit rank differs from the output rank");
+    bits = ggsw_infos;
+    bits.base2k = (bits.base2k.as_usize() + 1).into();
+    reject(bits, "prepared bit radix differs from the output radix");
     // The first rotation is present. The next one must be checked before processing any bits.
     assert_refuses_before_scratch::<BE>(bytes, "packing rotation 5", |s| {
         c_enc.from_fhe_uint_prepared(module, &prepared, &keys.cbt.atk[&-1], s)

@@ -16,6 +16,10 @@ where
     BE: Backend + CKKSEncodingImpl<F, Rg>,
     F: CKKSEncodingScalar,
 {
+    fn ckks_encoding_max_degree(&self) -> usize {
+        self.max_n()
+    }
+
     fn ckks_encode_slots_into<P, C>(&self, pt: &mut P, slots: &mut C) -> Result<()>
     where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,

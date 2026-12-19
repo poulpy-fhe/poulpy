@@ -4,14 +4,14 @@
 use crate::{
     blind_rotation::{
         BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookUpTableLayout,
-        LookUpTableRotationDirection, LookupTable, LookupTableFactory,
+        LookUpTableRotationDirection, LookupTable, LookupTableFactory, lookup_table_scale,
     },
     check_mask_precision,
     circuit_bootstrapping::{
         CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan,
         CircuitBootstrappingPlanLayout,
         circuit::{CircuitBootstrappingExecutionConfig, CircuitBootstrappingOutput},
-        circuit_bootstrapping_log_gap_in,
+        circuit_bootstrapping_log_gap_in, circuit_bootstrapping_lut_shape,
     },
 };
 use itertools::Itertools;
@@ -329,10 +329,7 @@ where
     R: GGSWInfos,
     M: GLWEAlloc + ModuleN + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64> + LookupTableFactory<BE::OwnedBuf, i64>,
 {
-    assert!(
-        extension_factor.is_power_of_two(),
-        "extension_factor must be a non-zero power of two"
-    );
+    let shape = circuit_bootstrapping_lut_shape(res_infos, log_domain, extension_factor);
     assert_eq!(res_infos.n(), key.brk.n());
     assert_eq!(res_infos.n().as_usize(), module.n());
     assert_eq!(res_infos.rank(), key.brk.rank());
@@ -343,38 +340,22 @@ where
     poulpy_core::layouts::assert_key_covers("circuit_bootstrapping", res_infos.k(), &key.tsk);
     let res_base2k = res_infos.base2k().as_usize();
     let dnum_res = res_infos.dnum().as_usize();
-    assert!(
-        dnum_res > 0,
-        "circuit-bootstrap output must have at least one decomposition row"
-    );
-    let alpha = dnum_res.next_power_of_two();
     let to_exponent = matches!(output, CircuitBootstrappingOutput::Exponent { .. });
-
-    validate_lut_coefficients(to_exponent, res_base2k, dnum_res, log_domain);
-
-    let domain = 1usize
-        .checked_shl(log_domain as u32)
-        .expect("circuit-bootstrap domain overflows usize");
-    let f_len = domain
-        .checked_mul(alpha)
-        .expect("circuit-bootstrap LUT length overflows usize");
-    assert!(
-        f_len <= module.n(),
-        "circuit-bootstrap LUT length exceeds the polynomial degree"
-    );
-    let mut f = vec![0i64; f_len];
     let lut_precision = res_base2k
         .checked_mul(dnum_res)
         .expect("circuit-bootstrap LUT precision overflows usize");
+    let (_, bound) = lookup_table_scale(key.brk.base2k().as_usize(), lut_precision);
+    validate_lut_coefficients(to_exponent, res_base2k, dnum_res, shape.domain, bound);
+    let mut f = vec![0i64; shape.len];
 
     if to_exponent {
         (0..dnum_res).for_each(|i| {
             f[i] = 1 << (res_base2k * (dnum_res - 1 - i));
         });
     } else {
-        (0..domain).for_each(|j| {
+        (0..shape.domain).for_each(|j| {
             (0..dnum_res).for_each(|i| {
-                f[j * alpha + i] = j as i64 * (1 << (res_base2k * (dnum_res - 1 - i)));
+                f[j * shape.alpha + i] = j as i64 * (1 << (res_base2k * (dnum_res - 1 - i)));
             });
         });
     }
@@ -393,22 +374,12 @@ where
         lut.set_rotation_direction(LookUpTableRotationDirection::Right);
     }
 
-    let gap = 2 * lut.drift / lut.extension_factor();
-    assert!(
-        gap > 0,
-        "circuit-bootstrap LUT domain exceeds the available polynomial domain"
-    );
-    let log_gap_in = (usize::BITS - (gap * alpha - 1).leading_zeros()) as usize;
-    debug_assert_eq!(
-        log_gap_in,
-        circuit_bootstrapping_log_gap_in(res_infos, log_domain, extension_factor)
-    );
     CircuitBootstrappingPlan {
         lut,
         output_layout: res_infos.ggsw_layout(),
         output,
         log_domain,
-        log_gap_in,
+        log_gap_in: shape.log_gap_in,
         extension_factor,
         key_layout: crate::circuit_bootstrapping::CircuitBootstrappingKeyLayout {
             brk_layout: key.brk_infos(),
@@ -419,22 +390,15 @@ where
     }
 }
 
-fn validate_lut_coefficients(to_exponent: bool, res_base2k: usize, dnum_res: usize, log_domain: usize) {
+fn validate_lut_coefficients(to_exponent: bool, res_base2k: usize, dnum_res: usize, domain: usize, bound: u64) {
     let coefficient_exponent = res_base2k
         .checked_mul(dnum_res.saturating_sub(1))
         .expect("LUT coefficient exponent overflows usize");
+    // Compare before shifting so the largest generated sample cannot overflow even in release.
+    let multiplier = if to_exponent { 1 } else { domain - 1 };
     assert!(
-        dnum_res == 0 || coefficient_exponent < i64::BITS as usize,
-        "LUT coefficient overflow: res_base2k={res_base2k} * (dnum_res-1)={} >= {} bits",
-        dnum_res.saturating_sub(1),
-        i64::BITS,
-    );
-    let scaled_exponent = log_domain
-        .checked_add(coefficient_exponent)
-        .expect("LUT scaled coefficient exponent overflows usize");
-    assert!(
-        to_exponent || scaled_exponent < i64::BITS as usize,
-        "LUT coefficient overflow: log_domain={log_domain} + res_base2k*(dnum_res-1) would exceed i64"
+        coefficient_exponent < i64::BITS as usize && multiplier as u64 <= bound >> coefficient_exponent,
+        "LUT coefficient overflow after alignment to the blind rotation radix"
     );
 }
 
@@ -956,12 +920,12 @@ mod tests {
 
     #[test]
     fn exponent_lut_does_not_apply_constant_message_scaling_bound() {
-        validate_lut_coefficients(true, 20, 3, 24);
+        validate_lut_coefficients(true, 20, 3, 1 << 24, 1 << 62);
     }
 
     #[test]
     #[should_panic(expected = "LUT coefficient overflow")]
     fn constant_lut_rejects_message_scaling_overflow() {
-        validate_lut_coefficients(false, 20, 3, 24);
+        validate_lut_coefficients(false, 20, 3, 1 << 24, 1 << 62);
     }
 }

@@ -5,6 +5,7 @@
 //! caller's backend arena. This lets a device backend compose its
 //! native FFT and plaintext codec without a device-to-host round-trip.
 
+use crate::oep::validate_coefficients;
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
 use bytemuck::Pod;
 use num_traits::FloatConst;
@@ -18,7 +19,7 @@ use crate::{
     layouts::{
         CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSScalar,
         ScratchArenaTakeCKKSEncodingBuffer, copy_encoding_buffer_into_host, copy_encoding_buffer_into_reim_host,
-        copy_host_into_encoding_buffer, copy_reim_host_into_encoding_buffer, download_from_encoding_buffer,
+        copy_host_into_encoding_buffer, copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, slot_coeff_count,
         upload_into_encoding_buffer,
     },
     shaping::{conjugate_invariant, masked_constant},
@@ -52,9 +53,18 @@ impl<T> CKKSEncodingScalar for T where T: CKKSScalar + FloatConst + Pod + Send +
 /// level, and a backend overrides that seam independently of any bounds the
 /// reference implementation carries.
 pub trait CKKSEncodingOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Standard> {
+    /// Degree limit for preflighting host staging. A forwarding wrapper
+    /// should return its module's limit. The default checks the shape here
+    /// and leaves the capacity check to the wrapped backend.
+    fn ckks_encoding_max_degree(&self) -> usize {
+        usize::MAX
+    }
+
     /// Destructively encodes a planar backend slot buffer `[re | im]` into a
     /// plaintext by composing the slot→coefficient transform and coefficient
-    /// mapping.
+    /// mapping. On success `slots` holds the transformed buffer. A refusal
+    /// leaves both operands unchanged. Direct encodes may retain one buffer
+    /// of the same size for reuse. Host adapters use their staging arena.
     fn ckks_encode_slots_into<P, C>(&self, pt: &mut P, slots: &mut C) -> Result<()>
     where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
@@ -286,6 +296,12 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
     where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     {
+        validate_coefficients(
+            "ckks_encode_coeffs_host_into",
+            self.ckks_encoding_max_degree(),
+            pt,
+            coeffs.len(),
+        )?;
         let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(coeffs.len());
         ckks_ensure!(
             scratch.available() >= required,
@@ -296,6 +312,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
             let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(coeffs.len());
             copy_host_into_encoding_buffer::<BE, F, _>(&mut values, coeffs)?;
             self.ckks_encode_coeffs_into(pt, &values)
+                .map_err(|e| e.at_operand_call("ckks_encode_coeffs_into", "ckks_encode_coeffs_host_into"))
         })
     }
 
@@ -364,6 +381,12 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
                 re.len(),
                 im.len()
             );
+            validate_coefficients(
+                "ckks_encode_slots_host_into",
+                self.ckks_encoding_max_degree(),
+                pt,
+                pt.n().as_usize(),
+            )?;
             let plaintext_slots = crate::slots_of_degree::<Rg>(pt.n().as_usize());
             ckks_ensure_operand!(
                 "ckks_encode_slots_host_into",
@@ -381,6 +404,7 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
             );
             return scratch.scope(|arena| -> Result<()> {
                 let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * slots);
+                values.disposable();
                 upload_into_encoding_buffer::<BE, F, _>(&mut values, |t| {
                     let (part, s) = if t < slots { (re, t) } else { (im, t - slots) };
                     if s.is_multiple_of(period) {
@@ -429,6 +453,12 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
             .len()
             .checked_mul(2)
             .ok_or_else(|| anyhow::anyhow!("CKKS slot count overflows usize"))?;
+        validate_coefficients(
+            "ckks_encode_all_slots_host_into",
+            self.ckks_encoding_max_degree(),
+            pt,
+            slot_coeff_count::<Rg>(len),
+        )?;
         let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
         ckks_ensure!(
             scratch.available() >= required,
@@ -437,6 +467,7 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
         );
         scratch.scope(|arena| -> Result<()> {
             let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(len);
+            values.disposable();
             copy_reim_host_into_encoding_buffer::<BE, F, _>(&mut values, re, im)?;
             #[cfg(feature = "capture")]
             let (op, result) = (
@@ -461,6 +492,12 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     {
         let n = pt.n().as_usize();
+        validate_coefficients(
+            "ckks_encode_masked_constant_host_into",
+            self.ckks_encoding_max_degree(),
+            pt,
+            n,
+        )?;
         let coeff = masked_constant::<F, Rg>("ckks_encode_masked_constant_host_into", pt.slot_layout(), n, re, im)?;
         let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(n);
         ckks_ensure!(

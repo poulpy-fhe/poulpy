@@ -20,7 +20,7 @@
 //!
 //! A family's supertraits are exactly the OEP families, core or HAL, that
 //! its default bodies dispatch through, each listed even when another implies it, as
-//! `EncryptionImpl: HalVecZnxImpl + GLWENormalizeImpl + SecretImpl`,
+//! `EncryptionImpl: HalVecZnxImpl + SecretImpl`,
 //! so a default reaches each constituent through the backend's selection with no
 //! bound on the module. A family that only a reference body composes bounds that
 //! reference instead, as `GLWEAutomorphismReference` bounds the module by

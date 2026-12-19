@@ -47,6 +47,8 @@ pub(crate) fn circuit_bootstrapping_execute_to_constant_derived<R, L, M, BRA, BE
     BE: Backend<ZnxWord = i64>,
     M: CircuitBootstrappingExecute<BRA, BE>,
 {
+    let bytes = module.circuit_bootstrapping_execute_to_constant_tmp_bytes(key.block_size(), extension_factor, res, key);
+    assert!(scratch.available() >= bytes, "insufficient circuit-bootstrapping scratch");
     let plan = key.prepare_to_constant(module, log_domain, extension_factor, res);
     plan.execute(module, res, lwe, key, scratch);
 }
@@ -66,6 +68,15 @@ pub(crate) fn circuit_bootstrapping_execute_to_exponent_derived<R, L, M, BRA, BE
     BE: Backend<ZnxWord = i64>,
     M: CircuitBootstrappingExecute<BRA, BE>,
 {
+    let bytes = module.circuit_bootstrapping_execute_to_exponent_tmp_bytes(
+        log_gap_out,
+        log_domain,
+        key.block_size(),
+        extension_factor,
+        res,
+        key,
+    );
+    assert!(scratch.available() >= bytes, "insufficient circuit-bootstrapping scratch");
     let plan = key.prepare_to_exponent(module, log_gap_out, log_domain, extension_factor, res);
     plan.execute(module, res, lwe, key, scratch);
 }

@@ -311,6 +311,28 @@ impl<D: HostDataRef, Rg: Ring> VecZnx<D, i64, Rg> {
     }
 }
 
+/// [`VecZnx::encode_vec_i64`] of one column without allocation. Consumes
+/// `data` as the limb buffer and emits the same digits, least significant
+/// limb first. Overwrites `carry` without reading its initial contents.
+///
+/// # Panics
+///
+/// Panics before writing if `base2k` is outside `1..=63` or `carry` and
+/// `data` differ in length.
+pub fn encode_i64_by_limb(base2k: usize, k: usize, data: &mut [i64], carry: &mut [i64], mut emit: impl FnMut(usize, &[i64])) {
+    assert!((1..=63).contains(&base2k));
+    assert_eq!(carry.len(), data.len());
+    let size = k.div_ceil(base2k);
+    let k_rem = (base2k - (k % base2k)) % base2k;
+    for j in (0..size).rev() {
+        if j != size - 1 {
+            data.fill(0);
+        }
+        normalize_limb(base2k, k_rem, size, j, data, carry);
+        emit(j, data);
+    }
+}
+
 /// [`VecZnx::encode_vec_i128`] of one column without allocation: the digits
 /// of the `size = k.div_ceil(base2k)` limbs are handed to `emit(j, digits)`
 /// from the least significant limb `j = size - 1` to `j = 0`, bit for bit those
@@ -340,14 +362,19 @@ pub fn encode_i128_by_limb(
             *a = get_carry_i128(base2k, *a, digit);
             *x = digit as i64;
         }
-        if j == size - 1 {
-            znx_normalize_first_step_assign(base2k, k_rem, limb, carry);
-        } else if j == 0 {
-            znx_normalize_final_step_assign(base2k, k_rem, limb, carry);
-        } else {
-            znx_normalize_middle_step_assign(base2k, k_rem, limb, carry);
-        }
+        normalize_limb(base2k, k_rem, size, j, limb, carry);
         emit(j, limb);
+    }
+}
+
+#[inline]
+fn normalize_limb(base2k: usize, k_rem: usize, size: usize, j: usize, limb: &mut [i64], carry: &mut [i64]) {
+    if j == size - 1 {
+        znx_normalize_first_step_assign(base2k, k_rem, limb, carry);
+    } else if j == 0 {
+        znx_normalize_final_step_assign(base2k, k_rem, limb, carry);
+    } else {
+        znx_normalize_middle_step_assign(base2k, k_rem, limb, carry);
     }
 }
 
@@ -481,6 +508,26 @@ mod tests {
         AlignedBuf,
         layouts::{VecZnx, VecZnxOwned, ZnxViewMut},
     };
+
+    #[test]
+    fn encode_by_limb_matches_encode_vec_i64() {
+        let data = [1, -2, 0, 3, 1048575, -524289, 4096, -4097];
+        let mut carry = [99; 8];
+        for (base2k, k) in [(12usize, 50usize), (19, 57), (30, 7), (17, 17), (52, 104)] {
+            let size = k.div_ceil(base2k);
+            let mut expected = VecZnx::<AlignedBuf, i64>::alloc(data.len(), 1, size);
+            expected.encode_vec_i64(base2k, 0, k, &data);
+            let mut next = size;
+            let mut consumed = data;
+            encode_i64_by_limb(base2k, k, &mut consumed, &mut carry, |j, digits| {
+                next -= 1;
+                assert_eq!(j, next);
+                assert_eq!(expected.at(0, j), digits);
+            });
+            assert_eq!(next, 0);
+        }
+    }
+
     #[test]
     fn encode_by_limb_matches_encode_vec_i128() {
         let n = 8;

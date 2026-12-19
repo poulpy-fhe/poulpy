@@ -129,9 +129,6 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
             scratch.with_wipe(tmp_bytes, |work| {
                 encrypt_aligned(self, ct, pt, pt.log_delta(), sk, source_xe, source_xa, work)
             })?;
-            let noise =
-                ComponentNoise::from_secret_at(*sk.to_backend_ref().dist(), ct.k(), ct.to_backend_ref().rank().as_usize());
-            ct.set_noise(Some(noise));
             return Ok(());
         };
         // Encrypting `λ` bits wider puts the fresh error under the bits that

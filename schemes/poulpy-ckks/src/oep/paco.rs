@@ -53,7 +53,9 @@ pub unsafe trait CKKSPaCoCoeffEncodingImpl: Backend {
         super::derived::paco::with_paco_branch_tmp_bytes(module, input, context, shifted)
     }
 
-    /// Encodes a scheduled branch, checking symbolic source provenance before any copy or rotation.
+    /// Encodes a scheduled branch after checking the layout, shift and scratch.
+    /// The caller supplies the ciphertext under the structured PaCo secret.
+    /// In encapsulated mode, switch it with the encapsulation key first.
     fn ckks_paco_branch_coeff_encodings<F, Src>(
         module: &Module<Self>,
         source: &Src,

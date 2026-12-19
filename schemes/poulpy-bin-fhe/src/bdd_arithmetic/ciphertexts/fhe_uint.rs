@@ -18,7 +18,7 @@ use poulpy_hal::{
     layouts::{Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena, Stats},
     source::Source,
 };
-use std::{collections::HashMap, marker::PhantomData, ops::Range};
+use std::{borrow::Borrow, collections::HashMap, marker::PhantomData, ops::Range};
 
 use crate::bdd_arithmetic::{FheUintPrepared, FromBits, GLWECmux, GetGGSWBit, ToBits, UnsignedInteger};
 use crate::check_mask_precision;
@@ -175,7 +175,7 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
         BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
         GLWE<D, i64>: GLWEToBackendMut<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-        M: std::borrow::Borrow<Module<BE>>
+        M: Borrow<Module<BE>>
             + GLWEBytesOf<BE>
             + ModuleLogN
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -787,12 +787,8 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> FheUint<D, T, W> {
                 rank: ks_glwe.rank_out(),
             };
             let (mut res_tmp, mut scratch_1) = scratch.borrow().take_glwe_scratch(&switched);
-            {
-                let mut scratch_op = scratch_1.borrow();
-                module.glwe_keyswitch(&mut res_tmp, &&a, ks_glwe, &mut scratch_op);
-            }
-            let mut scratch_op = scratch_1.borrow();
-            module.lwe_from_glwe(res, &res_tmp, T::bit_index(bit) << log_gap, ks_lwe, &mut scratch_op);
+            module.glwe_keyswitch(&mut res_tmp, &&a, ks_glwe, &mut scratch_1);
+            module.lwe_from_glwe(res, &res_tmp, T::bit_index(bit) << log_gap, ks_lwe, &mut scratch_1);
         } else {
             module.lwe_from_glwe(res, &&a, T::bit_index(bit) << log_gap, ks_lwe, scratch);
         }
@@ -923,7 +919,7 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
-        M: std::borrow::Borrow<Module<BE>>
+        M: Borrow<Module<BE>>
             + GLWEBytesOf<BE>
             + GLWECmux<BE>
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -960,13 +956,11 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         // host-owned temporary GLWEs before packing.
         let mut out_bits: Vec<GLWE<BE::OwnedBuf, BE::ZnxWord>> =
             (0..T::BITS as usize).map(|_| module.glwe_alloc_from_infos(self)).collect();
-        let mut scratch_1 = scratch.borrow();
-
         for (i, bits) in out_bits.iter_mut().enumerate().take(T::BITS as usize) {
-            module.glwe_cmux(bits, &one, &zero, &other.get_bit(i).to_backend_ref(), &mut scratch_1.borrow());
+            module.glwe_cmux(bits, &one, &zero, &other.get_bit(i).to_backend_ref(), scratch);
         }
 
-        self.pack(module, out_bits, keys, &mut scratch_1);
+        self.pack(module, out_bits, keys, scratch);
     }
 }
 
@@ -1065,19 +1059,16 @@ impl<D: Data, T: UnsignedInteger> FheUint<D, T, i64> {
         // Extract MSB
         module.glwe_rotate(-rot, &mut sext, self);
         let log_n = sext.log_n();
-        module.glwe_trace_assign(&mut sext, 0..log_n, false, true, keys, &mut scratch_1.borrow());
+        module.glwe_trace_assign(&mut sext, 0..log_n, false, true, keys, &mut scratch_1);
 
         // Replicates MSB in byte
-        {
-            let (mut tmp, _) = scratch_1.borrow().take_glwe_scratch(self);
-            for i in 0..3 {
-                module.glwe_rotate(((1 << T::LOG_BYTES) << log_gap) << i, &mut tmp, &sext);
-                module.glwe_add_assign(&mut sext, &tmp);
-            }
+        let (mut tmp, scratch_2) = scratch_1.take_glwe_scratch(self);
+        for i in 0..3 {
+            module.glwe_rotate(((1 << T::LOG_BYTES) << log_gap) << i, &mut tmp, &sext);
+            module.glwe_add_assign(&mut sext, &tmp);
         }
 
         // Splice sext
-        let (mut tmp, scratch_2) = scratch_1.borrow().take_glwe_scratch(self);
         let (mut current, mut scratch_2) = scratch_2.take_glwe_scratch(self);
         module.glwe_copy(&mut current, self, &mut scratch_2);
         for i in (byte + 1)..(1 << T::LOG_BYTES) as usize {

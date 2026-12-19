@@ -1,15 +1,15 @@
 use poulpy_hal::{
     api::{
         ModuleN, ScalarZnxFillDistribution, ScratchArenaTakeScalarZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft,
-        SvpApplyDftToDftAssign, VecZnxBigAddNoise, VecZnxBigAddSmallAssign, VecZnxBigBytesOf, VecZnxBigNormalize,
-        VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftBytesOf, VecZnxDftSubAssign, VecZnxDftZero,
+        SvpApplyDftToDft, SvpApplyDftToDftAssign, VecZnxBigAddNoise, VecZnxBigAddSmallAssign, VecZnxBigBytesOf,
+        VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftApply, VecZnxDftBytesOf, VecZnxDftSubAssign, VecZnxDftZero,
         VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxZero, VmpApplyDftToDft,
         VmpApplyDftToDftTmpBytes,
     },
     layouts::{
         Backend, Module, Ring, ScalarZnxToBackendMut, ScratchArena, Standard, VecZnx, VecZnxBigToBackendMut,
-        VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, scalar_znx_as_vec_znx_backend_ref_from_mut,
-        vec_znx_backend_ref_from_mut,
+        VecZnxBigToBackendRef, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
+        scalar_znx_as_vec_znx_backend_ref_from_mut, vec_znx_backend_ref_from_mut,
     },
     source::Source,
 };
@@ -247,7 +247,7 @@ fn encrypt_sk<BE: Backend, Rg: Ring, R, S>(
             res.base2k().into(),
             res.k().as_usize(),
             &mut res.data,
-            pt.map(|pt| (pt, 0)),
+            GLWEEncryptSkPlaintext::Body(pt),
             sk,
             source_xe,
             scratch,
@@ -571,14 +571,18 @@ pub(crate) trait GLWEEncryptSkInternal<BE: Backend, Rg: Ring> {
         S: GLWESecretPreparedToBackendRef<BE, Rg>;
 }
 
-type GLWEEncryptSkPlaintext<'a, BE, Rg> = Option<(GLWEBackendRef<'a, BE, Rg>, usize)>;
+pub(crate) enum GLWEEncryptSkPlaintext<'a, BE: Backend + 'a, Rg: Ring> {
+    Body(Option<GLWEBackendRef<'a, BE, Rg>>),
+    Mask(GLWEBackendRef<'a, BE, Rg>),
+    MaskDft(VecZnxDftBackendRef<'a, BE, Rg>, usize),
+}
 
 impl<BE: Backend, Rg: Ring> GLWEEncryptSkInternal<BE, Rg> for Module<BE>
 where
     Self: VecZnxDftApply<BE, Rg>
         + VecZnxDftZero<BE, Rg>
         + VecZnxDftSubAssign<BE, Rg>
-        + VecZnxDftAddAssign<BE, Rg>
+        + SvpApplyDftToDft<BE, Rg>
         + SvpApplyDftToDftAssign<BE, Rg>
         + VecZnxIdftApply<BE, Rg>
         + VecZnxBigAddNoise<BE, Rg>
@@ -610,7 +614,23 @@ where
         let size = k.div_ceil(base2k);
         let n = res.n();
         let (mut sum, mut work) = scratch.borrow().take_vec_znx_dft_scratch(n, 1, size);
-        self.vec_znx_dft_zero(&mut sum, 0);
+        // A GGSW mask entry starts with m * s_i. At rank one the accumulator
+        // itself can hold the only use of the row plaintext's transform.
+        let body_pt = match pt {
+            GLWEEncryptSkPlaintext::Mask(pt) => {
+                self.vec_znx_dft_apply(1, 0, &mut sum, 0, &pt.data, 0);
+                self.svp_apply_dft_to_dft_assign(&mut sum, 0, &sk.data, 0);
+                None
+            }
+            GLWEEncryptSkPlaintext::MaskDft(pt, i) => {
+                self.svp_apply_dft_to_dft(&mut sum, 0, &sk.data, i, &pt, 0);
+                None
+            }
+            GLWEEncryptSkPlaintext::Body(pt) => {
+                self.vec_znx_dft_zero(&mut sum, 0);
+                pt
+            }
+        };
         {
             let masks = vec_znx_backend_ref_from_mut::<BE, Rg>(res);
             let (mut product, _) = work.borrow().take_vec_znx_dft_scratch(n, 1, size);
@@ -618,24 +638,16 @@ where
                 self.vec_znx_dft_apply(1, 0, &mut product, 0, &masks, i);
                 self.svp_apply_dft_to_dft_assign(&mut product, 0, &sk.data, i - 1);
                 self.vec_znx_dft_sub_assign(&mut sum, 0, &product.to_backend_ref(), 0);
-                // A GGSW row with the plaintext in mask i contributes -(a_i - m) s_i.
-                if let Some((pt, col)) = &pt
-                    && i == *col
-                {
-                    self.vec_znx_dft_apply(1, 0, &mut product, 0, &pt.data, 0);
-                    self.svp_apply_dft_to_dft_assign(&mut product, 0, &sk.data, i - 1);
-                    self.vec_znx_dft_add_assign(&mut sum, 0, &product.to_backend_ref(), 0);
-                }
             }
         }
 
         // IDFT zero-extends the product. A low plaintext limb can break a tie
         // at the result precision, so retain it through the only rounding.
-        let body_size = pt.as_ref().map_or(size, |(pt, _)| size.max(pt.size()));
+        let body_size = body_pt.as_ref().map_or(size, |pt| size.max(pt.size()));
         let (mut body, mut tmp) = work.take_vec_znx_big_scratch(n, 1, body_size);
         self.vec_znx_idft_apply(&mut body, 0, &sum.to_backend_ref(), 0, &mut tmp);
         self.vec_znx_big_add_noise(base2k, k, &mut body, 0, Noise::ENCRYPTION, &source_xe.new_private_seed());
-        if let Some((pt, 0)) = pt
+        if let Some(pt) = body_pt
             && let Some(live) = precision_limbs::<BE, Rg>(&pt.data, pt.base2k(), pt.k())
         {
             self.vec_znx_big_add_small_assign(&mut body, 0, &live, 0);

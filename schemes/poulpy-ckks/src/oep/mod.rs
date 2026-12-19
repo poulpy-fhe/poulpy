@@ -82,7 +82,9 @@ pub use conjugate::impl_ckks_conjugate_reference_full;
 pub use copy::CKKSCopyImpl;
 pub use copy::impl_ckks_copy_reference_full;
 #[doc(hidden)]
-pub use derived::encoding::{validate_coefficients, validate_slots};
+pub use derived::encoding::{validate_coefficients, validate_slots, with_encoding_plans};
+#[doc(hidden)]
+pub use derived::paco::{with_paco_branch, with_paco_branch_tmp_bytes};
 #[doc(hidden)]
 pub use derived::polynomial_evaluation::{
     ckks_eval_poly_from_power_basis_derived, ckks_eval_poly_from_power_basis_tmp_bytes_derived,

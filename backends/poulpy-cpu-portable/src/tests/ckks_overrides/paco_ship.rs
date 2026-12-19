@@ -3,6 +3,8 @@
 //! the oracle's bit for bit on the same keys and inputs.
 use super::OverrideBackend;
 use super::carry::{assert_query_takes_extra, with_marked_bytes};
+#[cfg(feature = "test-capture")]
+use crate::hal_impl::delegating_backend::take_declarations;
 use poulpy_ckks::{
     CKKSCompositionError, CKKSCtBounds,
     api::{CKKSPaCoScalar, CKKSShipScalar},
@@ -11,12 +13,8 @@ use poulpy_ckks::{
         ShipPlan,
     },
     layouts::{CKKSLeftOperandPrepared, CKKSRightOperandPrepared},
-    oep::{CKKSCopyImpl, CKKSEncodingImpl},
-    reference::{
-        CKKSDotProductReference,
-        paco::{CKKSPaCoReference, with_paco_branch, with_paco_branch_tmp_bytes},
-        ship::CKKSShipReference,
-    },
+    oep::{CKKSCopyImpl, CKKSEncodingImpl, with_paco_branch, with_paco_branch_tmp_bytes},
+    reference::{CKKSDotProductReference, paco::CKKSPaCoReference, ship::CKKSShipReference},
     test_suite::{
         BASE19_PARAMS_F64,
         helpers::{assert_ckks_error, assert_ckks_internal},
@@ -973,6 +971,8 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             conjugation_key: big.atk_layout(),
             complex,
         };
+        #[cfg(feature = "test-capture")]
+        take_declarations();
         let key_set = ShipKeySet::generate::<OverrideBackend, f64>(
             &module_test,
             &host,
@@ -986,6 +986,9 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             &mut scratch.borrow(),
         )
         .unwrap();
+
+        #[cfg(feature = "test-capture")]
+        assert!(take_declarations().is_empty(), "private SHIP selectors were declared");
 
         // Real cleartexts in the first half of the coefficients, their imaginary parts in the second when complex.
         let coeffs: Vec<f64> = (0..n)

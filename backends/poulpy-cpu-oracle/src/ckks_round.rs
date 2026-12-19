@@ -26,7 +26,7 @@ pub(crate) fn shaped_round_correction<BE, Rg>(
     );
     let c = low.at(0, 0);
     for (out, &value) in carry.at_mut(0, 1).iter_mut().zip(c) {
-        *out = value.checked_neg().expect("shaping input cannot be negated");
+        *out = value.wrapping_neg();
     }
     // The shift and the inverse, recomputed from `U` rather than read from the profile under test.
     let (coefficients, inverse) = shaping_and_inverse(profile);

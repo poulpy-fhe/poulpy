@@ -1,20 +1,23 @@
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::{api::TransferInto, layouts::GLWEPlaintextAlloc};
-use poulpy_hal::AlignedBuf;
 #[cfg(feature = "capture")]
 use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
+use poulpy_hal::{AlignedBuf, wipe_bytes};
 use std::{
     fmt::{self},
     ops::{Deref, DerefMut},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use poulpy_core::layouts::{
     BSGSMeta, Base2K, Degree, GLWE, GLWEInfos, GLWEPlaintext, GLWEPlaintextInfos, GLWEPlaintextMeta,
     GLWEPlaintextReborrowBackendMut, GLWEPlaintextReborrowBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, Rank,
     SetBSGSMeta, SetBase2k, SetGLWEPlaintextInfos, SetK, TorusPrecision,
 };
-use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, HostStaged, Module, Ring, Standard, VecZnx, ZnxWord};
+use poulpy_hal::layouts::{
+    Backend, Data, HostDataMut, HostDataRef, HostStaged, Module, Ring, Standard, VecZnx, ZnxViewMut, ZnxWord, encode_i64_by_limb,
+    encode_i128_by_limb,
+};
 
 use crate::{CKKSInfos, SetCKKSInfos, SlotLayout, ckks_log_delta};
 
@@ -310,6 +313,33 @@ where
     quantize_coeffs_into(op, pt.data_mut(), base2k, k, layout, log_delta, log_budget, coeffs)
 }
 
+/// SHIP's selectors share the host codec. Keep its conversion and carries in
+/// two KiB of stack space that is erased even when a backend unwinds.
+const QUANTIZATION_BLOCK: usize = 64;
+
+struct QuantizationBlock {
+    values: [i128; QUANTIZATION_BLOCK],
+    carry: [i64; QUANTIZATION_BLOCK],
+    limb: [i64; QUANTIZATION_BLOCK],
+}
+
+impl Drop for QuantizationBlock {
+    fn drop(&mut self) {
+        wipe_bytes(bytemuck::cast_slice_mut(&mut self.values));
+        wipe_bytes(bytemuck::cast_slice_mut(&mut self.carry));
+        wipe_bytes(bytemuck::cast_slice_mut(&mut self.limb));
+    }
+}
+
+/// Integer conversion shared by ordinary plaintexts and private selector preflight.
+pub(super) fn quantize_coefficient<F: CKKSScalar>(x: F, log_delta: usize, k: usize) -> Option<i128> {
+    if k <= 63 {
+        x.ckks_quantize_i64(log_delta).map(i128::from)
+    } else {
+        x.ckks_quantize(log_delta)
+    }
+}
+
 /// Quantizes `coeffs`, one per coefficient, at scale `2^log_delta` into the `k` bits of radix `base2k` of `data`, with
 /// shaped rounding on a replicated `layout`; a shaping refusal, or a coefficient past the limbs, under `op`.
 #[allow(clippy::too_many_arguments)]
@@ -334,28 +364,60 @@ where
     if let SlotLayout::Replicated(layout) = layout {
         return crate::shaping::shaped_encode_into(op, data, base2k, k, coeffs, &layout, log_delta, log_budget);
     }
-    if log_delta + log_budget <= 63 {
-        let values: Vec<i64> = coeffs
-            .iter()
-            .enumerate()
-            .map(|(index, &x)| {
-                x.ckks_quantize_i64(log_delta)
-                    .with_context(|| format!("CKKS coefficient {index} is not representable as an i64 at scale 2^{log_delta}"))
-            })
-            .collect::<Result<_>>()?;
-        ensure_coefficients_fit(op, base2k, k, values.iter().map(|&value| value as i128))?;
-        data.encode_vec_i64(base2k, 0, k, &values);
-    } else {
-        let values: Vec<i128> = coeffs
-            .iter()
-            .enumerate()
-            .map(|(index, &x)| {
-                x.ckks_quantize(log_delta)
-                    .with_context(|| format!("CKKS coefficient {index} is not representable as an i128 at scale 2^{log_delta}"))
-            })
-            .collect::<Result<_>>()?;
-        ensure_coefficients_fit(op, base2k, k, values.iter().copied())?;
-        data.encode_vec_i128(base2k, 0, k, &values);
+    let precision = log_delta
+        .checked_add(log_budget)
+        .context("CKKS plaintext precision overflow")?;
+    let quantize = |x| quantize_coefficient(x, log_delta, precision);
+    // Scaling and rounding are monotone. Check the finite range before writing
+    // any limb without allocating or quantizing the whole input twice.
+    let bounds = coeffs.iter().try_fold((F::zero(), F::zero()), |(lo, hi), &x| {
+        x.is_finite()
+            .then_some((if x < lo { x } else { lo }, if x > hi { x } else { hi }))
+    });
+    let extremes = bounds
+        .and_then(|(lo, hi)| Some([quantize(lo)?, quantize(hi)?]))
+        .with_context(|| {
+            let index = coeffs
+                .iter()
+                .position(|&x| quantize(x).is_none())
+                .expect("unrepresentable coefficient");
+            let integer = if precision <= 63 { "i64" } else { "i128" };
+            format!("CKKS coefficient {index} is not representable as an {integer} at scale 2^{log_delta}")
+        })?;
+    ensure_coefficients_fit(op, base2k, k, extremes)?;
+    let size = k.div_ceil(base2k);
+    ensure!(
+        data.cols() > 0 && data.size() >= size && data.n() == coeffs.len(),
+        "invalid CKKS coefficient storage"
+    );
+    let mut block = QuantizationBlock {
+        values: [0; QUANTIZATION_BLOCK],
+        carry: [0; QUANTIZATION_BLOCK],
+        limb: [0; QUANTIZATION_BLOCK],
+    };
+    for (index, chunk) in coeffs.chunks(QUANTIZATION_BLOCK).enumerate() {
+        let start = index * QUANTIZATION_BLOCK;
+        let len = chunk.len();
+        let emit = |j, digits: &[i64]| data.at_mut(0, j)[start..start + len].copy_from_slice(digits);
+        let carry = &mut block.carry[..len];
+        let limb = &mut block.limb[..len];
+        if precision <= 63 {
+            for (dst, &x) in limb.iter_mut().zip(chunk) {
+                *dst = x
+                    .ckks_quantize_i64(log_delta)
+                    .expect("coefficient range checked before encoding");
+            }
+            encode_i64_by_limb(base2k, k, limb, carry, emit);
+        } else {
+            let values = &mut block.values[..len];
+            for (dst, &x) in values.iter_mut().zip(chunk) {
+                *dst = x.ckks_quantize(log_delta).expect("coefficient range checked before encoding");
+            }
+            encode_i128_by_limb(base2k, k, values, carry, limb, emit);
+        }
+    }
+    for j in size..data.size() {
+        data.at_mut(0, j).fill(0);
     }
     Ok(())
 }
@@ -414,7 +476,56 @@ mod tests {
     use crate::CKKSModuleInfos;
     use crate::layouts::CKKSPlaintextAlloc;
     use crate::{Scale, SlotLayout, SlotsKind};
-    use poulpy_hal::layouts::{HostBytesBackend, Module, Standard};
+    use poulpy_hal::layouts::{HostBytesBackend, Module, Standard, ZnxView};
+
+    #[test]
+    fn full_slot_quantization_matches_integer_codec_and_refuses_before_writing() {
+        let module = Module::<HostBytesBackend>::new(256);
+        let n = 2 * QUANTIZATION_BLOCK + 3;
+        for (base2k, k, log_delta) in [(19usize, 57usize, 43usize), (19, 76, 68), (52, 520, 126)] {
+            let alloc = || module.ckks_plaintext_alloc::<Standard>(n.into(), base2k.into(), (k + base2k).into());
+            let mut actual = alloc();
+            let mut expected = alloc();
+            let values: Vec<_> = (0..n).map(|i| (i % 19) as i128 - 9).collect();
+            let mut coeffs: Vec<_> = values.iter().map(|&x| x as f64 / 16.0).collect();
+            if k <= 63 {
+                let scaled: Vec<_> = values.iter().map(|&x| (x as i64) << (log_delta - 4)).collect();
+                expected.data_mut().encode_vec_i64(base2k, 0, k, &scaled);
+            } else {
+                let scaled: Vec<_> = values.iter().map(|&x| x << (log_delta - 4)).collect();
+                expected.data_mut().encode_vec_i128(base2k, 0, k, &scaled);
+            }
+            for j in 0..actual.data().size() {
+                actual.data_mut().at_mut(0, j).fill(123);
+            }
+            for invalid in [
+                None,
+                Some(f64::NAN),
+                Some(f64::INFINITY),
+                Some(f64::NEG_INFINITY),
+                Some(f64::MAX),
+            ] {
+                if let Some(value) = invalid {
+                    coeffs.fill(0.0);
+                    coeffs[n - 1] = value;
+                }
+                let result = quantize_coeffs_into(
+                    "test",
+                    actual.data_mut(),
+                    base2k,
+                    k,
+                    SlotLayout::Full,
+                    log_delta,
+                    k - log_delta,
+                    &coeffs,
+                );
+                assert_eq!(result.is_err(), invalid.is_some());
+                for j in 0..actual.data().size() {
+                    assert_eq!(actual.data().at(0, j), expected.data().at(0, j));
+                }
+            }
+        }
+    }
 
     #[test]
     fn plaintext_alloc_from_slots_takes_twice_the_slots() {

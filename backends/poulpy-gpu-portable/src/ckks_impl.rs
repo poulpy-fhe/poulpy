@@ -12,9 +12,10 @@ use poulpy_ckks::{
     encoding::{ckks_paco_coeff_encodings_host, ckks_ship_coeff_encodings_host},
     layouts::{
         CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef,
-        CKKSEncodingBufferInfos, CKKSPlaintextOwned, PaCoContext, PaCoPlan, ShipCoeffEncodings, ShipPlan, ckks_plaintext_one,
+        CKKSEncodingBufferInfos, CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, PaCoContext, PaCoPlan, ShipCoeffEncodings,
+        ShipPlan, ckks_plaintext_one,
     },
-    oep::{CKKSEncodingImpl, validate_paco_input},
+    oep::{CKKSEncodingImpl, validate_paco_input, validate_slots, with_encoding_plans},
     reference::encoding::{CKKSSlotEmbedding, ckks_dequantize_coeffs_into_reference, ckks_quantize_coeffs_into_reference},
 };
 use poulpy_core::{
@@ -197,6 +198,27 @@ fn download<RT: GpuRuntime, F: CKKSEncodingScalar>(data: &GpuRef<'_, RT>, len: u
     AlignedBuf::from(data.region(0, len * size_of::<F>()).to_host())
 }
 
+fn quantize_host<RT, R, F, P>(module: &Module<NTT4x30Gpu<RT>>, pt: &mut P, host_coeffs: &[u8], len: usize) -> CKKSResult<()>
+where
+    RT: GpuRuntime,
+    R: Ring + CKKSSlotEmbedding,
+    F: CKKSEncodingScalar,
+    P: CKKSPlaintextToBackendMut<NTT4x30Gpu<RT>, R> + IntPolyInfos + SetCKKSInfos,
+{
+    // The encoder writes every limb of the plaintext: nothing is read back first.
+    let host = host_like(module, &GLWEToBackendRef::<NTT4x30Gpu<RT>, R>::to_backend_ref(pt));
+    let mut staged = Staged { pt, host };
+    ckks_quantize_coeffs_into_reference::<Host, F, _, R>(&mut staged, &CKKSEncodingBuffer::from_data(host_coeffs, len))
+        .map_err(CKKSError::from)?;
+    let Staged { pt, host } = staged;
+    let mut device = GLWEToBackendMut::<NTT4x30Gpu<RT>, R>::to_backend_mut(pt);
+    // Host storage is padded; the device view has the exact length.
+    let storage = device.data_mut().data_mut();
+    let bytes = storage.len();
+    storage.write_prefix(&host.data().data()[..bytes]);
+    Ok(())
+}
+
 /// The host transform of the first `len` values of a device buffer: moved to
 /// the host, transformed by the portable tables, moved back.
 fn transform_assign<RT: GpuRuntime, F: CKKSEncodingScalar>(
@@ -237,17 +259,27 @@ where
     {
         let len = CKKSEncodingBufferInfos::len(coeffs);
         let host_coeffs = download::<RT, F>(&coeffs.data, len);
-        // The encoder writes every limb of the plaintext: nothing is read back first.
-        let host = host_like(module, &GLWEToBackendRef::<Self, R>::to_backend_ref(pt));
-        let mut staged = Staged { pt, host };
-        ckks_quantize_coeffs_into_reference::<Host, F, _, R>(&mut staged, &CKKSEncodingBuffer::from_data(&host_coeffs[..], len))
-            .map_err(CKKSError::from)?;
-        let Staged { pt, host } = staged;
-        let mut device = GLWEToBackendMut::<Self, R>::to_backend_mut(pt);
-        // Host storage is padded; the device view has the exact length.
-        let storage = device.data_mut().data_mut();
-        let bytes = storage.len();
-        storage.write_prefix(&host.data().data()[..bytes]);
+        quantize_host::<RT, R, F, _>(module, pt, &host_coeffs[..], len)
+    }
+
+    fn ckks_materialize_slots_into<P, C>(module: &Module<Self>, pt: &mut P, slots: &mut C) -> CKKSResult<()>
+    where
+        P: CKKSPlaintextToBackendMut<Self, R> + IntPolyInfos + SetCKKSInfos,
+        C: CKKSEncodingBufferToBackendMut<Self, F>,
+    {
+        let len = slots.len();
+        let count = validate_slots::<Self, R>(module, pt, len)?;
+        // Keep the transform in the existing host stage through quantization.
+        // On refusal the device still holds the original slots.
+        let mut host = download::<RT, F>(&slots.to_backend_ref().data, len);
+        let bytes = len * size_of::<F>();
+        with_encoding_plans::<Self, F, R, _>(module, |plans| {
+            let (map, fft) = plans.for_slots(len / 2)?;
+            R::slots_to_coeffs_assign(map, fft, bytemuck::cast_slice_mut(&mut host[..bytes]))?;
+            Ok(())
+        })?;
+        quantize_host::<RT, R, F, _>(module, pt, &host[..bytes], count)?;
+        slots.to_backend_mut().data.region_mut(0, bytes).write_prefix(&host[..bytes]);
         Ok(())
     }
 

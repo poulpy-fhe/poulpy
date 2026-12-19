@@ -173,6 +173,17 @@ pub fn test_encode_slots_host_into_rejects_slot_counts<BE, F, E>(
     let _ = host_module;
     let b = params.base2k;
     let mut pt = fixture_plaintext(module, &layout(params, 0, b + 3, b - 1, 0, SlotsKind::Complex), 47);
+    // A power of two can still disagree with the plaintext degree.
+    let short = vec![F::from_f64(0.0).unwrap(); params.n / 4];
+    let err = with_scratch::<BE, _>(0, |s| module.ckks_encode_slots_host_into(&mut pt, &short, &short, s)).unwrap_err();
+    assert_ckks_error(
+        "short slots before staging",
+        &err,
+        CKKSCompositionError::InvalidOperand {
+            op: "ckks_encode_slots_host_into",
+            reason: format!("coefficient count {} must equal plaintext degree {}", params.n / 2, params.n),
+        },
+    );
     let value = |i: usize| F::from_f64(i as f64 / 64.0).unwrap();
     for (case, re_len, im_len, reason) in [
         ("two lengths", 4, 2, "real and imaginary slot counts differ".to_string()),

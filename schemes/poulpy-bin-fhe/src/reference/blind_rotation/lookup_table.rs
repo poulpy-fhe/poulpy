@@ -2,6 +2,7 @@ use crate::api::LookupTableFactory;
 use crate::blind_rotation::{
     LookupTable,
     host_znx::{znx_rotate, znx_switch_ring},
+    lookup_table_scale,
 };
 use poulpy_core::layouts::LWEInfos;
 #[cfg(feature = "capture")]
@@ -41,13 +42,11 @@ where
     let limbs = k.div_ceil(base2k);
     assert!((1..=size).contains(&limbs), "invalid lookup table message precision");
 
-    // Align the message to the top of its final limb before normalization.
-    let shift = (base2k - k % base2k) % base2k;
+    let (scale, bound) = lookup_table_scale(base2k, k);
     debug_assert!(
-        f.iter().all(|x| x.unsigned_abs() <= 1u64 << (62 - shift)),
+        f.iter().all(|x| x.unsigned_abs() <= bound),
         "scaled lookup table sample exceeds the normalization bound"
     );
-    let scale = 1i64 << shift;
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.vec_znx_normalize_tmp_bytes());
 
     // Equivalent to AUTO([f(0), -f(n-1), -f(n-2), ..., -f(1)], -1)

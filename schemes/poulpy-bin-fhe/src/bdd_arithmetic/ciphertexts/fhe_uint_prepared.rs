@@ -1,6 +1,6 @@
 pub use crate::api::{FheUintPrepare, FheUintPreparedEncryptSk};
 use poulpy_hal::AlignedBuf;
-use std::marker::PhantomData;
+use std::{borrow::Borrow, marker::PhantomData};
 
 use poulpy_core::layouts::{GGSWPreparedToBackendMut, GLWEAlloc, GLWEPlaintextAlloc, GetAutomorphismKey};
 use poulpy_core::{GLWECopy, GLWEDecrypt, GLWEPack};
@@ -197,7 +197,7 @@ where
 {
     pub fn decrypt<M, S, H>(&self, module: &M, sk: &S, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> T
     where
-        M: std::borrow::Borrow<Module<BE>>
+        M: Borrow<Module<BE>>
             + GLWEAlloc
             + GLWEPlaintextAlloc
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>

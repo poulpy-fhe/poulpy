@@ -123,6 +123,7 @@ pub unsafe trait CKKSEncodingImpl<F: CKKSEncodingScalar, Rg: Ring = Standard>: B
             .map_err(|e| e.at_operand_call("ckks_encode_slots_with_role", "ckks_encode_slots_into"));
         #[cfg(not(feature = "capture"))]
         Self::ckks_materialize_slots_into(module, pt, slots)
+            .map_err(|e| e.at_operand_call("ckks_quantize_coeffs_into", "ckks_encode_slots_into"))
     }
 
     /// Materializes slots without a public declaration.
@@ -130,6 +131,8 @@ pub unsafe trait CKKSEncodingImpl<F: CKKSEncodingScalar, Rg: Ring = Standard>: B
     /// twice the maximum slot count, a plaintext of nonzero rank or above the module degree, or a coefficient count
     /// different from the plaintext degree is `InvalidOperand`. Then [`Self::ckks_encoding_buffer_slots_to_coeffs_assign`] on the buffer and
     /// [`Self::ckks_materialize_coeffs_into`] of its leading coefficients.
+    /// Preserve caller slots on failure. Device backends can keep the transform
+    /// and coefficient conversion in a single stage and commit on success.
     fn ckks_materialize_slots_into<P, C>(module: &Module<Self>, pt: &mut P, slots: &mut C) -> Result<()>
     where
         P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
@@ -145,8 +148,10 @@ pub unsafe trait CKKSEncodingImpl<F: CKKSEncodingScalar, Rg: Ring = Standard>: B
         P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
         C: CKKSEncodingBufferToBackendMut<Self, F>,
     {
-        Self::ckks_materialize_slots_into(module, pt, slots)
-            .map_err(|e| e.at_operand_call("ckks_encode_slots_into", "ckks_encode_slots_with_role"))?;
+        Self::ckks_materialize_slots_into(module, pt, slots).map_err(|e| {
+            e.at_operand_call("ckks_quantize_coeffs_into", "ckks_encode_slots_into")
+                .at_operand_call("ckks_encode_slots_into", "ckks_encode_slots_with_role")
+        })?;
         Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
         Ok(())
     }

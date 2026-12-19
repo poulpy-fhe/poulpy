@@ -327,7 +327,7 @@ pub fn test_linear_transformation_encode_into<BE, F, E>(
         "a coefficient past one limb",
         &err,
         CKKSCompositionError::PlaintextCoefficientOverflow {
-            op: "ckks_quantize_coeffs_into",
+            op: "ckks_linear_transformation_encode_from_diagonals",
             encoded_k: base2k,
         },
     );

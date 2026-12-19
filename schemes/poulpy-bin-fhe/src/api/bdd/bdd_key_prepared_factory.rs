@@ -92,6 +92,11 @@ pub trait BDDKeyPreparedFactory<BRA: BlindRotationAlgo, BE: Backend> {
     /// Prepares every component of `other` into the allocated `res`.
     ///
     /// Allocate scratch with [`Self::bdd_key_prepare_tmp_bytes`].
+    ///
+    /// # Panics
+    ///
+    /// Rejects incompatible switching key layouts, including different row offsets,
+    /// or insufficient scratch before preparing the first component.
     fn bdd_key_prepare(
         &self,
         res: &mut BDDKeyPrepared<BE::OwnedBuf, BRA, BE>,

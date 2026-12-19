@@ -47,7 +47,7 @@ pub fn observed<BE, Rg>(
     );
     let c = low.at(0, 0);
     for (neg, &cj) in carry.at_mut(0, 1).iter_mut().zip(c) {
-        *neg = cj.checked_neg().expect("shaping input cannot be negated");
+        *neg = cj.wrapping_neg();
     }
     profile.shaped_multiple_host(lambda, c, h.at_mut(0, 0), carry.at_mut(0, 0));
     observe(

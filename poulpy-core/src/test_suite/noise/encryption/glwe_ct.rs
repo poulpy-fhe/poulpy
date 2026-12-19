@@ -945,8 +945,6 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                 .map(|_| {
                     let mut key: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&pk_infos);
                     module.glwe_encrypt_zero_sk(&mut key, &sk_prepared, &mut xe, &mut xa, &mut scratch.borrow());
-                    module.glwe_normalize_assign(&mut key, &mut scratch.borrow());
-                    key.noise = Some(crate::ComponentNoise::from_secret_at(*sk.dist(), pk_infos.k, rank));
                     key
                 })
                 .collect();
