@@ -171,7 +171,7 @@ pub(crate) use encoding_buffer::{
     copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, encoding_buffer_prefix, map_encoding_buffer_host,
     slot_coeff_count, upload_into_encoding_buffer,
 };
-pub use eval_mod::{CKKSEvalModInfos, EvalMod, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile};
+pub use eval_mod::{CKKSEvalModInfos, EvalMod, EvalModBase, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile};
 pub use functional_bootstrapping::EncodedLut;
 pub(crate) use functional_bootstrapping::EncodedLutKind;
 pub use mod_raise::{CKKSModRaiseInfos, ModRaiseFirstFactor, ModRaisePlan, ModRaisePrepared};

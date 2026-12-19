@@ -659,7 +659,7 @@ fn factored_query_sizes_the_dot_product_at_the_widths_it_runs() {
 
 #[test]
 fn eval_mod_dispatch_uses_its_independent_scratch_query() {
-    use poulpy_ckks::layouts::eval_mod::{EvalMod, EvalModPlan, EvalModPoly};
+    use poulpy_ckks::layouts::eval_mod::{EvalMod, EvalModBase, EvalModPlan, EvalModPoly};
     use poulpy_ckks::polynomial::{Basis, Polynomial, SplitStrategy};
     let module = Module::<OverrideBackend>::new(64);
     let mut src = module.ckks_ciphertext_alloc(16usize.into(), 64usize.into());
@@ -686,7 +686,7 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
         ),
         range_extension_consts: None,
         f_mod_input_offset: None,
-        f_mod_bsgs: polynomial(),
+        f_mod_base: EvalModBase::Bsgs(polynomial()),
         f_mod_inv_bsgs: None,
         f_mod_poly: EvalModPoly::Real(Polynomial::new(Basis::Monomial, vec![0.0f64, 1.0])),
         f_mod_inv_poly: None,
@@ -723,7 +723,7 @@ fn eval_mod_dispatch_uses_its_independent_scratch_query() {
 fn eval_mod_reference_sizes_the_final_destination_copy() {
     use poulpy_ckks::{
         CKKSInfos,
-        layouts::eval_mod::{EvalMod, EvalModPlan, EvalModPoly, EvalModType},
+        layouts::eval_mod::{EvalMod, EvalModBase, EvalModPlan, EvalModPoly, EvalModType},
         polynomial::{Basis, CKKSPolynomialEncode, ComplexPolynomial, Polynomial, SplitStrategy},
         reference::eval_mod::{CKKSEvalModReference, ckks_eval_mod_tmp_bytes_reference},
     };
@@ -768,13 +768,13 @@ fn eval_mod_reference_sizes_the_final_destination_copy() {
             },
             range_extension_consts: None,
             f_mod_input_offset: None,
-            f_mod_bsgs: if complex {
+            f_mod_base: EvalModBase::Bsgs(if complex {
                 complex_poly()
                     .encode_bsgs_with(&host, 16usize.into(), coeff_meta, SplitStrategy::MinDepth)
                     .unwrap()
             } else {
                 encoded()
-            },
+            }),
             f_mod_inv_bsgs: inverse.then(encoded),
             f_mod_poly: if complex {
                 EvalModPoly::Complex(complex_poly())

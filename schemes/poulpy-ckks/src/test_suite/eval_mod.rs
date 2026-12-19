@@ -138,9 +138,12 @@ fn run_eval_mod_case<BE, F, E>(
     F: TestScalar,
     E: ReimNew<F>,
 {
-    // Coefficients are encoded at the scale EvalMod runs at (`f_mod_log_delta`).
+    // Coefficients are encoded at the scale EvalMod runs at (`f_mod_log_delta`), the fixed ones of the compact cosine at
+    // their own.
     let mut lit = lit;
-    lit.coeffs_meta = CoeffsMeta::from_delta_budget(lit.f_mod_log_delta, params.base2k);
+    if lit.eval_mod_type != EvalModType::CompactCos {
+        lit.coeffs_meta = CoeffsMeta::from_delta_budget(lit.f_mod_log_delta, params.base2k);
+    }
     let compile_bytes = CKKSEncodingHostOps::<BE, F>::ckks_encoding_host_tmp_bytes(module, params.n / 2);
     let mut params_be = with_scratch::<BE, _>(compile_bytes, |s| {
         ckks_eval_mod_compile::<BE, F, Standard>(params.base2k.into(), lit, module, s)
@@ -150,8 +153,8 @@ fn run_eval_mod_case<BE, F, E>(
     assert_eq!(lit.eval_depth(), params_be.eval_depth(), "{label}: eval depth");
 
     // Input message scale, below the plan scale so EvalMod's internal raise to
-    // `f_mod_log_delta` is exercised.
-    let input_log_delta = 40;
+    // `f_mod_log_delta` is exercised, and holding the message ratio above the precision asked for.
+    let input_log_delta = 40.max(32 + lit.log_msg_ratio);
     let dsize = 2;
     let test_params = CKKSTestParams {
         n: params.n,
@@ -177,7 +180,7 @@ fn run_eval_mod_case<BE, F, E>(
     // Sample I·q + m over the input range represented by the plan scaling.
     let mr = (1u64 << lit.log_msg_ratio) as f64;
     let input_scaling = lit.input_scaling().unwrap();
-    let integer_bound = (input_scaling.recip() - mr.recip()).floor().max(0.0);
+    let integer_bound = (lit.f_mod_interval as f64 - mr.recip()).floor().max(0.0);
     let mut source = module.source([0u8; 32]);
     let mut x_re_raw: Vec<F> = (0..slots)
         .map(|_| {
@@ -593,4 +596,35 @@ pub fn test_eval_mod_cos_discrete_even<BE, F, E>(
     };
     assert!(lit.folds_even_base());
     run_eval_mod_case::<BE, F, E>(params, module, host_module, "eval_mod_cos_discrete_even", lit, 18.0);
+}
+
+pub fn test_eval_mod_compact_cos<BE, F, E>(
+    params: super::CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) where
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let lit = EvalModPlan {
+        eval_mod_type: EvalModType::CompactCos,
+        log_msg_ratio: 13,
+        f_mod_degree: 32,
+        f_mod_interval: 16,
+        f_mod_log_interval_reduction: 3,
+        f_mod_inv_degree: None,
+        scaling: None,
+        split_strategy: SplitStrategy::MinDepth,
+        coeffs_meta: CoeffsMeta::from_delta_budget(44, 8),
+        f_mod_log_delta: 58,
+        packed: false,
+    };
+    assert_eq!((lit.eval_depth(), lit.max_ciphertext_products()), (8, 9));
+    run_eval_mod_case::<BE, F, E>(params, module, host_module, "eval_mod_compact_cos", lit, 18.0);
 }

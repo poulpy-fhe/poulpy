@@ -1335,6 +1335,10 @@ macro_rules! ckks_backend_test_suite {
                 $crate::test_suite::eval_mod::test_eval_mod_cos_discrete_even
             );
             run_test!(
+                eval_mod_compact_cos,
+                $crate::test_suite::eval_mod::test_eval_mod_compact_cos
+            );
+            run_test!(
                 affine_pt_into_rejects_offset_base2k_mismatch,
                 $crate::test_suite::affine::test_affine_pt_into_rejects_offset_base2k_mismatch
             );
