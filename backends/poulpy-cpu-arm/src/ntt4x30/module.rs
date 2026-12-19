@@ -10,7 +10,7 @@ use poulpy_cpu_portable::kernels::ntt4x30::{
 use poulpy_cpu_portable::kernels::{NttPlans, PerRing, RingFamily};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, CrtWord, Host, Ring},
+    layouts::{Backend, CrtWord, Host, Ring, VecZnxShape},
 };
 
 use super::NTT4x30Neon;
@@ -120,6 +120,10 @@ impl Backend for NTT4x30Neon {
     }
     fn len_bytes(buf: &Self::OwnedBuf) -> usize {
         buf.len()
+    }
+
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
+        shape.check_host_column::<W>(view, col);
     }
 
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize {

@@ -133,7 +133,7 @@ fn lincomb_kernel(
 /// Embedding gap of an operand of degree `n` in a destination of degree
 /// `res_n`, as `(down, up)` logs. A larger operand is only read when
 /// `decimate` is set (ring switching); the other operations reject it.
-fn gaps(res_n: usize, n: usize, decimate: bool) -> (u32, u32) {
+pub(crate) fn gaps(res_n: usize, n: usize, decimate: bool) -> (u32, u32) {
     if n == res_n {
         return (0, 0);
     }

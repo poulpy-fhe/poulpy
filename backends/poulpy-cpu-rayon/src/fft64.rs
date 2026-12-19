@@ -1162,8 +1162,18 @@ where
         0
     }
 
-    fn vec_znx_big_normalize(
+    // The native carry kernel needs no scratch per worker.
+    fn vec_znx_big_normalize_carry_tmp_bytes(
         _module: &Module<Self>,
+        _res_size: usize,
+        _quotient_size: usize,
+        _remainder_size: usize,
+    ) -> usize {
+        0
+    }
+
+    fn vec_znx_big_normalize(
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -1172,8 +1182,48 @@ where
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
+        if let Some(witness) = &witness {
+            $crate::__private::poulpy_hal::oep::check_big_normalize::<Self, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_base2k,
+                a_col,
+                witness,
+                <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+                scratch,
+            );
+        }
+        match witness {
+            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    $crate::__private::poulpy_hal::layouts::RoundingCarry {
+                        quotient: carry.quotient,
+                        remainder: carry.remainder,
+                    },
+                    &base_big_ref(a),
+                    a_base2k,
+                    a_col,
+                );
+            }
+            // The sum is the source.
+            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                $crate::__private::poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
+            }
+            None => {}
+        }
         let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a.shape());
         $crate::normalize::vec_znx_normalize_par::<$base, $rayon, Rg>(
             res,
@@ -1245,6 +1295,19 @@ where
         0
     }
 
+    // The transform's scratch is free again when the carrying normalization runs.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res_size, a_size).max(
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(module, res_size, quotient_size, remainder_size),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
@@ -1256,12 +1319,15 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::__private::poulpy_cpu_portable::kernels::fft64::vec_znx_dft::check_operand(res.n(), res, res_col);
-        $crate::__private::poulpy_cpu_portable::kernels::fft64::vec_znx_dft::check_operand(res.n(), a, a_col);
+        $crate::__private::poulpy_hal::oep::check_idft_normalize::<Self, Rg>(
+            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness.as_ref(),
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes, scratch,
+        );
         let n = a.n();
-        $crate::__private::poulpy_hal::layouts::check_degree::<Self>(module.n(), n);
         let a_cols = a.cols();
         let a_size = a.size();
         let plan: &$crate::__private::poulpy_cpu_portable::kernels::fft64::module::FFT64Plan<f64, Rg> = module.get_fft_plan(n);
@@ -1289,6 +1355,12 @@ where
                 a_col,
                 &add,
                 add_col,
+            );
+        }
+        if let Some(witness) = witness {
+            let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
+            return Self::vec_znx_big_normalize(
+                module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, Some(witness), scratch,
             );
         }
         let a_vec: VecZnxBackendRef<'_, $base, Rg> = VecZnx::from_shape(&**a.data(), a_shape);
@@ -1569,6 +1641,8 @@ mod fft64_rayon_tests {
     #[allow(unused_imports)]
     use super::*;
     use $crate::__private::poulpy_cpu_portable::kernels::znx::ZnxAdd;
+
+    $crate::rayon_carry_test_suite!($base, $rayon);
 
     #[test]
     fn coefficient_add_matches_wrapping_arithmetic() {

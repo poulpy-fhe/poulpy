@@ -27,7 +27,7 @@ It is automatically selected when:
 - the target CPU does not support the requested SIMD backend (e.g., AVX), or
 - portability and reproducibility are more important than raw performance.
 
-No additional configuration is required to use it.
+Sampling uses ChaCha8 by default. Enable `enable-poseidon2` to build the optional Plonky3 dependencies and select `Module::<FFT64Portable>::with_prng::<poulpy_cpu_portable::Poseidon2>(n)`. `Module::new(n)` continues to select ChaCha8.
 
 Higher-level backend wiring is feature-gated:
 

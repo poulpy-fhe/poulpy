@@ -8,13 +8,35 @@ use crate::source::{PrivateSeed, wipe_chacha8};
 pub const STREAM_CHUNK: usize = 256;
 
 /// Identity of a PRNG, as a module stores it.
+///
+/// HAL names the PRNGs a module may sample under. A backend that samples under one implements its streams, and
+/// refuses a module under one it does not implement with [`refuse_prng`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum PRNGId {
+    /// [`ChaCha8`].
     ChaCha8 = 0,
+    /// Streams built from Plonky3's default width-12 Poseidon2 permutation over the Goldilocks field.
+    /// The oracle defines how seed, stream and block numbers map to words. A backend may use the same
+    /// permutation implementation and must reproduce the stream exactly.
+    Poseidon2 = 1,
+}
+
+/// Refuses a module or a draw under a PRNG the backend does not sample under: the one refusal every backend
+/// makes for it.
+///
+/// # Panics
+///
+/// Always.
+#[cold]
+pub fn refuse_prng(id: PRNGId) -> ! {
+    panic!("the backend does not sample under {id:?}")
 }
 
 /// A family of byte streams: `stream(seed, c)` of the sampling laws.
+///
+/// Implementations must erase each stream's key, counters and buffered output on drop,
+/// including when the stream is owned by a [`Source`](crate::source::Source).
 pub trait PRNG: Sized + 'static {
     /// The identity a module stores to select this PRNG.
     const ID: PRNGId;

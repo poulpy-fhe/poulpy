@@ -24,8 +24,10 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSvpImpl<R> for NTT4x30Gpu<RT> {
     ) {
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "svp_ppol_prepare: operand degrees differ");
+        // Every operand is looked up, and checked, before an empty one returns.
+        let a_column = scalar_column(a, a_col);
         let Some(res) = svp_column(res, res_col) else { return };
-        let a = scalar_column(a, a_col).expect("svp_ppol_prepare: a holds no storage");
+        let a = a_column.expect("svp_ppol_prepare: a holds no storage");
         forward::<RT>(handle(module).tables::<R>(), &res, &a, 1);
     }
 
@@ -38,8 +40,10 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSvpImpl<R> for NTT4x30Gpu<RT> {
     ) {
         assert!(a.n() == res.n(), "svp_ppol_copy: operand degrees differ");
         assert!(a.hint() == res.hint(), "svp_ppol_copy: operand hints differ");
+        // Every operand is looked up, and checked, before an empty one returns.
+        let a_column = svp_column(a, a_col);
         let Some(res) = svp_column(res, res_col) else { return };
-        let a = svp_column(a, a_col).expect("svp_ppol_copy: a holds no storage");
+        let a = a_column.expect("svp_ppol_copy: a holds no storage");
         combine::<RT>(&res, 1, DftTerm::plus(&a), DftTerm::zero(&a));
     }
 
@@ -77,9 +81,12 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSvpImpl<R> for NTT4x30Gpu<RT> {
             a.n() == res.n() && b.n() == res.n(),
             "svp_apply_dft_to_dft: operand degrees differ"
         );
+        // Every operand is looked up, and checked, before an empty one returns.
+        let a_column = svp_column(a, a_col);
+        let b_column = dft_column_ref(b, b_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = svp_column(a, a_col).expect("svp_apply_dft_to_dft: a holds no storage");
-        let b = dft_column_ref(b, b_col).unwrap_or_else(|| empty_dft_like(&res));
+        let a = a_column.expect("svp_apply_dft_to_dft: a holds no storage");
+        let b = b_column.unwrap_or_else(|| empty_dft_like(&res));
         scale::<RT>(&res, &a, &b);
     }
 
@@ -91,8 +98,10 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSvpImpl<R> for NTT4x30Gpu<RT> {
         a_col: usize,
     ) {
         assert!(a.n() == res.n(), "svp_apply_dft_to_dft_assign: operand degrees differ");
+        // Every operand is looked up, and checked, before an empty one returns.
+        let a_column = svp_column(a, a_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = svp_column(a, a_col).expect("svp_apply_dft_to_dft_assign: a holds no storage");
+        let a = a_column.expect("svp_apply_dft_to_dft_assign: a holds no storage");
         scale::<RT>(&res, &a, &res);
     }
 }

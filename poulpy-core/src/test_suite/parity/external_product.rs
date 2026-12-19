@@ -171,7 +171,7 @@ pub fn test_glwe_external_product_parity<BR, BT, Rg: Ring>(
                     let mut normalized=$module.glwe_alloc_from_infos(&res_infos);
                     for col in 0..rank+1 {
                         let tmp=$module.vec_znx_idft_normalize_tmp_bytes(normalized.data.size(),size);
-                        $module.vec_znx_idft_normalize(&mut <VecZnx<<$be as poulpy_hal::layouts::Backend>::OwnedBuf,i64, Rg> as VecZnxToBackendMut<$be, Rg>>::to_backend_mut(&mut normalized.data),base2k,res_infos.k.as_usize(),0,col,&mut dft.to_backend_mut(),col,base2k,None,&mut poisoned_scratch::<$be>(tmp).borrow());
+                        $module.vec_znx_idft_normalize(&mut <VecZnx<<$be as poulpy_hal::layouts::Backend>::OwnedBuf,i64, Rg> as VecZnxToBackendMut<$be, Rg>>::to_backend_mut(&mut normalized.data),base2k,res_infos.k.as_usize(),0,col,&mut dft.to_backend_mut(),col,base2k,None,None,&mut poisoned_scratch::<$be>(tmp).borrow());
                     }
                     normalized
                 }};

@@ -66,7 +66,23 @@ pub fn forward<F: DFTFamily, Rg: OracleRing>(module: &Module<Oracle<F>>, res: &m
         return F::forward(table::<F, Rg>(module, n), res, a);
     }
     let mut spectrum = vec![F::Dft::default(); 2 * n];
-    F::forward(table::<F, Rg>(module, n), &mut spectrum, &unfold(a, i64::wrapping_neg));
+    let table = table::<F, Rg>(module, n);
+    // The reflected coefficient of MIN is +2^63. Split it across two transforms.
+    let mut image = unfold(a, |x| x.checked_neg().unwrap_or(1 << 62));
+    F::forward(table, &mut spectrum, &image);
+    if a[1..].contains(&i64::MIN) {
+        image.fill(0);
+        for j in 1..n {
+            if a[j] == i64::MIN {
+                image[2 * n - j] = 1 << 62;
+            }
+        }
+        let mut extra = vec![F::Dft::default(); 2 * n];
+        F::forward(table, &mut extra, &image);
+        for (x, y) in spectrum.iter_mut().zip(extra) {
+            *x = F::dft_add(*x, y);
+        }
+    }
     res.copy_from_slice(&spectrum[..n]);
 }
 
@@ -113,6 +129,7 @@ pub fn mul_assign<F: DFTFamily, Rg: OracleRing>(res: &mut [F::Dft], a: &[F::Dft]
 /// `res = DFT(sigma_p(IDFT(a)))` on stored spectra.
 pub fn dft_automorphism<F: DFTFamily, Rg: OracleRing>(p: i64, res: &mut [F::Dft], a: &[F::Dft]) {
     let n = a.len();
+    let p = p.rem_euclid(2 * Rg::std_degree(n) as i64);
     if is_standard::<Rg>(n) {
         return F::dft_automorphism(p, res, a);
     }
@@ -151,7 +168,7 @@ mod tests {
     use poulpy_hal::layouts::{ConjugateInvariant, Module};
 
     use super::*;
-    use crate::{FFT64Oracle, NTT4x30Oracle};
+    use crate::{FFT64Oracle, NTT4x30Oracle, Ntt4x30};
 
     fn sample(n: usize, seed: i64, bound: i64) -> Vec<i64> {
         (0..n as i64)
@@ -259,5 +276,18 @@ mod tests {
                 assert_eq!(got, ci_automorphism_from_basis(p, &a), "n = {n}, p = {p}");
             }
         }
+    }
+
+    #[test]
+    fn test_ntt4x30_reflects_minimum_word_exactly() {
+        let m = Module::<NTT4x30Oracle>::new(16);
+        let mut a = [0; 16];
+        a[1] = i64::MIN;
+        a[15] = i64::MAX;
+        let mut spectrum = [Default::default(); 16];
+        forward::<Ntt4x30, ConjugateInvariant>(&m, &mut spectrum, &a);
+        let mut out = [0; 16];
+        inverse::<Ntt4x30, ConjugateInvariant>(&m, &mut out, &spectrum);
+        assert_eq!(out, a.map(i128::from));
     }
 }

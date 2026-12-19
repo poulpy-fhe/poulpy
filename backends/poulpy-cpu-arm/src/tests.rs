@@ -6,6 +6,7 @@ mod ckks_tests;
 mod gbfv_tests;
 #[cfg(feature = "enable-ckks")]
 mod libm_tests;
+mod prng_parity;
 
 #[test]
 fn glwe_mul_plain_plaintext_degree() {

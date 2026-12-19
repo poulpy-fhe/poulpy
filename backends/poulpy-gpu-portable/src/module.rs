@@ -81,6 +81,11 @@ impl<RT: GpuRuntime> GpuHandle<RT> {
     /// it last clearing each word it reads, at no launch of its own. When `f`
     /// panics, the temporary is zeroed by a launch before it is released.
     pub(crate) fn with_temp<T>(&self, len: usize, f: impl FnOnce(&mut GpuBuf<RT>) -> T) -> T {
+        Self::with_device_temp(len, f)
+    }
+
+    /// As [`Self::with_temp`] for a kernel, such as a long normalization, that has only the runtime.
+    pub(crate) fn with_device_temp<T>(len: usize, f: impl FnOnce(&mut GpuBuf<RT>) -> T) -> T {
         /// Zeroes the temporary when `f` unwinds.
         struct Unwinding<RT: GpuRuntime>(GpuBuf<RT>);
         impl<RT: GpuRuntime> Drop for Unwinding<RT> {

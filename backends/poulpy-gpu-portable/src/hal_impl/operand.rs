@@ -2,8 +2,8 @@
 
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::layouts::{
-    Backend, CnvPVecL, CnvPVecR, CrtWord, Data, DataView, MatZnx, Module, Ring, ScalarZnx, SvpPPol, VecZnx, VecZnxBig, VecZnxDft,
-    VecZnxShape, VmpPMat,
+    Backend, CnvPVecL, CnvPVecR, CrtWord, Data, DataView, MatZnx, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx,
+    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     module::handle,
     ntt4x30::{DftColumn, Pmat},
     runtime::{Binding, GpuBuf, GpuMut, GpuRef, GpuRuntime},
-    znx::{Column, Map, move_from_temp, permute},
+    znx::{CarryColumns, Column, Map, Taken, gaps, move_from_temp, permute},
 };
 
 type Word = CrtWord<Primes30, u32>;
@@ -38,26 +38,46 @@ fn elems(dims: &[usize]) -> usize {
         .expect("operand size overflows usize")
 }
 
-fn column(binding: Option<Binding>, shape: VecZnxShape, col: usize, words: u32) -> Option<Column> {
-    assert!(col < shape.cols(), "operand column out of range");
-    let binding = binding?;
+/// The start and stride of a nonempty column in 64-bit words. A single limb never uses the step
+/// to the next one, which can exceed even the host address range.
+pub(crate) fn column_layout(offset: usize, len: usize, shape: VecZnxShape, col: usize, words: usize) -> (u32, u32) {
     let overflow = "operand size overflows usize";
-    let base = elems(&[shape.scalar_offset(col, 0), words as usize])
-        .checked_add(binding.base::<u64>() as usize)
+    let origin = Binding::base_at::<u64>(offset) as usize;
+    let base = elems(&[shape.scalar_offset(col, 0), words])
+        .checked_add(origin)
         .expect(overflow);
-    let stride = elems(&[shape.limb_step(), shape.cols(), shape.n_full(), words as usize]);
-    // The kernels index in 32 bits: the last word of the column must be in range.
-    let end = elems(&[stride, shape.size().saturating_sub(1)])
-        .checked_add(elems(&[shape.n(), words as usize]))
+    let width = elems(&[shape.n(), words]);
+    let stride = if shape.size() == 1 {
+        width
+    } else {
+        elems(&[shape.limb_step(), shape.cols(), shape.n_full(), words])
+    };
+    let end = elems(&[stride, shape.size() - 1])
+        .checked_add(width)
         .and_then(|span| span.checked_add(base))
         .expect(overflow);
     assert!(u32::try_from(end).is_ok(), "device column ends beyond the 32-bit word range");
-    if shape.size() > 0 {
-        assert_holds::<u64>(&binding, end - binding.base::<u64>() as usize);
+    assert!(
+        end - origin <= len / size_of::<u64>(),
+        "element view of block exceeds the backing buffer"
+    );
+    (
+        u32::try_from(base).expect("device view starts beyond the 32-bit word range"),
+        u32::try_from(stride).expect("limb stride beyond the 32-bit word range"),
+    )
+}
+
+fn column(view: &impl Bind, shape: VecZnxShape, col: usize, words: u32) -> Option<Column> {
+    assert!(col < shape.cols(), "operand column out of range");
+    // A zero-byte scratch view can share a live allocation. It has no word to address or bind.
+    if shape.size() == 0 {
+        return None;
     }
+    let binding = view.bind().expect("element view of block exceeds the backing buffer");
+    let (base, stride) = column_layout(binding.offset, binding.len, shape, col, words as usize);
     Some(Column {
-        base: u32::try_from(base).expect("device view starts beyond the 32-bit word range"),
-        stride: u32::try_from(stride).expect("limb stride beyond the 32-bit word range"),
+        base,
+        stride,
         words,
         n: shape.n(),
         size: shape.size(),
@@ -65,36 +85,90 @@ fn column(binding: Option<Binding>, shape: VecZnxShape, col: usize, words: u32) 
     })
 }
 
-/// Column `col` of a shared view, or `None` when the view holds no storage.
+/// Column `col` of a shared view, or `None` when it has no limbs.
 pub(crate) fn column_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i64, Rg>, col: usize) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 1)
+    column(a.data(), a.shape(), col, 1)
 }
 
-/// Column `col` of an exclusive view, or `None` when the view holds no storage.
+/// Column `col` of an exclusive view, or `None` when it has no limbs.
 pub(crate) fn column_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>, col: usize) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 1)
+    column(a.data(), a.shape(), col, 1)
 }
 
-/// Column `col` of a shared big view, or `None` when the view holds no storage.
+/// The columns of `carry`, quotient then remainder, each `None` when it has no limbs.
+fn carry_columns<RT: GpuRuntime, Rg: Ring>(carry: &RoundingCarry<'_, NTT4x30Gpu<RT>, Rg>) -> (Option<Column>, Option<Column>) {
+    let (quotient, quotient_col) = &carry.quotient;
+    (
+        column_mut(quotient, *quotient_col),
+        carry
+            .remainder
+            .as_ref()
+            .and_then(|(remainder, remainder_col)| column_mut(remainder, *remainder_col)),
+    )
+}
+
+/// The columns a normalization writes to its witness.
+pub(crate) enum TakenColumns {
+    Carry(Column, Option<Column>),
+    Sum(Column),
+}
+
+impl TakenColumns {
+    /// The columns of `witness`, `None` for a sum without limbs, of which nothing is handed over. A quotient has
+    /// a limb, which the witness checks require.
+    pub(crate) fn of<RT: GpuRuntime, R: Ring>(witness: &RoundingWitness<'_, NTT4x30Gpu<RT>, R>) -> Option<Self> {
+        match witness {
+            RoundingWitness::Carry(carry) => {
+                let (quotient, remainder) = carry_columns(carry);
+                Some(Self::Carry(quotient.expect("a quotient has a limb"), remainder))
+            }
+            RoundingWitness::Sum(sum, sum_col) => Some(Self::Sum(big_column_mut(sum, *sum_col)?)),
+        }
+    }
+
+    pub(crate) fn taken(&self) -> Taken<'_> {
+        match self {
+            Self::Carry(quotient, remainder) => Taken::Carry(CarryColumns {
+                quotient,
+                remainder: remainder.as_ref(),
+            }),
+            Self::Sum(sum) => Taken::Sum(sum),
+        }
+    }
+
+    /// A destination without a limb, bound to the storage of the witness so that the launch has a buffer.
+    pub(crate) fn no_destination(&self) -> Column {
+        let (Self::Carry(like, _) | Self::Sum(like)) = self;
+        Column {
+            words: 1,
+            ..empty_like(like)
+        }
+    }
+}
+
+/// Column `col` of a shared big view, or `None` when it has no limbs.
 pub(crate) fn big_column_ref<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Ring>(
     a: &VecZnxBig<GpuRef<'_, RT>, i128, B, Rg>,
     col: usize,
 ) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 2)
+    column(a.data(), a.shape(), col, 2)
 }
 
-/// Column `col` of an exclusive big view, or `None` when the view holds no storage.
+/// Column `col` of an exclusive big view, or `None` when it has no limbs.
 pub(crate) fn big_column_mut<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Ring>(
     a: &VecZnxBig<GpuMut<'_, RT>, i128, B, Rg>,
     col: usize,
 ) -> Option<Column> {
-    column(a.data().binding(), a.shape(), col, 2)
+    column(a.data(), a.shape(), col, 2)
 }
 
 /// A DFT-domain vector is dense: limb `j` of column `col` is block `j * cols + col`.
-fn dft_column(binding: Option<Binding>, n: usize, cols: usize, size: usize, col: usize) -> Option<DftColumn> {
+fn dft_column(bind: impl FnOnce() -> Option<Binding>, n: usize, cols: usize, size: usize, col: usize) -> Option<DftColumn> {
     assert!(col < cols, "operand column out of range");
-    let binding = binding?;
+    if size == 0 {
+        return None;
+    }
+    let binding = bind().expect("device storage shorter than its layout");
     let block = 4 * n;
     assert_holds::<u32>(&binding, elems(&[cols, size, block]));
     Some(DftColumn {
@@ -107,20 +181,20 @@ fn dft_column(binding: Option<Binding>, n: usize, cols: usize, size: usize, col:
     })
 }
 
-/// Column `col` of a shared DFT view, or `None` when the view holds no storage.
+/// Column `col` of a shared DFT view, or `None` when it has no limbs.
 pub(crate) fn dft_column_ref<RT: GpuRuntime, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &VecZnxDft<GpuRef<'_, RT>, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().binding(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().binding(), a.n(), a.cols(), a.size(), col)
 }
 
-/// Column `col` of an exclusive DFT view, or `None` when the view holds no storage.
+/// Column `col` of an exclusive DFT view, or `None` when it has no limbs.
 pub(crate) fn dft_column_mut<RT: GpuRuntime, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &VecZnxDft<GpuMut<'_, RT>, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().binding(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().binding(), a.n(), a.cols(), a.size(), col)
 }
 
 /// Storage a layout can be bound from.
@@ -151,7 +225,7 @@ impl<RT: GpuRuntime> Bind for GpuBuf<RT> {
 /// in every block: a fresh buffer skips its zero fill.
 fn prepared_column<RT: GpuRuntime>(data: &GpuMut<'_, RT>, n: usize, cols: usize, size: usize) -> Option<DftColumn> {
     dft_column(
-        data.binding_overwritten(4 * n * cols * size * size_of::<u32>()),
+        || data.binding_overwritten(elems(&[4, n, cols, size, size_of::<u32>()])),
         n,
         cols,
         size,
@@ -176,7 +250,7 @@ pub(crate) fn cnv_left_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &CnvPVecL<D, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().bind(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().bind(), a.n(), a.cols(), a.size(), col)
 }
 
 /// Column `col` of a prepared right convolution operand, which has the layout of a DFT-domain vector.
@@ -184,7 +258,7 @@ pub(crate) fn cnv_right_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &CnvPVecR<D, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().bind(), a.n(), a.cols(), a.size(), col)
+    dft_column(|| a.data().bind(), a.n(), a.cols(), a.size(), col)
 }
 
 /// Column `col` of a prepared scalar polynomial: one block per column.
@@ -192,7 +266,7 @@ pub(crate) fn svp_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &SvpPPol<D, Word, B, Rg>,
     col: usize,
 ) -> Option<DftColumn> {
-    dft_column(a.data().bind(), a.n(), a.cols(), 1, col)
+    dft_column(|| a.data().bind(), a.n(), a.cols(), 1, col)
 }
 
 /// A prepared matrix, or `None` when it holds no storage.
@@ -228,7 +302,10 @@ pub(crate) fn mat_blocks<D: Bind, Rg: Ring>(a: &MatZnx<D, i64, Rg>) -> Option<Co
 /// Column `col` of a scalar polynomial vector, as a one-limb column.
 pub(crate) fn scalar_column<D: Bind, Rg: Ring>(a: &ScalarZnx<D, i64, Rg>, col: usize) -> Option<Column> {
     assert!(col < a.cols(), "operand column out of range");
-    let binding = a.data().bind()?;
+    if a.n() == 0 {
+        return None;
+    }
+    let binding = a.data().bind().expect("device storage shorter than its layout");
     assert_holds::<u64>(&binding, elems(&[a.cols(), a.n()]));
     Some(Column {
         base: u32::try_from(binding.base::<u64>() as usize + col * a.n())
@@ -280,6 +357,20 @@ pub(crate) fn empty_dft_like(like: &DftColumn) -> DftColumn {
     like.limbs(0, 1, 0)
 }
 
+/// A window cannot be embedded. An empty operand has no column for the
+/// linear combination to check, so validate its degree on the layout.
+pub(super) fn check_embedding(res: VecZnxShape, a: VecZnxShape) {
+    if a.n() != res.n() {
+        assert!(
+            a.is_dense() && a.n().is_power_of_two(),
+            "operand degree does not embed into the result degree"
+        );
+        if res.size() == 0 || a.size() == 0 {
+            gaps(res.n(), a.n(), false);
+        }
+    }
+}
+
 /// An operand with no limbs, bound to `like`'s storage so the launch has a buffer.
 pub(crate) fn empty_like(like: &Column) -> Column {
     Column {
@@ -293,6 +384,7 @@ pub(crate) fn empty_like(like: &Column) -> Column {
 }
 
 pub(crate) fn automorphism_map<R: Ring>(p: i64) -> Map {
+    assert!(p & 1 == 1, "p must be odd");
     if R::CYCLOTOMIC_ORDER_FACTOR == 4 {
         Map::AutomorphismCI { p }
     } else {

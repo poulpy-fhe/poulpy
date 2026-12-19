@@ -13,6 +13,7 @@ documentation = "https://docs.rs/poulpy-cpu-arm"
 doctest = false
 
 [features]
+enable-poseidon2 = ["poulpy-cpu-portable/enable-poseidon2", "poulpy-cpu-oracle/enable-poseidon2"]
 enable-bin-fhe = ["dep:poulpy-bin-fhe", "poulpy-cpu-portable/enable-bin-fhe"]
 enable-neon = []
 enable-rayon = ["enable-neon", "dep:poulpy-cpu-rayon"]

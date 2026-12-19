@@ -292,10 +292,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     ) {
         check_degree::<Self>(module.n(), res.n());
         check_cnv_dft_term::<Self, R>(res.n(), a, a_col, b, b_col, b_galois);
+        // Every operand is looked up, and checked, before an empty one returns.
+        let a_column = cnv_left_column(a, a_col);
+        let b_column = cnv_right_column(b, b_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = cnv_left_column(a, a_col).unwrap_or_else(|| empty_dft_like(&res));
+        let a = a_column.unwrap_or_else(|| empty_dft_like(&res));
         let plan = right_plan(module, b, b_galois);
-        let b = cnv_right_column(b, b_col).unwrap_or_else(|| empty_dft_like(&res));
+        let b = b_column.unwrap_or_else(|| empty_dft_like(&res));
         convolution::<RT>(
             &res,
             &a,
@@ -331,9 +334,12 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     ) {
         check_degree::<Self>(module.n(), res.n());
         check_cnv_dft_term::<Self, R>(res.n(), a, a_col, b, b_col, b_galois);
+        // Every operand is looked up, and checked, before an empty one returns.
+        let a_column = cnv_left_column(a, a_col);
+        let b_column = cnv_right_column(b, b_col);
         let Some(res) = dft_column_mut(res, res_col) else { return };
         let plan = right_plan(module, b, b_galois);
-        let (Some(a), Some(b)) = (cnv_left_column(a, a_col), cnv_right_column(b, b_col)) else {
+        let (Some(a), Some(b)) = (a_column, b_column) else {
             return;
         };
         convolution::<RT>(
@@ -412,7 +418,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         check_cnv_dft_term::<Self, R>(res.n(), a, j, b, j, 1);
         let Some(res) = dft_column_mut(res, res_col) else { return };
         let left = |col: usize| cnv_left_column(a, col).unwrap_or_else(|| empty_dft_like(&res));
-        let right = |col: usize| cnv_right_column(b, col).unwrap_or_else(|| empty_dft_like(&res));
+        // An empty right column still has the embedded degree of its substitution.
+        let right = |col: usize| {
+            cnv_right_column(b, col).unwrap_or_else(|| DftColumn {
+                n: b.n(),
+                ..empty_dft_like(&res)
+            })
+        };
         if i == j {
             convolution::<RT>(
                 &res,
@@ -501,8 +513,11 @@ fn by_const<RT: GpuRuntime, R: Ring>(
     assert_dense(b, "cnv_by_const_apply");
     assert!(a.n() == res.n(), "cnv_by_const_apply: a.n() != res.n()");
     assert!(b.n() == 1, "cnv_by_const_apply: b is not a constant");
+    // Every operand is looked up, and checked, before an empty one returns.
+    let a_column = column_ref(a, a_col);
+    let b_column = column_ref(b, b_col);
     let Some(res) = big_column_mut(res, res_col) else { return };
-    let (Some(a), Some(b)) = (column_ref(a, a_col), column_ref(b, b_col)) else {
+    let (Some(a), Some(b)) = (a_column, b_column) else {
         if !accumulate {
             lincomb::<RT>(&res, res.size, Term::zero(&res), Term::zero(&res));
         }

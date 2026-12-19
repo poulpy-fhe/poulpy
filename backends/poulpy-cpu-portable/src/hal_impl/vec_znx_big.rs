@@ -1,4 +1,5 @@
 /// HAL `VecZnxBig` methods other than full-width normalization.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_without_normalize {
     ($defaults:ident, $ring:ty) => {
@@ -229,6 +230,7 @@ macro_rules! hal_impl_vec_znx_big_without_normalize {
 }
 
 /// HAL `vec_znx_big_add_noise`, dispatched on the module's PRNG.
+/// Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_add_noise {
     ($ring:ty) => {
@@ -241,21 +243,24 @@ macro_rules! hal_impl_vec_znx_big_add_noise {
             noise: ::poulpy_hal::sampling::Noise,
             seed: &::poulpy_hal::source::PrivateSeed,
         ) {
-            match module.prng() {
-                ::poulpy_hal::prng::PRNGId::ChaCha8 => {
-                    <Self as ::poulpy_hal::oep::HalSamplingImpl<::poulpy_hal::prng::ChaCha8, $ring>>::vec_znx_big_add_noise(
-                        module, base2k, k, res, res_col, noise, seed,
-                    )
-                }
-            }
+            $crate::impl_sampling_host!(@dispatch $ring, vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed))
         }
     };
 }
 
-/// Full-width HAL `VecZnxBig` normalization.
+/// Full-width HAL `VecZnxBig` normalization with a native carry kernel and its scratch query.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big_normalize {
     ($defaults:ident, $ring:ty) => {
+        fn vec_znx_big_normalize_carry_tmp_bytes(
+            module: &Module<Self>,
+            _res_size: usize,
+            _quotient_size: usize,
+            _remainder_size: usize,
+        ) -> usize {
+            <Self as $defaults<$ring>>::vec_znx_big_normalize_tmp_bytes_default(module)
+        }
+
         fn vec_znx_big_normalize(
             module: &Module<Self>,
             mut res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, $ring>,
@@ -266,9 +271,48 @@ macro_rules! hal_impl_vec_znx_big_normalize {
             a: &poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, $ring>,
             a_base2k: usize,
             a_col: usize,
+            witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, $ring>>,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
+            if let Some(witness) = &witness {
+                poulpy_hal::oep::check_big_normalize::<Self, $ring>(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    a,
+                    a_base2k,
+                    a_col,
+                    witness,
+                    <Self as poulpy_hal::oep::HalVecZnxBigImpl<$ring>>::vec_znx_big_normalize_carry_tmp_bytes,
+                    scratch,
+                );
+            }
             let mut scratch = scratch.borrow();
+            match witness {
+                Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                    return <Self as $defaults<$ring>>::vec_znx_big_normalize_carry_default(
+                        module,
+                        &mut res,
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        res_col,
+                        carry,
+                        &a,
+                        a_base2k,
+                        a_col,
+                        &mut scratch,
+                    );
+                }
+                // The sum is the source.
+                Some(poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                    poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, $ring>(module, &mut sum, sum_col, a, a_col)
+                }
+                None => {}
+            }
             <Self as $defaults<$ring>>::vec_znx_big_normalize_default(
                 module,
                 &mut res,
@@ -285,6 +329,7 @@ macro_rules! hal_impl_vec_znx_big_normalize {
     };
 }
 
+/// HAL `VecZnxBig` methods. Requires the [sampling implementations](crate::hal_impl_scalar_znx) for each enabled PRNG.
 #[macro_export]
 macro_rules! hal_impl_vec_znx_big {
     ($defaults:ident, $ring:ty) => {

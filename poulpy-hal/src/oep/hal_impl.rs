@@ -1,8 +1,8 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::layouts::{
-    Backend, ConjugateInvariant, MatZnxBackendMut, MatZnxBackendRef, Module, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef,
-    ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxToBackendMut,
+    Backend, ConjugateInvariant, MatZnxBackendMut, MatZnxBackendRef, Module, Ring, RoundingWitness, ScalarZnxBackendMut,
+    ScalarZnxBackendRef, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxToBackendMut,
 };
 use crate::prng::PRNG;
 use crate::sampling::{Distribution, Noise};
@@ -376,6 +376,16 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
 /// column and the limbs its definition names, and uphold the [backend safety contract](crate::doc::backend_safety)
 /// for layout access and aliasing.
 pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
+    /// Whether ordinary draws on this backend dispatch to the streams identified by `P::ID`.
+    /// Blanket implementations supporting additional typed draws must restrict this to the IDs
+    /// accepted by the module's sampling dispatch on both rings.
+    const MODULE_SUPPORTED: bool = true;
+
+    /// Builds the tables for the backend's implementation of `P::ID` on both rings.
+    /// [`Module::with_prng`] calls this once through the standard ring during construction.
+    /// The default needs no tables.
+    fn prepare_prng() {}
+
     /// `scalar_znx_fill_distribution` under `P`.
     fn scalar_znx_fill_distribution(
         module: &Module<Self>,
@@ -776,6 +786,10 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_normalize_tmp_bytes(module: &Module<Self>) -> usize;
 
+    /// The normalization, which hands over what `witness` takes of its rounding: the sum it rounds, a copy of
+    /// the source, or the carry of the rounding. A backend without a kernel for a witness runs
+    /// `vec_znx_big_normalize_witness_derived`, which composes the carry from normalizations. An implementation
+    /// refuses a witness [`crate::layouts::assert_normalize_witness`] refuses before any write.
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_big_normalize(
         module: &Module<Self>,
@@ -787,8 +801,20 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
+        witness: Option<RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     );
+
+    /// Returns scratch bytes required for [`Self::vec_znx_big_normalize`] with a witness that takes the carry,
+    /// with a destination of `res_size` limbs, a quotient of `quotient_size` limbs and a remainder of
+    /// `remainder_size` limbs, zero when it is left out. A backend without a kernel for it returns
+    /// `vec_znx_big_normalize_carry_tmp_bytes_derived`.
+    fn vec_znx_big_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize;
 
     fn vec_znx_big_automorphism(
         module: &Module<Self>,
@@ -827,6 +853,8 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 /// # Safety
 /// Implementations must uphold the [backend safety contract](crate::doc::backend_safety)
 /// for prepared-domain layouts, transforms, arithmetic correctness, and rings.
+/// If `Backend::DFT_LIMBS_CONTIGUOUS` is set, every limb window must have
+/// the same representation as a separately allocated transform of that size.
 pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigImpl<Rg> {
     fn vec_znx_dft_apply(
         module: &Module<Self>,
@@ -849,16 +877,42 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         scratch: &mut ScratchArena<'_, Self>,
     );
 
-    /// Returns scratch bytes required for
-    /// [`Self::vec_znx_idft_normalize`]. Default body:
-    /// `vec_znx_idft_normalize_tmp_bytes_derived`, the `a_size`-limb
-    /// `VecZnxBig` the inverse transform lands in plus the big normalization's
-    /// own carry.
+    /// Scratch for IDFT normalization without a witness or with a sum. The default body needs a `VecZnxBig` column
+    /// of `a_size` limbs plus the larger of the inverse transform's and the plain normalization's scratch.
     fn vec_znx_idft_normalize_tmp_bytes(module: &Module<Self>, res_size: usize, a_size: usize) -> usize {
         crate::oep::vec_znx_idft_normalize_tmp_bytes_derived::<Self, Rg>(module, res_size, a_size)
     }
 
+    /// Scratch for IDFT normalization with a carry. The default body needs a `VecZnxBig` column of `a_size` limbs
+    /// plus the larger of the inverse transform's scratch and
+    /// [`HalVecZnxBigImpl::vec_znx_big_normalize_carry_tmp_bytes`]. An override that inverts in place, then runs
+    /// [`HalVecZnxBigImpl::vec_znx_big_normalize`] with the carry, needs the larger of its transform's scratch and
+    /// that query.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        crate::oep::vec_znx_idft_normalize_carry_tmp_bytes_derived::<Self, Rg>(
+            module,
+            res_size,
+            a_size,
+            quotient_size,
+            remainder_size,
+        )
+    }
+
     /// `res[res_col] = normalize(idft(a[a_col]) + addend)`, clobbering `a[a_col]`.
+    ///
+    /// With the witness [`Sum`](crate::layouts::RoundingWitness::Sum), a column of `a.size()` limbs, that column
+    /// holds afterwards the sum `idft(a[a_col]) + addend`, limb for limb, as `vec_znx_idft_apply` then
+    /// `vec_znx_big_add_small_assign` leave it. With the witness [`Carry`](crate::layouts::RoundingWitness::Carry),
+    /// its columns hold the carry of the rounding of that sum, as [`HalVecZnxBigImpl::vec_znx_big_normalize`]
+    /// writes it. An override writes a sum within [`Self::vec_znx_idft_normalize_tmp_bytes`], and a carry within
+    /// [`Self::vec_znx_idft_normalize_carry_tmp_bytes`], leaves `res` the same with and without a witness, and
+    /// refuses one [`crate::layouts::assert_rounding_witness`] refuses before any write.
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
@@ -871,10 +925,11 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&crate::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         crate::oep::vec_znx_idft_normalize_derived::<Self, Rg>(
-            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, scratch,
+            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch,
         )
     }
 

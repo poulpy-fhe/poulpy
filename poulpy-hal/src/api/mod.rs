@@ -118,14 +118,18 @@
 //!   significant.
 //! - `draw(s,t,b)` is the low `b` bits of the `t`-th 64-bit word drawn from
 //!   the stream `s`, numbered from zero, as an unsigned integer.
-//! - `reseed(source)` is the byte stream of a [`Source`](crate::source::Source)
-//!   seeded by the 32 bytes the call draws from `source`, and the call
-//!   consumes exactly those bytes of `source`; its PRNG is that of
-//!   `Source`, which the module's PRNG does not select.
+//! - `reseed(source)` is the ChaCha8 stream of [`Source::new`](crate::source::Source::new)
+//!   seeded by exactly 32 bytes drawn from `source`. The child always uses ChaCha8,
+//!   regardless of the PRNG of `source` or the module.
 //! - `secret(dist,seed,n)` and `noise(noise,seed,n)` are the `n` integers
 //!   `# Sampling laws` defines.
 //! - `addend_limb(None,j) = 0`, while `addend_limb(Some((a,c)),j) = a[c,j]`
 //!   denotes a limb of an optional selected-column addend.
+//! - `rounding_remainder_size(k,o,L,b)` is the limb count, at radix width `b`,
+//!   of the bits a rounding at precision `k` drops from a sum of `L` limbs
+//!   scaled by `2^o`, as
+//!   [`rounding_remainder_size`](crate::layouts::rounding_remainder_size)
+//!   defines it.
 //! - `terms[t]` is term `t` of a convolution list, with fields `a`, `a_col`,
 //!   `b` and `b_col` naming its prepared operands and selected columns, and
 //!   `b_galois`, the Galois element read on `b`.
@@ -270,6 +274,12 @@
 //! A Gaussian law takes `sigma` at its exact binary value, and the discrete
 //! Gaussian of `sigma` gives the integer `z` a weight proportional to
 //! `exp(-z^2/(2*sigma^2))`.
+//!
+//! `noise_limbs(law,seed,n,b,k)` places the draws at precision `k` in `live(k,b)` limbs.
+//! For a centered binomial with `eta * 2^pad(k,b) <= 2^61`, limb `live(k,b)-1` holds
+//! `noise(law,seed,n) * 2^pad(k,b)` and the others are zero. At `b <= 62` this leaves room
+//! for a balanced destination digit within the normalization input bound of `2^62`.
+//! For wider draws and other laws the limbs are `canon(noise(law,seed,n) * 2^-k,b,k,live(k,b))`.
 //!
 //! `noise(noise,seed,n)[i]` is the integer `z` the law of `noise` gives
 //! coefficient `i`:

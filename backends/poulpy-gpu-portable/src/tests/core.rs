@@ -71,11 +71,11 @@ poulpy_core::core_encryption_parity_test_suite!(
     backend_test = super::Gpu
 );
 
-// The refusals of the step hooks, on the overrides of this crate.
+// Check the step hooks at a degree that selects the fused inverse.
 poulpy_hal::backend_test_suite! {
     mod step_hook_refusals,
     backend = super::Gpu,
-    params = TestParams { size: 1 << 8, base2k: 52, n: 1 << 8 },
+    params = TestParams { size: 1 << 13, base2k: 52, n: 1 << 13 },
     tests = {
         gglwe_product_fused_rejects_invalid_operands =>
             poulpy_core::test_suite::step_hooks::test_gglwe_product_fused_rejects_invalid_operands,

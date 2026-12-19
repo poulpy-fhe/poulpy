@@ -269,6 +269,7 @@ pub fn runner_vec_znx_big_normalize_sweep<B: Backend<ZnxWord = i64>, M: Measurem
                 &a,
                 params.a_base2k,
                 i,
+                None,
                 &mut scratch.borrow(),
             );
         }
@@ -316,6 +317,7 @@ pub fn runner_vec_znx_big_normalize_add_assign<B: Backend<ZnxWord = i64>, M: Mea
                     &a,
                     base2k,
                     i,
+                    None,
                     &mut scratch.borrow(),
                 );
             }
@@ -368,6 +370,7 @@ pub fn runner_vec_znx_big_normalize_sub_assign<B: Backend<ZnxWord = i64>, M: Mea
                     &a,
                     base2k,
                     i,
+                    None,
                     &mut scratch.borrow(),
                 );
             }

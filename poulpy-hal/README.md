@@ -81,10 +81,22 @@ This module provides a link between the open extension points and public API, fo
 
 ---------
 
+### **Rounding witnesses**
+
+Pass `None` before scratch to normalize without requesting a witness. A witnessed call checks operand and witness shapes, rounding parameters, scratch and the storage of the selected columns before writing or consuming the transform. Backends can override `Backend::check_znx_column` for alignment and address limits. Host backends with ordinary word layouts can use `VecZnxShape::check_host_column`.
+
+- `RoundingWitness::Sum` uses the ordinary scratch query. Wide normalization requires at least `a.size()` limbs, copies the full logical input column and zeroes any extra limbs. IDFT normalization writes the inverse plus the optional addend into a dense column of the input limb count.
+- `RoundingWitness::Carry` takes a quotient and an optional remainder. Use `vec_znx_big_normalize_carry_tmp_bytes` with the result and quotient sizes and the full `rounding_remainder_size`, or zero if omitting the remainder. For a fused IDFT, use `vec_znx_idft_normalize_carry_tmp_bytes`, which also takes the source limb count. The carry source radix must be in `1..=62`.
+
+---------
+
 ### **poulpy-hal/prng** and **poulpy-hal/sampling**
 
-`sampling` defines the laws of secrets (`Distribution`) and noise (`Noise`), with the checks every implementation of the sampling operations runs first (`Distribution::check_fill`, `Noise::check_add`). `prng` defines the `PRNG` trait the sampling laws read their streams from, the PRNG `ChaCha8`, and `STREAM_CHUNK`, the coefficients one stream serves. The laws themselves, the integers a PRNG, a seed, a law and a degree give, are part of the `api` documentation.
+`sampling` defines secret distributions and noise laws, with entry checks in `Distribution::check_fill` and `Noise::check_add`. The `api` documentation specifies the draws for a given PRNG, seed, law and degree. `prng` provides the `PRNG` trait and the `ChaCha8` implementation. Its `STREAM_CHUNK` constant counts the coefficients served by one stream in a full chunk.
 
+HAL names each PRNG by its `PRNGId`. `PRNGId::Poseidon2` identifies width-12 Poseidon2 over the Goldilocks field. The CPU backends and oracle provide it with the optional `enable-poseidon2` feature. By default they use ChaCha8 and omit Plonky3. The portable backend and oracle share Plonky3's permutation and constants. Parity checks cover stream construction and sampling. The GPU currently has device kernels only for ChaCha8. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` and calls `prepare_prng` to build any tables the backend needs. Unsupported IDs in generic dispatch are refused with `prng::refuse_prng`.
+
+`Source::new` and the child returned by `Source::branch` use ChaCha8. `Source::from_prng` opens stream zero of a seed under a `PRNG + Send + Sync + UnwindSafe + RefUnwindSafe` whose implementation erases its state on drop.
 
 ---------
 

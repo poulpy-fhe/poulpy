@@ -447,6 +447,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
                     col,
                     base2k,
                     addend,
+                    None,
                     &mut finish.arena(),
                 );
             }

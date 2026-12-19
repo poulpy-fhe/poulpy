@@ -78,6 +78,7 @@ macro_rules! idft_normalize_case {
                                                 1,
                                                 base,
                                                 with_add.then_some((&add_ref, 0)),
+                                                None,
                                                 &mut scratch.arena(),
                                             );
                                             for limb in 0..5 {
@@ -124,7 +125,7 @@ macro_rules! idft_normalize_case {
                     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         module.vec_znx_idft_normalize(
                             &mut vec_znx_backend_mut::<$parallel, $ring>(&mut res), 52, 104, 0, 0,
-                            &mut dft.to_backend_mut(), col, 52, None, &mut scratch.arena(),
+                            &mut dft.to_backend_mut(), col, 52, None, None, &mut scratch.arena(),
                         );
                     })).unwrap_err();
                     assert_eq!(panic.downcast_ref::<&str>(), Some(&"operand column out of range"));

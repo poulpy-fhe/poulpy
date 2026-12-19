@@ -7,7 +7,7 @@ use poulpy_hal::{
 
 use crate::Distribution;
 use crate::api::GLWESecretSampling;
-use crate::test_suite::poisoned_scratch;
+use crate::test_suite::{noise::glwe_tensor::assert_canonical, poisoned_scratch};
 use crate::{
     GGSWCompressedEncryptSk, GGSWDecompress, GGSWEncryptPk, GGSWEncryptSk, GGSWNoise, GLWEPublicKeyGenerate,
     api::{GGSWPreparedFactory, GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory},
@@ -82,6 +82,7 @@ where
 
             for row in 0..ct.dnum().as_usize() {
                 for col in 0..ct.rank().as_usize() + 1 {
+                    assert_canonical(ct.at(row, col).data(), base2k, ct.k().as_usize());
                     assert!(
                         ct.noise_stats(module, row, col, &pt_scalar.to_ref(), &sk_prepared, &mut scratch.borrow())
                             .std()
@@ -368,6 +369,7 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
 
             for row in 0..ct.dnum().as_usize() {
                 for col in 0..ct.rank().as_usize() + 1 {
+                    assert_canonical(ct.at(row, col).data(), base2k, ct.k().as_usize());
                     assert!(
                         ct.noise_stats(module, row, col, &pt_scalar.to_ref(), &sk_prepared, &mut scratch.borrow())
                             .std()

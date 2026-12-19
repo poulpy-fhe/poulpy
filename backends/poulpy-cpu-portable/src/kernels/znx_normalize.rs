@@ -1,6 +1,10 @@
 //! One normalization kernel per backend: `res = canon(a * 2^offset, res_base2k, res_k, res.size)`
 //! with ties to even. The driver walks blocks of coefficients through every limb with the
 //! carry, sticky and half bits in lanes, so rounding sees the exact dropped part.
+//!
+//! [`normalize_carry_portable`] writes the quotient above the output as it normalizes. When the
+//! radix changes or the source lies far below the destination, a separate walk computes the
+//! requested remainder from the source limbs below the precision.
 
 use std::{
     hint::Locality,
@@ -55,6 +59,52 @@ impl<T> LimbsMut<T> {
             ptr: base.wrapping_add(shape.scalar_offset(col, 0) + start),
             stride: column_stride(shape, col),
             size: shape.size(),
+        }
+    }
+
+    /// No limb.
+    const fn none() -> Self {
+        Self {
+            ptr: std::ptr::NonNull::dangling().as_ptr(),
+            stride: 0,
+            size: 0,
+        }
+    }
+
+    /// The same limbs from coefficient `start`.
+    pub(crate) fn at_coeff(self, start: usize) -> Self {
+        Self {
+            ptr: self.ptr.wrapping_add(start),
+            ..self
+        }
+    }
+}
+
+impl<T> Limbs<T> {
+    /// The same limbs from coefficient `start`.
+    pub(crate) fn at_coeff(self, start: usize) -> Self {
+        Self {
+            ptr: self.ptr.wrapping_add(start),
+            ..self
+        }
+    }
+}
+
+/// Limb `d` of the column `head` then `res` make, `head` above; of `res` without `HEAD`.
+///
+/// # Safety
+/// `d` is a limb of that column.
+#[inline(always)]
+unsafe fn limb<const HEAD: bool>(head: LimbsMut<i64>, res: LimbsMut<i64>, d: usize) -> *mut i64 {
+    unsafe {
+        if HEAD {
+            if d < head.size {
+                head.ptr.add(d * head.stride)
+            } else {
+                res.ptr.add((d - head.size) * res.stride)
+            }
+        } else {
+            res.ptr.add(d * res.stride)
         }
     }
 }
@@ -463,6 +513,30 @@ pub trait ZnxNormalize: Backend<ZnxWord = i64, BigWord: NormalizeWord> {
     ) {
         unsafe { normalize_portable::<Self::BigLanes, Self::BigWideLanes>(res, res_base2k, res_k, offset, a, a_base2k, len) }
     }
+
+    /// [`Self::znx_normalize_big`], and the carry of its rounding: `quotient`, the limbs above `res`, and
+    /// `remainder`, the limbs of the source below the precision, as [`normalize_carry_portable`] defines them.
+    ///
+    /// # Safety
+    /// See [`normalize_carry_portable`].
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn znx_normalize_big_carry(
+        res: LimbsMut<Self::ZnxWord>,
+        res_base2k: usize,
+        res_k: usize,
+        offset: i64,
+        a: Limbs<Self::BigWord>,
+        a_base2k: usize,
+        len: usize,
+        quotient: LimbsMut<Self::ZnxWord>,
+        remainder: Option<LimbsMut<Self::ZnxWord>>,
+    ) {
+        unsafe {
+            normalize_carry_portable::<Self::BigLanes, Self::BigWideLanes>(
+                res, res_base2k, res_k, offset, a, a_base2k, len, quotient, remainder,
+            )
+        }
+    }
 }
 
 /// [`normalize_blocked_portable`] on `WL` lanes where the walk is blocked (cross radix, or at most
@@ -514,6 +588,17 @@ impl SameBase {
     /// `2^(b-2)`) and `2^(b-1)` stays at most `1.75 * 2^62 + 2`: `|carry| <= 2^62/(2^b - 1) + 1`.
     fn whole(&self) -> bool {
         self.lsh == 0 && (2..=62).contains(&self.base)
+    }
+
+    /// The limbs of the remainder the walk writes, from the limb that holds the precision down to the lowest it
+    /// reads: none when nothing lies below the precision, which the `WHOLE` walk rounds nothing for.
+    #[inline(always)]
+    fn remainder_limbs<const WHOLE: bool>(&self) -> usize {
+        if WHOLE && self.padding == 0 && self.low == self.boundary {
+            0
+        } else {
+            (self.low - self.boundary) as usize + 1
+        }
     }
 }
 
@@ -628,15 +713,103 @@ const TILE: usize = 32;
 /// Source plus destination lines per block past which the walk tiles: the 8 ways of an L1 set (crossover between 7 and 16 on Zen 4).
 const TILE_MIN_LINES: usize = 8;
 
+/// What a walk at one radix does with the limbs below the precision of `K` blocks, beside rounding from them. The
+/// walk hands them over from the lowest up.
+trait Below<L: NormalizeLanes, const K: usize> {
+    /// The digit `low` of the limb `t` below the one that holds the precision, of block `k`, at coefficient `j`.
+    unsafe fn limb(&mut self, k: usize, t: usize, low: L::N, j: usize);
+
+    /// The limb that holds the precision, of block `k`, at coefficient `j`: its bits `below` the precision, and
+    /// the unit `round` the rounding adds where it rounds up.
+    unsafe fn first(&mut self, k: usize, below: L::N, round: L::N, j: usize);
+
+    /// The walk handed over `written` limbs, for the blocks from coefficient `i`.
+    unsafe fn rest(&mut self, written: usize, i: usize);
+}
+
+/// Nothing: a plain rounding drops them.
+struct Discard;
+
+impl<L: NormalizeLanes, const K: usize> Below<L, K> for Discard {
+    #[inline(always)]
+    unsafe fn limb(&mut self, _k: usize, _t: usize, _low: L::N, _j: usize) {}
+
+    #[inline(always)]
+    unsafe fn first(&mut self, _k: usize, _below: L::N, _round: L::N, _j: usize) {}
+
+    #[inline(always)]
+    unsafe fn rest(&mut self, _written: usize, _i: usize) {}
+}
+
+/// The remainder of the rounding, into `rem`: limb `t` of it is the limb `t` below the one that holds the
+/// precision, centered from the lowest, and its first the bits of that limb below the precision, less the unit
+/// the rounding adds where it rounds up. A `rem` of fewer limbs holds the first of them, and one of more is zero
+/// past them.
+struct Remainder<L: NormalizeLanes, const K: usize> {
+    rem: LimbsMut<i64>,
+    base: u32,
+    padding: u32,
+    /// The unit a limb takes from the one below it, per block.
+    unit: [L::N; K],
+}
+
+impl<L: NormalizeLanes, const K: usize> Remainder<L, K> {
+    #[inline(always)]
+    fn new(g: &SameBase, rem: LimbsMut<i64>) -> Self {
+        Self {
+            rem,
+            base: g.base,
+            padding: g.padding,
+            unit: [L::splat(0); K],
+        }
+    }
+}
+
+impl<L: NormalizeLanes, const K: usize> Below<L, K> for Remainder<L, K> {
+    #[inline(always)]
+    unsafe fn limb(&mut self, k: usize, t: usize, low: L::N, j: usize) {
+        let (digit, unit) = center::<L>(L::add(low, self.unit[k]), self.base);
+        self.unit[k] = unit;
+        if t < self.rem.size {
+            unsafe { L::store(self.rem.ptr.add(t * self.rem.stride + j), digit) };
+        }
+    }
+
+    /// Within its digit from a radix width of 2 on, and centered modulo the radix as a first limb is.
+    #[inline(always)]
+    unsafe fn first(&mut self, k: usize, below: L::N, round: L::N, j: usize) {
+        if self.rem.size > 0 {
+            let half = L::splat(1i64 << (self.base - 1));
+            let top = L::add(L::sub(L::add(below, self.unit[k]), L::shl(round, self.padding)), half);
+            unsafe { L::store(self.rem.ptr.add(j), L::sub(L::and(top, L::splat(low_mask(self.base))), half)) };
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn rest(&mut self, written: usize, i: usize) {
+        for t in written..self.rem.size {
+            for k in 0..K {
+                unsafe { L::store(self.rem.ptr.add(t * self.rem.stride + i + k * L::WIDTH), L::splat(0)) };
+            }
+        }
+    }
+}
+
 /// `K` blocks from coefficient `i`, limb by limb; `K > 1` prefetches the limb it reads next.
+///
+/// With `HEAD` the destination is the column `head` then `res` make, which `g` is the plan of. The limbs below
+/// the precision go to `below` as the walk passes them.
 #[inline(always)]
-unsafe fn same_base_tile<L: NormalizeLanes, const WHOLE: bool, const K: usize>(
+unsafe fn same_base_tile<L: NormalizeLanes, B: Below<L, K>, const WHOLE: bool, const HEAD: bool, const K: usize>(
     g: &SameBase,
     res: LimbsMut<i64>,
+    head: LimbsMut<i64>,
+    below: &mut B,
     a: Limbs<L::Word>,
     i: usize,
 ) {
     let b = g.base;
+    let size = res.size + if HEAD { head.size } else { 0 };
     let at = |k: usize| i + k * L::WIDTH;
     let load = |s: i64, j: usize| {
         if K > 1 && (1..=a.size as i64).contains(&s) {
@@ -667,6 +840,7 @@ unsafe fn same_base_tile<L: NormalizeLanes, const WHOLE: bool, const K: usize>(
                 } else {
                     sticky[k] = L::or(sticky[k], L::ne_zero(low));
                 }
+                unsafe { below.limb(k, (s - g.boundary) as usize, low, at(k)) };
             }
             s -= 1;
         }
@@ -678,10 +852,15 @@ unsafe fn same_base_tile<L: NormalizeLanes, const WHOLE: bool, const K: usize>(
                 // The `e` dropped bits (`p`, else `b`) plus `2^(e-1) - 1 + (odd | sticky)` carry out iff ties to even rounds up.
                 if p > 0 {
                     let odd = L::and(L::srl(L::wide_low(t), p), L::splat(1));
-                    t = L::wide_add_n(t, L::add(L::or(odd, sticky), L::splat(low_mask(p - 1))));
+                    let rounding = L::add(L::or(odd, sticky), L::splat(low_mask(p - 1)));
+                    // That carry out of the bits under the precision is the unit the rounding adds.
+                    let under = L::and(L::wide_low(t), L::splat(low_mask(p)));
+                    unsafe { below.first(k, under, L::srl(L::add(under, rounding), p), at(k)) };
+                    t = L::wide_add_n(t, rounding);
                 } else {
                     let odd = L::and(L::wide_low(t), L::splat(1));
                     let up = L::srl(L::add(half, L::add(L::or(odd, sticky), L::splat(low_mask(b - 1)))), b);
+                    unsafe { below.first(k, L::splat(0), up, at(k)) };
                     t = L::wide_add_n(t, up);
                 }
                 let u = L::wide_add_n(t, L::splat(1 << (b - 1)));
@@ -690,7 +869,7 @@ unsafe fn same_base_tile<L: NormalizeLanes, const WHOLE: bool, const K: usize>(
                     L::and(L::wide_low(u), L::splat(low_mask(b) & !low_mask(p))),
                     L::splat(1 << (b - 1)),
                 );
-                unsafe { L::store(res.ptr.add((g.active - 1) * res.stride + at(k)), digit) };
+                unsafe { L::store(limb::<HEAD>(head, res, g.active - 1).add(at(k)), digit) };
             } else {
                 let (low, high) = split::<L, false>(load(s, at(k)), carry[k], b, g.lsh);
                 let (kept, half, sticky) = if g.padding > 0 {
@@ -703,9 +882,11 @@ unsafe fn same_base_tile<L: NormalizeLanes, const WHOLE: bool, const K: usize>(
                 } else {
                     (low, half, sticky)
                 };
+                let under = L::and(low, L::splat(low_mask(g.padding)));
+                unsafe { below.first(k, under, L::and(half, L::or(sticky, L::and(kept, L::splat(1)))), at(k)) };
                 let (digit, up) = center::<L>(round_even::<L>(kept, half, sticky), b - g.padding);
                 carry[k] = L::wide_add_n(high, up);
-                unsafe { L::store(res.ptr.add((g.active - 1) * res.stride + at(k)), L::shl(digit, g.padding)) };
+                unsafe { L::store(limb::<HEAD>(head, res, g.active - 1).add(at(k)), L::shl(digit, g.padding)) };
             }
         }
         g.active - 1
@@ -723,38 +904,77 @@ unsafe fn same_base_tile<L: NormalizeLanes, const WHOLE: bool, const K: usize>(
                 *carry = L::wide_add_n(high, up);
                 digit
             };
-            unsafe { L::store(res.ptr.add(d * res.stride + at(k)), digit) };
+            unsafe { L::store(limb::<HEAD>(head, res, d).add(at(k)), digit) };
         }
     }
-    for d in g.active..res.size {
+    for d in g.active..size {
         for k in 0..K {
-            unsafe { L::store(res.ptr.add(d * res.stride + at(k)), L::splat(0)) };
+            unsafe { L::store(limb::<HEAD>(head, res, d).add(at(k)), L::splat(0)) };
         }
     }
+    unsafe { below.rest(g.remainder_limbs::<WHOLE>(), i) };
 }
 
 // Inlined, the tile bodies cost the cross walk beside them 1-3%.
 #[inline(never)]
-unsafe fn same_base<L, T, const WHOLE: bool>(g: &SameBase, res: LimbsMut<i64>, a: Limbs<L::Word>, len: usize)
-where
+unsafe fn same_base<L, T, const WHOLE: bool, const HEAD: bool>(
+    g: &SameBase,
+    res: LimbsMut<i64>,
+    head: LimbsMut<i64>,
+    a: Limbs<L::Word>,
+    len: usize,
+) where
     L: NormalizeLanes,
     T: NormalizeLanes<Word = L::Word>,
 {
     let full = len - len % L::WIDTH;
+    let lines = a.size + res.size + if HEAD { head.size } else { 0 };
     // A block's limb lines, a power-of-two stride apart, share one L1 set: past its 8 ways, walk tiles.
-    let tiled = if a.size + res.size > TILE_MIN_LINES {
+    let tiled = if lines > TILE_MIN_LINES {
         full - full % (TILE * L::WIDTH)
     } else {
         0
     };
     for i in (0..tiled).step_by(TILE * L::WIDTH) {
-        unsafe { same_base_tile::<L, WHOLE, TILE>(g, res, a, i) };
+        unsafe { same_base_tile::<L, Discard, WHOLE, HEAD, TILE>(g, res, head, &mut Discard, a, i) };
     }
     for i in (tiled..full).step_by(L::WIDTH) {
-        unsafe { same_base_tile::<L, WHOLE, 1>(g, res, a, i) };
+        unsafe { same_base_tile::<L, Discard, WHOLE, HEAD, 1>(g, res, head, &mut Discard, a, i) };
     }
     for i in full..len {
-        unsafe { same_base_tile::<T, WHOLE, 1>(g, res, a, i) };
+        unsafe { same_base_tile::<T, Discard, WHOLE, HEAD, 1>(g, res, head, &mut Discard, a, i) };
+    }
+}
+
+/// [`same_base`] into the column `head` then `res` make, and the remainder of its rounding into `rem`, which the
+/// walk writes as it goes: the limbs of `rem` it writes count among the lines of a block.
+#[inline(never)]
+unsafe fn same_base_carry<L, T, const WHOLE: bool>(
+    g: &SameBase,
+    res: LimbsMut<i64>,
+    head: LimbsMut<i64>,
+    rem: LimbsMut<i64>,
+    a: Limbs<L::Word>,
+    len: usize,
+) where
+    L: NormalizeLanes,
+    T: NormalizeLanes<Word = L::Word>,
+{
+    let full = len - len % L::WIDTH;
+    let lines = a.size + res.size + head.size + rem.size.min(g.remainder_limbs::<WHOLE>());
+    let tiled = if lines > TILE_MIN_LINES {
+        full - full % (TILE * L::WIDTH)
+    } else {
+        0
+    };
+    for i in (0..tiled).step_by(TILE * L::WIDTH) {
+        unsafe { same_base_tile::<L, _, WHOLE, true, TILE>(g, res, head, &mut Remainder::<L, TILE>::new(g, rem), a, i) };
+    }
+    for i in (tiled..full).step_by(L::WIDTH) {
+        unsafe { same_base_tile::<L, _, WHOLE, true, 1>(g, res, head, &mut Remainder::<L, 1>::new(g, rem), a, i) };
+    }
+    for i in full..len {
+        unsafe { same_base_tile::<T, _, WHOLE, true, 1>(g, res, head, &mut Remainder::<T, 1>::new(g, rem), a, i) };
     }
 }
 
@@ -828,8 +1048,16 @@ unsafe fn window<L: NormalizeLanes>(zeros: &mut u64, width: u32, bits: &mut Bits
     }
 }
 
+/// With `HEAD` the destination is the column `head` then `res` make, which `g` is the plan of.
 #[inline(always)]
-unsafe fn cross_block<L: NormalizeLanes>(g: &Cross, res: LimbsMut<i64>, a: Limbs<L::Word>, i: usize) {
+unsafe fn cross_block<L: NormalizeLanes, const HEAD: bool>(
+    g: &Cross,
+    res: LimbsMut<i64>,
+    head: LimbsMut<i64>,
+    a: Limbs<L::Word>,
+    i: usize,
+) {
+    let size = res.size + if HEAD { head.size } else { 0 };
     let mut bits = Bits::<L> {
         a,
         i,
@@ -849,15 +1077,15 @@ unsafe fn cross_block<L: NormalizeLanes>(g: &Cross, res: LimbsMut<i64>, a: Limbs
     let w = g.res_base - g.padding;
     let kept = unsafe { window(&mut zeros, w, &mut bits) };
     let (digit, mut up) = center::<L>(round_even::<L>(kept, half, sticky), w);
-    unsafe { L::store(res.ptr.add((g.active - 1) * res.stride + i), L::shl(digit, g.padding)) };
+    unsafe { L::store(limb::<HEAD>(head, res, g.active - 1).add(i), L::shl(digit, g.padding)) };
     for d in (0..g.active - 1).rev() {
         let x = L::add(unsafe { window(&mut zeros, g.res_base, &mut bits) }, up);
         let (digit, carry) = center::<L>(x, g.res_base);
         up = carry;
-        unsafe { L::store(res.ptr.add(d * res.stride + i), digit) };
+        unsafe { L::store(limb::<HEAD>(head, res, d).add(i), digit) };
     }
-    for d in g.active..res.size {
-        unsafe { L::store(res.ptr.add(d * res.stride + i), L::splat(0)) };
+    for d in g.active..size {
+        unsafe { L::store(limb::<HEAD>(head, res, d).add(i), L::splat(0)) };
     }
 }
 
@@ -881,32 +1109,301 @@ pub unsafe fn normalize_blocked_portable<L, T>(
     L: NormalizeLanes,
     T: NormalizeLanes<Word = L::Word>,
 {
+    unsafe { normalize_blocked::<L, T, false>(res, LimbsMut::none(), res_base2k, res_k, offset, a, a_base2k, len) }
+}
+
+/// [`normalize_blocked_portable`], and with `HEAD` into the column `head` then `res` make, at the precision
+/// `res_k` reaches below the limbs of `head`:
+/// `(head, res) = canon(a * 2^(offset - res_base2k * head.size), res_base2k, res_base2k * head.size + res_k, head.size + res.size)`.
+///
+///
+/// # Safety
+/// As [`normalize_blocked_portable`], and with `HEAD` every limb of `head` is valid for `len` coefficients and
+/// overlaps neither `res` nor `a`.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn normalize_blocked<L, T, const HEAD: bool>(
+    res: LimbsMut<i64>,
+    head: LimbsMut<i64>,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    a: Limbs<L::Word>,
+    a_base2k: usize,
+    len: usize,
+) where
+    L: NormalizeLanes,
+    T: NormalizeLanes<Word = L::Word>,
+{
     const { assert!(T::WIDTH == 1) };
     assert!((1..=64).contains(&res_base2k), "normalize: destination radix out of range");
     assert!((1..=127).contains(&a_base2k), "normalize: source radix out of range");
     assert!(res_k <= res.size * res_base2k, "normalize: precision exceeds the destination");
+    // The limbs of `head` are above those of `res`: the precision and the offset count from its first.
+    let lift = if HEAD { head.size * res_base2k } else { 0 };
+    let size = res.size + if HEAD { head.size } else { 0 };
+    let (res_k, offset) = (res_k + lift, offset.checked_sub(lift as i64));
     let full = len - len % L::WIDTH;
-    match plan(res_base2k, res_k, offset, a.size, a_base2k) {
+    // An offset below every word is a source below every limb.
+    let plan = offset.map_or(Plan::Zero, |offset| plan(res_base2k, res_k, offset, a.size, a_base2k));
+    match plan {
         Plan::Zero => {
-            for j in 0..res.size {
-                unsafe { std::ptr::write_bytes(res.ptr.add(j * res.stride), 0, len) };
+            for j in 0..size {
+                unsafe { std::ptr::write_bytes(limb::<HEAD>(head, res, j), 0, len) };
             }
         }
-        Plan::Same(g) if g.whole() => unsafe { same_base::<L, T, true>(&g, res, a, len) },
-        Plan::Same(g) => unsafe { same_base::<L, T, false>(&g, res, a, len) },
+        Plan::Same(g) if g.whole() => unsafe { same_base::<L, T, true, HEAD>(&g, res, head, a, len) },
+        Plan::Same(g) => unsafe { same_base::<L, T, false, HEAD>(&g, res, head, a, len) },
         Plan::Cross(g) => {
             for i in (0..full).step_by(L::WIDTH) {
-                unsafe { cross_block::<L>(&g, res, a, i) };
+                unsafe { cross_block::<L, HEAD>(&g, res, head, a, i) };
             }
             for i in full..len {
-                unsafe { cross_block::<T>(&g, res, a, i) };
+                unsafe { cross_block::<T, HEAD>(&g, res, head, a, i) };
             }
         }
         Plan::Exact => {
             for i in 0..len {
                 let source = |j: usize| unsafe { a.ptr.add(j * a.stride + i).read() }.to_i128();
-                let output = |j: usize, digit: i64| unsafe { res.ptr.add(j * res.stride + i).write(digit) };
-                normalize_exact(source, a.size, a_base2k, res.size, res_base2k, res_k, offset, output);
+                let output = |j: usize, digit: i64| unsafe { limb::<HEAD>(head, res, j).add(i).write(digit) };
+                let offset = offset.expect("a plan has an offset");
+                normalize_exact(source, a.size, a_base2k, size, res_base2k, res_k, offset, output);
+            }
+        }
+    }
+}
+
+/// The limbs of the source a rounding at precision `res_k` leaves below it, on the grid of the value it rounds:
+/// limb `t` of the remainder is the limb `t` below the one that holds `res_k`.
+#[derive(Clone, Copy)]
+struct Dropped {
+    base: u32,
+    lsh: u32,
+    /// Bits the limb that holds `res_k` has below it.
+    padding: u32,
+    /// Source position of the lowest limb, the last of the source.
+    low: i64,
+    /// Remainder limb the lowest limb is.
+    span: usize,
+    /// Remainder limbs above those the walk reads: the source is too far below them, and each is the last one
+    /// the walk writes again, which is zero from a radix width of 2 on.
+    zeros: usize,
+}
+
+impl Dropped {
+    /// As [`SameBase::whole`].
+    fn whole(&self) -> bool {
+        self.lsh == 0 && (2..=62).contains(&self.base)
+    }
+}
+
+/// The walk of the remainder on `limbs` limbs, `None` when all of them are zero: a rounding that drops no bit, or
+/// limbs the source is too far below at a radix width of 2 or more. At a radix width of 1 a limb is 0 or -1, and
+/// those above a positive value are -1 however far.
+fn dropped(res_k: usize, offset: i64, a_size: usize, a_base2k: usize, limbs: usize) -> Option<Dropped> {
+    let b = a_base2k as i64;
+    let kept = res_k.div_ceil(a_base2k);
+    // The limb that holds `res_k`, as a source position, and the limbs from it down to the last of the source.
+    let boundary: i128 = kept as i128 - 1 + offset.div_euclid(b) as i128;
+    let span: i128 = a_size as i128 - 1 - boundary;
+    if span < 0 {
+        return None;
+    }
+    let walked: i128 = a_size as i128 + MAX_EXTRA_LIMBS;
+    let zeros: i128 = (span - walked).max(0);
+    if zeros >= limbs as i128 && a_base2k >= 2 {
+        return None;
+    }
+    Some(Dropped {
+        base: a_base2k as u32,
+        lsh: offset.rem_euclid(b) as u32,
+        padding: (kept * a_base2k - res_k) as u32,
+        low: a_size as i64 - 1,
+        span: span as usize,
+        zeros: zeros as usize,
+    })
+}
+
+/// The remainder of one block from coefficient `i`: the limbs of the source below the precision, centered from
+/// the lowest, less the unit the rounding adds where it rounds up.
+#[inline(always)]
+unsafe fn remainder_block<L: NormalizeLanes, const WHOLE: bool>(g: &Dropped, rem: LimbsMut<i64>, a: Limbs<L::Word>, i: usize) {
+    let (b, p) = (g.base, g.padding);
+    let store = |t: usize, x: L::N| {
+        if t < rem.size {
+            unsafe { L::store(rem.ptr.add(t * rem.stride + i), x) }
+        }
+    };
+    let load = |t: usize| unsafe { load_limb::<L>(a, g.low - (g.span - t) as i64, i) };
+    let (mut carry, mut up) = (L::zero(), L::splat(0));
+    let (mut sticky, mut half) = (L::splat(0), L::splat(0));
+    let mut last = L::splat(0);
+    for t in (g.zeros.max(1)..=g.span).rev() {
+        let (low, high) = split::<L, WHOLE>(load(t), carry, b, g.lsh);
+        carry = high;
+        if p == 0 && t == 1 {
+            half = L::srl(low, b - 1);
+            sticky = L::or(sticky, L::ne_zero(L::and(low, L::splat(low_mask(b - 1)))));
+        } else {
+            sticky = L::or(sticky, L::ne_zero(low));
+        }
+        let (digit, unit) = center::<L>(L::add(low, up), b);
+        up = unit;
+        last = digit;
+        store(t, digit);
+    }
+    if g.zeros == 0 {
+        // The limb that holds the precision: its bits below it, less the unit where ties to even rounds up.
+        let (low, _) = split::<L, WHOLE>(load(0), carry, b, g.lsh);
+        let (odd, below) = if p > 0 {
+            half = L::and(L::srl(low, p - 1), L::splat(1));
+            sticky = L::or(sticky, L::ne_zero(L::and(low, L::splat(low_mask(p - 1)))));
+            (L::and(L::srl(low, p), L::splat(1)), L::and(low, L::splat(low_mask(p))))
+        } else {
+            (L::and(low, L::splat(1)), L::splat(0))
+        };
+        let round = L::and(half, L::or(sticky, odd));
+        // Within its digit from a radix width of 2 on, and centered modulo the radix as a first limb is.
+        let top = L::add(L::sub(L::add(below, up), L::shl(round, p)), L::splat(1i64 << (b - 1)));
+        store(0, L::sub(L::and(top, L::splat(low_mask(b))), L::splat(1i64 << (b - 1))));
+    }
+    // The limbs above those walked read sign extension alone, as the last ones walked did, the first limb less a
+    // rounding that goes up under a negative value alone: each is the last one walked again.
+    for t in 0..g.zeros.min(rem.size) {
+        store(t, last);
+    }
+    for t in g.span + 1..rem.size {
+        store(t, L::splat(0));
+    }
+}
+
+#[inline(never)]
+unsafe fn remainder_blocks<L, T, const WHOLE: bool>(g: &Dropped, rem: LimbsMut<i64>, a: Limbs<L::Word>, len: usize)
+where
+    L: NormalizeLanes,
+    T: NormalizeLanes<Word = L::Word>,
+{
+    let full = len - len % L::WIDTH;
+    for i in (0..full).step_by(L::WIDTH) {
+        unsafe { remainder_block::<L, WHOLE>(g, rem, a, i) };
+    }
+    for i in full..len {
+        unsafe { remainder_block::<T, WHOLE>(g, rem, a, i) };
+    }
+}
+
+/// Coefficients a carry is taken over at a time where its remainder is a walk of its own: whole tiles of every
+/// lane width, so the limbs of the source that walk reads are those the rounding before it left in cache.
+const CARRY_CHUNK: usize = TILE * 16;
+
+/// [`normalize_portable`], and the carry of its rounding. With `v` the value of the limbs of `a` that weigh less
+/// than one once scaled by `2^offset`, those from limb `max(0, floor(offset / a_base2k))`, `b = res_base2k` and
+/// `m = quotient.size`:
+///
+/// - `(quotient, res) = canon(v * 2^(-b * m), b, b * m + res_k, m + res.size)`: `res` is what
+///   [`normalize_portable`] writes, which the limbs above those of `v` do not reach, and `quotient` the limbs
+///   above it, `rnd(v, res_k)` less the value of `res`, modulo `2^(b * m)`: what the limbs of `v` carry out of
+///   the output;
+/// - `remainder`, when one is given, holds `canon((v - rnd(v, res_k)) * 2^(a_base2k * (l - 1)), a_base2k, a_base2k * r, r)`
+///   with `l = ceil(res_k / a_base2k)` and `r` its limbs ([`rounding_remainder_size`](poulpy_hal::layouts::rounding_remainder_size)): on the limbs of `v` at
+///   the radix of the source, from the one that holds `res_k` down. A `remainder` of fewer limbs holds the first
+///   of them, and one of more is zero past them.
+///
+/// At one radix the walk that rounds writes the remainder as it goes. Across two radixes, and for a source too
+/// far below the destination for the rounding to read it, the remainder is a second walk, over the limbs below
+/// the precision.
+///
+/// # Safety
+/// As [`normalize_blocked_portable`], with `res` apart from `a`. Every limb of `quotient` and of `remainder` is
+/// valid for `len` coefficients, and overlaps no other operand.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn normalize_carry_portable<L, WL>(
+    res: LimbsMut<i64>,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    a: Limbs<L::Word>,
+    a_base2k: usize,
+    len: usize,
+    quotient: LimbsMut<i64>,
+    remainder: Option<LimbsMut<i64>>,
+) where
+    L: NormalizeLanes,
+    WL: NormalizeLanes<Word = L::Word>,
+{
+    assert!(quotient.size >= 1, "normalize: the quotient has no limb");
+    assert!(
+        (1..=63).contains(&a_base2k),
+        "normalize: source radix out of range for a carry"
+    );
+    // A limb of the source that weighs an integer is above the output and no part of what is carried out of it:
+    // the walk reads the source from the first limb that weighs less than one.
+    let integer = offset.div_euclid(a_base2k as i64).clamp(0, a.size as i64) as usize;
+    let (a, offset) = (
+        Limbs {
+            ptr: a.ptr.wrapping_add(integer * a.stride),
+            stride: a.stride,
+            size: a.size - integer,
+        },
+        offset - (integer * a_base2k) as i64,
+    );
+    if a.size == 0 {
+        for limbs in [Some(res), Some(quotient), remainder].into_iter().flatten() {
+            for t in 0..limbs.size {
+                unsafe { std::ptr::write_bytes(limbs.ptr.add(t * limbs.stride), 0, len) };
+            }
+        }
+        return;
+    }
+    let taken = remainder.map_or(0, |rem| {
+        rem.size
+            .min(poulpy_hal::layouts::rounding_remainder_size(res_k, offset, a.size, a_base2k))
+    });
+    let blocked = a_base2k != res_base2k || a.size + res.size + quotient.size + taken <= TILE_MIN_LINES;
+    // The plan of the rounding with the quotient above its output, as `normalize_blocked` makes it: at one radix
+    // its walk writes the remainder as it goes.
+    let lift = quotient.size * res_base2k;
+    let fused = remainder.and_then(|rem| {
+        assert!(res_k <= res.size * res_base2k, "normalize: precision exceeds the destination");
+        match plan(res_base2k, res_k + lift, offset.checked_sub(lift as i64)?, a.size, a_base2k) {
+            Plan::Same(g) => Some((rem, g)),
+            _ => None,
+        }
+    });
+    if let Some((rem, g)) = &fused {
+        unsafe {
+            match (blocked, g.whole()) {
+                (true, true) => same_base_carry::<WL, PortableLanes<L::Word, 1>, true>(g, res, quotient, *rem, a, len),
+                (true, false) => same_base_carry::<WL, PortableLanes<L::Word, 1>, false>(g, res, quotient, *rem, a, len),
+                (false, true) => same_base_carry::<L, PortableLanes<L::Word, 1>, true>(g, res, quotient, *rem, a, len),
+                (false, false) => same_base_carry::<L, PortableLanes<L::Word, 1>, false>(g, res, quotient, *rem, a, len),
+            }
+        }
+        return;
+    }
+    // The walk of the remainder on its own, for a rounding across two radixes or of a source too far below.
+    let walk = remainder.and_then(|rem| Some((rem, dropped(res_k, offset, a.size, a_base2k, rem.size)?)));
+    if let (Some(rem), None) = (remainder, &walk) {
+        for t in 0..rem.size {
+            unsafe { std::ptr::write_bytes(rem.ptr.add(t * rem.stride), 0, len) };
+        }
+    }
+    for start in (0..len).step_by(CARRY_CHUNK) {
+        let count = CARRY_CHUNK.min(len - start);
+        let (res, head, a) = (res.at_coeff(start), quotient.at_coeff(start), a.at_coeff(start));
+        unsafe {
+            if blocked {
+                normalize_blocked::<WL, PortableLanes<L::Word, 1>, true>(res, head, res_base2k, res_k, offset, a, a_base2k, count)
+            } else {
+                normalize_blocked::<L, PortableLanes<L::Word, 1>, true>(res, head, res_base2k, res_k, offset, a, a_base2k, count)
+            }
+            if let Some((rem, g)) = &walk {
+                let rem = rem.at_coeff(start);
+                if g.whole() {
+                    remainder_blocks::<WL, PortableLanes<L::Word, 1>, true>(g, rem, a, count)
+                } else {
+                    remainder_blocks::<WL, PortableLanes<L::Word, 1>, false>(g, rem, a, count)
+                }
             }
         }
     }
@@ -1054,7 +1551,7 @@ mod tests {
         };
         assert_eq!(g.whole(), (2..=62).contains(&b), "b={b} offset={offset}");
         let general = layout(a, size, |res, src, n| unsafe {
-            same_base::<S::Lanes, PortableLanes<S, 1>, false>(&g, res, src, n)
+            same_base::<S::Lanes, PortableLanes<S, 1>, false, false>(&g, res, LimbsMut::none(), src, n)
         });
         assert_eq!(
             run(a, b, b, k, size, offset),
@@ -1173,6 +1670,263 @@ mod tests {
                 single(&limbs, 4, b, k, b as i64),
                 "size 4 b={b}"
             );
+        }
+    }
+
+    /// The scalar path, which no lane code shares, over the coefficients of the given limbs.
+    fn exact<S: NormalizeWord>(a: &[Vec<S>], ka: usize, kr: usize, k: usize, size: usize, offset: i64) -> Vec<Vec<i64>> {
+        let n = a.first().map_or(1, Vec::len);
+        (0..n)
+            .map(|i| {
+                let mut res = vec![0x5a5a_i64; size];
+                normalize_exact(
+                    |j| a[j][i].to_i128(),
+                    a.len(),
+                    ka,
+                    size,
+                    kr,
+                    k,
+                    offset,
+                    |j, digit| res[j] = digit,
+                );
+                res
+            })
+            .collect()
+    }
+
+    /// The output, the quotient on `m` limbs and the remainder on `r` limbs the carry driver writes.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn carry<S: NormalizeWord>(
+        a: &[Vec<S>],
+        ka: usize,
+        kr: usize,
+        k: usize,
+        size: usize,
+        offset: i64,
+        m: usize,
+        r: Option<usize>,
+    ) -> (Vec<Vec<i64>>, Vec<Vec<i64>>, Option<Vec<Vec<i64>>>) {
+        let n = a.first().map_or(1, Vec::len);
+        let src: Vec<S> = a.iter().flatten().copied().collect();
+        let (mut res, mut quotient) = (vec![0x5a5a_i64; size * n], vec![0x5a5a_i64; m * n]);
+        let mut remainder = r.map(|r| vec![0x5a5a_i64; r * n]);
+        let dst = |buf: &mut Vec<i64>, size: usize| LimbsMut {
+            ptr: buf.as_mut_ptr(),
+            stride: n,
+            size,
+        };
+        unsafe {
+            normalize_carry_portable::<S::Lanes, S::WideLanes>(
+                dst(&mut res, size),
+                kr,
+                k,
+                offset,
+                Limbs {
+                    ptr: src.as_ptr(),
+                    stride: n,
+                    size: a.len(),
+                },
+                ka,
+                n,
+                dst(&mut quotient, m),
+                remainder.as_mut().zip(r).map(|(buf, r)| dst(buf, r)),
+            )
+        };
+        let coeffs =
+            |buf: &[i64], size: usize| -> Vec<Vec<i64>> { (0..n).map(|i| (0..size).map(|j| buf[j * n + i]).collect()).collect() };
+        (
+            coeffs(&res, size),
+            coeffs(&quotient, m),
+            remainder.as_deref().zip(r).map(|(buf, r)| coeffs(buf, r)),
+        )
+    }
+
+    /// The remainder on `r` limbs from its definition, by the scalar path: the value of the limbs that weigh less
+    /// than one, from the limb that holds `k` down, less its rounding at `k`, made canonical.
+    fn remainder_of<S: NormalizeWord>(a: &[Vec<S>], ka: usize, k: usize, offset: i64, r: usize) -> Vec<Vec<i64>> {
+        // The limbs of the source that weigh less than one, as for the quotient: the rounding is theirs.
+        let integer = offset.div_euclid(ka as i64).clamp(0, a.len() as i64) as usize;
+        let (n, a, offset) = (a[0].len(), &a[integer..], offset - (integer * ka) as i64);
+        if a.is_empty() {
+            return vec![vec![0i64; r]; n];
+        }
+        let kept = k.div_ceil(ka);
+        let lift = offset + (ka * kept) as i64 - ka as i64;
+        let below = exact(a, ka, ka, ka * r, r, lift);
+        // The bits of that limb the precision keeps.
+        let rounded = exact(a, ka, ka, ka - (kept * ka - k), 1, lift);
+        let error: Vec<Vec<i128>> = (0..r)
+            .map(|j| {
+                below
+                    .iter()
+                    .zip(&rounded)
+                    .map(|(x, y)| x[j] as i128 - if j == 0 { y[0] as i128 } else { 0 })
+                    .collect()
+            })
+            .collect();
+        exact(&error, ka, ka, ka * r, r, 0)
+    }
+
+    #[test]
+    fn the_scalar_path_is_the_walk() {
+        let mut state = 0x1234_5678_9abc_def1u64;
+        let limbs = sample(4, 3 * 8 + 5, &mut state);
+        let wide = widen(&limbs);
+        for (ka, kr) in [
+            (1usize, 1usize),
+            (2, 2),
+            (17, 17),
+            (62, 62),
+            (63, 63),
+            (17, 50),
+            (50, 17),
+            (63, 2),
+            (3, 62),
+        ] {
+            for k in [0, 1, kr, 3 * kr - 1, 3 * kr] {
+                for offset in [0, 1, -1, ka as i64, -(ka as i64) - 3, 2 * ka as i64 + 1] {
+                    assert_eq!(
+                        run(&limbs, ka, kr, k, 3, offset),
+                        exact(&limbs, ka, kr, k, 3, offset),
+                        "ka={ka} kr={kr} k={k} offset={offset}"
+                    );
+                    assert_eq!(
+                        run(&wide, ka, kr, k, 3, offset),
+                        exact(&wide, ka, kr, k, 3, offset),
+                        "wide ka={ka} kr={kr} k={k} offset={offset}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The carry against its definition on the scalar path: the quotient is the limbs above the output of the
+    /// same rounding with room above it, and the remainder the limbs below the precision less their rounding.
+    fn pin_carry<S: NormalizeWord>(a: &[Vec<S>], ka: usize, kr: usize, k: usize, size: usize, offset: i64, m: usize) {
+        let at = format!("ka={ka} kr={kr} k={k} size={size} offset={offset} m={m}");
+        // The limbs of the source that weigh less than one: the quotient is what they carry out of the output.
+        let integer = offset.div_euclid(ka as i64).clamp(0, a.len() as i64) as usize;
+        let whole = match &a[integer..] {
+            [] => vec![vec![0i64; m + size]; a[0].len()],
+            below => exact(
+                below,
+                ka,
+                kr,
+                kr * m + k,
+                m + size,
+                offset - (integer * ka) as i64 - (kr * m) as i64,
+            ),
+        };
+        let r = poulpy_hal::layouts::rounding_remainder_size(k, offset, a.len(), ka);
+        // A remainder of its limbs, of one fewer and of two more, and none.
+        for limbs in [Some(r.max(1)), r.checked_sub(1).filter(|r| *r > 0), Some(r + 2), None] {
+            let (res, quotient, remainder) = carry(a, ka, kr, k, size, offset, m, limbs);
+            assert_eq!(res, run(a, ka, kr, k, size, offset), "output {at}");
+            let got: Vec<Vec<i64>> = quotient.iter().zip(&res).map(|(q, x)| [q.as_slice(), x].concat()).collect();
+            assert_eq!(got, whole, "quotient {at}");
+            let Some(limbs) = limbs else { continue };
+            let want: Vec<Vec<i64>> = remainder_of(a, ka, k, offset, r.max(1))
+                .into_iter()
+                .map(|mut digits| {
+                    digits.resize(limbs, 0);
+                    digits
+                })
+                .collect();
+            assert_eq!(remainder.unwrap(), want, "remainder on {limbs} of {r} limbs {at}");
+        }
+    }
+
+    #[test]
+    fn a_carry_is_the_limbs_above_the_output_and_those_below_the_precision() {
+        let mut state = 0x0bad_cafe_dead_beefu64;
+        let sweep = |size: usize, n: usize, radixes: &[(usize, usize)], state: &mut u64| {
+            let limbs = sample(size, n, state);
+            let wide = widen(&limbs);
+            for &(ka, kr) in radixes {
+                for k in [0, 1, kr, 2 * kr + 1, 3 * kr - 1, 3 * kr] {
+                    for offset in [0, 1, -1, ka as i64, -(ka as i64) - 3, 2 * ka as i64 + 1] {
+                        for m in [1, 3] {
+                            pin_carry(&limbs, ka, kr, k, 3, offset, m);
+                            pin_carry(&wide, ka, kr, k, 3, offset, m);
+                        }
+                    }
+                }
+            }
+        };
+        // Leftover blocks and a tail at every lane width, at every radix.
+        let radixes = [
+            (1usize, 1usize),
+            (2, 2),
+            (17, 17),
+            (50, 50),
+            (62, 62),
+            (63, 63),
+            (17, 50),
+            (50, 17),
+            (63, 2),
+            (3, 62),
+        ];
+        for size in [1, 4] {
+            sweep(size, 3 * 8 + 5, &radixes, &mut state);
+        }
+        // Past a chunk of the carry driver and the lines a walk tiles from.
+        sweep(
+            9,
+            CARRY_CHUNK + 3 * 8 + 5,
+            &[(17, 17), (62, 62), (63, 63), (50, 17)],
+            &mut state,
+        );
+    }
+
+    /// A source far below the precision: the remainder is the source, under limbs that are zero from a radix
+    /// width of 2 on, and that are those of its sign at a radix width of 1, -1 above a positive value.
+    #[test]
+    fn a_remainder_far_above_its_source_is_its_sign_extension_there() {
+        // A short remainder needs only its requested prefix, even at the smallest offset.
+        #[cfg(target_pointer_width = "64")]
+        for size in [0, 1] {
+            let (_, _, rem) = carry(&[vec![1i64]], 1, 1, 1, 1, i64::MIN, 1, Some(size));
+            assert_eq!(rem.unwrap(), [vec![-1; size]]);
+        }
+        let mut state = 0x7777_1234_4321_7777u64;
+        let limbs = sample(2, 11, &mut state);
+        for b in [1usize, 2, 3, 17, 62] {
+            for k in [b, 0] {
+                let offset = -(((MAX_EXTRA_LIMBS as usize + 9) * b) as i64) - 1;
+                pin_carry(&limbs, b, b, k, 1, offset, 1);
+                pin_carry(&widen(&limbs), b, b, k, 1, offset, 1);
+            }
+        }
+    }
+
+    /// Ties of both parities and of both signs, by hand at radix 16: `sum = out + quotient + error`.
+    #[test]
+    fn a_carry_tells_the_two_ends_of_a_tie_apart() {
+        // (limbs of the sum, output, quotient, remainder) at precision 4 on one limb.
+        let cases: [([i64; 2], i64, i64, [i64; 2]); 6] = [
+            // 3.5 rounds to 4: the error is -1/2.
+            ([3, 8], 4, 0, [0, -8]),
+            // 2.5 rounds to 2: the error is +1/2.
+            ([2, 8], 2, 0, [1, -8]),
+            // -2.5 rounds to -2, and -3.5 to -4.
+            ([-3, 8], -2, 0, [0, -8]),
+            ([-4, 8], -4, 0, [1, -8]),
+            // 9.25 is 9, which is -7 and a quotient of 1.
+            ([9, 4], -7, 1, [0, 4]),
+            // -8.75 is -9, which is 7 and a quotient of -1.
+            ([-9, 4], 7, -1, [0, 4]),
+        ];
+        for (sum, out, quotient, remainder) in cases {
+            let a: Vec<Vec<i64>> = sum.iter().map(|limb| vec![*limb]).collect();
+            let got = carry(&a, 4, 4, 4, 1, 0, 1, Some(2));
+            assert_eq!(
+                got,
+                (vec![vec![out]], vec![vec![quotient]], Some(vec![remainder.to_vec()])),
+                "{sum:?}"
+            );
+            // sum = 16 * (out + 16 * quotient) + remainder, as integers of 8 bits below the point.
+            let value = |limbs: &[i64]| limbs.iter().fold(0i64, |v, limb| 16 * v + limb);
+            assert_eq!(value(&sum), 16 * (out + 16 * quotient) + value(&remainder), "{sum:?}");
         }
     }
 }

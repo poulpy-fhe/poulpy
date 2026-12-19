@@ -20,7 +20,7 @@ use poulpy_hal::{
         VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref,
         vec_znx_dft_backend_ref_from_mut,
     },
-    oep::HalVecZnxDftImpl,
+    oep::{HalVecZnxDftImpl, check_rounding_parameters},
 };
 
 use crate::{
@@ -103,8 +103,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 ),
             "gglwe_product_fused: scratch below its query"
         );
-        // The kernel takes a dense key, a source to multiply and an addend on each of the first two columns.
-        if key.stride() != 1 || a.size() == 0 || addends.len() > 2 {
+        // The kernel takes a dense key, a nonempty source and product, and up to two addends.
+        if key.stride() != 1 || a.size() == 0 || product_size == 0 || addends.len() > 2 {
             return module.gglwe_product_fused_reference(
                 res,
                 product_size,
@@ -314,6 +314,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         assert_gglwe_product_idft_normalize("gglwe_product_idft_normalize", res, res_dft, a, key, addends, body);
+        check_rounding_parameters::<Self>(res.size(), res_base2k, res_k, a_base2k, false);
         assert!(
             scratch.available()
                 >= <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_tmp_bytes(
@@ -330,6 +331,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         let addend = |column: usize| addends.get(column).copied().flatten();
         let fused = key.stride() == 1
             && a.size() != 0
+            && res_dft.size() != 0
             && res_dft.cols() == 2
             && res_base2k <= KERNEL_RADIX
             && a_base2k <= KERNEL_RADIX
@@ -403,6 +405,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 addend(i),
                 body[i],
             );
+            check_rounding_parameters::<Self>(res[i].size(), res_base2k, res_k, a_base2k, false);
             need = need.max(
                 <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_tmp_bytes(
                     module,
@@ -492,7 +495,7 @@ pub(crate) fn const_mul_plain_sum_tmp_bytes<RT: GpuRuntime>(module: &Module<NTT4
 pub(crate) const CONST_DEGREES: std::ops::RangeInclusive<usize> = 1..=2;
 
 /// `GLWEMulPlainImpl::glwe_mul_plain_sum` by constants all of degree 1, or all of degree 2 over the standard ring,
-/// with the terms of a column summed inside the launch that normalizes them into an accumulator of `acc_size` limbs,
+/// with the terms of a column summed as the kernel normalizes them into an accumulator of `acc_size` limbs,
 /// each constant with a sub-limb shift read from its column of the constants `vec_znx_rsh` lays out side by side in
 /// `scratch`, each operand at the limbs the reference reads. A constant of degree 2 is `b0 + b1 * X^(n/2)`: the launch
 /// reads the ciphertext a second time, rotated by half its degree. Returns `false`, having written nothing but
@@ -597,7 +600,7 @@ where
 }
 
 /// `GLWEMulPlainImpl` as `poulpy_core::impl_glwe_mul_plain_reference_full!`
-/// registers it, with a sum by constants of degree 1 or 2 summed in one launch per column.
+/// registers it, with products by constants of degree 1 or 2 summed as each column is normalized.
 macro_rules! impl_mul_plain {
     ($be:ty) => {
         impl_mul_plain!($be, ::poulpy_hal::layouts::Standard);

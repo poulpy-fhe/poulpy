@@ -4,7 +4,7 @@ use std::{marker::PhantomData, ptr::NonNull};
 
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, ConjugateInvariant, Host, Module, Ring},
+    layouts::{Backend, ConjugateInvariant, Host, Module, Ring, VecZnxShape},
     oep::HalModuleImpl,
 };
 
@@ -132,6 +132,10 @@ impl<F: DFTFamily> Backend for Oracle<F> {
     fn len_bytes(buf: &AlignedBuf) -> usize {
         buf.len()
     }
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
+        shape.check_host_column::<W>(view, col);
+    }
+
     fn len_bytes_ref(buf: &&[u8]) -> usize {
         buf.len()
     }

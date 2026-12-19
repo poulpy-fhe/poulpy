@@ -20,11 +20,14 @@ use poulpy_hal::layouts::Ring;
 use poulpy_hal::{
     execution::SerialTaskExecutor,
     layouts::{
-        CnvDftAccTerm, DataView, DataViewMut, MatZnxBackendRef, Module, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut,
-        SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut,
-        VmpPMatBackendRef,
+        CnvDftAccTerm, DataView, DataViewMut, MatZnxBackendRef, Module, RoundingWitness, ScalarZnxBackendRef, ScratchArena,
+        SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+        VmpPMatBackendMut, VmpPMatBackendRef,
     },
-    oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl},
+    oep::{
+        HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
+        check_idft_normalize,
+    },
 };
 
 pub(crate) use poulpy_cpu_portable::hal_defaults::take_host_typed;
@@ -538,6 +541,24 @@ where
         4 * module.n() * size_of::<u64>()
     }
 
+    // The transform's scratch is free again when the carrying normalization runs.
+    fn vec_znx_idft_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        a_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res_size, a_size).max(
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(
+                module,
+                res_size,
+                quotient_size,
+                remainder_size,
+            ),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
@@ -550,11 +571,26 @@ where
         a_col: usize,
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        witness: Option<RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_idft_normalize::<Self, Rg>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_col,
+            a_base2k,
+            addend,
+            witness.as_ref(),
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
+            scratch,
+        );
         let n = a.n();
-        poulpy_hal::layouts::check_degree::<Self>(module.n(), n);
-        assert_eq!(res.n(), n, "vec_znx_idft_normalize: res.n():{} != a.n():{n}", res.n());
         let arena = scratch.borrow();
         let (tmp, _) = take_host_typed::<Self, u64>(arena, 4 * n);
         crate::ntt4x30_avx512::vec_znx_dft::idft_compact_in_place(module, a, a_col, tmp);
@@ -572,6 +608,21 @@ where
         }
         let big_ref: poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> =
             poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), a_shape);
+        if let Some(witness) = witness {
+            return Self::vec_znx_big_normalize(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &big_ref,
+                a_base2k,
+                a_col,
+                Some(witness),
+                scratch,
+            );
+        }
         poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<Self, Rg>(
             res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col,
         );
@@ -735,11 +786,14 @@ mod ifma_impl {
     use poulpy_hal::{
         execution::SerialTaskExecutor,
         layouts::{
-            CnvDftAccTerm, MatZnxBackendRef, Module, ScalarZnxBackendRef, SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut,
-            VecZnxBackendRef, VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut,
-            VmpPMatBackendRef,
+            CnvDftAccTerm, DataView, MatZnxBackendRef, Module, RoundingWitness, ScalarZnxBackendRef, SvpPPolBackendMut,
+            SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxBigBackendRef,
+            VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut, VmpPMatBackendRef,
         },
-        oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl},
+        oep::{
+            HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVmpImpl,
+            check_idft_normalize,
+        },
     };
     use std::mem::size_of;
 
@@ -982,6 +1036,24 @@ mod ifma_impl {
             3 * module.n() * size_of::<u64>()
         }
 
+        // The transform's scratch is free again when the carrying normalization runs.
+        fn vec_znx_idft_normalize_carry_tmp_bytes(
+            module: &Module<Self>,
+            res_size: usize,
+            a_size: usize,
+            quotient_size: usize,
+            remainder_size: usize,
+        ) -> usize {
+            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res_size, a_size).max(
+                <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(
+                    module,
+                    res_size,
+                    quotient_size,
+                    remainder_size,
+                ),
+            )
+        }
+
         #[allow(clippy::too_many_arguments)]
         fn vec_znx_idft_normalize(
             module: &Module<Self>,
@@ -994,9 +1066,44 @@ mod ifma_impl {
             a_col: usize,
             a_base2k: usize,
             addend: Option<(&poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
+            witness: Option<RoundingWitness<'_, Self, Rg>>,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
+            check_idft_normalize::<Self, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_col,
+                a_base2k,
+                addend,
+                witness.as_ref(),
+                <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+                <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
+                scratch,
+            );
             let n = a.n();
+            if let Some(witness) = witness {
+                let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
+                crate::ntt3x42_ifma::vec_znx_dft::idft_add_assign_ifma::<_, SerialTaskExecutor>(module, a, a_col, addend, tmp);
+                let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a.shape());
+                return Self::vec_znx_big_normalize(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &big,
+                    a_base2k,
+                    a_col,
+                    Some(witness),
+                    scratch,
+                );
+            }
             let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
             crate::ntt3x42_ifma::vec_znx_dft::idft_normalize_ifma::<_, poulpy_hal::execution::SerialTaskExecutor>(
                 module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, tmp,

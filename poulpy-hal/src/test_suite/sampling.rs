@@ -19,7 +19,6 @@ use crate::{
     layouts::{
         Module, Ring, ScalarZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxOwned, ZnxView, ZnxViewMut,
     },
-    prng::{ChaCha8, PRNG, PRNGId, STREAM_CHUNK},
     sampling::{Distribution, Noise},
     source::{PrivateSeed, Source},
     test_suite::{
@@ -149,13 +148,14 @@ where
             &big.to_backend_ref(),
             base2k,
             col,
+            None,
             &mut scratch.arena(),
         );
     }
     download_vec_znx::<BE, Rg>(&res)
 }
 
-/// The integer whose canonical digits at radix `base2k` and precision `k` column `col` of `a` holds at coefficient
+/// The integer whose limbs at radix `base2k` and precision `k` column `col` of `a` holds at coefficient
 /// `i`.
 fn rebuild<Rg: Ring>(a: &VecZnxOwned<i64, Rg>, col: usize, i: usize, base2k: usize, k: usize) -> IBig {
     let live = k.div_ceil(base2k);
@@ -638,6 +638,7 @@ where
         &big.to_backend_ref(),
         BASE2K,
         col,
+        None,
         &mut scratch.arena(),
     );
     let res = download_vec_znx::<BE, Rg>(&small);
@@ -646,7 +647,7 @@ where
 
 /// Full-width noise at radix 17 and two precisions: supports, the excluded upper endpoint of a uniform law, signs,
 /// the mass function of the binomials and of the Gaussians of small support, the spread of samples past 128 bits,
-/// balanced digits, and the column and limb left untouched.
+/// the placement of each draw and the column and limb left untouched.
 fn full_width_noise<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>)
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
@@ -714,11 +715,18 @@ where
             for _ in 0..rounds {
                 let got = add_noise(module, &start, BASE2K, k, noise, &source.new_private_seed());
                 for i in 0..n {
-                    for limb in 0..live {
+                    if matches!(noise, Noise::CenteredBinomial { .. }) {
                         assert!(
-                            (-(1 << (BASE2K - 1))..1 << (BASE2K - 1)).contains(&got.at(1, limb)[i]),
-                            "{noise:?}: unbalanced digit"
+                            (0..live - 1).all(|j| got.at(1, j)[i] == 0),
+                            "binomial draw carried before addition"
                         );
+                    } else {
+                        for limb in 0..live {
+                            assert!(
+                                (-(1 << (BASE2K - 1))..1 << (BASE2K - 1)).contains(&got.at(1, limb)[i]),
+                                "{noise:?}: unbalanced digit"
+                            );
+                        }
                     }
                     let sample = rebuild(&got, 1, i, BASE2K, k);
                     if matches!(noise, Noise::Uniform { .. }) {
@@ -853,6 +861,7 @@ where
                     &a.to_backend_ref(),
                     BASE2K,
                     col_j,
+                    None,
                     &mut scratch.arena(),
                 );
             }
@@ -1008,31 +1017,6 @@ fn compare_secret<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     );
 }
 
-/// Asserts that `BinaryProb(1/2)` at degree `n` under `seed` sets coefficient `i` exactly when `w64(S, i mod 256)` of
-/// the stream `S` of `P` for its chunk is below `2^63`.
-fn assert_binary_prob_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
-where
-    Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
-{
-    let drawn = fill(
-        module,
-        &host_scalar::<Rg>(n, COLS, || SENTINEL),
-        1,
-        Distribution::BinaryProb(0.5),
-        seed,
-    );
-    let mut want = Vec::with_capacity(n);
-    for c in 0..n.div_ceil(STREAM_CHUNK) {
-        let mut stream = P::stream(seed, c as u64);
-        want.extend((0..STREAM_CHUNK.min(n - STREAM_CHUNK * c)).map(|_| i64::from(stream.next_u64() < 1 << 63)));
-    }
-    assert_eq!(
-        first_difference(drawn.at(1, 0), &want),
-        None,
-        "BinaryProb(0.5) at degree {n} breaks its law"
-    );
-}
-
 pub fn test_scalar_znx_fill_distribution_matches_reference<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module_ref: &Module<BR>,
@@ -1055,62 +1039,6 @@ pub fn test_scalar_znx_fill_distribution_matches_reference<BR: TestBackend<Rg>, 
             compare_secret(module_ref, module_test, n, dist, &mut source);
         }
     }
-
-    match module_ref.prng() {
-        PRNGId::ChaCha8 => assert_binary_prob_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_private_seed()),
-    }
-}
-
-/// Asserts that `Uniform { bits: 64 }` at degree `n` under `seed` adds to coefficient `i` the signed
-/// `w64(S, i mod 256)` of the stream `S` of `P` for its chunk.
-fn assert_uniform_64_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
-where
-    Module<BE>: VecZnxAddNoise<BE, Rg>,
-{
-    let (base2k, k): (usize, usize) = (17, 173);
-    let zero = VecZnxOwned::<i64, Rg>::alloc(n, COLS, k.div_ceil(base2k));
-    let drawn = add_noise(module, &zero, base2k, k, Noise::Uniform { bits: 64 }, seed);
-    let mut want = Vec::with_capacity(n);
-    for c in 0..n.div_ceil(STREAM_CHUNK) {
-        let mut stream = P::stream(seed, c as u64);
-        want.extend((0..STREAM_CHUNK.min(n - STREAM_CHUNK * c)).map(|_| IBig::from(stream.next_u64() as i64)));
-    }
-    assert!(
-        (0..n).all(|i| rebuild(&drawn, 1, i, base2k, k) == want[i]),
-        "Uniform {{ bits: 64 }} at degree {n} breaks its law"
-    );
-}
-
-/// Asserts that `CenteredBinomial { eta: 21 }` at degree `n` under `seed` adds to the coefficient at position `r` of
-/// its chunk the ones among the bits `42r..42r + 21` of the stream `S` of `P` for its chunk, minus the ones among the
-/// bits `42r + 21..42r + 42`, bit `t` being bit `t mod 64` of the 64-bit word `floor(t / 64)`.
-fn assert_binomial_21_law<P: PRNG, BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, seed: &PrivateSeed)
-where
-    Module<BE>: VecZnxAddNoise<BE, Rg>,
-{
-    const ETA: usize = 21;
-    let (base2k, k): (usize, usize) = (17, 173);
-    let zero = VecZnxOwned::<i64, Rg>::alloc(n, COLS, k.div_ceil(base2k));
-    let drawn = add_noise(module, &zero, base2k, k, Noise::CenteredBinomial { eta: ETA }, seed);
-    let mut want = Vec::with_capacity(n);
-    for c in 0..n.div_ceil(STREAM_CHUNK) {
-        let len = STREAM_CHUNK.min(n - STREAM_CHUNK * c);
-        let mut stream = P::stream(seed, c as u64);
-        let bits: Vec<bool> = (0..(2 * ETA * len).div_ceil(64))
-            .flat_map(|_| {
-                let word = stream.next_u64();
-                (0..64).map(move |t| (word >> t) & 1 == 1)
-            })
-            .collect();
-        want.extend(bits.chunks_exact(2 * ETA).take(len).map(|coefficient| {
-            let ones = |half: &[bool]| half.iter().filter(|&&bit| bit).count() as i64;
-            IBig::from(ones(&coefficient[..ETA]) - ones(&coefficient[ETA..]))
-        }));
-    }
-    assert!(
-        (0..n).all(|i| rebuild(&drawn, 1, i, base2k, k) == want[i]),
-        "CenteredBinomial {{ eta: 21 }} at degree {n} breaks its law"
-    );
 }
 
 pub fn test_vec_znx_add_noise_matches_reference<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
@@ -1136,13 +1064,6 @@ pub fn test_vec_znx_add_noise_matches_reference<BR: TestBackend<Rg>, BT: TestBac
             }
         }
         assert!(written, "{noise:?}: the reference left every draw unchanged");
-    }
-
-    match module_ref.prng() {
-        PRNGId::ChaCha8 => {
-            assert_uniform_64_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_private_seed());
-            assert_binomial_21_law::<ChaCha8, BR, Rg>(module_ref, params.n, &source.new_private_seed());
-        }
     }
 }
 

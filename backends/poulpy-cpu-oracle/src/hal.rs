@@ -8,19 +8,22 @@ use std::marker::PhantomData;
 use poulpy_hal::{
     layouts::{
         CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, ConjugateInvariant, MatZnxBackendRef,
-        Module, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut,
-        VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut,
-        VmpPMatBackendRef, ZnxView, ZnxViewMut, assert_dense,
+        Module, RoundingWitness, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut, SvpPPolBackendRef,
+        VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+        VmpPMatBackendMut, VmpPMatBackendRef, ZnxView, ZnxViewMut, assert_dense,
     },
     oep::{
         HalCnvImpl, HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalSvpImpl, HalVecZnxBigImpl,
         HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl, HalVmpImpl,
+        vec_znx_big_normalize_carry_tmp_bytes_derived, vec_znx_big_normalize_witness_derived,
     },
     prng::{ChaCha8, PRNGId},
     sampling::{Distribution, Noise, check_fill_uniform},
     source::{PrivateSeed, Source},
 };
 
+#[cfg(feature = "enable-poseidon2")]
+use crate::Poseidon2;
 use crate::{
     backend::Oracle,
     embed::{with_vec_znx, with_vec_znx_big},
@@ -29,10 +32,13 @@ use crate::{
     normalize::{normalize, normalize_assign},
     ring::{self, OracleRing},
 };
+#[cfg(not(feature = "enable-poseidon2"))]
+use poulpy_hal::prng::refuse_prng;
 
 /// `res = X^p a` in `Z[X]/(X^n + 1)`.
 fn rotate(p: i64, res: &mut [i64], a: &[i64]) {
     let n = a.len() as i64;
+    let p = p.rem_euclid(2 * n);
     for (i, &x) in a.iter().enumerate() {
         let k = (i as i64 + p).rem_euclid(2 * n);
         if k < n {
@@ -66,6 +72,12 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
         match module.prng() {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+            }
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
+            PRNGId::Poseidon2 => {
+                <Self as HalSamplingImpl<Poseidon2, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
             }
         }
     }
@@ -292,6 +304,12 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         match module.prng() {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
+            PRNGId::Poseidon2 => {
+                <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
         }
     }
@@ -532,7 +550,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
     }
 
     fn vec_znx_big_normalize(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -541,9 +559,25 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
+        witness: Option<RoundingWitness<'_, Self, Rg>>,
+        scratch: &mut ScratchArena<'_, Self>,
     ) {
+        // A witness from the definition: the carry from normalizations, the sum from a copy of the source.
+        if let Some(witness) = witness {
+            return vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+            );
+        }
         normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col);
+    }
+
+    fn vec_znx_big_normalize_carry_tmp_bytes(
+        module: &Module<Self>,
+        res_size: usize,
+        quotient_size: usize,
+        remainder_size: usize,
+    ) -> usize {
+        vec_znx_big_normalize_carry_tmp_bytes_derived::<Self, Rg>(module, res_size, quotient_size, remainder_size)
     }
 
     fn vec_znx_big_automorphism(
@@ -587,6 +621,12 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         match module.prng() {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
+            }
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
+            PRNGId::Poseidon2 => {
+                <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
         }
     }

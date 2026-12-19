@@ -129,6 +129,7 @@ pub fn glwe_cmux_reference<BE, R, T, F>(
             &res_big_ref,
             ggsw_base2k,
             j,
+            None,
             &mut scratch_norm.borrow(),
         );
     }
@@ -213,6 +214,7 @@ pub fn glwe_cmux_neg_assign_reference<BE, R, A>(
             &res_big_ref,
             ggsw_base2k,
             j,
+            None,
             &mut scratch_norm.borrow(),
         );
     }
@@ -289,6 +291,7 @@ pub fn glwe_cmux_assign_reference<BE, R, A>(
             &res_big_ref,
             ggsw_base2k,
             j,
+            None,
             &mut scratch_norm.borrow(),
         );
     }

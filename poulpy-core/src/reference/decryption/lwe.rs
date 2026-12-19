@@ -71,6 +71,7 @@ pub fn lwe_decrypt_reference<M, BE, R, P, S, Rg: Ring>(
             &tmp_scalar.to_backend_ref(),
             res_base2k,
             0,
+            None,
             &mut scratch_2,
         );
     }

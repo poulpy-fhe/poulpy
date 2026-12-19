@@ -13,7 +13,7 @@ use std::ptr::NonNull;
 
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, Host},
+    layouts::{Backend, Host, VecZnxShape},
 };
 
 use crate::kernels::ntt4x30::{primes::Primes30, vec_znx_dft::NttHandleFactory};
@@ -128,6 +128,10 @@ impl Backend for NTT4x30Portable {
     }
     fn len_bytes(buf: &Self::OwnedBuf) -> usize {
         buf.len()
+    }
+
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
+        shape.check_host_column::<W>(view, col);
     }
 
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize {

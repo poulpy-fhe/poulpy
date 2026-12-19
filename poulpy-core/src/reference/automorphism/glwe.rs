@@ -233,6 +233,7 @@ pub fn glwe_automorphism_add_reference<BE, M, R, A, Rg: Ring>(
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch.borrow(),
             );
         }
@@ -312,6 +313,7 @@ pub fn glwe_automorphism_add_assign_reference<BE, M, R, Rg: Ring>(
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch.borrow(),
             );
         }
@@ -393,6 +395,7 @@ pub fn glwe_automorphism_sub_reference<BE, M, R, A, Rg: Ring>(
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch.borrow(),
             );
         }
@@ -474,6 +477,7 @@ pub fn glwe_automorphism_sub_negate_reference<BE, M, R, A, Rg: Ring>(
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch.borrow(),
             );
         }
@@ -552,6 +556,7 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch.borrow(),
             );
         }
@@ -630,6 +635,7 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
                 &res_big_ref,
                 key_base2k,
                 i,
+                None,
                 &mut scratch.borrow(),
             );
         }

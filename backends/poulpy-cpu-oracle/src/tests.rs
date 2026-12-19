@@ -16,6 +16,12 @@ mod conjugate_invariant;
 mod derived_scratch;
 mod dft_embedding;
 
+crate::oracle_prng_test_suite! {
+    #[cfg(feature = "enable-poseidon2")] samples crate::Poseidon2;
+    test_prng_parity_oracle_fft64: FFT64Oracle;
+    test_prng_parity_oracle_ntt4x30: NTT4x30Oracle;
+}
+
 #[test]
 fn test_convolution_by_const_fft64_oracle() {
     let module: Module<FFT64Oracle> = Module::<FFT64Oracle>::new(64);
@@ -163,6 +169,7 @@ cross_backend_test_suite! {
         test_vec_znx_big_negate => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate,
         test_vec_znx_big_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_negate_assign,
         test_vec_znx_big_normalize => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize,
+        test_vec_znx_big_normalize_carry => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_normalize_carry,
         test_vec_znx_big_sub_negate_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_negate_assign,
         test_vec_znx_big_sub_small_a => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a,
         test_vec_znx_big_sub_small_a_assign => poulpy_hal::test_suite::vec_znx_big::test_vec_znx_big_sub_small_a_assign,
@@ -624,6 +631,7 @@ where
                             &big.to_backend_ref(),
                             a_base2k,
                             0,
+                            None,
                             &mut scratch.arena(),
                         );
                         let bound: i64 = 1 << (res_base2k - 1);

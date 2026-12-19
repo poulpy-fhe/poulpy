@@ -141,6 +141,7 @@ fn main() {
         &buf_big.to_backend_ref(),
         base2k,
         0, // Selects the first column of buf_big
+        None,
         &mut scratch.borrow(),
     );
 
@@ -197,6 +198,7 @@ fn main() {
         &buf_big.to_backend_ref(),
         base2k,
         0,
+        None,
         &mut scratch.borrow(),
     );
 

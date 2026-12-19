@@ -1,10 +1,19 @@
 //! Recording and replay on the device, with real graphs.
 
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use poulpy_hal::{
-    api::{VecZnxAddAssign, VecZnxDftAlloc, VecZnxDftApply},
-    layouts::{Backend, Module, Standard, VecZnx, VecZnxDftToBackendMut},
+    api::{
+        ScratchOwnedAlloc, VecZnxAddAssign, VecZnxBigAlloc, VecZnxDftAlloc, VecZnxDftApply, VecZnxIdftNormalize,
+        VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes,
+    },
+    layouts::{
+        Backend, ConjugateInvariant, DataView, DataViewMut, Module, Ring, RoundingCarry, RoundingWitness, ScratchOwned, Standard,
+        VecZnx, VecZnxBigToBackendMut, VecZnxDftToBackendMut, rounding_remainder_size,
+    },
     test_suite::{vec_znx_backend_mut, vec_znx_backend_ref},
 };
 
@@ -22,8 +31,7 @@ fn vector(values: impl Fn(usize) -> i64, size: usize) -> Vector {
 }
 
 fn read(vector: &Vector) -> Vec<i64> {
-    bytemuck::pod_collect_to_vec::<u8, i64>(&Gpu::to_host_bytes(poulpy_hal::layouts::DataView::data(vector)))[..N * vector.size()]
-        .to_vec()
+    bytemuck::pod_collect_to_vec::<u8, i64>(&Gpu::to_host_bytes(vector.data()))[..N * vector.size()].to_vec()
 }
 
 fn add_assign(module: &Module<Gpu>, res: &mut Vector, a: &Vector) {
@@ -195,7 +203,7 @@ fn a_closure_that_panics_leaves_the_device_usable() {
     let a = vector(|i| i as i64, 2);
     let mut res = vector(|_| 1, 2);
     let mut calls = 0;
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let panicked = catch_unwind(AssertUnwindSafe(|| {
         Replay::<Runtime>::record(|| {
             calls += 1;
             body(&module, &mut res, &a);
@@ -234,4 +242,76 @@ fn a_recording_does_not_nest() {
     Replay::<Runtime>::record(|| {
         Replay::<Runtime>::record(|| add_assign(&module, &mut res.borrow_mut(), &a));
     });
+}
+
+/// Recompute the transform each time because IDFT consumes it. Neither a sum nor a carry allocates: the carry
+/// column is carved from the caller's scratch.
+#[test]
+fn test_idft_normalize_witness_storage() {
+    let module = Module::<Gpu>::new(N as u64);
+    check_idft_normalize_witness_storage::<Standard>(&module);
+    check_idft_normalize_witness_storage::<ConjugateInvariant>(&module);
+}
+
+fn check_idft_normalize_witness_storage<R: Ring>(module: &Module<Gpu>) {
+    const DIRTY: i64 = 123;
+    let [src, res, q, r] = std::array::from_fn(|_| RefCell::new(module.vec_znx_alloc::<R>(N, 1, 1)));
+    let sum = RefCell::new(module.vec_znx_big_alloc::<R>(N, 1, 1));
+    let mut dft = module.vec_znx_dft_alloc::<R>(N, 1, 1);
+    let set = |input: i64| {
+        for (v, x) in [(&src, input), (&res, DIRTY), (&q, DIRTY), (&r, DIRTY)] {
+            Gpu::copy_from_host(v.borrow_mut().data_mut(), &x.to_ne_bytes().repeat(N));
+        }
+        Gpu::copy_from_host(sum.borrow_mut().data_mut(), &i128::from(DIRTY).to_ne_bytes().repeat(N));
+    };
+    for carry in [false, true] {
+        let bytes = if carry {
+            module.vec_znx_idft_normalize_carry_tmp_bytes(1, 1, 1, rounding_remainder_size(6, 0, 1, 8))
+        } else {
+            module.vec_znx_idft_normalize_tmp_bytes(1, 1)
+        };
+        let mut work = ScratchOwned::<Gpu>::alloc(bytes);
+        Gpu::copy_from_host(&mut work.data, &vec![0xa5; bytes]);
+        set(5);
+        let body = || {
+            let mut transform = dft.to_backend_mut();
+            module.vec_znx_dft_apply(1, 0, &mut transform, 0, &vec_znx_backend_ref::<Gpu, R>(&src.borrow()), 0);
+            let (mut q, mut r, mut sum) = (q.borrow_mut(), r.borrow_mut(), sum.borrow_mut());
+            let witness = if carry {
+                RoundingWitness::Carry(RoundingCarry {
+                    quotient: (vec_znx_backend_mut::<Gpu, R>(&mut q), 0),
+                    remainder: Some((vec_znx_backend_mut::<Gpu, R>(&mut r), 0)),
+                })
+            } else {
+                RoundingWitness::Sum(sum.to_backend_mut(), 0)
+            };
+            let mut res = res.borrow_mut();
+            let mut dst = vec_znx_backend_mut::<Gpu, R>(&mut res);
+            let mut scratch = work.arena().split_at(bytes).0;
+            module.vec_znx_idft_normalize(&mut dst, 8, 6, 0, 0, &mut transform, 0, 8, None, Some(witness), &mut scratch);
+        };
+        let mut replay = Replay::<Runtime>::record(body);
+        let host = replay.host_events();
+        assert_eq!((host.reads, host.writes, host.syncs, host.allocations), (0, 0, 0, 0));
+        assert!(replay.is_graph());
+        // At precision 6 each 8-bit digit rounds to a multiple of four, ties to even.
+        // Each new input requires fresh output, quotient, remainder and sum values.
+        for (input, quotient, output, error) in [(259, 1, 4, -1), (-258, -1, 0, -2)] {
+            set(input);
+            replay.replay();
+            assert!(replay.is_graph());
+            let (quotient, error, wide) = if carry {
+                (quotient, error, DIRTY)
+            } else {
+                (DIRTY, DIRTY, input)
+            };
+            for (v, x) in [(&src, input), (&res, output), (&q, quotient), (&r, error)] {
+                assert_eq!(Gpu::to_host_bytes(v.borrow().data()), x.to_ne_bytes().repeat(N));
+            }
+            assert_eq!(
+                Gpu::to_host_bytes(sum.borrow().data()),
+                i128::from(wide).to_ne_bytes().repeat(N)
+            );
+        }
+    }
 }

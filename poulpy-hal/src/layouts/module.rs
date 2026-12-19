@@ -1,7 +1,9 @@
 use std::{marker::PhantomData, ptr::NonNull};
 
-use crate::layouts::{Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, checked_product, vec_znx_alloc_zeroed};
-use crate::prng::{PRNG, PRNGId};
+use crate::layouts::{
+    Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
+};
+use crate::prng::{PRNG, PRNGId, refuse_prng};
 use crate::{
     GALOIS_GENERATOR_ROTATION,
     api::{ModuleLogN, ModuleN, ModuleNew},
@@ -248,6 +250,20 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize;
     /// Returns the number of bytes spanned by a mutable borrowed view.
     fn len_bytes_mut(buf: &Self::BufMut<'_>) -> usize;
+    /// Checks the physical storage of a selected coefficient or big-word column
+    /// without accessing its contents. The caller has checked the logical shape
+    /// and column. `W` is the corresponding `ZnxWord` or `BigWord`.
+    ///
+    /// The default checks the extent of a word-addressed view. Backends with
+    /// alignment, address limits or a different layout check those here too.
+    ///
+    /// # Panics
+    ///
+    /// If the column cannot be accessed through this view.
+    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
+        shape.check_column_bytes::<W>(col, Self::len_bytes_ref(view));
+    }
+
     /// Borrows a shared backend-native view over an owned buffer.
     fn view(buf: &Self::OwnedBuf) -> Self::BufRef<'_>;
     /// Reborrows an existing shared backend-native view.
@@ -320,6 +336,7 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     }
 
     /// Byte size of a [`crate::layouts::VecZnx`] buffer.
+    /// For coefficient scratch, `n` can be the visible width of a window.
     fn vec_znx_bytes_of(n: usize, cols: usize, size: usize) -> usize {
         checked_product(&[n, cols, size, Self::size_of_znx_word()], "VecZnx byte size")
     }
@@ -461,12 +478,21 @@ impl<B: Backend> Module<B> {
     }
 
     /// Creates a backend module for ring degree `N` whose sampling operations follow the PRNG `P`.
+    ///
+    /// # Panics
+    ///
+    /// Before constructing the module if the backend cannot dispatch ordinary draws under `P::ID`,
+    /// or if the degree is unsupported.
     pub fn with_prng<P: PRNG>(n: u64) -> Self
     where
         Self: ModuleNew<B>,
         B: HalSamplingImpl<P>,
     {
+        if !B::MODULE_SUPPORTED {
+            refuse_prng(P::ID);
+        }
         let mut module = <Self as ModuleNew<B>>::new(n);
+        B::prepare_prng();
         module.prng = P::ID;
         module
     }
@@ -740,6 +766,7 @@ pub fn mod_exp_u64(x: u64, e: usize) -> u64 {
 #[cfg(test)]
 mod degree_tests {
     use super::check_degree;
+
     use crate::layouts::HostBytesBackend;
 
     #[test]
