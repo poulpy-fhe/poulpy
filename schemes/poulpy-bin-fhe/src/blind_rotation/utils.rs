@@ -1,10 +1,11 @@
+use crate::oep::BlindRotationDeclare;
 use poulpy_hal::layouts::SvpPPolToBackendMut;
 use poulpy_hal::{
     api::SvpPPolPrepare,
-    layouts::{HostDataMut, Module, ScalarZnx, ScalarZnxToBackendRef, SvpPPolOwned, ZnxViewMut},
+    layouts::{HostDataMut, Module, ScalarZnx, ScalarZnxToBackendMut, ScalarZnxToBackendRef, SvpPPolOwned, ZnxViewMut},
 };
 
-pub(crate) fn prepare_monomial<C, B: crate::oep::BlindRotationDeclare>(
+pub(crate) fn prepare_monomial<C, B: BlindRotationDeclare>(
     module: &Module<B>,
     ai: usize,
     res: &mut SvpPPolOwned<B>,
@@ -27,11 +28,7 @@ pub(crate) fn prepare_monomial<C, B: crate::oep::BlindRotationDeclare>(
     let mut res_backend = res.to_backend_mut();
     let buf_ref = buf.to_ref();
     let mut buf_backend = ScalarZnx::from_data(B::from_host_bytes(buf_ref.data), buf_ref.n(), buf_ref.cols());
-    <B as crate::oep::BlindRotationDeclare>::declare_monomial(
-        module,
-        &mut poulpy_hal::layouts::ScalarZnxToBackendMut::<B>::to_backend_mut(&mut buf_backend),
-        ai,
-    );
+    <B as BlindRotationDeclare>::declare_monomial(module, &mut ScalarZnxToBackendMut::<B>::to_backend_mut(&mut buf_backend), ai);
     module.svp_ppol_prepare(
         &mut res_backend,
         0,

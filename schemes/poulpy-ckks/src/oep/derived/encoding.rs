@@ -71,7 +71,7 @@ where
 {
     let count = validate_slots::<BE, Rg>(module, pt, slots.len())?;
     BE::ckks_encoding_buffer_slots_to_coeffs_assign(module, slots)?;
-    BE::ckks_encode_coeffs_into(module, pt, &prefix(&mut slots.to_backend_mut(), count))
+    BE::ckks_materialize_coeffs_into(module, pt, &prefix(&mut slots.to_backend_mut(), count))
 }
 
 pub(crate) fn ckks_decode_slots_into_derived<BE, F, P, C, Rg: Ring>(module: &Module<BE>, pt: &P, slots: &mut C) -> Result<()>

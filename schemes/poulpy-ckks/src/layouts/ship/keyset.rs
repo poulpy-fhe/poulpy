@@ -504,7 +504,7 @@ impl<D: Data> ShipKeySet<D, i64> {
                             let encoded = scratch.scope(|arena| {
                                 let (mut slots, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * m);
                                 upload_into_encoding_buffer::<BE, F, _>(&mut slots, mask);
-                                BE::ckks_encode_slots_into(module, &mut pt, &mut slots)
+                                BE::ckks_materialize_slots_into(module, &mut pt, &mut slots)
                             });
                             scratch.wipe(encoding_bytes);
                             encoded?;

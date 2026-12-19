@@ -81,8 +81,12 @@ pub trait LWEEncryptSk<BE: Backend, Rg: Ring = Standard> {
 /// The body is normalized once at the ciphertext precision, including for encryption of zero.
 /// The error `e` is the raw draw of [`crate::Noise::ENCRYPTION`] at that precision.
 ///
-/// The plaintext must use the ciphertext radix and degree. Every active
-/// plaintext limb contributes, including those below the output precision.
+/// The plaintext must use the ciphertext radix and degree. Every active limb
+/// of column zero contributes, including those below the output precision.
+/// Mask columns are drawn from `source_xa` in increasing order, except that
+/// [`Self::glwe_encrypt_sk_with_mask`] keeps the supplied masks. All variants
+/// then draw one private seed from `source_xe` for the error, set the fresh
+/// noise estimate and mark the result canonical.
 ///
 /// # Panics
 ///
@@ -501,7 +505,9 @@ pub trait GLWEAutomorphismKeyEncryptSk<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretToBackendRef<BE, Rg> + GLWEInfos;
 }
 
-/// Compressed encryption uses the same plaintext and mask parameters as [`GLWEEncryptSk`].
+/// Compressed encryption follows [`GLWEEncryptSk`] with the module's public mask
+/// source initialized from `seed_xa`. It stores the canonical body, the mask seed
+/// and the same fresh noise estimate.
 ///
 /// # Panics
 ///

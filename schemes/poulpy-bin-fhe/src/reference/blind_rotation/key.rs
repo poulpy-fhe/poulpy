@@ -1,4 +1,5 @@
 #![allow(clippy::too_many_arguments)]
+use crate::oep::BlindRotationDeclare;
 use poulpy_hal::{
     api::{ScratchArenaTakeScalarZnx, VecZnxSwitchRing},
     layouts::{
@@ -49,7 +50,7 @@ pub(crate) fn check_key_encryption(
     );
 }
 
-pub(super) fn project_secret<BE: Backend<ZnxWord = i64> + crate::oep::BlindRotationDeclare>(
+pub(super) fn project_secret<BE: Backend<ZnxWord = i64> + BlindRotationDeclare>(
     module: &Module<BE>,
     src: &ScalarZnxBackendRef<'_, BE>,
     mut encrypt: impl FnMut(usize, &ScalarZnxViewMut<'_, BE>, &mut ScratchArena<'_, BE>),
@@ -100,7 +101,7 @@ pub fn blind_rotation_key_encrypt_sk_reference<BE, S0, S1>(
 ) where
     S0: LWESecretToBackendRef<BE> + LWEInfos + GetDistribution,
     S1: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-    BE: Backend<ZnxWord = i64> + crate::oep::BlindRotationDeclare,
+    BE: Backend<ZnxWord = i64> + BlindRotationDeclare,
     Module<BE>: GGSWEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {
     check_key_encryption(module.n(), &res.keys, sk_lwe, &sk_glwe.to_backend_ref());
@@ -140,7 +141,7 @@ pub trait BlindRotationKeyEncryptSkReference<BRA: BlindRotationAlgo, BE: Backend
         S1: GLWESecretPreparedToBackendRef<BE> + GLWEInfos;
 }
 
-impl<BE: Backend<ZnxWord = i64> + crate::oep::BlindRotationDeclare> BlindRotationKeyEncryptSkReference<CGGI, BE> for Module<BE>
+impl<BE: Backend<ZnxWord = i64> + BlindRotationDeclare> BlindRotationKeyEncryptSkReference<CGGI, BE> for Module<BE>
 where
     Module<BE>: GGSWEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {

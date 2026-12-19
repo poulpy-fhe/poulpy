@@ -1,4 +1,7 @@
 use poulpy_hal::AlignedBuf;
+use poulpy_hal::api::ModuleNew;
+use poulpy_hal::api::ModuleSource;
+use poulpy_hal::layouts::Module;
 use std::time::Instant;
 
 use poulpy_hal::{
@@ -46,7 +49,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
     M: GLWEAutomorphismKeyAlloc
         + GLWETensorKeyAlloc
         + ModuleN
-        + poulpy_hal::api::ModuleSource
+        + ModuleSource
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
         + GLWEAlloc
@@ -283,7 +286,7 @@ pub fn test_circuit_bootstrapping_to_constant<
     M: GLWEAutomorphismKeyAlloc
         + GLWETensorKeyAlloc
         + ModuleN
-        + poulpy_hal::api::ModuleSource
+        + ModuleSource
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
         + GLWEAlloc
@@ -513,9 +516,9 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
     BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + poulpy_hal::oep::HalModuleImpl,
     BRA: BlindRotationAlgo,
 >(
-    module: &poulpy_hal::layouts::Module<BE>,
+    module: &Module<BE>,
 ) where
-    poulpy_hal::layouts::Module<BE>: poulpy_hal::api::ModuleNew<BE>
+    Module<BE>: ModuleNew<BE>
         + CircuitBootstrappingKeyEncryptSk<BRA, BE>
         + GLWESecretSampling<BE>
         + LWESecretSampling<BE>
@@ -524,8 +527,8 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
         + LWESecretAlloc,
 {
     let n = module.n();
-    let half = poulpy_hal::layouts::Module::<BE>::new((n / 2) as u64);
-    let wide = poulpy_hal::layouts::Module::<BE>::new((2 * n) as u64);
+    let half = Module::<BE>::new((n / 2) as u64);
+    let wide = Module::<BE>::new((2 * n) as u64);
     let shaped = |n: [usize; 3], rank: [usize; 3]| CircuitBootstrappingKeyLayout {
         brk_layout: BlindRotationKeyLayout {
             n_glwe: n[0].into(),

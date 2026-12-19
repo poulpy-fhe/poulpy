@@ -1,5 +1,6 @@
 //! EvalMod on the conjugate-invariant ring: the ring of a plan, and the plaintexts of the conversions there and back.
 
+use crate::api::EncodingRole;
 use anyhow::Result;
 use poulpy_core::{
     GLWEDiagonalProd, LinearTransformationPrepared,
@@ -214,7 +215,7 @@ impl<BE: Backend, F: CKKSEncodingScalar> EvalModCI<BE, F> {
                 slot_layout: crate::SlotLayout::Full,
             });
             module
-                .ckks_encode_all_slots_host_with_role(&mut pt, &re, &im, crate::api::EncodingRole::CONSTANT, scratch)
+                .ckks_encode_all_slots_host_with_role(&mut pt, &re, &im, EncodingRole::CONSTANT, scratch)
                 .map(|_| pt)
         };
         // `v`, a product since the plan refuses to fold it, also carries the factor 2

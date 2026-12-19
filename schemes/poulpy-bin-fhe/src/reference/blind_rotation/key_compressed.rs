@@ -1,5 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
+use crate::oep::BlindRotationDeclare;
 use poulpy_core::{
     GGSWCompressedEncryptSk, GetDistribution,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
@@ -39,7 +40,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
 ) where
     S0: LWESecretToBackendRef<BE> + LWEInfos + GetDistribution,
     S1: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-    BE: Backend<ZnxWord = i64> + crate::oep::BlindRotationDeclare,
+    BE: Backend<ZnxWord = i64> + BlindRotationDeclare,
     Module<BE>: GGSWCompressedEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {
     check_key_encryption(module.n(), &res.keys, sk_lwe, &sk_glwe.to_backend_ref());
@@ -84,8 +85,7 @@ pub trait BlindRotationKeyCompressedEncryptSkReference<BRA: BlindRotationAlgo, B
         S1: GLWESecretPreparedToBackendRef<BE> + GLWEInfos;
 }
 
-impl<BE: Backend<ZnxWord = i64> + crate::oep::BlindRotationDeclare> BlindRotationKeyCompressedEncryptSkReference<CGGI, BE>
-    for Module<BE>
+impl<BE: Backend<ZnxWord = i64> + BlindRotationDeclare> BlindRotationKeyCompressedEncryptSkReference<CGGI, BE> for Module<BE>
 where
     Module<BE>: GGSWCompressedEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {

@@ -349,13 +349,15 @@ mod ckks {
     poulpy_ckks::conjugate_invariant_ckks_test_suite!(
         ckks_ci_fft64,
         crate::FFT64PortableRayon,
-        poulpy_ckks::test_suite::BASE19_PARAMS_F64
+        poulpy_ckks::test_suite::BASE19_PARAMS_F64,
+        observer = shaping_observer
     );
 
     poulpy_ckks::conjugate_invariant_ckks_test_suite!(
         ckks_ci_ntt4x30,
         crate::NTT4x30PortableRayon,
-        poulpy_ckks::test_suite::BASE52_PARAMS_F64
+        poulpy_ckks::test_suite::BASE52_PARAMS_F64,
+        observer = shaping_observer
     );
 
     poulpy_ckks::ckks_parity_test_suite! {

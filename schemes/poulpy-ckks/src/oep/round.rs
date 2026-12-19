@@ -1,4 +1,5 @@
 use crate::CKKSResult as Result;
+use crate::shaping::ShapingProfile;
 
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef};
 
@@ -51,7 +52,7 @@ pub unsafe trait CKKSShapedRoundingImpl<Rg: Ring = Standard>: Backend {
         carry: &mut VecZnxBackendMut<'_, Self, Rg>,
         h: &mut VecZnxBackendMut<'_, Self, Rg>,
         low: &VecZnxBackendRef<'_, Self, Rg>,
-        profile: &crate::shaping::ShapingProfile<Rg>,
+        profile: &ShapingProfile<Rg>,
         lambda: usize,
     );
 }
@@ -68,7 +69,7 @@ pub unsafe trait CKKSShapedRoundingObserveImpl<Rg: Ring>: CKKSShapedRoundingImpl
         carry: &mut VecZnxBackendMut<'_, Self, Rg>,
         h: &mut VecZnxBackendMut<'_, Self, Rg>,
         low: &VecZnxBackendRef<'_, Self, Rg>,
-        profile: &crate::shaping::ShapingProfile<Rg>,
+        profile: &ShapingProfile<Rg>,
         lambda: usize,
         observe: impl FnOnce(VecZnxBackendRef<'_, Self, Rg>, VecZnxBackendRef<'_, Self, Rg>),
     );

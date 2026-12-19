@@ -1,4 +1,5 @@
 #![allow(clippy::too_many_arguments)]
+use crate::oep::BlindRotationDeclare;
 use poulpy_hal::{AlignedBuf, alloc_aligned};
 use poulpy_hal::{
     api::{SvpPPolAlloc, SvpPPolPrepare},
@@ -32,7 +33,7 @@ pub fn blind_rotation_key_prepare_reference<BE>(
     other: &BlindRotationKey<BE::OwnedBuf, CGGI, BE::ZnxWord>,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
-    BE: Backend<ZnxWord = i64> + crate::oep::BlindRotationDeclare,
+    BE: Backend<ZnxWord = i64> + BlindRotationDeclare,
     Module<BE>: GGSWPreparedFactory<BE> + SvpPPolAlloc<BE> + SvpPPolPrepare<BE>,
 {
     assert!(
@@ -89,8 +90,7 @@ pub trait BlindRotationKeyPreparedFactoryReference<BRA: BlindRotationAlgo, BE: B
     );
 }
 
-impl<BE: Backend<ZnxWord = i64> + crate::oep::BlindRotationDeclare> BlindRotationKeyPreparedFactoryReference<CGGI, BE>
-    for Module<BE>
+impl<BE: Backend<ZnxWord = i64> + BlindRotationDeclare> BlindRotationKeyPreparedFactoryReference<CGGI, BE> for Module<BE>
 where
     Module<BE>: GGSWPreparedFactory<BE> + SvpPPolAlloc<BE> + SvpPPolPrepare<BE>,
 {

@@ -6,6 +6,7 @@
 //! keys, and the seqPaCo branch evaluation the sequential and parallel
 //! drivers share.
 use crate::SlotLayout;
+use crate::layouts::CKKSPlaintextOwned;
 
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand, invalid_operand};
 use anyhow::Context;
@@ -333,7 +334,7 @@ pub(super) fn paco_bootstrap_branch_validated_into<BE, F, K, Dst, Src>(
     input: &Src,
     context: &PaCoContext<BE, F>,
     keys: &K,
-    beta: &[crate::layouts::CKKSPlaintextOwned<BE>; 4],
+    beta: &[CKKSPlaintextOwned<BE>; 4],
     output_meta: (usize, usize),
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>

@@ -271,27 +271,35 @@ poulpy_cpu_portable::conjugate_invariant_core_test_suite!(
 );
 
 #[cfg(all(test, feature = "enable-avx", feature = "enable-ckks"))]
-poulpy_ckks::conjugate_invariant_ckks_test_suite!(ckks_ci_fft64avx, crate::FFT64Avx, poulpy_ckks::test_suite::BASE19_PARAMS_F64);
+poulpy_ckks::conjugate_invariant_ckks_test_suite!(
+    ckks_ci_fft64avx,
+    crate::FFT64Avx,
+    poulpy_ckks::test_suite::BASE19_PARAMS_F64,
+    observer = shaping_observer
+);
 
 #[cfg(all(test, feature = "enable-avx", feature = "enable-ckks"))]
 poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     ckks_ci_ntt4x30avx,
     crate::NTT4x30Avx,
-    poulpy_ckks::test_suite::BASE52_PARAMS_F64
+    poulpy_ckks::test_suite::BASE52_PARAMS_F64,
+    observer = shaping_observer
 );
 
 #[cfg(all(test, feature = "enable-avx", feature = "enable-ckks", feature = "enable-rayon"))]
 poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     ckks_ci_fft64avxrayon,
     crate::FFT64AvxRayon,
-    poulpy_ckks::test_suite::BASE19_PARAMS_F64
+    poulpy_ckks::test_suite::BASE19_PARAMS_F64,
+    observer = shaping_observer
 );
 
 #[cfg(all(test, feature = "enable-avx", feature = "enable-ckks", feature = "enable-rayon"))]
 poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     ckks_ci_ntt4x30avxrayon,
     crate::NTT4x30AvxRayon,
-    poulpy_ckks::test_suite::BASE52_PARAMS_F64
+    poulpy_ckks::test_suite::BASE52_PARAMS_F64,
+    observer = shaping_observer
 );
 
 pub mod capabilities;

@@ -191,12 +191,3 @@ mod tests {
         assert_eq!(inverse, profile.inverse(), "{unit:?}, invariant = {invariant}");
     }
 }
-
-#[test]
-fn ntt4x30_shaping_observer() {
-    use poulpy_ckks::test_suite::round::test_shaping_observer;
-    use poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
-    let m = Module::<crate::NTT4x30Oracle>::new(64);
-    test_shaping_observer::<_, Standard>(&m);
-    test_shaping_observer::<_, ConjugateInvariant>(&m);
-}

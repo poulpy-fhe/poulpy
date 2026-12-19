@@ -1,5 +1,6 @@
 use crate::CKKSResult as Result;
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendRef};
+use poulpy_core::oep::GLWERotateImpl;
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
     layouts::{Backend, Module, ScratchArena, ScratchOwned},
@@ -14,12 +15,7 @@ use crate::{
 
 impl<BE, F> CKKSPaCoOps<BE, F> for Module<BE>
 where
-    BE: Backend
-        + CKKSPaCoImpl
-        + CKKSPaCoCoeffEncodingImpl
-        + CKKSEncodingImpl<F>
-        + CKKSCopyImpl
-        + poulpy_core::oep::GLWERotateImpl,
+    BE: Backend + CKKSPaCoImpl + CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
     F: CKKSPaCoScalar,
 {
     fn ckks_paco_bootstrap_direct_tmp_bytes<K, Src>(

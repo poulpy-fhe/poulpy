@@ -303,6 +303,7 @@ pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
     let direct = bdd_key_layout(n, [n; 3], [rank; 3], false, rank);
     let mut invalid_mask = full;
     invalid_mask.cbt_layout.brk_layout.base2k = Base2K(63);
+    invalid_mask.cbt_layout.brk_layout.k_aux = 63usize.into();
     let cases = [
         (
             invalid_mask,

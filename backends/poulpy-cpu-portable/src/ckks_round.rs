@@ -99,12 +99,3 @@ macro_rules! impl_cpu_ckks_shaped_rounding {
         }
     };
 }
-
-#[test]
-fn ntt4x30_shaping_observer() {
-    use poulpy_ckks::test_suite::round::test_shaping_observer;
-    use poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
-    let m = Module::<crate::NTT4x30Portable>::new(64);
-    test_shaping_observer::<_, Standard>(&m);
-    test_shaping_observer::<_, ConjugateInvariant>(&m);
-}

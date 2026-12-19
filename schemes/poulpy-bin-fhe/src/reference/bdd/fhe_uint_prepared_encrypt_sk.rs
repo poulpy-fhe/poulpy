@@ -3,42 +3,58 @@ use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*, source::Source};
 
 /// Visit the plaintext digits of a public word, least significant first.
-/// With `capture`, each digit is declared before the callback runs.
-/// The callback consumes each scalar before the next digit reuses its storage.
-/// During verification regenerate that digit's masks inside the callback.
+/// This standalone replay helper allocates one backend scalar and reuses it
+/// for every digit. With `capture`, each digit is declared before the callback
+/// runs. Regenerate that digit's masks inside the callback.
 pub fn for_each_word_bit<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>>(
     module: &Module<BE>,
+    base2k: Base2K,
+    value: T,
+    consume: impl FnMut(usize, &ScalarZnx<BE::OwnedBuf, i64>),
+) {
+    let mut pt = module.scalar_znx_alloc(module.n(), 1);
+    for_each_word_bit_host(module, base2k, value, &mut pt, consume);
+}
+
+fn for_each_word_bit_host<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>, P: ScalarZnxToBackendMut<BE>>(
+    _module: &Module<BE>,
     _base2k: Base2K,
     value: T,
-    mut consume: impl FnMut(usize, &ScalarZnx<BE::OwnedBuf, i64>),
+    pt: &mut P,
+    mut consume: impl FnMut(usize, &P),
 ) {
-    let mut pt = vec![0u8; module.n() * size_of::<i64>()];
-    let mut pt_backend = module.scalar_znx_alloc(module.n(), 1);
-
     for i in 0..T::BITS as usize {
-        pt[..size_of::<i64>()].copy_from_slice(&(value.bit(i) as i64).to_ne_bytes());
-        BE::copy_from_host(&mut pt_backend.data, &pt);
-        #[cfg(feature = "capture")]
-        BE::declare_encoded(
-            module,
-            EncodedRole::Plaintext,
-            _base2k.as_usize(),
-            &mut ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(&mut pt_backend),
-            0,
-        );
-        consume(i, &pt_backend);
+        {
+            let mut digit = pt.to_backend_mut();
+            // The transfer zeroes the tail, even when the scalar comes from dirty scratch.
+            BE::copy_host_to_view(&mut digit.data, &(value.bit(i) as i64).to_ne_bytes());
+            #[cfg(feature = "capture")]
+            BE::declare_encoded(
+                _module,
+                EncodedRole::Plaintext,
+                _base2k.as_usize(),
+                &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, _>(&mut digit),
+                0,
+            );
+        }
+        consume(i, pt);
     }
 }
 
-/// Workspace reused by bit encryption and preparation; temporary ciphertexts are owned allocations.
+/// One scalar and one GGSW coexist with the larger of encryption and preparation scratch.
 pub fn fhe_uint_prepared_encrypt_sk_tmp_bytes_reference<BE: Backend, A: GGSWInfos>(module: &Module<BE>, infos: &A) -> usize
 where
     Module<BE>: GGSWEncryptSk<BE> + GGSWPreparedFactory<BE>,
 {
-    module
+    let nested = module
         .ggsw_encrypt_sk_tmp_bytes(infos)
-        .max(module.ggsw_prepare_tmp_bytes(infos))
+        .max(module.ggsw_prepare_tmp_bytes(infos));
+    BE::scratch_aligned(BE::scalar_znx_bytes_of(module.n(), 1))
+        .checked_add(BE::scratch_aligned(module.ggsw_bytes_of_from_infos(infos)))
+        .and_then(|bytes| bytes.checked_add(nested))
+        .expect("FheUint prepared encryption scratch size overflows usize")
 }
+
 #[allow(clippy::too_many_arguments)]
 /// Independently callable canonical implementation of [`FheUintPreparedEncryptSk::fhe_uint_prepared_encrypt_sk`].
 pub fn fhe_uint_prepared_encrypt_sk_reference<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>, S>(
@@ -51,28 +67,24 @@ pub fn fhe_uint_prepared_encrypt_sk_reference<T: UnsignedInteger + ToBits, BE: B
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-    Module<BE>: Sized
-        + ModuleN
-        + GGSWEncryptSk<BE>
-        + GGSWPreparedFactory<BE>
-        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + GGSWAlloc,
+    Module<BE>: GGSWEncryptSk<BE> + GGSWPreparedFactory<BE>,
 {
     check_word_encryption::<T>(module.n(), res, &sk.to_backend_ref());
+    let bytes = fhe_uint_prepared_encrypt_sk_tmp_bytes_reference(module, &*res);
     assert!(
-        scratch.available() >= fhe_uint_prepared_encrypt_sk_tmp_bytes_reference(module, &*res),
+        scratch.available() >= bytes,
         "fhe_uint_prepared_encrypt_sk: insufficient scratch"
     );
 
-    let mut tmp_ggsw: GGSW<BE::OwnedBuf, BE::ZnxWord> = module.ggsw_alloc_from_infos(res);
-    let mut scratch_1 = scratch.borrow();
-    for_each_word_bit(module, res.base2k(), value, |i, pt_backend| {
-        let mut scratch_bit = scratch_1.borrow();
-        module.ggsw_encrypt_sk(&mut tmp_ggsw, pt_backend, sk, source_xe, source_xa, &mut scratch_bit);
-        module.ggsw_prepare(&mut res.bits[i], &tmp_ggsw, &mut scratch_bit);
+    scratch.with_wipe(bytes, |work| {
+        let (mut pt, rest) = work.borrow().take_scalar_znx_scratch(module.n(), 1);
+        let (mut ggsw, mut rest) = rest.take_ggsw_scratch(&*res);
+        let mut ggsw = ggsw.to_backend_mut();
+        for_each_word_bit_host(module, res.base2k(), value, &mut pt, |i, digit| {
+            module.ggsw_encrypt_sk(&mut ggsw, digit, sk, source_xe, source_xa, &mut rest.borrow());
+            module.ggsw_prepare(&mut res.bits[i], &ggsw, &mut rest.borrow());
+        });
     });
-
-    scratch.wipe(fhe_uint_prepared_encrypt_sk_tmp_bytes_reference(module, &*res));
 }
 
 /// Reference bodies of the [`FheUintPreparedEncryptSkImpl`](crate::oep::FheUintPreparedEncryptSkImpl) methods, which
@@ -95,11 +107,7 @@ pub trait FheUintPreparedEncryptSkReference<T: UnsignedInteger + ToBits, BE: Bac
 
 impl<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>> FheUintPreparedEncryptSkReference<T, BE> for Module<BE>
 where
-    Module<BE>: ModuleN
-        + GGSWEncryptSk<BE>
-        + GGSWPreparedFactory<BE>
-        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + GGSWAlloc,
+    Module<BE>: GGSWEncryptSk<BE> + GGSWPreparedFactory<BE>,
 {
     fn fhe_uint_prepared_encrypt_sk_tmp_bytes_reference<A: GGSWInfos>(&self, infos: &A) -> usize {
         fhe_uint_prepared_encrypt_sk_tmp_bytes_reference(self, infos)

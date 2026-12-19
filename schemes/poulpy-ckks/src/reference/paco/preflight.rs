@@ -3,6 +3,9 @@
 //! Everything here inspects layouts, keys, and plans without mutating a ciphertext: conservative per-branch scratch bounds, the public tmp-bytes entry point, the branch-schedule arithmetic, and the encapsulation-key checks.
 //! The concurrency-bearing branch drivers live in [`parallel`](super::parallel); keeping them free of validation logic keeps that code independently reviewable.
 use crate::SlotLayout;
+use crate::oep::CKKSCopyImpl;
+use crate::oep::CKKSPaCoCoeffEncodingImpl;
+use poulpy_core::oep::GLWERotateImpl;
 
 use crate::layouts::CKKSCiphertextOwned;
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand, invalid_operand};
@@ -109,7 +112,7 @@ pub fn paco_branch_encodings_tmp_bytes<BE, F, Src>(
     shifted: bool,
 ) -> Result<usize>
 where
-    BE: crate::oep::CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    BE: CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
     Src: CKKSCtBounds,
     F: CKKSPaCoScalar,
 {

@@ -719,13 +719,19 @@ poulpy_core::core_parity_test_suite! {
 }
 
 #[cfg(feature = "enable-ckks")]
-poulpy_ckks::conjugate_invariant_ckks_test_suite!(ckks_ci_fft64, crate::FFT64Oracle, poulpy_ckks::test_suite::BASE19_PARAMS_F64);
+poulpy_ckks::conjugate_invariant_ckks_test_suite!(
+    ckks_ci_fft64,
+    crate::FFT64Oracle,
+    poulpy_ckks::test_suite::BASE19_PARAMS_F64,
+    observer = shaping_observer
+);
 
 #[cfg(feature = "enable-ckks")]
 poulpy_ckks::conjugate_invariant_ckks_test_suite!(
     ckks_ci_ntt4x30,
     crate::NTT4x30Oracle,
-    poulpy_ckks::test_suite::BASE52_PARAMS_F64
+    poulpy_ckks::test_suite::BASE52_PARAMS_F64,
+    observer = shaping_observer
 );
 
 #[cfg(feature = "enable-bin-fhe")]

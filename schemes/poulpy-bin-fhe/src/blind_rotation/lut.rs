@@ -101,7 +101,7 @@ impl LookupTableInfos for LookUpTableLayout {
 /// ## Invariants
 ///
 /// - `data` is non-empty; its length equals `extension_factor`.
-/// - All `VecZnx` elements share the same `n`, `base2k`, and `size`.
+/// - All polynomials have the same `n` and `base2k` and store exactly `ceil(k / base2k)` limbs.
 /// - `drift` records the half-step pre-rotation applied during encoding.
 pub struct LookupTable<D: Data, W: ZnxWord> {
     pub(crate) data: Vec<GLWE<D, W>>,
@@ -201,6 +201,12 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     ///
     /// `k` is the number of message bits to encode (e.g., `1` for a binary
     /// outcome, `res.base2k * res.size()` for the full precision).
+    ///
+    /// # Panics
+    ///
+    /// As in [`LookupTableFactory::lookup_table_set`], the nonzero sample count
+    /// must divide the domain size and cannot exceed the module degree. Every
+    /// polynomial must match the layout and have no spare limbs.
     pub fn set<M>(&mut self, module: &M, k: usize, f: &[i64])
     where
         M: LookupTableFactory<D, W>,
@@ -239,17 +245,6 @@ where
     }
 }
 
-pub(crate) trait DivRound {
-    fn div_round(self, rhs: Self) -> Self;
-}
-
-impl DivRound for usize {
-    #[inline]
-    fn div_round(self, rhs: Self) -> Self {
-        (self + rhs / 2) / rhs
-    }
-}
-
 impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     /// Coefficient-domain polynomials available to backend execution overrides.
     pub fn polynomials(&self) -> &[GLWE<D, W>] {
@@ -280,7 +275,7 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
                 && poly.rank() == Rank(0)
                 && poly.base2k() == self.base2k
                 && poly.k() == self.k
-                && poly.size() <= poly.max_size()),
+                && poly.size() == poly.max_size()),
             "lookup table polynomial layout differs from the table or module"
         );
     }
@@ -292,7 +287,8 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
     ///
     /// # Panics
     ///
-    /// If any polynomial has the wrong layout or module degree, before declaring any column.
+    /// If any polynomial has spare limbs, the wrong layout or the wrong module degree,
+    /// before declaring any column.
     pub fn declare<B: Backend<OwnedBuf = D, ZnxWord = W>>(&mut self, module: &Module<B>) {
         self.check_layout(module.n());
         for poly in &mut self.data {

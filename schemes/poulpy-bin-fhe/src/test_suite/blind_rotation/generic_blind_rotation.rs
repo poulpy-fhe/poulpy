@@ -1,4 +1,5 @@
 use poulpy_hal::AlignedBuf;
+use poulpy_hal::api::ModuleSource;
 use poulpy_hal::{
     api::{ModuleN, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, HostDataMut, HostDataRef, ScratchOwned, ZnxView, ZnxViewMut},
@@ -35,7 +36,7 @@ pub fn test_blind_rotation<BRA: BlindRotationAlgo, M, BE: Backend<OwnedBuf = Ali
 where
     M: GGSWAlloc
         + ModuleN
-        + poulpy_hal::api::ModuleSource
+        + ModuleSource
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GLWEAlloc
         + GLWEPlaintextAlloc
@@ -206,7 +207,7 @@ where
 pub fn test_blind_rotation_extended_digits<BRA: BlindRotationAlgo, M, BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
     module: &M,
 ) where
-    M: poulpy_hal::api::ModuleSource
+    M: ModuleSource
         + GGSWAlloc
         + ModuleN
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>

@@ -1,6 +1,8 @@
 use crate::CKKSResult as Result;
 use crate::layouts::CKKSPlaintextOwned;
+use crate::oep::CKKSCopyImpl;
 use poulpy_core::layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey};
+use poulpy_core::oep::GLWERotateImpl;
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
     layouts::{Backend, Module, ScratchArena, ScratchOwned},
@@ -46,7 +48,7 @@ pub unsafe trait CKKSPaCoCoeffEncodingImpl: Backend {
     where
         F: CKKSPaCoScalar,
         Src: CKKSCtBounds,
-        Self: CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+        Self: CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
     {
         super::derived::paco::with_paco_branch_tmp_bytes(module, input, context, shifted)
     }
@@ -61,7 +63,7 @@ pub unsafe trait CKKSPaCoCoeffEncodingImpl: Backend {
     ) -> Result<[CKKSPlaintextOwned<Self>; 4]>
     where
         F: CKKSPaCoScalar,
-        Self: CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+        Self: CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
         Src: GLWEToBackendRef<Self> + CKKSCtBounds,
     {
         super::derived::paco::with_paco_branch(module, source, context, shift, scratch, |ct, rest| {

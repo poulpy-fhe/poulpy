@@ -20,6 +20,7 @@
 //! keyswitch and one μ-mask multiplication ([`PaCoPsiTailMaterial`]).
 
 use crate::api::EncodingHostRole;
+use crate::api::EncodingRole;
 
 use crate::layouts::CKKSPlaintext;
 use std::marker::PhantomData;
@@ -192,7 +193,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                 diagonals,
                 poulpy_core::layouts::LinearTransformationStrategy::Bsgs { giant_step },
                 false,
-                crate::api::EncodingRole::CONSTANT,
+                EncodingRole::CONSTANT,
                 scratch,
             )
             .context("cannot encode PaCo linear-transformation factor")
@@ -269,7 +270,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                     slot_layout: SlotLayout::Full,
                 })?;
                 module
-                    .ckks_encode_all_slots_host_with_role(&mut pt, &re, &im, crate::api::EncodingRole::CONSTANT, scratch)
+                    .ckks_encode_all_slots_host_with_role(&mut pt, &re, &im, EncodingRole::CONSTANT, scratch)
                     .context("cannot encode the PaCo ψ mask plaintext")?;
                 PaCoPsiTailMaterial::Mask {
                     mu: pt,

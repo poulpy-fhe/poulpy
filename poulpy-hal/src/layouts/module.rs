@@ -1,3 +1,5 @@
+#[cfg(feature = "capture")]
+use crate::layouts::VecZnxBackendMut;
 use std::{marker::PhantomData, ptr::NonNull};
 
 use crate::layouts::{
@@ -196,7 +198,7 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
         _module: &Module<Self>,
         _role: EncodedRole,
         _base2k: usize,
-        _a: &mut crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        _a: &mut VecZnxBackendMut<'_, Self, Rg>,
         _col: usize,
     ) {
     }

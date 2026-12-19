@@ -143,15 +143,21 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     ct.noise = crate::component_noise::fresh_sk_noise(LAW, &ct);
     let bytes: usize = module.glwe_encrypt_sk_tmp_bytes(&ct);
     let short = "scratch.available() < GLWE::encrypt_sk_tmp_bytes";
-    for (bytes, message, rank) in [(bytes, RANK, 2), (bytes - 1, short, 1)] {
-        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
-            module.glwe_encrypt_sk(r, &pt(n), &sk(n, rank), xe, xa, s)
-        });
+    let plain = pt(n);
+    let wide = module.glwe_plaintext_alloc_from_infos::<_, Rg>(&glwe_layout(n, base2k, 4, 0));
+    let wide_bytes = module.glwe_encrypt_sk_with_plaintext_tmp_bytes(&ct, &wide);
+    let cases = [(bytes, RANK, 2, &plain), (bytes - 1, short, 1, &plain)];
+    for (bytes, message, rank, _) in cases {
         assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
             module.glwe_encrypt_zero_sk(r, &sk(n, rank), xe, xa, s)
         });
+    }
+    for (bytes, message, rank, input) in cases.into_iter().chain([(wide_bytes - 1, short, 1, &wide)]) {
+        assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, xa, s| {
+            module.glwe_encrypt_sk(r, input, &sk(n, rank), xe, xa, s)
+        });
         assert_refused_untouched(module, message, bytes, &mut ct, glwe_state::<BE, Rg>, |r, xe, _, s| {
-            module.glwe_encrypt_sk_with_mask(r, &pt(n), &sk(n, rank), xe, s)
+            module.glwe_encrypt_sk_with_mask(r, input, &sk(n, rank), xe, s)
         });
     }
     if let Some(half) = half {
@@ -202,15 +208,9 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
     ct.noise = crate::component_noise::fresh_sk_noise(LAW, &ct);
     let bytes: usize = module.glwe_compressed_encrypt_sk_tmp_bytes(&layout);
     let short = "scratch.available() < GLWECompressedEncryptSk::glwe_compressed_encrypt_sk_tmp_bytes";
-    for (bytes, message, rank) in [(bytes, RANK, 2), (bytes - 1, short, 1)] {
-        assert_refused_untouched(
-            module,
-            message,
-            bytes,
-            &mut ct,
-            |r| r.clone(),
-            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, &pt(n), &sk(n, rank), [1u8; 32].into(), xe, s),
-        );
+    let wide_bytes = module.glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes(&layout, &wide);
+    let cases = [(bytes, RANK, 2, &plain), (bytes - 1, short, 1, &plain)];
+    for (bytes, message, rank, _) in cases {
         assert_refused_untouched(
             module,
             message,
@@ -218,6 +218,16 @@ pub fn test_encryption_refuses_before_scratch<BE: crate::test_suite::noise::Test
             &mut ct,
             |r| r.clone(),
             |r, xe, _, s| module.glwe_compressed_encrypt_zero_sk(r, &sk(n, rank), [1u8; 32].into(), xe, s),
+        );
+    }
+    for (bytes, message, rank, input) in cases.into_iter().chain([(wide_bytes - 1, short, 1, &wide)]) {
+        assert_refused_untouched(
+            module,
+            message,
+            bytes,
+            &mut ct,
+            |r| r.clone(),
+            |r, xe, _, s| module.glwe_compressed_encrypt_sk(r, input, &sk(n, rank), [1u8; 32].into(), xe, s),
         );
     }
     if let Some(half) = half {

@@ -21,7 +21,7 @@ use crate::{
         copy_host_into_encoding_buffer, copy_reim_host_into_encoding_buffer, download_from_encoding_buffer,
         upload_into_encoding_buffer,
     },
-    shaping::masked_constant,
+    shaping::{conjugate_invariant, masked_constant},
 };
 
 /// Scalar types accepted by CKKS encoding operations.
@@ -61,11 +61,23 @@ pub trait CKKSEncodingOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Standar
         C: CKKSEncodingBufferToBackendMut<BE, F>;
 
     #[cfg(feature = "capture")]
-    /// Encodes and declares the resulting column with its role after success.
+    /// Encodes and declares the column exactly once on success. A wrapper
+    /// that only forwards ordinary encodes supports `Plaintext`. Override
+    /// this method to forward `Constant` without mislabeling the column.
+    /// A wrapper without that support rejects `Constant` before any write.
     fn ckks_encode_slots_with_role<P, C>(&self, pt: &mut P, slots: &mut C, role: EncodedRole) -> Result<()>
     where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
-        C: CKKSEncodingBufferToBackendMut<BE, F>;
+        C: CKKSEncodingBufferToBackendMut<BE, F>,
+    {
+        ckks_ensure_operand!(
+            "ckks_encode_slots_with_role",
+            role == EncodedRole::Plaintext,
+            "this encoder does not support constant declarations"
+        );
+        self.ckks_encode_slots_into(pt, slots)
+            .map_err(|e| e.at_operand_call("ckks_encode_slots_into", "ckks_encode_slots_with_role"))
+    }
 
     /// Decodes a plaintext into a planar backend slot buffer `[re | im]` by
     /// composing coefficient mapping and the coefficient→slot transform.
@@ -81,11 +93,23 @@ pub trait CKKSEncodingOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Standar
         C: CKKSEncodingBufferToBackendRef<BE, F>;
 
     #[cfg(feature = "capture")]
-    /// Encodes and declares the resulting column with its role after success.
+    /// Encodes and declares the column exactly once on success. A wrapper
+    /// that only forwards ordinary encodes supports `Plaintext`. Override
+    /// this method to forward `Constant` without mislabeling the column.
+    /// A wrapper without that support rejects `Constant` before any write.
     fn ckks_encode_coeffs_with_role<P, C>(&self, pt: &mut P, coeffs: &C, role: EncodedRole) -> Result<()>
     where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
-        C: CKKSEncodingBufferToBackendRef<BE, F>;
+        C: CKKSEncodingBufferToBackendRef<BE, F>,
+    {
+        ckks_ensure_operand!(
+            "ckks_encode_coeffs_with_role",
+            role == EncodedRole::Plaintext,
+            "this encoder does not support constant declarations"
+        );
+        self.ckks_encode_coeffs_into(pt, coeffs)
+            .map_err(|e| e.at_operand_call("ckks_encode_coeffs_into", "ckks_encode_coeffs_with_role"))
+    }
 
     /// Dequantizes a plaintext into backend-resident polynomial coefficients.
     fn ckks_decode_coeffs_into<P, C>(&self, pt: &P, coeffs: &mut C) -> Result<()>
@@ -444,12 +468,6 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
             "CKKS coefficient encoding needs {required} scratch bytes, but only {} are available",
             scratch.available()
         );
-        // The coefficient encoder narrows the kind to the ring's.
-        pt.set_slots(if im == F::zero() {
-            SlotsKind::Real
-        } else {
-            SlotsKind::Complex
-        });
         scratch.scope(|arena| -> Result<()> {
             let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(n);
             upload_into_encoding_buffer::<BE, F, _>(&mut values, coeff);
@@ -461,7 +479,14 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
             #[cfg(not(feature = "capture"))]
             let (op, result) = ("ckks_encode_coeffs_into", self.ckks_encode_coeffs_into(pt, &values));
             result.map_err(|e| e.at_operand_call(op, "ckks_encode_masked_constant_host_into"))
-        })
+        })?;
+        // Only a successful encode replaces the previous plaintext's slot kind.
+        pt.set_slots(if conjugate_invariant::<Rg>() || im == F::zero() {
+            SlotsKind::Real
+        } else {
+            SlotsKind::Complex
+        });
+        Ok(())
     }
 }
 

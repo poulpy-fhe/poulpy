@@ -1,6 +1,7 @@
 //! Linear maps and conversions of a replicated slot layout, the
 //! small-batch scheme of [ePrint 2026/2513](https://eprint.iacr.org/2026/2513)
 //! (see `docs/guides/replicated.md`).
+use crate::api::EncodingRole;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, ensure};
@@ -310,7 +311,7 @@ where
         diagonals,
         strategy,
         false,
-        crate::api::EncodingRole::CONSTANT,
+        EncodingRole::CONSTANT,
         scratch,
     )
 }

@@ -18,6 +18,7 @@ use poulpy_hal::{
     source::Source,
 };
 use rand::Rng;
+use std::borrow::Borrow;
 
 use crate::test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext};
 use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_glwe};
@@ -49,7 +50,7 @@ where
 fn encrypt<BE, M, S>(module: &M, a: &mut Uint<BE>, value: u32, sk: &S, source_xe: &mut Source, source_xa: &mut Source)
 where
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
-    M: std::borrow::Borrow<Module<BE>>
+    M: Borrow<Module<BE>>
         + GLWEPlaintextBytesOf<BE>
         + GLWEPlaintextAlloc
         + poulpy_core::GLWEBytesOf<BE>

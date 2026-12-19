@@ -8,7 +8,7 @@ use crate::{
     api::{CKKSCopyOps, CKKSPaCoScalar},
     ckks_ensure, ckks_ensure_operand, invalid_operand,
     layouts::{
-        PaCoContext, ScratchArenaTakeCKKSCiphertext,
+        CKKSCiphertextViewRef, PaCoContext, ScratchArenaTakeCKKSCiphertext,
         validation::{paco_branch_schedule, validate_paco_input, validate_storage_capacity},
     },
     oep::{CKKSCopyImpl, CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl},
@@ -52,14 +52,13 @@ pub fn with_paco_branch<BE, F, Src, T>(
     context: &PaCoContext<BE, F>,
     shift: i64,
     scratch: &mut ScratchArena<'_, BE>,
-    encode: impl FnOnce(&crate::layouts::CKKSCiphertextViewRef<'_, BE>, &mut ScratchArena<'_, BE>) -> Result<T>,
+    encode: impl FnOnce(&CKKSCiphertextViewRef<'_, BE>, &mut ScratchArena<'_, BE>) -> Result<T>,
 ) -> Result<T>
 where
     BE: CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
     F: CKKSPaCoScalar,
 {
-    use crate::layouts::CKKSCiphertextViewRef;
     const OP: &str = "ckks_paco_branch_coeff_encodings";
     validate_paco_input(OP, module, context.plan(), input)?;
     let (count, stride) = paco_branch_schedule(OP, context.plan(), input.log_sparsity())?;

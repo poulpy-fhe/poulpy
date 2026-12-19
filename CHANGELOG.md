@@ -238,7 +238,8 @@
   Replicated encryption still applies its shaped rounding to the wider ciphertext.
 - **Fix:** CKKS encryption rejects unsupported mask parameters before staging the plaintext or changing metadata.
 - **Breaking, behaviour:** PaCo normalizes lazy inputs before coefficient encoding. Pass a canonical ciphertext to `ckks_paco_coeff_encodings_host` or use the module operation.
-- With `capture`, direct implementations of `CKKSEncodingOps` must implement `ckks_encode_slots_with_role` and `ckks_encode_coeffs_with_role`. Forward the role to the selected encoder and declare the column exactly once on success. `Module` delegates to `CKKSEncodingImpl`, whose defaults call `Backend::declare_encoded`. Plain encoders select `Plaintext` and fixed scheme tables select `Constant`.
+- With `capture`, `CKKSEncodingOps` wrappers can keep forwarding ordinary encodes. To support fixed scheme tables, forward `ckks_encode_slots_with_role` and `ckks_encode_coeffs_with_role` too. Their defaults reject `Constant` before writing. `Module` handles both roles through `CKKSEncodingImpl` and declares each column once on success. Backend overrides of the numeric codec belong in `ckks_materialize_slots_into` and `ckks_materialize_coeffs_into`, which also serve private inputs without public declarations.
+- **Fix:** A rejected masked constant encoding preserves the previous slot kind. The parallel PaCo driver checks worker scratch before encapsulating its input.
 - **Breaking:** `ShipKeySet::generate` now requires `BE: CKKSEncodingImpl<F>` in place of `Module<BE>: CKKSEncodingOps<BE, F>` so it can encode private selectors without declaring them as public.
 - `CKKSPlaintext::transfer_to` uploads a public plaintext. With `capture`, it also declares it once. It and `EncodedLut::transfer_to` check the destination module's degree before uploading.
 - **Breaking:** `ckks_plaintext_one` loses its module type parameter.
@@ -273,9 +274,10 @@
 - **Breaking:** Add `oep::BlindRotationDeclare` for secret projections and monomials. `impl_blind_rotation_reference_full!` selects the no-op defaults. Backends selecting key families individually implement the trait themselves (`impl BlindRotationDeclare for B {}`).
   Both key-encryption reference implementations and the `test_blind_rotation_key_lifecycle` suite now require `Module<BE>: VecZnxSwitchRing<BE>`. Refresh ordinary, compressed and enclosing setup scratch queries. The projection uses a reusable backend scalar and the operation wipes its scratch budget on return or unwind.
 - **Breaking:** Generic callers of `FheUint::encrypt_sk`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` must pass the module directly or add `M: Borrow<Module<BE>>` to their module wrapper bounds.
-- **Fix:** Circuit and BDD key generation and preparation validate the blind-rotation entries before writing keys. Lookup table import and construction check each polynomial against the module before declaring it.
+- **Fix:** Circuit and BDD key generation and preparation validate the blind-rotation entries before writing keys. Lookup table import and construction require exactly the stored width implied by the table precision. Sample counts must be nonzero, at most the module degree and divide the table domain.
 - **Breaking, behaviour:** `FheUint::from_fhe_uint_prepared` and its scratch query reject a different output radix. Allocate the packed word at the prepared bits' radix. All packing keys are checked before constructing the constant one.
 - With `capture`, the reference bodies declare lookup tables and the trivial one of BDD evaluation as `Constant`, and integer plaintexts as `Plaintext`. Add `LookupTable::declare` and `CircuitBootstrappingPlan::declare` for a table or plan built before the run.
+- **Breaking, scratch:** Query `fhe_uint_prepared_encrypt_sk_tmp_bytes` again. It now includes the temporary GGSW and scalar reused across the word. Each bit uploads one coefficient.
 - Both configurations provide `encode_word_host` and `FheUint::decode_plaintext_host` for packed words, and `reference::bdd::for_each_word_bit` for prepared words.
 - **Fix:** the extended blind rotation (extension factor above 1) no longer drops the term of a mask whose high exponent is zero, or wraps, while it moves the accumulator between polynomials. `test_blind_rotation_extended_digits` checks every digit and shift.
 

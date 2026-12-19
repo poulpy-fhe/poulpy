@@ -3,6 +3,8 @@ use crate::{
     circuit_bootstrapping::{CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared},
 };
 use poulpy_core::layouts::{GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWLayout, GGSWToBackendMut, LWEInfos, LWEToBackendRef};
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::Module;
 use poulpy_hal::layouts::{Backend, Data, ScratchArena};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CircuitBootstrappingOutput {
@@ -58,7 +60,7 @@ impl<D: Data> CircuitBootstrappingPlan<D> {
     /// # Panics
     ///
     /// As [`LookupTable::declare`], before declaring any column.
-    pub fn declare<BE: Backend<OwnedBuf = D, ZnxWord = i64>>(&mut self, module: &poulpy_hal::layouts::Module<BE>) {
+    pub fn declare<BE: Backend<OwnedBuf = D, ZnxWord = i64>>(&mut self, module: &Module<BE>) {
         self.lut.declare(module);
     }
 

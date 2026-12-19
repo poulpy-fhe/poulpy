@@ -11,8 +11,13 @@
 //! | [`test_round_rejects_incompatible_layouts`] | mismatched ranks and degrees, and an arena one byte short, leave operands unchanged |
 //! | [`test_round_rejects_invalid_widths`] | a wider destination and a drop beyond `log_delta`, leaving operands unchanged |
 
+use crate::oep::CKKSShapedRoundingObserveImpl;
 use anyhow::Result;
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendRef, LWEInfos};
+use poulpy_hal::{
+    AlignedBuf,
+    layouts::{Backend, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref},
+};
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxNormalize, VecZnxNormalizeTmpBytes},
     layouts::{
@@ -457,14 +462,12 @@ where
 }
 
 /// Compare both correction paths and inspect both scratch columns before reuse.
-pub fn test_shaping_observer<B, R>(module: &poulpy_hal::layouts::Module<B>)
+pub fn test_shaping_observer<B, R>(module: &Module<B>)
 where
-    B: crate::oep::CKKSShapedRoundingObserveImpl<R>
-        + poulpy_hal::layouts::Backend<ZnxWord = i64, OwnedBuf = poulpy_hal::AlignedBuf>,
-    R: poulpy_hal::layouts::Ring,
-    for<'a> B::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    B: CKKSShapedRoundingObserveImpl<R> + Backend<ZnxWord = i64, OwnedBuf = AlignedBuf>,
+    R: Ring,
+    for<'a> B::BufRef<'a>: HostDataRef,
 {
-    use poulpy_hal::layouts::{ZnxView, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref};
     let profile = ShapingProfile::<R>::try_new(&ShapingUnit::U4_10.layout(2).unwrap()).unwrap();
     let n = module.n();
     let alloc = |size| vec_znx_alloc_zeroed::<B, R>(n, 1, size);

@@ -1,8 +1,10 @@
 //! Blind rotation compares coefficient-domain fixtures prepared separately.
 use super::{ParityBackend, assert_panics_with, fixture_ggsw, fixture_glwe, snapshot_glwe};
+use crate::oep::BlindRotationDeclare;
 use crate::{api::*, blind_rotation::*, reference::blind_rotation::*};
 use poulpy_core::test_suite::with_scratch;
 use poulpy_core::{api::GGSWPreparedFactory, layouts::*, *};
+use poulpy_hal::api::VecZnxSwitchRing;
 use poulpy_hal::layouts::*;
 use std::marker::PhantomData;
 
@@ -237,8 +239,8 @@ fn compressed_ggsw_bytes<BE: ParityBackend>(ggsw: &GGSWCompressed<BE::OwnedBuf, 
 /// compositions on the same backend, from the same seeds.
 pub fn test_blind_rotation_key_lifecycle<BE>(module: &Module<BE>)
 where
-    BE: ParityBackend + crate::oep::BlindRotationDeclare,
-    Module<BE>: poulpy_hal::api::VecZnxSwitchRing<BE>
+    BE: ParityBackend + BlindRotationDeclare,
+    Module<BE>: VecZnxSwitchRing<BE>
         + BlindRotationKeyEncryptSk<CGGI, BE>
         + BlindRotationKeyCompressedEncryptSk<CGGI, BE>
         + BlindRotationKeyCompressedFactory<CGGI, BE>

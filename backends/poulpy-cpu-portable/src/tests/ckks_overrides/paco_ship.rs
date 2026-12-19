@@ -29,6 +29,7 @@ use poulpy_core::{
         GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, GetTensorKey, IntPolyInfos, LWEInfos,
     },
     oep::GLWERotateImpl,
+    test_suite::refuse_before_scratch,
 };
 use poulpy_cpu_oracle::FFT64Oracle;
 use poulpy_hal::{
@@ -894,7 +895,10 @@ fn paco_drivers_enter_the_selected_coefficient_encoding() {
     for (label, bytes, run) in refusals.iter_mut() {
         let mut out = dirty();
         let unchanged = snapshot::<OverrideBackend, _, Standard>(&out);
-        let (result, calls) = count(hooks, || with_scratch::<OverrideBackend, _>(*bytes, |s| run(&mut out, s)));
+        // Even the encapsulating key switch must leave caller scratch untouched on refusal.
+        let (result, calls) = count(hooks, || {
+            refuse_before_scratch::<OverrideBackend, _>(*bytes, |s| run(&mut out, s)).unwrap()
+        });
         assert_ckks_internal(
             &format!("{label}: short worker"),
             &result.unwrap_err(),

@@ -21,15 +21,7 @@ where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
         C: CKKSEncodingBufferToBackendMut<BE, F>,
     {
-        #[cfg(not(feature = "capture"))]
-        {
-            BE::ckks_encode_slots_into(self, pt, slots)
-        }
-        #[cfg(feature = "capture")]
-        {
-            self.ckks_encode_slots_with_role(pt, slots, EncodedRole::Plaintext)
-                .map_err(|e| e.at_operand_call("ckks_encode_slots_with_role", "ckks_encode_slots_into"))
-        }
+        BE::ckks_encode_slots_into(self, pt, slots)
     }
 
     #[cfg(feature = "capture")]
@@ -54,15 +46,7 @@ where
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
         C: CKKSEncodingBufferToBackendRef<BE, F>,
     {
-        #[cfg(not(feature = "capture"))]
-        {
-            BE::ckks_encode_coeffs_into(self, pt, coeffs)
-        }
-        #[cfg(feature = "capture")]
-        {
-            self.ckks_encode_coeffs_with_role(pt, coeffs, EncodedRole::Plaintext)
-                .map_err(|e| e.at_operand_call("ckks_encode_coeffs_with_role", "ckks_encode_coeffs_into"))
-        }
+        BE::ckks_encode_coeffs_into(self, pt, coeffs)
     }
 
     #[cfg(feature = "capture")]

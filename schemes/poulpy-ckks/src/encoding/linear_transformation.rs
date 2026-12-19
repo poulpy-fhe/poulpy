@@ -7,6 +7,7 @@
 //! diagonals — `diag_i[j] = M[j][(j+i) mod cols]` — with no manual
 //! `rot(diag, -n1·j)` pre-rotation needed.
 
+use crate::api::EncodingRole;
 use anyhow::{Context, Result};
 use poulpy_core::layouts::{
     Base2K, Degree, GLWELayout, GLWEPlaintextMeta, GetDegree, IntPolyInfos, LWEInfos, LinearTransformationLayout,
@@ -154,7 +155,7 @@ where
         diagonals,
         strategy,
         transpose,
-        crate::api::EncodingRole::PLAINTEXT,
+        EncodingRole::PLAINTEXT,
         scratch,
     )
 }
@@ -167,7 +168,7 @@ pub(crate) fn encode_diagonals_with_role<BE, F, Rg: Ring>(
     diagonals: &ComplexDiagonals<F>,
     strategy: LinearTransformationStrategy,
     transpose: bool,
-    role: crate::api::EncodingRole,
+    role: EncodingRole,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<LinearTransformation<CKKSPlaintextOwned<BE, Rg>>>
 where
@@ -272,15 +273,7 @@ where
     M: CKKSModuleInfos + CKKSEncodingOps<BE, F, Rg>,
     F: CKKSEncodingScalar,
 {
-    encode_into_with_role(
-        module,
-        res,
-        meta,
-        diagonals,
-        strategy,
-        crate::api::EncodingRole::PLAINTEXT,
-        scratch,
-    )
+    encode_into_with_role(module, res, meta, diagonals, strategy, EncodingRole::PLAINTEXT, scratch)
 }
 
 fn encode_into_with_role<BE, M, F, Rg: Ring>(
@@ -289,7 +282,7 @@ fn encode_into_with_role<BE, M, F, Rg: Ring>(
     meta: GLWEPlaintextMeta,
     diagonals: &ComplexDiagonals<F>,
     strategy: LinearTransformationStrategy,
-    role: crate::api::EncodingRole,
+    role: EncodingRole,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> CKKSResult<()>
 where
@@ -396,7 +389,7 @@ fn encode_diagonal<BE, M, F, Rg: Ring>(
     meta: GLWEPlaintextMeta,
     label: SlotLayout,
     (re, im): (&[F], &[F]),
-    role: crate::api::EncodingRole,
+    role: EncodingRole,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> CKKSResult<()>
 where

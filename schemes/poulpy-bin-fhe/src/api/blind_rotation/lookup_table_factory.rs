@@ -12,8 +12,9 @@ pub trait LookupTableFactory<D: Data, W: ZnxWord> {
     /// message.
     ///
     /// `k` is the message-bit count (e.g., 1 for a binary-valued LUT).
-    /// `f` must be nonempty and have length at most the module degree,
-    /// including when `res` uses an extended LUT domain.
+    /// Each sample occupies the same number of coefficients. The length of `f`
+    /// must be nonzero, at most the module degree and divide `res.domain_size()`
+    /// exactly. Each polynomial must store exactly `ceil(res.k / res.base2k)` limbs.
     ///
     /// # Panics
     ///

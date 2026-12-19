@@ -2,7 +2,10 @@
 
 use crate::CKKSModuleInfos;
 use crate::Scale;
+use crate::{CKKSResult, layouts::CKKSPlaintextOwned};
 use poulpy_core::layouts::{Base2K, LWEInfos};
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::EncodedRole;
 use poulpy_hal::{
     api::ReimNew,
     layouts::{HostBytesBackend, Module, Standard, ZnxView},
@@ -122,7 +125,7 @@ pub fn test_encode_coeffs_into_rejects_coefficient_count<BE, F, E>(
     let n = pt.n().as_usize();
     let coeffs = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&vec![F::from_f64(0.0).unwrap(); n - 1]);
     let before = snapshot::<BE, _, Standard>(&pt);
-    let check = |op, result: crate::CKKSResult<()>, pt: &crate::layouts::CKKSPlaintextOwned<BE>| {
+    let check = |op, result: CKKSResult<()>, pt: &CKKSPlaintextOwned<BE>| {
         assert_ckks_error(
             op,
             &result.unwrap_err(),
@@ -141,7 +144,7 @@ pub fn test_encode_coeffs_into_rejects_coefficient_count<BE, F, E>(
     #[cfg(feature = "capture")]
     check(
         "ckks_encode_coeffs_with_role",
-        module.ckks_encode_coeffs_with_role(&mut pt, &coeffs, poulpy_hal::layouts::EncodedRole::Constant),
+        module.ckks_encode_coeffs_with_role(&mut pt, &coeffs, EncodedRole::Constant),
         &pt,
     );
 }

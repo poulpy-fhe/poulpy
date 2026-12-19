@@ -20,6 +20,7 @@
 //! packing (imag packed into the right half) through `coeffs_to_slots_repack` /
 //! `slots_to_coeffs_repack`.
 
+use crate::api::EncodingRole;
 use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
 use poulpy_core::layouts::IntPolyInfos;
 use poulpy_core::{
@@ -120,7 +121,7 @@ where
                 cd,
                 strategy,
                 false,
-                crate::api::EncodingRole::CONSTANT,
+                EncodingRole::CONSTANT,
                 scratch,
             )
         })

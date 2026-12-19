@@ -597,10 +597,11 @@ where
 }
 
 /// Instantiates the conjugate-invariant encoding, ring-map, fold and leveled-operation
-/// tests of one backend.
+/// tests of one backend. CPU backends pass `observer = shaping_observer` to
+/// exercise the optional shaped-rounding observer on both rings.
 #[macro_export]
 macro_rules! conjugate_invariant_ckks_test_suite {
-    ($name:ident, $backend:ty, $params:expr) => {
+    ($name:ident, $backend:ty, $params:expr $(, observer = $observer:ident)?) => {
         mod $name {
             use ::poulpy_hal::{
                 api::ModuleNew,
@@ -725,6 +726,14 @@ macro_rules! conjugate_invariant_ckks_test_suite {
                 let host = Module::<HostBytesBackend>::new(params.n as u64);
                 $crate::test_suite::round::test_round_error_is_shaped_conjugate_invariant(params, &module, &host).unwrap();
             }
+            $(
+                #[test]
+                fn $observer() {
+                    let module = Module::<$backend>::new(64);
+                    $crate::test_suite::round::test_shaping_observer::<_, ::poulpy_hal::layouts::Standard>(&module);
+                    $crate::test_suite::round::test_shaping_observer::<_, ConjugateInvariant>(&module);
+                }
+            )?
             #[test]
             fn ckks_ci_leveled() {
                 let params = $params;

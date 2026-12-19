@@ -23,6 +23,7 @@ use anyhow::Context;
 use poulpy_core::{
     GLWEKeyswitch, GLWERotate,
     layouts::{GLWELayout, GLWEToBackendMut, GLWEToBackendRef, Rank, TorusPrecision},
+    oep::GLWERotateImpl,
 };
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
@@ -30,6 +31,7 @@ use poulpy_hal::{
 };
 
 use super::{
+    PaCoBackend,
     bootstrap::paco_bootstrap_branch_validated_into,
     preflight::{
         branch_tmp_bytes_validated, checked_branch_shift, encapsulated_input_layout, preflight, validate_encapsulation_key,
@@ -40,8 +42,8 @@ use crate::{
     CKKSCtBounds, GLWEPlaintextMeta, SetCKKSInfos,
     api::{CKKSAddOps, CKKSPaCoOps, CKKSPaCoScalar},
     layouts::validation::paco_branch_schedule,
-    layouts::{CKKSCiphertextAlloc, CKKSCiphertextViewMut, PaCoWorker, ScratchArenaTakeCKKSCiphertext},
-    oep::CKKSEncodingImpl,
+    layouts::{CKKSCiphertextAlloc, CKKSCiphertextViewMut, CKKSPlaintextOwned, PaCoWorker, ScratchArenaTakeCKKSCiphertext},
+    oep::{CKKSCopyImpl, CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl},
 };
 
 #[derive(Clone, Copy)]
@@ -69,7 +71,7 @@ fn run_branch_into<BE, F, K, Dst, Src>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     K: PaCoKeys<BE>,
     F: CKKSPaCoScalar,
     Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
@@ -110,9 +112,9 @@ pub fn paco_branch_encodings<BE, F, Src>(
     context: &PaCoContext<BE, F>,
     shift: i64,
     scratch: &mut ScratchArena<'_, BE>,
-) -> Result<[crate::layouts::CKKSPlaintextOwned<BE>; 4]>
+) -> Result<[CKKSPlaintextOwned<BE>; 4]>
 where
-    BE: crate::oep::CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    BE: CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + CKKSCopyImpl + GLWERotateImpl,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
     F: CKKSPaCoScalar,
 {
@@ -143,7 +145,7 @@ pub(super) fn ckks_paco_bootstrap_direct_into<BE, F, K, Src>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     K: PaCoKeys<BE>,
     F: CKKSPaCoScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
@@ -172,7 +174,7 @@ fn paco_bootstrap_direct_validated_into<BE, F, K, Src>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     K: PaCoKeys<BE>,
     F: CKKSPaCoScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
@@ -232,7 +234,7 @@ fn encapsulate_input<'s, BE, F, K, Src>(
     scratch: ScratchArena<'s, BE>,
 ) -> Result<(CKKSCiphertextViewMut<'s, BE>, ScratchArena<'s, BE>)>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     F: CKKSPaCoScalar,
     K: PaCoKeys<BE>,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
@@ -255,7 +257,7 @@ pub(super) fn ckks_paco_bootstrap_into<BE, F, K, Src>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     K: PaCoKeys<BE>,
     F: CKKSPaCoScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
@@ -289,7 +291,7 @@ pub(super) fn ckks_paco_bootstrap_parallel_direct_into<BE, F, K, Src>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     K: PaCoKeys<BE> + Sync,
     F: CKKSPaCoScalar,
     ScratchOwned<BE>: ScratchOwnedBorrow<BE>,
@@ -297,8 +299,9 @@ where
 {
     const OP: &str = "ckks_paco_bootstrap_parallel_direct_into";
     let (kappa, stride) = paco_branch_schedule(OP, context.plan(), input.log_sparsity())?;
-    check_worker_degrees(OP, context, workers, kappa)?;
+    let workers = checked_workers(OP, context, workers, kappa)?;
     let (output_meta, required_scratch) = preflight(OP, module, output, input, context, keys, false, scratch)?;
+    check_worker_scratch(output, input, context, keys, workers)?;
     let schedule = ValidatedSchedule {
         kappa,
         stride,
@@ -324,32 +327,13 @@ fn paco_bootstrap_parallel_direct_validated_into<BE, F, K, Src>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     K: PaCoKeys<BE> + Sync,
     F: CKKSPaCoScalar,
     ScratchOwned<BE>: ScratchOwnedBorrow<BE>,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds + Sync,
 {
-    // The caller thread evaluates branch zero while the remaining execution
-    // contexts each receive their own Module and scratch arena.
-    let background_workers = workers.len().min(schedule.kappa.saturating_sub(1));
-    // Validate every borrowed execution context before any branch can mutate
-    // the output or caller scratch. Scratch is queried on the worker's own
-    // module because backend handles may have configuration-specific bounds.
-    for (worker, worker_context) in workers[..background_workers].iter_mut().enumerate() {
-        let (worker_module, worker_scratch) = worker_context.parts_mut();
-        let worker_required = branch_tmp_bytes_validated(worker_module, output, input, context, keys)
-            .with_context(|| format!("cannot size PaCo worker {} scratch", worker + 1))?;
-        let worker_available = worker_scratch.borrow().available();
-        ckks_ensure!(
-            worker_available >= worker_required,
-            "PaCo worker {} needs {} scratch bytes, but only {} are available",
-            worker + 1,
-            worker_required,
-            worker_available,
-        );
-    }
-
+    let background_workers = workers.len();
     if BE::ORDERED_BRANCHES || background_workers == 0 {
         return paco_bootstrap_direct_validated_into::<BE, F, K, _>(module, output, input, context, keys, schedule, scratch);
     }
@@ -362,7 +346,7 @@ where
         let mut handles = Vec::with_capacity(background_workers);
         let mut receivers = Vec::with_capacity(background_workers);
         let mut spawn_error = None;
-        for (worker, worker_context) in workers[..background_workers].iter_mut().enumerate() {
+        for (worker, worker_context) in workers.iter_mut().enumerate() {
             let (worker_module, worker_scratch) = worker_context.parts_mut();
             let (sender, receiver) = sync_channel(1);
             let spawn = thread::Builder::new()
@@ -483,19 +467,21 @@ where
     set_recombined_sparsity(output, context, schedule.kappa)
 }
 
-/// `InvalidOperand` for `op` unless every worker that runs one of the `kappa` branches serves the plan's degree.
-fn check_worker_degrees<BE, F>(
+/// Select the workers the schedule uses and check each module serves the plan's degree.
+fn checked_workers<'a, BE, F>(
     op: &'static str,
     context: &PaCoContext<BE, F>,
-    workers: &mut [PaCoWorker<BE>],
+    workers: &'a mut [PaCoWorker<BE>],
     kappa: usize,
-) -> Result<()>
+) -> Result<&'a mut [PaCoWorker<BE>]>
 where
     BE: Backend,
     ScratchOwned<BE>: ScratchOwnedBorrow<BE>,
 {
+    // Branch zero runs on the caller's module.
     let background_workers = workers.len().min(kappa.saturating_sub(1));
-    for (worker, worker_context) in workers[..background_workers].iter_mut().enumerate() {
+    let workers = &mut workers[..background_workers];
+    for (worker, worker_context) in workers.iter_mut().enumerate() {
         let (worker_module, _) = worker_context.parts_mut();
         ckks_ensure_operand!(
             op,
@@ -504,6 +490,35 @@ where
             context.plan().n(),
             worker_module.n(),
             worker + 1,
+        );
+    }
+    Ok(workers)
+}
+
+/// Size each worker on its own module and the branch input layout before any key switch or branch.
+fn check_worker_scratch<BE, F>(
+    output: &CKKSCiphertextOwned<BE>,
+    input: &impl CKKSCtBounds,
+    context: &PaCoContext<BE, F>,
+    keys: &impl PaCoKeys<BE>,
+    workers: &mut [PaCoWorker<BE>],
+) -> Result<()>
+where
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
+    F: CKKSPaCoScalar,
+    ScratchOwned<BE>: ScratchOwnedBorrow<BE>,
+{
+    for (worker, worker_context) in workers.iter_mut().enumerate() {
+        let (worker_module, worker_scratch) = worker_context.parts_mut();
+        let worker_required = branch_tmp_bytes_validated(worker_module, output, input, context, keys)
+            .with_context(|| format!("cannot size PaCo worker {} scratch", worker + 1))?;
+        let worker_available = worker_scratch.borrow().available();
+        ckks_ensure!(
+            worker_available >= worker_required,
+            "PaCo worker {} needs {} scratch bytes, but only {} are available",
+            worker + 1,
+            worker_required,
+            worker_available,
         );
     }
     Ok(())
@@ -525,7 +540,7 @@ pub(super) fn ckks_paco_bootstrap_parallel_into<BE, F, K, Src>(
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: super::PaCoBackend + CKKSEncodingImpl<F>,
+    BE: PaCoBackend + CKKSEncodingImpl<F>,
     K: PaCoKeys<BE> + Sync,
     F: CKKSPaCoScalar,
     ScratchOwned<BE>: ScratchOwnedBorrow<BE>,
@@ -533,8 +548,9 @@ where
 {
     const OP: &str = "ckks_paco_bootstrap_parallel_into";
     let (kappa, stride) = paco_branch_schedule(OP, context.plan(), input.log_sparsity())?;
-    check_worker_degrees(OP, context, workers, kappa)?;
+    let workers = checked_workers(OP, context, workers, kappa)?;
     let (output_meta, required_scratch) = preflight(OP, module, output, input, context, keys, true, scratch)?;
+    check_worker_scratch(output, &encapsulated_input_layout(input, context), context, keys, workers)?;
     let schedule = ValidatedSchedule {
         kappa,
         stride,

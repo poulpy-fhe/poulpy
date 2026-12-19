@@ -1,7 +1,8 @@
+use poulpy_core::GetDistribution;
 use poulpy_core::layouts::prepared::GGLWEPreparedBackendRef;
 use poulpy_core::{
-    GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub, GLWETrace,
-    LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
+    Distribution, GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub,
+    GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
         Base2K, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc,
         GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
@@ -10,9 +11,11 @@ use poulpy_core::{
 };
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::ZnxWord;
+#[cfg(feature = "capture")]
+use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
 use poulpy_hal::{
     api::{ModuleLogN, ModuleN},
-    layouts::{Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostDataMut, HostDataRef, ScratchArena, Stats},
+    layouts::{Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena, Stats},
     source::Source,
 };
 use std::{collections::HashMap, marker::PhantomData, ops::Range};
@@ -114,11 +117,7 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> GLWEInfos for FheUint<D, T, W> {
 /// Encode the public word used by packed encryption, with two bits of precision.
 /// A verifier can run this on its own input to bind the interleaved polynomial.
 /// The module degree must be a multiple of the word width.
-pub fn encode_word_host<BE, T>(
-    module: &poulpy_hal::layouts::Module<BE>,
-    base2k: Base2K,
-    word: T,
-) -> GLWEPlaintext<BE::OwnedBuf, i64>
+pub fn encode_word_host<BE, T>(module: &Module<BE>, base2k: Base2K, word: T) -> GLWEPlaintext<BE::OwnedBuf, i64>
 where
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
     T: UnsignedInteger + ToBits,
@@ -134,20 +133,16 @@ where
     #[cfg(feature = "capture")]
     BE::declare_encoded(
         module,
-        poulpy_hal::layouts::EncodedRole::Plaintext,
+        EncodedRole::Plaintext,
         base2k.as_usize(),
-        &mut poulpy_hal::layouts::vec_znx_backend_mut::<BE, _>(pt.data_mut()),
+        &mut vec_znx_backend_mut::<BE, _>(pt.data_mut()),
         0,
     );
     pt
 }
 
 // Packed and prepared encryption must reject invalid secrets before declaring any plaintext.
-pub(crate) fn check_word_encryption<T: UnsignedInteger>(
-    n: usize,
-    res: &impl GLWEInfos,
-    sk: &(impl GLWEInfos + poulpy_core::GetDistribution),
-) {
+pub(crate) fn check_word_encryption<T: UnsignedInteger>(n: usize, res: &impl GLWEInfos, sk: &(impl GLWEInfos + GetDistribution)) {
     assert!(
         n.is_multiple_of(T::BITS as usize),
         "the module degree is not a multiple of the integer width"
@@ -160,7 +155,7 @@ pub(crate) fn check_word_encryption<T: UnsignedInteger>(
     assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
     crate::reference::check_mask_precision(res);
     assert!(
-        *sk.dist() != poulpy_core::Distribution::NONE,
+        *sk.dist() != Distribution::NONE,
         "glwe secret distribution is NONE (have you prepared the key?)"
     );
 }
@@ -179,7 +174,7 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
         BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
         GLWE<D, i64>: GLWEToBackendMut<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
-        M: std::borrow::Borrow<poulpy_hal::layouts::Module<BE>>
+        M: std::borrow::Borrow<Module<BE>>
             + GLWEBytesOf<BE>
             + ModuleLogN
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -927,7 +922,7 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
-        M: std::borrow::Borrow<poulpy_hal::layouts::Module<BE>>
+        M: std::borrow::Borrow<Module<BE>>
             + GLWEBytesOf<BE>
             + GLWECmux<BE>
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
@@ -954,9 +949,9 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         #[cfg(feature = "capture")]
         BE::declare_encoded(
             module.borrow(),
-            poulpy_hal::layouts::EncodedRole::Constant,
+            EncodedRole::Constant,
             self.base2k().as_usize(),
-            &mut poulpy_hal::layouts::vec_znx_backend_mut::<BE, _>(one.data_mut()),
+            &mut vec_znx_backend_mut::<BE, _>(one.data_mut()),
             0,
         );
 
