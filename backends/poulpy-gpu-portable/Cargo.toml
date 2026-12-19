@@ -49,7 +49,9 @@ poulpy-core = {workspace = true}
 poulpy-ckks = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-gbfv = {workspace = true, features = ["test-utils"]}
-poulpy-bench = {workspace = true}
+poulpy-bench = {workspace = true, features = ["vhe"]}
+# The trace a run leaves, for the launches of a traced key switch.
+poulpy-vhe = {workspace = true}
 criterion = {workspace = true}
 # `pod_collect_to_vec`, which the wgpu runtime's dependencies happen to enable.
 bytemuck = {workspace = true, features = ["extern_crate_alloc"]}
@@ -67,6 +69,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 name = "standard"
 harness = false
 required-features = ["enable-ckks"]
+
+[[bench]]
+name = "captured"
+harness = false
+required-features = ["enable-core"]
 
 [[bench]]
 name = "bootstrapping"

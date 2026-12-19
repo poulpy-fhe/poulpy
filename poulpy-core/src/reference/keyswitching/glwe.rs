@@ -1015,6 +1015,7 @@ pub(crate) fn glwe_keyswitch_from_operand<BE, R, Rg: Ring>(
         &[],
         a_body.as_ref().map(|body| (body, 0)),
         key.base2k().into(),
+        None,
         &mut scratch.borrow(),
     );
 }

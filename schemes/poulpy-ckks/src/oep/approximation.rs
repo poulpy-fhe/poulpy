@@ -78,16 +78,11 @@ pub unsafe trait CKKSApproximationImpl<Rg: Ring = Standard>:
     }
 }
 
-/// Selects the derived defaults of `CKKSApproximationImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_approximation_derived_full {
-    ($be:ty) => {
-        $crate::impl_ckks_approximation_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_approximation_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSApproximationImpl<$ring> for $be {}
+poulpy_core::reference_family! {
+    /// Selects the derived defaults of `CKKSApproximationImpl` for `$be`.
+    crate::impl_ckks_approximation_derived_full<Rg>
+    [+ crate::oep::CKKSAddImpl<Rg> + crate::oep::CKKSPolynomialEvaluationImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSApproximationImpl<$ring> for $be {}
     };
 }
-
-pub use crate::impl_ckks_approximation_derived_full;

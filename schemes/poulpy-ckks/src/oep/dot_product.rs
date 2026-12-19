@@ -222,15 +222,18 @@ pub unsafe trait CKKSDotProductImpl<Rg: Ring = Standard>: Backend {
         Dst: GLWEToBackendMut<Self, Rg> + CKKSCtBounds + SetCKKSInfos;
 }
 
-/// Selects the reference implementation of `CKKSDotProductImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_dot_product_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_dot_product_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_dot_product_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSDotProductImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSDotProductImpl` for `$be`.
+    crate::impl_ckks_dot_product_reference_full<Rg>
+    [
+        <ZnxWord = i64> + poulpy_core::oep::GLWEAddImpl<Rg> + poulpy_core::oep::GLWENormalizeImpl<Rg>
+        + crate::oep::CKKSAddImpl<Rg> + crate::oep::CKKSMulImpl<Rg> + crate::oep::CKKSRoundImpl<Rg>
+        + poulpy_core::oep::GLWEMulPlainImpl<Rg> + poulpy_core::oep::GLWEMulPreparedPlainSumImpl<Rg>
+        + poulpy_core::oep::GLWETensoringImpl<Rg> + poulpy_hal::oep::HalVecZnxDftImpl
+        + poulpy_hal::oep::HalVecZnxDftImpl<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSDotProductImpl<$ring> for $be {
             fn ckks_dot_product_tmp_bytes<
                 R: $crate::CKKSCtBounds,
                 A: $crate::CKKSCtBounds,
@@ -474,4 +477,3 @@ macro_rules! impl_ckks_dot_product_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_dot_product_reference_full;

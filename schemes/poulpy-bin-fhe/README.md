@@ -65,3 +65,11 @@ For a table or plan built outside the run, this feature provides `declare`. Call
 
 Regenerate the public word with `encode_word_host` for packed encryption or `reference::bdd::for_each_word_bit` for prepared encryption.
 Reassemble a verified two-bit plaintext with `FheUint::decode_plaintext_host`.
+
+**Capture and replay.**
+All 23 OEP families select their reference algorithms and scratch queries through the core marker.
+Enable `poulpy-bin-fhe/capture` for the numeric CGGI switch observer on the capturing backend of `poulpy-vhe`.
+Key generation projects each scalar from the same private secret and prepares signed monomials by public exponent.
+Regenerate internal masks from the agreed public seeds in key, row and column order.
+The optional bridge secret is a private ternary column whose support is checked without disclosing a seed or proving randomness.
+Rebuild tables and bootstrap plans from the agreed mode, domain, precision, row spacing, direction and extension, and reproduce the final polynomial order and drift of a declared table on the verifier.

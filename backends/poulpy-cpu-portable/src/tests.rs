@@ -2009,6 +2009,86 @@ mod ckks_noncanonical_compact_dst {
     }
 }
 
+/// The key switch and the encryption on the capturing backend, whose product step is the one of the backend.
+#[cfg(feature = "enable-core")]
+#[test]
+fn captured_core_fft64() {
+    use poulpy_hal::layouts::ConjugateInvariant;
+    let module = Module::<FFT64Portable>::new(64);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, Standard>(&module, 12);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, Standard>(&module, 12);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, ConjugateInvariant>(&module, 12);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, ConjugateInvariant>(&module, 12);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, Standard>(&module, 12);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&module, 12);
+}
+
+#[cfg(feature = "enable-core")]
+#[test]
+fn captured_core_ntt4x30() {
+    use poulpy_hal::layouts::ConjugateInvariant;
+    let module = Module::<NTT4x30Portable>::new(64);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<_, ConjugateInvariant>(&module, 50);
+    poulpy_core::test_suite::capture::test_glwe_encrypt_sk_captured::<_, ConjugateInvariant>(&module, 50);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, Standard>(&module, 50);
+    poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&module, 50);
+}
+
+/// [`test_capture`](poulpy_vhe::test_suite::capture::test_capture) with its typed sampling under this crate's
+/// ChaCha8, the PRNG of the modules of the suites.
+fn capture_chacha8<BE, Rg: Ring>(params: &poulpy_hal::test_suite::TestParams, module: &Module<BE>)
+where
+    BE: poulpy_hal::test_suite::TestBackend<Rg>
+        + poulpy_hal::oep::HalScalarZnxImpl<Rg>
+        + poulpy_hal::oep::HalScalarZnxCIImpl
+        + poulpy_hal::oep::HalMatZnxImpl<Rg>
+        + poulpy_hal::oep::HalVecZnxDftImpl<Rg>
+        + poulpy_hal::oep::HalSamplingImpl<crate::ChaCha8, Rg>
+        + 'static,
+{
+    poulpy_vhe::test_suite::capture::test_capture::<BE, crate::ChaCha8, Rg>(params, module);
+}
+
+backend_test_suite! {
+    mod capture_fft64,
+    backend = crate::FFT64Portable,
+    params = TestParams { size: 16, base2k: 12, n: 8 },
+    tests = {
+        test_capture => super::capture_chacha8,
+    }
+}
+
+backend_test_suite! {
+    mod capture_ci_fft64,
+    backend = crate::FFT64Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
+    params = TestParams { size: 16, base2k: 12, n: 8 },
+    tests = {
+        test_capture => super::capture_chacha8,
+    }
+}
+
+backend_test_suite! {
+    mod capture_ntt4x30,
+    backend = crate::NTT4x30Portable,
+    params = TestParams { size: 16, base2k: 50, n: 8 },
+    tests = {
+        test_capture => super::capture_chacha8,
+    }
+}
+
+backend_test_suite! {
+    mod capture_ci_ntt4x30,
+    backend = crate::NTT4x30Portable,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
+    params = TestParams { size: 16, base2k: 50, n: 8 },
+    tests = {
+        test_capture => super::capture_chacha8,
+    }
+}
+
 backend_test_suite! {
     mod vec_znx_dft_operand_validation_fft64,
     backend = crate::FFT64Portable,

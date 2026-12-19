@@ -25,15 +25,11 @@ pub unsafe trait CKKSPlaintextVecImpl<Rg: Ring = Standard>: Backend {
         S: GLWEToBackendRef<Self, Rg> + GLWEInfos + CKKSInfos;
 }
 
-/// Selects the reference implementation of `CKKSPlaintextVecImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_plaintext_vec_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_plaintext_vec_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_plaintext_vec_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSPlaintextVecImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSPlaintextVecImpl` for `$be`.
+    crate::impl_ckks_plaintext_vec_reference_full<Rg> [+ poulpy_core::oep::GLWECopyImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSPlaintextVecImpl<$ring> for $be {
             fn ckks_extract_pt_tmp_bytes(module: &::poulpy_hal::layouts::Module<Self>, res_size: usize) -> usize {
                 $crate::reference::plaintext::CKKSPlaintextVecReference::<Self, $ring>::ckks_extract_pt_tmp_bytes_reference(
                     module, res_size,
@@ -60,4 +56,3 @@ macro_rules! impl_ckks_plaintext_vec_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_plaintext_vec_reference_full;

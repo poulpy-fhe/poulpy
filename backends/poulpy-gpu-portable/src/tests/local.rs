@@ -372,6 +372,8 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                         col,
                         52,
                         body,
+                        None,
+                        &mut scratch.arena(),
                     );
                 }
                 assert!(
@@ -495,6 +497,8 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                         col,
                         52,
                         (col == 0).then_some((&body, 0)),
+                        None,
+                        &mut scratch.arena(),
                     );
                 }
                 assert!(

@@ -3,3 +3,4 @@
 //! encodings (getCoeffEnc, Algorithm 3) consumed by the blind rotation.
 
 pub(crate) mod coeff_enc;
+pub(crate) mod staged;

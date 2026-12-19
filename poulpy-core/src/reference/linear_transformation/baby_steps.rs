@@ -209,6 +209,7 @@ fn glwe_hoisted_baby_rotation<BE, R, Rg: Ring>(
             &[],
             Some((&a.data, 0)),
             a_base2k,
+            None,
             &mut scratch_1.borrow(),
         );
         let normalized = poulpy_hal::layouts::VecZnxToBackendRef::to_backend_ref(&normalized);

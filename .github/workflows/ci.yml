@@ -24,6 +24,8 @@ env:
   SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
   SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
   PORTABLE_FEATURES: >-
+    poulpy-vhe-tracer/enable-ckks
+    poulpy-vhe-tracer/enable-bin-fhe
     poulpy-core/enable-core
     poulpy-cpu-oracle/enable-ckks
     poulpy-cpu-oracle/enable-bin-fhe
@@ -152,6 +154,9 @@ jobs:
       - name: Check default CPU sampling without Poseidon2
         run: cargo check -p poulpy-cpu-portable -p poulpy-cpu-oracle --tests
 
+      - name: Check capture forwarding
+        run: python3 tools/check_capture_forwarding.py
+
       - name: Check all non-AVX features
         run: cargo check --workspace --all-targets --features "$PORTABLE_FEATURES"
 
@@ -164,7 +169,7 @@ jobs:
         run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv -- -D warnings
 
       - name: Check scheme documentation
-        run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils
+        run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-vhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-core/vhe,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils
 
   portable_libs:
     name: Portable libraries and doctests
@@ -201,7 +206,13 @@ jobs:
         run: >-
           cargo test --workspace --profile ci
           --exclude poulpy-cpu-portable --exclude poulpy-cpu-oracle --exclude poulpy-cpu-rayon
-          --features "poulpy-core/enable-core poulpy-bin-fhe/enable-bin-fhe"
+          --features "poulpy-core/enable-core poulpy-bin-fhe/enable-bin-fhe poulpy-vhe-tracer/enable-ckks poulpy-vhe-tracer/enable-bin-fhe"
+
+      - name: Check tracer with CKKS alone
+        run: cargo check --profile ci -p poulpy-vhe-tracer --lib --no-default-features --features enable-ckks
+
+      - name: Check tracer with binary FHE alone
+        run: cargo check --profile ci -p poulpy-vhe-tracer --lib --no-default-features --features enable-bin-fhe
 
       - name: Test all non-AVX doctests
         run: cargo test --workspace --doc --profile ci --features "$PORTABLE_FEATURES"
@@ -869,7 +880,7 @@ jobs:
         run: cargo miri setup
 
       - name: Miri poulpy-hal unit tests
-        run: cargo miri test -p poulpy-hal --lib
+        run: cargo miri test -p poulpy-hal --lib --features capture
 
   build-and-test:
     name: build-and-test

@@ -12,6 +12,7 @@ Read `workspace.md` and the layering model it relies on, `docs/guides/layering-c
 - `bin-fhe.md`: `schemes/poulpy-bin-fhe/`.
 - `gbfv.md`: `schemes/poulpy-gbfv/`.
 - `mhe.md`: `poulpy-mhe/`.
+- `vhe.md`: `poulpy-vhe/`.
 - `blas.md`: `libs/poulpy-blas/`.
 - `backends.md`: `backends/`, `.github/`, or a new or changed OEP trait or method, opt-in or registration macro or public test suite in any crate.
 - `bench.md`: `tools/poulpy-bench/`, a `benches/` directory, or a performance claim.
