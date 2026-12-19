@@ -18,11 +18,19 @@ use poulpy_cpu_portable::{
 use poulpy_hal::{execution::SerialTaskExecutor, layouts::Ring};
 
 impl_glwe_tensoring_reference_full!(FFT64Avx);
-impl_glwe_tensoring_reference_full!(NTT4x30Avx);
+impl_glwe_tensoring_reference_full!(
+    NTT4x30Avx,
+    square: crate::ntt4x30::square::prepare,
+    crate::ntt4x30::square::columns
+);
 #[cfg(feature = "enable-rayon")]
 impl_glwe_tensoring_reference_full!(FFT64AvxRayon);
 #[cfg(feature = "enable-rayon")]
-impl_glwe_tensoring_reference_full!(NTT4x30AvxRayon);
+impl_glwe_tensoring_reference_full!(
+    NTT4x30AvxRayon,
+    square: crate::ntt4x30::square::prepare,
+    crate::ntt4x30::square::columns
+);
 impl_gglwe_product_digits_strided_reference_full!(FFT64Avx);
 #[cfg(feature = "enable-rayon")]
 impl_gglwe_product_digits_strided_reference_full!(FFT64AvxRayon);

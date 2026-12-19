@@ -38,6 +38,7 @@ mod prim;
 #[cfg(feature = "enable-rayon")]
 mod rayon;
 mod split;
+pub(crate) mod square;
 mod standard;
 pub(crate) mod svp;
 mod vec_znx_big;
