@@ -381,9 +381,11 @@ impl BootstrappingPreset {
             self.spec.slot_layout == SlotLayout::Full,
             "a replicated preset re-derives only its radix, key digits, output width and factored trace projection"
         );
-        // A new schedule or scale invalidates the precision measurement of the split.
+        // A new schedule or scale invalidates the precision measurement of the split. The EvalMod type and interval set
+        // the CoeffsToSlots scaling.
         spec.split_first_factor &= spec.c2s_schedule == self.spec.c2s_schedule
             && spec.c2s_log_delta == self.spec.c2s_log_delta
+            && spec.eval_mod.eval_mod_type == self.spec.eval_mod.eval_mod_type
             && spec.eval_mod.interval == self.spec.eval_mod.interval;
         build(op, spec)
     }
@@ -1107,14 +1109,15 @@ pub(crate) fn insecure_n11_d35_k100_p17_c2s() -> Result<BootstrappingPreset> {
 }
 
 /// [`n16_d35_k733_p20_s2c`] tuned for speed: 685-bit ciphertexts with at least
-/// 19 bits of precision (19.5 measured, the minimum over the slots), 15 usable levels. The first CoeffsToSlots factor is
+/// 19 bits of precision (19.3 measured, the minimum over the slots), 15 usable levels. The first CoeffsToSlots factor is
 /// applied by the raise, three factors of 3, 3 and 4 layers follow, EvalMod runs once
 /// on the conjugate-invariant ring ([`EvalModRing::ConjugateInvariant`], 84 bits
-/// of conversions), and SlotsToCoeffs has four factors. The raised width is 1383 bits.
+/// of conversions) with the compact cosine ([`EvalModType::CompactCos`]), and SlotsToCoeffs has four factors. The
+/// raised width is 1383 bits.
 ///
-/// The split uses 19 products and eight switches for `u(X^4)` at CoeffsToSlots scaling `1/16` and `log_delta = 48`.
-/// Changing the CoeffsToSlots scale or EvalMod interval restores a merged pass with 32 products
-/// and eight switches. Measure precision again after deriving a preset.
+/// The split uses 19 products and eight switches for `u(X^4)` at the CoeffsToSlots scaling of the compact cosine and
+/// `log_delta = 48`. Changing the CoeffsToSlots scale, the EvalMod type or its interval restores a merged pass with 32
+/// products and eight switches. Measure precision again after deriving a preset.
 pub fn n16_d35_k685_p19_s2c_ffr_ci_subring() -> Result<BootstrappingPreset> {
     build(
         "n16_d35_k685_p19_s2c_ffr_ci_subring",
@@ -1136,6 +1139,7 @@ pub fn n16_d35_k685_p19_s2c_ffr_ci_subring() -> Result<BootstrappingPreset> {
             c2s_log_delta: 48,
             s2c_schedule: &[(3, 4), (4, 32), (4, 512), (4, 8192)],
             s2c_log_delta: 28,
+            eval_mod: compact_cosine(),
             ..n16_d35_k733_p20_s2c()?.spec
         },
     )
@@ -1335,6 +1339,17 @@ const fn optimized_han_ki() -> EvalModSpec {
         coeffs_log_budget: 4,
         log_delta: 58,
         packed: false,
+    }
+}
+
+/// [`optimized_han_ki`] with the compact cosine of the same interval, depth and modulus.
+const fn compact_cosine() -> EvalModSpec {
+    EvalModSpec {
+        eval_mod_type: EvalModType::CompactCos,
+        degree: 32,
+        coeffs_log_delta: 44,
+        coeffs_log_budget: 8,
+        ..optimized_han_ki()
     }
 }
 
@@ -1741,7 +1756,9 @@ mod tests {
         let preset = n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
 
         assert_eq!(preset.plan().pipeline(), BootstrappingPipeline::S2CFirst);
-        assert_eq!(preset.plan().eval_mod().eval_mod_type, EvalModType::CosHKEven);
+        assert_eq!(preset.plan().eval_mod().eval_mod_type, EvalModType::CompactCos);
+        assert_eq!(preset.plan().eval_mod().eval_depth(), 8);
+        assert_eq!(preset.plan().eval_mod().max_ciphertext_products(), 9);
         assert_eq!(preset.plan().eval_mod().consumed_bits(), 464);
         assert_eq!(preset.plan().eval_mod_ring().consumed_bits(), 84);
         assert_eq!(preset.plan().coeffs_to_slots().consumed_bits(), 144);
@@ -2092,9 +2109,11 @@ mod tests {
         assert_eq!(depths(&preset), [2, 3, 3, 3, 4]);
         let mut scales = preset.scales();
         scales.c2s_log_delta = 47;
+        // The Han–Ki fit drops the gain of the compact cosine from the scaling, even at the same interval.
         for merged in [
             preset.with_scales(scales).unwrap(),
             preset.with_eval_mod_polynomial(8, 30, 3).unwrap(),
+            preset.with_eval_mod_polynomial(16, 30, 3).unwrap(),
         ] {
             assert_eq!(depths(&merged), [5, 3, 3, 4]);
             assert_eq!(merged.plan().first_factor_galois(16).len(), 8);

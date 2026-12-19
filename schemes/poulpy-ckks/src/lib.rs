@@ -98,6 +98,7 @@ use std::ops::Neg;
 
 pub mod api;
 pub mod approximation;
+pub(crate) mod compact_cosine;
 pub(crate) mod cosine;
 mod delegates;
 pub mod reference;
