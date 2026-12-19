@@ -122,15 +122,23 @@ pub fn test_encode_coeffs_into_rejects_coefficient_count<BE, F, E>(
     let n = pt.n().as_usize();
     let coeffs = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&vec![F::from_f64(0.0).unwrap(); n - 1]);
     let before = snapshot::<BE, _, Standard>(&pt);
-    let err = module.ckks_encode_coeffs_into(&mut pt, &coeffs).unwrap_err();
-    assert_ckks_error(
-        "encode_coeffs_into: one coefficient short",
-        &err,
-        CKKSCompositionError::InvalidOperand {
-            op: "ckks_encode_coeffs_into",
-            reason: format!("coefficient count {} must equal plaintext degree {n}", n - 1),
-        },
-    );
+    for (op, result) in [
+        ("ckks_encode_coeffs_into", module.ckks_encode_coeffs_into(&mut pt, &coeffs)),
+        #[cfg(feature = "capture")]
+        (
+            "ckks_encode_coeffs_with_role",
+            module.ckks_encode_coeffs_with_role(&mut pt, &coeffs, poulpy_hal::layouts::EncodedRole::Constant),
+        ),
+    ] {
+        assert_ckks_error(
+            op,
+            &result.unwrap_err(),
+            CKKSCompositionError::InvalidOperand {
+                op,
+                reason: format!("coefficient count {} must equal plaintext degree {n}", n - 1),
+            },
+        );
+    }
     assert_eq!(
         snapshot::<BE, _, Standard>(&pt),
         before,

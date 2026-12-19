@@ -424,7 +424,11 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
             })
             .fold(0, usize::max)
             .max(module.glwe_encrypt_sk_tmp_bytes(&key_infos))
-            .max(module.glwe_decrypt_tmp_bytes(&key_infos)),
+            // The widest result is half a limb wider than the key.
+            .max(module.glwe_decrypt_tmp_bytes(&GLWELayout {
+                k: (key_k + base2k / 2).into(),
+                ..key_infos
+            })),
     );
 
     let mut source_xs: Source = module.source([6u8; 32]);

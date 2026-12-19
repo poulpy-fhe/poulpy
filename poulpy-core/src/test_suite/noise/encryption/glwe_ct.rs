@@ -29,22 +29,15 @@ use crate::{
     layouts::{
         GLWE, GLWEAlloc, GLWECompressedAlloc, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout,
         GLWEPrepared, GLWEPublicKey, GLWEPublicKeyAlloc, GLWEPublicKeyCompressedAlloc, GLWESecret, GLWESecretAlloc, LWEInfos,
-        Rank,
+        Rank, SetK,
         compressed::GLWECompressed,
         prepared::{GLWEPublicKeyPrepared, GLWESecretPrepared},
     },
 };
 
 fn assert_canonical<Rg: Ring>(ct: &GLWE<AlignedBuf, i64, Rg>) {
-    let padding = ct.max_k().as_usize() - ct.k().as_usize();
-    if padding == 0 {
-        return;
-    }
-
-    let low_mask = (1i64 << padding) - 1;
-    for col in 0..ct.data().cols() {
-        assert!(ct.data().at(col, ct.max_size() - 1).iter().all(|value| value & low_mask == 0));
-    }
+    assert!(ct.is_canonical());
+    crate::test_suite::noise::glwe_tensor::assert_canonical(ct.data(), ct.base2k().as_usize(), ct.k().as_usize());
 }
 
 /// Encryption over caller-set masks equals `glwe_encrypt_sk` drawing the same masks.
@@ -84,15 +77,24 @@ pub fn test_glwe_encrypt_sk_with_mask<BE: crate::test_suite::noise::TestBackend<
         let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank.into());
         module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
-        let mut want: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_infos);
-        module.glwe_encrypt_sk(
-            &mut want,
-            &pt,
-            &sk_prepared,
-            &mut module.source([3u8; 32]),
-            &mut module.source([4u8; 32]),
-            &mut poisoned_scratch::<BE>(module.glwe_encrypt_sk_tmp_bytes(&glwe_infos)).borrow(),
-        );
+        // A wider allocation must use the same scratch and clear every spare limb.
+        let mut want: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&GLWELayout {
+            k: (base2k * 7).into(),
+            ..glwe_infos
+        });
+        want.set_k(glwe_infos.k);
+        want.data_mut().raw_mut().fill(7);
+        crate::test_suite::assert_wipes_scratch::<BE>(module.glwe_encrypt_sk_tmp_bytes(&glwe_infos), |scratch| {
+            module.glwe_encrypt_sk(
+                &mut want,
+                &pt,
+                &sk_prepared,
+                &mut module.source([3u8; 32]),
+                &mut module.source([4u8; 32]),
+                scratch,
+            )
+        });
+        assert_canonical(&want);
         let mut have: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&glwe_infos);
         module.glwe_fill_mask_from_source(&mut have, &mut module.source([4u8; 32]));
         module.glwe_encrypt_sk_with_mask(
@@ -217,6 +219,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
     for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
     for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
     Module<BE>: GLWECompressedEncryptSk<BE, Rg>
+        + GLWEEncryptSk<BE, Rg>
         + GLWENoise<BE, Rg>
         + GLWESecretPreparedFactory<BE, Rg>
         + VecZnxFillUniformSource<BE, Rg>
@@ -303,7 +306,11 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             "noise_have: {noise_have} > noise_want: {noise_want}"
         );
 
-        let pt_zero: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
+        // An empty plaintext contributes zero without opening a zero-length limb window.
+        let pt_zero: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&GLWELayout {
+            k: if rank == 1 { 0usize.into() } else { glwe_infos.k },
+            ..glwe_infos
+        });
         let mut source_xe_want: Source = module.source([2u8; 32]);
         module.glwe_compressed_encrypt_sk(
             &mut ct_compressed,
@@ -327,6 +334,48 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             "zero encryption differs from encrypting a zero plaintext"
         );
         assert_eq!(source_xe_have.new_public_seed(), source_xe_want.new_public_seed());
+
+        // A lower plaintext digit puts the sum on either side of a midpoint.
+        // With identical draws the two bodies must differ by one output unit.
+        let narrow = GLWELayout {
+            k: (base2k - 1).into(),
+            ..glwe_infos
+        };
+        ct.set_k(narrow.k);
+        let mut compressed = module.glwe_compressed_alloc_from_infos::<_, Rg>(&narrow);
+        let plain_bytes = module.glwe_encrypt_sk_with_plaintext_tmp_bytes(&narrow, &pt_want);
+        let compressed_bytes = module.glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes(&narrow, &pt_want);
+        let mut body = |sign| {
+            pt_want.data_mut().raw_mut().fill(0);
+            pt_want.data_mut().at_mut(0, 0).fill(1);
+            pt_want.data_mut().at_mut(0, 1).fill(sign);
+            crate::test_suite::assert_wipes_scratch::<BE>(plain_bytes, |s| {
+                module.glwe_encrypt_sk(
+                    &mut ct,
+                    &pt_want,
+                    &sk_prepared,
+                    &mut module.source([3; 32]),
+                    &mut module.public_mask_source(seed_xa),
+                    s,
+                );
+            });
+            crate::test_suite::assert_wipes_scratch::<BE>(compressed_bytes, |s| {
+                module.glwe_compressed_encrypt_sk(
+                    &mut compressed,
+                    &pt_want,
+                    &sk_prepared,
+                    seed_xa,
+                    &mut module.source([3; 32]),
+                    s,
+                );
+            });
+            assert_canonical(&ct);
+            assert_eq!(ct.data().at(0, 0), compressed.data().at(0, 0));
+            ct.data().at(0, 0).to_vec()
+        };
+        let below = body(-1);
+        let above = body(1);
+        assert!(below.iter().zip(above).all(|(&x, y)| (y - x).rem_euclid(1i64 << base2k) == 2));
     }
 }
 

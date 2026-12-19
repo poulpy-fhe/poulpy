@@ -26,21 +26,21 @@ use poulpy_hal::layouts::{Backend, Ring, ScratchArena, encode_i128_by_limb, galo
 /// at scale `2^log_delta`, one on the data slots and zero on the guards: a plaintext of degree `2R` in
 /// `Y = X^(N/(2R))` with coefficients `cos(π·j/(2R))/R`, quantized with shaped rounding, which the
 /// conjugate-invariant ring holds by its first `R` coefficients. Refusals carry `ckks_plaintext_one`.
-pub fn ckks_plaintext_one<BE, M, Rg: Ring>(
-    module: &M,
+pub fn ckks_plaintext_one<BE, Rg: Ring>(
+    module: &poulpy_hal::layouts::Module<BE>,
     base2k: Base2K,
     slot_layout: SlotLayout,
     log_delta: usize,
 ) -> Result<CKKSPlaintextOwned<BE, Rg>>
 where
     BE: Backend,
-    M: CKKSPlaintextAlloc<BE> + ?Sized,
+    poulpy_hal::layouts::Module<BE>: CKKSPlaintextAlloc<BE>,
     CKKSPlaintextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
 {
     let mut one = one_coeffs::<Rg>("ckks_plaintext_one", slot_layout, log_delta)?;
     let mut pt = module.ckks_plaintext_alloc(one.n.into(), base2k, one.k.into());
     pt.set_meta(one.meta);
-    write_one::<BE, _, Rg>(&mut pt, base2k, &mut one.data[..one.n]);
+    write_one::<BE, _, Rg>(module, &mut pt, base2k, &mut one.data[..one.n]);
     Ok(pt)
 }
 
@@ -83,12 +83,13 @@ pub(crate) fn one_pt_tmp_bytes<BE: Backend>(res_size: usize) -> usize {
 
 /// The one of [`one_coeffs`], carved from `scratch`.
 pub(crate) fn take_one_pt<'a, BE: Backend + 'a, Rg: Ring>(
+    module: &poulpy_hal::layouts::Module<BE>,
     base2k: Base2K,
     mut one: OneCoeffs,
     scratch: ScratchArena<'a, BE>,
 ) -> (CKKSPlaintextViewMut<'a, BE, Rg>, ScratchArena<'a, BE>) {
     let (mut pt, scratch) = scratch.take_ckks_plaintext_scratch::<_, Rg>(&one.layout(base2k), one.meta);
-    write_one::<BE, _, Rg>(&mut pt, base2k, &mut one.data[..one.n]);
+    write_one::<BE, _, Rg>(module, &mut pt, base2k, &mut one.data[..one.n]);
     (pt, scratch)
 }
 
@@ -170,7 +171,7 @@ pub(crate) fn one_coeffs<Rg: Ring>(op: &'static str, slot_layout: SlotLayout, lo
 }
 
 /// Writes the integer coefficients `data` into the limbs of `pt`, at its encoded width in base `2^base2k`.
-fn write_one<BE, P, Rg: Ring>(pt: &mut P, base2k: Base2K, data: &mut [i128])
+fn write_one<BE, P, Rg: Ring>(_module: &poulpy_hal::layouts::Module<BE>, pt: &mut P, base2k: Base2K, data: &mut [i128])
 where
     BE: Backend,
     P: GLWEToBackendMut<BE, Rg> + IntPolyInfos,
@@ -191,6 +192,14 @@ where
             let mut region = BE::region_mut_ref(backend.data_mut().data_mut(), offset, size_of_val(digits));
             BE::copy_host_to_view(&mut region, bytemuck::cast_slice(digits));
         },
+    );
+    #[cfg(feature = "capture")]
+    BE::declare_encoded(
+        _module,
+        poulpy_hal::layouts::EncodedRole::Constant,
+        base2k.as_usize(),
+        backend.data_mut(),
+        0,
     );
 }
 

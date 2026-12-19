@@ -31,7 +31,8 @@ use crate::{CKKSCtBounds, CKKSInfos, SetCKKSInfos};
 /// requested plaintext precision), before changing the ciphertext.
 /// Returns `EncryptionDegreeMismatch` if the ciphertext and prepared secret
 /// key degrees differ or exceed the module degree, before changing the ciphertext
-/// or consuming randomness.
+/// or consuming randomness. Returns `InvalidOperand` before staging the message
+/// if the mask radix is outside `1..=62` or the precision is zero.
 pub trait CKKSEncryptOps<BE: Backend, Rg: Ring = Standard> {
     fn ckks_encrypt_sk_tmp_bytes<A>(&self, ct_infos: &A) -> usize
     where

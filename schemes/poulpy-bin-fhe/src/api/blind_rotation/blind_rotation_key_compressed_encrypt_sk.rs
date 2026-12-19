@@ -19,15 +19,16 @@ pub trait BlindRotationKeyCompressedEncryptSk<BRA: BlindRotationAlgo, BE: Backen
     /// Encrypts each bit of `sk_lwe` as a compressed GGSW ciphertext under
     /// `sk_glwe`, storing the result in `res`.
     ///
+    /// The LWE secret distribution must be `BinaryBlock`, `BinaryFixed`, `BinaryProb`
+    /// or `ZERO` (debugging only).
     /// ChaCha8 expands the public root `seed_xa` into per-element seeds and
     /// their masks on every module. `source_xe` supplies the error seeds.
     ///
     /// # Panics
     ///
-    /// If the key count differs from the dimension of `sk_lwe`, the rank of
-    /// `sk_glwe` from the key rank, or `sk_lwe` is not of distribution
-    /// `BinaryBlock`, `BinaryFixed`, `BinaryProb` or `ZERO`; `res` and
-    /// `source_xe` are then untouched.
+    /// Before declaring a coefficient, writing scratch, changing `res` or drawing from
+    /// the sources, rejects an empty or mismatched key, a secret of the wrong shape or
+    /// distribution, invalid mask precision, an unset GLWE secret or a short arena.
     #[allow(clippy::too_many_arguments)]
     fn blind_rotation_key_compressed_encrypt_sk<S0, S1>(
         &self,

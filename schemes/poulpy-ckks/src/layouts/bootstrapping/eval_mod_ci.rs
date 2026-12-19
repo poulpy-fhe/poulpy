@@ -7,12 +7,11 @@ use poulpy_core::{
 };
 use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, Ring, ScratchArena};
 
+use crate::api::EncodingHostRole;
+
 use crate::{
     CKKSCtBounds, CKKSInfos, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotsKind,
-    api::{
-        CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar,
-        LtDiagonalMeta,
-    },
+    api::{CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps, CKKSEncodingOps, CKKSEncodingScalar, LtDiagonalMeta},
     layouts::{
         CKKSPlaintextAlloc, CKKSPlaintextOwned, ComplexDiagonals, DFTMatrix, DFTPlan, Encode, EvalMod, EvalModPlan, Split,
         eval_mod::ckks_eval_mod_compile,
@@ -214,7 +213,9 @@ impl<BE: Backend, F: CKKSEncodingScalar> EvalModCI<BE, F> {
                 log_sparsity: 0,
                 slot_layout: crate::SlotLayout::Full,
             });
-            module.ckks_encode_slots_host_into(&mut pt, &re, &im, scratch).map(|_| pt)
+            module
+                .ckks_encode_all_slots_host_with_role(&mut pt, &re, &im, crate::api::EncodingRole::CONSTANT, scratch)
+                .map(|_| pt)
         };
         // `v`, a product since the plan refuses to fold it, also carries the factor 2
         // of the conjugate pair, which the even coefficients of degree `2N` keep once

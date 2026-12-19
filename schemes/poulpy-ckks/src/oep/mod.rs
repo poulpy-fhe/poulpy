@@ -63,6 +63,8 @@ mod ship;
 mod sub;
 
 pub use crate::layouts::validation::check_unit_shift;
+#[doc(hidden)]
+pub use crate::layouts::validation::validate_paco_input;
 pub use add::CKKSAddImpl;
 pub use add::impl_ckks_add_reference_full;
 pub use approximation::{CKKSApproximationImpl, impl_ckks_approximation_derived_full};
@@ -79,6 +81,8 @@ pub use conjugate::CKKSConjugateImpl;
 pub use conjugate::impl_ckks_conjugate_reference_full;
 pub use copy::CKKSCopyImpl;
 pub use copy::impl_ckks_copy_reference_full;
+#[doc(hidden)]
+pub use derived::encoding::{validate_coefficients, validate_slots};
 #[doc(hidden)]
 pub use derived::polynomial_evaluation::{
     ckks_eval_poly_from_power_basis_derived, ckks_eval_poly_from_power_basis_tmp_bytes_derived,
@@ -109,7 +113,7 @@ pub use replicated::{CKKSReplicatedImpl, impl_ckks_replicated_derived_full};
 pub use ring_map::{CKKSCIRingMapImpl, impl_ckks_ci_ring_map_reference_full};
 pub use rotate::CKKSRotateImpl;
 pub use rotate::impl_ckks_rotate_reference_full;
-pub use round::{CKKSRoundImpl, CKKSShapedRoundingImpl, impl_ckks_round_reference_full};
+pub use round::{CKKSRoundImpl, CKKSShapedRoundingImpl, CKKSShapedRoundingObserveImpl, impl_ckks_round_reference_full};
 pub use ship::{CKKSShipCoeffEncodingImpl, CKKSShipImpl, impl_ckks_ship_reference_full};
 pub use sub::CKKSSubImpl;
 pub use sub::impl_ckks_sub_reference_full;
@@ -134,11 +138,15 @@ macro_rules! impl_ckks_reference_full {
         $crate::impl_ckks_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
     };
     ($be:ty, $ring:ty) => {
+        $crate::impl_ckks_reference_full!(@evaluation $be, $ring);
+        $crate::impl_ckks_encryption_reference_full!($be, $ring);
+    };
+    // A symbolic backend supplies its own encryption and decryption policy.
+    (@evaluation $be:ty, $ring:ty) => {
         $crate::impl_ckks_plaintext_vec_reference_full!($be, $ring);
         $crate::impl_ckks_copy_reference_full!($be, $ring);
         $crate::impl_ckks_add_reference_full!($be, $ring);
         $crate::impl_ckks_sub_reference_full!($be, $ring);
-        $crate::impl_ckks_encryption_reference_full!($be, $ring);
         $crate::impl_ckks_neg_reference_full!($be, $ring);
         $crate::impl_ckks_pow2_reference_full!($be, $ring);
         $crate::impl_ckks_rotate_reference_full!($be, $ring);

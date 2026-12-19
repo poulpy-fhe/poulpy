@@ -36,6 +36,39 @@ use crate::{
 /// platform, report for the `_tmp_bytes` query a bound that covers the body, and refuse as documented. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait CKKSPaCoCoeffEncodingImpl: Backend {
+    /// Scratch of a selected branch, including rotation and coefficient preparation.
+    fn ckks_paco_branch_coeff_encodings_tmp_bytes<F, Src>(
+        module: &Module<Self>,
+        input: &Src,
+        context: &PaCoContext<Self, F>,
+        shifted: bool,
+    ) -> Result<usize>
+    where
+        F: CKKSPaCoScalar,
+        Src: CKKSCtBounds,
+        Self: CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    {
+        super::derived::paco::with_paco_branch_tmp_bytes(module, input, context, shifted)
+    }
+
+    /// Encodes a scheduled branch, checking symbolic source provenance before any copy or rotation.
+    fn ckks_paco_branch_coeff_encodings<F, Src>(
+        module: &Module<Self>,
+        source: &Src,
+        context: &PaCoContext<Self, F>,
+        shift: i64,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) -> Result<[CKKSPlaintextOwned<Self>; 4]>
+    where
+        F: CKKSPaCoScalar,
+        Self: CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+        Src: GLWEToBackendRef<Self> + CKKSCtBounds,
+    {
+        super::derived::paco::with_paco_branch(module, source, context, shift, scratch, |ct, rest| {
+            Self::ckks_paco_coeff_encodings(module, ct, context, rest)
+        })
+    }
+
     /// Scratch bound of [`Self::ckks_paco_coeff_encodings`] for an input of the layout `input`, the scalar buffers of
     /// native FFT kernels included. That method refuses a smaller arena with `CKKSError::Internal` before any work.
     fn ckks_paco_coeff_encodings_tmp_bytes<F, A>(
@@ -50,8 +83,8 @@ pub unsafe trait CKKSPaCoCoeffEncodingImpl: Backend {
 
     /// No reference body is wired: this crate carries no implementation. Encodes the exhausted ciphertext's public
     /// coefficients as the four dense beta plaintexts consumed by PaCo blind rotation, byte-identical with the host
-    /// definition [`ckks_paco_coeff_encodings_host`](crate::reference::encoding::ckks_paco_coeff_encodings_host) on every
-    /// backend and platform, within [`Self::ckks_paco_coeff_encodings_tmp_bytes`]. Preserves the plan's degree,
+    /// definition [`ckks_paco_coeff_encodings_host`](crate::reference::encoding::ckks_paco_coeff_encodings_host) on the
+    /// normalized input, within [`Self::ckks_paco_coeff_encodings_tmp_bytes`]. Preserves the plan's degree,
     /// radix, scale, budget, full-slot ordering and backend ownership, and rejects malformed ciphertext layouts before
     /// reading their active limbs. The beta packing agrees numerically (within CKKS precision) with the `2C`-block
     /// coefficient-to-evaluation packing used by the sigma vectors of
@@ -77,6 +110,9 @@ pub unsafe trait CKKSPaCoCoeffEncodingImpl: Backend {
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait CKKSPaCoImpl: Backend {
+    /// Ordered drivers run on the calling thread after validating the worker arenas.
+    const ORDERED_BRANCHES: bool = false;
+
     /// Returns
     /// [`ckks_paco_bootstrap_direct_tmp_bytes_reference`](crate::reference::paco::CKKSPaCoReference::ckks_paco_bootstrap_direct_tmp_bytes_reference)
     /// or a smaller bound covering the body, refusing as it does. Scratch bound of

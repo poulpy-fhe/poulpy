@@ -237,8 +237,9 @@ fn compressed_ggsw_bytes<BE: ParityBackend>(ggsw: &GGSWCompressed<BE::OwnedBuf, 
 /// compositions on the same backend, from the same seeds.
 pub fn test_blind_rotation_key_lifecycle<BE>(module: &Module<BE>)
 where
-    BE: ParityBackend,
-    Module<BE>: BlindRotationKeyEncryptSk<CGGI, BE>
+    BE: ParityBackend + crate::oep::BlindRotationDeclare,
+    Module<BE>: poulpy_hal::api::VecZnxSwitchRing<BE>
+        + BlindRotationKeyEncryptSk<CGGI, BE>
         + BlindRotationKeyCompressedEncryptSk<CGGI, BE>
         + BlindRotationKeyCompressedFactory<CGGI, BE>
         + BlindRotationKeyDecompress<CGGI, BE>

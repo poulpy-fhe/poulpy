@@ -51,6 +51,17 @@ pub struct CircuitBootstrappingPlan<D: Data> {
 }
 
 impl<D: Data> CircuitBootstrappingPlan<D> {
+    #[cfg(feature = "capture")]
+    /// Declare the final table of a precomputed plan before execution.
+    /// Rebuild with the identical output mode, gaps, layout and domain on the verifier.
+    ///
+    /// # Panics
+    ///
+    /// As [`LookupTable::declare`], before declaring any column.
+    pub fn declare<BE: Backend<OwnedBuf = D, ZnxWord = i64>>(&mut self, module: &poulpy_hal::layouts::Module<BE>) {
+        self.lut.declare(module);
+    }
+
     /// Builds a plan from an already uploaded LUT and its circuit metadata.
     ///
     /// `log_gap_out = None` selects constant output; `Some(gap)` selects exponent

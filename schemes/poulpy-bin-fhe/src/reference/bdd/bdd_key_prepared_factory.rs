@@ -28,14 +28,23 @@ pub fn bdd_key_prepare_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i
 ) where
     Module<BE>: Sized + CircuitBootstrappingKeyPreparedFactory<BRA, BE> + GLWEToLWEKeyPreparedFactory<BE>,
 {
+    let ks_glwe = other.ks_glwe_infos();
+    let ks_lwe = other.ks_lwe_infos();
+    assert!(
+        res.ks_glwe_infos() == ks_glwe
+            && res.ks_lwe_infos() == ks_lwe
+            && ks_lwe.n.as_usize() == module.n()
+            && ks_glwe.is_none_or(|key| key.n == ks_lwe.n),
+        "BDD switching key layout or module degree mismatch"
+    );
+    assert!(
+        scratch.available() >= bdd_key_prepare_tmp_bytes_reference::<BRA, BE, _>(module, other),
+        "bdd_key_prepare: insufficient scratch"
+    );
     res.cbt.prepare(module, &other.cbt, scratch);
 
-    if let Some(key_prep) = &mut res.ks_glwe {
-        if let Some(other) = &other.ks_glwe {
-            module.glwe_switching_key_prepare(key_prep, other, scratch);
-        } else {
-            panic!("incompatible keys: res has Some(ks_glwe) but other has none")
-        }
+    if let (Some(key_prep), Some(key)) = (&mut res.ks_glwe, &other.ks_glwe) {
+        module.glwe_switching_key_prepare(key_prep, key, scratch);
     }
 
     module.glwe_to_lwe_key_prepare(&mut res.ks_lwe, &other.ks_lwe, scratch);

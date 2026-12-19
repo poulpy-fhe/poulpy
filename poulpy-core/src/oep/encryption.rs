@@ -93,16 +93,16 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         P: LWEPlaintextToBackendRef<Self, Rg>,
         S: LWESecretToBackendRef<Self, Rg>;
 
-    /// Scratch bound of [`Self::glwe_encrypt_sk`], [`Self::glwe_encrypt_zero_sk`] and
-    /// [`Self::glwe_encrypt_sk_with_mask`]; may report less than the reference, never less than the body takes.
-    fn glwe_encrypt_sk_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
-    where
-        A: GLWEInfos;
+    /// Scratch for [`Self::glwe_encrypt_zero_sk`] and plaintexts with no more limbs than the result.
+    fn glwe_encrypt_sk_tmp_bytes<A: GLWEInfos>(module: &Module<Self>, infos: &A) -> usize;
+
+    /// Scratch for [`Self::glwe_encrypt_sk`] and [`Self::glwe_encrypt_sk_with_mask`] at any plaintext precision.
+    fn glwe_encrypt_sk_with_plaintext_tmp_bytes<R: GLWEInfos, P: LWEInfos>(module: &Module<Self>, res: &R, pt: &P) -> usize;
 
     /// Reproduces
     /// [`glwe_encrypt_sk_reference`](crate::reference::encryption::GLWEEncryptSkReference::glwe_encrypt_sk_reference)
     /// bit for bit under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within
-    /// [`Self::glwe_encrypt_sk_tmp_bytes`]; free in kernels and scratch use before the wipe.
+    /// [`Self::glwe_encrypt_sk_with_plaintext_tmp_bytes`]; free in kernels and scratch use before the wipe.
     fn glwe_encrypt_sk<R, P, S>(
         module: &Module<Self>,
         res: &mut R,
@@ -134,7 +134,7 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
     /// Reproduces
     /// [`glwe_encrypt_sk_with_mask_reference`](crate::reference::encryption::GLWEEncryptSkReference::glwe_encrypt_sk_with_mask_reference)
     /// bit for bit under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within
-    /// [`Self::glwe_encrypt_sk_tmp_bytes`]; free in kernels and scratch use before the wipe.
+    /// [`Self::glwe_encrypt_sk_with_plaintext_tmp_bytes`]; free in kernels and scratch use before the wipe.
     fn glwe_encrypt_sk_with_mask<R, P, S>(
         module: &Module<Self>,
         res: &mut R,
@@ -493,16 +493,20 @@ pub unsafe trait EncryptionImpl<Rg: Ring = Standard>:
         R: GGLWEToBackendMut<Self, Rg> + SetGaloisElement + GGLWEInfos,
         S: GLWESecretToBackendRef<Self, Rg> + GLWEInfos;
 
-    /// Scratch bound of [`Self::glwe_compressed_encrypt_sk`] and [`Self::glwe_compressed_encrypt_zero_sk`]; may
-    /// report less than the reference, never less than the body takes.
-    fn glwe_compressed_encrypt_sk_tmp_bytes<A>(module: &Module<Self>, infos: &A) -> usize
-    where
-        A: GLWEInfos;
+    /// Scratch for [`Self::glwe_compressed_encrypt_zero_sk`] and plaintexts with no more limbs than the result.
+    fn glwe_compressed_encrypt_sk_tmp_bytes<A: GLWEInfos>(module: &Module<Self>, infos: &A) -> usize;
+
+    /// Scratch for [`Self::glwe_compressed_encrypt_sk`] at any plaintext precision.
+    fn glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes<R: GLWEInfos, P: LWEInfos>(
+        module: &Module<Self>,
+        res: &R,
+        pt: &P,
+    ) -> usize;
 
     /// Reproduces
     /// [`glwe_compressed_encrypt_sk_reference`](crate::reference::encryption::GLWECompressedEncryptSkReference::glwe_compressed_encrypt_sk_reference)
     /// bit for bit under any [`PrepareHint`](poulpy_hal::layouts::PrepareHint), within
-    /// [`Self::glwe_compressed_encrypt_sk_tmp_bytes`]; free in kernels and scratch use before the wipe.
+    /// [`Self::glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes`]; free in kernels and scratch use before the wipe.
     fn glwe_compressed_encrypt_sk<R, P, S>(
         module: &Module<Self>,
         res: &mut R,
@@ -862,6 +866,12 @@ macro_rules! impl_encryption_reference_full {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GLWEEncryptSkReference<$be, $ring>>::glwe_encrypt_sk_tmp_bytes_reference::<A>(module, infos)
         }
 
+    fn glwe_encrypt_sk_with_plaintext_tmp_bytes<R: $crate::layouts::GLWEInfos, P: $crate::layouts::LWEInfos>(
+        module: &::poulpy_hal::layouts::Module<$be>, res: &R, pt: &P,
+    ) -> usize {
+        <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GLWEEncryptSkReference<$be, $ring>>::glwe_encrypt_sk_with_plaintext_tmp_bytes_reference(module, res, pt)
+    }
+
     fn glwe_encrypt_sk<R, P, S>(
         module: &::poulpy_hal::layouts::Module<$be>,
         res: &mut R,
@@ -963,6 +973,12 @@ macro_rules! impl_encryption_reference_full {
         A: $crate::layouts::GLWEInfos {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GLWECompressedEncryptSkReference<$be, $ring>>::glwe_compressed_encrypt_sk_tmp_bytes_reference::<A>(module, infos)
         }
+
+    fn glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes<R: $crate::layouts::GLWEInfos, P: $crate::layouts::LWEInfos>(
+        module: &::poulpy_hal::layouts::Module<$be>, res: &R, pt: &P,
+    ) -> usize {
+        <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GLWECompressedEncryptSkReference<$be, $ring>>::glwe_compressed_encrypt_sk_with_plaintext_tmp_bytes_reference(module, res, pt)
+    }
 
     fn glwe_compressed_encrypt_sk<R, P, S>(
         module: &::poulpy_hal::layouts::Module<$be>,

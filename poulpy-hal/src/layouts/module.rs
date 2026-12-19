@@ -107,6 +107,16 @@ impl Ring for ConjugateInvariant {
     }
 }
 
+/// The binding of a column produced by a public encoder.
+#[cfg(feature = "capture")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EncodedRole {
+    /// Fixed by the evaluation program across inputs and keys.
+    Constant,
+    /// Supplied or recomputed by the verifier for one input.
+    Plaintext,
+}
+
 /// Core trait that every backend (CPU, GPU, FPGA, ...) must implement.
 ///
 /// Defines the word types used for the coefficient domain (`ZnxWord`),
@@ -176,6 +186,20 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     /// Residency of this backend's buffers — [`Host`](crate::layouts::Host)
     /// or [`Device`](crate::layouts::Device).
     type Location: Location;
+
+    /// Declares a public column once after successful encoding, before any
+    /// operation reads or prepares it. A tracing backend can use the role
+    /// to distinguish fixed setup from inputs supplied for this run.
+    /// The default implementation does nothing.
+    #[cfg(feature = "capture")]
+    fn declare_encoded<Rg: Ring>(
+        _module: &Module<Self>,
+        _role: EncodedRole,
+        _base2k: usize,
+        _a: &mut crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        _col: usize,
+    ) {
+    }
 
     /// A [`Source`] of stream zero of `seed` under `prng`, drawn by this backend's implementation of it, which need
     /// not be the PRNG of `module`. HAL implements no PRNG: a backend implements those it draws under, and refuses

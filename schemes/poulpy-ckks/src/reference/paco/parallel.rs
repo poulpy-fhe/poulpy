@@ -32,14 +32,14 @@ use poulpy_hal::{
 use super::{
     bootstrap::paco_bootstrap_branch_validated_into,
     preflight::{
-        branch_schedule, branch_tmp_bytes_validated, checked_branch_shift, encapsulated_input_layout, preflight,
-        validate_encapsulation_key,
+        branch_tmp_bytes_validated, checked_branch_shift, encapsulated_input_layout, preflight, validate_encapsulation_key,
     },
 };
 use crate::layouts::paco::{context::PaCoContext, keyset::PaCoKeys};
 use crate::{
     CKKSCtBounds, GLWEPlaintextMeta, SetCKKSInfos,
-    api::{CKKSAddOps, CKKSCopyOps, CKKSPaCoScalar},
+    api::{CKKSAddOps, CKKSPaCoOps, CKKSPaCoScalar},
+    layouts::validation::paco_branch_schedule,
     layouts::{CKKSCiphertextAlloc, CKKSCiphertextViewMut, PaCoWorker, ScratchArenaTakeCKKSCiphertext},
     oep::CKKSEncodingImpl,
 };
@@ -75,35 +75,48 @@ where
     Dst: GLWEToBackendMut<BE> + CKKSCtBounds + SetCKKSInfos,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
-    if branch.shift == 0 {
-        return paco_bootstrap_branch_validated_into::<BE, F, K, _, _>(
-            module,
-            output,
-            input,
-            context,
-            keys,
-            branch.output_meta,
-            scratch,
-        );
+    let beta = module.ckks_paco_branch_coeff_encodings(input, context, branch.shift, scratch)?;
+    paco_bootstrap_branch_validated_into::<BE, F, K, _, _>(
+        module,
+        output,
+        input,
+        context,
+        keys,
+        &beta,
+        branch.output_meta,
+        scratch,
+    )?;
+    if branch.shift != 0 {
+        module.glwe_rotate_assign(branch.shift, output, scratch);
     }
-
-    {
-        let (mut shifted, mut scratch_rest) = scratch.borrow().take_ckks_ciphertext_like_scratch(input);
-        // Copy first: it normalizes a non-canonical `input` the rotate would truncate.
-        module.ckks_copy(&mut shifted, input, &mut scratch_rest.borrow())?;
-        module.glwe_rotate_assign(-branch.shift, &mut shifted, &mut scratch_rest.borrow());
-        paco_bootstrap_branch_validated_into::<BE, F, K, _, _>(
-            module,
-            output,
-            &shifted,
-            context,
-            keys,
-            branch.output_meta,
-            &mut scratch_rest,
-        )?;
-    }
-    module.glwe_rotate_assign(branch.shift, output, scratch);
     Ok(())
+}
+
+impl<BE: Backend, F: CKKSPaCoScalar> PaCoContext<BE, F> {
+    /// Monomial shifts of the branches, in the order of the four encodings per branch.
+    pub fn branch_shifts(&self, log_sparsity: usize) -> Result<impl ExactSizeIterator<Item = i64>> {
+        let (count, stride) = paco_branch_schedule("PaCoContext::branch_shifts", self.plan(), log_sparsity)?;
+        checked_branch_shift(count - 1, stride)?;
+        Ok((0..count).map(move |branch| (branch * stride) as i64))
+    }
+}
+
+/// Encodes the four public plaintexts of a branch from the structured ciphertext and agreed monomial shift.
+/// See [`CKKSPaCoOps::ckks_paco_branch_coeff_encodings`] for the input to each replay mode.
+/// Size its workspace with [`super::paco_branch_encodings_tmp_bytes`].
+pub fn paco_branch_encodings<BE, F, Src>(
+    module: &Module<BE>,
+    input: &Src,
+    context: &PaCoContext<BE, F>,
+    shift: i64,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<[crate::layouts::CKKSPlaintextOwned<BE>; 4]>
+where
+    BE: crate::oep::CKKSPaCoCoeffEncodingImpl + CKKSEncodingImpl<F> + crate::oep::CKKSCopyImpl + poulpy_core::oep::GLWERotateImpl,
+    Src: GLWEToBackendRef<BE> + CKKSCtBounds,
+    F: CKKSPaCoScalar,
+{
+    BE::ckks_paco_branch_coeff_encodings(module, input, context, shift, scratch)
 }
 
 fn set_recombined_sparsity<BE: Backend, F: CKKSPaCoScalar>(
@@ -136,7 +149,7 @@ where
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
     const OP: &str = "ckks_paco_bootstrap_direct_into";
-    let (kappa, stride) = branch_schedule(OP, context, input.log_sparsity())?;
+    let (kappa, stride) = paco_branch_schedule(OP, context.plan(), input.log_sparsity())?;
     let (output_meta, required_scratch) = preflight(OP, module, output, input, context, keys, false, scratch)?;
     let schedule = ValidatedSchedule {
         kappa,
@@ -248,7 +261,7 @@ where
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
     const OP: &str = "ckks_paco_bootstrap_into";
-    let (kappa, stride) = branch_schedule(OP, context, input.log_sparsity())?;
+    let (kappa, stride) = paco_branch_schedule(OP, context.plan(), input.log_sparsity())?;
     let (output_meta, required_scratch) = preflight(OP, module, output, input, context, keys, true, scratch)?;
     let schedule = ValidatedSchedule {
         kappa,
@@ -283,7 +296,7 @@ where
     Src: GLWEToBackendRef<BE> + CKKSCtBounds + Sync,
 {
     const OP: &str = "ckks_paco_bootstrap_parallel_direct_into";
-    let (kappa, stride) = branch_schedule(OP, context, input.log_sparsity())?;
+    let (kappa, stride) = paco_branch_schedule(OP, context.plan(), input.log_sparsity())?;
     check_worker_degrees(OP, context, workers, kappa)?;
     let (output_meta, required_scratch) = preflight(OP, module, output, input, context, keys, false, scratch)?;
     let schedule = ValidatedSchedule {
@@ -320,10 +333,6 @@ where
     // The caller thread evaluates branch zero while the remaining execution
     // contexts each receive their own Module and scratch arena.
     let background_workers = workers.len().min(schedule.kappa.saturating_sub(1));
-    if background_workers == 0 {
-        return paco_bootstrap_direct_validated_into::<BE, F, K, _>(module, output, input, context, keys, schedule, scratch);
-    }
-
     // Validate every borrowed execution context before any branch can mutate
     // the output or caller scratch. Scratch is queried on the worker's own
     // module because backend handles may have configuration-specific bounds.
@@ -339,6 +348,10 @@ where
             worker_required,
             worker_available,
         );
+    }
+
+    if BE::ORDERED_BRANCHES || background_workers == 0 {
+        return paco_bootstrap_direct_validated_into::<BE, F, K, _>(module, output, input, context, keys, schedule, scratch);
     }
 
     // Per-worker one-slot channels keep peak branch-result storage
@@ -519,7 +532,7 @@ where
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
     const OP: &str = "ckks_paco_bootstrap_parallel_into";
-    let (kappa, stride) = branch_schedule(OP, context, input.log_sparsity())?;
+    let (kappa, stride) = paco_branch_schedule(OP, context.plan(), input.log_sparsity())?;
     check_worker_degrees(OP, context, workers, kappa)?;
     let (output_meta, required_scratch) = preflight(OP, module, output, input, context, keys, true, scratch)?;
     let schedule = ValidatedSchedule {

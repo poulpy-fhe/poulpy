@@ -1,17 +1,17 @@
 use poulpy_hal::{
     api::{
-        ModuleN, ScalarZnxFillDistribution, ScratchArenaTakeScalarZnx, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig,
-        ScratchArenaTakeVecZnxDft, SvpApplyDftToDftAssign, VecZnxAddAssign, VecZnxAddNoise, VecZnxBigAddNoise,
-        VecZnxBigAddSmallAssign, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftApply,
-        VecZnxDftBytesOf, VecZnxDftZero, VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxNormalize,
-        VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxSubAssign, VecZnxSubNegateAssign, VecZnxZero, VmpApplyDftToDft,
+        ModuleN, ScalarZnxFillDistribution, ScratchArenaTakeScalarZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft,
+        SvpApplyDftToDftAssign, VecZnxBigAddNoise, VecZnxBigAddSmallAssign, VecZnxBigBytesOf, VecZnxBigNormalize,
+        VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftBytesOf, VecZnxDftSubAssign, VecZnxDftZero,
+        VecZnxFillUniformSource, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxZero, VmpApplyDftToDft,
         VmpApplyDftToDftTmpBytes,
     },
     layouts::{
         Backend, Module, Ring, ScalarZnxToBackendMut, ScratchArena, Standard, VecZnx, VecZnxBigToBackendMut,
-        VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxToBackendMut, VecZnxToBackendRef,
-        scalar_znx_as_vec_znx_backend_ref_from_mut, vec_znx_backend_ref_from_mut,
+        VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, scalar_znx_as_vec_znx_backend_ref_from_mut,
+        vec_znx_backend_ref_from_mut,
     },
+    sampling::valid_uniform_precision,
     source::Source,
 };
 
@@ -19,6 +19,7 @@ use crate::layouts::operand_degree;
 use crate::{
     GLWEFill, GetDistribution, Noise,
     dist::Distribution,
+    gadget::precision_limbs,
     layouts::{
         Base2K, Degree, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
         prepared::{GLWEPublicKeyPreparedToBackendRef, GLWESecretPreparedToBackendRef},
@@ -74,6 +75,8 @@ pub trait GLWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
     where
         A: GLWEInfos;
 
+    fn glwe_encrypt_sk_with_plaintext_tmp_bytes_reference<R: GLWEInfos, P: LWEInfos>(&self, infos: &R, pt: &P) -> usize;
+
     fn glwe_encrypt_sk_reference<R, P, S>(
         &self,
         res: &mut R,
@@ -111,11 +114,35 @@ pub trait GLWEEncryptSkReference<BE: Backend, Rg: Ring = Standard> {
         S: GLWESecretPreparedToBackendRef<BE, Rg>;
 }
 
+/// Check an ordinary or compressed encryption before taking a mutable view, which clears metadata.
+pub(super) fn glwe_encrypt_sk_checks<BE: Backend, Rg: Ring>(
+    module_n: usize,
+    res: &impl GLWEInfos,
+    pt: Option<&GLWEBackendRef<'_, BE, Rg>>,
+    sk: &impl GLWESecretPreparedToBackendRef<BE, Rg>,
+) {
+    let sk = sk.to_backend_ref();
+    assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
+    operand_degree(module_n, &[res.n(), sk.n(), pt.map_or(res.n(), LWEInfos::n)]);
+    assert!(
+        valid_uniform_precision(res.base2k().as_usize(), res.k().as_usize()),
+        "GLWE encryption requires base2k in 1..=62 and positive precision"
+    );
+    assert!(res.size() <= res.max_size(), "ciphertext precision exceeds storage");
+    if let Some(pt) = pt {
+        assert!(
+            pt.base2k() == res.base2k(),
+            "the plaintext base2k differs from the ciphertext's base2k"
+        );
+        assert!(pt.size() <= pt.max_size(), "plaintext precision exceeds storage");
+    }
+    crate::layouts::assert_secret_set(&sk.dist);
+}
+
 impl<BE: Backend, Rg: Ring> GLWEEncryptSkReference<BE, Rg> for Module<BE>
 where
     Self: Sized
         + ModuleN
-        + VecZnxNormalizeTmpBytes
         + VecZnxBigNormalizeTmpBytes
         + VecZnxIdftApplyTmpBytes
         + VecZnxDftBytesOf
@@ -126,20 +153,22 @@ where
     where
         A: GLWEInfos,
     {
+        self.glwe_encrypt_sk_with_plaintext_tmp_bytes_reference(infos, infos)
+    }
+
+    fn glwe_encrypt_sk_with_plaintext_tmp_bytes_reference<R: GLWEInfos, P: LWEInfos>(&self, infos: &R, pt: &P) -> usize {
         let size: usize = infos.size();
         let n: usize = operand_degree(self.n(), &[infos.n()]);
 
-        let lvl_0: usize = BE::vec_znx_bytes_of(n, 1, size);
-        let lvl_1: usize = BE::vec_znx_bytes_of(n, 1, size);
-        let lvl_2: usize = self.vec_znx_normalize_tmp_bytes().max(
-            self.vec_znx_dft_bytes_of(n, 1, size)
-                + self.vec_znx_big_bytes_of(n, 1, size)
-                + self
-                    .vec_znx_idft_apply_tmp_bytes()
+        let dft = BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, 1, size));
+        let big = BE::scratch_aligned(self.vec_znx_big_bytes_of(n, 1, size.max(pt.size())));
+        let finish = big
+            .checked_add(
+                self.vec_znx_idft_apply_tmp_bytes()
                     .max(self.vec_znx_big_normalize_tmp_bytes()),
-        );
-
-        lvl_0 + lvl_1 + lvl_2
+            )
+            .expect("GLWE encryption scratch overflow");
+        dft.checked_add(dft.max(finish)).expect("GLWE encryption scratch overflow")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -156,40 +185,7 @@ where
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
-        {
-            let res = &mut res.to_backend_mut();
-            let pt_backend = pt.to_backend_ref();
-            let sk_ref = sk.to_backend_ref();
-
-            assert!(
-                res.rank() == sk_ref.rank(),
-                "the ciphertext rank differs from the secret's rank"
-            );
-            operand_degree(self.n(), &[res.n(), sk_ref.n(), pt_backend.n()]);
-            crate::layouts::assert_secret_set(&sk_ref.dist);
-            assert!(
-                scratch.available() >= self.glwe_encrypt_sk_tmp_bytes_reference(res),
-                "scratch.available() < GLWE::encrypt_sk_tmp_bytes"
-            );
-
-            {
-                let mut res_ref = &mut *res;
-                self.glwe_fill_mask_from_source(&mut res_ref, source_xa);
-            }
-            self.glwe_encrypt_sk_internal(
-                res.base2k().into(),
-                res.k().as_usize(),
-                &mut res.data,
-                Some((pt_backend, 0)),
-                sk,
-                source_xe,
-                scratch,
-            );
-            scratch.wipe(self.glwe_encrypt_sk_tmp_bytes_reference(res));
-        }
-        res.set_noise(metadata);
-        res.set_canonical(true);
+        encrypt_sk(self, res, Some(pt.to_backend_ref()), sk, source_xe, Some(source_xa), scratch);
     }
 
     fn glwe_encrypt_zero_sk_reference<R, S>(
@@ -203,39 +199,7 @@ where
         R: GLWEToBackendMut<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
-        {
-            let res = &mut res.to_backend_mut();
-            let sk_ref = sk.to_backend_ref();
-
-            assert!(
-                res.rank() == sk_ref.rank(),
-                "the ciphertext rank differs from the secret's rank"
-            );
-            operand_degree(self.n(), &[res.n(), sk_ref.n()]);
-            crate::layouts::assert_secret_set(&sk_ref.dist);
-            assert!(
-                scratch.available() >= self.glwe_encrypt_sk_tmp_bytes_reference(res),
-                "scratch.available() < GLWE::encrypt_sk_tmp_bytes"
-            );
-
-            {
-                let mut res_ref = &mut *res;
-                self.glwe_fill_mask_from_source(&mut res_ref, source_xa);
-            }
-            self.glwe_encrypt_sk_internal(
-                res.base2k().into(),
-                res.k().as_usize(),
-                &mut res.data,
-                None,
-                sk,
-                source_xe,
-                scratch,
-            );
-            scratch.wipe(self.glwe_encrypt_sk_tmp_bytes_reference(res));
-        }
-        res.set_noise(metadata);
-        res.set_canonical(false);
+        encrypt_sk(self, res, None, sk, source_xe, Some(source_xa), scratch);
     }
 
     fn glwe_encrypt_sk_with_mask_reference<R, P, S>(
@@ -250,37 +214,55 @@ where
         P: GLWEToBackendRef<BE, Rg>,
         S: GLWESecretPreparedToBackendRef<BE, Rg>,
     {
-        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res.to_backend_ref());
-        {
-            let res = &mut res.to_backend_mut();
-            let pt_backend = pt.to_backend_ref();
-            let sk_ref = sk.to_backend_ref();
-
-            assert!(
-                res.rank() == sk_ref.rank(),
-                "the ciphertext rank differs from the secret's rank"
-            );
-            operand_degree(self.n(), &[res.n(), sk_ref.n(), pt_backend.n()]);
-            crate::layouts::assert_secret_set(&sk_ref.dist);
-            assert!(
-                scratch.available() >= self.glwe_encrypt_sk_tmp_bytes_reference(res),
-                "scratch.available() < GLWE::encrypt_sk_tmp_bytes"
-            );
-
-            self.glwe_encrypt_sk_internal(
-                res.base2k().into(),
-                res.k().as_usize(),
-                &mut res.data,
-                Some((pt_backend, 0)),
-                sk,
-                source_xe,
-                scratch,
-            );
-            scratch.wipe(self.glwe_encrypt_sk_tmp_bytes_reference(res));
-        }
-        res.set_noise(metadata);
-        res.set_canonical(true);
+        encrypt_sk(self, res, Some(pt.to_backend_ref()), sk, source_xe, None, scratch);
     }
+}
+
+fn encrypt_sk<BE: Backend, Rg: Ring, R, S>(
+    module: &Module<BE>,
+    res: &mut R,
+    pt: Option<GLWEBackendRef<'_, BE, Rg>>,
+    sk: &S,
+    source_xe: &mut Source,
+    source_xa: Option<&mut Source>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    R: GLWEToBackendMut<BE, Rg>,
+    S: GLWESecretPreparedToBackendRef<BE, Rg>,
+    Module<BE>: GLWEEncryptSkReference<BE, Rg> + GLWEEncryptSkInternal<BE, Rg> + GLWEFill<BE, Rg>,
+{
+    let (metadata, tmp_bytes) = {
+        let res = res.to_backend_ref();
+        glwe_encrypt_sk_checks::<BE, Rg>(module.n(), &res, pt.as_ref(), sk);
+        let metadata = crate::component_noise::fresh_sk_noise(sk.to_backend_ref().dist, &res);
+        let bytes = match &pt {
+            Some(pt) => module.glwe_encrypt_sk_with_plaintext_tmp_bytes_reference(&res, pt),
+            None => module.glwe_encrypt_sk_tmp_bytes_reference(&res),
+        };
+        (metadata, bytes)
+    };
+    assert!(
+        scratch.available() >= tmp_bytes,
+        "scratch.available() < GLWE::encrypt_sk_tmp_bytes"
+    );
+    {
+        let mut res = &mut res.to_backend_mut();
+        if let Some(source) = source_xa {
+            module.glwe_fill_mask_from_source(&mut res, source);
+        }
+        module.glwe_encrypt_sk_internal(
+            res.base2k().into(),
+            res.k().as_usize(),
+            &mut res.data,
+            pt.map(|pt| (pt, 0)),
+            sk,
+            source_xe,
+            scratch,
+        );
+    }
+    scratch.wipe(tmp_bytes);
+    res.set_noise(metadata);
+    res.set_canonical(true);
 }
 
 /// Portable implementation using HAL operations.
@@ -600,24 +582,15 @@ type GLWEEncryptSkPlaintext<'a, BE, Rg> = Option<(GLWEBackendRef<'a, BE, Rg>, us
 
 impl<BE: Backend, Rg: Ring> GLWEEncryptSkInternal<BE, Rg> for Module<BE>
 where
-    Self: ModuleN
-        + VecZnxDftBytesOf
-        + VecZnxBigNormalize<BE, Rg>
-        + VecZnxDftApply<BE, Rg>
+    Self: VecZnxDftApply<BE, Rg>
+        + VecZnxDftZero<BE, Rg>
+        + VecZnxDftSubAssign<BE, Rg>
+        + VecZnxDftAddAssign<BE, Rg>
         + SvpApplyDftToDftAssign<BE, Rg>
         + VecZnxIdftApply<BE, Rg>
-        + VecZnxIdftApplyTmpBytes
-        + VecZnxNormalizeTmpBytes
-        + VecZnxFillUniformSource<BE, Rg>
-        + VecZnxAddAssign<BE, Rg>
-        + VecZnxCopy<BE, Rg>
-        + VecZnxZero<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
-        + VecZnxAddNoise<BE, Rg>
-        + VecZnxNormalize<BE, Rg>
-        + VecZnxSubAssign<BE, Rg>
-        + VecZnxSubNegateAssign<BE, Rg>
-        + VecZnxBigNormalizeTmpBytes,
+        + VecZnxBigAddNoise<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
+        + VecZnxBigNormalize<BE, Rg>,
 {
     fn glwe_encrypt_sk_internal<'pt, S>(
         &self,
@@ -639,90 +612,41 @@ where
             "GLWE encryption expects a full ciphertext with pre-sampled mask columns"
         );
 
-        let size: usize = res.size();
-
-        let scratch_local = scratch.borrow();
-        let (mut c0, scratch_1) = scratch_local.take_vec_znx_scratch(res.n(), 1, size);
-        let (mut ci, scratch_2) = scratch_1.take_vec_znx_scratch(res.n(), 1, size);
-        let mut scratch_2 = scratch_2;
-        self.vec_znx_zero(&mut c0, 0);
-
-        // Keep the body within half of the 2^62 normalization bound. The final noise
-        // addition can use the other half. Only the public shape determines the schedule.
-        let half = 1u64 << (base2k - 1);
-        let mut bound = 0;
-        if let Some((plaintext, 0)) = &pt {
-            self.vec_znx_add_assign(&mut c0, 0, &plaintext.data, 0);
-            if !plaintext.is_canonical() {
-                self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0, 0, &mut scratch_2.borrow());
-            }
-            bound = half;
-        }
-
-        for i in 1..res.cols() {
-            if let Some((pt, col)) = pt.as_ref() {
-                if i == *col {
-                    self.vec_znx_copy(&mut ci, 0, &pt.data, 0);
-                    let ct_ref = vec_znx_backend_ref_from_mut::<BE, Rg>(res);
-                    self.vec_znx_sub_negate_assign(&mut ci, 0, &ct_ref, i);
-                    self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut ci.to_backend_mut(), 0, &mut scratch_2.borrow());
-                } else {
-                    let ct_ref = vec_znx_backend_ref_from_mut::<BE, Rg>(res);
-                    self.vec_znx_copy(&mut ci, 0, &ct_ref, i);
+        // Match the query's live limbs even when the destination has spare capacity.
+        // The DFT reads just this prefix and normalization zeros the remaining body limbs.
+        let size = k.div_ceil(base2k);
+        let n = res.n();
+        let (mut sum, mut work) = scratch.borrow().take_vec_znx_dft_scratch(n, 1, size);
+        self.vec_znx_dft_zero(&mut sum, 0);
+        {
+            let masks = vec_znx_backend_ref_from_mut::<BE, Rg>(res);
+            let (mut product, _) = work.borrow().take_vec_znx_dft_scratch(n, 1, size);
+            for i in 1..res.cols() {
+                self.vec_znx_dft_apply(1, 0, &mut product, 0, &masks, i);
+                self.svp_apply_dft_to_dft_assign(&mut product, 0, &sk.data, i - 1);
+                self.vec_znx_dft_sub_assign(&mut sum, 0, &product.to_backend_ref(), 0);
+                // A GGSW row with the plaintext in mask i contributes -(a_i - m) s_i.
+                if let Some((pt, col)) = &pt
+                    && i == *col
+                {
+                    self.vec_znx_dft_apply(1, 0, &mut product, 0, &pt.data, 0);
+                    self.svp_apply_dft_to_dft_assign(&mut product, 0, &sk.data, i - 1);
+                    self.vec_znx_dft_add_assign(&mut sum, 0, &product.to_backend_ref(), 0);
                 }
-            } else {
-                let ct_ref = vec_znx_backend_ref_from_mut::<BE, Rg>(res);
-                self.vec_znx_copy(&mut ci, 0, &ct_ref, i);
-            }
-
-            {
-                let (mut ci_dft, scratch_3) = scratch_2.borrow().take_vec_znx_dft_scratch(res.n(), 1, size);
-                self.vec_znx_dft_apply(1, 0, &mut ci_dft.to_backend_mut(), 0, &ci.to_backend_ref(), 0);
-                self.svp_apply_dft_to_dft_assign(&mut ci_dft.to_backend_mut(), 0, &sk.data, i - 1);
-                let (mut ci_big, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(res.n(), 1, size);
-                self.vec_znx_idft_apply(
-                    &mut ci_big.to_backend_mut(),
-                    0,
-                    &ci_dft.to_backend_ref(),
-                    0,
-                    &mut scratch_4.borrow(),
-                );
-                self.vec_znx_big_normalize(
-                    &mut ci.to_backend_mut(),
-                    base2k,
-                    size * base2k,
-                    0,
-                    0,
-                    &ci_big.to_backend_ref(),
-                    base2k,
-                    0,
-                    None,
-                    &mut scratch_4.borrow(),
-                );
-            }
-
-            self.vec_znx_sub_assign(&mut c0, 0, &ci.to_backend_ref(), 0);
-            bound += half;
-            if bound > 1 << 61 {
-                self.vec_znx_normalize_assign(base2k, size * base2k, 0, &mut c0, 0, &mut scratch_2.borrow());
-                bound = half;
             }
         }
 
-        // c[0] += e
-        self.vec_znx_add_noise(
-            base2k,
-            k,
-            &mut c0.to_backend_mut(),
-            0,
-            Noise::ENCRYPTION,
-            &source_xe.new_private_seed(),
-        );
-
-        // GGSW rows must be canonical even when the plaintext targets a mask column.
-        if pt.is_some() {
-            self.vec_znx_normalize_assign(base2k, k, 0, &mut c0, 0, &mut scratch_2.borrow());
+        // IDFT zero-extends the product. A low plaintext limb can break a tie
+        // at the result precision, so retain it through the only rounding.
+        let body_size = pt.as_ref().map_or(size, |(pt, _)| size.max(pt.size()));
+        let (mut body, mut tmp) = work.take_vec_znx_big_scratch(n, 1, body_size);
+        self.vec_znx_idft_apply(&mut body, 0, &sum.to_backend_ref(), 0, &mut tmp);
+        self.vec_znx_big_add_noise(base2k, k, &mut body, 0, Noise::ENCRYPTION, &source_xe.new_private_seed());
+        if let Some((pt, 0)) = pt
+            && let Some(live) = precision_limbs::<BE, Rg>(&pt.data, pt.base2k(), pt.k())
+        {
+            self.vec_znx_big_add_small_assign(&mut body, 0, &live, 0);
         }
-        self.vec_znx_copy(res, 0, &c0.to_backend_ref(), 0);
+        self.vec_znx_big_normalize(res, base2k, k, 0, 0, &body.to_backend_ref(), base2k, 0, None, &mut tmp);
     }
 }

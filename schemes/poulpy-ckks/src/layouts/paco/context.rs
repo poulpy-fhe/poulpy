@@ -19,6 +19,8 @@
 //! scheduled alone it is the unfused fast tail — one fused conj-rotate
 //! keyswitch and one μ-mask multiplication ([`PaCoPsiTailMaterial`]).
 
+use crate::api::EncodingHostRole;
+
 use crate::layouts::CKKSPlaintext;
 use std::marker::PhantomData;
 
@@ -31,7 +33,7 @@ use crate::SlotsKind;
 use crate::layouts::paco::factors::{PaCoPsiTail, paco_psi_c2s_factors, paco_stc_factors};
 use crate::{
     GLWEPlaintextMeta, Scale, SlotLayout,
-    api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSPaCoScalar, LinearTransformation},
+    api::{CKKSEncodingOps, CKKSPaCoScalar, LinearTransformation},
     layouts::{CKKSPlaintextAlloc, CKKSScalar},
 };
 
@@ -119,12 +121,8 @@ fn validate_factor_encoding<F: CKKSScalar>(diagonals: &crate::layouts::ComplexDi
 /// host codec stores those coefficients in either `i64` or `i128`, selected
 /// from the semantic plaintext width.
 fn validate_beta_encoding<F: CKKSPaCoScalar>(plan: &PaCoPlan) -> Result<()> {
-    let width = plan
-        .log_delta_bsk()
-        .checked_add(plan.log_beta_budget())
-        .context("PaCo beta plaintext width overflows usize")?;
     let log_delta = plan.log_delta_bsk();
-    let representable = if width <= 63 {
+    let representable = if plan.beta_width() <= 63 {
         F::one().ckks_quantize_i64(log_delta).is_some()
     } else {
         F::one().ckks_quantize(log_delta).is_some()
@@ -139,8 +137,7 @@ fn validate_beta_encoding<F: CKKSPaCoScalar>(plan: &PaCoPlan) -> Result<()> {
 impl<BE: Backend, F> PaCoContext<BE, F> {
     /// Compiles the PaCo linear transformations for `plan`.
     ///
-    /// `module` must have ring degree `plan.n()`, and `base2k` must be
-    /// non-zero. Each factor is encoded at the scale and plaintext budget
+    /// `module` must serve degree `plan.n()`, and `base2k` must be in `1..=63`. Each factor is encoded at the scale and plaintext budget
     /// carried by its [`PaCoDFTPlan`]. Compilation performs host-side matrix
     /// generation once, then stages each diagonal through `scratch` for
     /// backend-native slot encoding.
@@ -154,18 +151,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
         Module<BE>: CKKSPlaintextAlloc<BE> + CKKSEncodingOps<BE, F>,
         F: CKKSPaCoScalar,
     {
-        plan.check_evaluation().context("invalid PaCo evaluation plan")?;
-        ensure!(
-            plan.n() <= module.n(),
-            "PaCo plan degree {} exceeds the module degree {}",
-            plan.n(),
-            module.n()
-        );
-        ensure!(
-            (1..=63).contains(&base2k.as_usize()),
-            "PaCo base2k must be in [1, 63], got {}",
-            base2k,
-        );
+        crate::layouts::validation::validate_paco_encoding(module, &plan, base2k)?;
         ensure!(
             plan.log_q() < F::MANTISSA_BITS,
             "PaCo log_q={} requires exact integer support beyond the {}-bit mantissa of the selected scalar",
@@ -190,7 +176,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                 .log_delta()
                 .checked_add(dft.log_budget())
                 .context("PaCo factor torus width overflows usize")?;
-            crate::encoding::ckks_linear_transformation_encode_from_diagonals(
+            crate::encoding::encode_diagonals_with_role(
                 module,
                 base2k,
                 crate::CoeffsMeta {
@@ -206,6 +192,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                 diagonals,
                 poulpy_core::layouts::LinearTransformationStrategy::Bsgs { giant_step },
                 false,
+                crate::api::EncodingRole::CONSTANT,
                 scratch,
             )
             .context("cannot encode PaCo linear-transformation factor")
@@ -282,7 +269,7 @@ impl<BE: Backend, F> PaCoContext<BE, F> {
                     slot_layout: SlotLayout::Full,
                 })?;
                 module
-                    .ckks_encode_slots_host_into(&mut pt, &re, &im, scratch)
+                    .ckks_encode_all_slots_host_with_role(&mut pt, &re, &im, crate::api::EncodingRole::CONSTANT, scratch)
                     .context("cannot encode the PaCo ψ mask plaintext")?;
                 PaCoPsiTailMaterial::Mask {
                     mu: pt,

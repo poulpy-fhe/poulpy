@@ -8,7 +8,7 @@ use crate::Scale;
 use poulpy_core::layouts::GLWEPlaintextInfos;
 use poulpy_core::{
     GLWEFill,
-    layouts::{Diagonals, GLWELayout, IntPolyInfos, LWEInfos, LinearTransformationStrategy},
+    layouts::{Diagonals, GLWELayout, IntPolyInfos, LWEInfos, LinearTransformationStrategy, SetK},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard, ZnxView};
 
@@ -387,7 +387,11 @@ where
     Module<BR>: GLWEFill<BR>,
     Module<BT>: GLWEFill<BT>,
 {
-    for order in [PaCoSlotOrder::Natural, PaCoSlotOrder::BitRevLow] {
+    for (order, lazy) in [
+        (PaCoSlotOrder::Natural, false),
+        (PaCoSlotOrder::BitRevLow, false),
+        (PaCoSlotOrder::Natural, true),
+    ] {
         let plan = PaCoPlan::new(params.log_n(), 2, 2, 17)
             .unwrap()
             .with_evaluation(
@@ -412,8 +416,15 @@ where
                 slot_layout: SlotLayout::Full,
             },
         };
-        let cr = fixture_ciphertext(module_ref, &layout, 72);
-        let ct = fixture_ciphertext(module_test, &layout, 72);
+        // One extra bit before narrowing makes every odd coefficient a half-unit tie.
+        let mut source = layout;
+        if lazy {
+            source.glwe_layout.k = 18usize.into();
+        }
+        let mut cr = fixture_ciphertext(module_ref, &source, 72);
+        let mut ct = fixture_ciphertext(module_test, &source, 72);
+        cr.set_k(layout.k());
+        ct.set_k(layout.k());
         let sr = snapshot::<BR, _, Standard>(&cr);
         let st = snapshot::<BT, _, Standard>(&ct);
         let ctx_r = paco_context::<BR, F>(module_ref, params, &plan);

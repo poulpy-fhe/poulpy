@@ -506,8 +506,9 @@ pub fn test_circuit_bootstrapping_to_constant<
 /// Each refusal of the key encryption, on its full query poisoned and once one byte short, before any scratch write
 /// or draw: an LWE secret of another dimension than the blind rotation key, a GLWE secret of another degree than the
 /// blind rotation, automorphism and tensor keys, then of another rank than each key, an unset GLWE secret, an LWE
-/// secret of a distribution other than binary; then an automorphism key of another Galois element than its entry's,
-/// refused by `read_from` before that key is read and by `write_to` before any write.
+/// secret of a distribution other than binary, mismatched module degree or sub-key layouts. An automorphism key
+/// with another Galois element than its entry's is refused by `read_from` before reading the key and by `write_to`
+/// before any write.
 pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
     BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + poulpy_hal::oep::HalModuleImpl,
     BRA: BlindRotationAlgo,
@@ -524,6 +525,7 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
 {
     let n = module.n();
     let half = poulpy_hal::layouts::Module::<BE>::new((n / 2) as u64);
+    let wide = poulpy_hal::layouts::Module::<BE>::new((2 * n) as u64);
     let shaped = |n: [usize; 3], rank: [usize; 3]| CircuitBootstrappingKeyLayout {
         brk_layout: BlindRotationKeyLayout {
             n_glwe: n[0].into(),
@@ -566,16 +568,20 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
     module.glwe_secret_fill_ternary_prob(&mut sk_full, 0.5, &mut half.source([4u8; 32]));
     let sk_half: GLWESecret<AlignedBuf, i64> = half.glwe_secret_alloc(1_usize.into());
     let refusals = [
-        "the LWE secret dimension differs from the blind rotation key's",
-        "the GLWE secret degree differs from the blind rotation key's",
+        "the key count differs from the LWE secret dimension",
+        "operand degrees differ",
         "the GLWE secret degree differs from the automorphism key's",
         "the GLWE secret degree differs from the tensor key's",
-        "the GLWE secret rank differs from the blind rotation key's",
+        "the GLWE secret rank differs from the key rank",
         "the GLWE secret rank differs from the tensor key's",
         "the GLWE secret rank differs from the automorphism key's",
         "glwe secret distribution is NONE (have you prepared the key?)",
         "invalid GLWESecret distribution: must be BinaryBlock, BinaryFixed or BinaryProb (or ZERO for debugging)",
         "circuit_bootstrapping_key_encrypt_sk: insufficient scratch",
+        "operand degrees differ",
+        "blind rotation key layouts differ",
+        "blind rotation key digit width differs from its radix",
+        "invalid automorphism key element or layout",
     ];
     for (case, message) in refusals.into_iter().enumerate() {
         let infos = match case {
@@ -589,10 +595,31 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
         let sk_lwe = sk_lwe(if case == 0 { 9 } else { 8 }, case != 8);
         let sk_glwe = match case {
             1 => &sk_half,
-            0 | 2..=7 => &sk_unset,
+            7 => &sk_unset,
             _ => &sk_full,
         };
         let mut res: CircuitBootstrappingKey<AlignedBuf, BRA, i64> = CircuitBootstrappingKey::alloc_from_infos(module, &infos);
+        let module = if case == 10 { &wide } else { module };
+        if case == 11 {
+            let mut row = infos.brk_layout;
+            row.k_aux = 19usize.into();
+            res.brk.keys_mut()[3] = module.ggsw_alloc_from_infos(&row);
+        }
+        if case == 12 {
+            let mut row = infos.brk_layout.ggsw_layout();
+            row.k_digit = 12usize.into();
+            for entry in res.brk.keys_mut() {
+                *entry = module.ggsw_alloc_from_infos(&row);
+            }
+        }
+        if case == 13 {
+            let mut row = infos.atk_layout;
+            row.k_aux = 19usize.into();
+            let p = *res.atk.keys().max().unwrap();
+            let key = res.atk.get_mut(&p).unwrap();
+            *key = module.glwe_automorphism_key_alloc_from_infos(&row);
+            key.set_p(p);
+        }
         let bytes = |key: &CircuitBootstrappingKey<AlignedBuf, BRA, i64>| {
             let mut out = Vec::new();
             key.write_to(&mut out).unwrap();

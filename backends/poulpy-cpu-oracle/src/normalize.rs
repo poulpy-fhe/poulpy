@@ -11,7 +11,10 @@ fn integer(size: usize, base2k: usize, mut source: impl FnMut(usize) -> i128) ->
 }
 
 /// `value / 2^drop` rounded to the nearest integer, ties to the even one.
-fn round_ties_even(value: IBig, drop: usize) -> IBig {
+pub fn round_ties_even(value: IBig, drop: usize) -> IBig {
+    if drop == 0 {
+        return value;
+    }
     let floor = &value >> drop;
     let rem = value - (&floor << drop);
     let half = IBig::ONE << (drop - 1);
@@ -31,18 +34,32 @@ fn digits(
     offset: i64,
     mut output: impl FnMut(usize, i64),
 ) {
-    assert!((1..=64).contains(&base2k));
-    assert!(k <= size * base2k);
+    assert_digit_layout(size, base2k, k);
     let shift = k as i128 + offset as i128 - source_bits as i128;
     // Bound extreme offsets before constructing an arbitrarily large integer.
     if shift >= k as i128 || -shift > source_bits as i128 + 128 {
-        value = IBig::ZERO;
+        (0..size).for_each(|j| output(j, 0));
+        return;
     } else if shift >= 0 {
         value <<= shift as usize;
     } else {
         let drop = (-shift) as usize;
         value = round_ties_even(value, drop);
     }
+    write_centered_digits(value, size, base2k, k, output);
+}
+
+/// Writes the centered radix limbs of a coefficient rounded to precision `k`, including its trailing padding.
+pub fn centered_digits(value: IBig, size: usize, base2k: usize, k: usize, output: impl FnMut(usize, i64)) {
+    assert_digit_layout(size, base2k, k);
+    write_centered_digits(value, size, base2k, k, output);
+}
+
+fn assert_digit_layout(size: usize, base2k: usize, k: usize) {
+    assert!((1..=64).contains(&base2k) && k.div_ceil(base2k) <= size);
+}
+
+fn write_centered_digits(mut value: IBig, size: usize, base2k: usize, k: usize, mut output: impl FnMut(usize, i64)) {
     let active = k.div_ceil(base2k);
     let padding = active * base2k - k;
     value <<= padding;
@@ -128,6 +145,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extreme_offset_still_validates_digit_layout() {
+        for (size, radix, precision) in [(1, 0, 0), (1, 65, 1), (1, 8, 9)] {
+            assert!(
+                std::panic::catch_unwind(|| {
+                    digits(IBig::ONE, 8, size, radix, precision, i64::MAX, |_, _| {});
+                })
+                .is_err()
+            );
+        }
+    }
 
     fn normalize_digits(input: &[i128], input_base: usize, base: usize, k: usize, offset: i64) -> Vec<i64> {
         let mut output = vec![99; 3];

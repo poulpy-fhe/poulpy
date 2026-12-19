@@ -24,7 +24,8 @@ where
     Module<BE>: VecZnxNormalizeAssign<BE> + VecZnxNormalizeTmpBytes + VecZnxRotateAssign<BE> + VecZnxRotateAssignTmpBytes,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    assert!(f.len() <= module.n());
+    res.check_layout(module.n());
+    assert!(!f.is_empty() && f.len() <= module.n(), "invalid lookup table sample count");
 
     let base2k: usize = res.base2k.into();
 
@@ -118,6 +119,14 @@ where
 
     for a in res.data.iter_mut() {
         let mut a_data = <VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendMut<BE>>::to_backend_mut(a.data_mut());
+        #[cfg(feature = "capture")]
+        BE::declare_encoded(
+            module,
+            poulpy_hal::layouts::EncodedRole::Constant,
+            res.base2k.into(),
+            &mut a_data,
+            0,
+        );
         module.vec_znx_normalize_assign(res.base2k.into(), res.k.as_usize(), 0, &mut a_data, 0, &mut scratch.borrow());
     }
 

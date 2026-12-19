@@ -26,9 +26,9 @@ pub trait BlindRotationKeyEncryptSk<BRA: BlindRotationAlgo, BE: Backend> {
     ///
     /// # Panics
     ///
-    /// If the key count differs from the dimension of `sk_lwe`, the rank of
-    /// `sk_glwe` from the key rank, or `sk_lwe` has another distribution;
-    /// `res` and the sources are then untouched.
+    /// Before declaring a coefficient, writing scratch, changing `res` or drawing from
+    /// the sources, rejects an empty or mismatched key, a secret of the wrong shape or
+    /// distribution, invalid mask precision, an unset GLWE secret or a short arena.
     #[allow(clippy::too_many_arguments)]
     fn blind_rotation_key_encrypt_sk<S0, S1>(
         &self,

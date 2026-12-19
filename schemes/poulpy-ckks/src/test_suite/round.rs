@@ -455,3 +455,59 @@ where
     }
     Ok(())
 }
+
+/// Compare both correction paths and inspect both scratch columns before reuse.
+pub fn test_shaping_observer<B, R>(module: &poulpy_hal::layouts::Module<B>)
+where
+    B: crate::oep::CKKSShapedRoundingObserveImpl<R>
+        + poulpy_hal::layouts::Backend<ZnxWord = i64, OwnedBuf = poulpy_hal::AlignedBuf>,
+    R: poulpy_hal::layouts::Ring,
+    for<'a> B::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+{
+    use poulpy_hal::layouts::{ZnxView, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref};
+    let profile = ShapingProfile::<R>::try_new(&ShapingUnit::U4_10.layout(2).unwrap()).unwrap();
+    let n = module.n();
+    let alloc = |size| vec_znx_alloc_zeroed::<B, R>(n, 1, size);
+    let mut low = alloc(1);
+    for (i, x) in low.at_mut(0, 0).iter_mut().enumerate() {
+        *x = (i as i64 * 29) % 127 - 64;
+    }
+    low.at_mut(0, 0)[0] = i64::MAX;
+    let input = low.raw().to_vec();
+    for lambda in [1, 8, profile.max_pass_bits()] {
+        let mut h = vec![0; n];
+        let mut gh = vec![0; n];
+        profile.shaped_multiple_host(lambda, &input, &mut h, &mut gh);
+        let [(mut plain, mut tmp), (mut observed, mut scratch)] = [(); 2].map(|()| (alloc(2), alloc(1)));
+        B::ckks_shaped_round_correction(
+            module,
+            &mut vec_znx_backend_mut::<B, R>(&mut plain),
+            &mut vec_znx_backend_mut::<B, R>(&mut tmp),
+            &vec_znx_backend_ref::<B, R>(&low),
+            &profile,
+            lambda,
+        );
+        assert_eq!(low.raw(), input);
+        let mut count = 0;
+        B::ckks_shaped_round_observe(
+            module,
+            &mut vec_znx_backend_mut::<B, R>(&mut observed),
+            &mut vec_znx_backend_mut::<B, R>(&mut scratch),
+            &vec_znx_backend_ref::<B, R>(&low),
+            &profile,
+            lambda,
+            |a, b| {
+                count += 1;
+                assert_eq!(a.at(0, 0), h);
+                assert_eq!(b.at(0, 0), gh);
+            },
+        );
+        assert_eq!(count, 1);
+        assert_eq!(low.raw(), input);
+        assert_eq!(observed.raw(), plain.raw());
+        for ((&c, &product), &out) in input.iter().zip(&gh).zip(observed.at(0, 0)) {
+            assert_eq!(i128::from(out), (i128::from(c) - i128::from(product)) >> lambda);
+        }
+        assert_eq!(scratch.raw(), tmp.raw());
+    }
+}
