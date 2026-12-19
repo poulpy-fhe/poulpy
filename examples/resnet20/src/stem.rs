@@ -177,7 +177,7 @@ mod tests {
             stride: 1,
             padding: 1,
         };
-        let mut source = Source::new([7; 32]);
+        let mut source = Source::from_prng::<poulpy_cpu_portable::ChaCha8>([7; 32]);
         let tensor = integers(input.len(), &mut source);
         // Multiples of 4, so that every division of `terms` is exact.
         let weights: Vec<f64> = integers(output.channels() * input.channels() * 9, &mut source)

@@ -91,9 +91,9 @@ pub fn test_gglwe_switching_key_external_product<BE: crate::test_suite::noise::T
 
                 let mut pt_rgsw: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
 
-                let mut source_xs: Source = Source::new([0u8; 32]);
-                let mut source_xe: Source = Source::new([0u8; 32]);
-                let mut source_xa: Source = Source::new([0u8; 32]);
+                let mut source_xs: Source = module.source([0u8; 32]);
+                let mut source_xe: Source = module.source([0u8; 32]);
+                let mut source_xa: Source = module.source([0u8; 32]);
 
                 let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                     (module).glwe_switching_key_encrypt_sk_tmp_bytes(&gglwe_in_infos)
@@ -259,9 +259,9 @@ pub fn test_gglwe_switching_key_external_product_assign<BE: crate::test_suite::n
 
                 let mut pt_rgsw: ScalarZnx<BE::OwnedBuf, BE::ZnxWord> = module.scalar_znx_alloc(module.n(), 1);
 
-                let mut source_xs: Source = Source::new([0u8; 32]);
-                let mut source_xe: Source = Source::new([0u8; 32]);
-                let mut source_xa: Source = Source::new([0u8; 32]);
+                let mut source_xs: Source = module.source([0u8; 32]);
+                let mut source_xe: Source = module.source([0u8; 32]);
+                let mut source_xa: Source = module.source([0u8; 32]);
 
                 let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                     (module).glwe_switching_key_encrypt_sk_tmp_bytes(&gglwe_out_infos)

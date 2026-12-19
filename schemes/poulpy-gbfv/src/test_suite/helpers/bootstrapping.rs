@@ -170,9 +170,9 @@ where
                         self,
                         sk,
                         layout,
-                        &mut SeedRole::SparseSecret.source(tag),
-                        &mut SeedRole::AutomorphismKeyError.source(tag),
-                        &mut SeedRole::AutomorphismKeyMask.source(tag),
+                        &mut SeedRole::SparseSecret.source(self, tag),
+                        &mut SeedRole::AutomorphismKeyError.source(self, tag),
+                        &mut SeedRole::AutomorphismKeyMask.source(self, tag),
                         scratch,
                     )
                     .unwrap(),
@@ -336,7 +336,7 @@ where
     /// the keys under it, returned unprepared: the set a client sends to the backend that evaluates.
     pub(crate) fn key_set(&mut self, module: &Module<BE>, seed: u8) -> GBFVBootstrappingKeys<BE::OwnedBuf, BE::ZnxWord> {
         let mut raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&self.layout);
-        module.glwe_secret_fill_ternary_hw(&mut raw, self.dense_h, &mut SeedRole::Secret.source(seed));
+        module.glwe_secret_fill_ternary_hw(&mut raw, self.dense_h, &mut SeedRole::Secret.source(module, seed));
         let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(&self.layout);
         module.glwe_secret_prepare(&mut sk, &raw);
         self.sk = Some(sk);
@@ -436,7 +436,7 @@ where
             &pt,
             &self.t_prepared(module, pt.encoded_k()),
             self.sk(),
-            &mut EncryptionSources::new(seed),
+            &mut EncryptionSources::new(module, seed),
         );
         ct.set_ptxt_mod_id(self.moduli.t().id());
         ct

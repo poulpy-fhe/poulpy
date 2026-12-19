@@ -41,9 +41,9 @@ where
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
 
-    let a = sample_uniform::<F>(slots, -0.8, 0.8, 0x11);
+    let a = sample_uniform::<F, _>(module, slots, -0.8, 0.8, 0x11);
     // Goldschmidt domain.
-    let b = sample_uniform::<F>(slots, 0.5, 1.5, 0x22);
+    let b = sample_uniform::<F, _>(module, slots, 0.5, 1.5, 0x22);
     let im = vec![F::zero(); slots];
     let want: Vec<F> = a.iter().zip(&b).map(|(&av, &bv)| av / bv).collect();
 
@@ -109,7 +109,7 @@ where
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
 
     // x is the initial rsqrt estimate.
-    let x = sample_uniform::<F>(slots, 0.9, 1.1, 0x33);
+    let x = sample_uniform::<F, _>(module, slots, 0.9, 1.1, 0x33);
     let x_half: Vec<F> = x.iter().map(|&v| v * F::from_f64(0.5).unwrap()).collect();
     let im = vec![F::zero(); slots];
     let want: Vec<F> = x.iter().map(|&v| v.sqrt()).collect();

@@ -91,9 +91,9 @@ pub fn test_gglwe_switching_key_keyswitch<BE: crate::test_suite::noise::TestBack
                     let mut gglwe_s0s2: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
                         module.glwe_switching_key_alloc_from_infos(&gglwe_s0s2_infos);
 
-                    let mut source_xs: Source = Source::new([0u8; 32]);
-                    let mut source_xe: Source = Source::new([0u8; 32]);
-                    let mut source_xa: Source = Source::new([0u8; 32]);
+                    let mut source_xs: Source = module.source([0u8; 32]);
+                    let mut source_xe: Source = module.source([0u8; 32]);
+                    let mut source_xa: Source = module.source([0u8; 32]);
 
                     let mut scratch_enc: ScratchOwned<BE> = ScratchOwned::alloc(
                         (module).glwe_switching_key_encrypt_sk_tmp_bytes(&gglwe_s0s1_infos)
@@ -247,9 +247,9 @@ pub fn test_gglwe_switching_key_keyswitch_assign<BE: crate::test_suite::noise::T
                 let mut gglwe_s1s2: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
                     module.glwe_switching_key_alloc_from_infos(&gglwe_s1s2_infos);
 
-                let mut source_xs: Source = Source::new([0u8; 32]);
-                let mut source_xe: Source = Source::new([0u8; 32]);
-                let mut source_xa: Source = Source::new([0u8; 32]);
+                let mut source_xs: Source = module.source([0u8; 32]);
+                let mut source_xe: Source = module.source([0u8; 32]);
+                let mut source_xa: Source = module.source([0u8; 32]);
 
                 let mut scratch_enc: ScratchOwned<BE> = ScratchOwned::alloc(
                     (module).glwe_switching_key_encrypt_sk_tmp_bytes(&gglwe_s0s1_infos)
@@ -416,9 +416,9 @@ pub fn test_gglwe_switching_key_keyswitch_own_layout<BE: crate::test_suite::nois
                 .max(module.gglwe_copy_tmp_bytes(&res_layout, &layout))
                 .max(module.gglwe_noise_tmp_bytes(&res_layout)),
         );
-        let mut source_xs: Source = Source::new([1u8; 32]);
-        let mut source_xe: Source = Source::new([2u8; 32]);
-        let mut source_xa: Source = Source::new([3u8; 32]);
+        let mut source_xs: Source = module.source([1u8; 32]);
+        let mut source_xe: Source = module.source([2u8; 32]);
+        let mut source_xa: Source = module.source([3u8; 32]);
         let mut sks: Vec<GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg>> =
             (0..3).map(|_| module.glwe_secret_alloc(rank.into())).collect();
         for sk in sks.iter_mut() {

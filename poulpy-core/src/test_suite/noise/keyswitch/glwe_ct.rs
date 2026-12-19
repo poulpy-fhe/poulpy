@@ -86,9 +86,9 @@ where
                 let mut pt_out: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> =
                     module.glwe_plaintext_alloc_from_infos(&glwe_out_infos);
 
-                let mut source_xs: Source = Source::new([0u8; 32]);
-                let mut source_xe: Source = Source::new([0u8; 32]);
-                let mut source_xa: Source = Source::new([0u8; 32]);
+                let mut source_xs: Source = module.source([0u8; 32]);
+                let mut source_xe: Source = module.source([0u8; 32]);
+                let mut source_xa: Source = module.source([0u8; 32]);
 
                 module.vec_znx_fill_uniform_source(
                     pt_in.base2k().into(),
@@ -235,9 +235,9 @@ pub fn test_glwe_keyswitch_assign<BE: crate::test_suite::noise::TestBackend<Rg>,
             let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> =
                 module.glwe_plaintext_alloc_from_infos(&glwe_out_infos);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             module.vec_znx_fill_uniform_source(
                 pt_want.base2k().into(),

@@ -144,7 +144,7 @@ mod tests {
 
     /// Runs the convolution of `weights`, or of random integers, on a tensor of random integers, and checks it exactly.
     fn check(input: &CoeffLayout, output: &CoeffLayout, window: Window, weights: Option<Vec<f64>>) {
-        let mut source = Source::new([7u8; 32]);
+        let mut source = Source::from_prng::<poulpy_cpu_portable::ChaCha8>([7u8; 32]);
         let tensor = integers(input.len(), &mut source);
         let dense = output.channels() * input.channels() * window.kernel * window.kernel;
         let weights = weights.unwrap_or_else(|| integers(dense, &mut source));

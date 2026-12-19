@@ -34,6 +34,7 @@ pub fn test_blind_rotation<BRA: BlindRotationAlgo, M, BE: Backend<OwnedBuf = Ali
 where
     M: GGSWAlloc
         + ModuleN
+        + poulpy_hal::api::ModuleSource
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GLWEAlloc
         + GLWEPlaintextAlloc
@@ -70,9 +71,9 @@ where
 
     let message_modulus: usize = 1 << log_message_modulus;
 
-    let mut source_xs: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([2u8; 32]);
-    let mut source_xa: Source = Source::new([1u8; 32]);
+    let mut source_xs: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([2u8; 32]);
+    let mut source_xa: Source = module.source([1u8; 32]);
 
     let brk_infos = BlindRotationKeyLayout {
         n_glwe: n_glwe.into(),

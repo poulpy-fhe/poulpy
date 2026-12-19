@@ -341,6 +341,18 @@ where
     }
 }
 
+impl<F: DFTFamily> poulpy_hal::oep::HalSamplingPrngs for Oracle<F> {
+    fn prepare_prng_id(id: PRNGId) {
+        match id {
+            PRNGId::ChaCha8 => <Self as HalSamplingImpl<crate::ChaCha8>>::prepare_module_prng(),
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ PRNGId::Poseidon2 => poulpy_hal::prng::refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
+            PRNGId::Poseidon2 => <Self as HalSamplingImpl<crate::Poseidon2>>::prepare_module_prng(),
+        }
+    }
+}
+
 // Safety: the oracle draws by the sampling laws and writes only the selected column and the limbs below the
 // precision, after the checks every sampler makes.
 unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Oracle<F> {

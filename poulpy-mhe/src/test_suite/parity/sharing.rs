@@ -4,7 +4,7 @@ use poulpy_core::{
     layouts::{GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::{layouts::Module, source::Source};
+use poulpy_hal::layouts::Module;
 
 use super::{
     ParityBackend, ReferenceBackend, Snapshot, fixture_secrets, keyswitch::ciphertext, poison_glwe, poison_glwe_compressed,
@@ -56,8 +56,8 @@ where
         let dst = if i == 0 { &mut acc } else { &mut public };
         poison_glwe::<BE, _>(&mut dst.inner);
         poison_glwe::<BE, _>(mask);
-        let mut source_xm = Source::new([60 + i as u8; 32]);
-        let mut source_smudge = Source::new([90 + i as u8; 32]);
+        let mut source_xm = module.source([60 + i as u8; 32]);
+        let mut source_smudge = module.source([90 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_enc_to_share_share_gen_tmp_bytes(ct), |scratch| {
             module.mhe_glwe_enc_to_share_share_gen(dst, mask, ct, sk, flood, &mut source_xm, &mut source_smudge, scratch)
         });
@@ -94,7 +94,7 @@ where
     let (secrets_ref, secrets_test) = fixture_secrets(module_ref, module_test, RANK, 100);
     let (shares_ref, shares_test): (Vec<_>, Vec<_>) = (0..PARTIES)
         .map(|i| {
-            let data = bounded_integers(module_ref.n(), K.as_usize(), [70 + i as u8; 32]);
+            let data = bounded_integers(module_ref, module_ref.n(), K.as_usize(), [70 + i as u8; 32]);
             let share = integer_plaintext(module_ref, &in_layout, &data);
             let mut copy = module_test.glwe_plaintext_alloc_from_infos(&in_layout);
             share.transfer_into(&mut copy);
@@ -123,7 +123,7 @@ where
     for (i, (sk, secret)) in secrets.iter().zip(shares).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         poison_glwe_compressed::<BE, _>(&mut dst.inner);
-        let mut source_xe = Source::new([80 + i as u8; 32]);
+        let mut source_xe = module.source([80 + i as u8; 32]);
         with_scratch::<BE, _>(
             module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(out_layout, in_layout),
             |scratch| module.mhe_glwe_share_to_enc_share_gen(dst, secret, sk, SEEDS[0].into(), &mut source_xe, scratch),

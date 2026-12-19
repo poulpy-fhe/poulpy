@@ -40,7 +40,7 @@ Host-visible code should construct `HostBytesBackend` views directly through bac
 
 #### Core Layouts
 
-- `Module`: stores backend-specific precomputations such as DFT tables and handles, and the PRNG its sampling operations draw under (`Module::prng()`, `ChaCha8` unless built with `Module::with_prng`).
+- `Module` owns the backend handle, transform tables and the PRNG choices for source streams and coefficient sampling.
 - `ScalarZnx`: front-end scalar polynomial layout, mainly used for secrets and small plaintexts. Generic code typically consumes it through `ScalarZnxToBackendRef<BE>` / `ScalarZnxToBackendMut<BE>`.
 - `VecZnx`: front-end vector-of-polynomials layout used for LWE/GLWE plaintexts and ciphertexts. Precision is represented by limbs in base `2^k`. Generic execution uses `VecZnxBackendRef` / `VecZnxBackendMut` via `VecZnxToBackendRef<BE>` / `VecZnxToBackendMut<BE>`.
 - `MatZnx`: front-end matrix-of-polynomials layout, used for GGLWE and GGSW-style objects. Generic backends consume it through `MatZnxToBackendRef<BE>` / `MatZnxToBackendMut<BE>`.
@@ -92,11 +92,35 @@ Pass `None` before scratch to normalize without requesting a witness. A witnesse
 
 ### **poulpy-hal/prng** and **poulpy-hal/sampling**
 
-`sampling` defines secret distributions and noise laws, with entry checks in `Distribution::check_fill` and `Noise::check_add`. The `api` documentation specifies the draws for a given PRNG, seed, law and degree. `prng` provides the `PRNG` trait and the `ChaCha8` implementation. Its `STREAM_CHUNK` constant counts the coefficients served by one stream in a full chunk.
+A `Source` draws seed bytes. A sampler expands a seed into coefficients. HAL names the generators with `PRNGId`, and the backend implements their streams. `STREAM_CHUNK` counts the coefficients served by one full chunk.
 
-HAL names each PRNG by its `PRNGId`. `PRNGId::Poseidon2` identifies width-12 Poseidon2 over the Goldilocks field. The CPU backends and oracle provide it with the optional `enable-poseidon2` feature. By default they use ChaCha8 and omit Plonky3. The portable backend and oracle share Plonky3's permutation and constants. Parity checks cover stream construction and sampling. The GPU currently has device kernels only for ChaCha8. `Module::with_prng` checks `HalSamplingImpl::MODULE_SUPPORTED` and calls `prepare_prng` to build any tables the backend needs. Unsupported IDs in generic dispatch are refused with `prng::refuse_prng`.
+| Choice | Applies to |
+|---|---|
+| `module.prng()` | The default stream opened by `module.source(seed)` |
+| `module.sampling_prngs().uniform` | Fresh uniform coefficients, including mask columns |
+| `module.sampling_prngs().noise` | Narrow and wide noise draws, including flooding |
+| `module.sampling_prngs().secret` | Distribution draws for long-lived and ephemeral secrets |
 
-`Source::new` and the child returned by `Source::branch` use ChaCha8. `Source::from_prng` opens stream zero of a seed under a `PRNG + Send + Sync + UnwindSafe + RefUnwindSafe` whose implementation erases its state on drop.
+`PRNGId::Poseidon2` identifies width-12 Poseidon2 over the Goldilocks field. The CPU backends and oracle provide it with the optional `enable-poseidon2` feature. By default they use ChaCha8 and omit Plonky3. The portable backend and oracle share Plonky3's permutation and constants. Parity checks cover stream construction and sampling. The GPU currently has device kernels only for ChaCha8.
+
+`Module::new(n)` uses ChaCha8 throughout. `Module::with_prng::<P>(n)` selects one generator for all four choices. Use `with_sampling_prngs` to keep the default ChaCha8 source, or `with_prngs(n, source_id, sampling)` to select the source independently. For example, a backend supporting both generators can draw private coefficients under Poseidon2 while preserving the default seed stream and uniform masks.
+
+```rust,ignore
+use poulpy_hal::prng::{PRNGId, SamplingPrngs};
+
+let sampling = SamplingPrngs {
+    uniform: PRNGId::ChaCha8,
+    noise: PRNGId::Poseidon2,
+    secret: PRNGId::Poseidon2,
+};
+let module = Module::<B>::with_sampling_prngs(n, sampling);
+```
+
+`module.source_under(id, seed)` selects the stream of seeds only. `ModuleSource` provides both source constructors on generic modules. `Source::branch` keeps the parent generator. Each PRNG erases its state on drop.
+
+For reproducible masks stored as untagged public seeds, `module.public_mask_source(seed)` fixes both the seed stream and the expansion of each column to ChaCha8. This binding follows the source across modules and branches.
+
+Backends that support runtime selection implement `HalSamplingPrngs` to prepare each distinct generator once before creating the module. Unsupported IDs are refused with `prng::refuse_prng`. The independent backend checks each sampling family against its own streams.
 
 ---------
 

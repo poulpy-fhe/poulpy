@@ -6,7 +6,7 @@ use poulpy_core::{
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::{AlignedBuf, layouts::Module, source::Source};
+use poulpy_hal::{AlignedBuf, layouts::Module};
 
 use super::{
     ParityBackend, ReferenceBackend, Snapshot, fixture_secrets, poison_glwe, prepare_secrets, public_key::collective_public_key,
@@ -35,7 +35,7 @@ where
     Module<BT>: ModuleCoreAlloc<OwnedBuf = BT::OwnedBuf, ZnxWord = i64>,
 {
     let mut ct_ref = module_ref.glwe_alloc_from_infos(layout);
-    module_ref.glwe_fill_from_source(&mut ct_ref, &mut Source::new([seed; 32]));
+    module_ref.glwe_fill_from_source(&mut ct_ref, &mut module_ref.source([seed; 32]));
     let mut ct_test = module_test.glwe_alloc_from_infos(layout);
     ct_ref.transfer_into(&mut ct_test);
     (ct_ref, ct_test)
@@ -84,7 +84,7 @@ where
     for (i, (sk_in, sk_out)) in secrets_in.iter().zip(&secrets_out).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         poison_glwe::<BE, _>(&mut dst.inner);
-        let mut source_smudge = Source::new([10 + i as u8; 32]);
+        let mut source_smudge = module.source([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(ct), |scratch| {
             module.mhe_glwe_private_keyswitch_share_gen(dst, ct, sk_in, sk_out, flood, &mut source_smudge, scratch)
         });
@@ -175,9 +175,9 @@ where
     for (i, sk_in) in secrets_in.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         poison_glwe::<BE, _>(&mut dst.inner);
-        let mut source_xu = Source::new([20 + i as u8; 32]);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
-        let mut source_smudge = Source::new([30 + i as u8; 32]);
+        let mut source_xu = module.source([20 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
+        let mut source_smudge = module.source([30 + i as u8; 32]);
         with_scratch::<BE, _>(
             module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(ct, share_layout, pk),
             |scratch| {

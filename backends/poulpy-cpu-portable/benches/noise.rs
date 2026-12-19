@@ -7,14 +7,13 @@ use poulpy_hal::{
     api::VecZnxAddNoise,
     layouts::{Module, VecZnxToBackendMut},
     sampling::Noise,
-    source::Source,
 };
 
 fn noise(c: &mut Criterion) {
     let n = 1 << 14;
     let module = Module::<FFT64Portable>::new(n as u64);
     let mut destination = module.vec_znx_alloc(n, 1, 10);
-    let mut source = Source::new([42; 32]);
+    let mut source = module.source([42; 32]);
     let mut group = c.benchmark_group("FFT64Portable/noise");
     group.throughput(Throughput::Elements(n as u64));
     for (name, noise) in [

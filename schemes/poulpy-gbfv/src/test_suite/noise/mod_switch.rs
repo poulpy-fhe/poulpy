@@ -41,7 +41,7 @@ where
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
     const OP: &str = "gbfv_mod_switch";
-    let mut sources: EncryptionSources = EncryptionSources::new(0xA7);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0xA7);
     let n: usize = module.n();
     for (rank, base2k) in RANK_RADIX {
         let layout: GLWELayout = TestLayouts::ct_in(n, base2k, rank, 8 * CT_BASE2K);

@@ -32,7 +32,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, ConjugateInvariant, Module, ScratchArena, ScratchOwned, Standard},
-    source::Source,
 };
 use std::cell::Cell;
 
@@ -236,10 +235,10 @@ struct Fixtures {
 fn fixtures(module_ref: &Module<FFT64Oracle>, ci: &Module<FFT64Portable>) -> Fixtures {
     let infos = params(64).ksk_layout(KEY_K);
     let mut ci_sk = ci.glwe_secret_alloc_from_infos(&params(32).glwe_layout());
-    ci.glwe_secret_fill_ternary_hw(&mut ci_sk, 8, &mut Source::new([1; 32]));
+    ci.glwe_secret_fill_ternary_hw(&mut ci_sk, 8, &mut module_ref.source([1; 32]));
     let mut sk = module_ref.glwe_secret_alloc_from_infos(&params(64).glwe_layout());
-    module_ref.glwe_secret_fill_ternary_hw(&mut sk, 16, &mut Source::new([2; 32]));
-    let (mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]));
+    module_ref.glwe_secret_fill_ternary_hw(&mut sk, 16, &mut module_ref.source([2; 32]));
+    let (mut xe, mut xa) = (module_ref.source([3; 32]), module_ref.source([4; 32]));
     let mut scratch = ScratchOwned::<FFT64Oracle>::alloc(module_ref.glwe_ci_key_encrypt_sk_tmp_bytes(&infos));
     let mut embed = module_ref.glwe_ci_embed_key_alloc_from_infos(&infos);
     module_ref.glwe_ci_embed_key_encrypt_sk(&mut embed, &ci_sk, &sk, &mut xe, &mut xa, &mut scratch.borrow());

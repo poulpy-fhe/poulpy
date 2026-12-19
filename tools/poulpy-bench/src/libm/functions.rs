@@ -21,7 +21,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, HostBytesBackend, HostStaged, Module, ScratchOwned},
-    source::Source,
 };
 use poulpy_libm::{
     exp::{CKKSExpOps, ExpOptions, ExpPlan},
@@ -118,10 +117,10 @@ where
             meta: coeff_meta(bp).meta,
         };
         let tsk_layout = tsk_layout(bp, k);
-        let mut source_xs = Source::new([0u8; 32]);
-        let mut source_xa = Source::new([1u8; 32]);
-        let mut source_xe = Source::new([2u8; 32]);
-        let mut source_xu = Source::new([3u8; 32]);
+        let mut source_xs = module.source([0u8; 32]);
+        let mut source_xa = module.source([1u8; 32]);
+        let mut source_xe = module.source([2u8; 32]);
+        let mut source_xu = module.source([3u8; 32]);
         let mut sk_raw = module.glwe_secret_alloc_from_infos(&layout);
         module.glwe_secret_fill_ternary_hw(&mut sk_raw, HW, &mut source_xs);
         let mut arena = ScratchOwned::<BE>::alloc(

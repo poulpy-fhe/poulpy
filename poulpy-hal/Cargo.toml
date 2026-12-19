@@ -18,9 +18,11 @@ rand_distr = {workspace = true}
 rand_core = {workspace = true}
 byteorder = {workspace = true}
 once_cell = {workspace = true}
-rand_chacha = {workspace = true}
 bytemuck = {workspace = true}
 anyhow = {workspace = true}
+
+[dev-dependencies]
+rand_chacha = {workspace = true}
 
 # madvise(MADV_HUGEPAGE) in the aligned allocator; Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]

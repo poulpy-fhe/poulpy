@@ -2,7 +2,6 @@ use poulpy_ckks::CKKSInfos;
 use poulpy_hal::{
     AlignedBuf,
     layouts::{HostBytesBackend, Module, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -98,14 +97,26 @@ pub(super) fn params_for_with_headroom(base: &CKKSTestParams, consumed: usize, h
     }
 }
 
-pub(super) fn sample_uniform<F: TestScalar>(slots: usize, lo: f64, hi: f64, seed: u8) -> Vec<F> {
-    let mut source = Source::new([seed; 32]);
+pub(super) fn sample_uniform<F: TestScalar, BE: poulpy_hal::layouts::Backend>(
+    module: &Module<BE>,
+    slots: usize,
+    lo: f64,
+    hi: f64,
+    seed: u8,
+) -> Vec<F> {
+    let mut source = module.source([seed; 32]);
     (0..slots).map(|_| F::from_f64(source.next_f64(lo, hi)).unwrap()).collect()
 }
 
-pub(super) fn sample_interval<F: TestScalar>(slots: usize, lo: f64, hi: f64, seed: u8) -> Vec<F> {
+pub(super) fn sample_interval<F: TestScalar, BE: poulpy_hal::layouts::Backend>(
+    module: &Module<BE>,
+    slots: usize,
+    lo: f64,
+    hi: f64,
+    seed: u8,
+) -> Vec<F> {
     assert!(slots > 0, "sample_interval: empty slot set");
-    let mut values = sample_uniform(slots, lo, hi, seed);
+    let mut values = sample_uniform(module, slots, lo, hi, seed);
     values[0] = F::from_f64(lo).unwrap();
     if slots > 1 {
         values[1] = F::from_f64(hi).unwrap();

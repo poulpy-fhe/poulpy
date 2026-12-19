@@ -1,5 +1,5 @@
 use crate::{
-    api::{MatZnxAlloc, ModuleN, ModuleNew, ModuleSynchronize, ScalarZnxAlloc, VecZnxAlloc},
+    api::{MatZnxAlloc, ModuleN, ModuleNew, ModuleSource, ModuleSynchronize, ScalarZnxAlloc, VecZnxAlloc},
     layouts::{Backend, MatZnx, Module, Ring, ScalarZnx, VecZnx},
     oep::HalModuleImpl,
 };
@@ -19,6 +19,16 @@ where
 {
     fn synchronize(&self) {
         B::synchronize(self)
+    }
+}
+
+impl<B: Backend> ModuleSource for Module<B> {
+    fn source(&self, seed: [u8; 32]) -> crate::source::Source {
+        Module::<B>::source(self, seed)
+    }
+
+    fn source_under(&self, prng: crate::prng::PRNGId, seed: [u8; 32]) -> crate::source::Source {
+        Module::<B>::source_under(self, prng, seed)
     }
 }
 

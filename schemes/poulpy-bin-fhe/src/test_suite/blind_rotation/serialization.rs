@@ -5,7 +5,6 @@ use poulpy_core::{ComponentNoise, Distribution, FreshNoiseEstimate};
 use poulpy_hal::{
     api::VecZnxFillUniformSource,
     layouts::{Backend, HostDataMut, Module},
-    source::Source,
     test_suite::serialization::test_reader_writer_interface,
 };
 
@@ -26,7 +25,7 @@ where
         k_aux: 30_usize.into(),
         rank: 2_usize.into(),
     };
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut brk: [BlindRotationKey<BE::OwnedBuf, CGGI, BE::ZnxWord>; 2] =
         [(); 2].map(|_| BlindRotationKey::alloc(module, &layout));

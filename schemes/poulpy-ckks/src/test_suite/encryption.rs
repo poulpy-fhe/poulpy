@@ -209,8 +209,8 @@ where
     let sk = other.glwe_secret_prepared_alloc(1usize.into());
     let ct_before = snapshot::<BE, _, Rg>(&ct);
     let pt_before = snapshot::<BE, _, Rg>(&pt);
-    let mut xe = Source::new([1; 32]);
-    let mut xa = Source::new([2; 32]);
+    let mut xe = other.source([1; 32]);
+    let mut xa = other.source([2; 32]);
 
     for call_module in [&module, &other] {
         let expected = |op| CKKSCompositionError::EncryptionDegreeMismatch {
@@ -247,8 +247,8 @@ where
         },
     );
     assert_eq!(ct_before, snapshot::<BE, _, Rg>(&ct));
-    assert_eq!(xe.new_public_seed(), Source::new([1; 32]).new_public_seed());
-    assert_eq!(xa.new_public_seed(), Source::new([2; 32]).new_public_seed());
+    assert_eq!(xe.new_public_seed(), other.source([1; 32]).new_public_seed());
+    assert_eq!(xa.new_public_seed(), other.source([2; 32]).new_public_seed());
 }
 
 pub fn test_decrypt_extract_same_meta<BE, F, E>(
@@ -708,7 +708,7 @@ pub fn test_encrypt_sk_rejects_plaintext_base2k_mismatch<BE, F, E>(
     );
     for bytes in [0, module.ckks_encrypt_sk_tmp_bytes(&ct)] {
         let before = snapshot::<BE, _, Standard>(&ct);
-        let (mut source_xe, mut source_xa) = (Source::new([5u8; 32]), Source::new([6u8; 32]));
+        let (mut source_xe, mut source_xa) = (module.source([5u8; 32]), module.source([6u8; 32]));
         let err = refused_before_scratch::<BE, _, _>(bytes, |s| {
             module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut source_xe, &mut source_xa, s)
         });
@@ -728,12 +728,12 @@ pub fn test_encrypt_sk_rejects_plaintext_base2k_mismatch<BE, F, E>(
         );
         assert_eq!(
             source_xe.new_public_seed(),
-            Source::new([5u8; 32]).new_public_seed(),
+            module.source([5u8; 32]).new_public_seed(),
             "a refused encryption drew from source_xe"
         );
         assert_eq!(
             source_xa.new_public_seed(),
-            Source::new([6u8; 32]).new_public_seed(),
+            module.source([6u8; 32]).new_public_seed(),
             "a refused encryption drew from source_xa"
         );
     }
@@ -774,7 +774,7 @@ pub fn test_encrypt_sk_refuses_before_scratch<BE, F, E>(
     let (sk_half, mut ct_half) = (secret(n / 2, params.rank), fixture_ciphertext(module, &half_layout, 42));
     let mut ct = fixture_ciphertext(module, &ct_layout, 41);
     let bytes = module.ckks_encrypt_sk_tmp_bytes(&ct);
-    let sources = || (Source::new([5u8; 32]), Source::new([6u8; 32]));
+    let sources = || (module.source([5u8; 32]), module.source([6u8; 32]));
     let assert_untouched = |ct: &CKKSCiphertextOwned<BE>, before, xe: &mut Source, xa: &mut Source| {
         assert_eq!(
             snapshot::<BE, _, Standard>(ct),

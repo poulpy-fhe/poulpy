@@ -17,7 +17,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let a = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let a = upload_host_vec_znx::<B>(&a);
@@ -42,7 +42,7 @@ pub fn runner_vec_znx_negate_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source = poulpy_hal::source::Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let a = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let mut a = upload_host_vec_znx::<B>(&a);

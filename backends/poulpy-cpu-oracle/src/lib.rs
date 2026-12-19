@@ -25,6 +25,7 @@ mod backend;
 mod bin_fhe;
 #[cfg(feature = "enable-blas")]
 mod blas;
+mod chacha8;
 #[cfg(feature = "enable-ckks")]
 mod ckks;
 #[cfg(feature = "enable-ckks")]
@@ -57,6 +58,7 @@ mod zq;
 mod tests;
 
 pub use backend::{FFT64Oracle, Handle, NTT4x30Oracle, Oracle};
+pub use chacha8::ChaCha8;
 pub use family::DFTFamily;
 pub use fft::{ComplexFft, Fft64};
 pub use ntt::{Ntt4x30, Primes30};

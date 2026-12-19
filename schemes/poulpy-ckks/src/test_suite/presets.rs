@@ -257,7 +257,8 @@ where
     {
         let (plan, keys_layout) = (preset.plan(), preset.keys_layout());
         let bytes = keys_layout.generate_tmp_bytes(client);
-        let (mut source_xs, mut source_xa, mut source_xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+        let (mut source_xs, mut source_xa, mut source_xe) =
+            (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
         let keys = plan
             .generate_keys(
                 client,
@@ -385,7 +386,7 @@ where
             .unwrap();
 
         let mut client_input = client.ckks_ciphertext_alloc_from_glwe_infos(&input_layout);
-        let (mut input_xa, mut input_xe) = (Source::new([3; 32]), Source::new([4; 32]));
+        let (mut input_xa, mut input_xe) = (client.source([3; 32]), client.source([4; 32]));
         client
             .ckks_encrypt_sk(
                 &mut client_input,
@@ -998,7 +999,7 @@ where
         pre: CIConversion::Folded,
         post: CIConversion::Product { log_delta: 38 },
     };
-    let sources = || (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+    let sources = |module: &Module<BE>| (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
     for preset in [standard.clone(), powers_of_two.clone()] {
         let module = Module::<BE>::new(preset.n() as u64);
         let (sk_raw, _) = dense_secret(&module, &preset);
@@ -1007,14 +1008,14 @@ where
         let context =
             BootstrappingContextPrepared::<BE, f64>::compile(&module, preset.base2k().into(), plan, &mut scratch.borrow())
                 .unwrap();
-        let (mut xs, mut xa, mut xe) = sources();
+        let (mut xs, mut xa, mut xe) = sources(&module);
         let from_context = context
             .generate_keys(&module, &sk_raw, layout, &mut xs, &mut xe, &mut xa, &mut scratch.borrow())
             .unwrap();
         // Key generation leaves nothing of its secrets, nor of the encryptions, in its arena.
         let mut from_plan = None;
         poulpy_core::test_suite::assert_wipes_scratch::<BE>(layout.generate_tmp_bytes(&module), |scratch| {
-            let (mut xs, mut xa, mut xe) = sources();
+            let (mut xs, mut xa, mut xe) = sources(&module);
             from_plan = Some(
                 plan.generate_keys(&module, &sk_raw, layout, &mut xs, &mut xe, &mut xa, scratch)
                     .unwrap(),
@@ -1037,11 +1038,11 @@ where
         );
         // A layout without one of the rotation keys, or with the keyless identity, is refused.
         for bad in other_rotation_keys(layout) {
-            let (mut xs, mut xa, mut xe) = sources();
+            let (mut xs, mut xa, mut xe) = sources(&module);
             let err = refused_before_scratch::<BE, _, _>(bad.generate_tmp_bytes(&module), |s| {
                 context.generate_keys(&module, &sk_raw, &bad, &mut xs, &mut xe, &mut xa, s)
             });
-            assert_refused_rotation_keys(&err, [xs, xa, xe], sources());
+            assert_refused_rotation_keys(&err, [xs, xa, xe], sources(&module));
         }
     }
     for preset in [
@@ -1054,11 +1055,11 @@ where
         let (plan, layout) = (preset.plan(), preset.keys_layout());
         let context = compile_context::<BE, f64>(&module, preset.base2k().into(), plan);
         let mut scratch = ScratchOwned::<BE>::alloc(layout.generate_tmp_bytes(&module));
-        let (mut xs, mut xa, mut xe) = sources();
+        let (mut xs, mut xa, mut xe) = sources(&module);
         let from_context = context
             .generate_keys(&module, &sk_raw, layout, &mut xs, &mut xe, &mut xa, &mut scratch.borrow())
             .unwrap();
-        let (mut xs, mut xa, mut xe) = sources();
+        let (mut xs, mut xa, mut xe) = sources(&module);
         let from_plan = plan
             .generate_keys(&module, &sk_raw, layout, &mut xs, &mut xe, &mut xa, &mut scratch.borrow())
             .unwrap();
@@ -1078,11 +1079,11 @@ where
         );
         // A layout without one of the rotation keys, or with the keyless identity, is refused.
         for bad in other_rotation_keys(layout) {
-            let (mut xs, mut xa, mut xe) = sources();
+            let (mut xs, mut xa, mut xe) = sources(&module);
             let err = refused_before_scratch::<BE, _, _>(bad.generate_tmp_bytes(&module), |s| {
                 context.generate_keys(&module, &sk_raw, &bad, &mut xs, &mut xe, &mut xa, s)
             });
-            assert_refused_rotation_keys(&err, [xs, xa, xe], sources());
+            assert_refused_rotation_keys(&err, [xs, xa, xe], sources(&module));
         }
     }
 }
@@ -1117,7 +1118,7 @@ where
         let module = Module::<BE>::new(degree);
         let (sk_raw, _) = dense_secret(&module, preset);
         let (plan, layout) = (preset.plan(), preset.keys_layout());
-        let (mut xs, mut xa, mut xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+        let (mut xs, mut xa, mut xe) = (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
         let keys = with_scratch::<BE, _>(layout.generate_tmp_bytes(&module), |s| {
             plan.generate_keys(&module, &sk_raw, layout, &mut xs, &mut xe, &mut xa, s)
         })
@@ -1387,7 +1388,7 @@ where
     let module = Module::<BE>::new(2 * n);
     let sk_layout = preset.bootstrap_layout().glwe_layout;
     let mut sk_raw = module.glwe_secret_alloc_from_infos(&sk_layout);
-    module.glwe_secret_fill_ternary_hw(&mut sk_raw, preset.dense_secret_hamming_weight(), &mut Source::new([0; 32]));
+    module.glwe_secret_fill_ternary_hw(&mut sk_raw, preset.dense_secret_hamming_weight(), &mut module.source([0; 32]));
     let context = compile_context::<BE, f64>(&module, preset.base2k().into(), preset.plan());
     let compiled = {
         let bytes = bootstrap_setup_tmp_bytes(&module, &standard.bootstrap_layout(), standard.plan(), standard.keys_layout());
@@ -1398,7 +1399,8 @@ where
     };
     // Key generation leaves nothing of its secrets, nor of the encryptions, in its arena.
     poulpy_core::test_suite::assert_wipes_scratch::<BE>(preset.keys_layout().generate_tmp_bytes(&module), |scratch| {
-        let (mut source_xs, mut source_xa, mut source_xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+        let (mut source_xs, mut source_xa, mut source_xe) =
+            (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
         context
             .generate_keys(
                 &module,
@@ -1419,7 +1421,8 @@ where
                   layout: &BootstrappingKeysLayout,
                   bytes: usize|
      -> anyhow::Error {
-        let (mut source_xs, mut source_xa, mut source_xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+        let (mut source_xs, mut source_xa, mut source_xe) =
+            (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
         let err = refused_before_scratch::<BE, _, _>(bytes, |s| {
             plan.generate_keys(module, sk, layout, &mut source_xs, &mut source_xe, &mut source_xa, s)
         });
@@ -1430,9 +1433,9 @@ where
                 source_xe.new_public_seed()
             ],
             [
-                Source::new([7; 32]).new_public_seed(),
-                Source::new([1; 32]).new_public_seed(),
-                Source::new([2; 32]).new_public_seed()
+                module.source([7; 32]).new_public_seed(),
+                module.source([1; 32]).new_public_seed(),
+                module.source([2; 32]).new_public_seed()
             ],
             "a refused generation drew from its sources"
         );
@@ -1553,7 +1556,11 @@ where
         })
     );
     let unset = secret(n);
-    let (mut source_xs, mut source_xa, mut source_xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+    let (mut source_xs, mut source_xa, mut source_xe) = (
+        standard_module.source([7; 32]),
+        standard_module.source([1; 32]),
+        standard_module.source([2; 32]),
+    );
     assert_refuses_before_scratch::<BE>(
         standard_bytes,
         "glwe secret distribution is NONE (have you prepared the key?)",
@@ -1874,7 +1881,7 @@ where
         let mut message = fixture_ciphertext(module, &input, 5);
         with_scratch::<BE, _>(self.client_bytes, |s| {
             module.ckks_encode_slots_host_into(&mut pt, &re[..distinct], &im[..distinct], s)?;
-            let (mut xa, mut xe) = (Source::new([3; 32]), Source::new([4; 32]));
+            let (mut xa, mut xe) = (module.source([3; 32]), module.source([4; 32]));
             module.ckks_encrypt_sk(&mut message, &pt, &self.sk, &mut xe, &mut xa, s)
         })
         .unwrap();
@@ -2152,7 +2159,7 @@ where
 
     // Coefficient `bitrev(j)` is slot `j`, and the coset of a coefficient picks its kernel.
     let cosets = context.merged_s2c_cosets();
-    let mut source = Source::new([11; 32]);
+    let mut source = module.source([11; 32]);
     let kernels: Vec<Vec<f64>> = (0..cosets)
         .map(|_| {
             let mut kernel = vec![0.0; n];
@@ -2275,7 +2282,7 @@ where
 
     // Key generation leaves nothing of the secret of the subring in its arena: every byte is wiped or was never carved.
     let mut scratch = poisoned_scratch::<BE>(keys_layout.generate_tmp_bytes(module));
-    let (mut xs, mut xe, mut xa) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+    let (mut xs, mut xe, mut xa) = (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
     run.preset
         .plan()
         .generate_keys(
@@ -2556,7 +2563,11 @@ where
     );
     // A module may exceed the degree of the bootstrap, with a gap as without one.
     compile_context::<BE, f64>(&module_2n, base2k, subring_run.preset.plan());
-    let (mut xs, mut xe, mut xa) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+    let (mut xs, mut xe, mut xa) = (
+        module_2n.source([7; 32]),
+        module_2n.source([1; 32]),
+        module_2n.source([2; 32]),
+    );
     assert_refused_gap(
         "keys off the slots",
         with_scratch::<BE, _>(0, |s| {
@@ -2791,7 +2802,7 @@ where
     Module<BE>: TestContextSharedModule<BE, ConjugateInvariant>,
 {
     let bytes = layout.generate_tmp_bytes(module);
-    let (mut source_xs, mut source_xa, mut source_xe) = (Source::new([7; 32]), Source::new([1; 32]), Source::new([2; 32]));
+    let (mut source_xs, mut source_xa, mut source_xe) = (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
     with_scratch::<BE, _>(bytes, |s| {
         context.generate_keys(module, sk_raw, layout, &mut source_xs, &mut source_xe, &mut source_xa, s)
     })
@@ -2825,7 +2836,7 @@ where
 {
     let sk_layout = preset.bootstrap_layout().glwe_layout;
     let mut sk_raw = client.glwe_secret_alloc_from_infos(&sk_layout);
-    client.glwe_secret_fill_ternary_hw(&mut sk_raw, preset.dense_secret_hamming_weight(), &mut Source::new([0; 32]));
+    client.glwe_secret_fill_ternary_hw(&mut sk_raw, preset.dense_secret_hamming_weight(), &mut client.source([0; 32]));
     let mut sk = client.glwe_secret_prepared_alloc_from_infos(&sk_layout);
     client.glwe_secret_prepare(&mut sk, &sk_raw);
     (sk_raw, sk)

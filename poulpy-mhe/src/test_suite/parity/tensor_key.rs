@@ -7,7 +7,7 @@ use poulpy_core::{
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::{layouts::Module, source::Source};
+use poulpy_hal::layouts::Module;
 
 use super::{
     ParityBackend, ReferenceBackend, Snapshot, fixture_secrets, poison_gglwe, public_key::collective_public_key, snapshot_gglwe,
@@ -68,8 +68,8 @@ where
     for (i, sk) in secrets.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         poison_gglwe::<BE, _>(&mut dst.key);
-        let mut source_xu = Source::new([20 + i as u8; 32]);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xu = module.source([20 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_tensor_key_share_gen_tmp_bytes(layout, pk), |scratch| {
             module.mhe_glwe_tensor_key_share_gen(dst, sk, &pk_prepared, &mut source_xu, &mut source_xe, scratch)
         });

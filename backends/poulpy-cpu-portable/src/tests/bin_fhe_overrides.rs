@@ -386,6 +386,10 @@ impl Backend for OpaqueBackend<'_> {
         Self: 'a;
     type Handle = ();
     type Location = Device;
+
+    fn source(_module: &Module<Self>, prng: poulpy_hal::prng::PRNGId, seed: [u8; 32]) -> poulpy_hal::source::Source {
+        crate::source_under(prng, seed)
+    }
     fn alloc_bytes(len: usize) -> Self::OwnedBuf {
         OpaqueOwned(poulpy_hal::alloc_aligned(len))
     }

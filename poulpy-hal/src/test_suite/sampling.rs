@@ -4,7 +4,7 @@
 //! noise laws, the columns and limbs left untouched, the dependence of a draw on its seed alone, and every refusal of
 //! each operation and of the uniform fill, with its message. Against a comparison backend: every law digit for digit,
 //! over several degrees, powers of two and others, radixes and precisions, with one secret law and two noise laws
-//! recomputed from the stream of the module's PRNG.
+//! recomputed from the respective sampling PRNGs.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -200,7 +200,7 @@ where
         Distribution::BinaryBlock(block_size),
         Distribution::ZERO,
     ] {
-        let mut source: Source = Source::new([1u8; 32]);
+        let mut source: Source = module.source([1u8; 32]);
         let drawn = fill(module, &start, 1, dist, &source.new_private_seed());
         let col = drawn.at(1, 0);
         assert!(
@@ -239,7 +239,7 @@ where
 
         if !matches!(dist, Distribution::ZERO) {
             // The same seed gives the same column, the next seed of the source another one.
-            let again = fill(module, &start, 1, dist, &Source::new([1u8; 32]).new_private_seed());
+            let again = fill(module, &start, 1, dist, &module.source([1u8; 32]).new_private_seed());
             assert!(again.at(1, 0) == col, "{dist:?}: not a function of the seed");
             let next = fill(module, &start, 1, dist, &source.new_private_seed());
             assert!(next.at(1, 0) != col, "{dist:?}: another seed gave the same column");
@@ -247,7 +247,7 @@ where
     }
 
     for dist in [Distribution::TernaryProb(0.25), Distribution::BinaryBlock(8)] {
-        let seed = Source::new([28u8; 32]).new_private_seed();
+        let seed = module.source([28u8; 32]).new_private_seed();
         let alone = fill(module, &host_scalar::<Rg>(n, 1, || SENTINEL), 0, dist, &seed);
         let third = fill(module, &host_scalar::<Rg>(n, 3, || SENTINEL), 2, dist, &seed);
         assert!(
@@ -259,7 +259,7 @@ where
     // Supports, then moments over at least 2^14 coefficients: the mean and the second moment within `7 sd / sqrt(count)`,
     // `sd` the standard deviation of one coefficient, or of its square for the second moment. A fixed weight makes the
     // second moment exact.
-    let mut source: Source = Source::new([81u8; 32]);
+    let mut source: Source = module.source([81u8; 32]);
     for (dist, mean, second) in [
         (Distribution::TernaryProb(0.25), 0.0f64, 0.25f64),
         (Distribution::BinaryProb(0.25), 0.25, 0.25),
@@ -329,7 +329,7 @@ where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
     let n: usize = module.n();
-    let mut source: Source = Source::new([29u8; 32]);
+    let mut source: Source = module.source([29u8; 32]);
     let start = host_scalar::<Rg>(n, COLS, || source.next_i64());
     let unsampleable = "scalar_znx_fill_distribution: not a sampleable distribution".to_string();
     let probability = "scalar_znx_fill_distribution: probability outside [0, 1]".to_string();
@@ -446,7 +446,7 @@ pub fn test_vec_znx_add_noise_refusals<BE: TestBackend<Rg>, Rg: Ring>(_params: &
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
 {
-    let mut source: Source = Source::new([31u8; 32]);
+    let mut source: Source = module.source([31u8; 32]);
     for case in noise_refusals(module.n()) {
         let start = random_digits::<Rg>(case.degree, SIZE, BASE2K, &mut source);
         let mut res = upload_vec_znx::<BE, Rg>(&start);
@@ -474,7 +474,7 @@ where
     Module<BE>: VecZnxBigAddNoise<BE, Rg>,
     BE::BigWord: PartialEq,
 {
-    let mut source: Source = Source::new([37u8; 32]);
+    let mut source: Source = module.source([37u8; 32]);
     for case in noise_refusals(module.n()) {
         let mut res = VecZnxBigOwned::<BE, Rg>::alloc(case.degree, COLS, SIZE);
         let before = download_big::<BE, Rg>(&res);
@@ -506,7 +506,7 @@ where
     let zero = "uniform fill precision must be positive";
     let wide = "uniform fill precision exceeds destination allocation";
     let column = "uniform fill column exceeds destination allocation";
-    let mut source: Source = Source::new([41u8; 32]);
+    let mut source: Source = module.source([41u8; 32]);
     // (base2k, k, col, message), the first three pinning the order of the checks.
     for (base2k, k, col, message) in [
         (0, 0, COLS, radix),
@@ -522,7 +522,7 @@ where
         let start = random_digits::<Rg>(module.n(), SIZE, BASE2K, &mut source);
         let mut res = upload_vec_znx::<BE, Rg>(&start);
         let seed = source.new_public_seed();
-        let mut caller = Source::new(*seed.as_bytes());
+        let mut caller = module.source(*seed.as_bytes());
         let refused = refusal(&format!("{case}: accepted"), || {
             module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), col, &mut caller)
         });
@@ -533,7 +533,7 @@ where
         );
         assert_eq!(
             caller.new_public_seed(),
-            Source::new(*seed.as_bytes()).new_public_seed(),
+            module.source(*seed.as_bytes()).new_public_seed(),
             "{case}: source was read before the refusal"
         );
     }
@@ -654,7 +654,7 @@ where
 {
     let n = module.n();
     let wide_bound = UBig::ONE << 128;
-    let mut source: Source = Source::new([64u8; 32]);
+    let mut source: Source = module.source([64u8; 32]);
     for k in [173usize, 170] {
         let live = k.div_ceil(BASE2K);
         let pad = live * BASE2K - k;
@@ -785,7 +785,7 @@ pub fn test_vec_znx_add_noise<BE: TestBackend<Rg>, Rg: Ring>(_params: &TestParam
 where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for k in [2 * BASE2K - 3, 2 * BASE2K + 1] {
         for col_i in 0..COLS {
@@ -832,7 +832,7 @@ where
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxBigNormalizeTmpBytes,
 {
-    let mut source: Source = Source::new([2u8; 32]);
+    let mut source: Source = module.source([2u8; 32]);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
 
     for k in [2 * BASE2K - 3, 2 * BASE2K + 1] {
@@ -1025,7 +1025,7 @@ pub fn test_scalar_znx_fill_distribution_matches_reference<BR: TestBackend<Rg>, 
     Module<BR>: ScalarZnxFillDistribution<BR, Rg>,
     Module<BT>: ScalarZnxFillDistribution<BT, Rg>,
 {
-    let mut source: Source = Source::new([53u8; 32]);
+    let mut source: Source = module_ref.source([53u8; 32]);
     for n in compared_degrees(params.n) {
         for dist in compared_secrets(n, &[1, 8, n / 2, n]) {
             compare_secret(module_ref, module_test, n, dist, &mut source);
@@ -1049,7 +1049,7 @@ pub fn test_vec_znx_add_noise_matches_reference<BR: TestBackend<Rg>, BT: TestBac
     Module<BR>: VecZnxAddNoise<BR, Rg>,
     Module<BT>: VecZnxAddNoise<BT, Rg>,
 {
-    let mut source: Source = Source::new([54u8; 32]);
+    let mut source: Source = module_ref.source([54u8; 32]);
     for noise in compared_noises() {
         let mut written = false;
         for n in compared_degrees(params.n) {
@@ -1090,7 +1090,7 @@ pub fn test_vec_znx_big_add_noise_matches_reference<BR: TestBackend<Rg>, BT: Tes
     } else {
         62
     };
-    let mut source: Source = Source::new([55u8; 32]);
+    let mut source: Source = module_ref.source([55u8; 32]);
     for noise in compared_noises() {
         let mut written = false;
         for n in compared_degrees(params.n).into_iter().filter(|&n| n >= floor) {

@@ -7,7 +7,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -45,7 +44,7 @@ where
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0x2au8; 32]);
+    let mut source = module.source([0x2au8; 32]);
     let x: Vec<F> = (0..slots)
         .map(|_| {
             let mag = source.next_f64(0.1, 1.0);
@@ -112,7 +111,7 @@ where
     let params = params_for(&base, consumed + 2 * log_delta + 1);
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0x71u8; 32]);
+    let mut source = module.source([0x71u8; 32]);
     let a: Vec<F> = (0..slots)
         .map(|_| {
             let mag = source.next_f64(0.2, 0.8);
@@ -225,7 +224,7 @@ where
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0x6bu8; 32]);
+    let mut source = module.source([0x6bu8; 32]);
     let a: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.4, 0.4)).unwrap()).collect();
     let b: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.4, 0.4)).unwrap()).collect();
     let im = vec![F::zero(); slots];
@@ -323,7 +322,7 @@ where
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0x81u8; 32]);
+    let mut source = module.source([0x81u8; 32]);
     let mut a: Vec<F> = (0..slots)
         .map(|_| F::from_f64(source.next_f64(-0.25, 0.25)).unwrap())
         .collect();
@@ -446,7 +445,7 @@ where
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0x0eu8; 32]);
+    let mut source = module.source([0x0eu8; 32]);
     let mask: Vec<F> = (0..slots).map(|i| F::from_f64((i % 2) as f64).unwrap()).collect();
     let a: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.5, 0.5)).unwrap()).collect();
     let b: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.5, 0.5)).unwrap()).collect();

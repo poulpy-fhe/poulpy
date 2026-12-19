@@ -52,7 +52,7 @@ where
         &pt,
         &module.prepare_ptxt_mod(p, layout, pt.encoded_k()),
         boot.sk(),
-        &mut EncryptionSources::new(seed),
+        &mut EncryptionSources::new(module, seed),
     );
     (ct, flat)
 }

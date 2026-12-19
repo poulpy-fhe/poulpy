@@ -398,7 +398,7 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         self.glwe_secret_fill_ternary_hw(
             &mut raw,
             HAMMING_WEIGHT.min(layout.n.as_usize()),
-            &mut SeedRole::Secret.source(seed),
+            &mut SeedRole::Secret.source(self, seed),
         );
         let mut sk = self.glwe_secret_prepared_alloc_from_infos(layout);
         self.glwe_secret_prepare(&mut sk, &raw);
@@ -540,7 +540,7 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         self.glwe_secret_fill_ternary_hw(
             &mut raw,
             HAMMING_WEIGHT.min(layout.n.as_usize()),
-            &mut SeedRole::Secret.source(seed),
+            &mut SeedRole::Secret.source(self, seed),
         );
         let tsk_layout = GLWETensorKeyLayout {
             n: layout.n,
@@ -555,8 +555,8 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
             self.glwe_tensor_key_encrypt_sk(
                 &mut tsk,
                 &raw,
-                &mut SeedRole::TensorKeyError.source(seed),
-                &mut SeedRole::TensorKeyMask.source(seed),
+                &mut SeedRole::TensorKeyError.source(self, seed),
+                &mut SeedRole::TensorKeyMask.source(self, seed),
                 scratch,
             )
         });
@@ -609,13 +609,13 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         self.glwe_secret_fill_ternary_hw(
             &mut raw,
             HAMMING_WEIGHT.min(layout.n.as_usize()),
-            &mut SeedRole::Secret.source(seed),
+            &mut SeedRole::Secret.source(self, seed),
         );
         let key_layout: GLWEAutomorphismKeyLayout = TestLayouts::automorphism_key(layout);
         let bytes: usize = self.glwe_automorphism_key_encrypt_sk_tmp_bytes(&key_layout);
         let (mut source_xe, mut source_xa) = (
-            SeedRole::AutomorphismKeyError.source(seed),
-            SeedRole::AutomorphismKeyMask.source(seed),
+            SeedRole::AutomorphismKeyError.source(self, seed),
+            SeedRole::AutomorphismKeyMask.source(self, seed),
         );
         galois
             .iter()
@@ -642,11 +642,11 @@ impl<BE: Backend> EncryptionTestOps<BE> for Module<BE> {
         Module<BE>: GBFVEncryptionTestModule<BE>,
     {
         let mut sk_sparse: RawSecret<BE> = self.glwe_secret_alloc_from_infos(sk);
-        self.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, &mut SeedRole::SparseSecret.source(seed));
+        self.glwe_secret_fill_ternary_hw(&mut sk_sparse, hamming_weight, &mut SeedRole::SparseSecret.source(self, seed));
         *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
         let (mut source_xe, mut source_xa) = (
-            SeedRole::SwitchingKeyError.source(seed),
-            SeedRole::SwitchingKeyMask.source(seed),
+            SeedRole::SwitchingKeyError.source(self, seed),
+            SeedRole::SwitchingKeyMask.source(self, seed),
         );
         let mut generate = |layout: &GLWESwitchingKeyLayout, sk_in: &RawSecret<BE>, sk_out: &RawSecret<BE>| {
             let mut key = self.glwe_switching_key_alloc_from_infos(layout);
@@ -726,12 +726,12 @@ pub(crate) enum SeedRole {
 
 impl SeedRole {
     /// The source of this role in the fixtures tagged `tag`.
-    pub(crate) fn source(self, tag: u8) -> Source {
-        let mut root: Source = Source::new([tag; 32]);
+    pub(crate) fn source<BE: Backend>(self, module: &Module<BE>, tag: u8) -> Source {
+        let mut root: Source = module.source([tag; 32]);
         for _ in 0..self as usize {
             root.new_public_seed();
         }
-        Source::new(*root.new_public_seed().as_bytes())
+        module.source(*root.new_public_seed().as_bytes())
     }
 }
 
@@ -744,10 +744,10 @@ pub(crate) struct EncryptionSources {
 
 impl EncryptionSources {
     /// The sources of the test tagged `tag`.
-    pub(crate) fn new(tag: u8) -> Self {
+    pub(crate) fn new<BE: Backend>(module: &Module<BE>, tag: u8) -> Self {
         Self {
-            xe: SeedRole::EncryptionError.source(tag),
-            xa: SeedRole::EncryptionMask.source(tag),
+            xe: SeedRole::EncryptionError.source(module, tag),
+            xa: SeedRole::EncryptionMask.source(module, tag),
         }
     }
 }

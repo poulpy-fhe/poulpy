@@ -1,5 +1,6 @@
 use super::{TestParams, download_vec_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref};
 use crate::AlignedBuf;
+use crate::api::ModuleSource;
 use crate::api::VecZnxBigFromSmall;
 use crate::layouts::CnvPVecLToBackendMut;
 use crate::layouts::CnvPVecLToBackendRef;
@@ -31,6 +32,7 @@ use crate::layouts::{CnvPVecLOwned, CnvPVecROwned, VecZnxBigOwned};
 pub fn test_convolution_by_const<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
@@ -40,7 +42,7 @@ where
         + VecZnxAlloc<BE>
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a_cols: usize = 2;
     let b_cols: usize = 2;
@@ -129,6 +131,7 @@ where
 pub fn test_convolution_by_const_add<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
@@ -137,7 +140,7 @@ where
         + VecZnxAlloc<BE>
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a_cols: usize = 2;
     let a_size: usize = 15;
@@ -234,6 +237,7 @@ where
 pub fn test_convolution<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + CnvPVecAlloc<BE>
         + VecZnxDftAlloc<BE>
@@ -248,7 +252,7 @@ where
         + VecZnxAlloc<BE>
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a_cols: usize = 2;
     let b_cols: usize = 2;
@@ -387,6 +391,7 @@ fn gate_offsets(a_size: usize, b_size: usize, res_size: usize) -> Vec<usize> {
 fn convolution_shapes<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + CnvPVecAlloc<BE>
         + VecZnxDftAlloc<BE>
@@ -400,7 +405,7 @@ where
         + VecZnxAlloc<BE>
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
-    let mut source: Source = Source::new([4u8; 32]);
+    let mut source: Source = module.source([4u8; 32]);
     let res_col = 1;
     // The naive model costs n^2 per pair of limbs, and the gates do not depend on the degree.
     let n = n.min(64);
@@ -467,6 +472,7 @@ where
 pub fn test_convolution_add<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, _base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + CnvPVecAlloc<BE>
         + VecZnxDftAlloc<BE>
@@ -474,7 +480,7 @@ where
         + VecZnxAlloc<BE>
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let cols: usize = 2;
     let a_size: usize = 15;
@@ -591,6 +597,7 @@ where
 pub fn test_convolution_sum<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + CnvPVecAlloc<BE>
         + VecZnxDftAlloc<BE>
@@ -604,7 +611,7 @@ where
 {
     use crate::layouts::CnvDftAccTerm;
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let cols: usize = 2;
     let a_size: usize = 15;
@@ -763,6 +770,7 @@ where
 fn convolution_sum_shapes<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + CnvPVecAlloc<BE>
         + VecZnxDftAlloc<BE>
@@ -775,7 +783,7 @@ where
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
     const GALOIS: [i64; 4] = [1, -1, 5, 3];
-    let mut source: Source = Source::new([3u8; 32]);
+    let mut source: Source = module.source([3u8; 32]);
     let res_col = 1;
     // (terms, a_size, b_size, res_size, cnv_offset)
     let mut shapes: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
@@ -892,6 +900,7 @@ where
 pub fn test_convolution_pairwise<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + CnvPVecAlloc<BE>
         + VecZnxDftAlloc<BE>
@@ -908,7 +917,7 @@ where
         + VecZnxAlloc<BE>
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let cols: usize = 2;
     let a_size: usize = 15;
@@ -1061,6 +1070,7 @@ where
 fn convolution_pairwise_shapes<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(module: &M, n: usize, base2k: usize)
 where
     M: ModuleN
+        + ModuleSource
         + CnvOps<BE, Rg>
         + CnvPVecAlloc<BE>
         + VecZnxDftAlloc<BE>
@@ -1075,7 +1085,7 @@ where
         + VecZnxAlloc<BE>
         + VecZnxFillUniformSourceAll<BE, Rg>,
 {
-    let mut source: Source = Source::new([5u8; 32]);
+    let mut source: Source = module.source([5u8; 32]);
     let res_col = 1;
     // The naive model costs n^2 per pair of limbs, and the gates do not depend on the degree.
     let n = n.min(64);
@@ -1334,7 +1344,7 @@ pub fn test_cnv_prepare_rejects_mismatched_shape<BE: crate::test_suite::TestBack
     crate::layouts::Module<BE>: CnvPVecAlloc<BE> + CnvOps<BE, Rg>,
 {
     let (cols, size) = (2usize, 2usize);
-    let mut source = Source::new([5u8; 32]);
+    let mut source = module.source([5u8; 32]);
     let mut operand = |cols: usize, size: usize| {
         let mut a = module.vec_znx_alloc(params.n, cols, size);
         module.vec_znx_fill_uniform_source_all(params.base2k, size * params.base2k, &mut a, &mut source);
@@ -1446,7 +1456,7 @@ pub fn test_cnv_by_const_rejects_degree_mismatch<BE: crate::test_suite::TestBack
     crate::layouts::Module<BE>: CnvOps<BE, Rg> + VecZnxBigAlloc<BE> + VecZnxBigFromSmall<BE, Rg>,
 {
     let size = 2usize;
-    let mut source = Source::new([6u8; 32]);
+    let mut source = module.source([6u8; 32]);
     let mut operand = |n: usize| {
         let mut x = module.vec_znx_alloc(n, 1, size);
         module.vec_znx_fill_uniform_source_all(params.base2k, size * params.base2k, &mut x, &mut source);
@@ -1512,6 +1522,7 @@ fn idft_normalized<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring>(
 ) -> VecZnx<AlignedBuf, i64, Rg>
 where
     M: ModuleN
+        + ModuleSource
         + VecZnxIdftApply<BE, Rg>
         + VecZnxIdftApplyTmpBytes
         + VecZnxBigAlloc<BE>
@@ -1577,7 +1588,7 @@ where
     let cols = 2usize;
     let (a_size, b_size, res_size) = (3usize, 4usize, 6usize);
     let res_col = 1usize;
-    let mut source = Source::new([3u8; 32]);
+    let mut source = module.source([3u8; 32]);
     let apply_arena = || poisoned_arena::<BE>(module.cnv_apply_dft_tmp_bytes(0, res_size, a_size, b_size));
     let add_arena = || poisoned_arena::<BE>(module.cnv_apply_dft_add_tmp_bytes(0, res_size, a_size, b_size));
     let sum_arena = || poisoned_arena::<BE>(module.cnv_apply_dft_sum_tmp_bytes(0, res_size, a_size, b_size));
@@ -1913,7 +1924,7 @@ pub fn test_convolution_embed_right_prepare<BE: crate::test_suite::TestBackend<R
     let cols = 2usize;
     let (a_size, b_size, res_size) = (3usize, 3usize, 6usize);
     let res_col = 1usize;
-    let mut source = Source::new([7u8; 32]);
+    let mut source = module.source([7u8; 32]);
 
     let mut a_be = module.vec_znx_alloc(n, cols, a_size);
     module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a_be, &mut source);
@@ -2006,7 +2017,7 @@ where
     let cols = 2usize;
     let (a_size, b_size, res_size) = (3usize, 4usize, 6usize);
     let res_col = 1usize;
-    let mut source = Source::new([5u8; 32]);
+    let mut source = module.source([5u8; 32]);
     let apply_arena = || poisoned_arena::<BE>(module.cnv_apply_dft_tmp_bytes(0, res_size, a_size, b_size));
     let add_arena = || poisoned_arena::<BE>(module.cnv_apply_dft_add_tmp_bytes(0, res_size, a_size, b_size));
     let sum_arena = || poisoned_arena::<BE>(module.cnv_apply_dft_sum_tmp_bytes(0, res_size, a_size, b_size));

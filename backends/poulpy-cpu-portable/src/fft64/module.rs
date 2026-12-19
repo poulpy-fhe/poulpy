@@ -59,6 +59,14 @@ impl Backend for FFT64Portable {
     type Handle = FFT64PortableHandle;
     type Location = Host;
 
+    fn source(
+        _module: &poulpy_hal::layouts::Module<Self>,
+        prng: poulpy_hal::prng::PRNGId,
+        seed: [u8; 32],
+    ) -> poulpy_hal::source::Source {
+        crate::source_under(prng, seed)
+    }
+
     fn alloc_bytes(len: usize) -> Self::OwnedBuf {
         alloc_aligned::<u8>(len)
     }

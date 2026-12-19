@@ -31,7 +31,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::ScratchOwnedBorrow,
     layouts::{ConjugateInvariant, HostBytesBackend, HostDataMut, HostDataRef, Module, Standard},
-    source::Source,
 };
 
 use super::{
@@ -801,7 +800,7 @@ where
     let slots = params.n;
     let ratio = (1u64 << lit.log_msg_ratio) as f64;
     let bound = (lit.input_scaling().unwrap().recip() - ratio.recip()).floor();
-    let mut source = Source::new(next_test_seed(5));
+    let mut source = module.source(next_test_seed(5));
     let x: Vec<f64> = (0..slots)
         .map(|_| {
             (source.next_f64(-bound, bound).round() * ratio + source.next_f64(-1.0, 1.0)) * lit.input_scaling().unwrap() / ratio
@@ -1299,8 +1298,8 @@ where
         &standard,
         &embedded,
         &std_sk_raw,
-        &mut Source::new([43; 32]),
-        &mut Source::new([44; 32]),
+        &mut standard.source([43; 32]),
+        &mut standard.source([44; 32]),
         &mut scratch.borrow(),
     )
     .unwrap()

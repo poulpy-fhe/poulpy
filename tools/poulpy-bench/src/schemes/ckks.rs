@@ -145,7 +145,7 @@ pub fn runner_ckks_add_into<BE: Backend<ZnxWord = i64>, M: Measurement, O: Bench
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CKKSAddOps<BE> + GLWEFill<BE>,
 {
     let module = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
     let (ct_a, b) = (
         CiphertextOperand::alloc(&module, cp, &mut source),
         O::alloc(&module, cp, &mut source),
@@ -258,7 +258,7 @@ pub fn runner_ckks_sub_into<BE: Backend<ZnxWord = i64>, M: Measurement, O: Bench
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CKKSSubOps<BE> + GLWEFill<BE>,
 {
     let module = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
     let (ct_a, b) = (
         CiphertextOperand::alloc(&module, cp, &mut source),
         O::alloc(&module, cp, &mut source),
@@ -383,7 +383,7 @@ pub fn runner_ckks_mul_pt_into<BE: Backend<ZnxWord = i64>, M: Measurement, O: Be
     O::Operand: IntPolyInfos,
 {
     let module = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
     let (ct_a, pt) = (
         CiphertextOperand::alloc(&module, cp, &mut source),
         O::alloc(&module, cp, &mut source),
@@ -522,7 +522,7 @@ where
 {
     let ct_layout = ckks_layout(cp);
     let (atk_layout, tsk_layout) = (atk_layout(cp), mul_tsk_layout(cp));
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
     let ciphertext = |source: &mut Source| {
         let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos(&ct_layout);
         module.glwe_fill_from_source(&mut ct, source);

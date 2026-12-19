@@ -623,7 +623,7 @@ fn conjugate_invariant_key_composition() {
         api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
         layouts::*,
     };
-    use poulpy_hal::{api::*, layouts::*, source::Source};
+    use poulpy_hal::{api::*, layouts::*};
     type BE = crate::NTT4x30Portable;
     let module = Module::<BE>::new(8);
     let infos = GLWEAutomorphismKeyLayout {
@@ -634,9 +634,9 @@ fn conjugate_invariant_key_composition() {
         k_digit: 10u32.into(),
         rank: 1u32.into(),
     };
-    let mut source_s = Source::new([0; 32]);
-    let mut source_e = Source::new([1; 32]);
-    let mut source_a = Source::new([2; 32]);
+    let mut source_s = module.source([0; 32]);
+    let mut source_e = module.source([1; 32]);
+    let mut source_a = module.source([2; 32]);
     // The applied key decomposes the rows of the input key whole, their guard included.
     let applied_infos = GLWEAutomorphismKeyLayout {
         dnum: 7u32.into(),

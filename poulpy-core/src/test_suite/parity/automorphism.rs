@@ -57,7 +57,7 @@ pub fn test_glwe_automorphism_parity<BR, BT, Rg: Ring>(
     let n = params.n as u32;
     let base2k = params.base2k;
     let k = 4 * base2k + 1;
-    let mut source = Source::new([31u8; 32]);
+    let mut source = module_ref.source([31u8; 32]);
 
     for &rank in &shapes.ranks {
         for k_digit in shapes.k_digits(k, base2k, rank) {

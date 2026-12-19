@@ -60,11 +60,11 @@
 //! order. Every family but the standard-only and cross-ring ones takes the
 //! ring of its operands as a parameter and is implemented once per ring.
 //!
-//! The sampling methods of `HalScalarZnxImpl`, `HalVecZnxImpl` and
-//! `HalVecZnxBigImpl` dispatch on the PRNG the module names, by an
-//! exhaustive match on [`PRNGId`](crate::prng::PRNGId), to the
-//! backend's [`HalSamplingImpl`](crate::oep::HalSamplingImpl) for that
-//! PRNG.
+//! [`HalSamplingPrngs`](crate::oep::HalSamplingPrngs) prepares each configured generator at module construction.
+//! Secret draws and both widths of noise dispatch to [`HalSamplingImpl`](crate::oep::HalSamplingImpl) by
+//! their respective [`SamplingPrngs`](crate::prng::SamplingPrngs) fields.
+//! Uniform fills select the column generator with
+//! [`Module::uniform_prng`](crate::layouts::Module::uniform_prng).
 
 pub mod derived;
 mod hal_impl;

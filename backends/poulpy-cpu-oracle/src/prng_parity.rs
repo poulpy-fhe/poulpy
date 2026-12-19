@@ -2,7 +2,7 @@
 //!
 //! A backend calls these checks on its own modules, usually through
 //! [`oracle_prng_test_suite!`](crate::oracle_prng_test_suite). Each draw is rebuilt from the oracle's instance of
-//! the module's PRNG, the official `rand_chacha` for ChaCha8 and Plonky3 with `enable-poseidon2`, as the laws of the
+//! the PRNG for that draw, the official `rand_chacha` for ChaCha8 and Plonky3 with `enable-poseidon2`, as the laws of the
 //! `poulpy_hal::api` documentation define it, and compared with what the backend wrote.
 
 use dashu_int::IBig;
@@ -10,7 +10,7 @@ use poulpy_hal::{
     AlignedBuf,
     api::{
         ModuleNew, ScalarZnxFillDistribution, ScratchOwnedAlloc, VecZnxAddNoise, VecZnxBigAddNoise, VecZnxBigAlloc,
-        VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes,
+        VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxFillUniformSource,
     },
     layouts::{
         Module, Ring, ScalarZnx, ScratchOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxOwned, ZnxView, ZnxViewMut,
@@ -18,7 +18,7 @@ use poulpy_hal::{
     oep::{HalSamplingImpl, HalVecZnxBigImpl},
     prng::{PRNG, PRNGId, STREAM_CHUNK},
     sampling::{Distribution, Noise},
-    source::{PrivateSeed, Source},
+    source::PrivateSeed,
     test_suite::{
         TestBackend, download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, upload_scalar_znx, upload_vec_znx,
         vec_znx_backend_mut, vec_znx_backend_ref,
@@ -64,6 +64,14 @@ impl Stream {
             id @ PRNGId::Poseidon2 => refuse_prng(id),
             #[cfg(feature = "enable-poseidon2")]
             PRNGId::Poseidon2 => Self::Poseidon2(Poseidon2::stream(seed, c as u64)),
+        }
+    }
+
+    fn next_u32(&mut self) -> u32 {
+        match self {
+            Self::ChaCha8(rng) => rng.next_u32(),
+            #[cfg(feature = "enable-poseidon2")]
+            Self::Poseidon2(stream) => stream.next_u32(),
         }
     }
 
@@ -149,7 +157,7 @@ fn assert_binary_prob<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usi
 where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
-    let prng: PRNGId = module.prng();
+    let prng = module.sampling_prngs().secret;
     let want: Vec<i64> = from_streams(prng, n, seed, |stream, len| {
         (0..len).map(|_| i64::from(stream.next_u64() < 1 << 63)).collect()
     });
@@ -165,7 +173,7 @@ fn assert_uniform_64<BE, Rg: Ring>(module: &Module<BE>, n: usize, seed: &Private
 where
     BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
 {
-    let prng: PRNGId = module.prng();
+    let prng = module.sampling_prngs().noise;
     let want: Vec<IBig> = from_streams(prng, n, seed, |stream, len| {
         (0..len).map(|_| IBig::from(stream.next_u64() as i64)).collect()
     });
@@ -184,7 +192,7 @@ where
     BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
 {
     const ETA: usize = 21;
-    let prng: PRNGId = module.prng();
+    let prng = module.sampling_prngs().noise;
     let want: Vec<IBig> = from_streams(prng, n, seed, |stream, len| {
         let bits: Vec<bool> = (0..(2 * ETA * len).div_ceil(64))
             .flat_map(|_| {
@@ -207,9 +215,47 @@ where
     );
 }
 
-/// Asserts that `module`, of degree at least 1024, draws what the oracle's instance of its PRNG gives for
-/// `BinaryProb(1/2)`, `Uniform { bits: 64 }` and `CenteredBinomial { eta: 21 }`, at a degree below one stream
-/// chunk and at one of several chunks. Both narrow and wide noise draws must agree with the stream.
+/// Asserts that the [`Source`](poulpy_hal::source::Source) of `module` draws stream zero of its seed under the
+/// oracle's instance of the module's PRNG, a word of 64 bits being two of 32, the lower first.
+fn assert_source<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>) {
+    let seed = [61u8; 32];
+    for mut source in [module.source(seed), module.source_under(module.prng(), seed)] {
+        let mut stream = Stream::open(module.prng(), &PrivateSeed::from(seed), 0);
+        for i in 0..64 {
+            let (got, want) = if i % 2 == 0 {
+                (u64::from(source.next_u32()), u64::from(stream.next_u32()))
+            } else {
+                (source.next_u64(), stream.next_u64())
+            };
+            assert_eq!(got, want, "word {i} of the source differs from {:?}", module.prng());
+        }
+    }
+}
+
+/// A uniform column consumes one seed from the caller. A public mask fixes both streams to ChaCha8.
+fn assert_mask<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize) {
+    let seed = [33; 32];
+    let mut res = module.vec_znx_alloc::<Rg>(n, 1, 1);
+    for (mut source, parent, child) in [
+        (module.source(seed), module.prng(), module.sampling_prngs().uniform),
+        (module.public_mask_source(seed.into()), PRNGId::ChaCha8, PRNGId::ChaCha8),
+    ] {
+        let mut parent = Stream::open(parent, &PrivateSeed::from(seed), 0);
+        let mut bytes = [0; 32];
+        for word in bytes.chunks_exact_mut(4) {
+            word.copy_from_slice(&parent.next_u32().to_le_bytes());
+        }
+        let mut stream = Stream::open(child, &PrivateSeed::from(bytes), 0);
+        module.vec_znx_fill_uniform_source(16, 16, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), 0, &mut source);
+        for &digit in download_vec_znx::<BE, Rg>(&res).at(0, 0) {
+            assert_eq!(digit, (stream.next_u64() & 0xffff) as i64 - 32768);
+        }
+        assert_eq!(source.next_u64(), parent.next_u64());
+    }
+}
+
+/// Checks the source, uniform mask, binary secret and both narrow and wide noise draws against the oracle's
+/// instance of the PRNG selected for each, at degrees below and above a stream chunk.
 ///
 /// # Panics
 ///
@@ -220,8 +266,10 @@ where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
     assert!(module.n() >= DEGREES[1], "the module's degree is below {}", DEGREES[1]);
-    let mut source = Source::new([61u8; 32]);
+    assert_source::<BE, Rg>(module);
+    let mut source = module.source([61u8; 32]);
     for n in DEGREES {
+        assert_mask::<BE, Rg>(module, n);
         assert_binary_prob::<BE, Rg>(module, n, &source.new_private_seed());
         assert_uniform_64::<BE, Rg>(module, n, &source.new_private_seed());
         assert_binomial_21::<BE, Rg>(module, n, &source.new_private_seed());
@@ -251,8 +299,8 @@ where
 }
 
 /// Registers, for each backend type, a test of the sampling of its default module, and of a module under each PRNG
-/// listed after `samples`, on both rings, against the oracle's instance of its PRNG, and of its refusal of each PRNG
-/// listed after `refuses`. A leading `#[cfg(...)] samples P;` adds `P` to every case when enabled.
+/// listed after `samples` alone and mixed with the default, on both rings, against the oracle's instances.
+/// Each PRNG listed after `refuses` must be rejected. A leading `#[cfg(...)] samples P;` adds `P` to every case when enabled.
 ///
 /// ```ignore
 /// poulpy_cpu_oracle::oracle_prng_test_suite! {
@@ -277,12 +325,23 @@ macro_rules! oracle_prng_test_suite {
             let module = Module::<$be>::new(1024);
             $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
             $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
-            $($(
+            $($({
+                use ::poulpy_hal::prng::{PRNG, SamplingPrngs};
+                let (default, other) = (module.prng(), <$sampled as PRNG>::ID);
                 let module = Module::<$be>::with_prng::<$sampled>(1024);
-                assert_eq!(module.prng(), <$sampled as ::poulpy_hal::prng::PRNG>::ID);
+                assert_eq!(module.prng(), other);
+                assert_eq!(module.sampling_prngs(), SamplingPrngs::all(other));
                 $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
                 $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
-            )+)?
+                // Across the two configurations every role has a distinct pair of PRNGs.
+                for (source, uniform) in [(default, other), (other, default)] {
+                    let draws = SamplingPrngs { uniform, noise: default, secret: other };
+                    let module = Module::<$be>::with_prngs(1024, source, draws);
+                    assert_eq!((module.prng(), module.sampling_prngs()), (source, draws));
+                    $crate::prng_parity::assert_prng_parity::<$be, Standard>(&module);
+                    $crate::prng_parity::assert_prng_parity::<$be, ConjugateInvariant>(&module);
+                }
+            })+)?
         }
     )+};
 }

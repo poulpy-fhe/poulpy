@@ -29,7 +29,6 @@ use poulpy_gbfv::prelude::*;
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 mod backend;
@@ -89,9 +88,9 @@ fn main() -> Result<()> {
 
     // ── 3. keys, from fresh randomness ──────────────────────────────────────
     let (mut source_xs, mut source_xe, mut source_xa) = (
-        Source::new(rand::random()),
-        Source::new(rand::random()),
-        Source::new(rand::random()),
+        module.source(rand::random()),
+        module.source(rand::random()),
+        module.source(rand::random()),
     );
     let mut sk_raw = module.glwe_secret_alloc_from_infos(&layout);
     module.glwe_secret_fill_ternary_hw(&mut sk_raw, HW, &mut source_xs);

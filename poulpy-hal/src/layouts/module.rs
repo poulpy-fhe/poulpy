@@ -3,11 +3,12 @@ use std::{marker::PhantomData, ptr::NonNull};
 use crate::layouts::{
     Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
 };
-use crate::prng::{PRNG, PRNGId, refuse_prng};
+use crate::prng::{PRNG, PRNGId, SamplingPrngs};
+use crate::source::{PublicSeed, Source};
 use crate::{
     GALOIS_GENERATOR_ROTATION,
     api::{ModuleLogN, ModuleN, ModuleNew},
-    oep::HalSamplingImpl,
+    oep::{HalSamplingImpl, HalSamplingPrngs},
 };
 
 mod sealed {
@@ -175,6 +176,11 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     /// Residency of this backend's buffers — [`Host`](crate::layouts::Host)
     /// or [`Device`](crate::layouts::Device).
     type Location: Location;
+
+    /// A [`Source`] of stream zero of `seed` under `prng`, drawn by this backend's implementation of it, which need
+    /// not be the PRNG of `module`. HAL implements no PRNG: a backend implements those it draws under, and refuses
+    /// one it does not implement with [`refuse_prng`](crate::prng::refuse_prng).
+    fn source(module: &Module<Self>, prng: PRNGId, seed: [u8; 32]) -> Source;
 
     /// Allocates a backend-owned byte buffer of `len` bytes.
     fn alloc_bytes(len: usize) -> Self::OwnedBuf;
@@ -409,7 +415,8 @@ pub const MAX_RING_DEGREE: u64 = 1 << 17;
 pub struct Module<B: Backend> {
     ptr: NonNull<B::Handle>,
     n: u64,
-    prng: PRNGId,
+    source_prng: PRNGId,
+    sampling: SamplingPrngs,
     _marker: PhantomData<B>,
 }
 
@@ -477,7 +484,7 @@ impl<B: Backend> Module<B> {
         crate::api::ModuleNew::new(n)
     }
 
-    /// Creates a backend module for ring degree `N` whose sampling operations follow the PRNG `P`.
+    /// Uses `P` for the default source and all three sampling families.
     ///
     /// # Panics
     ///
@@ -488,12 +495,46 @@ impl<B: Backend> Module<B> {
         Self: ModuleNew<B>,
         B: HalSamplingImpl<P>,
     {
-        if !B::MODULE_SUPPORTED {
-            refuse_prng(P::ID);
+        B::prepare_module_prng();
+        let mut module = <Self as ModuleNew<B>>::new(n);
+        module.source_prng = P::ID;
+        module.sampling = SamplingPrngs::all(P::ID);
+        module
+    }
+
+    /// Uses the default ChaCha8 source and the given sampling generators.
+    ///
+    /// # Panics
+    ///
+    /// As in [`Self::with_prngs`].
+    pub fn with_sampling_prngs(n: u64, sampling: SamplingPrngs) -> Self
+    where
+        Self: ModuleNew<B>,
+        B: HalSamplingPrngs,
+    {
+        Self::with_prngs(n, PRNGId::ChaCha8, sampling)
+    }
+
+    /// Selects the default source independently of the three coefficient samplers.
+    /// Validates and prepares each distinct PRNG before creating the backend handle.
+    ///
+    /// # Panics
+    ///
+    /// If any selected PRNG or the degree is unsupported.
+    pub fn with_prngs(n: u64, source: PRNGId, sampling: SamplingPrngs) -> Self
+    where
+        Self: ModuleNew<B>,
+        B: HalSamplingPrngs,
+    {
+        let ids = [source, sampling.uniform, sampling.noise, sampling.secret];
+        for (i, &id) in ids.iter().enumerate() {
+            if !ids[..i].contains(&id) {
+                B::prepare_prng_id(id);
+            }
         }
         let mut module = <Self as ModuleNew<B>>::new(n);
-        B::prepare_prng();
-        module.prng = P::ID;
+        module.source_prng = source;
+        module.sampling = sampling;
         module
     }
 
@@ -514,7 +555,8 @@ impl<B: Backend> Module<B> {
         Self {
             ptr,
             n,
-            prng: PRNGId::ChaCha8,
+            source_prng: PRNGId::ChaCha8,
+            sampling: SamplingPrngs::default(),
             _marker: PhantomData,
         }
     }
@@ -532,7 +574,8 @@ impl<B: Backend> Module<B> {
         Self {
             ptr: NonNull::new(ptr).expect("null module ptr"),
             n,
-            prng: PRNGId::ChaCha8,
+            source_prng: PRNGId::ChaCha8,
+            sampling: SamplingPrngs::default(),
             _marker: PhantomData,
         }
     }
@@ -550,10 +593,54 @@ impl<B: Backend> Module<B> {
         self.n as usize
     }
 
-    /// Returns the PRNG the sampling operations of this module follow.
+    /// Returns the default generator of [`Self::source`].
     #[inline]
     pub fn prng(&self) -> PRNGId {
-        self.prng
+        self.source_prng
+    }
+
+    /// Returns the generators that expand seeds into coefficients.
+    #[inline]
+    pub fn sampling_prngs(&self) -> SamplingPrngs {
+        self.sampling
+    }
+
+    /// Opens stream zero of `seed` under the module's default source PRNG.
+    ///
+    /// # Panics
+    ///
+    /// If the backend cannot open sources, as on a storage-only backend.
+    pub fn source(&self, seed: [u8; 32]) -> Source {
+        self.source_under(self.source_prng, seed)
+    }
+
+    /// Opens stream zero under `prng`. This selects the stream of seeds only.
+    /// The module's sampling families still determine how to expand those seeds.
+    ///
+    /// # Panics
+    ///
+    /// If the backend does not implement `prng`.
+    pub fn source_under(&self, prng: PRNGId, seed: [u8; 32]) -> Source {
+        B::source(self, prng, seed)
+    }
+
+    /// Opens a reproducible mask stream for a protocol storing only the public seed.
+    /// Both the seed stream and every uniform column use ChaCha8 on every module.
+    ///
+    /// # Panics
+    ///
+    /// If the backend cannot open a ChaCha8 source.
+    pub fn public_mask_source(&self, seed: PublicSeed) -> Source {
+        let prng = PRNGId::ChaCha8;
+        let mut source = self.source_under(prng, *seed.as_bytes());
+        source.mask_prng = Some(prng);
+        source
+    }
+
+    /// Generator a uniform fill must use for the column seed drawn from `source`.
+    #[inline]
+    pub fn uniform_prng(&self, source: &Source) -> PRNGId {
+        source.mask_prng.unwrap_or(self.sampling.uniform)
     }
 
     /// Same as [`Self::n`].
@@ -620,7 +707,7 @@ impl<B: Backend> Module<B> {
         Other: Backend<Handle = B::Handle>,
     {
         // Safety: Module is #[repr(C)] and only contains a NonNull<Handle>,
-        // a u64, a PRNGId, and a ZST PhantomData. When `Handle` matches, the layout is identical.
+        // a u64, a PRNGId, SamplingPrngs and a ZST PhantomData. When `Handle` matches, the layout is identical.
         unsafe { &*(self as *const Self as *const Module<Other>) }
     }
 

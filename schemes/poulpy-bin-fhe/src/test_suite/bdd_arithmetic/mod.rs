@@ -124,9 +124,9 @@ impl<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> +
     {
         let module: Module<BE> = Module::<BE>::new(TEST_N_GLWE as u64);
 
-        let mut source_xs: Source = Source::new([1u8; 32]);
-        let mut source_xa: Source = Source::new([2u8; 32]);
-        let mut source_xe: Source = Source::new([3u8; 32]);
+        let mut source_xs: Source = module.source([1u8; 32]);
+        let mut source_xa: Source = module.source([2u8; 32]);
+        let mut source_xe: Source = module.source([3u8; 32]);
 
         let bdd_key_infos: BDDKeyLayout = TEST_BDD_KEY_LAYOUT;
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
@@ -286,16 +286,16 @@ pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
     let glwe_secret = |module: &Module<BE>, rank: u32, set: bool| {
         let mut sk: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(Rank(rank));
         if set {
-            module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([4u8; 32]));
+            module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut half.source([4u8; 32]));
         }
         sk
     };
     let lwe_secret = |n_lwe: usize, binary: bool| {
         let mut sk: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
         if binary {
-            module.lwe_secret_fill_binary_block(&mut sk, 1, &mut Source::new([1u8; 32]));
+            module.lwe_secret_fill_binary_block(&mut sk, 1, &mut half.source([1u8; 32]));
         } else {
-            module.lwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([1u8; 32]));
+            module.lwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut half.source([1u8; 32]));
         }
         sk
     };
@@ -423,16 +423,16 @@ pub fn test_bdd_key_encrypt_sk_rejects_secret_shape<
             out
         };
         let before = bytes(&res);
-        let mut source_xe = Source::new([3u8; 32]);
-        let mut source_xa = Source::new([2u8; 32]);
+        let mut source_xe = half.source([3u8; 32]);
+        let mut source_xa = half.source([2u8; 32]);
         let query = module.bdd_key_encrypt_sk_tmp_bytes(&layout) - short;
         assert_refuses_before_scratch::<BE>(query, message, |s| {
             res.encrypt_sk(module, &sk_lwe, &sk_glwe, &mut source_xe, &mut source_xa, s)
         });
         assert!(bytes(&res) == before, "a refused key encryption changed its destination");
         assert!(
-            source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
-                && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
+            source_xe.new_public_seed() == half.source([3u8; 32]).new_public_seed()
+                && source_xa.new_public_seed() == half.source([2u8; 32]).new_public_seed(),
             "a refused key encryption drew from its sources"
         );
     }

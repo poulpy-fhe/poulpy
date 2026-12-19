@@ -108,9 +108,9 @@ where
                 module.glwe_switching_key_alloc_from_infos(&ksk_apply_infos);
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Standard> = module.scalar_znx_alloc(module.n(), 1);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module).ggsw_encrypt_sk_tmp_bytes(&ggsw_in_infos)
@@ -292,9 +292,9 @@ where
                 module.glwe_switching_key_alloc_from_infos(&ksk_apply_infos);
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Standard> = module.scalar_znx_alloc(module.n(), 1);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module).ggsw_encrypt_sk_tmp_bytes(&ggsw_out_infos)
@@ -472,9 +472,9 @@ where
                 .max(module.ggsw_copy_tmp_bytes(&res_layout, &ggsw_layout))
                 .max(module.ggsw_noise_tmp_bytes(&res_layout)),
         );
-        let mut source_xs: Source = Source::new([7u8; 32]);
-        let mut source_xe: Source = Source::new([8u8; 32]);
-        let mut source_xa: Source = Source::new([9u8; 32]);
+        let mut source_xs: Source = module.source([7u8; 32]);
+        let mut source_xe: Source = module.source([8u8; 32]);
+        let mut source_xa: Source = module.source([9u8; 32]);
         let mut sk_in: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Standard> = module.glwe_secret_alloc(rank.into());
         module.glwe_secret_fill_ternary_prob(&mut sk_in, var_xs, &mut source_xs);
         let mut sk_in_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Standard> = module.glwe_secret_prepared_alloc(rank.into());

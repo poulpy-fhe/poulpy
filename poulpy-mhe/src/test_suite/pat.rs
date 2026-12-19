@@ -19,7 +19,6 @@ use poulpy_hal::{
         HostBackend, HostDataMut, HostDataRef, Module, ScalarZnx, ScratchOwned, Standard, vec_znx_backend_mut,
         vec_znx_backend_ref,
     },
-    source::Source,
 };
 
 use super::fixtures::{
@@ -75,7 +74,7 @@ where
                 K.as_usize(),
                 &mut vec_znx_backend_mut::<BE, Standard>(pt.data_mut()),
                 0,
-                &mut Source::new([30 + i as u8; 32]),
+                &mut module.source([30 + i as u8; 32]),
             );
             pt
         })
@@ -99,7 +98,7 @@ where
     let mut share = module.mhe_glwe_pat_compressed_alloc_from_infos(&layout);
     for (i, (_, sk)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         module.glwe_compressed_encrypt_sk(dst, &pts[i], sk, SEEDS[0].into(), &mut source_xe, &mut scratch.borrow());
         if i > 0 {
             module.mhe_glwe_pat_compressed_aggregate_assign(&mut acc, &share);
@@ -169,7 +168,7 @@ where
     let mut share = module.mhe_gglwe_pat_compressed_alloc_from_infos(&layout);
     for (i, (_, sk)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         module.gglwe_compressed_encrypt_sk(
             dst,
             messages[i].0.data(),
@@ -249,9 +248,9 @@ where
     let mut share = module.mhe_gglwe_pat_alloc_from_infos(&layout);
     for i in 0..PARTIES {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xm = Source::new([30 + i as u8; 32]);
-        let mut source_xu = Source::new([20 + i as u8; 32]);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xm = module.source([30 + i as u8; 32]);
+        let mut source_xu = module.source([20 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         let mut metadata = None;
         {
             let mut dst_be = GGLWEToBackendMut::<BE>::to_backend_mut(dst);

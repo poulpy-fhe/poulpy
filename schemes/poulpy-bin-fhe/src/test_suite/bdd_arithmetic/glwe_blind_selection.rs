@@ -63,9 +63,9 @@ where
         k_digit: TorusPrecision::from(base2k),
     };
 
-    let mut source: Source = Source::new([6u8; 32]);
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source: Source = module.source([6u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut res: GLWE<BE::OwnedBuf, BE::ZnxWord> = module.glwe_alloc_from_infos(&glwe_infos);
 

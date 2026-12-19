@@ -34,7 +34,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x05);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x05);
     let n: usize = module.n();
     let sk = module.secret(&TestLayouts::ct(n, 1), 1);
     for (index, ptxt_mod) in TestModuli::encryption().iter().enumerate() {
@@ -86,7 +86,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x06);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x06);
     let n: usize = module.n();
     let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let layout: GLWELayout = TestLayouts::ct(n, 1);

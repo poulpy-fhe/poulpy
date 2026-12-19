@@ -50,9 +50,9 @@ where
 
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> = module.scalar_znx_alloc(module.n(), 1);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
@@ -140,10 +140,10 @@ where
             let mut ct: GGSW<BE::OwnedBuf, BE::ZnxWord, Rg> = module.ggsw_alloc_from_infos(&ggsw_infos);
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> = module.scalar_znx_alloc(module.n(), 1);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
-            let mut source_xu: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
+            let mut source_xu: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
@@ -256,15 +256,15 @@ pub fn test_ggsw_encrypt_pk_unnormalized_plaintext<BE: crate::test_suite::noise:
             .max(module.glwe_public_key_prepare_tmp_bytes(&pk_infos)),
     );
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&ggsw_infos);
-    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([0u8; 32]));
+    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module.source([0u8; 32]));
     let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank.into());
     module.glwe_secret_prepare(&mut sk_prepared, &sk);
     let mut pk: GLWEPublicKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_public_key_alloc_from_infos(&pk_infos);
     module.glwe_public_key_generate(
         &mut pk,
         &sk_prepared,
-        &mut Source::new([1u8; 32]),
-        &mut Source::new([2u8; 32]),
+        &mut module.source([1u8; 32]),
+        &mut module.source([2u8; 32]),
         &mut scratch.borrow(),
     );
     let mut pk_prepared: GLWEPublicKeyPrepared<BE::OwnedBuf, BE, Rg> =
@@ -285,8 +285,8 @@ pub fn test_ggsw_encrypt_pk_unnormalized_plaintext<BE: crate::test_suite::noise:
             &mut ct,
             pt,
             &pk_prepared,
-            &mut Source::new([3u8; 32]),
-            &mut Source::new([4u8; 32]),
+            &mut module.source([3u8; 32]),
+            &mut module.source([4u8; 32]),
             &mut poisoned_scratch::<BE>(module.ggsw_encrypt_pk_tmp_bytes(&ggsw_infos, &pk_infos)).borrow(),
         );
         ct
@@ -329,8 +329,8 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
 
             let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> = module.scalar_znx_alloc(module.n(), 1);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),

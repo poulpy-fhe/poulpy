@@ -27,7 +27,9 @@ pub trait GLWEFill<BE: Backend, Rg: Ring = Standard> {
     where
         R: GLWEToBackendMut<BE, Rg>;
 
-    /// Fills the mask of `res` as [`Self::glwe_fill_mask_from_source`] does from `Source::new(*seed_xa.as_bytes())`.
+    /// Fills the mask of `res` as [`Self::glwe_fill_mask_from_source`] does with
+    /// [`Module::public_mask_source`](poulpy_hal::layouts::Module::public_mask_source).
+    /// The public seed and each column seed expand under ChaCha8 on every module.
     fn glwe_fill_mask_from_seed<R>(&self, res: &mut R, seed_xa: PublicSeed)
     where
         R: GLWEToBackendMut<BE, Rg>;
@@ -46,7 +48,8 @@ pub trait LWEFillMask<BE: Backend, Rg: Ring = Standard> {
         R: LWEToBackendMut<BE, Rg>;
 
     /// Clears the previous noise metadata.
-    /// Fill the LWE mask from a deterministic seed.
+    /// Fills the LWE mask from `seed_xa` with the same fixed ChaCha8 expansion as
+    /// [`GLWEFill::glwe_fill_mask_from_seed`].
     fn lwe_fill_mask_from_seed<R>(&self, base2k: usize, res: &mut R, seed_xa: PublicSeed)
     where
         R: LWEToBackendMut<BE, Rg>;
@@ -227,7 +230,7 @@ pub trait GLWEPublicKeyCompressedGenerate<BE: Backend, Rg: Ring = Standard> {
 
     /// Generates the compressed form of [`GLWEPublicKeyGenerate::glwe_public_key_generate`]:
     /// entry `l` is the body of a normalized encryption of zero under `sk`
-    /// whose mask is drawn from the `l`-th seed derived from `seed`, and the key
+    /// whose mask is drawn from the `l`-th seed derived from `seed` under ChaCha8, and the key
     /// takes the secret's distribution.
     fn glwe_public_key_compressed_generate<R, S>(
         &self,

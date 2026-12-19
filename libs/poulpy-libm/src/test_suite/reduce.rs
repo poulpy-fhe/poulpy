@@ -13,7 +13,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -45,7 +44,7 @@ where
     let params = base;
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0xe1u8; 32]);
+    let mut source = module.source([0xe1u8; 32]);
     let x: Vec<F> = (0..slots)
         .map(|_| F::from_f64(source.next_f64(-0.01, 0.01)).unwrap())
         .collect();
@@ -100,7 +99,7 @@ where
     let params = params_for(&base, stages * (sign_consumed + log_delta + 2));
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0xe3u8; 32]);
+    let mut source = module.source([0xe3u8; 32]);
     let mut x: Vec<F> = (0..slots)
         .map(|_| F::from_f64(source.next_f64(-0.15, 0.15)).unwrap())
         .collect();

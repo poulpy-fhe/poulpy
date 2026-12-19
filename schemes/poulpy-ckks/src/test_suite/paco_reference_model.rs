@@ -427,7 +427,7 @@ mod tests {
     use super::*;
 
     fn source(seed: u8) -> Source {
-        Source::new([seed; 32])
+        crate::test_prng::source([seed; 32])
     }
 
     /// Random message with |m_i| < 2^log_msg.

@@ -8,7 +8,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::VecZnxFillUniformSource,
     layouts::{Module, Standard},
-    source::Source,
     test_suite::vec_znx_backend_mut,
 };
 
@@ -58,7 +57,7 @@ where
             layout.k.as_usize(),
             &mut vec_znx_backend_mut::<BR, Standard>(pt.data_mut()),
             0,
-            &mut Source::new([30 + i as u8; 32]),
+            &mut module_ref.source([30 + i as u8; 32]),
         );
         let mut pat = module_ref.mhe_glwe_pat_compressed_alloc_from_infos(&layout);
         with_scratch::<BR, _>(module_ref.glwe_compressed_encrypt_sk_tmp_bytes(&layout), |scratch| {
@@ -67,7 +66,7 @@ where
                 &pt,
                 sk,
                 SEEDS[0].into(),
-                &mut Source::new([10 + i as u8; 32]),
+                &mut module_ref.source([10 + i as u8; 32]),
                 scratch,
             )
         });
@@ -96,7 +95,7 @@ where
                 m.data(),
                 sk,
                 SEEDS[0].into(),
-                &mut Source::new([10 + i as u8; 32]),
+                &mut module_ref.source([10 + i as u8; 32]),
                 scratch,
             )
         });
@@ -107,8 +106,8 @@ where
                 &mut pat,
                 m.data(),
                 sk,
-                &mut Source::new([20 + i as u8; 32]),
-                &mut Source::new([50 + i as u8; 32]),
+                &mut module_ref.source([20 + i as u8; 32]),
+                &mut module_ref.source([50 + i as u8; 32]),
                 scratch,
             )
         });

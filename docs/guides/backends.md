@@ -96,7 +96,7 @@ A backend type owns one device for the life of the process: the first device of 
 Buffers live on the device, so data moves explicitly: generate keys and encrypt with a host backend, move the layouts with `TransferInto`, prepare and evaluate on the GPU backend, and move results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
 CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
-Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
+The GPU draws secrets, noise and uniform masks on the device under ChaCha8. A module requesting Poseidon2 for any role is refused before device setup. With the same generators and seeds, CPU and GPU draws agree.
 CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
 GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding, a reference family of two core products, runs on the device.
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks` and `poulpy-gbfv`. The backend implements their step hooks with fused launches.

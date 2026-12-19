@@ -2,7 +2,7 @@
 
 use dashu_int::IBig;
 use poulpy_core::layouts::{GLWELayout, IntPolyInfos};
-use poulpy_hal::{layouts::Module, source::Source};
+use poulpy_hal::layouts::Module;
 
 use crate::{
     api::GBFVEncryptOps,
@@ -43,8 +43,8 @@ where
             HostCiphertext::dirty::<BR>(&mut ct_ref, 0x11);
             HostCiphertext::dirty::<BT>(&mut ct_test, 0x77);
             let seeds: [u8; 2] = [0x20 + index as u8, 0x40 + index as u8];
-            let (mut xe_ref, mut xa_ref) = (Source::new([seeds[0]; 32]), Source::new([seeds[1]; 32]));
-            let (mut xe_test, mut xa_test) = (Source::new([seeds[0]; 32]), Source::new([seeds[1]; 32]));
+            let (mut xe_ref, mut xa_ref) = (module_ref.source([seeds[0]; 32]), module_ref.source([seeds[1]; 32]));
+            let (mut xe_test, mut xa_test) = (module_ref.source([seeds[0]; 32]), module_ref.source([seeds[1]; 32]));
             module_ref.encrypt_from(
                 module_ref.gbfv_encrypt_sk_tmp_bytes(&ct_ref, &pt_ref, &prepared_ref),
                 &mut ct_ref,

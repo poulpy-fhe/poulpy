@@ -43,7 +43,7 @@ fn main() {
     );
 
     let seed: [u8; 32] = [0; 32];
-    let mut source: Source = Source::new(seed);
+    let mut source: Source = module.source(seed);
 
     // s <- Z_{-1, 0, 1}[X]/(X^{N}+1)
     let mut s: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);

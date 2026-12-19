@@ -70,7 +70,7 @@ where
     let glwe_out = &glwe;
 
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut ct_in = module.glwe_alloc_from_infos(glwe_in);
     let mut ct_out = module.glwe_alloc_from_infos(glwe_out);
@@ -109,7 +109,7 @@ where
 {
     let (glwe, key_infos) = layouts(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut ct_in = module.glwe_alloc_from_infos(&glwe);
     let mut key_coeffs = module.gglwe_alloc_from_infos(&key_infos);

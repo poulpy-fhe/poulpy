@@ -141,7 +141,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVModUpImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x81);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x81);
     let n: usize = module.n();
     let out_layout: GLWELayout = TestLayouts::ct_at(n, 1, 14 * CT_BASE2K);
     let sk = module.secret(&out_layout, 1);

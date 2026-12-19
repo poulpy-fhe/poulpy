@@ -68,7 +68,7 @@ where
                 &pt,
                 &module_ref.prepare_ptxt_mod(p, &a_layout, pt.encoded_k()),
                 boot_ref.sk(),
-                &mut EncryptionSources::new(0xB0),
+                &mut EncryptionSources::new(module_ref, 0xB0),
             );
             let ct_test: GBFVCiphertextOwned<BT> = module_test.transfer_ciphertext::<BR>(&ct_ref);
             let got_ref: GBFVCiphertextOwned<BR> = raised(module_ref, &boot_ref, &ct_ref, 0x11);

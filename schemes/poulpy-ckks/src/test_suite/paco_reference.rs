@@ -26,8 +26,8 @@ use crate::{
     },
 };
 
-fn source(seed: u8) -> Source {
-    Source::new([seed; 32])
+fn source<BE: poulpy_hal::layouts::Backend>(module: &Module<BE>, seed: u8) -> Source {
+    module.source([seed; 32])
 }
 
 /// Random message with |m_i| < 2^log_msg.
@@ -55,7 +55,7 @@ fn selected_shift(key: &PaCoSecretSpec, p: &PaCoPlan, lambda: usize) -> (usize, 
 ///    coefficient classes covering all multiples of `N/D`, `D = κ·C`.
 pub fn test_paco_cleartext_reference<BE, F, E>(
     _params: CKKSTestParams,
-    _module: &Module<BE>,
+    module: &Module<BE>,
     _host_module: &Module<HostBytesBackend>,
 ) where
     BE: TestContextBackend,
@@ -67,7 +67,7 @@ pub fn test_paco_cleartext_reference<BE, F, E>(
     for (log_n, h, c) in [(9usize, 8usize, 4usize), (9, 4, 8), (10, 8, 8)] {
         let p = PaCoPlan::new(log_n, h, c, 29).expect("validated reference parameters");
         let encoder = ReferenceEncoder::<E>::new::<F>(2 * p.c()).expect("validated reference encoder dimension");
-        let mut src = source(2);
+        let mut src = source(module, 2);
         let key = PaCoSecretSpec::sample(&p, &mut src).expect("validated reference secret parameters");
         let m = random_message(p.n(), 10, &mut src);
         let (ct0, ct1) = fabricate_ciphertext(&m, &key, &p, &mut src);
@@ -112,7 +112,7 @@ pub fn test_paco_cleartext_reference<BE, F, E>(
     ] {
         let p = PaCoPlan::new(log_n, h, c, log_q).expect("validated reference parameters");
         let encoder = ReferenceEncoder::<E>::new::<F>(2 * p.c()).expect("validated reference encoder dimension");
-        let mut src = source(3);
+        let mut src = source(module, 3);
         let key = PaCoSecretSpec::sample(&p, &mut src).expect("validated reference secret parameters");
         let m = random_message(p.n(), log_msg, &mut src);
         let (ct0, ct1) = fabricate_ciphertext(&m, &key, &p, &mut src);
@@ -147,7 +147,7 @@ pub fn test_paco_cleartext_reference<BE, F, E>(
         let encoder = ReferenceEncoder::<E>::new::<F>(2 * p.c()).expect("validated reference encoder dimension");
         let n = p.n();
         let d = kappa * c;
-        let mut src = source(4);
+        let mut src = source(module, 4);
         let key = PaCoSecretSpec::sample(&p, &mut src).expect("validated reference secret parameters");
         let m = random_message(n, 10, &mut src);
         let (ct0, ct1) = fabricate_ciphertext(&m, &key, &p, &mut src);

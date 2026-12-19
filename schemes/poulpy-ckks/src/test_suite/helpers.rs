@@ -59,7 +59,6 @@ use poulpy_hal::{
         Backend, ConjugateInvariant, Data, GaloisElement, HostBackend, HostBytesBackend, HostDataMut, HostDataRef, Module,
         ReaderFrom, Ring, ScratchArena, ScratchOwned, Standard, WriterTo, ZnxView, ZnxWord,
     },
-    source::Source,
 };
 
 use super::CKKSTestParams;
@@ -736,7 +735,7 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg>,
 {
     let glwe_infos = params.glwe_layout();
-    let mut source = Source::new(seed);
+    let mut source = module.source(seed);
     let mut sk_raw = module.glwe_secret_alloc_from_infos(&glwe_infos);
     module.glwe_secret_fill_ternary_hw(&mut sk_raw, params.hw, &mut source);
     let mut sk = module.glwe_secret_prepared_alloc_from_infos(&glwe_infos);
@@ -770,8 +769,8 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg>,
 {
     let tsk_infos = params.tsk_layout();
-    let mut xa = Source::new(next_test_seed(1));
-    let mut xe = Source::new(next_test_seed(2));
+    let mut xa = module.source(next_test_seed(1));
+    let mut xe = module.source(next_test_seed(2));
     let mut tsk = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
     module.glwe_tensor_key_encrypt_sk(&mut tsk, sk_raw, &mut xe, &mut xa, scratch);
     let mut tsk_prepared = module.glwe_tensor_key_prepared_alloc_from_infos(&tsk_infos);
@@ -793,8 +792,8 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg>,
 {
     let atk_infos = params.atk_layout();
-    let mut xa = Source::new(next_test_seed(1));
-    let mut xe = Source::new(next_test_seed(2));
+    let mut xa = module.source(next_test_seed(1));
+    let mut xe = module.source(next_test_seed(2));
     let mut atk = module.glwe_automorphism_key_alloc_from_infos(&atk_infos);
     module.glwe_automorphism_key_encrypt_sk(&mut atk, galois_element, sk_raw, &mut xe, &mut xa, scratch);
     let mut atk_prepared = module.glwe_automorphism_key_prepared_alloc_from_infos(&atk_infos);
@@ -1027,8 +1026,8 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg>,
 {
     let infos = params.ksk_layout(k_in);
-    let mut xa = Source::new(next_test_seed(1));
-    let mut xe = Source::new(next_test_seed(2));
+    let mut xa = module.source(next_test_seed(1));
+    let mut xe = module.source(next_test_seed(2));
     let mut ksk = module.glwe_switching_key_alloc_from_infos(&infos);
     module.glwe_switching_key_encrypt_sk(&mut ksk, sk_in, sk_out, &mut xe, &mut xa, scratch);
     let mut ksk_prepared = module.glwe_switching_key_prepared_alloc_from_infos(&ksk);
@@ -1055,8 +1054,8 @@ where
     S: GLWESecretToBackendRef<BE, ConjugateInvariant> + GetDistribution,
 {
     let infos = params.ksk_layout(k_in);
-    let mut xa = Source::new(next_test_seed(1));
-    let mut xe = Source::new(next_test_seed(2));
+    let mut xa = module.source(next_test_seed(1));
+    let mut xe = module.source(next_test_seed(2));
     let mut embed = module.glwe_ci_embed_key_alloc_from_infos(&infos);
     module.glwe_ci_embed_key_encrypt_sk(&mut embed, ci_sk, sk, &mut xe, &mut xa, scratch);
     let mut trace = module.glwe_ci_trace_key_alloc_from_infos(&infos);
@@ -1097,7 +1096,7 @@ where
     Module<BE>: TestContextSharedModule<BE, Rg>,
 {
     // Sparse ephemeral secret skSparse (fixed Hamming weight).
-    let mut source = Source::new(next_test_seed(7));
+    let mut source = module.source(next_test_seed(7));
     let mut sk_sparse_raw = module.glwe_secret_alloc_from_infos(&params.glwe_layout());
     module.glwe_secret_fill_ternary_hw(&mut sk_sparse_raw, ephemeral_secret_weight, &mut source);
     *sk_sparse_raw.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");
@@ -1159,8 +1158,8 @@ where
     let pt = upload_pt(module, &host_pt);
 
     let mut ct = alloc_ct(params, module, k);
-    let mut xa = Source::new(next_test_seed(5));
-    let mut xe = Source::new(next_test_seed(6));
+    let mut xa = module.source(next_test_seed(5));
+    let mut xe = module.source(next_test_seed(6));
     module.ckks_encrypt_sk(&mut ct, &pt, sk, &mut xe, &mut xa, scratch).unwrap();
     // A full-degree plaintext reads as dense: keep the layout's claim.
     ct.set_log_sparsity(prec.meta.log_sparsity);
@@ -1194,8 +1193,8 @@ where
     let pt = upload_pt(module, &host_pt);
 
     let mut ct = alloc_ct(params, module, k);
-    let mut xa = Source::new(next_test_seed(3));
-    let mut xe = Source::new(next_test_seed(4));
+    let mut xa = module.source(next_test_seed(3));
+    let mut xe = module.source(next_test_seed(4));
     module.ckks_encrypt_sk(&mut ct, &pt, sk, &mut xe, &mut xa, scratch).unwrap();
     // A full-degree plaintext reads as dense: keep the layout's claim.
     ct.set_log_sparsity(prec.meta.log_sparsity);
@@ -1220,8 +1219,8 @@ where
     let pt = upload_pt(module, host_pt);
 
     let mut ct = alloc_ct(params, module, k);
-    let mut xa = Source::new(next_test_seed(3));
-    let mut xe = Source::new(next_test_seed(4));
+    let mut xa = module.source(next_test_seed(3));
+    let mut xe = module.source(next_test_seed(4));
     module.ckks_encrypt_sk(&mut ct, &pt, sk, &mut xe, &mut xa, scratch).unwrap();
     ct
 }

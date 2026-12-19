@@ -123,13 +123,13 @@ fn main() {
     let mut scratch: ScratchOwned<BackendImpl> = ScratchOwned::alloc(1 << 22);
 
     // Secret key sampling source
-    let mut source_xs: Source = Source::new([1u8; 32]);
+    let mut source_xs: Source = module.source([1u8; 32]);
 
     // Public randomness sampling source
-    let mut source_xa: Source = Source::new([1u8; 32]);
+    let mut source_xa: Source = module.source([1u8; 32]);
 
     // Noise sampling source
-    let mut source_xe: Source = Source::new([1u8; 32]);
+    let mut source_xe: Source = module.source([1u8; 32]);
 
     // LWE secret
     let mut sk_lwe: LWESecret<<BackendImpl as Backend>::OwnedBuf, <BackendImpl as Backend>::ZnxWord> =

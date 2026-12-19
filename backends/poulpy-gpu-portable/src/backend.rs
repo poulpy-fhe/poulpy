@@ -38,6 +38,18 @@ impl<RT: GpuRuntime> Backend for NTT4x30Gpu<RT> {
     type Handle = GpuHandle<RT>;
     type Location = Device;
 
+    // The host draws of a module, such as the seeds it hands the device: the portable implementation.
+    fn source(
+        _module: &poulpy_hal::layouts::Module<Self>,
+        prng: poulpy_hal::prng::PRNGId,
+        seed: [u8; 32],
+    ) -> poulpy_hal::source::Source {
+        match prng {
+            poulpy_hal::prng::PRNGId::ChaCha8 => poulpy_hal::source::Source::from_prng::<poulpy_cpu_portable::ChaCha8>(seed),
+            id => poulpy_hal::prng::refuse_prng(id),
+        }
+    }
+
     fn alloc_bytes(len: usize) -> Self::OwnedBuf {
         GpuBuf::zeroed(len)
     }

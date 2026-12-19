@@ -24,7 +24,6 @@ use poulpy_core::{GLWECopy, TransferInto, api::GLWESecretPreparedFactory, layout
 use poulpy_hal::{
     api::{CnvPVecAlloc, ReimNew, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module},
-    source::Source,
 };
 
 use crate::{
@@ -174,7 +173,7 @@ fn seq_bootstrap_case<BE, F, E>(
     let mut scratch = alloc_scratch(&params, &module);
 
     // Structured secret + key material.
-    let mut source = Source::new([9u8; 32]);
+    let mut source = module.source([9u8; 32]);
     let spec = PaCoSecretSpec::sample(&p, &mut source).unwrap();
     let glwe_infos = params.glwe_layout();
     let mut sk_host = host_module.glwe_secret_alloc_from_infos(&glwe_infos);

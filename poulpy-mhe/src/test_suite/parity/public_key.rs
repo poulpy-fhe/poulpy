@@ -6,7 +6,6 @@ use poulpy_core::{
 use poulpy_hal::{
     AlignedBuf,
     layouts::{Backend, DataViewMut, Module},
-    source::Source,
 };
 
 use super::{
@@ -51,7 +50,7 @@ where
     for (i, sk) in secrets.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         poison_public_key_share::<BE>(dst);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(layout), |scratch| {
             module.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[0].into(), &mut source_xe, scratch)
         });
@@ -95,7 +94,7 @@ where
     let mut share = module_ref.mhe_glwe_public_key_share_alloc_from_infos(layout);
     for (i, sk) in secrets.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new([40 + i as u8; 32]);
+        let mut source_xe = module_ref.source([40 + i as u8; 32]);
         with_scratch::<BR, _>(module_ref.mhe_glwe_public_key_share_gen_tmp_bytes(layout), |scratch| {
             module_ref.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[1].into(), &mut source_xe, scratch)
         });

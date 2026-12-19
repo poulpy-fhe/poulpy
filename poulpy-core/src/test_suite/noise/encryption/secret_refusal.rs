@@ -60,7 +60,7 @@ pub fn test_secret_conversion_refuses_before_scratch<BE: crate::test_suite::nois
     }
     for (bytes, message, (res_n, res_rank), src_n) in cases {
         let mut res = tensor(res_n, res_rank);
-        assert_refused_untouched(message, bytes, &mut res, tensor_state, |res, _, _, s| {
+        assert_refused_untouched(module, message, bytes, &mut res, tensor_state, |res, _, _, s| {
             module.glwe_secret_tensor_from_glwe_secret(res, &secret(src_n, 1), s)
         });
     }

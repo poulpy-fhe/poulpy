@@ -77,7 +77,7 @@ pub fn test_vec_znx_zero_matches_wrapper<
     let base2k = params.base2k;
     let _n: usize = params.n;
     let cols: usize = 2;
-    let mut source: Source = Source::new([5u8; 32]);
+    let mut source: Source = _module_ref.source([5u8; 32]);
 
     for size in [1, 2, 3, 4] {
         for col_i in 0..cols {
@@ -106,7 +106,7 @@ pub fn test_vec_znx_add_scalar_assign<BR: crate::test_suite::TestBackend<Rg>, BT
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut b_ref = module_ref.scalar_znx_alloc(params.n, cols);
@@ -173,7 +173,7 @@ pub fn test_vec_znx_add_matches_reference<
     assert_eq!(module_ref.n(), module_test.n());
 
     let cols: usize = 2;
-    let mut source: Source = Source::new([13u8; 32]);
+    let mut source: Source = module_ref.source([13u8; 32]);
 
     for a_size in [1, 2, 3, 4] {
         let mut a_ref = module_ref.vec_znx_alloc(params.n, cols, a_size);
@@ -239,7 +239,7 @@ pub fn test_vec_znx_add_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -296,7 +296,7 @@ pub fn test_vec_znx_add_assign_matches_wrapper<
     let base2k = params.base2k;
     let _n: usize = params.n;
     let cols: usize = 2;
-    let mut source: Source = Source::new([14u8; 32]);
+    let mut source: Source = _module_ref.source([14u8; 32]);
 
     for a_size in [1, 2, 3, 4] {
         let mut a_backend = module_test.vec_znx_alloc(params.n, cols, a_size);
@@ -348,7 +348,7 @@ pub fn test_vec_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: cra
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -434,7 +434,7 @@ pub fn test_vec_znx_automorphism_assign<
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_automorphism_assign_tmp_bytes());
@@ -508,7 +508,7 @@ pub fn test_vec_znx_copy<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -567,7 +567,7 @@ pub fn test_vec_znx_copy_matches_wrapper<
     let cols: usize = 2;
     let a_col: usize = 0;
     let res_col: usize = 1;
-    let mut source: Source = Source::new([3u8; 32]);
+    let mut source: Source = _module_ref.source([3u8; 32]);
 
     for a_size in [1, 2, 3, 4] {
         let mut a_backend = module_test.vec_znx_alloc(params.n, cols, a_size);
@@ -613,7 +613,7 @@ pub fn test_scalar_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: 
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut a_ref = module_ref.scalar_znx_alloc(params.n, cols);
@@ -688,7 +688,7 @@ pub fn test_vec_znx_mul_xp_minus_one<BR: crate::test_suite::TestBackend, BT: cra
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -771,7 +771,7 @@ pub fn test_vec_znx_mul_xp_minus_one_assign<BR: crate::test_suite::TestBackend, 
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for size in [1, 2, 3, 4] {
@@ -842,7 +842,7 @@ pub fn test_vec_znx_negate<BR: crate::test_suite::TestBackend<Rg>, BT: crate::te
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -901,7 +901,7 @@ pub fn test_vec_znx_negate_matches_wrapper<
     let cols: usize = 2;
     let a_col: usize = 0;
     let res_col: usize = 1;
-    let mut source: Source = Source::new([6u8; 32]);
+    let mut source: Source = _module_ref.source([6u8; 32]);
 
     for a_size in [1, 2, 3, 4] {
         let mut a_backend = module_test.vec_znx_alloc(params.n, cols, a_size);
@@ -947,7 +947,7 @@ pub fn test_vec_znx_negate_assign<BR: crate::test_suite::TestBackend<Rg>, BT: cr
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for res_size in [1, 2, 3, 4] {
@@ -985,7 +985,7 @@ pub fn test_vec_znx_negate_assign_matches_wrapper<
     let base2k = params.base2k;
     let _n: usize = params.n;
     let cols: usize = 2;
-    let mut source: Source = Source::new([7u8; 32]);
+    let mut source: Source = _module_ref.source([7u8; 32]);
 
     for res_size in [1, 2, 3, 4] {
         for col_i in 0..cols {
@@ -1018,7 +1018,7 @@ pub fn test_vec_znx_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: crate:
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_normalize_tmp_bytes());
@@ -1126,7 +1126,7 @@ pub fn test_vec_znx_normalize_assign<BR: crate::test_suite::TestBackend<Rg>, BT:
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_normalize_tmp_bytes());
@@ -1180,7 +1180,7 @@ pub fn test_vec_znx_rotate<BR: crate::test_suite::TestBackend, BT: crate::test_s
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -1262,7 +1262,7 @@ pub fn test_vec_znx_rotate_assign<BR: crate::test_suite::TestBackend, BT: crate:
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_rotate_assign_tmp_bytes());
@@ -1329,7 +1329,7 @@ pub fn test_vec_znx_fill_uniform<B: crate::test_suite::TestBackend<Rg>, Rg: Ring
     let n: usize = params.n;
     let base2k: usize = 17;
     let size: usize = 5;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
     let cols: usize = 2;
     let k = base2k * size;
     let zero: Vec<i64> = vec![0; n];
@@ -1372,15 +1372,15 @@ pub fn test_vec_znx_fill_uniform<B: crate::test_suite::TestBackend<Rg>, Rg: Ring
                         *value = i64::MIN + i as i64;
                     }
                     let mut actual = upload_vec_znx::<B, Rg>(&expected);
-                    let mut source = Source::new(seed);
-                    let mut expected_source = Source::new(seed);
+                    let mut source = module.source(seed);
+                    let mut expected_source = module.source(seed);
                     // Exercise both fresh and previously consumed caller streams.
                     let mut prefix = [0u8; 61];
                     source.fill_bytes(&mut prefix[..prefix_len]);
                     expected_source.fill_bytes(&mut prefix[..prefix_len]);
                     let mut child_seed = [0u8; 32];
                     expected_source.fill_bytes(&mut child_seed);
-                    let mut draws = Source::new(child_seed);
+                    let mut draws = module.source_under(module.sampling_prngs().uniform, child_seed);
                     let live_size = k.div_ceil(base2k);
                     let padding = (base2k - k % base2k) % base2k;
                     let mask = (1u64 << base2k) - 1;
@@ -1440,7 +1440,7 @@ pub fn test_vec_znx_lsh<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -1518,7 +1518,7 @@ pub fn test_vec_znx_lsh_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for res_size in [1, 2, 3, 4] {
@@ -1575,7 +1575,7 @@ pub fn test_vec_znx_rsh<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -1647,7 +1647,7 @@ pub fn test_vec_znx_rsh_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for res_size in [1, 2, 3, 4] {
@@ -1706,7 +1706,7 @@ pub fn test_vec_znx_sub<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -1774,7 +1774,7 @@ pub fn test_vec_znx_sub_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -1828,7 +1828,7 @@ pub fn test_vec_znx_sub_negate_assign<BR: crate::test_suite::TestBackend<Rg>, BT
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for a_size in [1, 2, 3, 4] {
@@ -1886,7 +1886,7 @@ pub fn test_vec_znx_ci_embed_trace<
     let n: usize = params.n;
     let half: usize = n >> 1;
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     for a_size in [1, 2, 3] {
         for res_size in [1, 2, 4] {
@@ -1994,7 +1994,7 @@ pub fn test_scalar_znx_ci_embed<
     let n: usize = params.n;
     let half: usize = n >> 1;
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     let mut a_ref = module_ref.scalar_znx_alloc::<ConjugateInvariant>(half, cols);
     for col in 0..cols {
@@ -2048,7 +2048,7 @@ pub fn test_vec_znx_switch_ring<BR: crate::test_suite::TestBackend<Rg>, BT: crat
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     for n in (0..=params.n.ilog2()).map(|log| 1usize << log) {
@@ -2110,7 +2110,7 @@ pub fn test_vec_znx_switch_ring_matches_wrapper<
     let cols: usize = 2;
     let a_col: usize = 0;
     let res_col: usize = 1;
-    let mut source: Source = Source::new([4u8; 32]);
+    let mut source: Source = _module_ref.source([4u8; 32]);
 
     for a_size in [1, 2, 3, 4] {
         let mut a_backend = module_test.vec_znx_alloc(params.n, cols, a_size);
@@ -2175,7 +2175,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
     Module<BT>: VecZnxGadgetDecompose<BT, Rg> + VecZnxGadgetDecomposeTmpBytes,
 {
     assert_eq!(module_ref.n(), module_test.n());
-    let mut source: Source = Source::new([7u8; 32]);
+    let mut source: Source = module_ref.source([7u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_gadget_decompose_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_gadget_decompose_tmp_bytes());
     let mut scratch_normalize: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_normalize_tmp_bytes());

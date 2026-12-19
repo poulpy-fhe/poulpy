@@ -24,7 +24,7 @@ use poulpy_hal::{
         VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView, rounding_remainder_size,
     },
     sampling::Noise,
-    source::{PrivateSeed, Source},
+    source::PrivateSeed,
     test_suite::{
         TestParams, convolution::test_convolution_embed_right_prepare, download_vec_znx, upload_vec_znx, vec_znx_backend_mut,
         vec_znx_backend_ref,
@@ -2122,7 +2122,7 @@ where
     Module<B>: VecZnxFillUniformSource<B>,
 {
     let mut res = upload_vec_znx::<B, Standard>(before);
-    let mut source = Source::new(seed);
+    let mut source = module.source(seed);
     module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<B, Standard>(&mut res), col, &mut source);
     (download_vec_znx::<B, Standard>(&res), *source.new_public_seed().as_bytes())
 }
@@ -2161,6 +2161,35 @@ fn refusal_message(refusal: Box<dyn std::any::Any + Send>) -> String {
         .map(|message| message.to_string())
         .or_else(|| refusal.downcast_ref::<String>().cloned())
         .unwrap_or_default()
+}
+
+#[test]
+fn unsupported_prng_is_refused_for_each_role() {
+    use poulpy_hal::prng::{
+        PRNGId::{ChaCha8, Poseidon2},
+        SamplingPrngs,
+    };
+
+    let message = "the backend does not sample under Poseidon2";
+    for (source, uniform, noise, secret) in [
+        (Poseidon2, ChaCha8, ChaCha8, ChaCha8),
+        (ChaCha8, Poseidon2, ChaCha8, ChaCha8),
+        (ChaCha8, ChaCha8, Poseidon2, ChaCha8),
+        (ChaCha8, ChaCha8, ChaCha8, Poseidon2),
+    ] {
+        let refusal = catch_unwind(|| {
+            Module::<Gpu>::with_prngs(N as u64, source, SamplingPrngs { uniform, noise, secret });
+        });
+        assert_eq!(refusal_message(refusal.expect_err("accepted unsupported PRNG")), message);
+    }
+    let refusal = catch_unwind(|| {
+        MODULE.source_under(Poseidon2, [0; 32]);
+    });
+    assert_eq!(refusal_message(refusal.expect_err("accepted unsupported source")), message);
+    assert_eq!(
+        MODULE.source([0; 32]).next_i64(),
+        MODULE.source_under(ChaCha8, [0; 32]).next_i64()
+    );
 }
 
 /// Uniform noise whose words lie past the 32-bit word addressing of a chunk
@@ -2356,7 +2385,7 @@ fn const_mul_plain_sum_matches_reference() {
         data: Gpu::from_host_bytes(&vec![0xA5; bytes]),
         _phantom: std::marker::PhantomData,
     };
-    let mut source = poulpy_hal::source::Source::new([7u8; 32]);
+    let mut source = module.source([7u8; 32]);
     let base2k = 50;
     let layout = |k: usize| GLWELayout {
         n: N.into(),

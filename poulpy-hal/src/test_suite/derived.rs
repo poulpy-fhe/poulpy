@@ -85,7 +85,7 @@ pub fn test_vmp_apply_dft_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg> + HalVmpI
 {
     let base2k: usize = params.base2k;
     let (rows, cols_in, cols_out, size) = (4usize, 2usize, 2usize, 4usize);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a_backend = module.vec_znx_alloc(params.n, cols_in, size);
     module.vec_znx_fill_uniform_source_all(base2k, size * base2k, &mut a_backend, &mut source);
@@ -249,7 +249,7 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
     // the deleted hand-written bodies handled identically (they always staged a
     // `res.size()`-limb, not `a.size()`-limb, accumulator).
     let mat_size: usize = 4;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for ((cols_in, cols_out), (res_size, a_size)) in [(2usize, 2usize), (2, 3)]
         .into_iter()
@@ -448,7 +448,7 @@ where
     Module<BE>: VecZnxLsh<BE, Rg> + VecZnxLshTmpBytes + VecZnxNormalize<BE, Rg>,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
         let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
@@ -507,7 +507,7 @@ where
     Module<BE>: VecZnxRsh<BE, Rg> + VecZnxRshTmpBytes + VecZnxNormalize<BE, Rg>,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
         let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
@@ -599,7 +599,7 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
         let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
@@ -686,7 +686,7 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
         let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
@@ -773,7 +773,7 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
         let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
@@ -860,7 +860,7 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
         let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
@@ -950,7 +950,7 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for res_size in [1usize, 2, 4] {
         let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_lsh_tmp_bytes(res_size));
@@ -1045,7 +1045,7 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for res_size in [1usize, 2, 4] {
         let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_rsh_tmp_bytes(res_size));
@@ -1115,7 +1115,7 @@ where
     Module<BE>: VecZnxMulXpMinusOne<BE> + VecZnxRotate<BE> + VecZnxSubAssign<BE>,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for size in [1usize, 2, 4] {
         let mut a_backend = module.vec_znx_alloc(params.n, 1, size);
@@ -1167,7 +1167,7 @@ pub fn test_vec_znx_fill_uniform_source_all_derived<BE: TestBackend<Rg>, Rg: Rin
     for (cols, size) in [(1usize, 1usize), (2, 3), (3, 2)] {
         for k in [size * base2k, size * base2k - 1] {
             let mut want = module.vec_znx_alloc(params.n, cols, size);
-            let mut source = Source::new([7u8; 32]);
+            let mut source = module.source([7u8; 32]);
             for col in 0..cols {
                 module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut want), col, &mut source);
             }
@@ -1175,7 +1175,7 @@ pub fn test_vec_znx_fill_uniform_source_all_derived<BE: TestBackend<Rg>, Rg: Rin
             assert_canonical(&want, base2k, k);
 
             let mut have = module.vec_znx_alloc(params.n, cols, size);
-            module.vec_znx_fill_uniform_source_all(base2k, k, &mut have, &mut Source::new([7u8; 32]));
+            module.vec_znx_fill_uniform_source_all(base2k, k, &mut have, &mut module.source([7u8; 32]));
             assert!(download_vec_znx::<BE, Rg>(&have) == want, "cols={cols} size={size} k={k}");
         }
     }
@@ -1196,7 +1196,7 @@ pub fn test_vec_znx_mul_xp_minus_one_assign_derived<BE: TestBackend + HalVecZnxM
     Module<BE>: VecZnxMulXpMinusOne<BE> + VecZnxMulXpMinusOneAssign<BE> + VecZnxMulXpMinusOneAssignTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     for size in [1usize, 2, 4] {
         // Each body gets its own `_tmp_bytes(size)` alone, so one that
@@ -1262,7 +1262,7 @@ where
     Module<BE>: VecZnxAddScalarAssign<BE, Rg> + VecZnxAddAssign<BE, Rg>,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut scalar_backend = module.scalar_znx_alloc(params.n, 1);
     module.vec_znx_fill_uniform_source(
@@ -1321,7 +1321,7 @@ where
 {
     let base2k: usize = params.base2k;
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a_backend = module.scalar_znx_alloc(params.n, cols);
     let mut res_backend = module.scalar_znx_alloc(params.n, cols);
@@ -1403,7 +1403,7 @@ pub fn test_scalar_znx_ci_embed_derived<BE: TestBackend<ConjugateInvariant> + Ha
 {
     let base2k: usize = params.base2k;
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let n: usize = params.n.max(2 * BE::MIN_DEGREE);
     let mut a_backend = module.scalar_znx_alloc::<ConjugateInvariant>(n >> 1, cols);
@@ -1499,7 +1499,7 @@ pub fn test_vec_znx_big_add_small_derived<BE: TestBackend<Rg> + HalVecZnxBigImpl
         + VecZnxBigNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
 
     // (big operand size, small operand size, res size): res longer than both,
@@ -1655,7 +1655,7 @@ pub fn test_vec_znx_big_sub_small_a_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
         + VecZnxBigNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
 
     // (small operand size, big operand size, res size): res longer than both,
@@ -1811,7 +1811,7 @@ pub fn test_vec_znx_big_sub_small_b_derived<BE: TestBackend<Rg> + HalVecZnxBigIm
         + VecZnxBigNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
 
     // (big operand size, small operand size, res size): res longer than both,
@@ -1971,7 +1971,7 @@ pub fn test_vec_znx_idft_normalize_derived<BE: TestBackend<Rg> + HalVecZnxDftImp
         + VecZnxBigNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
     let mut oracle_scratch: PoisonedArena<BE> = poisoned_arena(
         module
             .vec_znx_big_normalize_tmp_bytes()
@@ -2125,7 +2125,7 @@ pub fn test_vec_znx_dft_automorphism_add_with_plan_derived<
         + VecZnxBigNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([1u8; 32]);
+    let mut source: Source = module.source([1u8; 32]);
     let mut oracle_scratch: PoisonedArena<BE> = poisoned_arena(
         module
             .vec_znx_big_normalize_tmp_bytes()
@@ -2256,7 +2256,7 @@ pub fn test_vec_znx_dft_automorphism_derived<BE: TestBackend<Rg> + HalVecZnxDftI
         + VecZnxBigNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([1u8; 32]);
+    let mut source: Source = module.source([1u8; 32]);
     let mut oracle_scratch: PoisonedArena<BE> = poisoned_arena(
         module
             .vec_znx_big_normalize_tmp_bytes()
@@ -2368,7 +2368,7 @@ pub fn test_svp_apply_dft_derived<BE: TestBackend<Rg> + HalSvpImpl<Rg> + HalSvpI
         + SvpApplyDftToDft<BE, Rg>,
 {
     let base2k: usize = params.base2k;
-    let mut source: Source = Source::new([2u8; 32]);
+    let mut source: Source = module.source([2u8; 32]);
     let mut oracle_scratch: PoisonedArena<BE> = poisoned_arena(
         module
             .vec_znx_big_normalize_tmp_bytes()
@@ -2871,7 +2871,7 @@ pub fn test_cnv_pvec_self_prepare_derived<BE: TestBackend<Rg> + HalCnvImpl<Rg> +
     let a_size: usize = 15;
     let res_size: usize = a_size + a_size;
     let res_col: usize = 1;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a_backend = module.vec_znx_alloc(params.n, cols, a_size);
     module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
@@ -2976,7 +2976,7 @@ pub fn test_cnv_by_const_apply_add_derived<BE: TestBackend<Rg> + HalCnvImpl<Rg> 
     let a_size: usize = 15;
     let b_size: usize = 3;
     let res_size: usize = a_size + b_size;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a_backend = module.vec_znx_alloc(params.n, a_cols, a_size);
     module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
@@ -3089,7 +3089,7 @@ where
     Module<BE>: ModuleN + CnvOps<BE, Rg> + CnvPVecAlloc<BE> + VecZnxAlloc<BE> + VecZnxBigNormalizeTmpBytes,
 {
     let res_size: usize = a_size + b_size;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a_backend = module.vec_znx_alloc(n, cols, a_size);
     module.vec_znx_fill_uniform_source_all(fill_base2k, a_size * fill_base2k, &mut a_backend, &mut source);

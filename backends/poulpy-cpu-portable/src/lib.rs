@@ -87,6 +87,7 @@ mod backend_defaults;
 
 #[cfg(feature = "enable-blas")]
 mod blas_impl;
+mod chacha8;
 #[cfg(feature = "enable-ckks")]
 pub mod ckks_encoding;
 #[cfg(feature = "enable-ckks")]
@@ -145,10 +146,25 @@ pub mod source {
 
 pub use scalar_znx_fill::scalar_znx_fill_distribution_portable;
 
+pub use chacha8::ChaCha8;
 pub use fft64::FFT64Portable;
 pub use ntt4x30::{NTT4x30Portable, NTT4x30PortableHandle};
 #[cfg(feature = "enable-poseidon2")]
 pub use poseidon2::Poseidon2;
+
+/// A [`Source`](poulpy_hal::source::Source) of stream zero of `seed` under `prng`, drawn by this crate's
+/// implementations: the [`Backend::source`](poulpy_hal::layouts::Backend::source) of every CPU type.
+///
+/// # Panics
+///
+/// If `prng` selects Poseidon2 without `enable-poseidon2`.
+pub fn source_under(prng: poulpy_hal::prng::PRNGId, seed: [u8; 32]) -> poulpy_hal::source::Source {
+    use poulpy_hal::{prng::PRNGId, source::Source};
+    match prng {
+        PRNGId::ChaCha8 => Source::from_prng::<ChaCha8>(seed),
+        PRNGId::Poseidon2 => crate::dispatch_poseidon2!(Source::from_prng::<Poseidon2>(seed)),
+    }
+}
 
 #[cfg(test)]
 crate::conjugate_invariant_test_suite!(

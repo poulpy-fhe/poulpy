@@ -30,6 +30,7 @@ type Prepared<BE, Rg> = GLWESecretPrepared<<BE as poulpy_hal::layouts::Backend>:
 /// Runs `encrypt` on `res` on exactly `bytes`, its query, of poisoned scratch and asserts the full message, then `res`,
 /// both sources and the scratch unchanged.
 fn assert_unset_secret_refused<BE, T>(
+    module: &Module<BE>,
     message: &str,
     bytes: usize,
     res: &mut T,
@@ -38,7 +39,7 @@ fn assert_unset_secret_refused<BE, T>(
     BE: poulpy_hal::layouts::Backend,
     T: Clone + PartialEq,
 {
-    assert_refused_untouched(message, bytes, res, |res| res.clone(), encrypt);
+    assert_refused_untouched(module, message, bytes, res, |res| res.clone(), encrypt);
 }
 
 fn glwe_layout<BE: poulpy_hal::layouts::Backend>(params: &TestParams, module: &Module<BE>, rank: usize) -> GLWELayout {
@@ -114,6 +115,7 @@ pub fn test_lwe_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::Te
     let pt = module.lwe_plaintext_alloc(base2k, k);
     let sk: LWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.lwe_secret_alloc(n);
     assert_unset_secret_refused(
+        module,
         "lwe secret distribution is NONE (have you prepared the key?)",
         module.lwe_encrypt_sk_tmp_bytes(&res),
         &mut res,
@@ -138,13 +140,13 @@ pub fn test_glwe_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::T
     let pt = module.glwe_plaintext_alloc_from_infos(&layout);
     let sk: Prepared<BE, Rg> = module.glwe_secret_prepared_alloc(Rank(1));
     let bytes: usize = module.glwe_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.glwe_encrypt_sk(res, &pt, &sk, xe, xa, scratch)
     });
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.glwe_encrypt_zero_sk(res, &sk, xe, xa, scratch)
     });
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.glwe_encrypt_sk_with_mask(res, &pt, &sk, xe, scratch)
     });
 }
@@ -165,10 +167,10 @@ pub fn test_glwe_compressed_encrypt_sk_rejects_unset_secret<BE: crate::test_suit
     let pt = module.glwe_plaintext_alloc_from_infos(&layout);
     let sk: Prepared<BE, Rg> = module.glwe_secret_prepared_alloc(Rank(1));
     let bytes: usize = module.glwe_compressed_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.glwe_compressed_encrypt_sk(res, &pt, &sk, [1u8; 32].into(), xe, scratch)
     });
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.glwe_compressed_encrypt_zero_sk(res, &sk, [1u8; 32].into(), xe, scratch)
     });
 }
@@ -189,7 +191,7 @@ pub fn test_gglwe_compressed_encrypt_sk_rejects_unset_secret<BE: crate::test_sui
     let pt = module.scalar_znx_alloc(module.n(), 1);
     let sk: Prepared<BE, Rg> = module.glwe_secret_prepared_alloc(Rank(1));
     let bytes: usize = module.gglwe_compressed_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.gglwe_compressed_encrypt_sk(res, &pt, &sk, [1u8; 32].into(), xe, scratch)
     });
 }
@@ -210,12 +212,12 @@ pub fn test_ggsw_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::T
     let sk: Prepared<BE, Rg> = module.glwe_secret_prepared_alloc(Rank(1));
     let mut res = module.ggsw_alloc_from_infos(&layout);
     let bytes: usize = module.ggsw_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.ggsw_encrypt_sk(res, &pt, &sk, xe, xa, scratch)
     });
     let mut res = module.ggsw_compressed_alloc_from_infos(&layout);
     let bytes: usize = module.ggsw_compressed_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.ggsw_compressed_encrypt_sk(res, &pt, &sk, [1u8; 32].into(), xe, scratch)
     });
 }
@@ -236,12 +238,12 @@ pub fn test_glwe_switching_key_encrypt_sk_rejects_unset_secret<BE: crate::test_s
     let (sk_in, sk_out) = (unset_secret(module, 1), unset_secret(module, 1));
     let mut res = module.glwe_switching_key_alloc_from_infos(&layout);
     let bytes: usize = module.glwe_switching_key_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.glwe_switching_key_encrypt_sk(res, &sk_in, &sk_out, xe, xa, scratch)
     });
     let mut res = module.glwe_switching_key_compressed_alloc_from_infos(&layout);
     let bytes: usize = module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.glwe_switching_key_compressed_encrypt_sk(res, &sk_in, &sk_out, [1u8; 32].into(), xe, scratch)
     });
 }
@@ -262,12 +264,12 @@ pub fn test_glwe_automorphism_key_encrypt_sk_rejects_unset_secret<BE: crate::tes
     let sk = unset_secret(module, 1);
     let mut res = module.glwe_automorphism_key_alloc_from_infos(&layout);
     let bytes: usize = module.glwe_automorphism_key_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.glwe_automorphism_key_encrypt_sk(res, 5, &sk, xe, xa, scratch)
     });
     let mut res = module.glwe_automorphism_key_compressed_alloc_from_infos(&layout);
     let bytes: usize = module.glwe_automorphism_key_compressed_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.glwe_automorphism_key_compressed_encrypt_sk(res, 5, &sk, [1u8; 32].into(), xe, scratch)
     });
 }
@@ -288,12 +290,12 @@ pub fn test_glwe_tensor_key_encrypt_sk_rejects_unset_secret<BE: crate::test_suit
     let layout = gglwe_layout(params, module, 1, 1);
     let mut res = module.glwe_tensor_key_alloc_from_infos(&layout);
     let bytes: usize = module.glwe_tensor_key_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.glwe_tensor_key_encrypt_sk(res, &sk, xe, xa, scratch)
     });
     let mut res = module.glwe_tensor_key_compressed_alloc_from_infos(&layout);
     let bytes: usize = module.glwe_tensor_key_compressed_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, _, scratch| {
         module.glwe_tensor_key_compressed_encrypt_sk(res, &sk, [1u8; 32].into(), xe, scratch)
     });
 }
@@ -319,17 +321,17 @@ pub fn test_lwe_switching_key_encrypt_sk_rejects_unset_secret<BE: crate::test_su
     let sk_lwe_out: LWESecret<BE::OwnedBuf, BE::ZnxWord> = module.lwe_secret_alloc(n);
     let mut res = module.glwe_to_lwe_key_alloc_from_infos(&layout);
     let bytes: usize = module.glwe_to_lwe_key_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.glwe_to_lwe_key_encrypt_sk(res, &sk_lwe_out, &sk_glwe, xe, xa, scratch)
     });
     let mut res = module.lwe_switching_key_alloc_from_infos(&layout);
     let bytes: usize = module.lwe_switching_key_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.lwe_switching_key_encrypt_sk(res, &sk_lwe_in, &sk_lwe_out, xe, xa, scratch)
     });
     let mut res = module.lwe_to_glwe_key_alloc_from_infos(&layout);
     let bytes: usize = module.lwe_to_glwe_key_encrypt_sk_tmp_bytes(&layout);
-    assert_unset_secret_refused(GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
+    assert_unset_secret_refused(module, GLWE_NONE, bytes, &mut res, |res, xe, xa, scratch| {
         module.lwe_to_glwe_key_encrypt_sk(res, &sk_lwe_in, &sk_glwe_prepared, xe, xa, scratch)
     });
 }

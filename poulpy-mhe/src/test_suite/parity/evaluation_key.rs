@@ -6,7 +6,7 @@ use poulpy_core::{
     },
     test_suite::with_scratch,
 };
-use poulpy_hal::{layouts::Module, source::Source};
+use poulpy_hal::layouts::Module;
 
 use super::{
     Meta, ParityBackend, ReferenceBackend, Snapshot, fixture_secrets, poison_gglwe, poison_gglwe_compressed, snapshot_gglwe,
@@ -73,7 +73,7 @@ where
     for (i, (sk_in, sk_out)) in secrets_in.iter().zip(secrets_out).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         poison_gglwe_compressed::<BE, _>(&mut dst.key);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_switching_key_share_gen_tmp_bytes(layout), |scratch| {
             module.mhe_glwe_switching_key_share_gen(dst, sk_in, sk_out, SEEDS[0].into(), &mut source_xe, scratch)
         });
@@ -127,7 +127,7 @@ where
     for (i, sk) in secrets.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
         poison_gglwe_compressed::<BE, _>(&mut dst.key);
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         with_scratch::<BE, _>(module.mhe_glwe_automorphism_key_share_gen_tmp_bytes(layout), |scratch| {
             module.mhe_glwe_automorphism_key_share_gen(dst, P, sk, SEEDS[0].into(), &mut source_xe, scratch)
         });

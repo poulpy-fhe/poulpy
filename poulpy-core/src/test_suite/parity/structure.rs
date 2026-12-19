@@ -19,7 +19,6 @@ use crate::{
 use poulpy_hal::{
     api::{CnvOps, CnvPVecAlloc, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostDataMut, Module, Ring, ScratchOwned, Standard, ZnxViewMut},
-    source::Source,
     test_suite::TestParams,
 };
 use std::collections::HashMap;
@@ -37,7 +36,7 @@ where
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
     let b = params.base2k;
-    let mut source = Source::new([131; 32]);
+    let mut source = r.source([131; 32]);
     let factor = Rg::CYCLOTOMIC_ORDER_FACTOR;
     // The conjugate-invariant ring is fixed by the conjugation: its trace starts at level 1.
     let first = usize::from(factor != Standard::CYCLOTOMIC_ORDER_FACTOR);
@@ -255,7 +254,7 @@ where
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
     let b = params.base2k;
-    let mut source = Source::new([131; 32]);
+    let mut source = r.source([131; 32]);
     let n = Degree(params.n as u32);
     assert_eq!(r.glwe_pack_galois_elements(n), t.glwe_pack_galois_elements(n));
     for &rank in &shapes.ranks {
@@ -557,7 +556,7 @@ pub fn test_tensor_relinearize_decrypt_parity_roles<BR, BT, Rg: Ring>(
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
     let b = params.base2k;
-    let mut source = Source::new([137; 32]);
+    let mut source = r.source([137; 32]);
     for &rank in &shapes.ranks {
         let secret_layout = GLWESecretLayout {
             n: Degree(params.n as u32),

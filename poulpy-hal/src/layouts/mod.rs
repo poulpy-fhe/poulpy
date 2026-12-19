@@ -327,6 +327,11 @@ impl Backend for HostBytesBackend {
     type BigWord = i128;
     type DftWord = i64;
     impl_host_byte_storage!();
+
+    // Storage only: it samples under no PRNG.
+    fn source(_module: &crate::layouts::Module<Self>, prng: crate::prng::PRNGId, _seed: [u8; 32]) -> crate::source::Source {
+        crate::prng::refuse_prng(prng)
+    }
 }
 
 unsafe impl HalModuleImpl for HostBytesBackend {
@@ -571,6 +576,14 @@ macro_rules! impl_backend_from {
 
             fn mat_znx_bytes_of(n: usize, rows: usize, cols_in: usize, cols_out: usize, size: usize) -> usize {
                 <$from as $crate::layouts::Backend>::mat_znx_bytes_of(n, rows, cols_in, cols_out, size)
+            }
+
+            fn source(
+                module: &$crate::layouts::Module<Self>,
+                prng: $crate::prng::PRNGId,
+                seed: [u8; 32],
+            ) -> $crate::source::Source {
+                <$from as $crate::layouts::Backend>::source(module.reinterpret::<$from>(), prng, seed)
             }
         }
     };

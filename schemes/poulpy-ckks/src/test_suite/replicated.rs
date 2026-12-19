@@ -52,7 +52,6 @@ use poulpy_hal::{
     layouts::{
         Backend, ConjugateInvariant, HostBytesBackend, Module, PrepareHint, Ring, ScratchArena, ScratchOwned, Standard, ZnxView,
     },
-    source::Source,
 };
 
 use super::helpers::{
@@ -372,7 +371,7 @@ where
         let mut pt = plaintext(&params, module, slot_layout, re.len());
         encoded(module, &mut pt, &re, &im)?;
         let mut ct = alloc_ct(&params, module, LOG_DELTA + 30);
-        let (mut xe, mut xa) = (Source::new(next_test_seed(1)), Source::new(next_test_seed(2)));
+        let (mut xe, mut xa) = (module.source(next_test_seed(1)), module.source(next_test_seed(2)));
         with_scratch::<BE, _>(module.ckks_encrypt_sk_tmp_bytes(&ct), |scratch| {
             module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, scratch)
         })?;
@@ -449,12 +448,12 @@ where
                    sk: &GLWESecretPrepared<BE::OwnedBuf, BE, Rg>,
                    bytes: usize|
      -> crate::CKKSError {
-        let (mut xe, mut xa) = (Source::new(seeds.0), Source::new(seeds.1));
+        let (mut xe, mut xa) = (module.source(seeds.0), module.source(seeds.1));
         let before = snapshot::<BE, _, Rg>(&*ct);
         let err =
             refused_before_scratch::<BE, _, _>(bytes, |scratch| module.ckks_encrypt_sk(ct, pt, sk, &mut xe, &mut xa, scratch));
         assert_eq!(snapshot::<BE, _, Rg>(&*ct), before);
-        let fresh = (Source::new(seeds.0).next_i64(), Source::new(seeds.1).next_i64());
+        let fresh = (module.source(seeds.0).next_i64(), module.source(seeds.1).next_i64());
         assert_eq!(
             (xe.next_i64(), xa.next_i64()),
             fresh,
@@ -542,7 +541,7 @@ where
     pt.set_scale(Scale::Log(LOG_DELTA + finer));
     encoded(module, &mut pt, &b.0, &b.1)?;
     let mut fine = alloc_ct(&params, module, k);
-    let (mut xe, mut xa) = (Source::new(next_test_seed(3)), Source::new(next_test_seed(4)));
+    let (mut xe, mut xa) = (module.source(next_test_seed(3)), module.source(next_test_seed(4)));
     with_scratch::<BE, _>(module.ckks_encrypt_sk_tmp_bytes(&fine), |scratch| {
         module.ckks_encrypt_sk(&mut fine, &pt, &sk, &mut xe, &mut xa, scratch)
     })?;
@@ -654,8 +653,8 @@ where
     encoded(module, &mut pt, values.0, values.1)?;
     let mut ct = alloc_ct(params, module, k);
     let (mut xe, mut xa) = (
-        Source::new(next_test_seed(seed)),
-        Source::new(next_test_seed(seed.wrapping_add(128))),
+        module.source(next_test_seed(seed)),
+        module.source(next_test_seed(seed.wrapping_add(128))),
     );
     with_scratch::<BE, _>(module.ckks_encrypt_sk_tmp_bytes(&ct), |scratch| {
         module.ckks_encrypt_sk(&mut ct, &pt, sk, &mut xe, &mut xa, scratch)
@@ -3231,7 +3230,7 @@ where
     });
     encoded(module, &mut pt, &re, &zero)?;
     let mut ct = alloc_ct(&test_params, module, k);
-    let (mut xe, mut xa) = (Source::new([1; 32]), Source::new([2; 32]));
+    let (mut xe, mut xa) = (module.source([1; 32]), module.source([2; 32]));
     with_scratch::<BE, _>(module.ckks_encrypt_sk_tmp_bytes(&ct), |s| {
         module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, s)
     })?;
@@ -3545,7 +3544,7 @@ where
         };
         let mut decoded = Vec::new();
         for (offset_keys, layouts) in key_sets {
-            let (mut xs, mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]), Source::new([5; 32]));
+            let (mut xs, mut xe, mut xa) = (module.source([3; 32]), module.source([4; 32]), module.source([5; 32]));
             let mut keygen = ScratchOwned::<BE>::alloc(layouts.generate_tmp_bytes(module).max(layouts.prepare_tmp_bytes(module)));
             let keys = ctx
                 .generate_keys(module, &sk_raw, layouts, &mut xs, &mut xe, &mut xa, &mut keygen.borrow())?
@@ -3675,7 +3674,7 @@ where
         };
         let layouts = policy.keys_layout(&plan, functional_k, k_in, INPUT_LOG_DELTA)?;
         let widths = plan.key_widths(log_n, functional_k, k_in, INPUT_LOG_DELTA);
-        let (mut xs, mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]), Source::new([5; 32]));
+        let (mut xs, mut xe, mut xa) = (module.source([3; 32]), module.source([4; 32]), module.source([5; 32]));
         let mut keygen = ScratchOwned::<BE>::alloc(layouts.generate_tmp_bytes(module).max(layouts.prepare_tmp_bytes(module)));
         let keys = ctx
             .generate_keys(module, &sk_raw, &layouts, &mut xs, &mut xe, &mut xa, &mut keygen.borrow())?
@@ -4148,7 +4147,7 @@ where
     let shortened = |shorten: &dyn Fn(&mut BootstrappingKeysLayout)| -> Result<_> {
         let mut layouts = key_layouts.clone();
         shorten(&mut layouts);
-        let (mut xs, mut xe, mut xa) = (Source::new([9; 32]), Source::new([10; 32]), Source::new([11; 32]));
+        let (mut xs, mut xe, mut xa) = (module.source([9; 32]), module.source([10; 32]), module.source([11; 32]));
         let mut keygen = ScratchOwned::<BE>::alloc(layouts.generate_tmp_bytes(module).max(layouts.prepare_tmp_bytes(module)));
         ctx.generate_keys(module, sk_raw, &layouts, &mut xs, &mut xe, &mut xa, &mut keygen.borrow())?
             .prepare(module, &mut keygen.borrow())
@@ -4190,7 +4189,7 @@ where
     );
     // Key generation from a secret of another degree than the plan's.
     let sk = module.glwe_secret_alloc_from_infos(&shape(1, 1, n / 2, b));
-    let fresh = || [12, 13, 14].map(|b| Source::new([b; 32]));
+    let fresh = || [12, 13, 14].map(|b| module.source([b; 32]));
     let [xs, xe, xa] = &mut fresh();
     let err = refused_before_scratch::<BE, _, _>(key_layouts.generate_tmp_bytes(module), |s| {
         ctx.generate_keys(module, &sk, key_layouts, xs, xe, xa, s)
@@ -4464,7 +4463,7 @@ where
             .max(key_layouts.prepare_tmp_bytes(module)),
     );
     let (embed_key, trace_key) = gen_ci_keys(&standard_params, module, &ci_sk_raw, &sk_raw, width, &mut keygen.borrow());
-    let (mut xs, mut xe, mut xa) = (Source::new([3; 32]), Source::new([4; 32]), Source::new([5; 32]));
+    let (mut xs, mut xe, mut xa) = (module.source([3; 32]), module.source([4; 32]), module.source([5; 32]));
     let keys = ctx
         .generate_keys(module, &sk_raw, &key_layouts, &mut xs, &mut xe, &mut xa, &mut keygen.borrow())?
         .prepare(module, &mut keygen.borrow())?;

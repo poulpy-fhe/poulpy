@@ -521,7 +521,7 @@ where
         let probe: TorusPrecision = probe_k(&layout, calibration.sparse_k);
         let mut secrets: Vec<CalibrationSecret<BE>> = Vec::with_capacity(calibration.seeds);
         for _ in 0..calibration.seeds {
-            let mut seed: Source = Source::new(*source.new_private_seed().as_bytes());
+            let mut seed: Source = module.source(*source.new_private_seed().as_bytes());
             let mut raw = module.glwe_secret_alloc_from_infos(&layout);
             match calibration.dense {
                 Distribution::TernaryFixed(h) => module.glwe_secret_fill_ternary_hw(&mut raw, h, &mut seed),
@@ -536,9 +536,9 @@ where
             let mut sk = module.glwe_secret_prepared_alloc_from_infos(&layout);
             module.glwe_secret_prepare(&mut sk, &raw);
             let (mut xs, mut xe, mut xa) = (
-                Source::new(*seed.new_private_seed().as_bytes()),
-                Source::new(*seed.new_private_seed().as_bytes()),
-                Source::new(*seed.new_private_seed().as_bytes()),
+                module.source(*seed.new_private_seed().as_bytes()),
+                module.source(*seed.new_private_seed().as_bytes()),
+                module.source(*seed.new_private_seed().as_bytes()),
             );
             let keys: GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE> = self
                 .generate_keys(module, &raw, keys_layout, &mut xs, &mut xe, &mut xa, scratch)?

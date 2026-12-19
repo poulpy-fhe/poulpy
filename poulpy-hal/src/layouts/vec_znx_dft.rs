@@ -539,6 +539,9 @@ mod limb_range_tests {
         fn vec_znx_dft_bytes_of(n: usize, cols: usize, size: usize) -> usize {
             n * cols * size * if PACKED { 4 } else { size_of::<i64>() }
         }
+        fn source(_module: &crate::layouts::Module<Self>, prng: crate::prng::PRNGId, _seed: [u8; 32]) -> crate::source::Source {
+            crate::prng::refuse_prng(prng)
+        }
     }
 
     fn assert_non_contiguous_operations<const PACKED: bool>() {

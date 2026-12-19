@@ -7,7 +7,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{ConjugateInvariant, HostBytesBackend, Module, ScratchArena, ScratchOwned},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -92,8 +91,8 @@ where
         .collect()
 }
 
-fn sample(slots: usize, lo: f64, hi: f64, seed: u8) -> Vec<f64> {
-    let mut source = Source::new([seed; 32]);
+fn sample<BE: poulpy_hal::layouts::Backend>(module: &Module<BE>, slots: usize, lo: f64, hi: f64, seed: u8) -> Vec<f64> {
+    let mut source = module.source([seed; 32]);
     (0..slots).map(|_| source.next_f64(lo, hi)).collect()
 }
 
@@ -199,7 +198,7 @@ where
     assert_eq!(slots, params.n, "{label}: the conjugate-invariant ring has n real slots");
 
     // |x| >= 0.05: below the composite's resolution the sign is ill-defined.
-    let mut source = Source::new([0x5au8; 32]);
+    let mut source = module.source([0x5au8; 32]);
     let mut x: Vec<f64> = (0..slots)
         .map(|_| {
             let mag = source.next_f64(0.05, 1.0);
@@ -306,7 +305,7 @@ where
     let mut scratch = ScratchOwned::<BE>::alloc(module.ckks_exp_tmp_bytes(&sizing, &sizing, &plan, &params.tsk_layout()));
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
 
-    let mut x = sample(params.n, 0.0, 3.0, 0x92);
+    let mut x = sample(module, params.n, 0.0, 3.0, 0x92);
     x[..2].copy_from_slice(&[0.0, 3.0]);
     let want: Vec<f64> = x.iter().map(|v| v.exp()).collect();
     let input = ci_encrypt(&params, module, &sk, &x, &mut scratch.borrow());
@@ -331,8 +330,8 @@ where
     let params = ci_params(&base, 2 * consumed + 2 * log_delta + 2);
     let composite = ci_composite(&base, host_module).map_plaintexts(|pt| upload_pt(module, pt));
 
-    let mut a = sample(params.n, -0.4, 0.4, 0x33);
-    let mut b = sample(params.n, -0.4, 0.4, 0x34);
+    let mut a = sample(module, params.n, -0.4, 0.4, 0x33);
+    let mut b = sample(module, params.n, -0.4, 0.4, 0x34);
     (a[0], b[0], a[1], b[1]) = (0.4, -0.4, -0.4, 0.4);
     let (want_max, want_min): (Vec<f64>, Vec<f64>) = a
         .iter()
@@ -403,7 +402,7 @@ where
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
     let keys = ci_rotation_keys(&params, module, &sk_raw, &mut scratch);
 
-    let x = sample(params.n, -0.01, 0.01, 0xe1);
+    let x = sample(module, params.n, -0.01, 0.01, 0xe1);
     let want = vec![x.iter().sum::<f64>(); params.n];
     let input = ci_encrypt(&params, module, &sk, &x, &mut scratch.borrow());
     let mut res = module.ckks_ciphertext_alloc::<CI>(params.base2k.into(), params.k.into());
@@ -418,7 +417,7 @@ where
     let got = ci_decrypt(&params, module, &res, &sk, &mut scratch.borrow());
     assert_precision_bits("ci/sum_slots", &got, &want, log_delta as f64 - 15.0, params.n);
 
-    let mut x = sample(params.n, -0.15, 0.15, 0xe3);
+    let mut x = sample(module, params.n, -0.15, 0.15, 0xe3);
     (x[0], x[1]) = (-0.4, 0.4);
     let input = ci_encrypt(&params, module, &sk, &x, &mut scratch.borrow());
     for (max, label, value) in [(true, "ci/fmax_slots", 0.4), (false, "ci/fmin_slots", -0.4)] {
@@ -456,7 +455,7 @@ where
     let plan = host_plan.map_plaintexts(|pt| upload_pt(module, pt));
     let params = ci_params(&base, consumed);
 
-    let mut x = sample(params.n, -1.0, 1.0, 0xf1);
+    let mut x = sample(module, params.n, -1.0, 1.0, 0xf1);
     (x[0], x[1]) = (-1.0, 1.0);
     let denominator: f64 = x.iter().map(|v| v.exp()).sum();
     let want: Vec<f64> = x.iter().map(|v| v.exp() / denominator).collect();

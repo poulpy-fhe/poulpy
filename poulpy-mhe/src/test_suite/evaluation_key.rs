@@ -17,7 +17,6 @@ use poulpy_hal::{
         GaloisElement, HostBackend, HostDataMut, HostDataRef, Module, ReaderFrom, ScalarZnxAsVecZnxBackendMut,
         ScalarZnxAsVecZnxBackendRef, ScratchOwned, Standard, WriterTo,
     },
-    source::Source,
 };
 
 use super::{
@@ -58,7 +57,7 @@ where
     let mut share = module.mhe_glwe_switching_key_share_alloc_from_infos(&layout);
     for (i, ((sk_in, _), (sk_out, _))) in parties_in.iter().zip(&parties_out).enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         let gen_bytes = module.mhe_glwe_switching_key_share_gen_tmp_bytes(&layout);
         if i == 0 {
             let before = dst.clone();
@@ -69,8 +68,8 @@ where
                 module.mhe_glwe_switching_key_share_gen(dst, sk_in, sk_out, SEEDS[0].into(), &mut source_xe, s)
             });
             assert!(*dst == before);
-            assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-            source_xe = Source::new([10u8; 32]);
+            assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+            source_xe = module.source([10u8; 32]);
         }
         with_scratch::<BE, _>(gen_bytes, |s| {
             module.mhe_glwe_switching_key_share_gen(dst, sk_in, sk_out, SEEDS[0].into(), &mut source_xe, s)
@@ -122,7 +121,7 @@ where
     let mut share = module.mhe_glwe_automorphism_key_share_alloc_from_infos(&layout);
     for (i, (sk, _)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new([10 + i as u8; 32]);
+        let mut source_xe = module.source([10 + i as u8; 32]);
         let gen_bytes = module.mhe_glwe_automorphism_key_share_gen_tmp_bytes(&layout);
         if i == 0 {
             let before = dst.clone();
@@ -132,8 +131,8 @@ where
                 module.mhe_glwe_automorphism_key_share_gen(dst, P, sk, SEEDS[0].into(), &mut source_xe, s)
             });
             assert!(*dst == before);
-            assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-            source_xe = Source::new([10u8; 32]);
+            assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+            source_xe = module.source([10u8; 32]);
         }
         with_scratch::<BE, _>(gen_bytes, |s| {
             module.mhe_glwe_automorphism_key_share_gen(dst, P, sk, SEEDS[0].into(), &mut source_xe, s)
@@ -295,24 +294,31 @@ where
             module.mhe_glwe_switching_key_share_alloc_from_infos(&layout)
         };
         let before = share.clone();
-        let mut source_xe = Source::new([10u8; 32]);
+        let mut source_xe = small_module.source([10u8; 32]);
         assert_refuses_with::<BE>(module.mhe_glwe_switching_key_share_gen_tmp_bytes(&layout), expected, |s| {
             module.mhe_glwe_switching_key_share_gen(&mut share, sk_in, sk_out, SEEDS[0].into(), &mut source_xe, s)
         });
         assert!(share == before);
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), small_module.source([10u8; 32]).next_i64());
     }
 
     let mut sk_in = module.glwe_secret_alloc_from_infos(&GLWESecretLayout {
         n: (module.n() / 2).into(),
         rank: Rank(1),
     });
-    module.glwe_secret_fill_ternary_prob(&mut sk_in, 0.5, &mut Source::new([150u8; 32]));
+    module.glwe_secret_fill_ternary_prob(&mut sk_in, 0.5, &mut small_module.source([150u8; 32]));
     let mut key_layout = layout;
     key_layout.rank_in = Rank(1);
     let mut share = module.mhe_glwe_switching_key_share_alloc_from_infos(&key_layout);
     with_scratch::<BE, _>(module.mhe_glwe_switching_key_share_gen_tmp_bytes(&key_layout), |s| {
-        module.mhe_glwe_switching_key_share_gen(&mut share, &sk_in, &sk, SEEDS[0].into(), &mut Source::new([10u8; 32]), s)
+        module.mhe_glwe_switching_key_share_gen(
+            &mut share,
+            &sk_in,
+            &sk,
+            SEEDS[0].into(),
+            &mut small_module.source([10u8; 32]),
+            s,
+        )
     });
     assert_eq!(*share.input_degree(), Degree((module.n() / 2) as u32));
     assert_eq!(*share.output_degree(), Degree(module.n() as u32));
@@ -368,7 +374,7 @@ where
             small_module.mhe_glwe_automorphism_key_share_alloc_from_infos(&key_layout)
         };
         let before = share.clone();
-        let mut source_xe = Source::new([10u8; 32]);
+        let mut source_xe = small_module.source([10u8; 32]);
         assert_refuses_with::<BE>(
             module.mhe_glwe_automorphism_key_share_gen_tmp_bytes(&GGLWELayout {
                 n: layout.n,
@@ -378,6 +384,6 @@ where
             |s| module.mhe_glwe_automorphism_key_share_gen(&mut share, p, secret, SEEDS[0].into(), &mut source_xe, s),
         );
         assert!(share == before);
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), small_module.source([10u8; 32]).next_i64());
     }
 }

@@ -45,7 +45,7 @@ where
     {
         let n: usize = module.n();
         let sk = module.secret(layout, 1);
-        let mut sources: EncryptionSources = EncryptionSources::new(0x30 + index as u8);
+        let mut sources: EncryptionSources = EncryptionSources::new(module, 0x30 + index as u8);
         [0u64, 100].map(|seed| {
             let pt: GBFVPlaintextOwned<BE> =
                 module.plaintext_holding(&Host::pseudo_random(n, seed + index as u64, 52), layout.base2k.as_usize());

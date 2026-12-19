@@ -164,7 +164,7 @@ pub fn test_vec_znx_big_add<BR: crate::test_suite::TestBackend<Rg>, BT: crate::t
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -246,7 +246,7 @@ pub fn test_vec_znx_big_add_assign<BR: crate::test_suite::TestBackend<Rg>, BT: c
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -298,7 +298,7 @@ pub fn test_vec_znx_big_add_small<BR: crate::test_suite::TestBackend<Rg>, BT: cr
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -375,7 +375,7 @@ pub fn test_vec_znx_big_add_small_assign<
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -440,7 +440,7 @@ pub fn test_vec_znx_big_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT:
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -498,7 +498,7 @@ pub fn test_vec_znx_big_automorphism_assign<
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref_automorphism: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_automorphism_assign_tmp_bytes());
@@ -556,7 +556,7 @@ pub fn test_vec_znx_big_negate<BR: crate::test_suite::TestBackend<Rg>, BT: crate
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -608,7 +608,7 @@ pub fn test_vec_znx_big_negate_assign<BR: crate::test_suite::TestBackend<Rg>, BT
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -649,7 +649,7 @@ pub fn test_vec_znx_big_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: cr
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1074,7 +1074,7 @@ pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg>
     assert_eq!(module_ref.n(), module_test.n());
 
     check_carry::<BT, Rg>(module_test, params.n);
-    let mut source: Source = Source::new([7u8; 32]);
+    let mut source: Source = module_ref.source([7u8; 32]);
     let cols: usize = 2;
     let mut scratch_plain: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -1224,7 +1224,7 @@ pub fn test_vec_znx_big_sub<BR: crate::test_suite::TestBackend<Rg>, BT: crate::t
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1296,7 +1296,7 @@ pub fn test_vec_znx_big_sub_assign<BR: crate::test_suite::TestBackend<Rg>, BT: c
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1352,7 +1352,7 @@ pub fn test_vec_znx_big_sub_negate_assign<
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1404,7 +1404,7 @@ pub fn test_vec_znx_big_sub_small_a<BR: crate::test_suite::TestBackend<Rg>, BT: 
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1475,7 +1475,7 @@ pub fn test_vec_znx_big_sub_small_b<BR: crate::test_suite::TestBackend<Rg>, BT: 
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1550,7 +1550,7 @@ pub fn test_vec_znx_big_sub_small_a_assign<
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1619,7 +1619,7 @@ pub fn test_vec_znx_big_sub_small_b_assign<
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
@@ -1689,7 +1689,7 @@ pub fn test_vec_znx_big_from_small<BR: crate::test_suite::TestBackend<Rg>, BT: c
     assert_eq!(module_ref.n(), module_test.n());
 
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -1764,7 +1764,7 @@ pub fn test_vec_znx_big_inner_sum<BR: crate::test_suite::TestBackend<Rg>, BT: cr
     assert_eq!(n, params.n);
 
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -1837,7 +1837,7 @@ pub fn test_vec_znx_big_col_weighted_sum<
     assert_eq!(n, params.n);
 
     let cols: usize = 3;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 
@@ -1929,7 +1929,7 @@ pub fn test_vec_znx_big_scalar_product<BR: crate::test_suite::TestBackend<Rg>, B
     assert_eq!(n, params.n);
 
     let cols: usize = 2;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
 

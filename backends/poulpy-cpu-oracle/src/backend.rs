@@ -102,6 +102,20 @@ impl<F: DFTFamily> Backend for Oracle<F> {
     type Handle = Handle<F>;
     type Location = Host;
 
+    fn source(
+        _module: &poulpy_hal::layouts::Module<Self>,
+        prng: poulpy_hal::prng::PRNGId,
+        seed: [u8; 32],
+    ) -> poulpy_hal::source::Source {
+        match prng {
+            poulpy_hal::prng::PRNGId::ChaCha8 => poulpy_hal::source::Source::from_prng::<crate::ChaCha8>(seed),
+            #[cfg(not(feature = "enable-poseidon2"))]
+            id @ poulpy_hal::prng::PRNGId::Poseidon2 => poulpy_hal::prng::refuse_prng(id),
+            #[cfg(feature = "enable-poseidon2")]
+            poulpy_hal::prng::PRNGId::Poseidon2 => poulpy_hal::source::Source::from_prng::<crate::Poseidon2>(seed),
+        }
+    }
+
     fn alloc_bytes(len: usize) -> AlignedBuf {
         alloc_aligned::<u8>(len)
     }

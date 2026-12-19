@@ -7,7 +7,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -87,7 +86,7 @@ where
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
 
     for (case, (label, hi, plan)) in plans.iter().enumerate() {
-        let mut source = Source::new([0x91u8 + case as u8; 32]);
+        let mut source = module.source([0x91u8 + case as u8; 32]);
         let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(0.0, *hi)).unwrap()).collect();
         x[0] = F::zero();
         x[1] = F::from_f64(*hi).unwrap();
@@ -159,7 +158,7 @@ where
     let mut scratch = ScratchOwned::<BE>::alloc(size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
 
-    let mut source = Source::new([0x9Au8; 32]);
+    let mut source = module.source([0x9Au8; 32]);
     let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(0.0, hi)).unwrap()).collect();
     x[0] = F::from_f64(hi).unwrap();
     let want: Vec<F> = x.iter().map(|&v| v.exp()).collect();
@@ -216,7 +215,7 @@ where
 
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0xa1u8; 32]);
+    let mut source = module.source([0xa1u8; 32]);
     let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-4.0, 4.0)).unwrap()).collect();
     x[0] = lo;
     x[1] = hi;
@@ -294,7 +293,7 @@ where
     let params = params_for(&base, consumed);
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0xa5u8; 32]);
+    let mut source = module.source([0xa5u8; 32]);
     let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-1.0, 1.0)).unwrap()).collect();
     x[0] = lo;
     x[1] = F::zero();

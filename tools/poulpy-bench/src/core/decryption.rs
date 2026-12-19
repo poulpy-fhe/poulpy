@@ -10,7 +10,6 @@ use poulpy_hal::api::ModuleSynchronize;
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, Module, ScratchOwned},
-    source::Source,
 };
 use std::hint::black_box;
 
@@ -38,9 +37,9 @@ where
 
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
 
-    let mut source_xs = Source::new([0u8; 32]);
-    let mut source_xa = Source::new([1u8; 32]);
-    let mut source_xe = Source::new([2u8; 32]);
+    let mut source_xs = module.source([0u8; 32]);
+    let mut source_xa = module.source([1u8; 32]);
+    let mut source_xe = module.source([2u8; 32]);
 
     let mut sk: GLWESecret<BE::OwnedBuf, i64> = module.glwe_secret_alloc_from_infos(&infos);
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);

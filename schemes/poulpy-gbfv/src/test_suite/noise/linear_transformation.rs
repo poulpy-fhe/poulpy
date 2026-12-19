@@ -405,7 +405,7 @@ where
     BE: GBFVLinearTransformationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE> + GBFVLinearTransformationOps<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x30);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x30);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, LT_CT_K);
     let sk = module.secret(&layout, 1);
@@ -575,7 +575,7 @@ where
     BE: GBFVLinearTransformationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE> + GBFVLinearTransformationOps<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x31);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x31);
     let n: usize = module.n();
     let encoder: GBFVBatchEncoder<BE> = lt_encoder(module);
     let q: UBig = encoder.modulus().clone();
@@ -630,7 +630,7 @@ where
     BE: GBFVLinearTransformationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE> + GBFVLinearTransformationOps<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x31);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x31);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, LT_CT_K);
     let sk = module.secret(&layout, 1);
@@ -732,7 +732,7 @@ where
     BE: GBFVLinearTransformationImpl,
     Module<BE>: GBFVEncryptionTestModule<BE> + GBFVLinearTransformationHostOps<BE> + GBFVLinearTransformationOps<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x32);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x32);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, LT_CT_K);
     let sk = module.secret(&layout, 1);

@@ -15,7 +15,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddScalarAssign, VecZnxCopy, VecZnxFillUniformSource},
     layouts::{HostBackend, HostDataMut, HostDataRef, Module, ScratchOwned, Standard},
-    source::Source,
     test_suite::{vec_znx_backend_mut, vec_znx_backend_ref},
 };
 
@@ -72,7 +71,7 @@ where
         for (i, ((_, sk_in), (_, sk_out_i))) in parties_in.iter().zip(&parties_out).enumerate() {
             let dst = if i == 0 { &mut acc } else { &mut share };
             dst.inner.set_canonical(false);
-            let mut source_smudge = Source::new([10 + i as u8; 32]);
+            let mut source_smudge = module.source([10 + i as u8; 32]);
             let gen_bytes = module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&layout);
             if i == 0 {
                 let before = dst.clone();
@@ -80,8 +79,8 @@ where
                     module.mhe_glwe_private_keyswitch_share_gen(dst, &mask, sk_in, sk_out_i, FLOOD, &mut source_smudge, s)
                 });
                 assert!(*dst == before);
-                assert_eq!(source_smudge.next_i64(), Source::new([10u8; 32]).next_i64());
-                source_smudge = Source::new([10u8; 32]);
+                assert_eq!(source_smudge.next_i64(), module.source([10u8; 32]).next_i64());
+                source_smudge = module.source([10u8; 32]);
             }
             // The inner products with both secrets would be left in the scratch.
             poulpy_core::test_suite::assert_wipes_scratch::<BE>(gen_bytes, |scratch| {
@@ -177,9 +176,9 @@ where
         for (i, (_, sk_in)) in parties_in.iter().enumerate() {
             let dst = if i == 0 { &mut acc } else { &mut share };
             dst.inner.set_canonical(false);
-            let mut source_xu = Source::new([20 + i as u8; 32]);
-            let mut source_xe = Source::new([10 + i as u8; 32]);
-            let mut source_smudge = Source::new([30 + i as u8; 32]);
+            let mut source_xu = module.source([20 + i as u8; 32]);
+            let mut source_xe = module.source([10 + i as u8; 32]);
+            let mut source_smudge = module.source([30 + i as u8; 32]);
             if i == 0 {
                 let before = dst.clone();
                 assert_short_scratch_panics::<BE>(share_bytes, "invalid share: insufficient scratch", |s| {
@@ -196,11 +195,14 @@ where
                     )
                 });
                 assert!(*dst == before);
-                assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-                assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-                assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
-                (source_xu, source_xe, source_smudge) =
-                    (Source::new([20u8; 32]), Source::new([10u8; 32]), Source::new([30u8; 32]));
+                assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+                assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+                assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
+                (source_xu, source_xe, source_smudge) = (
+                    module.source([20u8; 32]),
+                    module.source([10u8; 32]),
+                    module.source([30u8; 32]),
+                );
             }
             // The inner product with the input secret would be left in the scratch.
             poulpy_core::test_suite::assert_wipes_scratch::<BE>(share_bytes, |scratch| {
@@ -217,12 +219,12 @@ where
                 )
             });
             // The flood is the body's only error: one encryption error per mask column, one flood.
-            let mut want_xe = Source::new([10 + i as u8; 32]);
+            let mut want_xe = module.source([10 + i as u8; 32]);
             (0..rank_out.as_usize()).for_each(|_| {
                 want_xe.new_public_seed();
             });
             assert_eq!(source_xe.new_public_seed(), want_xe.new_public_seed());
-            let mut want_smudge = Source::new([30 + i as u8; 32]);
+            let mut want_smudge = module.source([30 + i as u8; 32]);
             want_smudge.new_public_seed();
             assert_eq!(source_smudge.new_public_seed(), want_smudge.new_public_seed());
             assert!(dst.inner.is_canonical());
@@ -286,9 +288,9 @@ where
         // covariance model or mutate an existing transcript on rejection.
         *pk_out.dist_mut() = Distribution::BinaryProb(0.5);
         let before = share.clone();
-        let mut source_xu = Source::new([20u8; 32]);
-        let mut source_xe = Source::new([10u8; 32]);
-        let mut source_smudge = Source::new([30u8; 32]);
+        let mut source_xu = module.source([20u8; 32]);
+        let mut source_xe = module.source([10u8; 32]);
+        let mut source_smudge = module.source([30u8; 32]);
         assert_refuses_with::<BE>(
             share_bytes,
             "invalid public key: ephemeral distribution differs from its secret provenance",
@@ -307,9 +309,9 @@ where
             },
         );
         assert!(share == before);
-        assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-        assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+        assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+        assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
     }
 }
 
@@ -399,9 +401,9 @@ where
         inner: module.glwe_alloc_from_infos(&layout),
     };
     let before = res.inner.clone();
-    let mut source_a = Source::new([20u8; 32]);
-    let mut source_b = Source::new([10u8; 32]);
-    let mut source_c = Source::new([30u8; 32]);
+    let mut source_a = module.source([20u8; 32]);
+    let mut source_b = module.source([10u8; 32]);
+    let mut source_c = module.source([30u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &layout, &pk_layout),
         "invalid share: public key less precise than the share",
@@ -425,7 +427,7 @@ where
         (&mut source_b, [10u8; 32]),
         (&mut source_c, [30u8; 32]),
     ] {
-        assert_eq!(source.next_i64(), Source::new(seed).next_i64());
+        assert_eq!(source.next_i64(), module.source(seed).next_i64());
     }
 }
 
@@ -510,12 +512,12 @@ where
             ..mask_layout
         });
         let before = res.clone();
-        let mut source_smudge = Source::new([10u8; 32]);
+        let mut source_smudge = module.source([10u8; 32]);
         assert_refuses_with::<BE>(gen_bytes, expected, |s| {
             module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk_in, &sk_out, FLOOD, &mut source_smudge, s)
         });
         assert!(res == before);
-        assert_eq!(source_smudge.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_smudge.next_i64(), module.source([10u8; 32]).next_i64());
     }
 }
 
@@ -582,9 +584,9 @@ where
         let sk_in = module.glwe_secret_prepared_alloc_from_infos(&secret_layout(n_in, rank_in));
         let pk_out: GLWEPublicKeyPrepared<AlignedBuf, BE> = module.glwe_public_key_prepared_alloc_from_infos(&pk_layout);
         let before = res.clone();
-        let mut source_xu = Source::new([20u8; 32]);
-        let mut source_xe = Source::new([10u8; 32]);
-        let mut source_smudge = Source::new([30u8; 32]);
+        let mut source_xu = module.source([20u8; 32]);
+        let mut source_xe = module.source([10u8; 32]);
+        let mut source_smudge = module.source([30u8; 32]);
         assert_refuses_with::<BE>(gen_bytes, expected, |s| {
             module.mhe_glwe_public_keyswitch_share_gen(
                 &mut res,
@@ -599,9 +601,9 @@ where
             )
         });
         assert!(res == before);
-        assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-        assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+        assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+        assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
     }
 }
 
@@ -632,9 +634,9 @@ where
         *pk_out.dist_mut() = dist;
         let mut res = module.mhe_glwe_public_keyswitch_share_alloc_from_infos(&layout);
         let before = res.clone();
-        let mut source_xu = Source::new([20u8; 32]);
-        let mut source_xe = Source::new([10u8; 32]);
-        let mut source_smudge = Source::new([30u8; 32]);
+        let mut source_xu = module.source([20u8; 32]);
+        let mut source_xe = module.source([10u8; 32]);
+        let mut source_smudge = module.source([30u8; 32]);
         assert_refuses_with::<BE>(gen_bytes, expected, |s| {
             module.mhe_glwe_public_keyswitch_share_gen(
                 &mut res,
@@ -649,9 +651,9 @@ where
             )
         });
         assert!(res == before);
-        assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-        assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+        assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+        assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
     }
 }
 
@@ -708,14 +710,14 @@ where
         inner: module.glwe_alloc_from_infos(&body_layout),
     };
     let before = res.clone();
-    let mut source_smudge = Source::new([30u8; 32]);
+    let mut source_smudge = module.source([30u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&layout),
         "invalid noise: Gaussian bound outside the precision",
         |s| module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk, &sk, too_wide(body_layout.k), &mut source_smudge, s),
     );
     assert!(res == before);
-    assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+    assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
 }
 
 /// A flood too wide for the precision the share is sampled at, the wider share here, not the ciphertext's, panics
@@ -738,9 +740,9 @@ where
         inner: module.glwe_alloc_from_infos(&public_layout),
     };
     let before = res.clone();
-    let mut source_xu = Source::new([20u8; 32]);
-    let mut source_xe = Source::new([10u8; 32]);
-    let mut source_smudge = Source::new([30u8; 32]);
+    let mut source_xu = module.source([20u8; 32]);
+    let mut source_xe = module.source([10u8; 32]);
+    let mut source_smudge = module.source([30u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &public_layout, &public_layout),
         "invalid noise: Gaussian bound outside the precision",
@@ -759,9 +761,9 @@ where
         },
     );
     assert!(res == before);
-    assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-    assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-    assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+    assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+    assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+    assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
 }
 
 /// A Gaussian flood with a `k`-bit bound, which a wider precision accepts.
@@ -811,15 +813,15 @@ where
         K.as_usize(),
         &mut vec_znx_backend_mut::<BE, Standard>(pt.data_mut()),
         0,
-        &mut Source::new([30u8; 32]),
+        &mut module.source([30u8; 32]),
     );
     let mut ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&layout);
     module.glwe_encrypt_sk(
         &mut ct,
         &pt,
         sk,
-        &mut Source::new([31u8; 32]),
-        &mut Source::new([32u8; 32]),
+        &mut module.source([31u8; 32]),
+        &mut module.source([32u8; 32]),
         &mut scratch.borrow(),
     );
     (pt, ct)
@@ -885,12 +887,12 @@ where
     let before = res.clone();
     let sk: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
     let gen_bytes = module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&layout);
-    let mut source_smudge = Source::new([30u8; 32]);
+    let mut source_smudge = module.source([30u8; 32]);
     assert_refuses_with::<BE>(gen_bytes, "invalid share: mask not canonical", |s| {
         module.mhe_glwe_private_keyswitch_share_gen(&mut res, &ct, &sk, &sk, FLOOD, &mut source_smudge, s)
     });
     assert!(res == before);
-    assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+    assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
 }
 
 /// A public key switching share of a flag-clear mask is rejected before any draw.
@@ -908,9 +910,9 @@ where
     let sk: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
     let pk: GLWEPublicKeyPrepared<AlignedBuf, BE> = module.glwe_public_key_prepared_alloc_from_infos(&layout);
     let gen_bytes = module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&layout, &layout, &layout);
-    let mut source_xu = Source::new([20u8; 32]);
-    let mut source_xe = Source::new([10u8; 32]);
-    let mut source_smudge = Source::new([30u8; 32]);
+    let mut source_xu = module.source([20u8; 32]);
+    let mut source_xe = module.source([10u8; 32]);
+    let mut source_smudge = module.source([30u8; 32]);
     assert_refuses_with::<BE>(gen_bytes, "invalid share: mask not canonical", |s| {
         module.mhe_glwe_public_keyswitch_share_gen(
             &mut res,
@@ -925,7 +927,7 @@ where
         )
     });
     assert!(res == before);
-    assert_eq!(source_xu.next_i64(), Source::new([20u8; 32]).next_i64());
-    assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
-    assert_eq!(source_smudge.next_i64(), Source::new([30u8; 32]).next_i64());
+    assert_eq!(source_xu.next_i64(), module.source([20u8; 32]).next_i64());
+    assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
+    assert_eq!(source_smudge.next_i64(), module.source([30u8; 32]).next_i64());
 }

@@ -8,10 +8,7 @@ use poulpy_core::{
     },
     test_suite::keys::fill_by_digit,
 };
-use poulpy_hal::{
-    layouts::{Backend, Module, Ring},
-    source::Source,
-};
+use poulpy_hal::layouts::{Backend, Module, Ring};
 
 /// Gadget layout of a key covering `k` bits with digit size `dsize`.
 pub fn key_layout(n: usize, base2k: usize, k: usize, dsize: usize, rank_in: usize, rank_out: usize) -> GGLWELayout {
@@ -56,7 +53,7 @@ where
     Module<BE>: GLWEFill<BE, Rg>,
 {
     let mut out = module.gglwe_alloc_from_infos(layout);
-    fill_by_digit(module, &mut out, 1, &mut Source::new([seed; 32]));
+    fill_by_digit(module, &mut out, 1, &mut module.source([seed; 32]));
     out
 }
 

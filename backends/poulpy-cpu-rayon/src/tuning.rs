@@ -281,7 +281,7 @@ where
     let ProbeShape { n, size, cols, rows } = shape;
     let module: Module<BE> = Module::<BE>::new(n as u64);
     let cnv_size = 2 * size - 1;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut small: VecZnx<BE::OwnedBuf, i64, Rg> = module.vec_znx_alloc(module.n(), cols, size);
     let mut addend: VecZnx<BE::OwnedBuf, i64, Rg> = module.vec_znx_alloc(module.n(), cols, size);

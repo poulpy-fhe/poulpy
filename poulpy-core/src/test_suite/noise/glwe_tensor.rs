@@ -154,9 +154,9 @@ where
         // Distinct seeds: with a shared one the secret, the mask and the error
         // are all drawn from the same byte stream, correlating `s` with `a` and
         // `e` and making the measured tensoring noise unrepresentative.
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([1u8; 32]);
-        let mut source_xa: Source = Source::new([2u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([1u8; 32]);
+        let mut source_xa: Source = module.source([2u8; 32]);
 
         let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Standard> = module.glwe_secret_alloc(rank.into());
         module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -427,9 +427,9 @@ fn one_pass_product_key_coverage<BE: crate::test_suite::noise::TestBackend<Rg>, 
             .max(module.glwe_decrypt_tmp_bytes(&key_infos)),
     );
 
-    let mut source_xs: Source = Source::new([6u8; 32]);
-    let mut source_xe: Source = Source::new([7u8; 32]);
-    let mut source_xa: Source = Source::new([8u8; 32]);
+    let mut source_xs: Source = module.source([6u8; 32]);
+    let mut source_xe: Source = module.source([7u8; 32]);
+    let mut source_xa: Source = module.source([8u8; 32]);
 
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(1u32.into());
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -708,9 +708,9 @@ where
     );
     let mul_bytes = module.glwe_mul_relinearize_tmp_bytes(&glwe_infos, size, size, TorusPrecision(k as u32), &tsk_infos);
 
-    let mut source_xs: Source = Source::new([3u8; 32]);
-    let mut source_xe: Source = Source::new([4u8; 32]);
-    let mut source_xa: Source = Source::new([5u8; 32]);
+    let mut source_xs: Source = module.source([3u8; 32]);
+    let mut source_xe: Source = module.source([4u8; 32]);
+    let mut source_xa: Source = module.source([5u8; 32]);
 
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(1u32.into());
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -1347,9 +1347,9 @@ where
         // Distinct seeds: with a shared one the secret, the mask and the error
         // are all drawn from the same byte stream, correlating `s` with `a` and
         // `e` and making the measured tensoring noise unrepresentative.
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([1u8; 32]);
-        let mut source_xa: Source = Source::new([2u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([1u8; 32]);
+        let mut source_xa: Source = module.source([2u8; 32]);
 
         let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
         module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -1480,9 +1480,9 @@ where
         // Distinct seeds: with a shared one the secret, the mask and the error
         // are all drawn from the same byte stream, correlating `s` with `a` and
         // `e` and making the measured tensoring noise unrepresentative.
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([1u8; 32]);
-        let mut source_xa: Source = Source::new([2u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([1u8; 32]);
+        let mut source_xa: Source = module.source([2u8; 32]);
 
         let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
         module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -1592,7 +1592,7 @@ pub fn test_glwe_mul_plain_plaintext_degree<BE: crate::test_suite::noise::TestBa
     let n: usize = params.n;
     let base2k: usize = params.base2k;
     let k: usize = 4 * base2k;
-    let mut source: Source = Source::new([3u8; 32]);
+    let mut source: Source = module.source([3u8; 32]);
     for rank in 1_usize..=2 {
         let layout: GLWELayout = GLWELayout {
             n: n.into(),
@@ -1834,7 +1834,7 @@ where
     let (n, base2k) = (params.n, params.base2k);
     // A partial limb, so a wide twin keeps limbs past its `k`.
     let a_k = 3 * base2k - 2;
-    let mut source = Source::new([47u8; 32]);
+    let mut source = module.source([47u8; 32]);
     for rank in 1_usize..=2 {
         let infos = |k: usize| GLWELayout {
             n: n.into(),
@@ -2103,9 +2103,9 @@ pub fn test_glwe_tensor_relinearize_cross_radix<BE: crate::test_suite::noise::Te
                 .max(module.glwe_tensor_key_prepare_tmp_bytes(&cross_infos)),
         );
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([1u8; 32]);
-        let mut source_xa: Source = Source::new([2u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([1u8; 32]);
+        let mut source_xa: Source = module.source([2u8; 32]);
 
         let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
         module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -2252,9 +2252,9 @@ where
                         .max(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&tsk_infos))
                         .max(module.glwe_tensor_key_prepare_tmp_bytes(&tsk_infos)),
                 );
-                let mut source_xs: Source = Source::new([6u8; 32]);
-                let mut source_xe: Source = Source::new([7u8; 32]);
-                let mut source_xa: Source = Source::new([8u8; 32]);
+                let mut source_xs: Source = module.source([6u8; 32]);
+                let mut source_xe: Source = module.source([7u8; 32]);
+                let mut source_xa: Source = module.source([8u8; 32]);
 
                 let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
                 module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
