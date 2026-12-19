@@ -18,7 +18,7 @@ use poulpy_hal::layouts::{
     ZnxView, ZnxViewMut, check_degree,
 };
 
-use super::NTT4x30Avx;
+use super::{NTT4x30Avx, packed};
 
 const Q32X8: [u32; 8] = [
     Primes30::Q[0],
@@ -78,8 +78,41 @@ pub(crate) unsafe fn unpack_limb_q120(n: usize, dst: &mut [u64], src: &[u32]) {
 /// The packed forward transform of a limb, or zeros without a source.
 pub(crate) fn dft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u32], src: Option<&[i64]>) {
     match src {
-        Some(src) => fused::dft_limb::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src),
+        Some(src) => match super::packed_table::<R>(module, n) {
+            Some(table) if src.len() == n => packed::forward(table, src, dst),
+            _ => fused::dft_limb::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src),
+        },
         None => dst.fill(0),
+    }
+}
+
+/// [`dft_limb`] of a source, with the split transform's `4 * n` words of scratch in `tmp`.
+pub(crate) fn dft_limb_with<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u32], src: &[i64], tmp: &mut [u64]) {
+    match super::packed_table::<R>(module, n) {
+        Some(table) if src.len() == n => packed::forward(table, src, dst),
+        _ => fused::dft_limb_with::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src, tmp),
+    }
+}
+
+/// The inverse transform of the packed limb `src` into its `n` centred coefficients, with `4 * n` words of scratch.
+pub(crate) fn idft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) {
+    match super::packed_table::<R>(module, n) {
+        Some(table) => {
+            packed::inverse(table, src, tmp);
+            packed::reconstruct(table, tmp, dst);
+        }
+        None => fused::idft_limb::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src, tmp),
+    }
+}
+
+/// [`idft_limb`] in place: the limb's storage receives its `n` coefficients as `i128`.
+pub(crate) fn idft_limb_compact<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, slot: &mut [u32], tmp: &mut [u64]) {
+    match super::packed_table::<R>(module, n) {
+        Some(table) => {
+            packed::inverse(table, slot, tmp);
+            packed::reconstruct(table, tmp, cast_slice_mut(slot));
+        }
+        None => fused::idft_limb_compact::<NTT4x30Avx, R>(super::split_tables(module), n, slot, tmp),
     }
 }
 
@@ -235,8 +268,8 @@ pub(crate) fn vec_znx_idft_apply<R: Ring>(
     let a_cols = a.cols();
     let a_data: &[u32] = cast_slice(a.data());
     for limb in 0..min_size {
-        fused::idft_limb::<NTT4x30Avx, R>(
-            super::split_tables(module),
+        idft_limb::<R>(
+            module,
             n,
             res.at_mut(res_col, limb),
             packed_limb(a_data, n, a_cols, a_col, limb),
@@ -263,12 +296,7 @@ pub(crate) fn idft_compact_in_place<R: Ring>(
     let size = a.size();
     let data: &mut [u32] = cast_slice_mut(a.data_mut());
     for limb in 0..size {
-        fused::idft_limb_compact::<NTT4x30Avx, R>(
-            super::split_tables(module),
-            n,
-            packed_limb_mut(data, n, cols, a_col, limb),
-            tmp,
-        );
+        idft_limb_compact::<R>(module, n, packed_limb_mut(data, n, cols, a_col, limb), tmp);
     }
 }
 
