@@ -186,6 +186,11 @@
   - A refused automorphism or tensor key lookup keeps the key source's error as its source, and the operations reading automorphism keys (automorphism, scaled trace, linear transformation, bootstrapping) refuse one of another degree with an error.
   - The layouts print a bounded `Debug` (shapes, metadata and at most 16 coefficients, entries or table values, no buffer): `GBFVPlaintextModulus`, its preparation, the batch encoder, the plaintext, its scaled and prepared forms, the residues and their carved view, the ciphertext and its carved view, the left operands, the prepared mod raise, the sparse matrix, the linear transformation and its prepared form, the prepared polynomial, and the bootstrapping moduli, variant, polynomial, setup, prepared setup and keys layout.
 
+### `poulpy-vhe`
+
+- The new [proof API](docs/guides/verifiable-encryption.md) defines circuits, chains, commitments, prover sessions and verification. Proof backends implement `ProverBackend` and can run the shared `vhe_backend_test_suite!`.
+- `capture::Capturing<B>` wraps an arithmetic backend. `TraceTap` records the values a proof backend requests while the wrapped computation runs. Selecting `poulpy-vhe` enables `poulpy-hal/capture`.
+
 ### `poulpy-gpu-portable`
 
 - At kernel radices, `vec_znx_big_normalize` and `vec_znx_idft_normalize` write the carry or the unrounded sum as they normalize. `vec_znx_big_normalize_carry_tmp_bytes` is zero. Long streams continue in bounded launches using a device temporary for the live state. Short streams use one normalization launch. Above the kernel radices, wide normalization uses the portable host path. The inverse lands in the caller's sum column or, for a carry, in one column of caller scratch counted by `vec_znx_idft_normalize_carry_tmp_bytes`. The plain IDFT query remains zero. A residue launch binds the basis change only on the conjugate-invariant ring. The native single-launch replay tests change inputs and check for zero device allocation requests, host transfers and synchronizations.

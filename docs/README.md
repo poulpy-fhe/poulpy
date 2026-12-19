@@ -29,6 +29,11 @@ The [`guides/`](guides) folder holds the guides and design notes, [`spec/`](spec
 
 - [Implementing GBFV operations](../schemes/poulpy-gbfv/docs/gbfv-contracts.md), the families, the plaintext modulus ciphertexts record, the residue format and the rules of the encoding hooks.
 
+## Verifiable encryption
+
+- [Verifiable homomorphic encryption](guides/verifiable-encryption.md) explains how to describe a computation as a circuit, capture its values, feed a prover session and verify the resulting proof.
+- [Implementing a proof backend](../poulpy-vhe/docs/vhe-contracts.md) covers statements, sessions, error handling, working memory and transfers.
+
 ## BLAS
 
 - [Implementing BLAS operations](../libs/poulpy-blas/docs/blas-contracts.md), the rules every BLAS family shares: batches, key sets and widths, validation and error order, scratch and parallelism.

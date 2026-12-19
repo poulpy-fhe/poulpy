@@ -25,6 +25,12 @@ also calls (a check, a size, a placement) lives outside it, refusal checks in
 `layouts/validation.rs` (`layouts/validate.rs` in poulpy-blas), and
 `reference` imports it.
 
+`poulpy-vhe` uses the API, delegate and OEP layers on two handles,
+`Prover<P>` and `Verifier<P>`, where `P: ProverBackend`. An OEP method
+takes the handle followed by the API arguments, starting with the
+arithmetic module. The contracts in `poulpy_vhe::api` define the
+operations. Each proof backend defines its own proof representation.
+
 poulpy-hal has no reference layer. The contract blocks of `poulpy_hal::api`
 define its basis operations, poulpy-cpu-portable implements them and the
 independent poulpy-cpu-oracle checks them. Its derived bodies are

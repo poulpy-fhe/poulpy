@@ -3792,6 +3792,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "poulpy-vhe"
+version = "0.11.0"
+dependencies = [
+ "bumpalo",
+ "bytemuck",
+ "byteorder",
+ "dashu-int",
+ "poulpy-hal",
+]
+
+[[package]]
 name = "powerfmt"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

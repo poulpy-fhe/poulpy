@@ -151,6 +151,9 @@ jobs:
       - name: Check default CPU sampling without Poseidon2
         run: cargo check -p poulpy-cpu-portable -p poulpy-cpu-oracle --tests
 
+      - name: Check capture forwarding
+        run: python3 tools/check_capture_forwarding.py
+
       - name: Check all non-AVX features
         run: cargo check --workspace --all-targets --features "$PORTABLE_FEATURES"
 
@@ -163,7 +166,7 @@ jobs:
         run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv -- -D warnings
 
       - name: Check scheme documentation
-        run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils
+        run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-vhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils
 
   portable_libs:
     name: Portable libraries and doctests

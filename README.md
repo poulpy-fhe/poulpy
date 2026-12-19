@@ -26,6 +26,7 @@ The basis crates sit at the root of the repository, and the other crates are gro
 - **`poulpy-hal`**: a crate providing layouts and a trait-based hardware acceleration layer with open extension points, matching the API and types of spqlios-arithmetic. This crate does not provide concrete implementations other than the layouts (e.g. `VecZnx`, `VmpPmat`).
 - **`poulpy-core`**: a backend-agnostic crate implementing scheme-agnostic Module-LWE arithmetic for LWE, GLWE, GGLWE, and GGSW ciphertexts using **`poulpy-hal`**. It can be instantiated with any backend crate (e.g. `poulpy-cpu-portable`, `poulpy-cpu-avx`).
 - **`poulpy-mhe`**: a backend-agnostic multiparty homomorphic encryption crate built on **`poulpy-core`** and **`poulpy-hal`**: collective public, switching, automorphism, tensor and GGSW keys, collective key switching, and conversions between encryptions and additive shares.
+- **[`poulpy-vhe`](poulpy-vhe)** defines circuits, commitments, proof sessions and verification over **`poulpy-hal`**. It includes a capture wrapper for arithmetic backends.
 
 ### [`schemes/`](schemes): FHE schemes on top of core
 
@@ -62,14 +63,15 @@ The basis crates sit at the root of the repository, and the other crates are gro
 
 ```
 poulpy-hal                  ← hardware abstraction: layouts and operation traits
-└── poulpy-core              ← scheme-agnostic Module-LWE arithmetic (LWE, GLWE, GGLWE, GGSW)
-    ├── poulpy-ckks           ← leveled CKKS evaluator
-    │   ├── poulpy-blas        ← encrypted matrix arithmetic (JKLS)
-    │   ├── poulpy-libm        ← CKKS math functions (libm-style)
-    │   └── poulpy-resnet20    ← encrypted ResNet-20 on CIFAR-10 (example)
-    ├── poulpy-bin-fhe        ← binary / gate-level FHE
-    ├── poulpy-gbfv           ← GBFV, BFV over a ring-element plaintext modulus
-    └── poulpy-mhe            ← multiparty HE
+├── poulpy-core              ← scheme-agnostic Module-LWE arithmetic (LWE, GLWE, GGLWE, GGSW)
+│   ├── poulpy-ckks           ← leveled CKKS evaluator
+│   │   ├── poulpy-blas        ← encrypted matrix arithmetic (JKLS)
+│   │   ├── poulpy-libm        ← CKKS math functions (libm-style)
+│   │   └── poulpy-resnet20    ← encrypted ResNet-20 on CIFAR-10 (example)
+│   ├── poulpy-bin-fhe        ← binary / gate-level FHE
+│   ├── poulpy-gbfv           ← GBFV, BFV over a ring-element plaintext modulus
+│   └── poulpy-mhe            ← multiparty HE
+└── poulpy-vhe               ← verifiable HE: circuits, commitments, proofs
 
 poulpy-cpu-portable         ← portable scalar backend
 poulpy-cpu-oracle           ← independent scalar oracle for correctness tests
