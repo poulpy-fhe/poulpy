@@ -1123,6 +1123,10 @@ pub unsafe trait GLWEPackImpl:
 
 crate::reference_family! {
     /// Selects the reference implementation of `GLWETensoringImpl` for `$be`.
+    ///
+    /// With `square: prepare, columns` after the backend, or after the backend and ring, `glwe_square_operand_prepare`
+    /// and `glwe_square_columns` call those two functions, with the arguments of the hooks, and every other hook stays
+    /// the reference.
     crate::impl_glwe_tensoring_reference_full<Rg>
     [
         + crate::oep::GGLWEProductDigitsStridedImpl<Rg> + poulpy_hal::oep::HalCnvImpl<Rg>
@@ -1130,6 +1134,53 @@ crate::reference_family! {
     ]
     ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
         unsafe impl $(<$($generics)+>)? $crate::oep::GLWETensoringImpl<$ring> for $be {
+            $crate::oep::impl_glwe_tensoring_reference_full!(@common $be, $ring);
+
+            fn glwe_square_operand_prepare(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                left: &mut ::poulpy_hal::layouts::CnvPVecLBackendMut<'_, $be, $ring>,
+                right: &mut ::poulpy_hal::layouts::CnvPVecRBackendMut<'_, $be, $ring>,
+                a: &::poulpy_hal::layouts::VecZnxBackendRef<'_, $be, $ring>,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) {
+                <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWETensoringReference<$be, $ring>>::glwe_square_operand_prepare_reference(
+                    module, left, right, a, scratch,
+                )
+            }
+        }
+    };
+    ($be:ty, square: $prepare:expr, $columns:expr) => {
+        $crate::oep::impl_glwe_tensoring_reference_full!($be, ::poulpy_hal::layouts::Standard, square: $prepare, $columns);
+        $crate::oep::impl_glwe_tensoring_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant, square: $prepare, $columns);
+    };
+    ($be:ty, $ring:ty, square: $prepare:expr, $columns:expr) => {
+        unsafe impl $crate::oep::GLWETensoringImpl<$ring> for $be {
+            $crate::oep::impl_glwe_tensoring_reference_full!(@common $be, $ring);
+
+            fn glwe_square_operand_prepare(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                left: &mut ::poulpy_hal::layouts::CnvPVecLBackendMut<'_, $be, $ring>,
+                right: &mut ::poulpy_hal::layouts::CnvPVecRBackendMut<'_, $be, $ring>,
+                a: &::poulpy_hal::layouts::VecZnxBackendRef<'_, $be, $ring>,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) {
+                ($prepare)(module, left, right, a, scratch)
+            }
+
+            fn glwe_square_columns(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                cnv_offset_hi: usize,
+                diag: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
+                cross: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
+                left: &::poulpy_hal::layouts::CnvPVecLBackendRef<'_, $be, $ring>,
+                right: &::poulpy_hal::layouts::CnvPVecRBackendRef<'_, $be, $ring>,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) {
+                ($columns)(module, cnv_offset_hi, diag, cross, left, right, scratch)
+            }
+        }
+    };
+    (@common $be:ty, $ring:ty) => {
             fn glwe_tensor_apply_prepared_right_tmp_bytes<R, A>(
                 module: &::poulpy_hal::layouts::Module<$be>, res: &R, a: &A, a_size: usize, b_size: usize,
             ) -> usize
@@ -1397,18 +1448,6 @@ crate::reference_family! {
                 )
             }
 
-            fn glwe_square_operand_prepare(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                left: &mut ::poulpy_hal::layouts::CnvPVecLBackendMut<'_, $be, $ring>,
-                right: &mut ::poulpy_hal::layouts::CnvPVecRBackendMut<'_, $be, $ring>,
-                a: &::poulpy_hal::layouts::VecZnxBackendRef<'_, $be, $ring>,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
-            ) {
-                <::poulpy_hal::layouts::Module<$be> as $crate::reference::operations::GLWETensoringReference<$be, $ring>>::glwe_square_operand_prepare_reference(
-                    module, left, right, a, scratch,
-                )
-            }
-
             fn glwe_mul_relinearize_sum_tmp_bytes<R, B>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,
@@ -1556,7 +1595,6 @@ crate::reference_family! {
                     module, cnv_offset, res, a, a_size, b, b_size, base2k, scratch,
                 )
             }
-        }
     };
 }
 
