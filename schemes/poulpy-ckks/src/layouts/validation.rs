@@ -31,10 +31,12 @@ use crate::{
         CKKSDFTFactors, CKKSEvalModInfos, CKKSModRaiseInfos, CKKSPlaintextOwned, CKKSRightOperandPrepared, DFTPlan, DFTType,
         EncodedLut, EvalMod, EvalModPlan, EvalModType, ModRaiseFirstFactor, ModRaisePlan,
         dft::{charge_factor_keys, charge_key, trace_galois_element},
+        slot_coeff_count,
         slots::{OneCoeffs, one_coeffs},
     },
     presets::first_factor::{first_factor_raise_bits, first_factor_work},
     shaping::product_depth,
+    slots_of_degree,
 };
 
 /// `InvalidOperand` for `op` unless `prepared` was allocated for `lt`'s layout: the same schedule, every diagonal of
@@ -205,6 +207,45 @@ where
         "{name} reported layout does not match its backend-native view",
     );
     Ok(())
+}
+
+pub(crate) fn validate_coefficients<P: GLWEInfos>(op: &'static str, max_n: usize, pt: &P, coeff_count: usize) -> CKKSResult<()> {
+    let n = pt.n().as_usize();
+    ckks_ensure_operand!(op, pt.rank().as_usize() == 0, "CKKS plaintext encoding expects rank zero");
+    ckks_ensure_operand!(op, n <= max_n, "plaintext degree {n} exceeds module capacity {max_n}");
+    ckks_ensure_operand!(
+        op,
+        coeff_count == n,
+        "coefficient count {coeff_count} must equal plaintext degree {n}"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_transform(op: &'static str, max_n: usize, len: usize) -> CKKSResult<()> {
+    ckks_ensure_operand!(
+        op,
+        len >= 2 && len.is_power_of_two(),
+        "encoding buffer length must be a power of two >= 2, got {len}"
+    );
+    ckks_ensure_operand!(
+        op,
+        len <= max_n,
+        "encoding buffer length {len} exceeds module capacity {max_n}"
+    );
+    Ok(())
+}
+
+/// The independent coefficients in a slot transform that exactly fills `pt`.
+pub(crate) fn validate_slot_encoding<Rg: Ring>(
+    op: &'static str,
+    max_n: usize,
+    pt: &impl GLWEInfos,
+    len: usize,
+) -> CKKSResult<usize> {
+    validate_transform(op, 2 * slots_of_degree::<Rg>(max_n), len)?;
+    let count = slot_coeff_count::<Rg>(len);
+    validate_coefficients(op, max_n, pt, count)?;
+    Ok(count)
 }
 
 /// `PlaintextCoefficientOverflow` for `op` unless the limbs of a plaintext of `encoded_k` bits in base `2^base2k`

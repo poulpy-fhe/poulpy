@@ -1,21 +1,27 @@
 //! Reim encoder encode/decode round-trip test.
 
-use crate::CKKSModuleInfos;
-use crate::Scale;
-use poulpy_core::layouts::{Base2K, LWEInfos};
+use poulpy_core::layouts::{Base2K, LWEInfos, SetBase2k};
 use poulpy_hal::{
     api::ReimNew,
-    layouts::{HostBytesBackend, Module, Standard, ZnxView},
+    layouts::{HostBytesBackend, Module, Ring, Standard, ZnxView},
 };
 
-use crate::SlotsKind;
 use crate::{
-    CKKSInfos, CoeffsMeta, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
-    layouts::{CKKSPlaintextAlloc, ckks_encode_host_constants},
-    test_suite::reference_encoder::ReferenceEncoder,
+    CKKSCompositionError, CKKSInfos, CKKSLayout, CKKSModuleInfos, CKKSResult, CoeffsMeta, GLWEPlaintextMeta, ReplicatedLayout,
+    Scale, SetCKKSInfos, SlotLayout, SlotsKind,
+    api::{CKKSEncodingHostOps, CKKSEncodingOps},
+    layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc, CKKSPlaintextOwned, ckks_encode_host_constants},
     test_suite::{
         CKKSTestParams,
-        helpers::{TestContextBackend, TestScalar, assert_precision_for_log_delta, test_vector_1},
+        helpers::{
+            TestContextBackend, TestContextSharedModule, TestScalar, assert_ckks_error, assert_ckks_internal,
+            assert_precision_for_log_delta, test_vector_1,
+        },
+        parity::{
+            helpers::{fixture_plaintext, snapshot, with_scratch},
+            layout,
+        },
+        reference_encoder::ReferenceEncoder,
     },
 };
 
@@ -107,15 +113,6 @@ pub fn test_encode_coeffs_into_rejects_coefficient_count<BE, F, E>(
     F: crate::test_suite::helpers::TestScalar,
     E: ReimNew<F>,
 {
-    use crate::test_suite::{
-        helpers::assert_ckks_error,
-        parity::{
-            helpers::{fixture_plaintext, snapshot},
-            layout,
-        },
-    };
-    use crate::{CKKSCompositionError, SlotsKind, api::CKKSEncodingOps, layouts::CKKSEncodingBuffer};
-    use poulpy_core::layouts::LWEInfos;
     let _ = host_module;
     let b = params.base2k;
     let mut pt = fixture_plaintext(module, &layout(params, 0, b + 3, b - 1, 0, SlotsKind::Complex), 43);
@@ -151,14 +148,6 @@ pub fn test_encode_slots_host_into_rejects_slot_counts<BE, F, E>(
     F: crate::test_suite::helpers::TestScalar,
     E: ReimNew<F>,
 {
-    use crate::test_suite::{
-        helpers::assert_ckks_error,
-        parity::{
-            helpers::{fixture_plaintext, snapshot, with_scratch},
-            layout,
-        },
-    };
-    use crate::{CKKSCompositionError, SlotsKind, api::CKKSEncodingHostOps};
     let _ = host_module;
     let b = params.base2k;
     let mut pt = fixture_plaintext(module, &layout(params, 0, b + 3, b - 1, 0, SlotsKind::Complex), 47);
@@ -199,4 +188,266 @@ pub fn test_encode_slots_host_into_rejects_slot_counts<BE, F, E>(
             "{case}: a refused adapter wrote the plaintext or slices"
         );
     }
+}
+
+/// Moving one slot by 3/8 of a unit per coefficient keeps every coefficient inside the same rounding cell,
+/// yet exceeds the slot error bound on both rings from degree 64 onwards.
+pub(crate) fn checked_encoding_input<F: TestScalar>(slots: usize, imaginary: bool) -> (usize, Vec<F>, Vec<F>) {
+    let log_delta = if F::SIGNIFICAND_BITS < 53 { 14 } else { 40 };
+    let step = F::from_f64(0.375 * slots as f64 * 2f64.powi(-(log_delta as i32))).unwrap();
+    let mut re = vec![F::one(); slots];
+    let mut im = vec![F::zero(); slots];
+    if imaginary {
+        im[0] = step;
+    } else {
+        re[0] = F::one() - step;
+    }
+    (log_delta, re, im)
+}
+
+/// The checked encoder preserves passing nearest results, retries deterministically within the component
+/// error bound, and leaves digits and metadata untouched on every refusal.
+pub fn test_checked_encoding<BE, F, Rg: Ring>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    _host_module: &Module<HostBytesBackend>,
+) -> anyhow::Result<()>
+where
+    BE: TestContextBackend,
+    Module<BE>: TestContextSharedModule<BE, Rg> + CKKSEncodingOps<BE, F, Rg>,
+    F: TestScalar,
+{
+    let op = "ckks_encode_slots_checked_host_into";
+    let slots = module.ckks_slots_of_degree::<Rg>(params.n);
+    let real = slots == params.n;
+    let (log_delta, re, im) = checked_encoding_input::<F>(slots, false);
+    let shape = layout(params, 0, log_delta + 20, log_delta, 0, SlotsKind::Complex);
+    let encode = |shape: &CKKSLayout, re: &[F], im: &[F], checked: bool| -> CKKSResult<_> {
+        let mut pt = fixture_plaintext::<BE, Rg>(module, shape, if checked { 51 } else { 52 });
+        if checked {
+            with_scratch::<BE, _>(module.ckks_encode_slots_checked_host_tmp_bytes(re.len()), |scratch| {
+                module.ckks_encode_slots_checked_host_into(&mut pt, re, im, scratch)
+            })?;
+        } else {
+            with_scratch::<BE, _>(module.ckks_encoding_host_tmp_bytes(re.len()), |scratch| {
+                module.ckks_encode_all_slots_host_into(&mut pt, re, im, scratch)
+            })?;
+        }
+        let mut expected = *shape;
+        if real {
+            expected.meta.slots = SlotsKind::Real;
+        }
+        let encoded = snapshot::<BE, _, Rg>(&pt);
+        assert_eq!(encoded.layout, expected);
+        Ok((pt, encoded))
+    };
+
+    let (generic_re, generic_im) = test_vector_1::<F>(slots);
+    for k in [log_delta + 20, 128, 156] {
+        let spec = layout(params, 0, k, log_delta, 0, SlotsKind::Complex);
+        assert_eq!(
+            encode(&spec, &generic_re, &generic_im, true)?.1,
+            encode(&spec, &generic_re, &generic_im, false)?.1,
+            "a passing nearest result changed at k = {k}"
+        );
+    }
+
+    // Maximum error in units of 1/Δ.
+    let error = |pt: &CKKSPlaintextOwned<BE, Rg>, re: &[F], im: &[F]| -> CKKSResult<f64> {
+        let (mut got_re, mut got_im) = (vec![F::zero(); re.len()], vec![F::zero(); im.len()]);
+        with_scratch::<BE, _>(module.ckks_encoding_host_tmp_bytes(re.len()), |scratch| {
+            module.ckks_decode_all_slots_host_into(pt, &mut got_re, &mut got_im, scratch)
+        })?;
+        let parts = if real { 1 } else { 2 };
+        Ok([(&got_re, re), (&got_im, im)][..parts]
+            .iter()
+            .flat_map(|(got, want)| got.iter().zip(want.iter()))
+            .map(|(&g, &w)| (g - w).abs().to_f64().unwrap() * 2f64.powi(pt.log_delta() as i32))
+            .fold(0.0, f64::max))
+    };
+    let bound = |m: usize| {
+        let (rows, components) = if real { (2 * m - 1, m) } else { (m, 2 * m) };
+        (rows as f64 * (4.0 * components as f64).ln() / 2.0).sqrt()
+    };
+    assert_eq!(error(&encode(&shape, &re, &im, false)?.0, &re, &im)?, slots as f64 * 0.375);
+    let (pt, first) = encode(&shape, &re, &im, true)?;
+    let within = error(&pt, &re, &im)?;
+    assert!(within <= bound(slots), "checked slot error {within} exceeds {}", bound(slots));
+    assert_eq!(first, encode(&shape, &re, &im, true)?.1, "two checked encodings differ");
+
+    // The scaled constant 127.375 fits one limb at nearest. The first retry rounds to 128, the next fits.
+    let narrow = layout(CKKSTestParams { base2k: 8, ..params }, 0, 8, 4, 0, SlotsKind::Complex);
+    if !real && params.n >= 256 {
+        let mut shape = narrow;
+        shape.glwe_layout.n = 256usize.into();
+        let mut input = vec![F::from_f64(127.0 / 16.0).unwrap(); 128];
+        input[0] = F::from_f64(175.0 / 16.0).unwrap();
+        let (pt, _) = encode(&shape, &input, &im[..128], true)?;
+        assert!(error(&pt, &input, &im[..128])? <= bound(128));
+    }
+
+    let dirty = |spec: &CKKSLayout| fixture_plaintext::<BE, Rg>(module, spec, 53);
+    let refuse = |mut pt: CKKSPlaintextOwned<BE, Rg>, re: &[F], im: &[F], bytes: usize| {
+        let before = snapshot::<BE, _, Rg>(&pt);
+        let err = with_scratch::<BE, _>(bytes, |scratch| {
+            module.ckks_encode_slots_checked_host_into(&mut pt, re, im, scratch)
+        })
+        .unwrap_err();
+        assert_eq!(snapshot::<BE, _, Rg>(&pt), before, "refusal changed the plaintext: {err}");
+        err
+    };
+    let bytes = module.ckks_encode_slots_checked_host_tmp_bytes(slots);
+    let err = refuse(dirty(&shape), &re, &im, bytes - 1);
+    assert_ckks_internal("one byte short", &err, "CKKS checked encoding needs");
+    let mut bad_radix = dirty(&shape);
+    bad_radix.set_base2k(Base2K(64));
+    let empty = module.ckks_plaintext_alloc_from_infos(&layout(params, 0, 0, log_delta, 0, SlotsKind::Complex));
+    for (pt, reason) in [
+        (bad_radix, "plaintext base2k must be in [1, 63], got 64"),
+        (empty, "checked encoding requires whole limbs within the plaintext allocation"),
+    ] {
+        let err = refuse(pt, &re, &im, bytes);
+        assert_ckks_error(
+            "invalid storage",
+            &err,
+            CKKSCompositionError::InvalidOperand {
+                op,
+                reason: reason.into(),
+            },
+        );
+    }
+
+    let invalid = |label: &str, spec: &CKKSLayout, re: &[F], im: &[F], reason: String| {
+        let err = refuse(dirty(spec), re, im, module.ckks_encode_slots_checked_host_tmp_bytes(re.len()));
+        assert_ckks_error(label, &err, CKKSCompositionError::InvalidOperand { op, reason });
+    };
+    invalid(
+        "one slot short",
+        &shape,
+        &re[1..],
+        &im[1..],
+        format!(
+            "a plaintext of degree {} encodes {slots} slots, got {} and {}",
+            params.n,
+            slots - 1,
+            slots - 1
+        ),
+    );
+    let mut replicated = shape;
+    replicated.meta.slot_layout = SlotLayout::Replicated(ReplicatedLayout::new(2, 1, &[1, -1, 0, 1])?);
+    invalid(
+        "replicated layout",
+        &replicated,
+        &re,
+        &im,
+        "checked encoding takes the full slot layout".into(),
+    );
+    let mut bad_degree = shape;
+    if !real {
+        bad_degree.glwe_layout.n = 3usize.into();
+        invalid(
+            "odd degree",
+            &bad_degree,
+            &re[..1],
+            &im[..1],
+            "coefficient count 2 must equal plaintext degree 3".into(),
+        );
+    }
+    bad_degree.glwe_layout.n = 6usize.into();
+    let count = module.ckks_slots_of_degree::<Rg>(6);
+    invalid(
+        "non-power-of-two slots",
+        &bad_degree,
+        &re[..count],
+        &im[..count],
+        format!("encoding buffer length must be a power of two >= 2, got {}", 2 * count),
+    );
+    let mut bad_scale = shape;
+    bad_scale.meta.scale = Scale::Log(128);
+    invalid(
+        "scale too high",
+        &bad_scale,
+        &re,
+        &im,
+        "checked encoding requires log_delta <= 127".into(),
+    );
+    invalid(
+        "non-finite",
+        &shape,
+        &vec![F::nan(); slots],
+        &im,
+        "coefficient is not representable at the plaintext scale".into(),
+    );
+    let err = refuse(dirty(&narrow), &vec![F::from_f64(8.0).unwrap(); slots], &im, bytes);
+    assert_ckks_error(
+        "outside one limb",
+        &err,
+        CKKSCompositionError::PlaintextCoefficientOverflow { op, encoded_k: 8 },
+    );
+
+    if !real {
+        // At 128 limbs the sentinel returned by fewest_limbs for an impossible positive value looks like a fit.
+        let binary = layout(
+            CKKSTestParams {
+                n: 2,
+                base2k: 1,
+                ..params
+            },
+            0,
+            128,
+            0,
+            0,
+            SlotsKind::Complex,
+        );
+        invalid(
+            "one-bit digits cannot hold a positive coefficient",
+            &binary,
+            &[F::one()],
+            &im[..1],
+            "coefficient exceeds the signed digit codec range".into(),
+        );
+        // A signed word just below its upper limit fits the allocation but subtracting its low digit wraps.
+        for (k, scale, gap) in [(63, 62, 20), (156, 126, 100)] {
+            if F::SIGNIFICAND_BITS > gap {
+                let spec = layout(
+                    CKKSTestParams {
+                        n: 2,
+                        base2k: 52,
+                        ..params
+                    },
+                    0,
+                    k,
+                    scale,
+                    0,
+                    SlotsKind::Complex,
+                );
+                let almost_two = F::one() + F::one() - F::from_f64(2f64.powi(-(gap as i32))).unwrap();
+                invalid(
+                    "overflowing signed carry",
+                    &spec,
+                    &[almost_two],
+                    &im[..1],
+                    "coefficient exceeds the signed digit codec range".into(),
+                );
+            }
+        }
+    }
+
+    // The smaller slot disappears in both the sum and difference. The scaled coefficients are already
+    // integral at this magnitude, so all retries miss by at least eight units.
+    if !real && F::SIGNIFICAND_BITS == 53 {
+        let spec = layout(CKKSTestParams { n: 4, ..params }, 0, 60, 40, 0, SlotsKind::Complex);
+        let input = [
+            F::from_f64(2f64.powi(18)).unwrap(),
+            F::from_f64(8.0 * 2f64.powi(-40)).unwrap(),
+        ];
+        invalid(
+            "retry exhaustion",
+            &spec,
+            &input,
+            &im[..2],
+            "no representable rounding meets the slot error bound after 64 retries".into(),
+        );
+    }
+    Ok(())
 }

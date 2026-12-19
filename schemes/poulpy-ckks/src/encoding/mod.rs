@@ -1,5 +1,6 @@
 //! Backend-independent CKKS encoding algorithms.
 
+pub(crate) mod checked;
 pub(crate) mod linear_transformation;
 pub(crate) mod paco;
 pub(crate) mod ship;
