@@ -122,14 +122,7 @@ pub fn test_encode_coeffs_into_rejects_coefficient_count<BE, F, E>(
     let n = pt.n().as_usize();
     let coeffs = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&vec![F::from_f64(0.0).unwrap(); n - 1]);
     let before = snapshot::<BE, _, Standard>(&pt);
-    for (op, result) in [
-        ("ckks_encode_coeffs_into", module.ckks_encode_coeffs_into(&mut pt, &coeffs)),
-        #[cfg(feature = "capture")]
-        (
-            "ckks_encode_coeffs_with_role",
-            module.ckks_encode_coeffs_with_role(&mut pt, &coeffs, poulpy_hal::layouts::EncodedRole::Constant),
-        ),
-    ] {
+    let check = |op, result: crate::CKKSResult<()>, pt: &crate::layouts::CKKSPlaintextOwned<BE>| {
         assert_ckks_error(
             op,
             &result.unwrap_err(),
@@ -138,11 +131,18 @@ pub fn test_encode_coeffs_into_rejects_coefficient_count<BE, F, E>(
                 reason: format!("coefficient count {} must equal plaintext degree {n}", n - 1),
             },
         );
-    }
-    assert_eq!(
-        snapshot::<BE, _, Standard>(&pt),
-        before,
-        "a refused encoding wrote the plaintext"
+        assert_eq!(snapshot::<BE, _, Standard>(pt), before, "{op} wrote the plaintext on failure");
+    };
+    check(
+        "ckks_encode_coeffs_into",
+        module.ckks_encode_coeffs_into(&mut pt, &coeffs),
+        &pt,
+    );
+    #[cfg(feature = "capture")]
+    check(
+        "ckks_encode_coeffs_with_role",
+        module.ckks_encode_coeffs_with_role(&mut pt, &coeffs, poulpy_hal::layouts::EncodedRole::Constant),
+        &pt,
     );
 }
 
