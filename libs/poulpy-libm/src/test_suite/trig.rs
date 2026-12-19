@@ -8,7 +8,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -93,7 +92,7 @@ where
     let mut scratch = ScratchOwned::<BE>::alloc(size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
 
-    let mut source = Source::new([0xc2u8; 32]);
+    let mut source = module.source([0xc2u8; 32]);
     let mut x: Vec<F> = (0..slots)
         .map(|_| F::from_f64(source.next_f64(-std::f64::consts::PI, std::f64::consts::PI)).unwrap())
         .collect();

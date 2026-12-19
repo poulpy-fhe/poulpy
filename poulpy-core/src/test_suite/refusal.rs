@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use poulpy_hal::{
-    layouts::{Backend, CnvPVecL, DataView, Ring, ScratchArena},
+    layouts::{Backend, CnvPVecL, DataView, Module, Ring, ScratchArena},
     source::Source,
 };
 
@@ -24,9 +24,10 @@ pub(crate) fn assert_refusal<S, V: PartialEq>(
     assert!(snapshot(state) == before, "a refused call wrote into its destination");
 }
 
-/// Runs `call` on `state`, two fresh sources and exactly `bytes` of scratch poisoned with `0xA5`, and asserts it panics
+/// Runs `call` on `state`, two fresh sources of `module` and exactly `bytes` of scratch poisoned with `0xA5`, and asserts it panics
 /// with a message containing `message`, leaving `snapshot(state)`, both sources and every scratch byte as they were.
 pub(crate) fn assert_refused_untouched<BE: Backend, S, V: PartialEq>(
+    module: &Module<BE>,
     message: &str,
     bytes: usize,
     state: &mut S,
@@ -34,7 +35,7 @@ pub(crate) fn assert_refused_untouched<BE: Backend, S, V: PartialEq>(
     call: impl FnOnce(&mut S, &mut Source, &mut Source, &mut ScratchArena<'_, BE>),
 ) {
     let before = snapshot(state);
-    let (mut source_a, mut source_b) = (Source::new([7u8; 32]), Source::new([8u8; 32]));
+    let (mut source_a, mut source_b) = (module.source([7u8; 32]), module.source([8u8; 32]));
     let err = refuse_before_scratch::<BE, ()>(bytes, |scratch| call(state, &mut source_a, &mut source_b, scratch))
         .expect_err("the call was accepted");
     assert!(
@@ -43,7 +44,8 @@ pub(crate) fn assert_refused_untouched<BE: Backend, S, V: PartialEq>(
     );
     assert!(snapshot(state) == before, "a refused call wrote into its destination");
     assert!(
-        (source_a.next_u128(), source_b.next_u128()) == (Source::new([7u8; 32]).next_u128(), Source::new([8u8; 32]).next_u128()),
+        (source_a.next_u128(), source_b.next_u128())
+            == (module.source([7u8; 32]).next_u128(), module.source([8u8; 32]).next_u128()),
         "a refused call drew from its sources"
     );
 }

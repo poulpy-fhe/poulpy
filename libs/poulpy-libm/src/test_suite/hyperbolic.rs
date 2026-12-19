@@ -7,7 +7,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -71,7 +70,7 @@ where
     let mut scratch = ScratchOwned::<BE>::alloc(size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
 
-    let mut source = Source::new([0xd2u8; 32]);
+    let mut source = module.source([0xd2u8; 32]);
     let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-2.0, 2.0)).unwrap()).collect();
     x[0] = -bound;
     x[1] = F::zero();
@@ -193,7 +192,7 @@ where
         .max(module.ckks_atanh_tmp_bytes(&sizing, &sizing, &atanh, &params.tsk_layout()));
     let mut scratch = ScratchOwned::<BE>::alloc(size);
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
-    let mut source = Source::new([0xd4u8; 32]);
+    let mut source = module.source([0xd4u8; 32]);
 
     for (op, label, lo, hi) in [(0, "asinh", -2.0, 2.0), (1, "acosh", 1.25, 3.0), (2, "atanh", -0.75, 0.75)] {
         let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(lo, hi)).unwrap()).collect();

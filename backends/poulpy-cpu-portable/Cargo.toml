@@ -36,6 +36,7 @@ p3-symmetric = {workspace = true, optional = true}
 dashu-int = {workspace = true}
 bytemuck = {workspace = true}
 rand = {workspace = true}
+rand_chacha = {workspace = true}
 rand_distr = {workspace = true}
 
 [package.metadata.docs.rs]

@@ -116,7 +116,7 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
     assert!(params.n <= r.n() && params.n <= t.n());
     let base = params.base2k.min(12);
     let k = 2 * base + 1;
-    let mut source = Source::new([187; 32]);
+    let mut source = r.source([187; 32]);
     let schedule = LinearTransformationLayout {
         galois: [0, 1, 4, 5].into_iter().map(galois_of_rotation).collect(),
         slots: params.n / 2,
@@ -356,7 +356,7 @@ pub fn test_linear_transformation_parity<BR, BT, Rg: Ring>(
                     assert_eq!(have, want, "backend streamed identity rank={rank}");
 
                     // A fixture source of their own leaves the later draws of `source` unchanged.
-                    let mut fixtures = Source::new([188; 32]);
+                    let mut fixtures = r.source([188; 32]);
                     // The identity at the first degree, zero at the others; the last rows mix two degrees below every
                     // floor and two across the smaller floor. The queries take the narrowest diagonal.
                     let floor = BR::MIN_DEGREE.max(BT::MIN_DEGREE).ilog2();
@@ -758,7 +758,7 @@ pub fn test_linear_transformation_powers_of_two_parity<BR, BT, Rg: Ring>(
     assert!(params.n <= r.n() && params.n <= t.n());
     let base = params.base2k.min(12);
     let k = 2 * base + 1;
-    let mut source = Source::new([188; 32]);
+    let mut source = r.source([188; 32]);
     let slots = params.n / 2;
     for (rotations, pass_sizes) in [((-16..16).collect::<Vec<i64>>(), vec![1, 2]), (vec![0, 1, 60, 61], vec![1])] {
         let schedule = LinearTransformationLayout {

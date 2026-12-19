@@ -4,7 +4,6 @@ use super::poisoned_scratch;
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxDftAlloc, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes},
     layouts::{HostDataMut, Module, Ring, ScratchOwned, VecZnx, VecZnxDftToBackendMut, VecZnxToBackendMut},
-    source::Source,
     test_suite::TestParams,
 };
 
@@ -46,7 +45,7 @@ pub fn test_glwe_external_product_parity<BR, BT, Rg: Ring>(
     let n = params.n as u32;
     let base2k = params.base2k;
     let k = 4 * base2k + 1;
-    let mut source = Source::new([41u8; 32]);
+    let mut source = module_ref.source([41u8; 32]);
 
     for a_base2k in [base2k, base2k - 1] {
         for &rank in &shapes.ranks {

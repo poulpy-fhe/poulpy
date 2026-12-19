@@ -113,7 +113,7 @@ pub(crate) fn fixture_glwe<BE: ParityBackend>(module: &Module<BE>, infos: &impl 
     fill_digits(
         input.data_mut().raw_mut(),
         infos.base2k().as_usize(),
-        &mut Source::new([seed; 32]),
+        &mut module.source([seed; 32]),
     );
     canonicalize(&mut input);
     // A fresh estimate, so an evaluation output that keeps a stale one fails the comparison.
@@ -127,7 +127,7 @@ pub(crate) fn fixture_glwe<BE: ParityBackend>(module: &Module<BE>, infos: &impl 
 pub(crate) fn fixture_ggsw<BE: ParityBackend>(module: &Module<BE>, infos: &impl GGSWInfos, seed: u8) -> GGSW<BE::OwnedBuf, i64> {
     let host = Module::<HostBytesBackend>::new(module.n() as u64);
     let mut input = host.ggsw_alloc_from_infos(infos);
-    let mut source = Source::new([seed; 32]);
+    let mut source = module.source([seed; 32]);
     for row in 0..input.dnum().as_usize() {
         for col in 0..=input.rank().as_usize() {
             let mut glwe = input.at_mut(row, col);

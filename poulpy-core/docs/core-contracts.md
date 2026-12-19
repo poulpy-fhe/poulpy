@@ -336,9 +336,8 @@ that of a test of standard-only or cross-ring operations, or of one fixing the
 standard ring, which takes no ring:
 `test_glwe_rotate_parity::<BR, BT>`.
 
-Encryption parity compares the pair on the same seeds: by the
-[sampling laws](#sampling-laws), modules of the same PRNG draw the same values
-from a seed.
+Encryption parity compares the pair on the same seeds, source streams and
+[sampling PRNGs](#sampling-laws).
 
 ## Running the tests
 
@@ -371,4 +370,13 @@ arena. Distributional exactness assumes uniform private bits.
 
 The sampling laws are part of the poulpy-hal API documentation, in
 [`poulpy_hal::api`](../../poulpy-hal/src/api/mod.rs). The encryption bodies
-derive one seed per column per call from their sources.
+derive one seed per column per call from their sources. The module chooses
+the default source generator independently of the generators that expand
+seeds into fresh uniform masks, errors and secrets. Public-key encryption
+samples its ephemeral secret with the secret generator.
+
+Compressed ciphertexts and keys store public mask seeds without a generator
+tag. `Module::public_mask_source` fixes ChaCha8 for every step from the root
+seed through any entry seeds to the column draws. This also applies to
+`glwe_fill_mask_from_seed` and `lwe_fill_mask_from_seed`. A receiver can
+therefore reproduce the masks regardless of its local sampling choices.

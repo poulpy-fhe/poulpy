@@ -73,8 +73,8 @@ pub fn test_fhe_uint_sext<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf: HostData
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
     let bytes = Uint::<BE>::sext_tmp_bytes(module, &a_enc, keys);
@@ -119,8 +119,8 @@ pub fn test_fhe_uint_splice_u8<
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
     let mut b_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
@@ -169,8 +169,8 @@ pub fn test_fhe_uint_splice_u16<
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
     let mut b_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
@@ -214,9 +214,9 @@ pub fn test_fhe_uint_zero_byte<
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xm: Source = Source::new([4u8; 32]);
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xm: Source = module.source([4u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &TEST_GLWE_INFOS);
     let a: u32 = source_xm.next_u32();
@@ -250,9 +250,9 @@ pub fn test_fhe_uint_get_bit_glwe<
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xm: Source = Source::new([4u8; 32]);
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xm: Source = module.source([4u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
     let mut c_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
@@ -287,9 +287,9 @@ pub fn test_fhe_uint_get_byte<
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xm: Source = Source::new([4u8; 32]);
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xm: Source = module.source([4u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
     let mut c_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &glwe_infos);
@@ -327,9 +327,9 @@ pub fn test_fhe_uint_get_bit_lwe<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf = 
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xm: Source = Source::new([4u8; 32]);
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xm: Source = module.source([4u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let mut a_enc: Uint<BE> = Uint::<BE>::alloc_from_infos(module, &TEST_GLWE_INFOS);
     let a: u32 = source_xm.next_u32();
@@ -383,9 +383,9 @@ pub fn test_fhe_uint_from_fhe_uint_prepared<
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let keys: &BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = &test_context.bdd_key;
 
-    let mut source_xm: Source = Source::new([4u8; 32]);
-    let mut source_xa: Source = Source::new([2u8; 32]);
-    let mut source_xe: Source = Source::new([3u8; 32]);
+    let mut source_xm: Source = module.source([4u8; 32]);
+    let mut source_xa: Source = module.source([2u8; 32]);
+    let mut source_xe: Source = module.source([3u8; 32]);
 
     let value: u32 = source_xm.next_u32();
     let mut prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> = FheUintPrepared::alloc_from_infos(module, &ggsw_infos);
@@ -486,15 +486,15 @@ pub fn test_fhe_uint_encrypt_sk_rejects_degree<
     let sk: &GLWESecretPrepared<BE::OwnedBuf, BE> = &test_context.sk_glwe;
     let encrypt_refused =
         |module: &Module<BE>, sk: &GLWESecretPrepared<BE::OwnedBuf, BE>, a: &mut Uint<BE>, short: bool, message: &str| {
-            let mut source_xa: Source = Source::new([2u8; 32]);
-            let mut source_xe: Source = Source::new([3u8; 32]);
+            let mut source_xa: Source = module.source([2u8; 32]);
+            let mut source_xe: Source = module.source([3u8; 32]);
             let bytes = a.encrypt_sk_tmp_bytes(module) - usize::from(short);
             assert_refuses_before_scratch::<BE>(bytes, message, |s| {
                 a.encrypt_sk(module, 1, sk, &mut source_xe, &mut source_xa, s)
             });
             assert!(
-                source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed()
-                    && source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed(),
+                source_xa.new_public_seed() == module.source([2u8; 32]).new_public_seed()
+                    && source_xe.new_public_seed() == module.source([3u8; 32]).new_public_seed(),
                 "a refused encryption drew from its sources"
             );
         };
@@ -661,16 +661,16 @@ pub fn test_fhe_uint_prepared_encrypt_sk_rejects_degree<
     }
     for (module, mut res, sk, short, message) in cases {
         let before = bytes(&res);
-        let mut source_xe = Source::new([3u8; 32]);
-        let mut source_xa = Source::new([2u8; 32]);
+        let mut source_xe = half.source([3u8; 32]);
+        let mut source_xa = half.source([2u8; 32]);
         let query = FheUintPreparedEncryptSk::<u32, BE>::fhe_uint_prepared_encrypt_sk_tmp_bytes(module, &res) - short;
         assert_refuses_before_scratch::<BE>(query, message, |s| {
             res.encrypt_sk(module, 1u32, sk, &mut source_xe, &mut source_xa, s)
         });
         assert!(bytes(&res) == before, "a refused encryption changed its destination");
         assert!(
-            source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
-                && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
+            source_xe.new_public_seed() == half.source([3u8; 32]).new_public_seed()
+                && source_xa.new_public_seed() == half.source([2u8; 32]).new_public_seed(),
             "a refused encryption drew from its sources"
         );
     }

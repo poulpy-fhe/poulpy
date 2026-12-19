@@ -30,10 +30,7 @@ use poulpy_core::{
         GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWEInfos, LWESecretAlloc,
     },
 };
-use poulpy_hal::{
-    layouts::{HostBytesBackend, Module, WriterTo},
-    source::Source,
-};
+use poulpy_hal::layouts::{HostBytesBackend, Module, WriterTo};
 
 struct SelectBits {
     nodes: [[Node; 2]; 8],
@@ -246,9 +243,9 @@ where
             rank,
         };
         let mut sk = module_ref.glwe_secret_alloc(rank);
-        module_ref.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([61; 32]));
+        module_ref.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module_ref.source([61; 32]));
         let mut sk_lwe = module_ref.lwe_secret_alloc(6usize.into());
-        module_ref.lwe_secret_fill_binary_block(&mut sk_lwe, 3, &mut Source::new([67; 32]));
+        module_ref.lwe_secret_fill_binary_block(&mut sk_lwe, 3, &mut module_ref.source([67; 32]));
         let mut raw_ref = BDDKey::alloc_from_infos(module_ref, &layout);
 
         with_scratch::<BR, _>(module_ref.bdd_key_encrypt_sk_tmp_bytes(&layout), |s| {
@@ -256,8 +253,8 @@ where
                 &mut raw_ref,
                 &sk_lwe,
                 &sk,
-                &mut Source::new([71; 32]),
-                &mut Source::new([73; 32]),
+                &mut module_ref.source([71; 32]),
+                &mut module_ref.source([73; 32]),
                 s,
             )
         });
@@ -433,9 +430,9 @@ where
     for bridge in [false, true] {
         let layout = key_layout(module.n(), bridge);
         let mut sk = module.glwe_secret_alloc(layout.cbt_layout.brk_layout.rank);
-        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([83; 32]));
+        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module.source([83; 32]));
         let mut sk_lwe = module.lwe_secret_alloc(6usize.into());
-        module.lwe_secret_fill_binary_block(&mut sk_lwe, 3, &mut Source::new([89; 32]));
+        module.lwe_secret_fill_binary_block(&mut sk_lwe, 3, &mut module.source([89; 32]));
 
         let mut expected = BDDKey::alloc_from_infos(module, &layout);
         let mut actual = BDDKey::alloc_from_infos(module, &layout);
@@ -449,8 +446,8 @@ where
                 &mut expected.cbt,
                 &sk_lwe,
                 &sk,
-                &mut Source::new([109; 32]),
-                &mut Source::new([113; 32]),
+                &mut module.source([109; 32]),
+                &mut module.source([113; 32]),
                 scratch,
             );
         });
@@ -461,8 +458,8 @@ where
                     &mut actual.cbt,
                     &sk_lwe,
                     &sk,
-                    &mut Source::new([109; 32]),
-                    &mut Source::new([113; 32]),
+                    &mut module.source([109; 32]),
+                    &mut module.source([113; 32]),
                     scratch,
                 );
             },
@@ -477,8 +474,8 @@ where
                 &mut expected,
                 &sk_lwe,
                 &sk,
-                &mut Source::new([97; 32]),
-                &mut Source::new([101; 32]),
+                &mut module.source([97; 32]),
+                &mut module.source([101; 32]),
                 s,
             )
         });
@@ -487,8 +484,8 @@ where
                 &mut actual,
                 &sk_lwe,
                 &sk,
-                &mut Source::new([97; 32]),
-                &mut Source::new([101; 32]),
+                &mut module.source([97; 32]),
+                &mut module.source([101; 32]),
                 s,
             )
         });
@@ -517,8 +514,8 @@ where
                     &mut expected,
                     value,
                     &sk_prepared,
-                    &mut Source::new([103; 32]),
-                    &mut Source::new([107; 32]),
+                    &mut module.source([103; 32]),
+                    &mut module.source([107; 32]),
                     s,
                 )
             });
@@ -529,8 +526,8 @@ where
                         &mut actual,
                         value,
                         &sk_prepared,
-                        &mut Source::new([103; 32]),
-                        &mut Source::new([107; 32]),
+                        &mut module.source([103; 32]),
+                        &mut module.source([107; 32]),
                         s,
                     )
                 },

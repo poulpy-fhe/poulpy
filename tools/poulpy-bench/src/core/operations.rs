@@ -36,7 +36,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut res: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     let mut a: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
@@ -62,7 +62,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut res: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     let mut b: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
@@ -86,7 +86,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut res: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     let mut a: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
@@ -112,7 +112,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut res: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     let mut b: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
@@ -137,7 +137,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut res: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     let mut a: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
@@ -163,7 +163,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut res: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     module.glwe_fill_from_source(&mut res, &mut source);
@@ -187,7 +187,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut ct_out: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     let mut ct_in: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
@@ -215,7 +215,7 @@ where
 {
     let infos = glwe_layout(cp);
     let module: Module<BE> = Module::<BE>::new(cp.n as u64);
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut ct: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
     let mut pt: GLWEPlaintext<BE::OwnedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&infos);

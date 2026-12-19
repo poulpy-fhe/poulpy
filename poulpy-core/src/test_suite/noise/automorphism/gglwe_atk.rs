@@ -98,9 +98,9 @@ pub fn test_gglwe_automorphism_key_automorphism<
             let mut auto_key_apply: GLWEAutomorphismKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
                 module.glwe_automorphism_key_alloc_from_infos(&auto_key_apply_infos);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module)
@@ -265,9 +265,9 @@ pub fn test_gglwe_automorphism_key_automorphism_assign<
             let mut auto_key_apply: GLWEAutomorphismKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
                 module.glwe_automorphism_key_alloc_from_infos(&auto_key_apply_layout);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
                 (module).glwe_automorphism_key_encrypt_sk_tmp_bytes(&auto_key)
@@ -418,9 +418,9 @@ pub fn test_gglwe_automorphism_key_automorphism_own_layout<
                 .max(module.gglwe_copy_tmp_bytes(&res_layout, &layout))
                 .max(module.gglwe_noise_tmp_bytes(&res_layout)),
         );
-        let mut source_xs: Source = Source::new([4u8; 32]);
-        let mut source_xe: Source = Source::new([5u8; 32]);
-        let mut source_xa: Source = Source::new([6u8; 32]);
+        let mut source_xs: Source = module.source([4u8; 32]);
+        let mut source_xe: Source = module.source([5u8; 32]);
+        let mut source_xa: Source = module.source([6u8; 32]);
         let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
         module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
 

@@ -138,7 +138,7 @@ pub fn test_glwe_keyswitch_row_offset<BE: crate::test_suite::noise::TestBackend<
                 .max(module.glwe_noise_tmp_bytes(&out_infos)),
         );
         let (mut source_xs, mut source_xe, mut source_xa) =
-            (Source::new([1u8; 32]), Source::new([2u8; 32]), Source::new([3u8; 32]));
+            (module.source([1u8; 32]), module.source([2u8; 32]), module.source([3u8; 32]));
 
         let mut sk_in: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank_in.into());
         module.glwe_secret_fill_ternary_prob(&mut sk_in, 0.5, &mut source_xs);
@@ -303,7 +303,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
                 .max(module.glwe_keyswitch_tmp_bytes(&out_infos, &in_infos, &ksk_infos)),
         );
         let (mut source_xs, mut source_xe, mut source_xa) =
-            (Source::new([4u8; 32]), Source::new([5u8; 32]), Source::new([6u8; 32]));
+            (module.source([4u8; 32]), module.source([5u8; 32]), module.source([6u8; 32]));
         let mut sk_in: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank_in.into());
         module.glwe_secret_fill_ternary_prob(&mut sk_in, 0.5, &mut source_xs);
         let mut sk_in_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank_in.into());
@@ -527,7 +527,8 @@ pub fn test_glwe_keyswitch_row_offset_refusals<BE: crate::test_suite::noise::Tes
             .max(module.glwe_switching_key_prepare_tmp_bytes(&free_infos))
             .max(module.glwe_encrypt_sk_tmp_bytes(&wide_infos)),
     );
-    let (mut source_xs, mut source_xe, mut source_xa) = (Source::new([7u8; 32]), Source::new([8u8; 32]), Source::new([9u8; 32]));
+    let (mut source_xs, mut source_xe, mut source_xa) =
+        (module.source([7u8; 32]), module.source([8u8; 32]), module.source([9u8; 32]));
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(1_usize.into());
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
     let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(1_usize.into());

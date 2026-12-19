@@ -91,7 +91,7 @@ fn compare<BR, BT, FR, FT, Rg: Ring>(
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
 
     let n = params.n as u32;
-    let mut source = Source::new([seed; 32]);
+    let mut source = module_ref.source([seed; 32]);
 
     for a_infos in layouts(n, params.base2k, shapes) {
         for res_infos in layouts(n, params.base2k, shapes) {
@@ -244,7 +244,7 @@ pub fn test_glwe_sub_parity<BR, BT, Rg: Ring>(
     );
     // A rank-zero plaintext contributes to the body only, while a - ciphertext
     // negates every mask column and every destination limb beyond the plaintext.
-    let mut source = Source::new([71; 32]);
+    let mut source = module_ref.source([71; 32]);
     for &rank in &shapes.ranks {
         for plaintext_k in [params.base2k - 1, 3 * params.base2k + 1] {
             let res_infos = GLWELayout {
@@ -445,7 +445,7 @@ pub fn test_glwe_tensor_parity<BR, BT, Rg: Ring>(
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
     let n = params.n as u32;
     let base2k = params.base2k;
-    let mut source = Source::new([29u8; 32]);
+    let mut source = module_ref.source([29u8; 32]);
 
     for a_infos in layouts(n, base2k, shapes).into_iter().flat_map(|infos| {
         [
@@ -512,7 +512,7 @@ pub fn test_glwe_tensor_parity_for_layout<BR, BT, Rg: Ring>(
         false,
         module_ref,
         module_test,
-        &mut Source::new([29u8; 32]),
+        &mut module_ref.source([29u8; 32]),
     );
 }
 
@@ -792,7 +792,7 @@ pub fn test_glwe_extract_int_parity<BR, BT, Rg: Ring>(
 {
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
     let (n, base2k) = (params.n, params.base2k);
-    let mut source = Source::new([71; 32]);
+    let mut source = module_ref.source([71; 32]);
     for rank in std::iter::once(0).chain(shapes.ranks.iter().copied()) {
         for src_k in [base2k - 1, 2 * base2k + 1] {
             // Allocated one limb wider than its `k`: the extraction reads its live limbs only.
@@ -1004,7 +1004,7 @@ pub fn test_glwe_mul_xp_minus_one_parity<BR, BT>(
     // Multiplication by X^p - 1 is raw-limb arithmetic, even when the two
     // layouts label those limbs with different radices. Destination metadata
     // and extension/truncation are checked against a direct polynomial oracle.
-    let mut source = Source::new([73; 32]);
+    let mut source = module_ref.source([73; 32]);
     let n = params.n;
     for &rank in &shapes.ranks {
         let a_infos = GLWELayout {
@@ -1090,7 +1090,7 @@ pub fn test_glwe_multiplication_parity<BR, BT, Rg: Ring>(
     ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
-    let mut source = Source::new([59; 32]);
+    let mut source = module_ref.source([59; 32]);
     for &rank in &shapes.ranks {
         for k in [params.base2k, 3 * params.base2k - 1] {
             let infos = GLWELayout {
@@ -1186,7 +1186,7 @@ pub fn test_glwe_mul_plain_plaintext_degree_parity<BR, BT, Rg: Ring>(
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
-    let mut source = Source::new([61; 32]);
+    let mut source = module_ref.source([61; 32]);
     let b = params.base2k;
     // Operand and result precisions apart: one bit, a limb less one, one and one more, and a partial limb.
     let widths = [(1, 2 * b + 3), (b - 1, b + 1), (b, b), (b + 1, b - 1), (2 * b + 3, 1)];
@@ -1295,7 +1295,7 @@ pub fn test_glwe_mul_plain_sum_parity<BR, BT, Rg: Ring>(
 {
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
     let (n, base2k) = (params.n, params.base2k);
-    let mut source = Source::new([67; 32]);
+    let mut source = module_ref.source([67; 32]);
     let offsets = [0, 1, base2k - 1, base2k, base2k + 1, 2 * base2k + 1];
     // Operand and result precisions: equal, a narrower operand, and a narrower result on a partial limb.
     let widths = [
@@ -1871,7 +1871,7 @@ pub fn test_ggsw_rotate_parity<BR, BT>(
     ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
-    let mut source = Source::new([61; 32]);
+    let mut source = module_ref.source([61; 32]);
     for &rank in &shapes.ranks {
         let infos = crate::layouts::GGSWLayout {
             n: (params.n as u32).into(),

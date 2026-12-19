@@ -26,7 +26,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{CnvPVecAlloc, ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, ZnxView},
-    source::Source,
 };
 
 use crate::SlotsKind;
@@ -172,7 +171,7 @@ pub fn test_paco_parallel_bootstrap<BE, F, E>(
     let mut scratch = alloc_scratch(&params, &module);
 
     // Structured secret and key material shared by every branch.
-    let mut source = Source::new([11u8; 32]);
+    let mut source = module.source([11u8; 32]);
     let spec = PaCoSecretSpec::sample(&p, &mut source).unwrap();
     let glwe_infos = params.glwe_layout();
     let mut sk_host = host_module.glwe_secret_alloc_from_infos(&glwe_infos);
@@ -484,7 +483,7 @@ pub fn test_paco_encapsulated_bootstrap<BE, F, E>(
 
     // Application (dense) key and PaCo (structured) key.
     let (sk_dense_raw, sk_dense) = gen_sk_with_raw(&params, &module, &host_module, [21u8; 32]);
-    let mut source = Source::new([22u8; 32]);
+    let mut source = module.source([22u8; 32]);
     let spec = PaCoSecretSpec::sample(&p, &mut source).unwrap();
     let glwe_infos = params.glwe_layout();
     let mut sk_paco_host = host_module.glwe_secret_alloc_from_infos(&glwe_infos);
@@ -498,7 +497,7 @@ pub fn test_paco_encapsulated_bootstrap<BE, F, E>(
     // UNPREPARED (data-generic) keys assembled first, then prepared for the
     // backend in one step — the flow a GPU deployment would use.
 
-    let (mut xa, mut xe) = (Source::new([1u8; 32]), Source::new([2u8; 32]));
+    let (mut xa, mut xe) = (module.source([1u8; 32]), module.source([2u8; 32]));
 
     let atk_enc = params.atk_layout();
     let mut rotation_keys = HashMap::new();
@@ -671,7 +670,7 @@ pub fn test_paco_bootstrap_into_rejects_narrow_encapsulation_key<BE, F, E>(
     let mut scratch = alloc_scratch(&params, &module);
 
     let (sk_dense_raw, sk_dense) = gen_sk_with_raw(&params, &module, &host_module, [21u8; 32]);
-    let mut source = Source::new([22u8; 32]);
+    let mut source = module.source([22u8; 32]);
     let spec = PaCoSecretSpec::sample(&p, &mut source).unwrap();
     let glwe_infos = params.glwe_layout();
     let mut sk_paco_host = host_module.glwe_secret_alloc_from_infos(&glwe_infos);
@@ -679,7 +678,7 @@ pub fn test_paco_bootstrap_into_rejects_narrow_encapsulation_key<BE, F, E>(
     let mut sk_paco_raw = module.glwe_secret_alloc_from_infos(&sk_paco_host);
     sk_paco_host.transfer_into(&mut sk_paco_raw);
 
-    let (mut xa, mut xe) = (Source::new([1u8; 32]), Source::new([2u8; 32]));
+    let (mut xa, mut xe) = (module.source([1u8; 32]), module.source([2u8; 32]));
     let mut rotation_keys = HashMap::new();
     for p_el in plan.galois_elements() {
         let mut atk = module.glwe_automorphism_key_alloc_from_infos(&params.atk_layout());

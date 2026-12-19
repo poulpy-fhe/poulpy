@@ -19,8 +19,8 @@ pub trait BlindRotationKeyCompressedEncryptSk<BRA: BlindRotationAlgo, BE: Backen
     /// Encrypts each bit of `sk_lwe` as a compressed GGSW ciphertext under
     /// `sk_glwe`, storing the result in `res`.
     ///
-    /// `seed_xa` is the 32-byte root seed from which per-element mask seeds
-    /// are derived.  `source_xe` provides randomness for the error components.
+    /// ChaCha8 expands the public root `seed_xa` into per-element seeds and
+    /// their masks on every module. `source_xe` supplies the error seeds.
     ///
     /// # Panics
     ///

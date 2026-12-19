@@ -285,7 +285,7 @@ fn test_vec_znx_normalize_cross_base2k() {
                 (prec - 1) as i64,
                 prec as i64,
             ] {
-                let mut source: Source = Source::new([1u8; 32]);
+                let mut source: Source = module.source([1u8; 32]);
 
                 let in_size: usize = prec.div_ceil(in_base2k);
                 let in_prec: u32 = (in_size * in_base2k) as u32;
@@ -378,7 +378,7 @@ fn test_vec_znx_normalize_limb_bounds() {
     };
     let n: usize = 8;
     let module: Module<FFT64Portable> = Module::new(n as u64);
-    let mut source: Source = Source::new([1u8; 32]);
+    let mut source: Source = module.source([1u8; 32]);
     for in_base2k in 1..=51usize {
         for out_base2k in 1..=51usize {
             for offset in [-(in_base2k as i64), -3, -1, 0, 1, 3, in_base2k as i64] {

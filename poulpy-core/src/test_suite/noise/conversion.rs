@@ -86,7 +86,7 @@ pub fn test_lwe_secret_from_glwe_secret_flattens_rank_and_preserves_metadata<
     Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + LWESecretFromGLWESecret<BE, Rg>,
 {
     let rank = Rank(2);
-    let mut source = Source::new([9u8; 32]);
+    let mut source = module.source([9u8; 32]);
     let mut sk_glwe = module.glwe_secret_alloc(rank);
     module.glwe_secret_fill_ternary_hw(&mut sk_glwe, 3, &mut source);
 
@@ -119,9 +119,9 @@ pub fn test_glwe_base2k_conversion<BE: crate::test_suite::noise::TestBackend<Rg>
 {
     let n_glwe: Degree = Degree(module.n() as u32);
 
-    let mut source_xs: Source = Source::new([0u8; 32]);
-    let mut source_xa: Source = Source::new([0u8; 32]);
-    let mut source_xe: Source = Source::new([0u8; 32]);
+    let mut source_xs: Source = module.source([0u8; 32]);
+    let mut source_xa: Source = module.source([0u8; 32]);
+    let mut source_xe: Source = module.source([0u8; 32]);
 
     let base2k: usize = params.base2k;
 
@@ -219,9 +219,9 @@ pub fn test_lwe_to_glwe<BE: crate::test_suite::noise::TestBackend + crate::oep::
     let k_glwe = 4 * base2k + 1;
     let k_lwe = 4 * base2k + 1;
 
-    let mut source_xs: Source = Source::new([0u8; 32]);
-    let mut source_xa: Source = Source::new([0u8; 32]);
-    let mut source_xe: Source = Source::new([0u8; 32]);
+    let mut source_xs: Source = module.source([0u8; 32]);
+    let mut source_xa: Source = module.source([0u8; 32]);
+    let mut source_xe: Source = module.source([0u8; 32]);
 
     let lwe_to_glwe_infos = LWEToGLWEKeyLayout {
         n: n_glwe,
@@ -366,9 +366,9 @@ pub fn test_glwe_to_lwe<BE: crate::test_suite::noise::TestBackend + crate::oep::
         k: TorusPrecision(k_lwe as u32),
     };
 
-    let mut source_xs: Source = Source::new([0u8; 32]);
-    let mut source_xa: Source = Source::new([0u8; 32]);
-    let mut source_xe: Source = Source::new([0u8; 32]);
+    let mut source_xs: Source = module.source([0u8; 32]);
+    let mut source_xa: Source = module.source([0u8; 32]);
+    let mut source_xe: Source = module.source([0u8; 32]);
 
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
         (module).glwe_to_lwe_key_encrypt_sk_tmp_bytes(&glwe_to_lwe_infos)
@@ -481,9 +481,9 @@ pub fn test_glwe_expand_lwe<BE: crate::test_suite::noise::TestBackend + crate::o
             k: TorusPrecision(k as u32),
         };
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
 
         let mut sk_glwe: GLWESecret<BE::OwnedBuf, BE::ZnxWord> = module.glwe_secret_alloc(rank);
         module.glwe_secret_fill_ternary_prob(&mut sk_glwe, 0.5, &mut source_xs);
@@ -633,9 +633,9 @@ pub fn test_glwe_expand_lwe_matrix_decrypt<BE: crate::test_suite::noise::TestBac
             k: glwe_infos.k(),
         };
 
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
 
         let mut sk_glwe: GLWESecret<BE::OwnedBuf, BE::ZnxWord> = module.glwe_secret_alloc(rank);
         module.glwe_secret_fill_ternary_prob(&mut sk_glwe, 0.5, &mut source_xs);

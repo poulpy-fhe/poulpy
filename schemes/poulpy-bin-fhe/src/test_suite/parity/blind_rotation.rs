@@ -3,7 +3,7 @@ use super::{ParityBackend, assert_panics_with, fixture_ggsw, fixture_glwe, snaps
 use crate::{api::*, blind_rotation::*, reference::blind_rotation::*};
 use poulpy_core::test_suite::with_scratch;
 use poulpy_core::{api::GGSWPreparedFactory, layouts::*, *};
-use poulpy_hal::{layouts::*, source::Source};
+use poulpy_hal::layouts::*;
 use std::marker::PhantomData;
 
 fn key<BE: ParityBackend>(
@@ -152,7 +152,7 @@ where
             k: 16usize.into(),
         };
         let mut lwe_host = host.lwe_alloc_from_infos(&lwe_layout);
-        super::fill_digits(lwe_host.mask_mut().raw_mut(), 4, &mut Source::new([77; 32]));
+        super::fill_digits(lwe_host.mask_mut().raw_mut(), 4, &mut module_ref.source([77; 32]));
         let mut lwe_r = module_ref.lwe_alloc_from_infos(&lwe_layout);
         lwe_host.transfer_into(&mut lwe_r);
         let mut lwe_t = module_test.lwe_alloc_from_infos(&lwe_layout);
@@ -293,8 +293,8 @@ where
                     &mut expected,
                     &lwe_secret,
                     &secret_prepared,
-                    &mut Source::new([21; 32]),
-                    &mut Source::new([22; 32]),
+                    &mut module.source([21; 32]),
+                    &mut module.source([22; 32]),
                     s,
                 );
             },
@@ -304,8 +304,8 @@ where
                 &mut actual,
                 &lwe_secret,
                 &secret_prepared,
-                &mut Source::new([21; 32]),
-                &mut Source::new([22; 32]),
+                &mut module.source([21; 32]),
+                &mut module.source([22; 32]),
                 s,
             );
         });
@@ -337,7 +337,7 @@ where
                     &lwe_secret,
                     &secret_prepared,
                     [33; 32].into(),
-                    &mut Source::new([34; 32]),
+                    &mut module.source([34; 32]),
                     s,
                 );
             },
@@ -348,7 +348,7 @@ where
                 &lwe_secret,
                 &secret_prepared,
                 [33; 32].into(),
-                &mut Source::new([34; 32]),
+                &mut module.source([34; 32]),
                 s,
             );
         });

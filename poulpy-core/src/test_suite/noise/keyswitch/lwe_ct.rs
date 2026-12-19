@@ -43,9 +43,9 @@ where
 
     let dnum: usize = k_lwe_ct.div_ceil(key_base2k);
 
-    let mut source_xs: Source = Source::new([0u8; 32]);
-    let mut source_xa: Source = Source::new([0u8; 32]);
-    let mut source_xe: Source = Source::new([0u8; 32]);
+    let mut source_xs: Source = module.source([0u8; 32]);
+    let mut source_xa: Source = module.source([0u8; 32]);
+    let mut source_xe: Source = module.source([0u8; 32]);
 
     let key_apply_infos = LWESwitchingKeyLayout {
         n: n.into(),

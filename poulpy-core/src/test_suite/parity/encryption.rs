@@ -191,12 +191,12 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             pt.k().as_usize(),
             &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(&mut pt.data),
             0,
-            &mut Source::new([67; 32]),
+            &mut module.source([67; 32]),
         );
         let mut out = module.glwe_alloc_from_infos(&infos);
         let mut results = Vec::new();
-        let mut e = Source::new([71; 32]);
-        let mut a = Source::new([73; 32]);
+        let mut e = module.source([71; 32]);
+        let mut a = module.source([73; 32]);
         poison_glwe::<B, _, Rg>(&mut out);
         module.glwe_encrypt_sk(
             &mut out,
@@ -210,12 +210,12 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         results.push(source_snapshot("encrypt_sk_sources", &mut e, &mut a));
         let mut with_mask = module.glwe_alloc_from_infos(&infos);
         poison_glwe::<B, _, Rg>(&mut with_mask);
-        module.glwe_fill_mask_from_seed(&mut with_mask, [73; 32].into());
+        module.glwe_fill_mask_from_source(&mut with_mask, &mut module.source([73; 32]));
         module.glwe_encrypt_sk_with_mask(
             &mut with_mask,
             &pt,
             &skp,
-            &mut Source::new([71; 32]),
+            &mut module.source([71; 32]),
             &mut poisoned_scratch::<B>(module.glwe_encrypt_sk_tmp_bytes(&infos)).arena(),
         );
         assert_eq!(
@@ -316,7 +316,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                 wide_pt.k().as_usize(),
                 &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(&mut wide_pt.data),
                 0,
-                &mut Source::new([68; 32]),
+                &mut module.source([68; 32]),
             );
             for compressed in [false, true] {
                 let mut pk = module.glwe_public_key_alloc_from_infos(&pk_infos);
@@ -476,11 +476,11 @@ pub fn test_lwe_matrix_decrypt_parity<BR, BT>(
             pt.k().as_usize(),
             &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Standard>(&mut pt.data),
             0,
-            &mut Source::new([67; 32]),
+            &mut module.source([67; 32]),
         );
         let mut out = module.glwe_alloc_from_infos(&infos);
-        let mut e = Source::new([71; 32]);
-        let mut a = Source::new([73; 32]);
+        let mut e = module.source([71; 32]);
+        let mut a = module.source([73; 32]);
         poison_glwe::<B, _, Standard>(&mut out);
         module.glwe_encrypt_sk(
             &mut out,
@@ -579,11 +579,11 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         let mut pt = module.lwe_plaintext_alloc(base2k.into(), k.into());
         {
             let mut view = LWEPlaintextToBackendMut::<B, Rg>::to_backend_mut(&mut pt);
-            module.vec_znx_fill_uniform_source(base2k, k, &mut view.data, 0, &mut Source::new([89; 32]));
+            module.vec_znx_fill_uniform_source(base2k, k, &mut view.data, 0, &mut module.source([89; 32]));
         }
         let mut out = module.lwe_alloc_from_infos(&infos);
-        let mut e = Source::new([97; 32]);
-        let mut a = Source::new([101; 32]);
+        let mut e = module.source([97; 32]);
+        let mut a = module.source([101; 32]);
         poison_lwe::<B, _, Rg>(&mut out);
         module.lwe_encrypt_sk(
             &mut out,

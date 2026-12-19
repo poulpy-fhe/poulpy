@@ -135,7 +135,11 @@ where
     // The dense secret of Hamming weight 1024.
     let layout: GLWELayout = boot.layout;
     let mut raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&layout);
-    module.glwe_secret_fill_ternary_hw(&mut raw, preset.dense_hamming_weight(), &mut SeedRole::Secret.source(0xD5));
+    module.glwe_secret_fill_ternary_hw(
+        &mut raw,
+        preset.dense_hamming_weight(),
+        &mut SeedRole::Secret.source(module, 0xD5),
+    );
     let mut sk: PreparedSecret<BE> = module.glwe_secret_prepared_alloc_from_infos(&layout);
     module.glwe_secret_prepare(&mut sk, &raw);
 
@@ -181,7 +185,13 @@ where
     let (pt, _) = module.flattened_plaintext(&t, &embedded);
     let t_prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&t, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-    module.encrypt(&mut ct, &pt, &t_prepared, boot.sk(), &mut EncryptionSources::new(0xB1));
+    module.encrypt(
+        &mut ct,
+        &pt,
+        &t_prepared,
+        boot.sk(),
+        &mut EncryptionSources::new(module, 0xB1),
+    );
     ct.set_ptxt_mod_id(boot.moduli.t().id());
     let before: f64 = noise_budget(module, &ct, boot.moduli.t(), boot.sk());
 
@@ -627,7 +637,7 @@ where
             &pt,
             &module.prepare_ptxt_mod(input, &boot.layout, pt.encoded_k()),
             boot.sk(),
-            &mut EncryptionSources::new(0x82),
+            &mut EncryptionSources::new(module, 0x82),
         );
         ct.set_ptxt_mod_id(input.id());
 

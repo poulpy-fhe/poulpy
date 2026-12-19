@@ -756,13 +756,12 @@ pub fn add_noise_portable<P: PRNG, R: ZnxViewMut>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ChaCha8;
     use crate::FFT64Portable;
     use crate::NTT4x30Portable;
     use poulpy_cpu_oracle::gaussian_thresholds;
     use poulpy_hal::api::*;
     use poulpy_hal::layouts::*;
-    use poulpy_hal::prng::ChaCha8;
-    use poulpy_hal::source::Source;
 
     fn assert_pmf(sigma: f64, bound: i64, mut sample: impl FnMut() -> i64) {
         let draws = 200_000usize;
@@ -904,7 +903,7 @@ mod tests {
                     &mut poulpy_hal::test_suite::vec_znx_backend_mut::<FFT64Portable, Standard>(&mut small),
                     0,
                     noise,
-                    &Source::new([17; 32]).new_private_seed(),
+                    &ntt.source([17; 32]).new_private_seed(),
                 );
                 ntt.vec_znx_big_add_noise(
                     base2k,
@@ -912,7 +911,7 @@ mod tests {
                     &mut wide.to_backend_mut(),
                     0,
                     noise,
-                    &Source::new([17; 32]).new_private_seed(),
+                    &ntt.source([17; 32]).new_private_seed(),
                 );
                 for limb in 0..size {
                     for index in 0..64 {

@@ -22,10 +22,7 @@ use poulpy_core::{
         LWEPlaintextAlloc, LWESecretAlloc,
     },
 };
-use poulpy_hal::{
-    layouts::{DataView, HostBytesBackend, Module},
-    source::Source,
-};
+use poulpy_hal::layouts::{DataView, HostBytesBackend, Module};
 
 /// Bytes of the backend buffers of a prepared circuit-bootstrapping key.
 pub(crate) fn prepared_key_bytes<BE: ParityBackend>(key: &CircuitBootstrappingKeyPrepared<BE::OwnedBuf, CGGI, BE>) -> usize {
@@ -145,7 +142,7 @@ where
             k_aux: (15 + n.ilog2() as usize).into(),
             rank: rank.into(),
         };
-        let mut source = Source::new([11; 32]);
+        let mut source = module_ref.source([11; 32]);
         let mut sk_glwe = module_ref.glwe_secret_alloc(rank.into());
         module_ref.glwe_secret_fill_ternary_prob(&mut sk_glwe, 0.5, &mut source);
         let mut sk_lwe = module_ref.lwe_secret_alloc(6usize.into());
@@ -159,8 +156,8 @@ where
                     &mut raw_ref,
                     &sk_lwe,
                     &sk_glwe,
-                    &mut Source::new([19; 32]),
-                    &mut Source::new([23; 32]),
+                    &mut module_ref.source([19; 32]),
+                    &mut module_ref.source([23; 32]),
                     scratch,
                 );
             },
@@ -201,8 +198,8 @@ where
                 &mut input_ref,
                 &plain,
                 &sk_lwe,
-                &mut Source::new([29; 32]),
-                &mut Source::new([31; 32]),
+                &mut module_ref.source([29; 32]),
+                &mut module_ref.source([31; 32]),
                 s,
             )
         });

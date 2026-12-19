@@ -15,7 +15,6 @@ use poulpy_hal::{
         ScratchOwned, VecZnx, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, VmpPMat,
         VmpPMatToBackendMut, VmpPMatToBackendRef,
     },
-    source::Source,
     test_suite::{TestParams, download_mat_znx, upload_mat_znx},
 };
 
@@ -57,7 +56,7 @@ where
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    let mut source = Source::new([2u8; 32]);
+    let mut source = module.source([2u8; 32]);
     let mut check = |dsize: usize,
                      (cols_in, cols_out): (usize, usize),
                      rows: usize,
@@ -322,7 +321,7 @@ pub fn test_glwe_keyswitch_dft_add_parity<BR, BT, Rg: Ring>(
     let n = params.n as u32;
     let base2k = params.base2k;
     let k_in = 4 * base2k + 1;
-    let mut source = Source::new([8u8; 32]);
+    let mut source = module_ref.source([8u8; 32]);
 
     for k_offset in [0, base2k + 3] {
         for &rank_in in &shapes.ranks {
@@ -458,7 +457,7 @@ pub fn test_glwe_keyswitch_parity<BR, BT, Rg: Ring>(
     let n = params.n as u32;
     let base2k = params.base2k;
     let k_in = 4 * base2k + 1;
-    let mut source = Source::new([7u8; 32]);
+    let mut source = module_ref.source([7u8; 32]);
 
     // Offset-free keys, and keys whose rows sit an unaligned offset lower.
     for (k_offset, a_base2k) in [(0, base2k), (0, base2k - 1), (base2k + 3, base2k), (base2k + 3, base2k - 1)] {
@@ -648,7 +647,7 @@ pub fn test_glwe_keyswitch_assign_parity<BR, BT, Rg: Ring>(
     let n = params.n as u32;
     let base2k = params.base2k;
     let k = 4 * base2k + 1;
-    let mut source = Source::new([11u8; 32]);
+    let mut source = module_ref.source([11u8; 32]);
 
     for res_base2k in [base2k, base2k - 1] {
         for &rank in &shapes.ranks {
@@ -733,7 +732,7 @@ pub fn test_gglwe_keyswitch_parity<BR, BT, Rg: Ring>(
     let n = params.n as u32;
     let base2k = params.base2k;
     let k = 4 * base2k + 1;
-    let mut source = Source::new([23u8; 32]);
+    let mut source = module_ref.source([23u8; 32]);
 
     for &rank in &shapes.ranks {
         for k_digit in shapes.k_digits(k, base2k, rank) {
@@ -805,7 +804,7 @@ where
         + VmpPMatPrepareTmpBytes,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE>,
 {
-    let mut source = Source::new([3u8; 32]);
+    let mut source = module.source([3u8; 32]);
     let n: u32 = module.n() as u32;
     // (stored dsize, stored dnum, coarsening factor, input limbs).
     let cases: [(u32, u32, u32, usize); 9] = [

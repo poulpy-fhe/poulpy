@@ -44,7 +44,6 @@ use poulpy_hal::AlignedBuf;
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 type BackendImpl = NTT4x30Portable;
@@ -199,9 +198,9 @@ fn setup() -> Result<SetupArtifacts> {
     );
 
     let module = Module::<BackendImpl>::new(N as u64);
-    let mut source_xs = Source::new([0u8; 32]);
-    let mut source_xa = Source::new([1u8; 32]);
-    let mut source_xe = Source::new([2u8; 32]);
+    let mut source_xs = module.source([0u8; 32]);
+    let mut source_xa = module.source([1u8; 32]);
+    let mut source_xe = module.source([2u8; 32]);
 
     let mut sk_raw = module.glwe_secret_alloc_from_infos(&glwe_layout());
     module.glwe_secret_fill_ternary_hw(&mut sk_raw, HW, &mut source_xs);
@@ -288,8 +287,8 @@ fn encryption(setup: &mut SetupArtifacts, encoding: &EncodingArtifacts) -> Resul
     print_phase("encryption");
 
     let mut ct_x = setup.module.ckks_ciphertext_alloc(BASE2K.into(), CT_K.into());
-    let mut source_xa = Source::new([3u8; 32]);
-    let mut source_xe = Source::new([4u8; 32]);
+    let mut source_xa = setup.module.source([3u8; 32]);
+    let mut source_xe = setup.module.source([4u8; 32]);
     {
         let mut scratch = setup.scratch.borrow();
         setup.module.ckks_encrypt_sk(

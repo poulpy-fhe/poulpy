@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn sampled_support_validates() {
         let plan = ShipPlan::new(8, 6, 24, 12, 16, 7, 5, 1).unwrap();
-        let mut source = Source::new([1u8; 32]);
+        let mut source = crate::test_prng::source([1u8; 32]);
         let spec = ShipSecretSpec::sample(&plan, &mut source);
         let revalidated = ShipSecretSpec::from_support(&plan, spec.support().to_vec()).unwrap();
         assert_eq!(spec, revalidated);

@@ -29,7 +29,6 @@ use poulpy_hal::AlignedBuf;
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 type BackendImpl = NTT4x30Portable;
@@ -69,9 +68,9 @@ fn main() -> Result<()> {
     // ── 1. setup: module, secret key, relinearization key, scratch ──────────
     let module = Module::<BackendImpl>::new(N as u64);
 
-    let mut source_xs = Source::new([0u8; 32]);
-    let mut source_xa = Source::new([1u8; 32]);
-    let mut source_xe = Source::new([2u8; 32]);
+    let mut source_xs = module.source([0u8; 32]);
+    let mut source_xa = module.source([1u8; 32]);
+    let mut source_xe = module.source([2u8; 32]);
 
     let mut sk_raw = module.glwe_secret_alloc_from_infos(&glwe_layout());
     module.glwe_secret_fill_ternary_hw(&mut sk_raw, HW, &mut source_xs);

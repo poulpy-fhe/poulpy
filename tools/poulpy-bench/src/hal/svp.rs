@@ -12,7 +12,6 @@ use poulpy_hal::{
         Backend, Module, PrepareHint, ScratchOwned, Standard, SvpPPolOwned, SvpPPolToBackendMut, SvpPPolToBackendRef,
         VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
     },
-    source::Source,
 };
 
 use crate::hal::helpers::{
@@ -28,7 +27,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut svp: SvpPPolOwned<B> = module.svp_ppol_alloc(module.n(), sweep.cols, PrepareHint::Reuse);
     let a = random_host_scalar_znx(module.n(), sweep.cols, &mut source);
@@ -49,7 +48,7 @@ where
     B: Backend<ZnxWord = i64>,
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let svp: SvpPPolOwned<B> = random_backend_svp_ppol::<B>(module.n(), sweep.cols, &mut source);
     let mut res: VecZnxDftOwned<B> = module.vec_znx_dft_alloc(module.n(), sweep.cols, sweep.size);
@@ -75,7 +74,7 @@ where
     B: Backend<ZnxWord = i64>,
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let svp: SvpPPolOwned<B> = random_backend_svp_ppol::<B>(module.n(), sweep.cols, &mut source);
     let mut res: VecZnxDftOwned<B> = module.vec_znx_dft_alloc(module.n(), sweep.cols, sweep.size);
@@ -97,7 +96,7 @@ where
     B: Backend<ZnxWord = i64>,
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let svp: SvpPPolOwned<B> = random_backend_svp_ppol::<B>(module.n(), sweep.cols, &mut source);
     let mut res: VecZnxDftOwned<B> = module.vec_znx_dft_alloc(module.n(), sweep.cols, sweep.size);

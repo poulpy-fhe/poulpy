@@ -4,7 +4,7 @@ use crate::layouts::{
     Backend, ConjugateInvariant, MatZnxBackendMut, MatZnxBackendRef, Module, Ring, RoundingWitness, ScalarZnxBackendMut,
     ScalarZnxBackendRef, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxToBackendMut,
 };
-use crate::prng::PRNG;
+use crate::prng::{PRNG, PRNGId, refuse_prng};
 use crate::sampling::{Distribution, Noise};
 use crate::source::{PrivateSeed, Source};
 
@@ -336,8 +336,8 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
     );
 
-    /// Fills `res[res_col]` from a stream seeded by the 32 bytes of one seed drawn from `source`, so every backend
-    /// advances the caller's source alike.
+    /// Fills `res[res_col]` with stream zero under [`Module::uniform_prng`],
+    /// drawing exactly 32 seed bytes from `source` after validation.
     fn vec_znx_fill_uniform_source(
         module: &Module<Self>,
         base2k: usize,
@@ -356,8 +356,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         crate::oep::vec_znx_fill_uniform_source_all_derived::<Self, R, Rg>(module, base2k, k, res, source)
     }
 
-    /// Draws under the module's PRNG: implemented as an exhaustive `match module.prng()` calling [`HalSamplingImpl`]
-    /// for that PRNG.
+    /// Dispatch to [`HalSamplingImpl`] under `module.sampling_prngs().noise`.
     fn vec_znx_add_noise(
         module: &Module<Self>,
         base2k: usize,
@@ -367,6 +366,17 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         noise: Noise,
         seed: &PrivateSeed,
     );
+}
+
+/// Runtime selection of the generators available to [`Module::with_prngs`].
+pub trait HalSamplingPrngs: Backend {
+    /// Dispatch to [`HalSamplingImpl::prepare_module_prng`] for the backend's
+    /// implementation of `id`. Called once per distinct ID before constructing a module.
+    ///
+    /// # Panics
+    ///
+    /// Refuse unsupported IDs with [`refuse_prng`].
+    fn prepare_prng_id(id: PRNGId);
 }
 
 /// Sampling under the PRNG `P`. A backend implements it once per PRNG it supports.
@@ -385,6 +395,18 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
     /// [`Module::with_prng`] calls this once through the standard ring during construction.
     /// The default needs no tables.
     fn prepare_prng() {}
+
+    /// Checks the ID and initializes its tables for typed and runtime selection.
+    ///
+    /// # Panics
+    ///
+    /// If this implementation does not support module dispatch.
+    fn prepare_module_prng() {
+        if !Self::MODULE_SUPPORTED {
+            refuse_prng(P::ID);
+        }
+        Self::prepare_prng();
+    }
 
     /// `scalar_znx_fill_distribution` under `P`.
     fn scalar_znx_fill_distribution(
@@ -423,8 +445,7 @@ pub unsafe trait HalSamplingImpl<P: PRNG, Rg: Ring = Standard>: Backend {
 /// # Safety
 /// Same contract as [`HalVecZnxImpl`].
 pub unsafe trait HalScalarZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
-    /// Draws under the module's PRNG: implemented as an exhaustive `match module.prng()` calling [`HalSamplingImpl`]
-    /// for that PRNG.
+    /// Dispatch to [`HalSamplingImpl`] under `module.sampling_prngs().secret`.
     fn scalar_znx_fill_distribution(
         module: &Module<Self>,
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
@@ -835,8 +856,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         scratch: &mut ScratchArena<'_, Self>,
     );
 
-    /// Draws under the module's PRNG: implemented as an exhaustive `match module.prng()` calling [`HalSamplingImpl`]
-    /// for that PRNG.
+    /// Dispatch to [`HalSamplingImpl`] under `module.sampling_prngs().noise`.
     fn vec_znx_big_add_noise(
         module: &Module<Self>,
         base2k: usize,

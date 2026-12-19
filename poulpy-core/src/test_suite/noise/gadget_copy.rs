@@ -59,9 +59,9 @@ where
                     .glwe_switching_key_encrypt_sk_tmp_bytes(&layout)
                     .max(module.gglwe_noise_tmp_bytes(&layout)),
             );
-            let mut source_xs: Source = Source::new([20u8; 32]);
-            let mut source_xe: Source = Source::new([21u8; 32]);
-            let mut source_xa: Source = Source::new([22u8; 32]);
+            let mut source_xs: Source = module.source([20u8; 32]);
+            let mut source_xe: Source = module.source([21u8; 32]);
+            let mut source_xa: Source = module.source([22u8; 32]);
             let mut sk_in: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
             module.glwe_secret_fill_ternary_prob(&mut sk_in, 0.5, &mut source_xs);
             let mut sk_out: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
@@ -175,9 +175,9 @@ where
                 .ggsw_encrypt_sk_tmp_bytes(&layout)
                 .max(module.ggsw_noise_tmp_bytes(&layout)),
         );
-        let mut source_xs: Source = Source::new([23u8; 32]);
-        let mut source_xe: Source = Source::new([24u8; 32]);
-        let mut source_xa: Source = Source::new([25u8; 32]);
+        let mut source_xs: Source = module.source([23u8; 32]);
+        let mut source_xe: Source = module.source([24u8; 32]);
+        let mut source_xa: Source = module.source([25u8; 32]);
         let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(rank.into());
         module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
         let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank.into());

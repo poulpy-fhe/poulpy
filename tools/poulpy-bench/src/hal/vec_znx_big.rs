@@ -27,7 +27,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let b: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
@@ -53,7 +53,7 @@ pub fn runner_vec_znx_big_add_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let mut c: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
@@ -77,7 +77,7 @@ pub fn runner_vec_znx_big_add_small<B: Backend<ZnxWord = i64>, M: Measurement>(
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let b = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
@@ -104,7 +104,7 @@ pub fn runner_vec_znx_big_add_small_assign<B: Backend<ZnxWord = i64>, M: Measure
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let a = upload_host_vec_znx::<B>(&a);
@@ -129,7 +129,7 @@ pub fn runner_vec_znx_big_automorphism<B: Backend<ZnxWord = i64>, M: Measurement
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let mut res: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
@@ -158,7 +158,7 @@ pub fn runner_vec_znx_big_automorphism_assign<B: Backend<ZnxWord = i64>, M: Meas
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut res: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
 
@@ -180,7 +180,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let mut b: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
@@ -204,7 +204,7 @@ pub fn runner_vec_znx_big_negate_assign<B: Backend<ZnxWord = i64>, M: Measuremen
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
 
@@ -248,7 +248,7 @@ pub fn runner_vec_znx_big_normalize_sweep<B: Backend<ZnxWord = i64>, M: Measurem
     let sweep = &params.shape;
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_normalization_vec_znx_big::<B>(module.n(), sweep.cols, params.a_size, &mut source);
     let res = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
@@ -293,7 +293,7 @@ pub fn runner_vec_znx_big_normalize_add_assign<B: Backend<ZnxWord = i64>, M: Mea
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
     let base2k: usize = 50;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_normalization_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let res = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
@@ -346,7 +346,7 @@ pub fn runner_vec_znx_big_normalize_sub_assign<B: Backend<ZnxWord = i64>, M: Mea
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
     let base2k: usize = 50;
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_normalization_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let res = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
@@ -390,7 +390,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let b: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
@@ -416,7 +416,7 @@ pub fn runner_vec_znx_big_sub_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let mut c: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
@@ -440,7 +440,7 @@ pub fn runner_vec_znx_big_sub_negate_assign<B: Backend<ZnxWord = i64>, M: Measur
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let mut c: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
@@ -464,7 +464,7 @@ pub fn runner_vec_znx_big_sub_small_a<B: Backend<ZnxWord = i64>, M: Measurement>
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let a = upload_host_vec_znx::<B>(&a);
@@ -491,7 +491,7 @@ pub fn runner_vec_znx_big_sub_small_b<B: Backend<ZnxWord = i64>, M: Measurement>
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a: VecZnxBigOwned<B> = random_backend_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let b = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);

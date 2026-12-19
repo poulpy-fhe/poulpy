@@ -422,7 +422,7 @@ fn run_case<BE, F, E>(
     }
 
     let (sk_raw, sk) = gen_sk_with_raw(&tp, module, host_module, [0u8; 32]);
-    let (mut xs, mut xe, mut xa) = (Source::new([7u8; 32]), Source::new([2u8; 32]), Source::new([1u8; 32]));
+    let (mut xs, mut xe, mut xa) = (module.source([7u8; 32]), module.source([2u8; 32]), module.source([1u8; 32]));
     let mut keys = ctx
         .generate_keys(
             module,
@@ -437,7 +437,7 @@ fn run_case<BE, F, E>(
         .prepare(module, &mut scratch.borrow())
         .unwrap();
 
-    let mut source = Source::new([9u8; 32]);
+    let mut source = module.source([9u8; 32]);
     let sample = |source: &mut Source| ((source.next_f64(0.0, 1.0) * (3 * p) as f64) as isize) - p as isize;
     for slots_kind in [SlotsKind::Complex, SlotsKind::Real] {
         let messages_re: Vec<_> = (0..params.n / 2)

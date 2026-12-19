@@ -35,6 +35,9 @@ astro-float-num = {workspace = true}
 libm = {workspace = true, features = ["unstable-float"]}
 
 # libquadmath backing for `Quad` (x86_64 Linux GNU only).
+[dev-dependencies]
+rand_chacha = {workspace = true}
+
 [target.'cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))'.dependencies]
 f128 = { version = "0.2.9", optional = true }
 

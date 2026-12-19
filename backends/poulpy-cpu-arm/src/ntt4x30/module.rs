@@ -82,6 +82,14 @@ impl Backend for NTT4x30Neon {
     type BufMut<'a> = &'a mut [u8];
     type Handle = NTT4x30NeonHandle;
     type Location = Host;
+
+    fn source(
+        _module: &poulpy_hal::layouts::Module<Self>,
+        prng: poulpy_hal::prng::PRNGId,
+        seed: [u8; 32],
+    ) -> poulpy_hal::source::Source {
+        poulpy_cpu_portable::source_under(prng, seed)
+    }
     fn alloc_bytes(len: usize) -> Self::OwnedBuf {
         alloc_aligned::<u8>(len)
     }

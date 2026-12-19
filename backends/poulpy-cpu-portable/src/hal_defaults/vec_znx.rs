@@ -6,7 +6,7 @@ use std::mem::size_of;
 use crate::kernels::vec_znx::{
     vec_znx_add_assign_portable, vec_znx_add_portable, vec_znx_automorphism_assign_portable,
     vec_znx_automorphism_assign_tmp_bytes_portable, vec_znx_automorphism_portable, vec_znx_copy_portable,
-    vec_znx_fill_uniform_portable, vec_znx_gadget_decompose_portable, vec_znx_lsh_assign_portable,
+    vec_znx_fill_uniform_words_portable, vec_znx_gadget_decompose_portable, vec_znx_lsh_assign_portable,
     vec_znx_mul_xp_minus_one_assign_portable, vec_znx_mul_xp_minus_one_assign_tmp_bytes_portable, vec_znx_negate_assign_portable,
     vec_znx_negate_portable, vec_znx_normalize_assign_portable, vec_znx_normalize_portable, vec_znx_normalize_tmp_bytes_portable,
     vec_znx_rotate_assign_portable, vec_znx_rotate_assign_tmp_bytes_portable, vec_znx_rotate_portable,
@@ -21,6 +21,7 @@ use crate::kernels::{fft64::convolution::I64Ops, ntt4x30::I128BigOps, znx_normal
 use poulpy_hal::{
     api::HostBufMut,
     layouts::{Backend, HostDataMut, HostDataRef, Module, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef},
+    prng::{PRNG, PRNGId},
     sampling::check_fill_uniform,
     source::Source,
 };
@@ -301,7 +302,7 @@ where
     /// Refuses through [`check_fill_uniform`] before it draws its seed from `source`. The seed and the stream it opens
     /// are erased when the fill ends: a mask may be a secret share.
     fn vec_znx_fill_uniform_source_default(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -311,8 +312,16 @@ where
         for<'x> Self::BufMut<'x>: HostDataMut,
     {
         check_fill_uniform(base2k, k, res, res_col);
-        let mut source = Source::new(*source.new_private_seed().as_bytes());
-        vec_znx_fill_uniform_portable::<Self, Rg>(base2k, k, res, res_col, &mut source);
+        match module.uniform_prng(source) {
+            PRNGId::ChaCha8 => {
+                let mut stream = crate::ChaCha8::stream(&source.new_private_seed(), 0);
+                vec_znx_fill_uniform_words_portable(base2k, k, res, res_col, || stream.next_u64());
+            }
+            PRNGId::Poseidon2 => crate::dispatch_poseidon2!({
+                let mut stream = crate::Poseidon2::stream(&source.new_private_seed(), 0);
+                vec_znx_fill_uniform_words_portable(base2k, k, res, res_col, || stream.next_u64());
+            }),
+        }
     }
 }
 

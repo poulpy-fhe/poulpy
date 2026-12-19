@@ -16,7 +16,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddScalarAssign, VecZnxFillUniformSource},
     layouts::{DataViewMut, HostBackend, HostDataMut, HostDataRef, Module, ReaderFrom, ScratchOwned, Standard, WriterTo},
-    source::Source,
     test_suite::vec_znx_backend_mut,
 };
 
@@ -62,7 +61,7 @@ where
         let gen_bytes = module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout);
         if i == 0 {
             let before = dst.clone();
-            let mut source_xe = Source::new([70u8; 32]);
+            let mut source_xe = module.source([70u8; 32]);
             // The core generation, the body's only call, checks the same query.
             assert_short_scratch_panics::<BE>(
                 gen_bytes,
@@ -70,10 +69,10 @@ where
                 |s| module.mhe_glwe_public_key_share_gen(dst, &parties[0].1, SEEDS[0].into(), &mut source_xe, s),
             );
             assert!(*dst == before);
-            assert_eq!(source_xe.next_i64(), Source::new([70u8; 32]).next_i64());
+            assert_eq!(source_xe.next_i64(), module.source([70u8; 32]).next_i64());
         }
         with_scratch::<BE, _>(gen_bytes, |s| {
-            module.mhe_glwe_public_key_share_gen(dst, &parties[i].1, SEEDS[0].into(), &mut Source::new([70 + i as u8; 32]), s)
+            module.mhe_glwe_public_key_share_gen(dst, &parties[i].1, SEEDS[0].into(), &mut module.source([70 + i as u8; 32]), s)
         });
     }
     let mut flipped = *share.seed_mut()[RANK.as_usize() - 1].as_bytes();
@@ -92,7 +91,7 @@ where
         K.as_usize(),
         &mut vec_znx_backend_mut::<BE, Standard>(pt.data_mut()),
         0,
-        &mut Source::new([30u8; 32]),
+        &mut module.source([30u8; 32]),
     );
     let mut ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&layout);
     with_scratch::<BE, _>(module.glwe_encrypt_pk_tmp_bytes(&layout, &layout), |s| {
@@ -100,8 +99,8 @@ where
             &mut ct,
             &pt,
             &pk_prepared,
-            &mut Source::new([31u8; 32]),
-            &mut Source::new([32u8; 32]),
+            &mut module.source([31u8; 32]),
+            &mut module.source([32u8; 32]),
             s,
         )
     });
@@ -171,7 +170,7 @@ where
         let mut share = module.mhe_glwe_public_key_share_alloc_from_infos(&key_layout);
         for i in 0..PARTIES {
             let mut sk: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(RANK);
-            let mut source = Source::new([100 + i as u8; 32]);
+            let mut source = module.source([100 + i as u8; 32]);
             match base {
                 Distribution::TernaryProb(p) => module.glwe_secret_fill_ternary_prob(&mut sk, p, &mut source),
                 Distribution::BinaryProb(p) => module.glwe_secret_fill_binary_prob(&mut sk, p, &mut source),
@@ -181,7 +180,7 @@ where
             module.glwe_secret_prepare(&mut prepared, &sk);
             let dst = if i == 0 { &mut aggregate } else { &mut share };
             with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&key_layout), |s| {
-                module.mhe_glwe_public_key_share_gen(dst, &prepared, SEEDS[0].into(), &mut Source::new([110 + i as u8; 32]), s)
+                module.mhe_glwe_public_key_share_gen(dst, &prepared, SEEDS[0].into(), &mut module.source([110 + i as u8; 32]), s)
             });
             if i > 0 {
                 module.mhe_glwe_public_key_share_aggregate(&mut aggregate, &share);
@@ -218,8 +217,8 @@ where
         module.glwe_public_key_generate(
             &mut single,
             &secrets[0].1,
-            &mut Source::new([120; 32]),
-            &mut Source::new([121; 32]),
+            &mut module.source([120; 32]),
+            &mut module.source([121; 32]),
             &mut scratch.borrow(),
         );
         let mut single_prepared: GLWEPublicKeyPrepared<AlignedBuf, BE> =
@@ -233,10 +232,10 @@ where
             let mut pt: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&layout);
             pt.encode_vec_i64(&vec![1; module.n()], k);
             let zero_pt: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&layout);
-            let mut source_xu = Source::new([130; 32]);
-            let mut source_xe = Source::new([131; 32]);
-            let mut source_xa = Source::new([132; 32]);
-            let mut source_smudge = Source::new([133; 32]);
+            let mut source_xu = module.source([130; 32]);
+            let mut source_xe = module.source([131; 32]);
+            let mut source_xa = module.source([132; 32]);
+            let mut source_smudge = module.source([133; 32]);
             let sk_bytes = module.glwe_encrypt_sk_tmp_bytes(&layout);
             with_scratch::<BE, _>(sk_bytes, |s| {
                 module.glwe_encrypt_sk(&mut ct, &pt, &secrets[0].1, &mut source_xe, &mut source_xa, s)
@@ -289,7 +288,7 @@ where
                 // key. Binary secrets are measured by the core suite.
                 if extra_bits <= 1 && mean == 0.0 {
                     const TRIALS: usize = 64;
-                    let mut trial_seeds = Source::new([140; 32]);
+                    let mut trial_seeds = module.source([140; 32]);
                     let mut trial_ct: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&layout);
                     let mut measured = 0.0;
                     for _ in 0..TRIALS {
@@ -299,7 +298,7 @@ where
                                 module.glwe_secret_fill_ternary_prob(
                                     &mut sk,
                                     second,
-                                    &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
+                                    &mut module.source(*trial_seeds.new_public_seed().as_bytes()),
                                 );
                                 let mut prepared: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
                                 module.glwe_secret_prepare(&mut prepared, &sk);
@@ -311,8 +310,8 @@ where
                             module.glwe_public_key_generate(
                                 &mut trial_pk,
                                 &trial[0].1,
-                                &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
-                                &mut Source::new(*trial_seeds.new_public_seed().as_bytes()),
+                                &mut module.source(*trial_seeds.new_public_seed().as_bytes()),
+                                &mut module.source(*trial_seeds.new_public_seed().as_bytes()),
                                 &mut scratch.borrow(),
                             );
                         } else {
@@ -321,7 +320,7 @@ where
                             let mut share = module.mhe_glwe_public_key_share_alloc_from_infos(&key_layout);
                             for (i, (_, sk)) in trial.iter().enumerate() {
                                 let dst = if i == 0 { &mut acc } else { &mut share };
-                                let mut source_share = Source::new(*trial_seeds.new_public_seed().as_bytes());
+                                let mut source_share = module.source(*trial_seeds.new_public_seed().as_bytes());
                                 with_scratch::<BE, _>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&key_layout), |s| {
                                     module.mhe_glwe_public_key_share_gen(dst, sk, common, &mut source_share, s)
                                 });
@@ -549,14 +548,14 @@ where
     let sk: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
     let mut res = module.mhe_glwe_public_key_share_alloc_from_infos(&layout);
     let before = res.clone();
-    let mut source_xe = Source::new([10u8; 32]);
+    let mut source_xe = module.source([10u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout),
         "invalid secret: a public key share needs a samplable distribution",
         |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
-    assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+    assert_eq!(source_xe.next_i64(), module.source([10u8; 32]).next_i64());
 }
 
 /// Generating into a share of another degree than the module's, or under a secret of another degree or rank, panics
@@ -588,12 +587,12 @@ where
     for (sk, expected) in &secrets {
         let mut res = module.mhe_glwe_public_key_share_alloc_from_infos(&layout);
         let before = res.clone();
-        let mut source_xe = Source::new([10u8; 32]);
+        let mut source_xe = small_module.source([10u8; 32]);
         assert_refuses_with::<BE>(module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout), expected, |s| {
             module.mhe_glwe_public_key_share_gen(&mut res, sk, SEEDS[0].into(), &mut source_xe, s)
         });
         assert!(res == before);
-        assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+        assert_eq!(source_xe.next_i64(), small_module.source([10u8; 32]).next_i64());
     }
     let sk: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(RANK);
     let mut res = small_module.mhe_glwe_public_key_share_alloc_from_infos(&GLWELayout {
@@ -601,14 +600,14 @@ where
         ..layout
     });
     let before = res.clone();
-    let mut source_xe = Source::new([10u8; 32]);
+    let mut source_xe = small_module.source([10u8; 32]);
     assert_refuses_with::<BE>(
         module.mhe_glwe_public_key_share_gen_tmp_bytes(&layout),
         "invalid share: degree differs from the module's",
         |s| module.mhe_glwe_public_key_share_gen(&mut res, &sk, SEEDS[0].into(), &mut source_xe, s),
     );
     assert!(res == before);
-    assert_eq!(source_xe.next_i64(), Source::new([10u8; 32]).next_i64());
+    assert_eq!(source_xe.next_i64(), small_module.source([10u8; 32]).next_i64());
     super::fixtures::assert_panics_with("invalid layout: degree differs from the module's", || {
         module.mhe_glwe_public_key_share_gen_tmp_bytes(&GLWELayout {
             n: (module.n() / 2).into(),

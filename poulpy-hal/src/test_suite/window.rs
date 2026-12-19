@@ -18,7 +18,6 @@ use crate::{
         ZnxView, ZnxViewMut, ZnxWord,
     },
     sampling::Noise,
-    source::Source,
     test_suite::{TestParams, download_vec_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref},
 };
 
@@ -85,7 +84,7 @@ where
     let n = params.size;
     let base2k = params.base2k;
     let (cols, size) = (2usize, 4usize);
-    let mut source = Source::new([7u8; 32]);
+    let mut source = module.source([7u8; 32]);
     let base = VecZnxShape::new(n, cols, size);
 
     for w in windows(n, size) {
@@ -194,14 +193,14 @@ where
                             k,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                             col,
-                            &mut Source::new(*seed.as_bytes()),
+                            &mut module.source(*seed.as_bytes()),
                         );
                         module.vec_znx_fill_uniform_source(
                             base2k,
                             k,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
                             col,
-                            &mut Source::new(*seed.as_bytes()),
+                            &mut module.source(*seed.as_bytes()),
                         );
                     }
                     _ => {
@@ -263,7 +262,7 @@ where
     let n = params.size;
     let base2k = params.base2k;
     let (cols, size) = (2usize, 4usize);
-    let mut source = Source::new([11u8; 32]);
+    let mut source = module.source([11u8; 32]);
     let shape = VecZnxShape::new(n, cols, size).window_coeffs(0, 4);
 
     let mut a_be = module.vec_znx_alloc(n, cols, size);
@@ -365,7 +364,7 @@ where
     let n = params.size;
     let base2k = params.base2k;
     let (cols, size) = (2usize, 4usize);
-    let mut source = Source::new([9u8; 32]);
+    let mut source = module.source([9u8; 32]);
     let base = VecZnxShape::new(n, cols, size);
 
     for w in windows(n, size) {
@@ -527,7 +526,7 @@ pub fn test_vec_znx_window_normalize_ops<BE: crate::test_suite::TestBackend<Rg>,
     let n = params.size;
     let base2k = params.base2k;
     let (cols, size) = (2usize, 4usize);
-    let mut source = Source::new([11u8; 32]);
+    let mut source = module.source([11u8; 32]);
     let base = VecZnxShape::new(n, cols, size);
 
     for w in windows(n, size) {
@@ -639,7 +638,7 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
     let n = params.size;
     let base2k = params.base2k;
     let (cols, size) = (2usize, 4usize);
-    let mut source = Source::new([17u8; 32]);
+    let mut source = module.source([17u8; 32]);
     let base = VecZnxShape::new(n, cols, size);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
 

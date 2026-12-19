@@ -36,7 +36,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, ConjugateInvariant, CyclotomicOrder, Module, PrepareHint, Ring, ScratchArena, ScratchOwned, Standard},
-    source::Source,
 };
 use std::collections::HashMap;
 
@@ -839,7 +838,7 @@ where
     let key_infos = key_layout(params.n, b, k + depth, 1, params.rank, params.rank);
     let switching = |seed: u8| {
         let mut key = module.glwe_switching_key_alloc_from_infos(&key_infos);
-        fill_by_digit(module, &mut key, 1, &mut Source::new([seed; 32]));
+        fill_by_digit(module, &mut key, 1, &mut module.source([seed; 32]));
         key
     };
     let mut embed = module.glwe_ci_embed_key_prepared_alloc_from_infos(&key_infos);

@@ -49,7 +49,7 @@ where
     {
         let n: usize = module.n();
         let sk = module.secret(layout, 1);
-        let mut sources: EncryptionSources = EncryptionSources::new(0xC8 + index as u8);
+        let mut sources: EncryptionSources = EncryptionSources::new(module, 0xC8 + index as u8);
         let pt: GBFVPlaintextOwned<BE> =
             module.plaintext_holding(&Host::pseudo_random(n, 950 + index as u64, 52), layout.base2k.as_usize());
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(layout);

@@ -7,10 +7,7 @@ use poulpy_core::{
     ComponentNoise, Distribution, GLWEAdd, GLWEFill,
     layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
 };
-use poulpy_hal::{
-    layouts::{Backend, Module, Ring, ScratchArena, ScratchOwned},
-    source::Source,
-};
+use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, ScratchOwned};
 
 /// Observable CKKS representation. Prepared backend storage is never compared.
 #[derive(PartialEq, Eq)]
@@ -75,7 +72,7 @@ where
     Module<BE>: GLWEFill<BE, Rg>,
 {
     let mut out = module.ckks_ciphertext_alloc_from_infos(layout);
-    module.glwe_fill_from_source(&mut out, &mut Source::new([seed; 32]));
+    module.glwe_fill_from_source(&mut out, &mut module.source([seed; 32]));
     // A fresh estimate, so an evaluation output that keeps a stale one fails the comparison.
     let noise = ComponentNoise::from_secret_at(Distribution::TernaryProb(0.5), out.k(), out.rank().as_usize());
     GLWEToBackendMut::<BE, Rg>::set_noise(&mut out, Some(noise));
@@ -112,7 +109,7 @@ where
     Module<BE>: GLWEFill<BE, Rg>,
 {
     let mut out = module.ckks_plaintext_alloc_from_infos(layout);
-    module.glwe_fill_from_source(&mut out, &mut Source::new([seed; 32]));
+    module.glwe_fill_from_source(&mut out, &mut module.source([seed; 32]));
     out
 }
 

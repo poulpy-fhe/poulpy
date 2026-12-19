@@ -40,13 +40,13 @@ where
         Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
         let mut raw: RawSecret<BE> = module.glwe_secret_alloc_from_infos(&boot.layout);
-        module.glwe_secret_fill_ternary_hw(&mut raw, boot.dense_h, &mut SeedRole::Secret.source(tag));
+        module.glwe_secret_fill_ternary_hw(&mut raw, boot.dense_h, &mut SeedRole::Secret.source(module, tag));
         let [mut xs, mut xe, mut xa] = [
             SeedRole::SparseSecret,
             SeedRole::AutomorphismKeyError,
             SeedRole::AutomorphismKeyMask,
         ]
-        .map(|role| role.source(tag));
+        .map(|role| role.source(module, tag));
         let set = with_scratch::<BE, _>(boot.setup.generate_keys_tmp_bytes(module, &boot.keys_layout), |scratch| {
             boot.setup
                 .generate_keys(module, &raw, &boot.keys_layout, &mut xs, &mut xe, &mut xa, scratch)

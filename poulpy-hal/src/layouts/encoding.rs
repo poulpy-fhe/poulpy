@@ -480,7 +480,6 @@ mod tests {
     use crate::{
         AlignedBuf,
         layouts::{VecZnx, VecZnxOwned, ZnxViewMut},
-        source::Source,
     };
     #[test]
     fn encode_by_limb_matches_encode_vec_i128() {
@@ -511,7 +510,7 @@ mod tests {
         let size: usize = 5;
         for k in [1, base2k / 2, size * base2k - 5] {
             let mut a = VecZnxOwned::<i64>::alloc(n, 2, size);
-            let mut source = Source::new([0u8; 32]);
+            let mut source = crate::prng::testing::source([0u8; 32]);
             let raw: &mut [i64] = a.raw_mut();
             raw.iter_mut().enumerate().for_each(|(i, x)| *x = i as i64);
             (0..a.cols()).for_each(|col_i| {

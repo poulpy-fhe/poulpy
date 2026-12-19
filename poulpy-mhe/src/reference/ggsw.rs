@@ -149,7 +149,7 @@ where
             let (dnum, k_digit, base2k) = (res.dnum().as_usize(), res.k_digit().as_usize(), res.base2k().as_usize());
             let circ = ggsw_share_part_layout(&*res, rank, rank);
             let k = circ.k().as_usize();
-            let mut seeds = Source::new(*seed.as_bytes());
+            let mut seeds = self.public_mask_source(seed);
             let (mut zero, scratch_1) = scratch.borrow().take_scalar_znx_scratch(n, r);
             let (mut mask, mut rest) = scratch_1.take_glwe_scratch(&circ);
             let mut cols = Vec::with_capacity(r);

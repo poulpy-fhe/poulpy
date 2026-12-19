@@ -168,9 +168,9 @@ pub fn test_glwe_hoisted_baby_rotations_match_automorphism<BE: crate::test_suite
     let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ct_infos);
     let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_infos);
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&ct_infos);
-    let mut source_xs = Source::new([3u8; 32]);
-    let mut source_xe = Source::new([4u8; 32]);
-    let mut source_xa = Source::new([5u8; 32]);
+    let mut source_xs = module.source([3u8; 32]);
+    let mut source_xe = module.source([4u8; 32]);
+    let mut source_xa = module.source([5u8; 32]);
     let baby_steps = vec![0, 1, 3, 5];
     let product_size = ct_infos.size() + pt.size();
 
@@ -590,9 +590,9 @@ pub fn test_glwe_linear_transformation_sum<BE: crate::test_suite::noise::TestBac
             | module.glwe_linear_transformation_baby_steps_prepare_tmp_bytes(&ct_infos, &plan, &atk_infos)
             | module.glwe_linear_transformation_rhs_prepare_tmp_bytes(&pt_infos),
     );
-    let mut source_xs = Source::new([6u8; 32]);
-    let mut source_xe = Source::new([7u8; 32]);
-    let mut source_xa = Source::new([8u8; 32]);
+    let mut source_xs = module.source([6u8; 32]);
+    let mut source_xe = module.source([7u8; 32]);
+    let mut source_xa = module.source([8u8; 32]);
 
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&ct_infos);
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -809,9 +809,9 @@ pub fn test_glwe_linear_transformation_powers_of_two<BE: crate::test_suite::nois
             })
             .fold(0, usize::max);
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(work);
-    let mut source_xs = Source::new([9u8; 32]);
-    let mut source_xe = Source::new([10u8; 32]);
-    let mut source_xa = Source::new([11u8; 32]);
+    let mut source_xs = module.source([9u8; 32]);
+    let mut source_xe = module.source([10u8; 32]);
+    let mut source_xa = module.source([11u8; 32]);
 
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&ct_infos);
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
@@ -1472,9 +1472,9 @@ pub fn test_glwe_linear_transformation_ciphertext_diagonals<BE: crate::test_suit
                 })
                 .fold(0, usize::max),
     );
-    let mut source_xs = Source::new([12u8; 32]);
-    let mut source_xe = Source::new([13u8; 32]);
-    let mut source_xa = Source::new([14u8; 32]);
+    let mut source_xs = module.source([12u8; 32]);
+    let mut source_xe = module.source([13u8; 32]);
+    let mut source_xa = module.source([14u8; 32]);
 
     let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&ct_infos);
     module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);

@@ -53,7 +53,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
 
     let cols: usize = 2;
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
@@ -197,7 +197,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
 
     let cols: usize = 2;
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());
@@ -387,7 +387,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
 
     let cols: usize = 2;
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module_ref.source([0u8; 32]);
 
     let mut scratch_ref: PoisonedArena<BR> = poisoned_arena(module_ref.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_test: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());

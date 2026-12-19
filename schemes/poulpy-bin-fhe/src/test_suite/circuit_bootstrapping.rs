@@ -46,6 +46,7 @@ pub fn test_circuit_bootstrapping_to_exponent<
     M: GLWEAutomorphismKeyAlloc
         + GLWETensorKeyAlloc
         + ModuleN
+        + poulpy_hal::api::ModuleSource
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
         + GLWEAlloc
@@ -154,9 +155,9 @@ pub fn test_circuit_bootstrapping_to_exponent<
             .max(module.glwe_decrypt_tmp_bytes(&ggsw_infos)),
     );
 
-    let mut source_xs: Source = Source::new([1u8; 32]);
-    let mut source_xa: Source = Source::new([1u8; 32]);
-    let mut source_xe: Source = Source::new([1u8; 32]);
+    let mut source_xs: Source = module.source([1u8; 32]);
+    let mut source_xa: Source = module.source([1u8; 32]);
+    let mut source_xe: Source = module.source([1u8; 32]);
 
     let mut sk_lwe: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
     module.lwe_secret_fill_binary_block(&mut sk_lwe, block_size, &mut source_xs);
@@ -282,6 +283,7 @@ pub fn test_circuit_bootstrapping_to_constant<
     M: GLWEAutomorphismKeyAlloc
         + GLWETensorKeyAlloc
         + ModuleN
+        + poulpy_hal::api::ModuleSource
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + GGSWAlloc
         + GLWEAlloc
@@ -390,9 +392,9 @@ pub fn test_circuit_bootstrapping_to_constant<
             .max(module.glwe_decrypt_tmp_bytes(&ggsw_infos)),
     );
 
-    let mut source_xs: Source = Source::new([1u8; 32]);
-    let mut source_xa: Source = Source::new([1u8; 32]);
-    let mut source_xe: Source = Source::new([1u8; 32]);
+    let mut source_xs: Source = module.source([1u8; 32]);
+    let mut source_xa: Source = module.source([1u8; 32]);
+    let mut source_xe: Source = module.source([1u8; 32]);
 
     let mut sk_lwe: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
     module.lwe_secret_fill_binary_block(&mut sk_lwe, block_size, &mut source_xs);
@@ -549,7 +551,7 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
         },
     };
     let layout = |n_brk: usize, n_atk: usize, n_tsk: usize| shaped([n_brk, n_atk, n_tsk], [1, 1, 1]);
-    let mut source_xs = Source::new([1u8; 32]);
+    let mut source_xs = half.source([1u8; 32]);
     let mut sk_lwe = |n_lwe: usize, binary: bool| {
         let mut sk: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
         if binary {
@@ -561,7 +563,7 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
     };
     let sk_unset: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(1_usize.into());
     let mut sk_full: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(1_usize.into());
-    module.glwe_secret_fill_ternary_prob(&mut sk_full, 0.5, &mut Source::new([4u8; 32]));
+    module.glwe_secret_fill_ternary_prob(&mut sk_full, 0.5, &mut half.source([4u8; 32]));
     let sk_half: GLWESecret<AlignedBuf, i64> = half.glwe_secret_alloc(1_usize.into());
     let refusals = [
         "the LWE secret dimension differs from the blind rotation key's",
@@ -597,16 +599,16 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
             out
         };
         let before = bytes(&res);
-        let mut source_xe = Source::new([3u8; 32]);
-        let mut source_xa = Source::new([2u8; 32]);
+        let mut source_xe = half.source([3u8; 32]);
+        let mut source_xa = half.source([2u8; 32]);
         let query = module.circuit_bootstrapping_key_encrypt_sk_tmp_bytes(&infos) - usize::from(case == 9);
         assert_refuses_before_scratch::<BE>(query, message, |s| {
             module.circuit_bootstrapping_key_encrypt_sk(&mut res, &sk_lwe, sk_glwe, &mut source_xe, &mut source_xa, s)
         });
         assert!(bytes(&res) == before, "a refused key encryption changed its destination");
         assert!(
-            source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
-                && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
+            source_xe.new_public_seed() == half.source([3u8; 32]).new_public_seed()
+                && source_xa.new_public_seed() == half.source([2u8; 32]).new_public_seed(),
             "a refused key encryption drew from its sources"
         );
     }

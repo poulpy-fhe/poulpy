@@ -34,16 +34,16 @@ impl Client {
     /// which reveal the secret. A client rebuilt from its secret seed takes a fresh `sampling_seed`: under the first's
     /// it would draw the samples of the first again.
     pub fn new(params: &Params, secret_seed: [u8; 32], sampling_seed: [u8; 32]) -> Self {
-        let mut root = Source::new(sampling_seed);
         let preset = params.preset();
         let n = preset.n();
         let module = Module::<Host>::new(n as u64);
+        let mut root = module.source(sampling_seed);
         let boot = preset.bootstrap_layout();
         let mut sk_raw = module.glwe_secret_alloc_from_infos(&boot.glwe_layout);
         module.glwe_secret_fill_ternary_hw(
             &mut sk_raw,
             preset.dense_secret_hamming_weight(),
-            &mut Source::new(secret_seed),
+            &mut module.source(secret_seed),
         );
         let mut sk = module.glwe_secret_prepared_alloc_from_infos(&boot.glwe_layout);
         module.glwe_secret_prepare(&mut sk, &sk_raw);
@@ -54,15 +54,18 @@ impl Client {
                     &module, &boot, &boot,
                 )),
         );
+        let source_xs = module.source(*root.new_private_seed().as_bytes());
+        let source_xe = module.source(*root.new_private_seed().as_bytes());
+        let source_xa = module.source(*root.new_public_seed().as_bytes());
         Self {
             params: params.clone(),
             module,
             sk_raw,
             sk,
             scratch,
-            source_xs: Source::new(*root.new_private_seed().as_bytes()),
-            source_xe: Source::new(*root.new_private_seed().as_bytes()),
-            source_xa: Source::new(*root.new_public_seed().as_bytes()),
+            source_xs,
+            source_xe,
+            source_xa,
         }
     }
 

@@ -61,7 +61,7 @@ pub trait ScalarZnxCIEmbed<B: Backend> {
 /// mutation   out-of-place
 /// definition for 0 <= i < res.n(), res[res_col,0,i] = secret(dist, seed, res.n())[i]; the other columns of res are untouched
 /// domain     res: a ScalarZnx of any degree, which the module degree does not bound; res_col < res.cols(); dist: TernaryFixed(h) or BinaryFixed(h) with h <= res.n(), TernaryProb(p) or BinaryProb(p) with p in [0, 1], BinaryBlock(b) with b >= 1 dividing res.n(), or ZERO; seed: 32 bytes
-/// ensures    res[res_col] holds the secret that dist, seed, res.n() and the module's PRNG fix; nothing else enters the draw
+/// ensures    res[res_col] holds the secret that dist, seed, res.n() and the module's secret PRNG fix; nothing else enters the draw
 /// test       test_scalar_znx_fill_distribution, test_scalar_znx_fill_distribution_refusals, test_scalar_znx_fill_distribution_matches_reference
 /// ```
 pub trait ScalarZnxFillDistribution<B: Backend, Rg: Ring = Standard> {

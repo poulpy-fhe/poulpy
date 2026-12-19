@@ -4,8 +4,6 @@ use super::parity::helpers::{snapshot, with_scratch};
 use poulpy_core::layouts::PlainRing;
 use std::collections::HashMap;
 
-use poulpy_hal::source::Source;
-
 use poulpy_core::layouts::{
     Diagonals, Evaluate, GLWEAutomorphismKeyPrepared, GLWEPlaintextInfos, LWEInfos, LinearTransformationStrategy,
     galois_is_identity, galois_of_rotation, prepared::GLWESecretPrepared,
@@ -176,7 +174,7 @@ pub fn test_plaintext_slots_add_sub_mul<BE, F, E>(
         let encrypt_low = |ct: &mut CKKSCiphertextOwned<BE>, pt: &CKKSPlaintextOwned<BE>| {
             let bytes = module.ckks_encrypt_sk_tmp_bytes(&*ct);
             let before = snapshot::<BE, _, Standard>(&*ct);
-            let (mut xe, mut xa) = (Source::new([11; 32]), Source::new([12; 32]));
+            let (mut xe, mut xa) = (module.source([11; 32]), module.source([12; 32]));
             let short = with_scratch::<BE, _>(bytes - 1, |s| module.ckks_encrypt_sk(ct, pt, &low_sk, &mut xe, &mut xa, s));
             assert_ckks_internal(
                 "a short encryption",
@@ -191,12 +189,12 @@ pub fn test_plaintext_slots_add_sub_mul<BE, F, E>(
             assert_eq!(
                 (xe.new_public_seed(), xa.new_public_seed()),
                 (
-                    Source::new([11; 32]).new_public_seed(),
-                    Source::new([12; 32]).new_public_seed()
+                    module.source([11; 32]).new_public_seed(),
+                    module.source([12; 32]).new_public_seed()
                 ),
                 "a short encryption drew from its sources"
             );
-            let (mut xe, mut xa) = (Source::new([11; 32]), Source::new([12; 32]));
+            let (mut xe, mut xa) = (module.source([11; 32]), module.source([12; 32]));
             with_scratch::<BE, _>(bytes, |s| module.ckks_encrypt_sk(ct, pt, &low_sk, &mut xe, &mut xa, s)).unwrap();
             let want = GLWEPlaintextMeta {
                 log_sparsity: sparsity(pt),

@@ -80,7 +80,7 @@ where
     let (integer, polynomial): (GBFVPlaintextModulus, GBFVPlaintextModulus) =
         (TestModuli::integer(&q), GBFVPlaintextModulus::new(&[5, 1]).unwrap());
     let sk = module_ref.secret(&layout, 1);
-    let mut sources: EncryptionSources = EncryptionSources::new(0x74);
+    let mut sources: EncryptionSources = EncryptionSources::new(module_ref, 0x74);
     let folding: Vec<IBig> = Host::pseudo_random(64, 8901, 8);
     for (index, (dim, map_n, fold, t)) in [
         (16usize, n, Some(folding.as_slice()), &integer),

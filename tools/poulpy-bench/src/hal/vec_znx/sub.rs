@@ -18,7 +18,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let a = upload_host_vec_znx::<B>(&a);
@@ -45,7 +45,7 @@ where
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let a = upload_host_vec_znx::<B>(&a);
@@ -71,7 +71,7 @@ pub fn runner_vec_znx_sub_negate_assign<B: Backend<ZnxWord = i64>, M: Measuremen
 {
     let module: Module<B> = Module::<B>::new(sweep.n as u64);
 
-    let mut source: Source = Source::new([0u8; 32]);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let a = upload_host_vec_znx::<B>(&a);

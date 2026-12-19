@@ -80,7 +80,7 @@ where
     let params = params_for(&base, consumed);
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let x = sample_interval::<F>(slots, 0.5, 1.5, 0x61);
+    let x = sample_interval::<F, _>(module, slots, 0.5, 1.5, 0x61);
     let im = vec![F::zero(); slots];
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0x62; 32]);
     let mut sizing = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), params.k.into());
@@ -207,7 +207,7 @@ where
     let params = params_for(&base, high_consumed);
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let x = sample_interval::<F>(slots, -1.0, 1.0, 0x63);
+    let x = sample_interval::<F, _>(module, slots, -1.0, 1.0, 0x63);
     let im = vec![F::zero(); slots];
     let (sk_raw, sk) = gen_sk_with_raw(&params, module, host_module, [0x64; 32]);
     let mut sizing = module.ckks_ciphertext_alloc::<Standard>(params.base2k.into(), params.k.into());

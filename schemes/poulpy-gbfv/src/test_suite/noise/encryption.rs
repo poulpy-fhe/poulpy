@@ -6,10 +6,7 @@ use poulpy_core::{
     layouts::{GLWELayout, GLWESecretPrepared, IntPolyInfos, LWEInfos, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::{
-    layouts::{DataView, Module},
-    source::Source,
-};
+use poulpy_hal::layouts::{DataView, Module};
 
 use crate::{
     api::{GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVPlaintextModulusPreparedFactory},
@@ -38,7 +35,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x01);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x01);
     let n: usize = module.n();
     for (rank, ct_base2k) in RANK_RADIX {
         let layout: GLWELayout = TestLayouts::ct_in(n, ct_base2k, rank, CT_K);
@@ -81,7 +78,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x02);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x02);
     let n: usize = module.n();
     let ptxt_mod: GBFVPlaintextModulus = TestModuli::wide_characteristic();
     let sk = module.secret(&TestLayouts::ct(n, 1), 3);
@@ -117,7 +114,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x07);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x07);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct(n, 1);
     let ptxt_mod: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[(1 << 33) - 1]).unwrap();
@@ -140,7 +137,7 @@ where
     BE: GBFVEncodingImpl<ZnxWord = i64> + GBFVEncryptionImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x03);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x03);
     let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let encoder: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &ptxt_mod, 1, 9).unwrap();
     let sparsity: usize = ptxt_mod.n();
@@ -182,7 +179,7 @@ where
 {
     let pt: GBFVPlaintextOwned<BE> = module.plaintext_holding(&Host::pseudo_random(module.n(), 7, 20), CT_BASE2K);
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&TestLayouts::ct(module.n(), 1));
-    module.encrypt(&mut ct, &pt, prepared, sk, &mut EncryptionSources::new(0x70));
+    module.encrypt(&mut ct, &pt, prepared, sk, &mut EncryptionSources::new(module, 0x70));
     (
         prepared.ptxt_mod().cloned(),
         prepared.t_terms().to_vec(),
@@ -317,7 +314,7 @@ fn assert_encrypt_sk_refused<BE>(
 {
     HostCiphertext::dirty::<BE>(ct, 0x3C);
     let before = CiphertextState::of::<BE>(ct);
-    let (mut source_xe, mut source_xa) = (Source::new([0x51; 32]), Source::new([0x52; 32]));
+    let (mut source_xe, mut source_xa) = (module.source([0x51; 32]), module.source([0x52; 32]));
     let refused = with_scratch::<BE, _>(bytes, |scratch| {
         module.gbfv_encrypt_sk(ct, pt, ptxt_mod, sk, &mut source_xe, &mut source_xa, scratch)
     });
@@ -326,8 +323,8 @@ fn assert_encrypt_sk_refused<BE>(
     assert_eq!(
         (source_xe.new_public_seed(), source_xa.new_public_seed()),
         (
-            Source::new([0x51; 32]).new_public_seed(),
-            Source::new([0x52; 32]).new_public_seed()
+            module.source([0x51; 32]).new_public_seed(),
+            module.source([0x52; 32]).new_public_seed()
         ),
         "{message}: a refused call drew from a source"
     );
@@ -500,7 +497,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64>,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x04);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x04);
     let n: usize = module.n();
     let ptxt_mod: GBFVPlaintextModulus = binomial_modulus();
     let layout: GLWELayout = TestLayouts::ct(n, 1);

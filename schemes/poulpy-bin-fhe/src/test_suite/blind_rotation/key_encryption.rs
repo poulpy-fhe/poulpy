@@ -61,7 +61,7 @@ where
     let (n_lwe, rank) = (layout.n_lwe.as_usize(), layout.rank);
     let sk_lwe = |n_lwe: usize| {
         let mut sk: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
-        module.lwe_secret_fill_binary_block(&mut sk, 1, &mut Source::new([1u8; 32]));
+        module.lwe_secret_fill_binary_block(&mut sk, 1, &mut module.source([1u8; 32]));
         sk
     };
     let unset = |n: usize, rank: Rank| -> GLWESecretPrepared<AlignedBuf, BE> {
@@ -71,7 +71,7 @@ where
         })
     };
     let mut sk: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(rank);
-    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new([4u8; 32]));
+    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module.source([4u8; 32]));
     let mut sk_glwe: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(rank);
     module.glwe_secret_prepare(&mut sk_glwe, &sk);
     let n = module.n();
@@ -111,10 +111,10 @@ where
     ]
 }
 
-fn assert_sources_untouched(source_xe: &mut Source, source_xa: &mut Source) {
+fn assert_sources_untouched<BE: Backend>(module: &Module<BE>, source_xe: &mut Source, source_xa: &mut Source) {
     assert!(
-        source_xe.new_public_seed() == Source::new([3u8; 32]).new_public_seed()
-            && source_xa.new_public_seed() == Source::new([2u8; 32]).new_public_seed(),
+        source_xe.new_public_seed() == module.source([3u8; 32]).new_public_seed()
+            && source_xa.new_public_seed() == module.source([2u8; 32]).new_public_seed(),
         "a refused key encryption drew from its sources"
     );
 }
@@ -137,13 +137,13 @@ pub fn test_blind_rotation_key_encrypt_sk_rejects_secret_shape<
     for (sk_lwe, sk_glwe, bytes, message) in refused_cases(module, &layout, bytes, short) {
         let mut res: BlindRotationKey<BE::OwnedBuf, CGGI, i64> = BlindRotationKey::alloc(module, &layout);
         let before = res.clone();
-        let mut source_xe = Source::new([3u8; 32]);
-        let mut source_xa = Source::new([2u8; 32]);
+        let mut source_xe = module.source([3u8; 32]);
+        let mut source_xa = module.source([2u8; 32]);
         assert_refuses_before_scratch::<BE>(bytes, message, |s| {
             module.blind_rotation_key_encrypt_sk(&mut res, &sk_lwe, &sk_glwe, &mut source_xe, &mut source_xa, s)
         });
         assert!(res == before, "a refused key encryption changed its destination");
-        assert_sources_untouched(&mut source_xe, &mut source_xa);
+        assert_sources_untouched(module, &mut source_xe, &mut source_xa);
     }
 }
 
@@ -166,12 +166,12 @@ pub fn test_blind_rotation_key_compressed_encrypt_sk_rejects_secret_shape<
     for (sk_lwe, sk_glwe, bytes, message) in refused_cases(module, &layout, bytes, short) {
         let mut res = module.blind_rotation_key_compressed_alloc_from_infos(&layout);
         let before = res.clone();
-        let mut source_xe = Source::new([3u8; 32]);
-        let mut source_xa = Source::new([2u8; 32]);
+        let mut source_xe = module.source([3u8; 32]);
+        let mut source_xa = module.source([2u8; 32]);
         assert_refuses_before_scratch::<BE>(bytes, message, |s| {
             module.blind_rotation_key_compressed_encrypt_sk(&mut res, &sk_lwe, &sk_glwe, [5u8; 32].into(), &mut source_xe, s)
         });
         assert!(res == before, "a refused key encryption changed its destination");
-        assert_sources_untouched(&mut source_xe, &mut source_xa);
+        assert_sources_untouched(module, &mut source_xe, &mut source_xa);
     }
 }

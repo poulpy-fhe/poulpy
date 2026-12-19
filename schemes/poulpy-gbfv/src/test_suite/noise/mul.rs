@@ -53,7 +53,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x0E);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x0E);
     let n: usize = module.n();
     for (rank, base2k) in RANK_RADIX {
         let (layout, narrow): (GLWELayout, GLWELayout) = (
@@ -167,7 +167,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x0F);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x0F);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
     let sk = module.secret(&layout, 1);
@@ -346,7 +346,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x1E);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x1E);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
     let sk = module.secret(&layout, 1);
@@ -506,7 +506,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x10);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x10);
     let n: usize = module.n();
     for (rank, base2k) in RANK_RADIX.into_iter().filter(|(rank, _)| *rank == 1) {
         let (layout, narrow): (GLWELayout, GLWELayout) = (
@@ -616,7 +616,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x11);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x11);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
     let sk = module.secret(&layout, 1);
@@ -731,7 +731,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x12);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x12);
     let n: usize = module.n();
     let (layout, narrow): (GLWELayout, GLWELayout) = (TestLayouts::ct_at(n, 1, MUL_K), TestLayouts::ct_at(n, 1, 7 * CT_BASE2K));
     let sk = module.secret(&layout, 1);
@@ -849,7 +849,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x13);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x13);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
     let sk = module.secret(&layout, 1);
@@ -918,7 +918,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0x14);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x14);
     let n: usize = module.n();
     let (layout, narrow): (GLWELayout, GLWELayout) = (TestLayouts::ct_at(n, 1, MUL_K), TestLayouts::ct_at(n, 1, 7 * CT_BASE2K));
     let sk = module.secret(&layout, 1);
@@ -1120,7 +1120,7 @@ where
         layouts::SPARSE_T_MAX_TERMS,
         reference::mul::{scale_by_t_dense, scale_by_t_dense_tmp_bytes, scale_by_t_sparse, scale_by_t_sparse_tmp_bytes},
     };
-    let mut sources: EncryptionSources = EncryptionSources::new(0x15);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0x15);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct_at(n, 1, MUL_K);
     let sk = module.secret(&layout, 1);

@@ -149,13 +149,13 @@ where
     let module = Module::<BE>::new(N_GLWE as u64);
 
     // Secret key sampling source
-    let mut source_xs: Source = Source::new([1u8; 32]);
+    let mut source_xs: Source = module.source([1u8; 32]);
 
     // Public randomness sampling source
-    let mut source_xa: Source = Source::new([1u8; 32]);
+    let mut source_xa: Source = module.source([1u8; 32]);
 
     // Noise sampling source
-    let mut source_xe: Source = Source::new([1u8; 32]);
+    let mut source_xe: Source = module.source([1u8; 32]);
 
     // Scratch space (4MB)
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(1 << 22);

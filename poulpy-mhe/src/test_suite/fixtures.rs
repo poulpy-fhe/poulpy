@@ -15,7 +15,6 @@ use poulpy_hal::{
         Backend, HostBackend, HostDataMut, HostDataRef, Module, ReaderFrom, Ring, ScalarZnxAsVecZnxBackendMut,
         ScalarZnxToBackendRef, ScratchArena, ScratchOwned, Standard, WriterTo,
     },
-    source::Source,
 };
 
 use crate::{api::MHEGLWEPublicKeyProtocol, layouts::MHEGLWEPublicKeyShareAlloc};
@@ -83,7 +82,7 @@ where
     Module<BE>: GLWESecretSampling<BE> + GLWESecretPreparedFactory<BE>,
 {
     let mut sk: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(rank);
-    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut Source::new(seed));
+    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut module.source(seed));
     let mut sk_prepared: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(rank);
     module.glwe_secret_prepare(&mut sk_prepared, &sk);
     (sk, sk_prepared)
@@ -165,7 +164,7 @@ where
     let mut share = module.mhe_glwe_public_key_share_alloc_from_infos(layout);
     for (i, (_, sk)) in parties.iter().enumerate() {
         let dst = if i == 0 { &mut acc } else { &mut share };
-        let mut source_xe = Source::new([40 + i as u8; 32]);
+        let mut source_xe = module.source([40 + i as u8; 32]);
         module.mhe_glwe_public_key_share_gen(dst, sk, SEEDS[0].into(), &mut source_xe, &mut scratch.borrow());
         assert_collective_metadata(dst, 1);
         if i > 0 {
@@ -212,8 +211,8 @@ pub(crate) fn glwe_layout_at<BE: Backend>(module: &Module<BE>, k: TorusPrecision
 }
 
 /// Signed integers of `log` bits, one per coefficient.
-pub(crate) fn bounded_integers(n: usize, log: usize, seed: [u8; 32]) -> Vec<i64> {
-    let mut source = Source::new(seed);
+pub(crate) fn bounded_integers<BE: Backend>(module: &Module<BE>, n: usize, log: usize, seed: [u8; 32]) -> Vec<i64> {
+    let mut source = module.source(seed);
     (0..n).map(|_| source.next_i64() >> (64 - log)).collect()
 }
 
@@ -252,8 +251,8 @@ where
         &mut ct,
         &integer_plaintext(module, layout, data),
         sk,
-        &mut Source::new([31u8; 32]),
-        &mut Source::new([32u8; 32]),
+        &mut module.source([31u8; 32]),
+        &mut module.source([32u8; 32]),
         &mut scratch.borrow(),
     );
     ct

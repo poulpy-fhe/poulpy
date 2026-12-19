@@ -111,7 +111,7 @@ where
                 let base2k: usize = res.base2k().into();
                 let rank_in: usize = res.rank_in().into();
 
-                let mut source_xa = Source::new(*seed.as_bytes());
+                let mut source_xa = self.public_mask_source(seed);
 
                 let scratch = scratch.borrow();
                 let (mut tmp_pt, mut scratch_1) = scratch.take_glwe_plaintext_scratch(&res);
@@ -136,7 +136,7 @@ where
                             )
                         });
 
-                        let (seed, _) = source_xa.branch();
+                        let seed = source_xa.new_public_seed();
                         seeds[row_i * rank_in + col_j] = seed;
 
                         let tmp_pt_backend = tmp_pt.to_backend_ref();

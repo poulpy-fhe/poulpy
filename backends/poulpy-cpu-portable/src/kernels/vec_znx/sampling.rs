@@ -1,9 +1,10 @@
 use crate::{
-    kernels::{noise::add_noise_portable, znx::znx_fill_uniform_portable},
+    kernels::{noise::add_noise_portable, znx::znx_fill_uniform_words_portable},
     layouts::{Backend, HostDataMut, Module, Ring, VecZnxBackendMut, ZnxViewMut},
     source::Source,
 };
 use poulpy_hal::{prng::PRNG, sampling::Noise, source::PrivateSeed};
+use rand::Rng;
 
 /// Overwrites column `res_col` of `res` with digits of precision `k` at radix `base2k` drawn from `source`, and zeroes
 /// its limbs past `k`.
@@ -19,10 +20,21 @@ pub fn vec_znx_fill_uniform_portable<'r, BE, Rg: Ring>(
     BE: Backend<ZnxWord = i64>,
     BE::BufMut<'r>: HostDataMut,
 {
+    vec_znx_fill_uniform_words_portable(base2k, k, res, res_col, || source.next_u64());
+}
+
+/// Shares the digit loop between a caller-owned source and a concrete stream on the stack.
+pub(crate) fn vec_znx_fill_uniform_words_portable(
+    base2k: usize,
+    k: usize,
+    res: &mut impl ZnxViewMut<Scalar = i64>,
+    res_col: usize,
+    mut next: impl FnMut() -> u64,
+) {
     let size = k.div_ceil(base2k);
 
     for j in 0..size {
-        znx_fill_uniform_portable(base2k, res.at_mut(res_col, j), source)
+        znx_fill_uniform_words_portable(base2k, res.at_mut(res_col, j), &mut next)
     }
 
     let rem = k % base2k;

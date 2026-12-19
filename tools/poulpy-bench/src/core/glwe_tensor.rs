@@ -14,7 +14,6 @@ use poulpy_core::{
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, Module, ScratchOwned},
-    source::Source,
 };
 
 use crate::core::params::{CoreParams, switching_key_dnum_k_aux};
@@ -57,7 +56,7 @@ where
     let tsk_infos = tensor_key_layout(cp);
 
     let module = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut res = module.glwe_alloc_from_infos(&glwe_infos);
     let mut tensor = module.glwe_tensor_alloc_from_infos(&glwe_infos);
@@ -92,7 +91,7 @@ where
 {
     let glwe_infos = glwe_layout(cp);
     let module = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut a = module.glwe_alloc_from_infos(&glwe_infos);
     let mut b = module.glwe_alloc_from_infos(&glwe_infos);
@@ -119,7 +118,7 @@ where
 {
     let glwe_infos = glwe_layout(cp);
     let module = Module::<BE>::new(cp.n as u64);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut a = module.glwe_alloc_from_infos(&glwe_infos);
     let mut tensor = module.glwe_tensor_alloc_from_infos(&glwe_infos);

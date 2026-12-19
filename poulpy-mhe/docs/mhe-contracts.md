@@ -122,9 +122,12 @@ and statistical budget.
 
 ## Randomness and seeds
 
-A public mask seed is common to all parties contributing to one result. Use a
-fresh seed for every result, separated by protocol, session and key identity;
-choosing distinct seeds is the caller's responsibility. Derive separate seeds
+A public mask seed is common to all parties contributing to one result.
+Generation and finalization use the core public mask protocol, which fixes
+ChaCha8 for all child seeds and mask columns, even when the parties choose
+different generators for their private draws. Use a fresh seed for every
+result, separated by protocol, session and key identity. Choosing distinct
+seeds is the caller's responsibility. Derive separate seeds
 from the CRS for a key set. Each protocol trait states what its seed derives
 and what reusing it reveals. Choosing the secret distribution, which public-key
 encryption also draws its ephemerals from, is the caller's responsibility too.

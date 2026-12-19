@@ -25,7 +25,7 @@ where
     K: GGLWEAtViewMut<BE, Rg> + GGLWEInfos,
 {
     let (rows, cols_in) = (key.dnum().as_usize(), key.rank_in().as_usize());
-    let mut poison: Source = Source::new([0xFFu8; 32]);
+    let mut poison: Source = module.source([0xFFu8; 32]);
     for row in 0..rows {
         for col in 0..cols_in {
             let stream = if (row + 1).is_multiple_of(stride) {

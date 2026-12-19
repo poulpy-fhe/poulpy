@@ -7,7 +7,6 @@ use poulpy_core::layouts::{
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use crate::{
@@ -179,7 +178,7 @@ fn run_eval_mod_case<BE, F, E>(
     let mr = (1u64 << lit.log_msg_ratio) as f64;
     let input_scaling = lit.input_scaling().unwrap();
     let integer_bound = (input_scaling.recip() - mr.recip()).floor().max(0.0);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
     let mut x_re_raw: Vec<F> = (0..slots)
         .map(|_| {
             let value = source.next_f64(-integer_bound, integer_bound).round() * mr + source.next_f64(-1.0, 1.0);

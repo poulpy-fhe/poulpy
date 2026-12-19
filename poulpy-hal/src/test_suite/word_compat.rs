@@ -37,7 +37,6 @@ use crate::{
         ScalarZnxAsVecZnxBackendMut, SvpPPolLayoutCompatible, SvpPPolOwned, VecZnxDftLayoutCompatible, VecZnxDftOwned,
         VmpPMatLayoutCompatible, VmpPMatOwned,
     },
-    source::Source,
 };
 
 /// Same input, DFT on each backend: the resulting `VecZnxDft` buffers must be
@@ -52,7 +51,7 @@ where
     let base2k = params.base2k;
     assert_eq!(module_a.n(), module_b.n());
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_a.source([0u8; 32]);
 
     for size in [1, 2, 3, 4] {
         let mut a = module_a.vec_znx_alloc(params.n, cols, size);
@@ -81,7 +80,7 @@ pub fn test_word_compat_svp_ppol_prepare_bytes<BA, BB, Rg: Ring>(
     let base2k = params.base2k;
     assert_eq!(module_a.n(), module_b.n());
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_a.source([0u8; 32]);
 
     let mut scalar_a = module_a.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
@@ -140,7 +139,7 @@ pub fn test_word_compat_vmp_pmat_prepare_bytes<BA, BB, Rg: Ring>(
     let base2k = params.base2k;
     assert_eq!(module_a.n(), module_b.n());
     let (rows, cols_in, cols_out, size) = (2, 2, 2, 3);
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_a.source([0u8; 32]);
 
     let mut scratch_a: PoisonedArena<BA> = poisoned_arena(module_a.vmp_pmat_prepare_tmp_bytes(rows, cols_in, cols_out, size));
     let mut scratch_b: PoisonedArena<BB> = poisoned_arena(module_b.vmp_pmat_prepare_tmp_bytes(rows, cols_in, cols_out, size));
@@ -207,7 +206,7 @@ where
     let base2k = params.base2k;
     assert_eq!(module_a.n(), module_b.n());
     let cols = 2;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module_a.source([0u8; 32]);
     let mut scratch_a: PoisonedArena<BA> = poisoned_arena(module_a.vec_znx_big_normalize_tmp_bytes());
     let mut scratch_b: PoisonedArena<BB> = poisoned_arena(module_b.vec_znx_big_normalize_tmp_bytes());
 

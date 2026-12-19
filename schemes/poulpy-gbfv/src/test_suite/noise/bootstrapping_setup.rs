@@ -9,7 +9,7 @@ use poulpy_core::{
     layouts::{Degree, GLWELayout, Parity, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::{layouts::Module, source::Source};
+use poulpy_hal::layouts::Module;
 
 use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
@@ -496,8 +496,8 @@ where
                    calibration: &GBFVBootstrappingCalibration,
                    bytes: usize,
                    message: &str| {
-        let mut source = Source::new([0x5E; 32]);
-        let first = Source::new([0x5E; 32]).new_public_seed();
+        let mut source = module.source([0x5E; 32]);
+        let first = module.source([0x5E; 32]).new_public_seed();
         let err = with_scratch::<BE, _>(bytes, |scratch| {
             boot.setup
                 .calibrate_levels(module, prepared, &boot.keys_layout, calibration, &mut source, scratch)
@@ -613,7 +613,7 @@ where
                 &boot.prepared,
                 &boot.keys_layout,
                 calibration,
-                &mut Source::new([seed; 32]),
+                &mut module.source([seed; 32]),
                 scratch,
             )
         },

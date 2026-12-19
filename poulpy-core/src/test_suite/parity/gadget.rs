@@ -22,7 +22,6 @@ use crate::{
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{DataView, HostDataMut, Module, Ring, ScratchOwned},
-    source::Source,
     test_suite::TestParams,
 };
 
@@ -41,7 +40,7 @@ pub fn test_gadget_external_product_parity<BR, BT, Rg: Ring>(
     ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
-    let mut source = Source::new([107; 32]);
+    let mut source = r.source([107; 32]);
     let b = params.base2k;
     for &rank in &shapes.ranks {
         for dsize in shapes.dsizes(2 * b + 1, b) {
@@ -210,7 +209,7 @@ where
     ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
-    let mut source = Source::new([109; 32]);
+    let mut source = r.source([109; 32]);
     let b = params.base2k;
     for &rank in &shapes.ranks {
         for k_digit in shapes.k_digits(2 * b + 1, b, rank) {

@@ -37,7 +37,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVScaledTraceImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0xC1);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0xC1);
     let n: usize = module.n();
     let moduli: [GBFVPlaintextModulus; 2] = [GBFVPlaintextModulus::new(&[65_537]).unwrap(), binomial_modulus()];
     for (rank, base2k) in RANK_RADIX {
@@ -99,7 +99,7 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVScaledTraceImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>,
 {
-    let mut sources: EncryptionSources = EncryptionSources::new(0xC2);
+    let mut sources: EncryptionSources = EncryptionSources::new(module, 0xC2);
     let n: usize = module.n();
     let layout: GLWELayout = TestLayouts::ct(n, 1);
     let sk = module.secret(&layout, 1);

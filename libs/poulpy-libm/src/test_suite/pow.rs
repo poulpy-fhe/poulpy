@@ -7,7 +7,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -41,7 +40,7 @@ where
     let params = params_for(&base, 6 * log_delta);
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0xc1u8; 32]);
+    let mut source = module.source([0xc1u8; 32]);
     let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-0.8, 0.8)).unwrap()).collect();
     x[0] = F::from_f64(-0.8).unwrap();
     x[1] = F::from_f64(0.8).unwrap();
@@ -120,7 +119,7 @@ where
     let params = params_for(&base, consumed);
     let slots = params.n / 2;
     let encoder = ReferenceEncoder::<E>::new::<F>(slots).unwrap();
-    let mut source = Source::new([0xc3u8; 32]);
+    let mut source = module.source([0xc3u8; 32]);
     let mut x: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(0.5, 1.5)).unwrap()).collect();
     let mut y: Vec<F> = (0..slots).map(|_| F::from_f64(source.next_f64(-2.0, 2.0)).unwrap()).collect();
     x[0] = base_a;

@@ -83,9 +83,9 @@ where
             let mut pt_in: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_in_infos);
             let mut pt_out: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_out_infos);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             module.vec_znx_fill_uniform_source(
                 in_base2k,
@@ -229,9 +229,9 @@ pub fn test_glwe_automorphism_many<BE: crate::test_suite::noise::TestBackend<Rg>
             })
             .collect();
 
-        let mut source_xs: Source = Source::new([1u8; 32]);
-        let mut source_xe: Source = Source::new([2u8; 32]);
-        let mut source_xa: Source = Source::new([3u8; 32]);
+        let mut source_xs: Source = module.source([1u8; 32]);
+        let mut source_xe: Source = module.source([2u8; 32]);
+        let mut source_xa: Source = module.source([3u8; 32]);
         let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
             key_layouts
                 .iter()
@@ -388,9 +388,9 @@ pub fn test_glwe_automorphism_assign<BE: crate::test_suite::noise::TestBackend<R
             let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ct_out_infos);
             let mut pt_want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_out_infos);
 
-            let mut source_xs: Source = Source::new([0u8; 32]);
-            let mut source_xe: Source = Source::new([0u8; 32]);
-            let mut source_xa: Source = Source::new([0u8; 32]);
+            let mut source_xs: Source = module.source([0u8; 32]);
+            let mut source_xe: Source = module.source([0u8; 32]);
+            let mut source_xa: Source = module.source([0u8; 32]);
 
             module.vec_znx_fill_uniform_source(
                 out_base2k,

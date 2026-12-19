@@ -7,7 +7,6 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{HostBytesBackend, Module, ScratchOwned, Standard},
-    source::Source,
 };
 
 use poulpy_ckks::{
@@ -78,7 +77,7 @@ where
     let tsk = gen_tsk(&params, module, &sk_raw, &mut scratch.borrow());
 
     for (op, label) in [(0, "log"), (1, "log2"), (2, "log10"), (3, "log1p")] {
-        let mut source = Source::new([0xb1u8 + op as u8; 32]);
+        let mut source = module.source([0xb1u8 + op as u8; 32]);
         let mut x: Vec<F> = if op < 3 {
             (0..slots).map(|_| F::from_f64(source.next_f64(0.5, 1.0)).unwrap()).collect()
         } else {

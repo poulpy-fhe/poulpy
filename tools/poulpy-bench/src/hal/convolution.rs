@@ -24,11 +24,10 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let c_size: usize = sweep.size + sweep.size - 1;
 
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a_prep: CnvPVecLOwned<BE> = module.cnv_pvec_left_alloc(module.n(), 1, sweep.size, PrepareHint::Reuse);
 
@@ -52,11 +51,10 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let c_size: usize = sweep.size + sweep.size - 1;
 
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut a_prep: CnvPVecROwned<BE> = module.cnv_pvec_right_alloc(module.n(), 1, sweep.size, PrepareHint::Reuse);
 
@@ -80,11 +78,10 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + VecZnxDftAlloc<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let c_size: usize = sweep.size + sweep.size - 1;
 
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a_prep: CnvPVecLOwned<BE> = random_backend_cnv_pvec_left::<BE>(module.n(), 1, sweep.size, &mut source);
     let b_prep: CnvPVecROwned<BE> = random_backend_cnv_pvec_right::<BE>(module.n(), 1, sweep.size, &mut source);
@@ -142,11 +139,10 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + VecZnxDftAlloc<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let c_size: usize = sweep.size + sweep.size - 1;
 
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let a_prep: CnvPVecLOwned<BE> = random_backend_cnv_pvec_left::<BE>(module.n(), 1, sweep.size, &mut source);
     let b_prep: CnvPVecROwned<BE> = random_backend_cnv_pvec_right::<BE>(module.n(), 1, sweep.size, &mut source);
@@ -205,11 +201,10 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + VecZnxDftAlloc<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let c_size: usize = sweep.size + sweep.size - 1;
 
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let b_n: usize = if EMBEDDED {
         assert!(
@@ -251,9 +246,8 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + VecZnxDftAlloc<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let cols = 2;
     let c_size: usize = sweep.size + sweep.size - 1;
@@ -292,9 +286,8 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + VecZnxBigAlloc<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let cols = 2;
     let c_size: usize = sweep.size + sweep.size - 1;
@@ -325,9 +318,8 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + VecZnxBigAlloc<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let cols = 2;
     let c_size: usize = sweep.size + sweep.size - 1;
@@ -358,11 +350,10 @@ where
     Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + CnvOps<BE> + CnvPVecAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let mut source: Source = Source::new([0u8; 32]);
-
     let c_size: usize = sweep.size + sweep.size - 1;
 
     let module: Module<BE> = Module::<BE>::new(sweep.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
 
     let mut left: CnvPVecLOwned<BE> = module.cnv_pvec_left_alloc(module.n(), 1, sweep.size, PrepareHint::Reuse);
     let mut right: CnvPVecROwned<BE> = module.cnv_pvec_right_alloc(module.n(), 1, sweep.size, PrepareHint::Reuse);

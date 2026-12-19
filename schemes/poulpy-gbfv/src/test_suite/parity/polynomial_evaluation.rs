@@ -79,7 +79,7 @@ where
     }
 
     let layout: GLWELayout = TestLayouts::ct_at(512, 1, POLY_K);
-    let mut sources: EncryptionSources = EncryptionSources::new(0x70);
+    let mut sources: EncryptionSources = EncryptionSources::new(module_ref, 0x70);
     let sk = module_ref.secret(&layout, 1);
     for (index, (label, t0, t)) in TestModuli::digit_removal().iter().enumerate() {
         let seed: u64 = 970 + 10 * index as u64;

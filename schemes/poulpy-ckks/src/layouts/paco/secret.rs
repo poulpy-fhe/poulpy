@@ -499,7 +499,7 @@ mod tests {
     use super::*;
 
     fn source() -> Source {
-        Source::new([42u8; 32])
+        crate::test_prng::source([42u8; 32])
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Sampling on the device, from a seed: secrets and noise by the sampling laws
 //! of `poulpy_hal::api`, and the mask as the contract of
-//! `vec_znx_fill_uniform_source` fixes it, so a seed gives the values of every
-//! backend.
+//! `vec_znx_fill_uniform_source` fixes it. A seed gives the same values on
+//! every backend sampling under ChaCha8.
 //!
 //! The generator is ChaCha8, keyed by the seed, and a thread holds its state
 //! in 18 words: the 16 words of its current block, the index of its next word

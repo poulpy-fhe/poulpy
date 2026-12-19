@@ -66,9 +66,9 @@ pub fn test_gglwe_switching_key_encrypt_sk<BE: crate::test_suite::noise::TestBac
                     let mut ksk: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
                         module.glwe_switching_key_alloc_from_infos(&gglwe_infos);
 
-                    let mut source_xs: Source = Source::new([0u8; 32]);
-                    let mut source_xe: Source = Source::new([0u8; 32]);
-                    let mut source_xa: Source = Source::new([0u8; 32]);
+                    let mut source_xs: Source = module.source([0u8; 32]);
+                    let mut source_xe: Source = module.source([0u8; 32]);
+                    let mut source_xa: Source = module.source([0u8; 32]);
 
                     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.gglwe_noise_tmp_bytes(&gglwe_infos));
 
@@ -149,9 +149,9 @@ pub fn test_gglwe_switching_key_encrypt_sk<BE: crate::test_suite::noise::TestBac
         };
 
         let mut ksk: GLWESwitchingKey<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_switching_key_alloc_from_infos(&gglwe_infos);
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
-        let mut source_xa: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
+        let mut source_xa: Source = module.source([0u8; 32]);
         let mut sk_in: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc(1_u32.into());
         module.glwe_secret_fill_ternary_prob(&mut sk_in, 0.5, &mut source_xs);
         let mut sk_out: GLWESecret<AlignedBuf, i64, Rg> = GLWESecret::alloc(smaller_n.into(), 1_u32.into());
@@ -209,8 +209,8 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
                     let mut ksk_compressed: GLWESwitchingKeyCompressed<BE::OwnedBuf, BE::ZnxWord, Rg> =
                         module.glwe_switching_key_compressed_alloc_from_infos(&gglwe_infos);
 
-                    let mut source_xs: Source = Source::new([0u8; 32]);
-                    let mut source_xe: Source = Source::new([0u8; 32]);
+                    let mut source_xs: Source = module.source([0u8; 32]);
+                    let mut source_xe: Source = module.source([0u8; 32]);
 
                     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.gglwe_noise_tmp_bytes(&gglwe_infos));
 
@@ -291,8 +291,8 @@ pub fn test_gglwe_switching_key_compressed_encrypt_sk<BE: crate::test_suite::noi
 
         let mut ksk_compressed: GLWESwitchingKeyCompressed<BE::OwnedBuf, BE::ZnxWord, Rg> =
             module.glwe_switching_key_compressed_alloc_from_infos(&gglwe_infos);
-        let mut source_xs: Source = Source::new([0u8; 32]);
-        let mut source_xe: Source = Source::new([0u8; 32]);
+        let mut source_xs: Source = module.source([0u8; 32]);
+        let mut source_xe: Source = module.source([0u8; 32]);
         let seed_xa = [1u8; 32];
         let mut scratch = poisoned_scratch::<BE>(module.glwe_switching_key_compressed_encrypt_sk_tmp_bytes(&gglwe_infos));
 
@@ -357,8 +357,8 @@ pub fn test_gglwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBacken
                     let mut ksk_compressed: GGLWECompressed<BE::OwnedBuf, BE::ZnxWord, Rg> =
                         module.gglwe_compressed_alloc_from_infos(&gglwe_infos);
 
-                    let mut source_xs: Source = Source::new([0u8; 32]);
-                    let mut source_xe: Source = Source::new([0u8; 32]);
+                    let mut source_xs: Source = module.source([0u8; 32]);
+                    let mut source_xe: Source = module.source([0u8; 32]);
 
                     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.gglwe_noise_tmp_bytes(&gglwe_infos));
 
@@ -446,6 +446,7 @@ pub fn test_gglwe_encrypt_sk_rejects_unset_secret<BE: crate::test_suite::noise::
     let pt = module.scalar_znx_alloc(module.n(), 1);
     let sk: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(2_usize.into());
     assert_refused_untouched(
+        module,
         "glwe secret distribution is NONE (have you prepared the key?)",
         module.gglwe_encrypt_sk_tmp_bytes(&infos),
         &mut key,

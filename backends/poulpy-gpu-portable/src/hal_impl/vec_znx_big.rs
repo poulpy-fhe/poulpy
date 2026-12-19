@@ -1,10 +1,11 @@
+use poulpy_cpu_portable::ChaCha8;
 use poulpy_hal::{
     layouts::{
         Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
         VecZnxBigBackendMut, VecZnxBigBackendRef,
     },
     oep::{HalSamplingImpl, HalVecZnxBigImpl, check_big_normalize},
-    prng::{ChaCha8, PRNGId, refuse_prng},
+    prng::{PRNGId, refuse_prng},
     sampling::Noise,
     source::PrivateSeed,
 };
@@ -376,7 +377,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        match module.prng() {
+        match module.sampling_prngs().noise {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }

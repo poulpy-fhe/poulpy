@@ -38,7 +38,6 @@ use poulpy_hal::{
         PrepareHint::{OneShot, Reuse},
         Ring, ScratchArena, Standard, ZnxWord,
     },
-    source::Source,
 };
 
 use super::helpers::{
@@ -1154,7 +1153,7 @@ pub fn test_blas_key_stores_from_queries<BE, F, E>(
             atks: BTreeMap::new(),
             tsks: BTreeMap::new(),
         };
-        let (mut xa, mut xe) = (Source::new([3u8; 32]), Source::new([4u8; 32]));
+        let (mut xa, mut xe) = (module.source([3u8; 32]), module.source([4u8; 32]));
         let mut pairs: Vec<(i64, TorusPrecision)> = uses.iter().flat_map(|u| u.rotations.iter().copied()).collect();
         if widest_only {
             let mut widest: BTreeMap<i64, TorusPrecision> = BTreeMap::new();

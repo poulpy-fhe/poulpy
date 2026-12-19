@@ -194,14 +194,15 @@ macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
             noise: ::poulpy_hal::sampling::Noise,
             seed: &::poulpy_hal::source::PrivateSeed,
         ) {
-            $crate::impl_sampling_host!(@dispatch $ring, vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed))
+            $crate::impl_sampling_host!(@dispatch $ring, noise, vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed))
         }
     };
 }
 
 /// HAL `ScalarZnx` methods.
 ///
-/// The scalar, narrow and wide sampling macros require [`HalSamplingImpl<P, Rg>`](poulpy_hal::oep::HalSamplingImpl)
+/// Scalar distributions use the secret PRNG. Narrow and wide noise use the noise PRNG.
+/// The sampling macros require [`HalSamplingImpl<P, Rg>`](poulpy_hal::oep::HalSamplingImpl)
 /// on each ring for ChaCha8 and, with `enable-poseidon2`, Poseidon2.
 /// [`impl_sampling_host!`](crate::impl_sampling_host) supplies these implementations.
 #[macro_export]
@@ -214,7 +215,7 @@ macro_rules! hal_impl_scalar_znx {
             dist: ::poulpy_hal::sampling::Distribution,
             seed: &::poulpy_hal::source::PrivateSeed,
         ) {
-            $crate::impl_sampling_host!(@dispatch $ring, scalar_znx_fill_distribution(module, res, res_col, dist, seed))
+            $crate::impl_sampling_host!(@dispatch $ring, secret, scalar_znx_fill_distribution(module, res, res_col, dist, seed))
         }
     };
 }

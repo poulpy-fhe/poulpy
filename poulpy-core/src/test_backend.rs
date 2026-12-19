@@ -24,6 +24,11 @@ impl<const ID: u8> Backend for HostVecBackend<ID> {
     type Handle = ();
     type Location = Host;
 
+    // Storage only: it samples under no PRNG.
+    fn source(_module: &Module<Self>, prng: poulpy_hal::prng::PRNGId, _seed: [u8; 32]) -> poulpy_hal::source::Source {
+        poulpy_hal::prng::refuse_prng(prng)
+    }
+
     fn alloc_bytes(len: usize) -> Self::OwnedBuf {
         vec![0; len]
     }

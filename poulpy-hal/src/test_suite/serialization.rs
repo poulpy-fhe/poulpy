@@ -6,7 +6,6 @@ use crate::{
         ConjugateInvariant, MatZnx, MatZnxAtBackendMut, Module, ReaderFrom, Ring, ScalarZnx, ScalarZnxAsVecZnxBackendMut,
         Standard, VecZnx, WriterTo,
     },
-    source::Source,
     test_suite::{TestBackend, download_mat_znx, download_scalar_znx, download_vec_znx, vec_znx_backend_mut},
 };
 
@@ -58,7 +57,7 @@ where
 pub fn test_serialization<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>) {
     let n: usize = module.n();
     let base2k: usize = 50;
-    let mut source = Source::new([0u8; 32]);
+    let mut source = module.source([0u8; 32]);
 
     let mut scalar = [(); 2].map(|_| module.scalar_znx_alloc(n, 3));
     for s in &mut scalar {
