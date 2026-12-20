@@ -44,6 +44,7 @@ env:
     poulpy-cpu-rayon/enable-blas
     poulpy-cpu-rayon/enable-gbfv
     poulpy-cpu-rayon/enable-poseidon2
+    poulpy-cpu-rayon/test-capture
     poulpy-bin-fhe/enable-bin-fhe
     poulpy-cpu-portable/test-capture
   AVX_FEATURES: >-
@@ -263,7 +264,7 @@ jobs:
           - backend: oracle
             features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2
           - backend: rayon
-            features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2
+            features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 test-capture
 
     env:
       CARGO_PROFILE_CI_DEBUG: 0
@@ -838,9 +839,11 @@ jobs:
           "${command[@]}" -- "${filters[@]}" --test-threads=2
 
   miri:
-    name: Miri (poulpy-hal unit tests)
+    name: Miri (poulpy-hal and poulpy-vhe unit tests)
     needs: changes
-    if: contains(fromJSON(needs.changes.outputs.crates), 'poulpy-hal')
+    if: >-
+      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-hal') ||
+      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-vhe')
     runs-on: ubuntu-latest
 
     steps:
@@ -871,7 +874,21 @@ jobs:
         run: cargo miri setup
 
       - name: Miri poulpy-hal unit tests
+        if: contains(fromJSON(needs.changes.outputs.crates), 'poulpy-hal')
         run: cargo miri test -p poulpy-hal --lib
+
+      # The unit tests of the capture backend reach the two unsafe blocks of poulpy-vhe: the tap slot and the retag
+      # of convolution terms.
+      - name: Miri poulpy-vhe capture backend unit tests
+        shell: bash
+        run: |
+          command=(cargo miri test -p poulpy-vhe --lib)
+          count=$("${command[@]}" -- --list --format terse capture::backend:: | grep -c ': test$' || true)
+          if [[ "$count" == 0 ]]; then
+            echo "::error::No test matches capture::backend::"
+            exit 1
+          fi
+          "${command[@]}" -- capture::backend::
 
   build-and-test:
     name: build-and-test

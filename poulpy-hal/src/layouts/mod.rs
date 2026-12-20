@@ -250,8 +250,12 @@ macro_rules! impl_host_byte_storage {
             buf.len()
         }
 
-        fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: $crate::layouts::VecZnxShape, col: usize) {
-            shape.check_host_column::<W>(view, col);
+        fn try_check_znx_column<W>(
+            view: &Self::BufRef<'_>,
+            shape: $crate::layouts::VecZnxShape,
+            col: usize,
+        ) -> ::core::result::Result<(), &'static str> {
+            shape.try_check_host_column::<W>(view, col)
         }
 
         fn view(buf: &Self::OwnedBuf) -> Self::BufRef<'_> {
@@ -677,6 +681,13 @@ macro_rules! impl_backend_from {
             <$from as $crate::layouts::Backend>::len_bytes_mut(buf)
         }
 
+        fn try_check_znx_column<W>(
+            view: &Self::BufRef<'_>,
+            shape: $crate::layouts::VecZnxShape,
+            col: usize,
+        ) -> ::core::result::Result<(), &'static str> {
+            <$from as $crate::layouts::Backend>::try_check_znx_column::<W>(view, shape, col)
+        }
         fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: $crate::layouts::VecZnxShape, col: usize) {
             <$from as $crate::layouts::Backend>::check_znx_column::<W>(view, shape, col);
         }

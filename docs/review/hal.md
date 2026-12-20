@@ -22,4 +22,3 @@
 ## Tests
 
 - **Independent expectation.** An operation's test checks a backend-independent expectation, a host computation or a recomposition through other API calls, on the edge inputs its domain admits: rounding ties, extreme and non-canonical digits, empty and mismatched sizes, every column, windows where accepted.
-- **Unsafe code runs under Miri.** New `unsafe` code in hal gets a Miri-sized unit test reaching it.

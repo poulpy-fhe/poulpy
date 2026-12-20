@@ -19,8 +19,9 @@
 //!
 //! The crate root exports caller-facing types and operations. Backend implementors
 //! use [`oep`] for the extension traits and shared validators.
-//! [`test_suite`] holds the tests a proof backend instantiates with
-//! [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite).
+//! [`test_suite`] holds the tests an arithmetic backend instantiates with
+//! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite), capture and replay, and those a proof backend
+//! instantiates with [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite).
 pub mod api;
 pub mod capture;
 mod delegates;
@@ -34,7 +35,7 @@ pub use api::{
     ProofArenaAlloc, ProverNew, VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive,
     VHESessionFeed, VHEVerifierCircuitPrepare, VHEVerify, VerifierNew,
 };
-pub use error::VHEError;
+pub use error::{Result, VHEError};
 pub use layouts::{
     Anchor, AnchorDisclosure, AnchorLaw, ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChain, CircuitChainBlock,
     CircuitChainOperand, CircuitCoins, CircuitFactor, CircuitLimbs, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole,

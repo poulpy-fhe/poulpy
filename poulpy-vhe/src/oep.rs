@@ -12,12 +12,14 @@ use poulpy_hal::{
     source::{PrivateSeed, PublicSeed, Source},
 };
 
-use crate::derived::{vhe_session_derive_derived, vhe_session_derive_tmp_bytes_derived};
-pub use crate::derived::{vhe_verify_masks, vhe_verify_masks_tmp_bytes};
+pub use crate::derived::{
+    assert_derive_column, assert_derive_operands, assert_derive_scratch, vhe_session_derive_derived,
+    vhe_session_derive_tmp_bytes_derived,
+};
 pub use crate::layouts::validation::{
-    anchor_header_check, assert_anchor_law, assert_column_storage, assert_commit_operands, assert_instances,
-    assert_module_degree, assert_session_operands, assert_verifier_degrees, assert_verify_scratch, mixed_proof_header_check,
-    proof_header_check,
+    anchor_header_check, assert_anchor_law, assert_column_storage, assert_commit_operands, assert_commit_scratch,
+    assert_instances, assert_module_degree, assert_session_operands, assert_verifier_degrees, assert_verify_scratch,
+    proof_header_check, vhe_verify_masks_host, vhe_verify_masks_host_tmp_bytes,
 };
 
 use crate::{
@@ -53,8 +55,9 @@ pub fn accumulator_window(base2k: usize, logical: usize, raw: usize, offset: i64
 /// # Safety
 ///
 /// Every method meets the contract block of the API method of its name. `vhe_anchor_verify` runs
-/// [`assert_anchor_law`] on what the verifier expects, then
-/// [`anchor_header_check`], before it reads the anchor, stays within the arena
+/// [`assert_anchor_law`] on what the verifier expects, then [`ProofArena::assert_capacity`] and
+/// [`anchor_header_check`] before reading the payload. Its query covers every admissible law on
+/// the supplied layouts. Verification stays within the arena
 /// its query returns, never panics on the content of its anchor, and accepts no anchor to a column that is not of
 /// its law.
 pub unsafe trait VHEHandleImpl: ProverBackend {
@@ -68,8 +71,8 @@ pub unsafe trait VHEHandleImpl: ProverBackend {
 
     fn vhe_anchor_verify(
         verifier: &Verifier<Self>,
-        a: &Anchor,
         law: AnchorLaw,
+        a: &Anchor,
         layouts: &[CircuitValueLayout],
         arena: &mut ProofArena<Self>,
     ) -> Result<()>;
@@ -94,14 +97,18 @@ pub unsafe trait VHECircuitPrepareImpl<Rg: Ring = Standard>: ProverBackend {
 ///
 /// Every method meets the contract block of the API method of its name. `vhe_session_open` runs
 /// [`assert_session_operands`] before its first write and takes from the
-/// arena all the memory the session uses, whatever the number of blocks of its chain it has proven. `vhe_session_finish` runs
+/// arena all the memory the session uses, including copies of the openings required after
+/// the call. Protect secret copies on unwind even before the session is returned. `vhe_session_finish` runs
 /// [`ProverSession::assert_complete`](crate::layouts::ProverSession::assert_complete) before its first write, and
 /// alone waits for the prover. `vhe_session_coins` runs
 /// [`ProverSession::assert_coins`](crate::layouts::ProverSession::assert_coins) before its first write, and erases
 /// every copy of the seed it makes outside its result. What a session holds of a secret is in its state or in its
 /// arena, and is erased by the [`Wipe`](crate::layouts::Wipe) of each. After opening and after recording a feed that
 /// completes a block, call [`ProverSession::drain_complete`] to finalize every following block with no pending
-/// feeds.
+/// feeds. An `accept*` returning true already advanced the session. Finalize the just-fed block first.
+/// Safe callers can construct and mutate session state and replace the arena. Never use feed
+/// bookkeeping, declared capacities or completion as proof of initialized storage, allocation
+/// size or pointer validity. Validate backend state independently before unsafe access.
 pub unsafe trait VHESessionImpl<Rg: Ring = Standard>: ProverBackend {
     fn vhe_session_arena_bytes(
         prover: &Prover<Self>,
@@ -133,7 +140,7 @@ pub unsafe trait VHESessionImpl<Rg: Ring = Standard>: ProverBackend {
 ///
 /// # Safety
 ///
-/// Both queries satisfy [`crate::api::VHECommitSize`] for every supported ring.
+/// Both queries satisfy [`crate::api::VHECommitSize`] for every supported ring and every admissible law.
 /// Each implementation of [`VHEProofImpl`] must fit within these sizes.
 pub unsafe trait VHECommitSizeImpl<BE: Backend>: ProverBackend {
     fn vhe_commit_tmp_bytes(prover: &Prover<Self>, module: &Module<BE>, layouts: &[CircuitValueLayout]) -> usize;
@@ -148,10 +155,16 @@ pub unsafe trait VHECommitSizeImpl<BE: Backend>: ProverBackend {
 /// Every method meets the contract block of the API method of its name and stays within the scratch its
 /// `_tmp_bytes` query returns and the arena its `_arena_bytes` query returns: what it computes outside the
 /// arithmetic backend lives in the arena, on the host or on a device, never on the heap, but in a transparent proof
-/// system for tests, whose proofs hold the values in the clear. `vhe_commit` erases what
-/// it wrote of the columns into the arena before it returns. A backend checks the storage of each
-/// borrowed column with [`assert_column_storage`] before recording a feed. It checks [`assert_module_degree`]
-/// before reading any committed or fed column and [`assert_verifier_degrees`] before verifying. `vhe_session_feed` calls
+/// system for tests, whose proofs hold the values in the clear.
+///
+/// Before writing, `vhe_commit` runs [`assert_commit_operands`], [`assert_module_degree`] and
+/// [`assert_column_storage`] for its columns, [`assert_commit_scratch`] and [`ProofArena::assert_capacity`].
+/// On return or unwind after writing it wipes the full queried scratch region and every secret
+/// copy in the proof arena. Erase any prior opening before reusing its storage.
+///
+/// Check [`assert_module_degree`] and [`assert_column_storage`] on every borrowed feed column
+/// before recording it. Check backend state independently for memory safety, as required by
+/// [`VHESessionImpl`]. `vhe_session_feed` calls
 /// [`ProverSession::accept`](crate::layouts::ProverSession::accept) before its first write, returns once the move
 /// of its column is queued, and moves it without a host copy where the two backends have a direct path.
 /// `vhe_session_feed_sampled` does the same with
@@ -163,13 +176,21 @@ pub unsafe trait VHECommitSizeImpl<BE: Backend>: ProverBackend {
 /// `vhe_session_feed_carry` with [`ProverSession::accept_carry`](crate::layouts::ProverSession::accept_carry): an
 /// implementation that asks for neither does nothing more in either. A session proves a
 /// block from the values it was fed and evaluates no circuit: of a sampled value it proves the sampling, from the
-/// seed to the limbs, as the laws of [`poulpy_hal::api`] define it. `vhe_verify` is sound: it accepts no proof of a
-/// statement that does not hold, and never panics on the content of a proof. `vhe_commit` runs the shared [`assert_commit_operands`] check
-/// before its first write, and `vhe_verify` runs
-/// [`assert_verify_scratch`] then [`proof_header_check`] before it reads a payload. They read backend values
-/// only through backend views and the backend's transfer hooks. An implementation that claims zero knowledge erases
-/// every copy of a secret value it makes.
-pub unsafe trait VHEProofImpl<BE: Backend, Rg: Ring = Standard>: VHECommitSizeImpl<BE> {
+/// seed to the limbs, as the laws of [`poulpy_hal::api`] define it. Read backend values only
+/// through backend views and transfer hooks. Erase every secret copy in a zero-knowledge system.
+///
+/// `vhe_verify` accepts only true statements and never panics on proof contents. Run these
+/// checks in order, even when the proof is malformed.
+///
+/// 1. [`assert_instances`] checks prepared circuits, instances and keys.
+/// 2. [`assert_verifier_degrees`] checks every held column.
+/// 3. [`assert_verify_scratch`] checks the verification query.
+/// 4. [`ProofArena::assert_capacity`] checks the proof workspace.
+/// 5. [`proof_header_check`] checks the system, kind, chain digest, anchors and tag count.
+/// 6. [`vhe_verify_masks_host`] checks public masks before reading the payload.
+/// 7. Check the payload and return the first fault encountered, `Malformed` for unreadable
+///    data or `Rejected` for a failed proof.
+pub unsafe trait VHEProofImpl<BE: Backend, Rg: Ring = Standard>: ProverBackend {
     #[allow(clippy::too_many_arguments)]
     fn vhe_commit(
         prover: &Prover<Self>,
@@ -249,7 +270,11 @@ pub unsafe trait VHEProofImpl<BE: Backend, Rg: Ring = Standard>: VHECommitSizeIm
 
     /// The default feeds what the trace keeps and computes each other value
     /// on the arithmetic backend. A proof system that takes the trace and derives on its own side overrides it,
-    /// and its query.
+    /// and its query. Use [`assert_derive_operands`], [`assert_derive_scratch`] with your query
+    /// and [`assert_derive_column`] for each required reader result. Resolve retained copies with
+    /// [`Trace::saved`] and use [`Trace::quotient`] for block-specific carry layouts. Validate every
+    /// read once and retain the validated view before feeding. Wipe queried scratch on return or
+    /// unwind after the first write.
     #[allow(clippy::type_complexity)]
     fn vhe_session_derive<'a>(
         prover: &Prover<Self>,
@@ -263,6 +288,7 @@ pub unsafe trait VHEProofImpl<BE: Backend, Rg: Ring = Standard>: VHECommitSizeIm
     {
         vhe_session_derive_derived::<Self, BE, Rg>(prover, module, session, trace, read, scratch)
     }
+
     fn vhe_verify_tmp_bytes(
         verifier: &Verifier<Self>,
         module: &Module<BE>,
@@ -304,4 +330,27 @@ pub unsafe trait VHEProofImpl<BE: Backend, Rg: Ring = Standard>: VHECommitSizeIm
 /// erases every copy of the opening it makes outside `dst`.
 pub unsafe trait VHEOpeningTransferImpl<Dst: ProverBackend>: ProverBackend {
     fn vhe_opening_transfer(src: &Opening<Self>, dst: &mut Opening<Dst>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::accumulator_window;
+    use crate::test_suite::assert_refusal;
+
+    #[test]
+    fn test_raw_accumulator_offsets_use_euclidean_division_and_clip_both_ends() {
+        assert_eq!(accumulator_window(8, 4, 3, 9), (1, 0, 2, 1));
+        assert_eq!(accumulator_window(8, 4, 3, -9), (0, 2, 2, 7));
+        assert_eq!(accumulator_window(8, 4, 3, i64::MIN), (0, 4, 0, 0));
+        assert_eq!(accumulator_window(8, 4, 3, i64::MAX), (3, 0, 0, 7));
+        assert_eq!(accumulator_window(1, 4, 3, 1), (1, 0, 2, 0));
+        assert_eq!(accumulator_window(62, 4, 3, 63), (1, 0, 2, 1));
+    }
+
+    #[test]
+    fn test_raw_accumulator_offsets_refuse_a_radix_outside_the_circuit_range() {
+        for base2k in [0, 63] {
+            assert_refusal("invalid accumulator radix", || accumulator_window(base2k, 4, 3, 0));
+        }
+    }
 }

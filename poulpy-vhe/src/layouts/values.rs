@@ -1,8 +1,10 @@
 use std::ops::Range;
 
-use poulpy_hal::layouts::{Backend, Ring, Standard, VecZnx, vec_znx_alloc_zeroed};
+use poulpy_hal::layouts::{Backend, Ring, Standard, VecZnx, vec_znx_alloc_zeroed, vec_znx_backend_ref};
 
-use crate::layouts::{CircuitChain, CircuitChainOperand, CircuitOperand, CircuitOperandRole, CircuitValueLayout};
+use crate::layouts::{
+    CircuitChain, CircuitChainOperand, CircuitOperand, CircuitOperandRole, CircuitValueLayout, validation::column_fits,
+};
 
 /// The public values of one block of a chain that a verifier holds: its encrypted inputs, its outputs and the
 /// plaintexts the prover does not hide, including external sources forwarded to later blocks.
@@ -17,7 +19,7 @@ pub type VerifierKeys<BE, Rg = Standard> = CircuitValues<BE, Rg, true>;
 /// them to [`vhe_verify`](crate::api::VHEVerify::vhe_verify): an [`Instance`] per block, and the [`VerifierKeys`]
 /// the blocks share, which are distinct types.
 ///
-/// An instance holds the public inputs and outputs of its block, including declared external wire sources.
+/// An instance holds the public inputs and outputs of its block, including external wire sources, declared or forwarded.
 /// The chain supplies intermediate wire endpoints. The keys hold the columns of the evaluation
 /// keys and of the constants the verifier has no anchor to. A prover holds no such container: it feeds a
 /// [`ProverSession`](crate::layouts::ProverSession) the columns it computed, where they are.
@@ -123,16 +125,13 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
         const COUNT_ERROR: &str = "the values do not have the value count of their block";
         for index in 0..self.len() {
             let layout = layouts.next().expect(COUNT_ERROR);
-            let fits = match (self.get(index), layout) {
+            let column = self.get(index).map(vec_znx_backend_ref::<BE, Rg>);
+            let fits = match (column.as_ref(), layout) {
                 (Some(data), Some(layout)) => {
                     data.n() == layout.n
                         && data.cols() == 1
                         && data.size() == layout.size
-                        && data
-                            .shape()
-                            .scalar_offset(0, layout.size - 1)
-                            .checked_add(layout.n)
-                            .is_some_and(|end| end <= BE::len_bytes(data.data()) / size_of::<BE::ZnxWord>())
+                        && column_fits::<BE, BE::ZnxWord>(data.data(), data.shape(), 0)
                 }
                 (None, None) => true,
                 _ => false,
@@ -141,8 +140,14 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
                 fits,
                 "the values do not hold exactly the values of their block, at their layouts"
             );
+            if let Some(data) = column {
+                BE::check_znx_column::<BE::ZnxWord>(data.data(), data.shape(), 0);
+            }
         }
-        assert!(layouts.next().is_none(), "{COUNT_ERROR}");
+        assert!(
+            layouts.next().is_none(),
+            "the values do not have the value count of their block"
+        );
     }
 
     /// Number of values, held or absent.
@@ -160,7 +165,10 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
     ///
     /// If `index` is out of range.
     pub fn get(&self, index: usize) -> Option<&VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg>> {
-        self.slots[index].map(|slot| &self.values[slot])
+        self.slots
+            .get(index)
+            .expect("the circuit has no such value")
+            .map(|slot| &self.values[slot])
     }
 
     /// Value `index`.
@@ -169,7 +177,11 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
     ///
     /// If `index` is out of range or the value is absent.
     pub fn at(&self, index: usize) -> &VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> {
-        &self.values[self.slots[index].expect("the circuit value is absent")]
+        &self.values[self
+            .slots
+            .get(index)
+            .expect("the circuit has no such value")
+            .expect("the circuit value is absent")]
     }
 
     /// Value `index`, mutably.
@@ -178,7 +190,11 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
     ///
     /// If `index` is out of range or the value is absent.
     pub fn at_mut(&mut self, index: usize) -> &mut VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> {
-        &mut self.values[self.slots[index].expect("the circuit value is absent")]
+        &mut self.values[self
+            .slots
+            .get(index)
+            .expect("the circuit has no such value")
+            .expect("the circuit value is absent")]
     }
 
     /// The common column layout of operand `index` among the operands of `role`, even when a wire or anchor
@@ -212,7 +228,10 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
     ///
     /// If the operand or column index is out of range.
     pub fn column(&self, role: CircuitOperandRole, index: usize, col: usize) -> Option<&VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg>> {
-        self.slots(role, index)[col].map(|i| &self.values[i])
+        self.slots(role, index)
+            .get(col)
+            .expect("the circuit operand has no such column")
+            .map(|i| &self.values[i])
     }
 
     /// Mutable counterpart of [`Self::column`]. Leaves absent columns absent.
@@ -226,7 +245,10 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
         index: usize,
         col: usize,
     ) -> Option<&mut VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg>> {
-        let i = self.slots(role, index)[col]?;
+        let i = (*self
+            .slots(role, index)
+            .get(col)
+            .expect("the circuit operand has no such column"))?;
         Some(&mut self.values[i])
     }
 
@@ -339,7 +361,8 @@ impl<BE: Backend, Rg: Ring> CircuitValues<BE, Rg, true> {
 #[cfg(test)]
 mod tests {
     use crate::layouts::CircuitValueKind;
-    use std::panic::catch_unwind;
+    use crate::test_suite::assert_refusal;
+    use std::ptr;
 
     use poulpy_hal::layouts::{HostBytesBackend, VecZnxOwned};
 
@@ -424,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn forwarding_preserves_external_inputs_and_hides_only_computed_intermediates() {
+    fn test_forwarding_preserves_external_inputs_and_hides_only_computed_intermediates() {
         let c = circuit(CircuitValueKind::Public);
         let wire = |from, to| CircuitWire { block: 0, from, to };
         let build = |first| {
@@ -439,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_operands_keep_their_column_numbers() {
+    fn test_partial_operands_keep_their_column_numbers() {
         let c = circuit(CircuitValueKind::Public);
         let wire = CircuitWire {
             block: 0,
@@ -453,71 +476,72 @@ mod tests {
         assert!(!instance.holds(role, 0));
         assert!(instance.column_mut(role, 0, 0).is_none());
         let held: *const VecZnxOwned<i64> = instance.column_mut(role, 0, 1).unwrap();
-        assert!(std::ptr::eq(held, instance.at(2)));
-        assert!(std::ptr::eq(held, instance.column(role, 0, 1).unwrap()));
+        assert!(ptr::eq(held, instance.at(2)));
+        assert!(ptr::eq(held, instance.column(role, 0, 1).unwrap()));
         assert!(instance.operand_columns(role, 0).map(|c| c.is_some()).eq([false, true]));
     }
 
     #[test]
-    fn an_instance_holds_the_public_values_of_its_block_that_no_wire_carries() {
+    fn test_an_instance_holds_the_public_values_of_its_block_that_no_wire_carries() {
         let hidden: CircuitChain = chain(CircuitValueKind::Private { k: 12, bound: None });
         // The first block: its input. A wire takes its output to the second.
         let mut first: Instance<HostBytesBackend> = Instance::alloc(&hidden, 0);
         assert_eq!(first.len(), 11);
         assert_eq!(held(&first), [1, 2]);
         assert_eq!(sizes(first.input(0)), [2, 2]);
-        assert!(std::ptr::eq(&first.input(0)[1], first.at(2)));
+        assert!(ptr::eq(&first.input(0)[1], first.at(2)));
         let column: *const VecZnxOwned<i64> = &first.input_mut(0)[0];
-        assert!(std::ptr::eq(column, first.at(1)));
+        assert!(ptr::eq(column, first.at(1)));
         // The second block: its output. A wire brings its input from the first.
         let second: Instance<HostBytesBackend> = Instance::alloc(&hidden, 1);
         assert_eq!(held(&second), [5, 6]);
-        assert!(std::ptr::eq(&second.operand(CircuitOperandRole::Output, 0)[1], second.at(6)));
+        assert!(ptr::eq(&second.operand(CircuitOperandRole::Output, 0)[1], second.at(6)));
 
         // Which operands an instance holds, the one a wire carries excepted.
         assert!(first.holds(CircuitOperandRole::Input, 0) && !first.holds(CircuitOperandRole::Output, 0));
         assert!(!second.holds(CircuitOperandRole::Input, 0) && second.holds(CircuitOperandRole::Output, 0));
         assert!(!first.holds(CircuitOperandRole::Plaintext, 0) && !first.holds(CircuitOperandRole::Key, 0));
-        assert!(catch_unwind(|| Instance::<HostBytesBackend>::alloc(&hidden, 0).holds(CircuitOperandRole::Input, 1)).is_err());
-
-        // An operand an instance does not hold: a wired one, a hidden plaintext, a key, one the circuit lacks.
-        assert!(catch_unwind(|| Instance::<HostBytesBackend>::alloc(&hidden, 0).output(0).len()).is_err());
-        assert!(catch_unwind(|| Instance::<HostBytesBackend>::alloc(&hidden, 1).input(0).len()).is_err());
-        assert!(catch_unwind(|| Instance::<HostBytesBackend>::alloc(&hidden, 0).plaintext(0).len()).is_err());
-        assert!(catch_unwind(|| Instance::<HostBytesBackend>::alloc(&hidden, 0).input(1).len()).is_err());
-        let shared = || {
-            Instance::<HostBytesBackend>::alloc(&hidden, 0)
-                .operand(CircuitOperandRole::Key, 0)
-                .len()
-        };
-        assert!(catch_unwind(shared).is_err());
-        assert!(catch_unwind(|| Instance::<HostBytesBackend>::alloc(&hidden, 2)).is_err());
+        let missing = "the circuit has no such operand";
+        let absent = "the circuit operand is not held whole";
+        assert_refusal(missing, || first.holds(CircuitOperandRole::Input, 1));
+        assert_refusal(absent, || first.output(0));
+        assert_refusal(absent, || second.input(0));
+        assert_refusal(absent, || first.plaintext(0));
+        assert_refusal(missing, || first.input(1));
+        assert_refusal(absent, || first.operand(CircuitOperandRole::Key, 0));
+        assert_refusal("a circuit chain has no such block", || {
+            Instance::<HostBytesBackend>::alloc(&hidden, 2)
+        });
+        assert_refusal("the circuit has no such value", || first.get(first.len()));
+        assert_refusal("the circuit operand has no such column", || {
+            first.column(CircuitOperandRole::Input, 0, 2)
+        });
 
         // A plaintext the prover does not hide is part of the instance.
         let shown: CircuitChain = chain(CircuitValueKind::Public);
         let instance: Instance<HostBytesBackend> = Instance::alloc(&shown, 1);
         assert_eq!(held(&instance), [0, 5, 6]);
-        assert!(std::ptr::eq(&instance.plaintext(0)[0], instance.at(0)));
+        assert!(ptr::eq(&instance.plaintext(0)[0], instance.at(0)));
     }
 
     #[test]
-    fn keys_hold_the_evaluation_keys_and_the_constants_of_the_chain() {
+    fn test_keys_hold_the_evaluation_keys_and_the_constants_of_the_chain() {
         let chain: CircuitChain = chain(CircuitValueKind::Private { k: 12, bound: None });
         let mut keys: VerifierKeys<HostBytesBackend> = VerifierKeys::alloc(&chain);
         assert_eq!(held(&keys), [0, 1, 2, 3]);
         assert_eq!(sizes(keys.key(0)), [5]);
         assert_eq!(sizes(keys.key(1)), [3, 3]);
         assert_eq!(sizes(keys.constant(0)), [4]);
-        assert!(std::ptr::eq(&keys.key(0)[0], keys.at(0)));
-        assert!(std::ptr::eq(&keys.constant(0)[0], keys.at(3)));
+        assert!(ptr::eq(&keys.key(0)[0], keys.at(0)));
+        assert!(ptr::eq(&keys.constant(0)[0], keys.at(3)));
         assert_eq!(keys.key_mut(0).len(), 1);
         assert_eq!(keys.constant_mut(0).len(), 1);
-        assert!(catch_unwind(|| VerifierKeys::<HostBytesBackend>::alloc(&chain).key(2).len()).is_err());
-        assert!(catch_unwind(|| VerifierKeys::<HostBytesBackend>::alloc(&chain).constant(1).len()).is_err());
+        assert_refusal("the circuit has no such operand", || keys.key(2));
+        assert_refusal("the circuit has no such operand", || keys.constant(1));
     }
 
     #[test]
-    fn keys_do_not_hold_an_anchored_evaluation_key() {
+    fn test_keys_do_not_hold_an_anchored_evaluation_key() {
         let anchored = [0, 1].map(|col| CircuitValueKind::Anchored { anchor: 1, col });
         let circuit: Circuit = circuit_with(CircuitValueKind::Public, anchored);
         let block: CircuitChainBlock = CircuitChainBlock::in_order(0, &circuit, Vec::new());
@@ -530,7 +554,7 @@ mod tests {
         assert_eq!(keys.len(), 4);
         assert_eq!(held(&keys), [0, 3]);
         assert_eq!(sizes(keys.constant(0)), [4]);
-        assert!(catch_unwind(|| VerifierKeys::<HostBytesBackend>::alloc(&chain).key(1).len()).is_err());
+        assert_refusal("the circuit operand is not held whole", || keys.key(1));
         assert!(keys.holds(CircuitOperandRole::Key, 0) && !keys.holds(CircuitOperandRole::Key, 1));
         // No instance holds it either.
         assert_eq!(held(&Instance::<HostBytesBackend>::alloc(&chain, 0)), [0, 1, 2, 5, 6]);

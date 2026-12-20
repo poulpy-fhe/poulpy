@@ -4,7 +4,7 @@ use super::{Kernel, kernel};
 use crate::layouts::{Circuit, CircuitValueKind, CircuitValueLayout, Rounding};
 use bumpalo::Bump;
 use poulpy_hal::layouts::{Backend, Ring, VecZnxBackendRef, VecZnxViewMut};
-use std::sync::Mutex;
+use std::{alloc::Layout, sync::Mutex};
 
 pub(super) enum View<'a, 's, BE: Backend + 'a + 's, Rg: Ring> {
     Empty,
@@ -81,7 +81,7 @@ impl DerivationPlan {
             }
             steps.push((node, out, op));
         }
-        let layout = std::alloc::Layout::array::<View<'_, '_, BE, Rg>>(count).expect("derivation table overflow");
+        let layout = Layout::array::<View<'_, '_, BE, Rg>>(count).expect("derivation table overflow");
         let bytes = if count == 0 {
             0
         } else {

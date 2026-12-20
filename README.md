@@ -26,7 +26,7 @@ The basis crates sit at the root of the repository, and the other crates are gro
 - **`poulpy-hal`**: a crate providing layouts and a trait-based hardware acceleration layer with open extension points, matching the API and types of spqlios-arithmetic. This crate does not provide concrete implementations other than the layouts (e.g. `VecZnx`, `VmpPmat`).
 - **`poulpy-core`**: a backend-agnostic crate implementing scheme-agnostic Module-LWE arithmetic for LWE, GLWE, GGLWE, and GGSW ciphertexts using **`poulpy-hal`**. It can be instantiated with any backend crate (e.g. `poulpy-cpu-portable`, `poulpy-cpu-avx`).
 - **`poulpy-mhe`**: a backend-agnostic multiparty homomorphic encryption crate built on **`poulpy-core`** and **`poulpy-hal`**: collective public, switching, automorphism, tensor and GGSW keys, collective key switching, and conversions between encryptions and additive shares.
-- **[`poulpy-vhe`](poulpy-vhe)** defines circuits, commitments, proof sessions and verification over **`poulpy-hal`**. It includes a capture wrapper for arithmetic backends.
+- **`poulpy-vhe`**: a backend-agnostic and proof-system-agnostic crate built on **`poulpy-hal`**: circuits, chains, commitments, proof sessions and verification, and a capture wrapper that records witnesses from arithmetic backends.
 
 ### [`schemes/`](schemes): FHE schemes on top of core
 
@@ -145,7 +145,7 @@ checks reference forwarding and dispatch through custom core methods; the
 
 ### Testing a Backend
 
-A new backend does not re-implement the tests. `poulpy-hal` and `poulpy-core` ship theirs as functions generic over the backend type; a backend instantiates them with a macro and a parameter set, and inherits the conformance checks.
+`poulpy-hal`, `poulpy-core` and `poulpy-vhe` provide conformance tests as functions generic over the backend type. A backend instantiates them with a macro and a parameter set.
 
 `poulpy-hal` covers the arithmetic primitives (`vec_znx`, `vec_znx_dft`, `vec_znx_big`, `svp`, `vmp`, convolution, sampling, serialization, word compatibility) through two macros. `backend_test_suite!` validates one backend against the specification; `cross_backend_test_suite!` runs the same operation on a reference backend and on the backend under test and compares.
 
@@ -154,6 +154,8 @@ A new backend does not re-implement the tests. `poulpy-hal` and `poulpy-core` sh
 * `core_backend_test_suite!` checks scheme correctness by encrypting, operating, decrypting and comparing residual noise against the analytic bound. Verification reads coefficients, so it is host-only.
 * `core_parity_test_suite!` compares integer outputs and metadata from caller-selected `backend_ref` and `backend_test` implementations on identical inputs.
 * `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair on the same seeds: by the sampling laws of `poulpy-hal`, modules of the same PRNG draw the same values from a seed.
+
+[`poulpy-vhe`](poulpy-vhe) provides `vhe_capture_test_suite!` for capture and replay on an arithmetic backend. Proof systems use `vhe_backend_test_suite!` for proving and verification and `vhe_backend_transfer_test_suite!` to test transfers between two implementations of one proof system.
 
 A validated backend can bootstrap another for the same operations and parameter ranges. The accelerated Rayon suites exercise this transitivity by comparing with their serial siblings.
 
@@ -165,6 +167,7 @@ Coverage degrades rather than switching off. A backend with a narrower envelope 
 | --- | --- | --- | --- | --- |
 | HAL, per backend | yes | yes | yes | yes |
 | HAL, cross backend | `NTT4x30Portable` vs `FFT64Portable` | vs `poulpy-cpu-portable` | vs `poulpy-cpu-portable` | vs `poulpy-cpu-portable` |
+| VHE capture and replay | `FFT64Portable`, `NTT4x30Portable` | no | no | no |
 | Core noise | `FFT64Portable`, `NTT4x30Portable` | — | — | — |
 | Core parity | FFT64 ↔ NTT4x30 | FFT64, NTT4x30 | FFT64, NTT4x30, NTT3x42Ifma | FFT64, NTT4x30 |
 | CKKS parity | FFT64 ↔ NTT4x30 | FFT64, NTT4x30 | FFT64, NTT4x30, NTT3x42Ifma | FFT64, NTT4x30 |
@@ -325,6 +328,7 @@ The bivariate representation recovers bit-granular scale and capacity management
 - **`poulpy-ckks`**: https://crates.io/crates/poulpy-ckks
 - **`poulpy-bin-fhe`**: https://crates.io/crates/poulpy-bin-fhe
 - **`poulpy-mhe`**: https://crates.io/crates/poulpy-mhe
+- **`poulpy-vhe`**: https://crates.io/crates/poulpy-vhe
 - **`poulpy-gbfv`**: https://crates.io/crates/poulpy-gbfv
 - **`poulpy-blas`**: https://crates.io/crates/poulpy-blas
 - **`poulpy-libm`**: https://crates.io/crates/poulpy-libm

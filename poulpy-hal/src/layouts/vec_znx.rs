@@ -134,15 +134,32 @@ impl VecZnxShape {
     }
 
     // A window's offsets increase with the limb. Only the last block sets the bound.
-    pub(crate) fn check_column_bytes<W>(self, col: usize, len: usize) {
+    pub(crate) fn try_check_column_bytes<W>(self, col: usize, len: usize) -> Result<(), &'static str> {
         if self.size != 0 {
             let end = self
-                .scalar_offset(col, self.size - 1)
+                .checked_scalar_offset(col, self.size - 1)
+                .ok_or("VecZnxShape::scalar_offset: scalar offset overflows usize")?
                 .checked_add(self.n)
                 .and_then(|end| end.checked_mul(size_of::<W>()))
-                .expect("element view byte size overflows usize");
-            assert!(end <= len, "element view of block exceeds the backing buffer");
+                .ok_or("element view byte size overflows usize")?;
+            if end > len {
+                return Err("element view of block exceeds the backing buffer");
+            }
         }
+        Ok(())
+    }
+
+    /// Host implementation of [`Backend::try_check_znx_column`] for word-addressed views.
+    ///
+    /// # Errors
+    ///
+    /// Returns the diagnostic for a nonempty misaligned or out-of-bounds column.
+    pub fn try_check_host_column<W>(self, view: &[u8], col: usize) -> Result<(), &'static str> {
+        self.try_check_column_bytes::<W>(col, view.len())?;
+        if self.size != 0 && !view.as_ptr().cast::<W>().is_aligned() {
+            return Err("misaligned coefficient storage");
+        }
+        Ok(())
     }
 
     /// Host implementation of [`Backend::check_znx_column`] for word-addressed views.
@@ -152,11 +169,8 @@ impl VecZnxShape {
     ///
     /// If a nonempty column is misaligned or extends beyond the backing bytes.
     pub fn check_host_column<W>(self, view: &[u8], col: usize) {
-        self.check_column_bytes::<W>(col, view.len());
-        assert!(
-            self.size == 0 || view.as_ptr().cast::<W>().is_aligned(),
-            "misaligned coefficient storage"
-        );
+        self.try_check_host_column::<W>(view, col)
+            .unwrap_or_else(|message| panic!("{message}"));
     }
 
     /// Restricts the view to coefficients `offset..offset + len` of every visible limb.

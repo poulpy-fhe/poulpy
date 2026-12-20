@@ -2,15 +2,25 @@
 
 use super::{Capturing, retag, tapped};
 use poulpy_hal::layouts::{
-    CnvDftAccTerm, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, ConjugateInvariant,
+    Backend, CnvDftAccTerm, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, ConjugateInvariant,
     MatZnxBackendMut, MatZnxBackendRef, Module, Ring, RoundingWitness, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena,
     SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef,
     VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxToBackendMut, VmpPMatBackendMut, VmpPMatBackendRef,
+    check_embedded_degree, vec_znx_backend_ref_from_mut,
 };
 use poulpy_hal::oep::*;
 use poulpy_hal::prng::{PRNG, PRNGId};
 use poulpy_hal::sampling::{Distribution, Noise};
 use poulpy_hal::source::{PrivateSeed, Source};
+
+// The offsets of the normalizations the shifts run, `(k, a_size, base2k, res_k)`, as HAL's derived shifts compute them.
+fn lsh_normalize_offset(k: usize, a_size: usize, base2k: usize, _res_k: usize) -> i64 {
+    lsh_offset(k, a_size.checked_mul(base2k).expect("shift width overflows usize"))
+}
+
+fn rsh_normalize_offset<B: Backend>(k: usize, _a_size: usize, _base2k: usize, res_k: usize) -> i64 {
+    rsh_offset::<B>(k, res_k)
+}
 
 // A plain or in-place shift leaves its normalized column available for reporting.
 macro_rules! shift {
@@ -26,6 +36,8 @@ macro_rules! shift {
             scratch: &mut ScratchArena<'_, Self>,
         ) {
             let base = module.reinterpret::<B>();
+            let res_k = res.size().checked_mul(base2k).expect("shift precision overflows usize");
+            let offset = ($offset)(k, a.size(), base2k, res_k);
             B::$shift(
                 base,
                 base2k,
@@ -36,9 +48,13 @@ macro_rules! shift {
                 a_col,
                 &mut scratch.borrow().into_backend::<B>(),
             );
-            let res_k = res.size() * base2k;
-            let offset = ($offset)(k, a.size() * base2k, res_k);
-            tapped::report_normalized::<B, Rg>(base, res, res_col, (base2k, res_k, offset), (a.size(), base2k));
+            tapped::report_normalized::<B, Rg>(
+                base,
+                &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+                res_col,
+                (base2k, res_k, offset),
+                (a.size(), base2k),
+            );
         }
 
         fn $assign(
@@ -50,19 +66,25 @@ macro_rules! shift {
             scratch: &mut ScratchArena<'_, Self>,
         ) {
             let base = module.reinterpret::<B>();
-            B::$assign(base, base2k, k, a, a_col, &mut scratch.borrow().into_backend::<B>());
             let size = a.size();
-            let res_k = size * base2k;
-            let offset = ($offset)(k, res_k, res_k);
-            tapped::report_normalized::<B, Rg>(base, a, a_col, (base2k, res_k, offset), (size, base2k));
+            let res_k = size.checked_mul(base2k).expect("shift precision overflows usize");
+            let offset = ($offset)(k, size, base2k, res_k);
+            B::$assign(base, base2k, k, a, a_col, &mut scratch.borrow().into_backend::<B>());
+            tapped::report_normalized::<B, Rg>(
+                base,
+                &vec_znx_backend_ref_from_mut::<B, Rg>(a),
+                a_col,
+                (base2k, res_k, offset),
+                (size, base2k),
+            );
         }
     };
 }
 
-// A fused accumulation hides the shifted column. When observing, normalize
-// into the temporary using the derived shift's budget for that inner call.
+// A fused accumulation hides the shifted column. When observing, run the derived accumulation of `B`, step by step,
+// so that it refuses what `B` refuses, in its order, and report the shifted column before accumulating it.
 macro_rules! shift_accumulate {
-    ($name:ident, $shift:ident, $accumulate:ident, $query:ident) => {
+    ($name:ident, $shift:ident, $accumulate:ident, $offset:expr) => {
         fn $name(
             module: &Module<Self>,
             base2k: usize,
@@ -73,31 +95,27 @@ macro_rules! shift_accumulate {
             a_col: usize,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            if super::installed::<B, Rg>().is_some() {
-                // The reporting composition carves before it writes: refuse a short arena before the first write.
-                assert!(
-                    scratch.available() >= Self::$query(module, res.size()),
-                    concat!(stringify!($name), ": insufficient scratch")
-                );
-                vec_znx_shift_accumulate::<Self, Rg>(
-                    a.n(),
-                    res.size(),
-                    scratch,
-                    |tmp, rest| $shift::<Self, Rg>(module, base2k, k, tmp, 0, a, a_col, rest),
-                    |tmp| Self::$accumulate(module, res, res_col, tmp, 0),
-                );
-            } else {
-                B::$name(
-                    module.reinterpret::<B>(),
-                    base2k,
-                    k,
-                    res,
-                    res_col,
-                    a,
-                    a_col,
-                    &mut scratch.borrow().into_backend::<B>(),
-                );
+            let base = module.reinterpret::<B>();
+            let mut scratch = scratch.borrow().into_backend::<B>();
+            if super::installed::<B, Rg>().is_none() {
+                return B::$name(base, base2k, k, res, res_col, a, a_col, &mut scratch);
             }
+            vec_znx_shift_accumulate::<B, Rg>(
+                a.n(),
+                res.size(),
+                &mut scratch,
+                |tmp, rest| $shift::<B, Rg>(base, base2k, k, tmp, 0, a, a_col, rest),
+                |tmp| {
+                    // The accumulation would refuse after the report: check what it refuses first.
+                    check_embedded_degree(res.n(), tmp.n());
+                    assert!(res_col < res.cols(), "column index out of bounds");
+                    B::check_znx_column::<B::ZnxWord>(&B::view_ref_mut(res.data()), res.shape(), res_col);
+                    let res_k = tmp.size().checked_mul(base2k).expect("shift precision overflows usize");
+                    let offset = ($offset)(k, a.size(), base2k, res_k);
+                    tapped::report_normalized::<B, Rg>(base, tmp, 0, (base2k, res_k, offset), (a.size(), base2k));
+                    <B as HalVecZnxImpl<Rg>>::$accumulate(base, res, res_col, tmp, 0);
+                },
+            );
         }
     };
 }
@@ -228,31 +246,21 @@ unsafe impl<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring> HalVecZnxImpl<Rg> for Capt
     fn vec_znx_rsh_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
         B::vec_znx_rsh_tmp_bytes(module.reinterpret(), res_size).max(vec_znx_rsh_tmp_bytes_derived::<Self, Rg>(module, res_size))
     }
-    shift!(vec_znx_lsh, vec_znx_lsh_assign, |k, src, _| lsh_offset(k, src));
-    shift!(vec_znx_rsh, vec_znx_rsh_assign, |k, _, dst| rsh_offset::<B>(k, dst));
-    shift_accumulate!(
-        vec_znx_lsh_add,
-        vec_znx_lsh_derived,
-        vec_znx_add_assign,
-        vec_znx_lsh_tmp_bytes
-    );
-    shift_accumulate!(
-        vec_znx_lsh_sub,
-        vec_znx_lsh_derived,
-        vec_znx_sub_assign,
-        vec_znx_lsh_tmp_bytes
-    );
+    shift!(vec_znx_lsh, vec_znx_lsh_assign, lsh_normalize_offset);
+    shift!(vec_znx_rsh, vec_znx_rsh_assign, rsh_normalize_offset::<B>);
+    shift_accumulate!(vec_znx_lsh_add, vec_znx_lsh_derived, vec_znx_add_assign, lsh_normalize_offset);
+    shift_accumulate!(vec_znx_lsh_sub, vec_znx_lsh_derived, vec_znx_sub_assign, lsh_normalize_offset);
     shift_accumulate!(
         vec_znx_rsh_add,
         vec_znx_rsh_derived,
         vec_znx_add_assign,
-        vec_znx_rsh_tmp_bytes
+        rsh_normalize_offset::<B>
     );
     shift_accumulate!(
         vec_znx_rsh_sub,
         vec_znx_rsh_derived,
         vec_znx_sub_assign,
-        vec_znx_rsh_tmp_bytes
+        rsh_normalize_offset::<B>
     );
     fn vec_znx_automorphism(
         module: &Module<Self>,
@@ -344,6 +352,14 @@ impl<B: HalSamplingPrngs + 'static> HalSamplingPrngs for Capturing<B> {
     }
 }
 
+// A tap receives the seed and the module, so only a draw using the corresponding module generator
+// can be reconstructed from its report. An untapped typed call retains the base backend's semantics.
+fn check_generator<B: Backend + 'static, P: PRNG, Rg: Ring>(expected: PRNGId) {
+    if super::installed::<B, Rg>().is_some() {
+        assert!(P::ID == expected, "typed sampling PRNG differs from the module");
+    }
+}
+
 unsafe impl<B: HalSamplingImpl<P, Rg> + 'static, P: PRNG, Rg: Ring> HalSamplingImpl<P, Rg> for Capturing<B> {
     const MODULE_SUPPORTED: bool = B::MODULE_SUPPORTED;
 
@@ -362,6 +378,7 @@ unsafe impl<B: HalSamplingImpl<P, Rg> + 'static, P: PRNG, Rg: Ring> HalSamplingI
         dist: Distribution,
         seed: &PrivateSeed,
     ) {
+        check_generator::<B, P, Rg>(module.sampling_prngs().secret);
         <B as HalSamplingImpl<P, Rg>>::scalar_znx_fill_distribution(module.reinterpret::<B>(), res, res_col, dist, seed);
         tapped::scalar_znx_fill_distribution::<B, Rg>(module.reinterpret(), res, res_col, dist);
     }
@@ -374,6 +391,7 @@ unsafe impl<B: HalSamplingImpl<P, Rg> + 'static, P: PRNG, Rg: Ring> HalSamplingI
         noise: Noise,
         seed: &PrivateSeed,
     ) {
+        check_generator::<B, P, Rg>(module.sampling_prngs().noise);
         <B as HalSamplingImpl<P, Rg>>::vec_znx_add_noise(module.reinterpret::<B>(), base2k, k, res, res_col, noise, seed);
         tapped::vec_znx_add_noise::<B, Rg>(module.reinterpret(), res, res_col, base2k, k, noise, seed);
     }
@@ -386,6 +404,7 @@ unsafe impl<B: HalSamplingImpl<P, Rg> + 'static, P: PRNG, Rg: Ring> HalSamplingI
         noise: Noise,
         seed: &PrivateSeed,
     ) {
+        check_generator::<B, P, Rg>(module.sampling_prngs().noise);
         <B as HalSamplingImpl<P, Rg>>::vec_znx_big_add_noise(
             module.reinterpret::<B>(),
             base2k,

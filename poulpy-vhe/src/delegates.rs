@@ -45,12 +45,12 @@ impl<P: VHEHandleImpl> VHEAnchorVerify<P> for Verifier<P> {
 
     fn vhe_anchor_verify(
         &self,
-        a: &Anchor,
         law: AnchorLaw,
+        a: &Anchor,
         layouts: &[CircuitValueLayout],
         arena: &mut ProofArena<P>,
     ) -> Result<()> {
-        P::vhe_anchor_verify(self, a, law, layouts, arena)
+        P::vhe_anchor_verify(self, law, a, layouts, arena)
     }
 }
 
@@ -76,7 +76,7 @@ impl<P: VHECommitSizeImpl<BE>, BE: Backend> VHECommitSize<P, BE> for Prover<P> {
     }
 }
 
-impl<P: VHEProofImpl<BE, Rg>, BE: Backend, Rg: Ring> VHECommit<P, BE, Rg> for Prover<P> {
+impl<P: VHEProofImpl<BE, Rg> + VHECommitSizeImpl<BE>, BE: Backend, Rg: Ring> VHECommit<P, BE, Rg> for Prover<P> {
     fn vhe_commit(
         &self,
         module: &Module<BE>,

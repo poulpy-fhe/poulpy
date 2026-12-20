@@ -107,7 +107,7 @@ The circuit supports centered binomial noise.
 Its sampling law reads a fixed number of bits per coefficient, so a circuit can describe each draw with a fixed number of operations.
 A bound alone would allow any noise in range, including zero. The sampling constraint ties the noise to a seed.
 
-The verifier renders the circuit independently from the agreed layouts and public parameters.
+The verifier builds the circuit independently from the agreed layouts and public parameters.
 A circuit is on one ring, standard or conjugate-invariant.
 
 ### Operands and roles
@@ -130,7 +130,8 @@ The verifier holds a public key or constant, and an anchor to an anchored one.
 The anchored operands of a circuit are its anchors, in the order of its operands.
 
 Call `Circuit::column(role, index, col)` to find column `col` of operand `index` with the given role.
-A proof system reads kinds and never roles.
+A proof system uses the value kind and, when needed, the operand role.
+A public `Constant` can use the full signed word. Other public inputs have the limb bounds given by the [operation contracts](../../poulpy-vhe/docs/vhe-contracts.md).
 
 ## Chains
 
@@ -149,10 +150,9 @@ A *wire* connects a source in an earlier block to a destination in a later block
 The output `ct1` of `C0` and the input of `C1` refer to the same value.
 
 A chain can branch and rejoin. A block may take values from several earlier blocks, and several blocks may use the same value.
-Use an identity wire for a value at the same layout. Use a mapped wire for a coefficient map between compatible layouts.
-Both endpoints must have the same radix. If several blocks take the same value, point every wire to
-the block that first supplied or computed it. An identity wire forwards that value. A coefficient map
-produces a new value that can itself be the source of a later wire.
+A `CircuitChain` uses one ring and accepts only identity wires between equal layouts.
+If several blocks take the same value, point every wire to the block that first supplied or computed it.
+The wire order is part of the chain's [canonical encoding](../../poulpy-vhe/src/layouts/chain.rs).
 
 ```text
         +---------+       +---------+       +---------+
@@ -165,23 +165,29 @@ ct0 --->|   C0    |------>|   C1    |------>|   C2    |-----> ct3
 A proof system proves the blocks in the order of the chain, into one proof.
 The proof system determines how to combine evidence for successive blocks.
 The session retains values until their last use. Here the output of `C0` is live until `C2` is proven.
-`CircuitChain::live` names them at each block, from the wires alone.
+`CircuitChain::live` lists the wire sources needed after each block.
+Budget separately for shared public keys and constants. They stay with the session through the last block that reads them, even across intervening blocks that do not use them.
 A block order that keeps fewer values live at once reduces the number of columns that need to cross block boundaries.
 
 Three rules follow from this shape.
 
 - **The verifier supplies public inputs once.** A chain automatically exposes a forwarded input at its source block. A computed output passed to a later block stays internal unless the source block lists it in `external_inputs`. In the first chain the verifier holds `ct0`, `evk` and `ct2`. The proof connects both uses of `ct1`.
 - **Keys, constants and secrets are the chain's.** A block names the evaluation keys, the constants and the secret keys of the chain its circuit reads. They are given once, whatever the number of blocks, and a block has only those it uses.
-- **The chain is the statement.** A proof names its chain by a digest. Prover and verifier each render the chain from layouts.
+- **The chain is the statement.** A proof names its chain by a digest. Prover and verifier each construct the chain from the agreed layouts.
 
 Use `CircuitChain` with the generic proving and verification traits.
-`MixedChain` is experimental and supports replay and verifier bindings across rings.
-Its constructor rejects blocks with coins. The generic proof operations accept only `CircuitChain`.
+`MixedChain` supports replay and verifier bindings across rings. It accepts coefficient maps between compatible layouts with equal radix widths.
+A mapped value can itself supply a later wire. The constructor rejects blocks with coins.
+There is no mixed-ring proof operation.
 Keep the traces from `ChainReplayPlan::allocate` in block order, even for blocks that share a circuit.
 Use `chain.resolve_feeds` while borrowing the traces. Use `chain.checkpoints` to keep the feeds after dropping the traces.
 Keep all routed traces from one allocation together and resolve feeds against the same block wiring and shared operands.
 A block with a map to or from another block needs `replay_chain` to check both ends.
 Drop those checkpoints before reusing the traces for another run.
+
+During verifier setup, `ChainBindings::write` returns `VHEError::Circuit` on a column, layout or storage mismatch and leaves the binding unchanged.
+Supply the verifier's own encodings and internal uniform masks to `bind_encodings` in declaration order.
+Discard the bindings on error. Missing or extra declarations can leave earlier writes in place.
 
 Three independent encryptions under one key can share one circuit in three blocks without wires.
 
@@ -235,6 +241,8 @@ let mut source_xa = module.public_mask_source(tag);
 let mut source_xe = module.source(*seed.as_bytes());
 ```
 
+`Module::source` takes the seed bytes by value. Erasing the original `PrivateSeed` does not erase copies of those bytes.
+
 The proof holds the tag of each block with coins (`Proof::tags`) and states that the tag and the seeds are the derived ones.
 The verifier draws the masks again from the tag and compares them with the values it holds.
 Changing the plaintext, sequence number or block position changes the inputs to the derivation.
@@ -286,7 +294,7 @@ The trace holds one seed per sampled value in `Circuit::sampled` order. The `Rou
 
 | `kept` | holds, per node with a product | feeds a proof system that asks for |
 |---|---|---|
-| `Rounding::Sum` | the sum the node rounds, a column of one `VecZnxBig`, on its first limbs | accumulators, carries or nothing |
+| `Rounding::Sum` | the wide accumulator or planned raw sum with its signed offset | accumulators, carries or nothing |
 | `Rounding::Carry` | the carry of its rounding, a few limbs, and its output when that is an internal value | carries or nothing |
 | `Rounding::Values` | its output when that is an internal value | nothing |
 
@@ -295,7 +303,8 @@ The trace holds one seed per sampled value in `Circuit::sampled` order. The `Rou
 Capture and replay require `module.sampling_prngs().noise == module.prng()`. When the circuit samples values, its PRNG must match both.
 Use a module large enough for every planned event, including temporary columns.
 Mixed replay checks the degree and generator across all blocks before resetting any trace.
-A trace allocated with `P::ROUNDING` keeps what the sessions of the proof system `P` are fed, and no more.
+Use `P::ROUNDING` to match product storage to the proof system. A replay plan can retain additional columns.
+`Trace::saved(value)` also resolves exact copies of a retained source. If that source must be read from the caller, use `Trace::feed_source(value)` to identify it.
 
 `vhe_session_derive` feeds a session everything between the operands of its block in progress from a trace.
 What the trace keeps of a node is fed as it is.
@@ -348,14 +357,15 @@ The run and the proof are two calls.
 The caller can retain the trace and operands until the next operation, move them to another thread or prove the computation after a batch is complete.
 
 Treat the entire trace of a computation with a secret input as secret. It can contain sensitive intermediate values and sampling seeds.
-A trace has no `Debug`, does not serialize and is erased when it is dropped.
+A trace has no `Debug` and does not serialize. Dropping it erases its owned data.
+A checkpoint can keep saved columns alive until the last owner drops them.
 
 ### Accumulators
 
 A node that normalizes a product rounds the sum of its inverse transform and any addends.
 This sum is the *accumulator* of the node. `Circuit::accumulator` gives its layout. Its limbs are wide, noncanonical words at the radix width of the inputs.
 
-A kernel that fuses the inverse transform with the normalization holds the accumulator and exposes it to no one.
+A fused inverse transform and normalization can keep the accumulator inside the kernel.
 `vec_znx_idft_normalize` accepts an optional `RoundingWitness` that tells the kernel where to write either the sum in a `VecZnxBig` column or the carry of the rounding.
 `vec_znx_big_normalize`, the normalization of a sum the caller holds, takes the same optional witness, and hands over the carry of its rounding to one that takes it.
 
@@ -392,28 +402,25 @@ A carry consists of up to two columns of canonical digits.
 `Circuit::quotient` sizes the standalone quotient from bounds on the limbs each term reads.
 `CircuitChain::quotient(block, node)` includes the bounds propagated across wires and uses the largest width needed by any use of that circuit in the chain.
 Allocate the corresponding trace with `Trace::alloc_for_block(module, chain, block, kept, plan)`, passing `None` for a run without a replay plan.
+`Trace::quotient(node)` returns the effective quotient layout used by the trace.
 Once all carries have been fed, derivation also accepts a values-only trace allocated for the circuit.
 The carry is the one `vec_znx_big_normalize` of `poulpy-hal` writes beside the output when it rounds the sum under a witness that takes it.
 A backend can write the carry while normalizing or derive it using additional normalizations.
 
-For example, consider a rank-1 key switch at degree `2^16`, `base2k = 52` and 1296 bits, with 5 digits of 6 limbs. Two 27-limb sums on a backend with 16-byte wide words take 54 MiB.
-Each carry has 2 limbs of quotient and 3 of remainder. With 8-byte words the two carries take 5 MiB.
-
-A trace that keeps carries reserves 5 MiB for these witnesses. A kernel can write the carry directly as it rounds.
-On a backend whose normalization asks for more scratch under a carry than without one, because it derives the carry, the tap hands each carry over with an arena of that size, which the trace keeps from one run to the next.
+For example, suppose a circuit has two 27-limb accumulators at degree `2^16`, `base2k = 52` and precision 1296 bits.
+With 16-byte wide words the two sums take 54 MiB. If each quotient requires two limbs, each carry takes five limbs including its three remainder limbs.
+With 8-byte narrow words the two carries take 5 MiB before workspace and padding.
 
 ### Capture
 
-Run the computation on `poulpy_vhe::capture::Capturing<BE>` to fill a trace.
-The wrapper uses the storage, module handle and kernels of `BE`. Selected kernels also report to a `Tap` installed for the run.
+Run a computation expressed in HAL calls on `poulpy_vhe::capture::Capturing<BE>`.
+The wrapper uses the storage, module handle and kernels of `BE`. Its dispatch covers the HAL families only.
+The caller supplies the circuit and schedule.
 
-| kernel | report |
-|---|---|
-| `vec_znx_normalize` | the column it wrote |
-| `vec_znx_gadget_decompose` | the column it wrote |
-| `vec_znx_big_normalize`, `vec_znx_idft_normalize` | the output column and, on request, the sum or carry written directly to the buffers supplied by the tap |
-| `vec_znx_add_noise` | the column it added to and the seed of the noise |
-| `vec_znx_big_add_noise` | the shape of the wide column and the seed of the noise |
+See the [capture module](../../poulpy-vhe/src/capture.rs) and [`ColumnEvent` and `Tap`](../../poulpy-vhe/src/capture/backend/mod.rs) for reporting boundaries.
+For example, a successful decomposition reports the input and then the digits.
+A shift accumulation reports the shifted column before accumulating it.
+Typed sampling under a tap must use the corresponding generator configured on the module.
 
 `trace_run` installs `poulpy_vhe::capture::TraceTap` to fill a `Trace` during the computation.
 
@@ -422,9 +429,15 @@ let mut trace = Trace::alloc(&module, &circuit, kept);
 trace_run(&module, &mut trace, &rounds, |captured| computation(captured, &mut res, &a));
 ```
 
-The tap hands each rounding of a product the columns of the trace, which the kernel of `BE` writes, and keeps each seed.
-The run takes the scratch its operations ask for on the capturing backend, whatever the trace keeps and whatever the backend.
-The tap observes the computation as it runs.
+The tap supplies the requested witness destinations and retains sampling seeds.
+The caller provides the ordinary scratch required by each captured operation.
+For `Rounding::Carry`, the tap gives the kernel the carry columns together with an arena sized by the carrying normalization query.
+The backend writes the witness during that call.
+
+Planned trace allocation reserves the largest required carry arena for the supplied module, along with storage for planned raw sums or retained columns.
+Replay checks the module's carry requirements again before entering the computation and grows the arena if needed.
+Without a plan the trace learns raw shapes from the run, so a first use can allocate a carry arena or spare sum.
+The trace reuses these buffers and wipes each replaced arena before release.
 
 Supply `rounds` alongside the circuit, with one entry per normalization of a wide sum in execution order.
 Use `Some(i)` for the product at index `i` in `Circuit::products` and `None` for a sum without a product.
@@ -487,9 +500,8 @@ An anchor states one of two laws, an `AnchorLaw`.
 | `Secret(dist)` | a secret key, of one limb | the distribution of each column, below |
 | `Canonical` | an evaluation key or a constant, of any layout | every limb is canonical at its `base2k` |
 
-A law states what the columns are.
+A law describes the committed columns. It establishes neither ownership nor confidentiality.
 The application must separately establish who owns a key.
-Nor does it state whether they are secret.
 An anchored evaluation key is public material the verifier is spared from holding.
 An anchored constant can represent private model weights. A proof binds the computation to the weights identified by the anchor.
 Check `ProverBackend::ANCHOR_DISCLOSURE` separately from zero knowledge of the proof.
@@ -498,26 +510,19 @@ Check `ProverBackend::ANCHOR_DISCLOSURE` separately from zero knowledge of the p
 A verifier that wants to know which model was evaluated gets its anchor from a source it trusts, as it does any anchor.
 The anchor is to the encoded weights, the columns the circuit reads at their `base2k`, not to the weights before their encoding.
 
-The distribution of a secret key is a `poulpy_hal::sampling::Distribution`, the tag the key already carries.
-An anchor states its support, and its Hamming weight when the law fixes one.
+A secret key carries a `poulpy_hal::sampling::Distribution` tag.
+[`AnchorLaw`](../../poulpy-vhe/src/layouts/anchor.rs) defines the claim for each distribution.
+Probabilistic laws prove support. Choose a fixed-weight law for an exact Hamming weight.
 
-| Distribution | What the anchor states of each column |
-|---|---|
-| `TernaryFixed(h)` | coefficients in `{-1, 0, 1}`, exactly `h` non-zero |
-| `TernaryProb(p)` | coefficients in `{-1, 0, 1}` |
-| `BinaryFixed(h)` | coefficients in `{0, 1}`, exactly `h` ones |
-| `BinaryProb(p)` | coefficients in `{0, 1}` |
-| `BinaryBlock(b)` | coefficients in `{0, 1}`, at most one 1 per block of `b` |
-
-The proof checks support for a probabilistic law. Use a fixed-weight law to prove an exact weight.
-
-A verifier checks an anchor once, with `vhe_anchor_verify`, and then verifies any number of proofs against it.
-It names the law it expects, for a secret key its distribution with its weight, and an anchor of another one is refused whatever it commits to.
+A verifier checks an anchor once with
+`verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena)?` and can then verify multiple proofs against it.
+The caller supplies the expected law, including a secret key's distribution and any fixed weight.
 The proof carries the anchor's digest. The verifier obtains and checks the anchor independently.
 
 A proof system that commits and opens within one proof keeps the opening inside its prover.
 An anchor can outlive a proof. Commit a key once and use its opening in subsequent sessions.
-The opening is therefore a value the caller holds between the commitment and each session it opens.
+The caller keeps the opening and lends it to `vhe_session_open` for the duration of that call.
+Overlapping sessions can each retain a copy. Account for each session's storage when sizing its arena.
 
 An opening is secret.
 Its state is a type of the proof system, it has no `Debug`, it does not serialize, and it is erased when it is dropped or overwritten.
@@ -548,8 +553,8 @@ in original column order, including `None` for absent columns. Read or fill a si
 Pass an anchored key's anchor in `anchors`, in the chain's anchor order. `VerifierKeys` holds no columns for it.
 
 `vhe_verify` returns `Ok(())` on success or a `VHEError` on failure.
-It checks the proof system, kind, chain, anchors and tag count in order, then checks the masks for blocks with coins. While reading the payload, it returns the first failure it encounters, `Malformed` for unreadable bytes or `Rejected` for an unproven statement.
-It never panics on the content of a proof.
+The [`VHEProofImpl` safety contract](../../poulpy-vhe/src/oep.rs) defines the check order and the error returned for each proof failure.
+Verification never panics on proof contents. Invalid caller-provided layouts or workspace sizes can panic.
 
 ## Memory
 
@@ -558,6 +563,7 @@ An operation takes its temporaries from two memories, both owned by the caller.
 - `scratch`, the arena of the arithmetic backend, sized by `<op>_tmp_bytes`.
 - A `ProofArena<P>`, the working memory of the proof system, sized by `<op>_arena_bytes`.
 
+Commitment and anchor verification queries cover both rings and every admissible law for the supplied layouts.
 A proof arena lives where the proof backend runs, on the host or on a device.
 A session borrows its arena from its opening to its closing.
 An operation erases any secrets it wrote before it returns. A session erases its arena when dropped.
@@ -592,22 +598,26 @@ A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBacken
 
 | Family | Implements |
 |---|---|
-| `VHEHandleImpl` | handles, the arena, anchor verification |
+| `VHEHandleImpl` | handle creation, proof arena allocation, anchor verification and its arena query |
 | `VHECircuitPrepareImpl<Rg>` | circuit preparation |
-| `VHESessionImpl<Rg>` | opening and closing a session |
+| `VHESessionImpl<Rg>` | session arena query, opening a session, deriving coins and finishing the proof |
 | `VHECommitSizeImpl<BE>` | commitment scratch and arena queries, independent of the ring |
-| `VHEProofImpl<BE, Rg>` | commitment, feeding (including raw sums with signed offsets), derivation and verification |
+| `VHEProofImpl<BE, Rg>` | commitment, feeding (including raw sums with signed offsets), derivation, verification and the derivation and verification size queries |
 | `VHEOpeningTransferImpl<Dst>` | moving an opening to another implementation of the system |
 
 The checks every proof system shares are exported by `poulpy_vhe::oep`, and an implementation calls them before its first write.
-`ProverSession` tracks what it still needs and when each block is complete. A proof backend relies on that bookkeeping.
+`ProverSession` tracks what it still needs and when each block is complete. A proof backend relies on that bookkeeping for the order of its work, never for memory safety: safe code can change it (see the Safety text of `VHESessionImpl`).
 
 `ProverBackend::ROUNDING` specifies whether sessions receive only the values, an accumulator as well, or a carry as well.
 
 The default derivation feeds the values retained by the trace, computes the remaining derivable values on the arithmetic backend and feeds them through the same family of methods.
-A proof system that takes the trace where it is and derives on its own side overrides `vhe_session_derive` and its scratch query.
+A proof system that derives on its own side overrides `vhe_session_derive` and its scratch query.
+The shared `oep` helpers check derivation operands, scratch and callback columns. Use `Trace::quotient` for the effective quotient layout, including any chain bounds.
 
-A proof backend registers the shared suite with `vhe_backend_test_suite!`, for each arithmetic backend and each ring.
+A proof backend registers the shared suite with `vhe_backend_test_suite!` for each arithmetic backend and each ring.
+Use `vhe_backend_transfer_test_suite!` for opening transfers between implementations.
+Arithmetic backends register `vhe_capture_test_suite!` for capture and replay.
+Run the portable registrations with `cargo test -p poulpy-cpu-portable --features test-capture --lib vhe`.
 The suite feeds sessions and fills instances with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.
 A proof system that proves a part of what a chain may hold calls by name the tests of `poulpy_vhe::test_suite::proof` within that part, and its documentation names what it refuses.
 
@@ -616,14 +626,12 @@ A proof system that proves a part of what a chain may hold calls by name the tes
 - A session proves blocks in order, one at a time. The API has no operation to merge proofs of independent branches.
 - A forwarded public input is visible at its source. A wired computed output stays internal unless its source lists it in `external_inputs`.
 - An evaluation key's anchor states that its columns are canonical. Associating it with a party requires a separate protocol.
-- A node that writes limbs can include products and writes the exact sum without rounding.
-Monomial rotations require the standard ring.
+- A node that writes limbs can include products and writes the exact sum without rounding. Monomial rotations require the standard ring.
 - A chain is fixed when its session opens.
 - A captured run must use the layouts and canonical inputs assumed by its circuit. Capture rejects a different rounding schedule. Verification checks the statement itself.
-- Replay keeps the raw sum for each planned product with its signed rounding offset.
-The legacy schedule uses logical accumulators at offset zero.
+- In sum mode, replay keeps each planned raw sum with its signed rounding offset. A schedule without a plan uses logical accumulators at offset zero.
 - Capture reports the sampling seed through the narrow and wide noise paths.
-- A capture reports to the thread that installed its tap, and the capturing backend runs its tasks on that thread.
+- The tap is thread-local. Keep reporting calls on the installing thread. Avoid work-stealing pools during capture, where a reporting task may move to another thread or an unrelated task may run under the tap. Base kernels may parallelize internally.
 - A trace stays in the process that captured it. A backend's `VecZnxBig` limbs have no wire format. Treat an encryption trace as carefully as the key.
 - The session derives values only for the block currently in progress.
 - The derivation covers the nodes a single kernel writes. An internal value of another form, a sum of several terms without a product, a value through an automorphism or a monomial, is fed by hand.

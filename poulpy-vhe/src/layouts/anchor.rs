@@ -26,7 +26,7 @@ use crate::{
 ///   coefficients;
 /// - `ZERO`: every coefficient zero.
 ///
-/// The probability of a `Prob` law is recorded, not proven, and no anchor is to a distribution without a law.
+/// A `Prob` law records the probability and proves support only. A verified anchor requires a valid law.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnchorLaw {
     /// A column of a secret key: one limb in the support of the distribution, at its Hamming weight when the
@@ -125,6 +125,7 @@ impl Anchor {
         self.system
     }
 
+    /// Digest that identifies the commitment in a proof claim.
     pub fn digest(&self) -> &Digest {
         &self.digest
     }
@@ -144,11 +145,11 @@ impl Anchor {
         &self.payload
     }
 
-    /// Reads an anchor, storing the bytes as they arrive: a read never holds more than the stream supplies.
+    /// Reads an anchor incrementally. Capacity can exceed the number of bytes read.
     ///
     /// # Errors
     ///
-    /// `InvalidData` for another format marker, a law that does not read or a dimension past `usize`,
+    /// `InvalidData` for another format marker, an unreadable law, a dimension past `usize` or an overflowing record count,
     /// `UnexpectedEof` for a truncated stream.
     pub fn read_from<R: Read>(reader: &mut R) -> Result<Self> {
         if reader.read_u32::<LittleEndian>()? != Self::FORMAT_MARKER {
@@ -238,6 +239,13 @@ impl<P: ProverBackend> Opening<P> {
     pub fn data(&self) -> &P::Opening {
         &self.data
     }
+
+    /// Erases the previous opening and lends its storage for an in-place commitment or transfer.
+    /// Borrow once per write. A subsequent call wipes the state again.
+    pub fn data_mut(&mut self) -> &mut P::Opening {
+        self.data.wipe();
+        &mut self.data
+    }
 }
 
 /// The opening a commitment overwrites.
@@ -250,7 +258,17 @@ impl<P: ProverBackend> Default for Opening<P> {
 /// Moves the opening to `Dst`, another implementation of the same proof system: what `dst` held is erased.
 impl<P: VHEOpeningTransferImpl<Dst>, Dst: ProverBackend> TransferInto<Opening<Dst>> for Opening<P> {
     fn transfer_into(&self, dst: &mut Opening<Dst>) {
-        const { assert!(P::WIRE_TAG == Dst::WIRE_TAG, "an opening moves within one proof system") };
+        const {
+            assert!(P::WIRE_TAG == Dst::WIRE_TAG, "an opening moves within one proof system");
+            assert!(
+                P::ROUNDING as u8 == Dst::ROUNDING as u8,
+                "opening transfer requires matching rounding"
+            );
+            assert!(
+                P::ANCHOR_DISCLOSURE as u8 == Dst::ANCHOR_DISCLOSURE as u8,
+                "opening transfer requires matching disclosure"
+            );
+        };
         P::vhe_opening_transfer(self, dst)
     }
 }
@@ -266,6 +284,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use crate::layouts::Rounding;
 
     /// Number of states of [`Counting`] erased so far.
     static WIPED: AtomicUsize = AtomicUsize::new(0);
@@ -284,7 +303,7 @@ mod tests {
 
     impl ProverBackend for Counting {
         const WIRE_TAG: u32 = 0;
-        const ROUNDING: crate::layouts::Rounding = crate::layouts::Rounding::Values;
+        const ROUNDING: Rounding = Rounding::Values;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -309,7 +328,7 @@ mod tests {
 
     impl<const DEVICE: bool> ProverBackend for Salted<DEVICE> {
         const WIRE_TAG: u32 = 1;
-        const ROUNDING: crate::layouts::Rounding = crate::layouts::Rounding::Values;
+        const ROUNDING: Rounding = Rounding::Values;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -322,20 +341,21 @@ mod tests {
 
     unsafe impl VHEOpeningTransferImpl<Salted<false>> for Salted<true> {
         fn vhe_opening_transfer(src: &Opening<Self>, dst: &mut Opening<Salted<false>>) {
-            *dst = Opening::from_data(Salt(src.data().0));
+            dst.data_mut().0 = src.data().0;
         }
     }
 
     #[test]
-    fn an_opening_moves_to_another_backend_of_its_system() {
+    fn test_an_opening_moves_to_another_backend_of_its_system() {
         let opening: Opening<Salted<true>> = Opening::from_data(Salt(7));
-        let mut res: Opening<Salted<false>> = Opening::default();
+        let mut res: Opening<Salted<false>> = Opening::from_data(Salt(42));
+        assert_eq!(res.data_mut().0, 0);
         opening.transfer_into(&mut res);
         assert_eq!(res.data().0, 7);
     }
 
     #[test]
-    fn an_opening_is_erased_when_overwritten_and_when_dropped() {
+    fn test_an_opening_is_erased_when_overwritten_and_when_dropped() {
         // A commitment writes through its destination.
         let commit = |res: &mut Opening<Counting>| *res = Opening::from_data(CountingOpening);
         let mut opening: Opening<Counting> = Opening::default();
@@ -347,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn an_anchor_round_trips_and_a_bad_stream_is_refused() {
+    fn test_an_anchor_round_trips_and_a_bad_stream_is_refused() {
         let layouts = vec![
             CircuitValueLayout {
                 n: 8,

@@ -2,9 +2,10 @@
 
 use super::{ChainReplayPlan, ReplayEvent, ReplayPlan};
 use crate::capture::{ColumnEvent, ColumnMap, RoundingShape};
+use crate::derived::can_derive;
 use crate::layouts::{ByRing, Circuit, CircuitOperandRole, CircuitOutput, CircuitValueKind, MixedChain, Rounding};
 use poulpy_hal::layouts::{EncodedRole, MAX_RING_DEGREE, Ring};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, mem::replace};
 
 impl ReplayEvent {
     pub(crate) fn declaration(&self) -> bool {
@@ -49,7 +50,7 @@ pub(super) fn check_sample<Rg: Ring>(c: &Circuit<Rg>, i: usize, shape: (usize, u
     assert!(
         (v.layout.n, v.layout.size) == shape
             && v.layout.base2k == base2k
-            && matches!(v.kind,CircuitValueKind::Sampled{k:bits,eta:a,..} if bits==k && a==eta),
+            && matches!(v.kind, CircuitValueKind::Sampled { k: bits, eta: a, .. } if bits == k && a == eta),
         "wrong replay sample"
     );
 }
@@ -86,7 +87,11 @@ pub(super) fn check_product<Rg: Ring>(c: &Circuit<Rg>, i: usize, kept: Rounding,
 }
 
 fn check_inclusion(input: &ReplayEvent, output: &ReplayEvent) {
-    let map = ColumnMap::SwitchDegree;
+    let map = if input.n == output.n {
+        ColumnMap::Identity
+    } else {
+        ColumnMap::SwitchDegree
+    };
     assert!(
         input.kind == ColumnEvent::MapInput(map)
             && output.kind == ColumnEvent::MapOutput(map)
@@ -149,7 +154,7 @@ impl ReplayPlan {
                 if e.declaration() {
                     assert!(declared.insert(v), "duplicate replay declaration");
                 } else {
-                    assert!(!std::mem::replace(&mut saved[v], true), "duplicate retained column");
+                    assert!(!replace(&mut saved[v], true), "duplicate retained column");
                 }
                 (v, value)
             });
@@ -239,7 +244,7 @@ impl ReplayPlan {
                 ColumnEvent::Private { base2k, k } => {
                     let (_, v) = target.expect("missing private operand");
                     assert!(
-                        v.layout.base2k == base2k && matches!(v.kind,CircuitValueKind::Private{k:bits,..} if bits==k),
+                        v.layout.base2k == base2k && matches!(v.kind, CircuitValueKind::Private { k: bits, .. } if bits == k),
                         "wrong private operand"
                     );
                 }
@@ -300,7 +305,7 @@ impl ReplayPlan {
                 values.get(v).is_some_and(|value| value.kind == CircuitValueKind::Internal)
                     && !saved[v]
                     && supplied.insert(v)
-                    && writers[v].is_some_and(|i| !crate::derived::can_derive(c, &products, i)),
+                    && writers[v].is_some_and(|i| !can_derive(c, &products, i)),
                 "invalid manual replay value"
             );
         }
@@ -308,7 +313,7 @@ impl ReplayPlan {
             if value.kind == CircuitValueKind::Internal && !saved[v] {
                 let i = writers[v].expect("internal value has no writer");
                 assert!(
-                    supplied.contains(&v) || crate::derived::can_derive(c, &products, i),
+                    supplied.contains(&v) || can_derive(c, &products, i),
                     "replay omits an internal witness"
                 );
             }
@@ -317,14 +322,18 @@ impl ReplayPlan {
         for &(to, from) in &self.copies {
             assert!(to < values.len() && from < values.len(), "unknown replay copy endpoint");
             let node = &c.nodes()[writers[to].expect("copy has no writer")];
+            let reads_whole_source = matches!(
+                node.terms.as_slice(),
+                [t] if t.shift == 0 && t.column().is_some_and(|f| f.value == from && f.limbs.is_none())
+            );
             assert!(
-                !std::mem::replace(&mut copied[to], true)
+                !replace(&mut copied[to], true)
                     && values[to].kind == CircuitValueKind::Public
                     && values[to].layout == values[from].layout
                     && (saved[from] || matches!(values[from].kind, CircuitValueKind::Private { .. }))
                     && !saved[to]
                     && node.out == CircuitOutput::Limbs(to)
-                    && matches!(node.terms.as_slice(),[t] if t.shift==0 && t.column().is_some_and(|f| f.value==from && f.limbs.is_none())),
+                    && reads_whole_source,
                 "invalid replay copy source"
             );
         }
@@ -352,7 +361,7 @@ impl ChainReplayPlan {
                         && e.n <= max_degree
                         && e.value
                             .and_then(|v| slots[i][v])
-                            .is_some_and(|slot| !std::mem::replace(&mut declared[slot], true))
+                            .is_some_and(|slot| !replace(&mut declared[slot], true))
                 })
             })
     }
@@ -378,7 +387,7 @@ impl ChainReplayPlan {
         );
         let mut next = vec![0; self.plans.len()];
         let mut mapping: Option<(usize, &ReplayEvent)> = None;
-        let mut destinations = std::collections::BTreeSet::new();
+        let mut destinations = BTreeSet::new();
         for &block in &self.order {
             let i = next.get_mut(block).expect("unknown replay block");
             let event = self.plans[block].events.get(*i).expect("unexpected routed event");

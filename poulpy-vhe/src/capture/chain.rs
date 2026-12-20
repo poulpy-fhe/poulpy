@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use crate::capture::{Capturing, ColumnEvent, RoundingShape, Tap, TapWitness, capture};
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
     layouts::{Backend, ConjugateInvariant, Module, ScratchOwned, Standard, VecZnxBackendRef},
@@ -12,7 +11,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    capture::{ChainReplayPlan, TraceTap},
+    capture::{Capturing, ChainReplayPlan, ColumnEvent, PublicConstants, RoundingShape, Tap, TapWitness, TraceTap, capture},
     layouts::{ByRing, CircuitChainBlock, MixedChain, Rounding, Trace},
 };
 
@@ -52,8 +51,9 @@ pub(crate) fn checked_route<BE: Backend>(traces: &[BlockTrace<BE>]) -> Option<&R
 }
 
 impl ChainReplayPlan {
-    fn allocate_checked<BE: Backend>(
+    fn allocate_checked<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
+        module: &Module<BE>,
         chain: &MixedChain,
         i: usize,
         kept: Rounding,
@@ -61,8 +61,8 @@ impl ChainReplayPlan {
     ) -> BlockTrace<BE> {
         let plan = &self.plans[i];
         let mut trace = match chain.circuit(i) {
-            ByRing::Standard(c) => ByRing::Standard(Trace::allocate(c, chain.widths(i), kept, Some(plan))),
-            ByRing::Invariant(c) => ByRing::Invariant(Trace::allocate(c, chain.widths(i), kept, Some(plan))),
+            ByRing::Standard(c) => ByRing::Standard(Trace::allocate(module, c, chain.widths(i), kept, Some(plan))),
+            ByRing::Invariant(c) => ByRing::Invariant(Trace::allocate(module, c, chain.widths(i), kept, Some(plan))),
         };
         match &mut trace {
             ByRing::Standard(t) => t.route = Some((i, route)),
@@ -71,13 +71,19 @@ impl ChainReplayPlan {
         trace
     }
 
-    /// Allocates each block's trace at its raw product and replay layouts.
+    /// Allocates each block's trace at its raw product and replay layouts. With [`Rounding::Carry`],
+    /// `module` supplies the scratch query for every scheduled normalization in the block's ring.
     ///
     /// # Panics
     ///
     /// If the block counts differ or any replay schedule or the routing of the chain is invalid.
-    pub fn allocate<BE: Backend>(&self, _module: &Module<BE>, chain: &MixedChain, kept: Rounding) -> Vec<BlockTrace<BE>> {
-        self.allocate_traces(chain, kept, None)
+    pub fn allocate<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
+        &self,
+        module: &Module<BE>,
+        chain: &MixedChain,
+        kept: Rounding,
+    ) -> Vec<BlockTrace<BE>> {
+        self.allocate_traces(module, chain, kept, None)
     }
 
     /// Like [`Self::allocate`], with one slice of manual internal value indices per block.
@@ -86,18 +92,19 @@ impl ChainReplayPlan {
     /// # Panics
     ///
     /// If the block counts differ or any replay schedule or manual list is invalid.
-    pub fn allocate_with_manual<BE: Backend>(
+    pub fn allocate_with_manual<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
-        _module: &Module<BE>,
+        module: &Module<BE>,
         chain: &MixedChain,
         kept: Rounding,
         manual: &[&[usize]],
     ) -> Vec<BlockTrace<BE>> {
-        self.allocate_traces(chain, kept, Some(manual))
+        self.allocate_traces(module, chain, kept, Some(manual))
     }
 
-    fn allocate_traces<BE: Backend>(
+    fn allocate_traces<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
+        module: &Module<BE>,
         chain: &MixedChain,
         kept: Rounding,
         manual: Option<&[&[usize]]>,
@@ -108,7 +115,7 @@ impl ChainReplayPlan {
             blocks: Arc::clone(chain.block_schedule()),
         });
         (0..self.plans.len())
-            .map(|i| self.allocate_checked(chain, i, kept, route.clone()))
+            .map(|i| self.allocate_checked(module, chain, i, kept, route.clone()))
             .collect()
     }
 }
@@ -133,7 +140,7 @@ macro_rules! route {
             Module<BE>: VecZnxBigAlloc<BE>,
             ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
         {
-            fn constants(&mut self) -> Option<&mut crate::capture::PublicConstants> {
+            fn constants(&mut self) -> Option<&mut PublicConstants> {
                 // A polynomial can recur after crossing a block boundary within the same ring.
                 self.traces.iter_mut().find_map(|trace| match trace {
                     ByRing::$variant(t) => Some(&mut t.constants),

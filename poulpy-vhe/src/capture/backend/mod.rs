@@ -1,7 +1,7 @@
 use std::{any::TypeId, cell::Cell, marker::PhantomData, ptr::NonNull};
 
 use poulpy_hal::{
-    execution::ScratchWorkers,
+    execution::{ScratchWorkers, SerialTaskExecutor},
     layouts::{
         Backend, CnvPVecLayoutCompatible, ConjugateInvariant, EncodedRole, MaxBase2k, Module, Ring, RoundingCarry, ScratchArena,
         Standard, SvpPPolLayoutCompatible, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
@@ -9,18 +9,26 @@ use poulpy_hal::{
         vec_znx_backend_ref, vec_znx_backend_ref_from_mut,
     },
     oep::HalVecZnxDftImpl,
+    prng::PRNGId,
     sampling::Noise,
-    source::PrivateSeed,
+    source::{PrivateSeed, Source},
+    wipe_bytes,
 };
 
 mod forward;
-pub mod retag;
+pub(crate) mod retag;
 mod tapped;
 
 /// The backend `B`, with the kernels the module documentation names reporting to the installed [`Tap`].
 ///
-/// It runs what it is given in the calling thread: its task executor is serial, so every report comes from the
-/// thread that installed the tap, in the order of the computation. The kernels of `B` keep their own threads.
+/// HAL calls receive a module that retains the base backend's handle. A thread-local slot lets nested
+/// calls reach a borrowed tap for the duration of a run while keeping the same module and backend type
+/// for different taps. A type parameter alone could identify a tap type but could not carry its borrow.
+///
+/// This HAL wrapper uses a serial task executor because the tap is thread-local. Kernels of `B` can still
+/// parallelize their internal work. Calls made from another thread cannot see the tap. Do not schedule
+/// reporting calls on a work-stealing pool or let unrelated work using this wrapper run on the installing
+/// thread while capture is active. Such work can miss a report or report to the wrong tap.
 pub struct Capturing<B>(PhantomData<fn() -> B>);
 
 impl<B> PartialEq for Capturing<B> {
@@ -32,9 +40,9 @@ impl<B> PartialEq for Capturing<B> {
 impl<B> Eq for Capturing<B> {}
 
 impl<B: Backend + 'static> Backend for Capturing<B> {
-    poulpy_hal::impl_backend_from!(@storage B, poulpy_hal::execution::SerialTaskExecutor);
+    poulpy_hal::impl_backend_from!(@storage B, SerialTaskExecutor);
 
-    fn source(module: &Module<Self>, prng: poulpy_hal::prng::PRNGId, seed: [u8; 32]) -> poulpy_hal::source::Source {
+    fn source(module: &Module<Self>, prng: PRNGId, seed: [u8; 32]) -> Source {
         B::source(module.reinterpret::<B>(), prng, seed)
     }
 
@@ -116,11 +124,15 @@ impl<B: MaxBase2k + 'static> MaxBase2k for Capturing<B> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ColumnMap {
+    /// The same ring and degree.
     #[default]
-    Identity,
-    SwitchDegree,
-    EmbedCI,
-    RelativeTrace,
+    Identity = 0,
+    /// Change the degree within one ring family.
+    SwitchDegree = 1,
+    /// Embed the conjugate-invariant ring into the standard ring of twice the degree.
+    EmbedCI = 2,
+    /// Trace from the standard ring to the conjugate-invariant ring of half the degree.
+    RelativeTrace = 3,
 }
 
 impl ColumnMap {
@@ -133,7 +145,7 @@ impl ColumnMap {
             && m.is_power_of_two()
             && match self {
                 Self::Identity => source == destination,
-                Self::SwitchDegree => src == dst,
+                Self::SwitchDegree => src == dst && n != m,
                 Self::EmbedCI => src == ConjugateInvariant::WIRE_TAG && dst == Standard::WIRE_TAG && n.checked_mul(2) == Some(m),
                 Self::RelativeTrace => {
                     src == Standard::WIRE_TAG && dst == ConjugateInvariant::WIRE_TAG && m.checked_mul(2) == Some(n)
@@ -173,7 +185,8 @@ impl RoundingShape {
 
     /// The scratch of the normalization when it hands over a carry with a quotient of `quotient_size` limbs, with
     /// the remainder or without it: the carry query of `vec_znx_idft_normalize` or of `vec_znx_big_normalize` on
-    /// `module`. A tap that takes the carry hands over an arena of that size with it.
+    /// `module`. A tap that takes the carry hands over an arena of that size with it. `Rg` is not inferable from the
+    /// arguments, so name it with a turbofish: `carry_tmp_bytes::<B, Rg>`.
     pub fn carry_tmp_bytes<B: HalVecZnxDftImpl<Rg>, Rg: Ring>(
         &self,
         module: &Module<B>,
@@ -189,13 +202,14 @@ impl RoundingShape {
     }
 }
 
-/// What a tap takes of a rounding to come ([`Tap::witness`]), as [`RoundingWitness`](poulpy_hal::layouts::RoundingWitness) names it.
+/// What a tap takes of a rounding to come ([`Tap::witness`]), as
+/// [`RoundingWitness`](poulpy_hal::layouts::RoundingWitness) names it.
 pub enum TapWitness<'a, B: Backend + 'a, Rg: Ring = Standard> {
     /// The sum, into that column `(vector, column)`. The normalization runs on the scratch of its caller, which
     /// its plain query sizes.
     Sum(VecZnxBigBackendMut<'a, B, Rg>, usize),
     /// The carry, and the arena the normalization runs on in place of the scratch of its caller, of
-    /// [`RoundingShape::carry_tmp_bytes`] bytes at least.
+    /// [`RoundingShape::carry_tmp_bytes`] bytes at least for ring `Rg`.
     Carry(RoundingCarry<'a, B, Rg>, ScratchArena<'a, B>),
 }
 
@@ -206,45 +220,85 @@ pub enum ColumnEvent {
     Ternary,
     /// Public mask, either returned directly or regenerated from the agreed public source.
     Uniform {
+        /// Radix in bits.
         base2k: usize,
+        /// Precision in bits.
         k: usize,
     },
     /// A centered binomial sample of the trace, drawn again from its seed.
     Sample {
+        /// Radix in bits.
         base2k: usize,
+        /// Precision in bits.
         k: usize,
+        /// Centered binomial distribution parameter.
         eta: usize,
     },
+    /// The result of normalizing a narrow operand, including a shift.
     Normalize(RoundingShape),
+    /// The result of rounding a wide operand.
     Round(RoundingShape),
+    /// The column consumed by a gadget decomposition.
     DecomposeInput {
+        /// Radix in bits.
         base2k: usize,
+        /// Precision in bits.
         k: usize,
     },
+    /// The digits produced by a gadget decomposition.
     Digits {
+        /// Radix in bits.
         base2k: usize,
+        /// Precision in bits.
         k: usize,
     },
+    /// A column declared by an encoder.
     Encoded {
+        /// Use of the encoded polynomial.
         role: EncodedRole,
+        /// Radix in bits.
         base2k: usize,
     },
     /// A canonical private column.
     Private {
+        /// Radix in bits.
         base2k: usize,
+        /// Precision in bits.
         k: usize,
     },
     /// An exact integer column before normalization.
     Limbs {
+        /// Radix in bits.
         base2k: usize,
     },
+    /// Source column of a coefficient map.
     MapInput(ColumnMap),
+    /// Result column of a coefficient map.
     MapOutput(ColumnMap),
+}
+
+// A producer or callback may unwind while its temporary holds private coefficients.
+struct HostWords(Vec<i64>);
+
+impl Drop for HostWords {
+    fn drop(&mut self) {
+        wipe_bytes(bytemuck::cast_slice_mut(&mut self.0));
+    }
+}
+
+struct Uploaded<B: Backend>(B::OwnedBuf);
+
+impl<B: Backend> Drop for Uploaded<B> {
+    fn drop(&mut self) {
+        B::wipe_view(&mut B::view_mut(&mut self.0));
+    }
 }
 
 /// What a computation on [`Capturing<B>`] reports, each value where `B` holds it, on the module of `B`.
 ///
 /// The reports come in the order of the computation, each after the kernel returned.
+/// A typed sampling call must select the module's generator for that sampling family. With a matching
+/// tap installed, a mismatch panics before the backend draws or writes any coefficients.
 pub trait Tap<B: Backend, Rg: Ring> {
     /// Optional reusable storage for public constants. Reset before each capture.
     fn constants(&mut self) -> Option<&mut PublicConstants> {
@@ -258,7 +312,9 @@ pub trait Tap<B: Backend, Rg: Ring> {
     where
         B: Backend<ZnxWord = i64>,
     {
-        let data = VecZnx::from_data(B::from_host_bytes(bytemuck::cast_slice(words)), words.len(), 1, 1);
+        let mut buffer = B::alloc_bytes(B::vec_znx_bytes_of(words.len(), 1, 1));
+        B::copy_from_host(&mut buffer, bytemuck::cast_slice(words));
+        let data = VecZnx::from_data(buffer, words.len(), 1, 1);
         self.column(
             module,
             ColumnEvent::Encoded {
@@ -276,16 +332,21 @@ pub trait Tap<B: Backend, Rg: Ring> {
     where
         B: Backend<ZnxWord = i64>,
     {
-        let words: Vec<i64> = (0..n).map(word).collect();
+        let mut words = HostWords(vec![0; n]);
+        for (i, dst) in words.0.iter_mut().enumerate() {
+            *dst = word(i);
+        }
         if let ColumnEvent::Encoded {
             role: EncodedRole::Constant,
             base2k,
         } = event
         {
-            self.host_constant(module, base2k, &words);
+            self.host_constant(module, base2k, &words.0);
         } else {
-            let data = VecZnx::from_data(B::from_host_bytes(bytemuck::cast_slice(&words)), n, 1, 1);
-            self.column(module, event, &vec_znx_backend_ref::<B, Rg>(&data), 0);
+            let mut buffer = Uploaded::<B>(B::alloc_bytes(B::vec_znx_bytes_of(n, 1, 1)));
+            B::copy_from_host(&mut buffer.0, bytemuck::cast_slice(&words.0));
+            let data = VecZnx::from_data(B::view(&buffer.0), n, 1, 1);
+            self.column(module, event, &data, 0);
         }
     }
 
@@ -309,7 +370,8 @@ pub trait Tap<B: Backend, Rg: Ring> {
     }
 
     /// Whether [`Self::witness`] takes something of a rounding to come. A fused step must supply each
-    /// requested witness in order.
+    /// requested witness in order. When it is `false`, [`Self::witness`] must take nothing: a capturing rounding
+    /// does not check the plain budget of its caller before asking it, and refuses a witness taken unannounced.
     fn witnesses(&self) -> bool {
         false
     }
@@ -324,11 +386,9 @@ pub trait Tap<B: Backend, Rg: Ring> {
     /// the sum or the carry of its rounding, into columns of its own that the kernel of `B` writes, or nothing.
     /// The next [`Self::rounded`] is of that normalization.
     ///
-    /// The columns are those [`RoundingWitness`](poulpy_hal::layouts::RoundingWitness) and the kernel that takes it state: a sum of the limbs of the
-    /// operand for `vec_znx_idft_normalize`, and of any for `vec_znx_big_normalize`, whose operand is copied there
-    /// with zero extension or truncation. A sum fits the scratch the caller of the normalization sized. A carry
-    /// takes more, which the caller did not size: the tap hands over an arena of
-    /// [`RoundingShape::carry_tmp_bytes`] with it, and the normalization runs on that arena.
+    /// A [`TapWitness::Sum`] must have exactly the operand's limb count for
+    /// `vec_znx_idft_normalize`, and at least that many limbs for `vec_znx_big_normalize`, which
+    /// zero-extends the copy. A [`TapWitness::Carry`] includes the arena for the carrying normalization.
     fn witness(&mut self, _module: &Module<B>, _rounding: &RoundingShape) -> Option<TapWitness<'_, B, Rg>> {
         None
     }
@@ -465,8 +525,7 @@ pub fn capture_ring<B: Backend + 'static, Rg: Ring, R>(tap: &mut dyn Tap<B, Rg>,
 /// Runs `report` on the installed tap, when there is one of backend `B` and ring `Rg`, and returns what it
 /// returns. The tap is taken out for the call, so what it runs is not captured.
 ///
-/// The tapped kernels of this module report through it. So does a kernel of [`Capturing<B>`] defined above this
-/// crate that runs a fused step of `B`: it reports what the kernels the step replaces would have, in their order.
+/// A fused HAL operation can report the boundaries of its component kernels here, in execution order.
 pub fn report<B: Backend + 'static, Rg: Ring, R>(report: impl FnOnce(&mut dyn Tap<B, Rg>) -> R) -> Option<R> {
     with_tap(|tap, _| report(tap))
 }
@@ -502,6 +561,10 @@ fn with_tap<B: Backend + 'static, Rg: Ring, R>(report: impl FnOnce(&mut dyn Tap<
 
 #[cfg(test)]
 mod tests {
+    use poulpy_hal::{
+        prng::{PRNGId, refuse_prng},
+        source::Source,
+    };
     use std::{
         cell::Cell,
         panic::{AssertUnwindSafe, catch_unwind},
@@ -518,8 +581,8 @@ mod tests {
         struct Padded;
         impl Backend for Padded {
             poulpy_hal::impl_backend_from!(@storage HostBytesBackend);
-            fn source(_module: &Module<Self>, prng: poulpy_hal::prng::PRNGId, _seed: [u8; 32]) -> poulpy_hal::source::Source {
-                poulpy_hal::prng::refuse_prng(prng)
+            fn source(_module: &Module<Self>, prng: PRNGId, _seed: [u8; 32]) -> Source {
+                refuse_prng(prng)
             }
             fn vec_znx_bytes_of(n: usize, cols: usize, size: usize) -> usize {
                 HostBytesBackend::vec_znx_bytes_of(n, cols, size).next_multiple_of(256)

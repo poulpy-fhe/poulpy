@@ -3,6 +3,7 @@
 //! `i64` operand into an `i128` destination.
 
 use cubecl::prelude::*;
+use poulpy_hal::layouts::check_embedded_degree;
 
 use super::Column;
 use crate::runtime::{GpuRuntime, Label, launch};
@@ -137,15 +138,12 @@ pub(crate) fn gaps(res_n: usize, n: usize, decimate: bool) -> (u32, u32) {
     if n == res_n {
         return (0, 0);
     }
-    if n < res_n {
-        assert!(
-            res_n.is_multiple_of(n) && (res_n / n).is_power_of_two(),
-            "operand degree does not embed into the result degree"
-        );
+    if n < res_n || !decimate {
+        check_embedded_degree(res_n, n);
         return ((res_n / n).ilog2(), 0);
     }
     assert!(
-        decimate && n.is_multiple_of(res_n) && (n / res_n).is_power_of_two(),
+        n.is_multiple_of(res_n) && (n / res_n).is_power_of_two(),
         "operand degree does not embed into the result degree"
     );
     (0, (n / res_n).ilog2())

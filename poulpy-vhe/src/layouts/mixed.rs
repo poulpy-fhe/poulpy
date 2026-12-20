@@ -2,7 +2,12 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{VHEError, capture::BlockTrace, layouts::*};
+use crate::{
+    VHEError,
+    capture::{BlockTrace, ChainReplayPlan, ColumnMap, checked_route},
+    error::Result,
+    layouts::{ByRing, CircuitValueLayout, MixedChain, RingCircuit, validation::column_fits},
+};
 use poulpy_hal::layouts::{
     Backend, ConjugateInvariant, Module, Standard, VecZnx, VecZnxBackendRef, vec_znx_alloc_zeroed, vec_znx_backend_mut,
     vec_znx_backend_ref,
@@ -82,7 +87,7 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
         self.chain
     }
 
-    pub(crate) fn check_declarations(&mut self, module: &Module<BE>, plan: &crate::capture::ChainReplayPlan) -> bool {
+    pub(crate) fn check_declarations(&mut self, module: &Module<BE>, plan: &ChainReplayPlan) -> bool {
         plan.valid_declarations(self.chain, &self.slots, &mut self.declared, module.n())
     }
 
@@ -91,16 +96,14 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
         self.columns.get((*self.slots.get(block)?.get(value)?)?)
     }
 
-    /// Mutable storage for internal test fixtures.
-    pub(crate) fn get_mut(&mut self, block: usize, value: usize) -> Option<&mut RingColumn<BE>> {
-        self.columns.get_mut((*self.slots.get(block)?.get(value)?)?)
-    }
-
     /// Copies a column into a verifier-held binding after checking its ring, layout, index and backing storage.
     ///
     /// # Errors
     ///
-    /// A missing binding, unsupported degree or mismatched source returns [`VHEError::Circuit`] and leaves the binding unchanged.
+    /// During verifier setup, [`VHEError::Circuit`] signals that an endpoint or source is
+    /// incompatible with the statement. A missing binding, unsupported degree, wrong ring,
+    /// radix, layout or column, or insufficient storage leaves the binding unchanged.
+    /// Backend alignment and addressability failures also leave it unchanged.
     pub fn write(
         &mut self,
         module: &Module<BE>,
@@ -108,7 +111,7 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
         value: usize,
         base2k: usize,
         source: RingFeed<'_, BE>,
-    ) -> crate::error::Result<()>
+    ) -> Result<()>
     where
         BE: HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
     {
@@ -123,11 +126,12 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
             ($ring:ty, $dst:expr, $src:expr, $col:expr) => {{
                 let (dst, src, col) = ($dst, $src, $col);
                 if (src.n(), src.size()) != (layout.n, layout.size)
-                    || !validation::column_fits::<BE, BE::ZnxWord>(src.data(), src.shape(), col)
+                    || !column_fits::<BE, BE::ZnxWord>(src.data(), src.shape(), col)
                     || (dst.n(), dst.size(), dst.cols()) != (layout.n, layout.size, 1)
                 {
                     return Err(VHEError::Circuit);
                 }
+                BE::try_check_znx_column::<BE::ZnxWord>(src.data(), src.shape(), col).map_err(|_| VHEError::Circuit)?;
                 <BE as HalVecZnxImpl<$ring>>::vec_znx_copy(module, &mut vec_znx_backend_mut::<BE, $ring>(dst), 0, &src, col);
             }};
         }
@@ -198,7 +202,7 @@ impl<BE: Backend> ChainCheckpoints<BE> {
         value: usize,
         read: &dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
     ) -> Option<RingFeed<'a, BE>> {
-        let feeds = |source: usize| match &self.feeds[source] {
+        let feeds = |source: usize| match self.feeds.get(source).expect("a circuit chain has no such block") {
             ByRing::Standard(feeds) => ByRing::Standard(feeds.as_ref()),
             ByRing::Invariant(feeds) => ByRing::Invariant(feeds.as_ref()),
         };
@@ -210,7 +214,7 @@ impl MixedChain {
     /// Check routed positions even when two blocks use the same circuit.
     fn assert_traces<BE: Backend>(&self, traces: &[BlockTrace<BE>]) {
         assert!(traces.len() == self.blocks().len(), "wrong checkpoint block count");
-        if let Some(route) = crate::capture::checked_route(traces) {
+        if let Some(route) = checked_route(traces) {
             assert!(&route.blocks == self.block_schedule(), "replay belongs to another chain");
         }
         for (block, trace) in traces.iter().enumerate() {
@@ -223,7 +227,8 @@ impl MixedChain {
     }
 
     /// Resolve shared operands and identity wires from retained checkpoints.
-    /// Nonidentity maps require the exact destination as well as the source.
+    /// A mapped destination has its own saved value. The returned function takes a block
+    /// and value index in this chain and resolves a saved column or calls `read` at its source.
     ///
     /// # Panics
     ///
@@ -236,7 +241,7 @@ impl MixedChain {
     ) -> impl Fn(usize, usize) -> Option<RingFeed<'a, BE>> + use<'a, BE> {
         self.assert_traces(traces);
         let sources = self.feed_sources();
-        let feeds = |source: usize| match &traces[source] {
+        let feeds = |source: usize| match traces.get(source).expect("a circuit chain has no such block") {
             ByRing::Standard(trace) => ByRing::Standard(trace.feeds.as_ref()),
             ByRing::Invariant(trace) => ByRing::Invariant(trace.feeds.as_ref()),
         };
@@ -279,7 +284,7 @@ impl MixedChain {
                 reused.insert((i, value), source);
             }
             for (w, map) in b.incoming() {
-                if map == crate::capture::ColumnMap::Identity {
+                if map == ColumnMap::Identity {
                     reused.insert((i, w.to), (w.block, w.from));
                 }
             }

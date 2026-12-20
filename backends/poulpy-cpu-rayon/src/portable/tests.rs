@@ -572,6 +572,13 @@ backend_test_suite! {
     }
 }
 
+// Capture accepts and refuses what the Rayon variants do, though they need less scratch than their queries.
+#[cfg(feature = "test-capture")]
+mod vhe {
+    poulpy_vhe::vhe_capture_test_suite!(mod fft, backend = crate::FFT64PortableRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30PortableRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+}
+
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_tests {
     poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv_fft64portablerayon, backend = crate::FFT64PortableRayon);

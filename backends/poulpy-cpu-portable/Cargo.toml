@@ -11,7 +11,7 @@ documentation = "https://docs.rs/poulpy-cpu-portable"
 
 [features]
 # Exercise declaration observers in the portable test fixtures.
-test-capture = ["enable-ckks", "enable-bin-fhe", "poulpy-ckks/capture", "poulpy-bin-fhe/capture"]
+test-capture = ["dep:poulpy-vhe", "enable-ckks", "enable-bin-fhe", "poulpy-ckks/capture", "poulpy-bin-fhe/capture"]
 enable-poseidon2 = ["dep:p3-field", "dep:p3-goldilocks", "dep:p3-poseidon2", "dep:p3-symmetric", "poulpy-cpu-oracle/enable-poseidon2"]
 enable-bin-fhe = ["dep:poulpy-bin-fhe", "enable-core"]
 enable-core = []
@@ -22,6 +22,7 @@ enable-mhe = ["dep:poulpy-mhe", "enable-core"]
 enable-gbfv = ["dep:poulpy-gbfv", "enable-core"]
 
 [dependencies]
+poulpy-vhe = {workspace = true, optional = true}
 poulpy-bin-fhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 anyhow = {workspace = true}

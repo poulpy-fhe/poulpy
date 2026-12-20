@@ -16,7 +16,7 @@ use poulpy_hal::{
 
 pub(super) fn report_normalized<B: Backend + 'static, Rg: Ring>(
     module: &Module<B>,
-    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    res: &VecZnxBackendRef<'_, B, Rg>,
     col: usize,
     (res_base2k, res_k, res_offset): (usize, usize, i64),
     (a_size, a_base2k): (usize, usize),
@@ -32,12 +32,7 @@ pub(super) fn report_normalized<B: Backend + 'static, Rg: Ring>(
             a_base2k,
             idft: false,
         };
-        tap.column(
-            module,
-            ColumnEvent::Normalize(shape),
-            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
-            col,
-        );
+        tap.column(module, ColumnEvent::Normalize(shape), res, col);
     });
 }
 
@@ -67,7 +62,13 @@ pub(super) fn vec_znx_normalize<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
         a_col,
         &mut scratch.borrow().into_backend::<B>(),
     );
-    report_normalized::<B, Rg>(module, res, res_col, (res_base2k, res_k, res_offset), (a.size(), a_base2k));
+    report_normalized::<B, Rg>(
+        module,
+        &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+        res_col,
+        (res_base2k, res_k, res_offset),
+        (a.size(), a_base2k),
+    );
 }
 
 pub(super) fn vec_znx_normalize_assign<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
@@ -90,7 +91,13 @@ pub(super) fn vec_znx_normalize_assign<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>
         &mut scratch.borrow().into_backend::<B>(),
     );
     let size = a.size();
-    report_normalized::<B, Rg>(module, a, a_col, (base2k, k, a_offset), (size, base2k));
+    report_normalized::<B, Rg>(
+        module,
+        &vec_znx_backend_ref_from_mut::<B, Rg>(a),
+        a_col,
+        (base2k, k, a_offset),
+        (size, base2k),
+    );
 }
 
 /// Visit entries in the order of the derived loop. Rows past the source
@@ -105,8 +112,14 @@ pub(super) fn report_matrix<B: Backend + 'static, Rg: Ring>(
     if super::installed::<B, Rg>().is_some() {
         for row in 0..rows.min(res.rows()) {
             for input in 0..res.cols_in() {
-                let mut entry = mat_znx_at_backend_mut_from_mut::<B, Rg>(res, row, input);
-                report_normalized::<B, Rg>(module, &mut entry, col, output, (size, base2k));
+                let entry = mat_znx_at_backend_mut_from_mut::<B, Rg>(res, row, input);
+                report_normalized::<B, Rg>(
+                    module,
+                    &vec_znx_backend_ref_from_mut::<B, Rg>(&entry),
+                    col,
+                    output,
+                    (size, base2k),
+                );
             }
         }
     }
@@ -207,14 +220,20 @@ pub(super) fn vec_znx_fill_uniform_source<B: Backend + 'static, Rg: Ring>(
 ///
 /// # Panics
 ///
-/// When both take a witness: a rounding hands over one.
+/// When both take a witness: a rounding hands over one. When the tap takes one without announcing it through
+/// [`Tap::witnesses`]: the plain budget of the caller was not checked.
 fn taken<'a, B: Backend, Rg: Ring>(
     tap: &'a mut dyn Tap<B, Rg>,
     module: &Module<B>,
     rounding: &RoundingShape,
     caller: Option<RoundingWitness<'a, B, Rg>>,
 ) -> (Option<RoundingWitness<'a, B, Rg>>, Option<ScratchArena<'a, B>>) {
+    let announced: bool = tap.witnesses();
     let taken: Option<TapWitness<'a, B, Rg>> = tap.witness(module, rounding);
+    assert!(
+        taken.is_none() || announced,
+        "a tap takes the witness of a rounding it does not announce"
+    );
     assert!(
         taken.is_none() || caller.is_none(),
         "a rounding hands over one witness: its caller takes one, and so does the tap of the capture"
@@ -258,6 +277,10 @@ pub(super) fn vec_znx_big_normalize<B: HalVecZnxBigImpl<Rg> + 'static, Rg: Ring>
     };
     let reported: Option<()> = report::<B, Rg, _>(|tap| {
         {
+            // A tap that takes a witness may substitute its own arena. Check the caller's plain budget before asking it.
+            if witness.is_none() && tap.witnesses() {
+                scratch.borrow().split_at(B::vec_znx_big_normalize_tmp_bytes(module));
+            }
             let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
             B::vec_znx_big_normalize(
                 module,
@@ -329,6 +352,12 @@ pub(super) fn vec_znx_idft_normalize<B: HalVecZnxDftImpl<Rg> + 'static, Rg: Ring
     };
     let reported: Option<()> = report::<B, Rg, _>(|tap| {
         {
+            // A tap that takes a witness may substitute its own arena. Check the caller's plain budget before asking it.
+            if witness.is_none() && tap.witnesses() {
+                scratch
+                    .borrow()
+                    .split_at(B::vec_znx_idft_normalize_tmp_bytes(module, res.size(), a.size()));
+            }
             let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
             B::vec_znx_idft_normalize(
                 module,
@@ -399,7 +428,12 @@ pub(super) fn vec_znx_switch_ring<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring>(
 ) {
     let module = module.reinterpret::<B>();
     B::vec_znx_switch_ring(module, res, res_col, a, a_col);
-    mapped::<B, Rg, Rg>(module, res, res_col, a, a_col, ColumnMap::SwitchDegree);
+    let map = if a.n() == res.n() {
+        ColumnMap::Identity
+    } else {
+        ColumnMap::SwitchDegree
+    };
+    mapped::<B, Rg, Rg>(module, res, res_col, a, a_col, map);
 }
 
 macro_rules! ci_map {

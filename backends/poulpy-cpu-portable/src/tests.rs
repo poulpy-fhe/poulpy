@@ -42,6 +42,8 @@ mod libm_tests;
 mod linear_transformation_batch;
 #[cfg(feature = "enable-core")]
 mod product_step_hooks;
+#[cfg(feature = "test-capture")]
+mod vhe;
 
 #[test]
 fn module_reports_its_prng() {

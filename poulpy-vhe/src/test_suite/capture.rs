@@ -1,18 +1,14 @@
 //! The capturing backend, [`Capturing<BE>`], against the backend it runs on.
 
-use std::{
-    marker::PhantomData,
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::{marker::PhantomData, slice};
 
 use poulpy_hal::{
     AlignedBuf,
     layouts::{
-        Backend, ConjugateInvariant, DataView, DataViewMut, EncodedRole, HostBytesBackend, MatZnx, MatZnxAtBackendMut,
-        MatZnxAtBackendRef, MatZnxToBackendMut, MatZnxToBackendRef, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx,
-        ScratchArena, ScratchOwned, Standard, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut,
-        VecZnxBigBackendRef, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDft, VecZnxDftBackendMut,
-        VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, ZnxViewMut, rounding_remainder_size,
+        Backend, ConjugateInvariant, DataView, EncodedRole, HostBytesBackend, MatZnx, MatZnxAtBackendMut, MatZnxAtBackendRef,
+        MatZnxToBackendMut, MatZnxToBackendRef, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx, ScratchArena,
+        ScratchOwned, Standard, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigOwned, VecZnxBigToBackendMut,
+        VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxDftToBackendRef, ZnxViewMut, rounding_remainder_size,
         scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref, vec_znx_alloc_zeroed,
     },
     oep::{
@@ -28,16 +24,17 @@ use poulpy_hal::{
     },
 };
 
-use crate::capture::{Capturing, ColumnEvent, ColumnMap, RoundingShape, Tap, TapWitness, capture, capture_ring};
+use super::{assert_refusal, poisoned_scratch, refusal};
+use crate::capture::{
+    Capturing, ColumnEvent, ColumnMap, RoundingShape, Tap, TapWitness, capture, capture_ring,
+    retag::{capturing_big_mut, capturing_big_ref, capturing_dft_mut},
+};
 
 /// A scratch arena of exactly `bytes`, every byte filled with `0xA5` so that an operation reading scratch it did not
 /// write, or needing more than its query reported, shows in the result.
 fn poisoned_arena<BE: Backend>(bytes: usize) -> PoisonedArena<BE> {
     PoisonedArena {
-        owned: ScratchOwned {
-            data: BE::from_host_bytes(&vec![0xA5; BE::scratch_aligned(bytes)]),
-            _phantom: PhantomData,
-        },
+        owned: poisoned_scratch::<BE>(bytes),
         bytes,
     }
 }
@@ -63,18 +60,6 @@ fn host_scalar<Rg: Ring>(n: usize, cols: usize) -> ScalarZnx<AlignedBuf, i64, Rg
 /// A zero vector of wide words of `B`.
 fn big_alloc<B: Backend, Rg: Ring>(n: usize, cols: usize, size: usize) -> VecZnxBigOwned<B, Rg> {
     VecZnxBig::from_data(B::alloc_zeroed_bytes(B::vec_znx_big_bytes_of(n, cols, size)), n, cols, size)
-}
-
-/// Checks that `call` is refused for a reason that contains `reason`.
-#[track_caller]
-fn assert_refused(reason: &str, call: impl FnOnce()) {
-    let panic = catch_unwind(AssertUnwindSafe(call)).expect_err("invalid call succeeded");
-    let message = panic
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| panic.downcast_ref::<&str>().copied())
-        .unwrap_or_default();
-    assert!(message.contains(reason), "expected {reason:?}, got {message:?}");
 }
 
 /// What a tap was told, each vector as its bytes.
@@ -136,6 +121,7 @@ type Taken<B, Rg> = [VecZnx<<B as Backend>::OwnedBuf, <B as Backend>::ZnxWord, R
 /// rounding, less `short` bytes.
 struct Recorder<B: Backend, Rg: Ring> {
     take: Take,
+    announced: bool,
     short: usize,
     reports: Vec<Report>,
     asked: Option<RoundingShape>,
@@ -149,6 +135,7 @@ impl<B: Backend, Rg: Ring> Recorder<B, Rg> {
     fn new(take: Take) -> Self {
         Self {
             take,
+            announced: true,
             short: 0,
             reports: Vec::new(),
             asked: None,
@@ -164,11 +151,17 @@ impl<B: Backend, Rg: Ring> Recorder<B, Rg> {
         self.short = 1;
         self
     }
+
+    /// The same tap, taking its witness while [`Tap::witnesses`] says it takes none.
+    fn unannounced(mut self) -> Self {
+        self.announced = false;
+        self
+    }
 }
 
 impl<B: HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + Backend<ZnxWord = i64>, Rg: Ring> Tap<B, Rg> for Recorder<B, Rg> {
     fn witnesses(&self) -> bool {
-        self.take != Take::Nothing
+        self.announced && self.take != Take::Nothing
     }
 
     fn witness(&mut self, module: &Module<B>, rounding: &RoundingShape) -> Option<TapWitness<'_, B, Rg>> {
@@ -187,7 +180,7 @@ impl<B: HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + Backend<ZnxWord = i64>, Rg: R
                 let [quotient, remainder] = self
                     .carry
                     .insert([column(QUOTIENT_SIZE), column(rounding.remainder_size().max(1))]);
-                let bytes: usize = rounding.carry_tmp_bytes(module, QUOTIENT_SIZE, true) - self.short;
+                let bytes: usize = rounding.carry_tmp_bytes::<B, Rg>(module, QUOTIENT_SIZE, true) - self.short;
                 let arena = self.arena.insert(poisoned_arena::<B>(bytes));
                 Some(TapWitness::Carry(
                     RoundingCarry {
@@ -264,23 +257,6 @@ impl<B: HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + Backend<ZnxWord = i64>, Rg: R
     }
 }
 
-/// The wide vector `a` of `BE`, as its capturing backend reads it.
-fn big_ref<BE: Backend + 'static, Rg: Ring>(a: &VecZnxBigOwned<BE, Rg>) -> VecZnxBigBackendRef<'_, Capturing<BE>, Rg> {
-    VecZnxBig::from_shape(BE::view(a.data()), a.shape())
-}
-
-/// The wide vector `a` of `BE`, as its capturing backend writes it.
-fn big_mut<BE: Backend + 'static, Rg: Ring>(a: &mut VecZnxBigOwned<BE, Rg>) -> VecZnxBigBackendMut<'_, Capturing<BE>, Rg> {
-    let shape = a.shape();
-    VecZnxBig::from_shape(BE::view_mut(a.data_mut()), shape)
-}
-
-/// The vector `a` of `BE` in the transform domain, as its capturing backend writes it.
-fn dft_mut<BE: Backend + 'static, Rg: Ring>(a: &mut VecZnxDftOwned<BE, Rg>) -> VecZnxDftBackendMut<'_, Capturing<BE>, Rg> {
-    let shape = a.shape();
-    VecZnxDft::from_shape(BE::view_mut(a.data_mut()), shape)
-}
-
 #[derive(Default)]
 struct Columns(Vec<(u8, ColumnEvent, usize, Vec<u8>)>);
 
@@ -324,7 +300,7 @@ fn check_embedding<B: Backend<ZnxWord = i64> + HalScalarZnxCIImpl + 'static, Rg:
                 if scalar && paired {
                     // A rejected map must leave both the output and the event sequence intact.
                     let before = B::to_host_bytes(out.data());
-                    assert_refused("column", || {
+                    assert_refusal("column index out of bounds", || {
                         Capturing::<B>::scalar_znx_ci_embed(marker, &mut scalar_znx_backend_mut::<B, _>(&mut out), 2, &a, 1)
                     });
                     assert_eq!(B::to_host_bytes(out.data()), before);
@@ -461,20 +437,20 @@ type ShiftOp<X, Rg> = fn(
     &mut ScratchArena<'_, X>,
 );
 
-/// A shift checked by [`check_shifts`]: on `B`, on [`Capturing<B>`], the shift an accumulation reports with the
-/// message refusing it one byte short, the capturing and base queries, and the offset of its normalization.
+/// A shift checked by [`check_shifts`] on `B` and [`Capturing<B>`], the inner shift of an accumulation,
+/// the capturing and base queries, and the offset of its normalization.
 type ShiftCase<B, Rg> = (
     ShiftOp<B, Rg>,
     ShiftOp<Capturing<B>, Rg>,
-    Option<(ShiftOp<B, Rg>, &'static str)>,
+    Option<ShiftOp<B, Rg>>,
     (usize, usize),
     i64,
 );
 
 /// The out-of-place shifts, the shifts that accumulate and the in-place right shift on [`Capturing<B>`], against
 /// those of `B`: the same output, the normalization each runs reported with the column it wrote (the shifted
-/// temporary for an accumulation), on exactly the capturing query, and an accumulation that reports refused one
-/// byte short before any write.
+/// temporary for an accumulation), on exactly the capturing query, and an accumulation that reports accepted or
+/// refused as on `B`, with the same message, a refusal before any write or report.
 fn check_shifts<B: TestBackend<Rg> + 'static, Rg: Ring>(module: &Module<B>, n: usize, base2k: usize) {
     let marker = module.reinterpret::<Capturing<B>>();
     let (a_size, res_size, k): (usize, usize, usize) = (3, 2, base2k + 3);
@@ -521,28 +497,28 @@ fn check_shifts<B: TestBackend<Rg> + 'static, Rg: Ring>(module: &Module<B>, n: u
         (
             <B as HalVecZnxImpl<Rg>>::vec_znx_lsh_add,
             <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_lsh_add,
-            Some((lsh, "vec_znx_lsh_add: insufficient scratch")),
+            Some(lsh),
             (lsh_bytes, base_lsh),
             lsh_offset,
         ),
         (
             <B as HalVecZnxImpl<Rg>>::vec_znx_lsh_sub,
             <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_lsh_sub,
-            Some((lsh, "vec_znx_lsh_sub: insufficient scratch")),
+            Some(lsh),
             (lsh_bytes, base_lsh),
             lsh_offset,
         ),
         (
             <B as HalVecZnxImpl<Rg>>::vec_znx_rsh_add,
             <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh_add,
-            Some((rsh, "vec_znx_rsh_add: insufficient scratch")),
+            Some(rsh),
             (rsh_bytes, base_rsh),
             rsh_offset(res_size),
         ),
         (
             <B as HalVecZnxImpl<Rg>>::vec_znx_rsh_sub,
             <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_rsh_sub,
-            Some((rsh, "vec_znx_rsh_sub: insufficient scratch")),
+            Some(rsh),
             (rsh_bytes, base_rsh),
             rsh_offset(res_size),
         ),
@@ -560,30 +536,29 @@ fn check_shifts<B: TestBackend<Rg> + 'static, Rg: Ring>(module: &Module<B>, n: u
             &mut poisoned_arena::<B>(base_bytes).arena(),
         );
         let mut have = dirty_last_column::<B, Rg>(n, 2, res_size);
-        let run = |have: &mut VecZnx<B::OwnedBuf, i64, Rg>, bytes: usize| {
-            let mut columns = Columns::default();
-            capture_ring::<B, Rg, _>(&mut columns, || {
+        let run = |have: &mut VecZnx<B::OwnedBuf, i64, Rg>, col: usize, bytes: usize, columns: &mut Columns| {
+            capture_ring::<B, Rg, _>(columns, || {
                 capturing(
                     marker,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<B, Rg>(have),
-                    1,
+                    col,
                     &a_ref,
                     0,
                     &mut poisoned_arena::<B>(bytes).arena().into_backend::<Capturing<B>>(),
                 )
             });
-            columns.0
         };
-        let reported = run(&mut have, bytes);
+        let mut columns = Columns::default();
+        run(&mut have, 1, bytes, &mut columns);
         assert_eq!(
             owned_bytes::<B>(&have),
             owned_bytes::<B>(&want),
             "shift {case}: the output differs from the base"
         );
         let expected = match shifted {
-            Some((shift, _)) => {
+            Some(shift) => {
                 let mut tmp = vec_znx_alloc_zeroed::<B, Rg>(n, 1, res_size);
                 shift(
                     module,
@@ -599,13 +574,56 @@ fn check_shifts<B: TestBackend<Rg> + 'static, Rg: Ring>(module: &Module<B>, n: u
             }
             None => (Rg::WIRE_TAG, normalize(res_size, a_size, offset), 1, owned_bytes::<B>(&want)),
         };
-        assert_eq!(reported, [expected], "shift {case}: the report");
-        if let Some((_, refusal)) = shifted {
-            let before = owned_bytes::<B>(&have);
-            assert_refused(refusal, || {
-                run(&mut have, bytes - 1);
-            });
-            assert_eq!(owned_bytes::<B>(&have), before, "shift {case}: a refused accumulation wrote");
+        assert_eq!(columns.0, slice::from_ref(&expected), "shift {case}: the report");
+        if shifted.is_some() {
+            // Below the query, into a column out of range or from an operand whose degree does not embed into the
+            // destination's, an accumulation is accepted or refused as on `B`, a refusal before any write or report.
+            for (res_n, col, available, pinned) in [
+                (n, 1, bytes - 1, None),
+                (n, 1, 0, Some("insufficient scratch arena capacity")),
+                (n, 2, bytes, Some("column index out of bounds")),
+                (n / 2, 1, bytes, Some("operand degree does not embed into the result degree")),
+            ] {
+                let mut want = dirty_last_column::<B, Rg>(res_n, 2, res_size);
+                let refused = refusal(|| {
+                    base(
+                        module,
+                        base2k,
+                        k,
+                        &mut vec_znx_backend_mut::<B, Rg>(&mut want),
+                        col,
+                        &a_ref,
+                        0,
+                        &mut poisoned_arena::<B>(available).arena(),
+                    )
+                });
+                if let Some(message) = pinned {
+                    assert_eq!(refused.as_deref(), Some(message), "shift {case}: the base");
+                }
+                let mut have = dirty_last_column::<B, Rg>(res_n, 2, res_size);
+                let before = owned_bytes::<B>(&have);
+                let mut columns = Columns::default();
+                assert_eq!(
+                    refusal(|| run(&mut have, col, available, &mut columns)),
+                    refused,
+                    "shift {case}: refused unlike the base"
+                );
+                if refused.is_some() {
+                    assert!(columns.0.is_empty(), "shift {case} reported a refused accumulation");
+                    assert_eq!(owned_bytes::<B>(&have), before, "shift {case} wrote before refusal");
+                } else {
+                    assert_eq!(
+                        owned_bytes::<B>(&have),
+                        owned_bytes::<B>(&want),
+                        "shift {case} below its query"
+                    );
+                    assert_eq!(
+                        columns.0,
+                        slice::from_ref(&expected),
+                        "shift {case}: the report below its query"
+                    );
+                }
+            }
         }
     }
 
@@ -787,44 +805,35 @@ fn check_maps<B: TestBackend<Rg> + HalVecZnxCIImpl + 'static, Rg: Ring>(module: 
 
     let mut a = vec_znx_alloc_zeroed::<B, Rg>(n, 2, size);
     B::vec_znx_fill_uniform_source_all(module, base2k, size * base2k, &mut a, &mut source);
-    let mut want = dirty_last_column::<B, Rg>(n / 2, 2, size);
-    <B as HalVecZnxImpl<Rg>>::vec_znx_switch_ring(
-        module,
-        &mut vec_znx_backend_mut::<B, Rg>(&mut want),
-        1,
-        &vec_znx_backend_ref::<B, Rg>(&a),
-        0,
-    );
-    let mut have = dirty_last_column::<B, Rg>(n / 2, 2, size);
-    let mut columns = Columns::default();
-    capture_ring::<B, Rg, _>(&mut columns, || {
-        <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_switch_ring(
-            marker,
-            &mut vec_znx_backend_mut::<B, Rg>(&mut have),
+    for (out_n, map) in [(n / 2, ColumnMap::SwitchDegree), (n, ColumnMap::Identity)] {
+        let mut want = dirty_last_column::<B, Rg>(out_n, 2, size);
+        <B as HalVecZnxImpl<Rg>>::vec_znx_switch_ring(
+            module,
+            &mut vec_znx_backend_mut::<B, Rg>(&mut want),
             1,
             &vec_znx_backend_ref::<B, Rg>(&a),
             0,
-        )
-    });
-    assert_eq!(owned_bytes::<B>(&have), owned_bytes::<B>(&want), "a degree switch");
-    assert_eq!(
-        columns.0,
-        [
-            (
-                Rg::WIRE_TAG,
-                ColumnEvent::MapInput(ColumnMap::SwitchDegree),
-                0,
-                owned_bytes::<B>(&a)
-            ),
-            (
-                Rg::WIRE_TAG,
-                ColumnEvent::MapOutput(ColumnMap::SwitchDegree),
+        );
+        let mut have = dirty_last_column::<B, Rg>(out_n, 2, size);
+        let mut columns = Columns::default();
+        capture_ring::<B, Rg, _>(&mut columns, || {
+            <Capturing<B> as HalVecZnxImpl<Rg>>::vec_znx_switch_ring(
+                marker,
+                &mut vec_znx_backend_mut::<B, Rg>(&mut have),
                 1,
-                owned_bytes::<B>(&want)
-            ),
-        ]
-    );
-
+                &vec_znx_backend_ref::<B, Rg>(&a),
+                0,
+            )
+        });
+        assert_eq!(owned_bytes::<B>(&have), owned_bytes::<B>(&want), "a degree switch");
+        assert_eq!(
+            columns.0,
+            [
+                (Rg::WIRE_TAG, ColumnEvent::MapInput(map), 0, owned_bytes::<B>(&a)),
+                (Rg::WIRE_TAG, ColumnEvent::MapOutput(map), 1, owned_bytes::<B>(&want)),
+            ]
+        );
+    }
     let mut a = vec_znx_alloc_zeroed::<B, Standard>(n, 2, size);
     B::vec_znx_fill_uniform_source_all(module, base2k, size * base2k, &mut a, &mut source);
     let mut want = dirty_last_column::<B, ConjugateInvariant>(n / 2, 2, size);
@@ -896,6 +905,7 @@ fn dirty_sum<B: HalVecZnxBigImpl<Rg> + Backend<ZnxWord = i64>, Rg: Ring>(n: usiz
 ///   where the tap says, as the kernels of `BE` define them, on the scratch of the kernel of `BE` that writes it;
 /// - a rounding hands over one witness: the one of its caller is written as `BE` writes it when the tap takes
 ///   none, and refused before any write when the tap takes one;
+/// - a tap takes a witness only when it announces one, or the rounding is refused before any write;
 /// - a tap receives no events from another backend.
 pub fn test_capture<BE, P: PRNG, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
@@ -1072,7 +1082,15 @@ where
                 noise,
                 &seed,
             );
-            wide_add(marker, base2k, k, &mut big_mut(&mut acc), 1, noise, &seed);
+            wide_add(
+                marker,
+                base2k,
+                k,
+                &mut capturing_big_mut(&mut acc.to_backend_mut()),
+                1,
+                noise,
+                &seed,
+            );
         });
         assert_eq!(BE::to_host_bytes(have.data()), BE::to_host_bytes(want.data()));
         assert_eq!(BE::to_host_bytes(acc.data()), BE::to_host_bytes(expected.data()));
@@ -1171,16 +1189,25 @@ where
 
     // A normalization of a wide vector on the plain budget of its caller: the tap takes its operand, or its carry
     // on an arena of its own of exactly the carry query. One byte short, that arena is refused before any write.
-    for (take, short) in [
-        (Take::Nothing, false),
-        (Take::Sum, false),
-        (Take::Carry, false),
-        (Take::Carry, true),
+    // One byte below the plain budget, a tap that takes a witness is refused before it is asked, and the call is
+    // accepted or refused as on `BE` under a tap that takes nothing.
+    for (take, short, short_caller) in [
+        (Take::Nothing, false, false),
+        (Take::Sum, false, false),
+        (Take::Carry, false, false),
+        (Take::Carry, true, false),
+        (Take::Nothing, false, true),
+        (Take::Sum, false, true),
+        (Take::Carry, false, true),
     ] {
-        // An arena of zero bytes, on a backend whose walk writes the carry, is never short.
-        if short && big_asked.carry_tmp_bytes(module, QUOTIENT_SIZE, true) == 0 {
+        if short_caller && big_normalize_bytes == 0 {
             continue;
         }
+        // An arena of zero bytes, on a backend whose walk writes the carry, is never short.
+        if short && big_asked.carry_tmp_bytes::<BE, Rg>(module, QUOTIENT_SIZE, true) == 0 {
+            continue;
+        }
+        let scratch_bytes: usize = big_normalize_bytes - usize::from(short_caller);
         let mut have = zeroed(1, size);
         let before = BE::to_host_bytes(have.data());
         let mut recorder = Recorder::<BE, Rg>::new(take);
@@ -1196,18 +1223,45 @@ where
                     res_k,
                     0,
                     0,
-                    &big_ref(&sum),
+                    &capturing_big_ref(&sum.to_backend_ref()),
                     base2k,
                     1,
                     None,
-                    &mut poisoned_arena::<BE>(big_normalize_bytes)
-                        .arena()
-                        .into_backend::<Capturing<BE>>(),
+                    &mut poisoned_arena::<BE>(scratch_bytes).arena().into_backend::<Capturing<BE>>(),
                 )
             })
         };
+        if short_caller && take == Take::Nothing {
+            let mut want = zeroed(1, size);
+            let refused = refusal(|| {
+                BE::vec_znx_big_normalize(
+                    module,
+                    &mut vec_znx_backend_mut::<BE, Rg>(&mut want),
+                    res_base2k,
+                    res_k,
+                    0,
+                    0,
+                    &sum.to_backend_ref(),
+                    base2k,
+                    1,
+                    None,
+                    &mut poisoned_arena::<BE>(scratch_bytes).arena(),
+                )
+            });
+            assert_eq!(refusal(call), refused, "a short plain normalization refused unlike the base");
+            assert_eq!(BE::to_host_bytes(have.data()), BE::to_host_bytes(want.data()));
+            let reported: Vec<Report> = refused.map_or_else(|| vec![rounded_report(take, big_asked)], |_| Vec::new());
+            assert_eq!(recorder.reports, reported);
+            continue;
+        }
+        if short_caller {
+            assert_refusal("insufficient scratch arena capacity", call);
+            assert_eq!(BE::to_host_bytes(have.data()), before);
+            assert!(recorder.asked.is_none() && recorder.reports.is_empty());
+            continue;
+        }
         if short {
-            assert_refused("vec_znx_big_normalize: insufficient scratch", call);
+            assert_refusal("vec_znx_big_normalize: insufficient scratch", call);
             assert_eq!(BE::to_host_bytes(have.data()), before);
             let carry = recorder.carry.as_ref().expect("the tap was asked for its carry");
             assert_eq!(carry.each_ref().map(|v| BE::to_host_bytes(v.data())), initial_carry);
@@ -1227,6 +1281,38 @@ where
         );
     }
 
+    // A tap that takes a witness it does not announce is refused before the rounding writes.
+    for take in [Take::Sum, Take::Carry] {
+        let mut have = zeroed(1, size);
+        let before = BE::to_host_bytes(have.data());
+        let mut recorder = Recorder::<BE, Rg>::new(take).unannounced();
+        assert_refusal("a tap takes the witness of a rounding it does not announce", || {
+            capture_ring::<BE, Rg, _>(&mut recorder, || {
+                Capturing::<BE>::vec_znx_big_normalize(
+                    marker,
+                    &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
+                    res_base2k,
+                    res_k,
+                    0,
+                    0,
+                    &capturing_big_ref(&sum.to_backend_ref()),
+                    base2k,
+                    1,
+                    None,
+                    &mut poisoned_arena::<BE>(big_normalize_bytes)
+                        .arena()
+                        .into_backend::<Capturing<BE>>(),
+                )
+            })
+        });
+        assert_eq!(
+            BE::to_host_bytes(have.data()),
+            before,
+            "an unannounced {take:?} wrote the output"
+        );
+        assert!(recorder.reports.is_empty());
+    }
+
     // Check both the caller's and the tap's storage on refusal.
     let dirty_output = |cols, limbs| dirty_last_column::<BE, Rg>(n, cols, limbs);
     // The fused inverse transform and normalization: what the tap takes of it, or the witness of its caller.
@@ -1238,16 +1324,22 @@ where
         QUOTIENT_SIZE,
         dropped,
     );
-    for (take, given, short) in [
-        (Take::Nothing, Take::Nothing, false),
-        (Take::Sum, Take::Nothing, false),
-        (Take::Carry, Take::Nothing, false),
-        (Take::Carry, Take::Nothing, true),
-        (Take::Nothing, Take::Sum, false),
-        (Take::Nothing, Take::Carry, false),
-        (Take::Carry, Take::Sum, false),
+    for (take, given, short, short_caller) in [
+        (Take::Nothing, Take::Nothing, false, false),
+        (Take::Sum, Take::Nothing, false, false),
+        (Take::Carry, Take::Nothing, false, false),
+        (Take::Carry, Take::Nothing, true, false),
+        (Take::Nothing, Take::Nothing, false, true),
+        (Take::Sum, Take::Nothing, false, true),
+        (Take::Carry, Take::Nothing, false, true),
+        (Take::Nothing, Take::Sum, false, false),
+        (Take::Nothing, Take::Carry, false, false),
+        (Take::Carry, Take::Sum, false, false),
     ] {
-        if short && idft_asked.carry_tmp_bytes(module, QUOTIENT_SIZE, true) == 0 {
+        if short_caller && fused_bytes == 0 {
+            continue;
+        }
+        if short && idft_asked.carry_tmp_bytes::<BE, Rg>(module, QUOTIENT_SIZE, true) == 0 {
             continue;
         }
         let mut a_dft = transform();
@@ -1262,10 +1354,11 @@ where
         let scratch_bytes: usize = if given == Take::Carry {
             fused_carry_bytes
         } else {
-            fused_bytes
+            fused_bytes - usize::from(short_caller)
         };
         let before = [a_dft.data(), have.data()].map(BE::to_host_bytes);
         let mut call = || {
+            let mut witness_view = witness.to_backend_mut();
             capture_ring::<BE, Rg, _>(&mut recorder, || {
                 Capturing::<BE>::vec_znx_idft_normalize(
                     marker,
@@ -1274,13 +1367,13 @@ where
                     res_k,
                     0,
                     0,
-                    &mut dft_mut(&mut a_dft),
+                    &mut capturing_dft_mut(&mut a_dft.to_backend_mut()),
                     1,
                     base2k,
                     Some((&a_ref, 0)),
                     match given {
                         Take::Nothing => None,
-                        Take::Sum => Some(RoundingWitness::Sum(big_mut(&mut witness), 1)),
+                        Take::Sum => Some(RoundingWitness::Sum(capturing_big_mut(&mut witness_view), 1)),
                         Take::Carry => Some(RoundingWitness::Carry(RoundingCarry {
                             quotient: (vec_znx_backend_mut::<BE, Rg>(&mut quotient), 1),
                             remainder: Some((vec_znx_backend_mut::<BE, Rg>(&mut remainder), 1)),
@@ -1290,15 +1383,52 @@ where
                 )
             })
         };
-        let refused = short || (take != Take::Nothing && given != Take::Nothing);
-        if short {
-            assert_refused("vec_znx_idft_normalize: insufficient scratch", call);
+        let refused = short_caller || short || (take != Take::Nothing && given != Take::Nothing);
+        if short_caller && take == Take::Nothing {
+            let (mut base_dft, mut want) = (transform(), dirty_output(1, size));
+            let base = refusal(|| {
+                BE::vec_znx_idft_normalize(
+                    module,
+                    &mut vec_znx_backend_mut::<BE, Rg>(&mut want),
+                    res_base2k,
+                    res_k,
+                    0,
+                    0,
+                    &mut base_dft.to_backend_mut(),
+                    1,
+                    base2k,
+                    Some((&a_ref, 0)),
+                    None,
+                    &mut poisoned_arena::<BE>(scratch_bytes).arena(),
+                )
+            });
+            assert_eq!(
+                refusal(call),
+                base,
+                "a short plain fused normalization refused unlike the base"
+            );
+            assert_eq!(BE::to_host_bytes(have.data()), BE::to_host_bytes(want.data()));
+            if base.is_some() {
+                assert_eq!([a_dft.data(), have.data()].map(BE::to_host_bytes), before);
+                assert!(recorder.reports.is_empty());
+            } else {
+                assert_eq!(recorder.reports, [rounded_report(take, idft_asked)]);
+            }
+        } else if short_caller {
+            assert_refusal("insufficient scratch arena capacity", call);
+            assert_eq!([a_dft.data(), have.data()].map(BE::to_host_bytes), before);
+            assert!(recorder.asked.is_none() && recorder.reports.is_empty());
+        } else if short {
+            assert_refusal("vec_znx_idft_normalize: insufficient scratch", call);
             assert_eq!([a_dft.data(), have.data()].map(BE::to_host_bytes), before);
             assert!(recorder.reports.is_empty());
             let carry = recorder.carry.as_ref().expect("the tap was asked for its carry");
             assert_eq!(carry.each_ref().map(|v| BE::to_host_bytes(v.data())), initial_carry);
         } else if refused {
-            assert_refused("a rounding hands over one witness", call);
+            assert_refusal(
+                "a rounding hands over one witness: its caller takes one, and so does the tap of the capture",
+                call,
+            );
             assert_eq!([a_dft.data(), have.data()].map(BE::to_host_bytes), before);
             assert!(recorder.reports.is_empty());
             if let Some(carry) = &recorder.carry {
@@ -1330,7 +1460,7 @@ where
         res_k,
         0,
         0,
-        &mut dft_mut(&mut a_dft),
+        &mut capturing_dft_mut(&mut a_dft.to_backend_mut()),
         1,
         base2k,
         Some((&a_ref, 0)),

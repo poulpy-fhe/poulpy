@@ -9,7 +9,7 @@
 //! destination's; a call whose operands all share the destination degree
 //! never reaches them.
 
-use crate::layouts::{ZnxView, ZnxViewMut};
+use crate::layouts::{ZnxView, ZnxViewMut, check_embedded_degree};
 
 /// The word types the strided kernels run on: the coefficient word `i64` and
 /// the NTT big word `i128`.
@@ -43,13 +43,11 @@ impl_mixed_word!(i64, i128);
 
 /// The embedding gap `res_n / n` of a degree-`n` operand into degree `res_n`.
 ///
-/// Panics unless `n` is a power of two that divides `res_n`; a larger degree
-/// is not an embedding and is rejected here, once, at kernel entry.
+/// Panics through [`check_embedded_degree`] unless `n` is a power of two that
+/// divides `res_n`; a larger degree is not an embedding and is rejected here,
+/// once, at kernel entry.
 pub fn embedding_gap_portable(res_n: usize, n: usize) -> usize {
-    assert!(
-        n.is_power_of_two() && n <= res_n && res_n.is_multiple_of(n),
-        "operand of degree {n} does not embed into degree {res_n}"
-    );
+    check_embedded_degree(res_n, n);
     res_n / n
 }
 

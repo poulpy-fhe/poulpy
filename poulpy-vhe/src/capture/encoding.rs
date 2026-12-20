@@ -1,8 +1,7 @@
 //! Verifier bindings for public encodings made during setup or evaluation.
 
-use std::cell::Cell;
+use std::{cell::Cell, slice::Iter};
 
-use crate::capture::{Capturing, ColumnEvent, Tap, capture};
 use poulpy_hal::{
     layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnxBackendRef, vec_znx_backend_ref_from_ref},
     oep::HalVecZnxImpl,
@@ -10,14 +9,14 @@ use poulpy_hal::{
 
 use crate::{
     ByRing, ChainBindings, RingFeed,
-    capture::{ChainReplayPlan, ReplayEvent},
+    capture::{Capturing, ChainReplayPlan, ColumnEvent, ReplayEvent, Tap, capture},
     error::{Result, VHEError},
 };
 
 struct Declarations<'a, 'chain, BE: Backend> {
     bindings: &'a mut ChainBindings<'chain, BE>,
     plan: &'a ChainReplayPlan,
-    order: std::slice::Iter<'a, usize>,
+    order: Iter<'a, usize>,
     next: &'a Cell<Option<(usize, ReplayEvent)>>,
     invalid: bool,
 }
@@ -72,10 +71,15 @@ sink!(ConjugateInvariant, Invariant);
 /// For a ciphertext-dependent encoding the callback supplies the verifier-held ciphertext to the agreed encoder.
 /// The callback can inspect the next expected declaration until it returns.
 /// The bindings reuse their block cursors and destination markers across calls.
-/// Invalid, unsupported or duplicate destinations fail before the callback. Missing, extra or incompatible
-/// declarations return [`VHEError::Circuit`]. The caller must preserve order among declarations
-/// with identical events, rings and layouts, which the callback cannot distinguish by content.
-/// Discard partially written bindings on error.
+/// Preserve order among declarations with identical events, rings and layouts. The callback
+/// cannot distinguish them by content.
+///
+/// # Errors
+///
+/// During verifier setup, [`VHEError::Circuit`] signals a mismatch between the statement,
+/// schedule and public declarations. Invalid, unsupported or duplicate destinations fail
+/// before the callback runs. Missing, extra or incompatible declarations can leave partial
+/// writes. Discard the bindings on error.
 pub fn bind_encodings<BE, T>(
     module: &Module<BE>,
     plan: &ChainReplayPlan,

@@ -1,30 +1,38 @@
 //! Replay schedules and trace reuse on a numeric backend.
+//!
+//! The larger module has degree `params.size` and the smaller module half that degree.
+//! Use a power of two at least twice the backend minimum and a radix width in `8..=62`.
+
+use std::mem::swap;
+
 use super::{
     assert_refusal,
     fixtures::{node, operand, term, value},
 };
-use crate::capture::{ColumnEvent, ColumnMap, RoundingShape, Tap, TapWitness, report, report_constant};
 use crate::{
-    ByRing, Circuit, CircuitChainBlock, CircuitOperandRole as Role, CircuitOutput, CircuitValueKind as Kind, CircuitWire,
-    MixedChain, Rounding, Trace, capture::*,
+    ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChainBlock, CircuitFactor, CircuitOperandRole as Role,
+    CircuitOutput, CircuitValueKind as Kind, CircuitWire, MixedChain, RingFeed, Rounding, Trace, VHEError,
+    capture::{
+        BlockTrace, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness,
+        bind_encodings, replay_chain, replay_run, report, report_constant, trace_run,
+    },
 };
 use poulpy_hal::{
     layouts::{
-        Backend, ConjugateInvariant, DataView, DataViewMut, EncodedRole, Module, Ring, Standard, VecZnxShape,
+        Backend, ConjugateInvariant, DataView, DataViewMut, EncodedRole, MAX_RING_DEGREE, Module, Ring, Standard, VecZnxShape,
         vec_znx_alloc_zeroed, vec_znx_backend_ref,
     },
     oep::{HalModuleImpl, HalVecZnxDftImpl, HalVecZnxImpl},
     prng::PRNGId,
     sampling::Noise,
+    test_suite::TestParams,
 };
 
-const N: usize = 16;
-
-fn event(kind: ColumnEvent, value: Option<usize>, product: Option<usize>) -> ReplayEvent {
-    ReplayEvent {
+fn events_at(n: usize) -> impl Fn(ColumnEvent, Option<usize>, Option<usize>) -> ReplayEvent {
+    move |kind, value, product| ReplayEvent {
         kind,
         ring: Standard::WIRE_TAG,
-        n: N,
+        n,
         size: 1,
         value,
         product,
@@ -33,7 +41,7 @@ fn event(kind: ColumnEvent, value: Option<usize>, product: Option<usize>) -> Rep
 
 /// Replay replaces live columns on refill and reports a repeated constant once per run.
 /// Checkpoints preserve the same feeds after dropping traces and prevent refill while they hold the saved columns.
-pub fn test_replay_refill<B>()
+pub fn test_replay_refill<B>(params: &TestParams)
 where
     B: Backend<ZnxWord = i64>
         + HalModuleImpl
@@ -43,10 +51,12 @@ where
         + HalVecZnxDftImpl<ConjugateInvariant>
         + 'static,
 {
-    let module = Module::<B>::new(N as u64);
-    let kind = ColumnEvent::Private { base2k: 8, k: 8 };
-    let private = value(N, 8, 1, Kind::Private { k: 8, bound: None });
-    let public = value(N, 8, 1, Kind::Public);
+    let (n, base2k) = (params.size / 2, params.base2k);
+    let event = events_at(n);
+    let module = Module::<B>::new(n as u64);
+    let kind = ColumnEvent::Private { base2k, k: base2k };
+    let private = value(n, base2k, 1, Kind::Private { k: base2k, bound: None });
+    let public = value(n, base2k, 1, Kind::Public);
     let source = Circuit::<Standard>::new(
         vec![private, private, public, public],
         vec![
@@ -76,7 +86,7 @@ where
     let chain = MixedChain::new(vec![ByRing::Standard(source), ByRing::Standard(dest)], blocks);
     let constant = ColumnEvent::Encoded {
         role: EncodedRole::Constant,
-        base2k: 8,
+        base2k,
     };
     let plan = ChainReplayPlan {
         plans: vec![
@@ -108,29 +118,29 @@ where
     });
     let mut expected = plan.allocate(&module, &chain, Rounding::Values);
     let columns = [5i64, 7, 11].map(|word| {
-        let mut col = vec_znx_alloc_zeroed::<B, Standard>(N, 1, 1);
-        B::copy_from_host(col.data_mut(), &word.to_ne_bytes().repeat(N));
+        let mut col = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
+        B::copy_from_host(col.data_mut(), &word.to_ne_bytes().repeat(n));
         col
     });
-    let check = |source: crate::RingFeed<'_, B>, word: i64| {
+    let check = |source: RingFeed<'_, B>, word: i64| {
         let ByRing::Standard((col, 0)) = source else {
             panic!("expected a Standard column")
         };
-        let mut bytes = [0; N * 8];
+        let mut bytes = vec![0; n * 8];
         B::copy_view_to_host(col.data(), &mut bytes);
-        assert_eq!(bytes.as_slice(), word.to_ne_bytes().repeat(N));
+        assert_eq!(bytes.as_slice(), word.to_ne_bytes().repeat(n));
     };
     // A refused order or an incomplete call must leave the cursors reusable.
-    let mut bindings = crate::ChainBindings::alloc(&chain);
+    let mut bindings = ChainBindings::alloc(&chain);
     let mut bad = plan.clone();
     bad.order.push(1);
     assert_eq!(
         bind_encodings(&module, &bad, &mut bindings, |_, _| panic!("invalid order reached encoder")),
-        Err(crate::VHEError::Circuit)
+        Err(VHEError::Circuit)
     );
     assert_eq!(
         bind_encodings(&module, &plan, &mut bindings, |_, _| ()),
-        Err(crate::VHEError::Circuit)
+        Err(VHEError::Circuit)
     );
     for (col, word) in columns.iter().zip([5, 7]) {
         bind_encodings(&module, &plan, &mut bindings, |_, next| {
@@ -154,7 +164,7 @@ where
             .unwrap();
         }
         for _ in 0..2 {
-            report_constant::<B, Standard>(&module, 8, &[1; N]);
+            report_constant::<B, Standard>(&module, base2k, &vec![1; n]);
         }
     };
     let fallback = |block, value| {
@@ -169,7 +179,7 @@ where
         };
         // Alternate the fallback workspace just as differently padded products do.
         for size in [2, 3, 2] {
-            assert_eq!(trace.spare_sum(&module, N, size).size(), size);
+            assert_eq!(trace.spare_sum(&module, n, size).size(), size);
         }
         for (i, word) in [first, 11].into_iter().enumerate() {
             check(ByRing::Standard((trace.saved(i).unwrap(), 0)), word);
@@ -187,7 +197,8 @@ where
         });
         check(checkpoints.feed(1, 0, &|_, _| None).unwrap(), first);
     }
-    let checkpoints: crate::ChainCheckpoints<B> = chain.checkpoints(&expected);
+    let checkpoints: ChainCheckpoints<B> = chain.checkpoints(&expected);
+    assert_refusal("a circuit chain has no such block", || checkpoints.feed(2, 0, &|_, _| None));
     drop(expected);
     let read = |b, v| Some(ByRing::Standard((vec_znx_backend_ref::<B, _>(fallback(b, v)), 0)));
     for ((block, value), word) in endpoints.into_iter().zip([7, 11, 7, 7, 11]) {
@@ -197,18 +208,18 @@ where
     // A replay can name one internal product by both value and product index. A checkpoint
     // must keep that same column alive and exclude mutation through either access path.
     let product = Circuit::<Standard>::new(
-        vec![public, value(N, 8, 1, Kind::Internal)],
+        vec![public, value(n, base2k, 1, Kind::Internal)],
         vec![operand(Role::Input, 0, 1)],
-        vec![node(vec![term(1, 0, &[(0, 1); 2])], 8, CircuitOutput::Value(1))],
+        vec![node(vec![term(1, 0, &[(0, 1); 2])], base2k, CircuitOutput::Value(1))],
     );
     let chain = MixedChain::new(vec![ByRing::Standard(product)], vec![CircuitChainBlock::new(0, vec![])]);
     let shape = RoundingShape {
-        n: N,
+        n,
         res_size: 1,
-        res_k: 8,
+        res_k: base2k,
         res_offset: 0,
-        res_base2k: 8,
-        a_base2k: 8,
+        res_base2k: base2k,
+        a_base2k: base2k,
         a_size: 2,
         idft: false,
     };
@@ -235,9 +246,9 @@ where
         });
         let ByRing::Standard(t) = &mut traces[0] else { unreachable!() };
         check(ByRing::Standard((t.saved(1).unwrap(), 0)), 5);
-        B::copy_host_to_view(t.output_mut(0).unwrap().data_mut(), &7i64.to_ne_bytes().repeat(N));
+        B::copy_host_to_view(t.output_mut(0).unwrap().data_mut(), &7i64.to_ne_bytes().repeat(n));
         check(ByRing::Standard((t.saved(1).unwrap(), 0)), 7);
-        B::copy_host_to_view(t.saved_mut(1).unwrap().data_mut(), &11i64.to_ne_bytes().repeat(N));
+        B::copy_host_to_view(t.saved_mut(1).unwrap().data_mut(), &11i64.to_ne_bytes().repeat(n));
         check(ByRing::Standard((t.output(0).unwrap(), 0)), 11);
         let held = chain.checkpoints(&traces);
         let ByRing::Standard(t) = &mut traces[0] else { unreachable!() };
@@ -249,7 +260,7 @@ where
     }
 
     let c = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Public); 2],
+        vec![value(n, base2k, 1, Kind::Public); 2],
         vec![operand(Role::Input, 0, 1), operand(Role::Key, 1, 1)],
         vec![],
     );
@@ -267,58 +278,69 @@ where
     ];
     let chain = MixedChain::new(vec![ByRing::Standard(c.clone())], blocks.to_vec());
     let traces = [0, 1].map(|_| ByRing::Standard(Trace::alloc(&module, &c, Rounding::Values)));
-    let mut bindings = crate::ChainBindings::alloc(&chain);
+    let mut bindings = ChainBindings::alloc(&chain);
     let feed = |i, col| ByRing::Standard((vec_znx_backend_ref::<B, _>(&columns[i]), col));
     let read = |b, v| Some(feed(if b == 0 { v } else { 2 }, 0));
-    let wide = vec_znx_alloc_zeroed::<B, Standard>(N, 1, 2);
-    let ci = vec_znx_alloc_zeroed::<B, ConjugateInvariant>(N, 1, 1);
+    let wide = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 2);
+    let ci = vec_znx_alloc_zeroed::<B, ConjugateInvariant>(n, 1, 1);
     let canonical = chain.resolve_feeds(&traces, &read);
     check(canonical(1, 0).unwrap(), 5);
     check(canonical(1, 1).unwrap(), 7);
+    assert_refusal("a circuit chain has no such block", || canonical(2, 0));
 
-    bindings.write(&module, 0, 0, 8, feed(0, 0)).unwrap();
+    bindings.write(&module, 0, 0, base2k, feed(0, 0)).unwrap();
     for (radix, source) in [
-        (7, feed(1, 0)),
-        (8, feed(1, 1)),
+        (base2k - 1, feed(1, 0)),
+        (base2k, feed(1, 1)),
         (
-            8,
+            base2k,
             ByRing::Standard((
-                vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(VecZnxShape::new(N, 1, 2).window_limbs(1, 1, 1)),
+                vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(VecZnxShape::new(n, 1, 2).window_limbs(1, 1, 1)),
                 0,
             )),
         ),
-        (8, ByRing::Standard((vec_znx_backend_ref::<B, _>(&wide), 0))),
-        (8, ByRing::Invariant((vec_znx_backend_ref::<B, _>(&ci), 0))),
+        (base2k, ByRing::Standard((vec_znx_backend_ref::<B, _>(&wide), 0))),
+        (base2k, ByRing::Invariant((vec_znx_backend_ref::<B, _>(&ci), 0))),
     ] {
-        assert_eq!(bindings.write(&module, 0, 0, radix, source), Err(crate::VHEError::Circuit));
+        assert_eq!(bindings.write(&module, 0, 0, radix, source), Err(VHEError::Circuit));
         check(bindings.feed(0, 0).unwrap(), 5);
     }
 
     // A view whose second limb is missing must leave even the first limb untouched.
-    let c = Circuit::<Standard>::new(vec![value(N, 8, 2, Kind::Public)], vec![operand(Role::Input, 0, 1)], vec![]);
+    let c = Circuit::<Standard>::new(
+        vec![value(n, base2k, 2, Kind::Public)],
+        vec![operand(Role::Input, 0, 1)],
+        vec![],
+    );
     let block = CircuitChainBlock::in_order(0, &c, vec![]);
     let chain = MixedChain::new(vec![ByRing::Standard(c)], vec![block]);
-    let mut bindings = crate::ChainBindings::alloc(&chain);
+    let mut bindings = ChainBindings::alloc(&chain);
     bindings
-        .write(&module, 0, 0, 8, ByRing::Standard((vec_znx_backend_ref::<B, _>(&wide), 0)))
+        .write(
+            &module,
+            0,
+            0,
+            base2k,
+            ByRing::Standard((vec_znx_backend_ref::<B, _>(&wide), 0)),
+        )
         .unwrap();
-    for shape in [VecZnxShape::new(N, 1, 2), VecZnxShape::new(N, usize::MAX, 2)] {
+    for shape in [VecZnxShape::new(n, 1, 2), VecZnxShape::new(n, usize::MAX, 2)] {
         let short = vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(shape);
         assert_eq!(
-            bindings.write(&module, 0, 0, 8, ByRing::Standard((short, 0))),
-            Err(crate::VHEError::Circuit)
+            bindings.write(&module, 0, 0, base2k, ByRing::Standard((short, 0))),
+            Err(VHEError::Circuit)
         );
         let ByRing::Standard((stored, 0)) = bindings.feed(0, 0).unwrap() else {
             unreachable!()
         };
-        let mut bytes = [0xff; N * 16];
+        let mut bytes = vec![0xff; n * 16];
         B::copy_view_to_host(stored.data(), &mut bytes);
-        assert_eq!(bytes, [0; N * 16]);
+        assert_eq!(bytes, vec![0; n * 16]);
     }
 
     // A malformed report must also preserve the entire previously retained column.
     let c = Circuit::<Standard>::new(
-        vec![value(N, 8, 2, Kind::Private { k: 8, bound: None })],
+        vec![value(n, base2k, 2, Kind::Private { k: base2k, bound: None })],
         vec![operand(Role::Plaintext, 0, 1)],
         vec![],
     );
@@ -330,15 +352,15 @@ where
         copies: vec![],
     };
     let mut trace = Trace::alloc_for_replay(&module, &c, Rounding::Values, &plan);
-    let short = vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(VecZnxShape::new(N, 1, 2));
+    let short = vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(VecZnxShape::new(n, 1, 2));
     assert_refusal("column exceeds the backing buffer", || {
         replay_run(&module, &mut trace, &plan, |_| {
             report::<B, Standard, _>(|tap| tap.column(&module, kind, &short, 0)).unwrap();
         });
     });
-    let mut bytes = [0xff; N * 16];
+    let mut bytes = vec![0xff; n * 16];
     B::copy_view_to_host(trace.saved(0).unwrap().data(), &mut bytes);
-    assert_eq!(bytes, [0; N * 16]);
+    assert_eq!(bytes, vec![0; n * 16]);
 
     // Repeated circuits share all layout metadata. Only the replay route distinguishes their positions.
     let c = Circuit::<Standard>::new(vec![private], vec![operand(Role::Plaintext, 0, 1)], vec![]);
@@ -377,11 +399,15 @@ where
 
     // Manual values belong to a specific block. The ordinary allocator still requires complete coverage.
     let manual = Circuit::<Standard>::new(
-        vec![public, value(N, 8, 1, Kind::Internal), value(N, 8, 1, Kind::Internal)],
+        vec![
+            public,
+            value(n, base2k, 1, Kind::Internal),
+            value(n, base2k, 1, Kind::Internal),
+        ],
         vec![operand(Role::Input, 0, 1)],
         vec![
             node(vec![term(1, 0, &[(0, 1)])], 0, CircuitOutput::Limbs(1)),
-            node(vec![term(1, 1, &[(1, 1); 2])], 8, CircuitOutput::Value(2)),
+            node(vec![term(1, 1, &[(1, 1); 2])], base2k, CircuitOutput::Value(2)),
         ],
     );
     let mixed = MixedChain::new(
@@ -389,12 +415,12 @@ where
         vec![block.clone(), CircuitChainBlock::in_order(1, &manual, vec![])],
     );
     let shape = RoundingShape {
-        n: N,
+        n,
         res_size: 1,
-        res_k: 8,
+        res_k: base2k,
         res_offset: 1,
-        res_base2k: 8,
-        a_base2k: 8,
+        res_base2k: base2k,
+        a_base2k: base2k,
         a_size: 2,
         idft: false,
     };
@@ -438,12 +464,12 @@ where
     assert!(second.saved(1).is_none());
 
     // A late block can require a larger module even when only a temporary column has that degree.
-    let large = Module::<B>::new((2 * N) as u64);
+    let large = Module::<B>::new((2 * n) as u64);
     let temporary = ReplayPlan {
         events: vec![
             event(ColumnEvent::MapInput(ColumnMap::SwitchDegree), None, None),
             ReplayEvent {
-                n: 2 * N,
+                n: 2 * n,
                 ..event(ColumnEvent::MapOutput(ColumnMap::SwitchDegree), None, None)
             },
         ],
@@ -471,27 +497,33 @@ where
     assert!(!ran);
 
     let input = Circuit::new(
-        vec![value(2 * N, 8, 1, Kind::Public)],
+        vec![value(2 * n, base2k, 1, Kind::Public)],
         vec![operand(Role::Plaintext, 0, 1)],
         vec![],
     );
     let big = MixedChain::new(vec![ByRing::Standard(input)], vec![CircuitChainBlock::new(0, vec![])]);
-    let mut bindings = crate::ChainBindings::alloc(&big);
-    let mut column = vec_znx_alloc_zeroed::<B, Standard>(2 * N, 1, 1);
-    let initial = 5i64.to_ne_bytes().repeat(2 * N);
+    let mut bindings = ChainBindings::alloc(&big);
+    let mut column = vec_znx_alloc_zeroed::<B, Standard>(2 * n, 1, 1);
+    let initial = 5i64.to_ne_bytes().repeat(2 * n);
     B::copy_from_host(column.data_mut(), &initial);
     bindings
-        .write(&large, 0, 0, 8, ByRing::Standard((vec_znx_backend_ref::<B, _>(&column), 0)))
+        .write(
+            &large,
+            0,
+            0,
+            base2k,
+            ByRing::Standard((vec_znx_backend_ref::<B, _>(&column), 0)),
+        )
         .unwrap();
     let plaintext = ColumnEvent::Encoded {
         role: EncodedRole::Plaintext,
-        base2k: 8,
+        base2k,
     };
     let oversized = ChainReplayPlan {
         order: vec![0],
         plans: vec![ReplayPlan {
             events: vec![ReplayEvent {
-                n: 2 * N,
+                n: 2 * n,
                 ..event(plaintext, Some(0), None)
             }],
             copies: vec![],
@@ -501,40 +533,48 @@ where
         bind_encodings(&module, &oversized, &mut bindings, |_, _| panic!(
             "unsupported degree reached encoder"
         )),
-        Err(crate::VHEError::Circuit)
+        Err(VHEError::Circuit)
     );
-    B::copy_from_host(column.data_mut(), &7i64.to_ne_bytes().repeat(2 * N));
+    B::copy_from_host(column.data_mut(), &7i64.to_ne_bytes().repeat(2 * n));
     let source = ByRing::Standard((vec_znx_backend_ref::<B, _>(&column), 0));
-    assert_eq!(bindings.write(&module, 0, 0, 8, source), Err(crate::VHEError::Circuit));
+    assert_eq!(bindings.write(&module, 0, 0, base2k, source), Err(VHEError::Circuit));
     let ByRing::Standard((stored, _)) = bindings.feed(0, 0).unwrap() else {
         unreachable!()
     };
-    let mut bytes = [0xff; N * 16];
+    let mut bytes = vec![0xff; n * 16];
     B::copy_view_to_host(stored.data(), &mut bytes);
     assert_eq!(bytes.as_slice(), initial);
 
     // A different generator is a schedule error even when the draw has the expected shape.
     let sample = value(
-        N,
-        8,
+        n,
+        base2k,
         1,
         Kind::Sampled {
             prng: PRNGId::Poseidon2,
             eta: 3,
-            k: 8,
+            k: base2k,
         },
     );
     let draw = Circuit::<Standard>::new(vec![sample], vec![operand(Role::Noise, 0, 1)], vec![]);
     let sampled = ReplayPlan {
-        events: vec![event(ColumnEvent::Sample { base2k: 8, k: 8, eta: 3 }, Some(0), None)],
+        events: vec![event(
+            ColumnEvent::Sample {
+                base2k,
+                k: base2k,
+                eta: 3,
+            },
+            Some(0),
+            None,
+        )],
         copies: vec![],
     };
     let mut ran = false;
     let prng = "a sampled value is not drawn under the PRNG of the module";
     let mut trace = Trace::alloc_for_replay(&module, &draw, Rounding::Values, &sampled);
     assert_refusal(prng, || replay_run(&module, &mut trace, &sampled, |_| ran = true));
-    let mut legacy = Trace::alloc(&module, &draw, Rounding::Values);
-    assert_refusal(prng, || trace_run(&module, &mut legacy, &[], |_| ran = true));
+    let mut scheduled = Trace::alloc(&module, &draw, Rounding::Values);
+    assert_refusal(prng, || trace_run(&module, &mut scheduled, &[], |_| ran = true));
     let last = CircuitChainBlock::in_order(1, &draw, vec![]);
     let chain = MixedChain::new(vec![ByRing::Standard(c), ByRing::Standard(draw)], vec![block, last]);
     let plan = ChainReplayPlan {
@@ -556,12 +596,12 @@ where
     // and its local plan agree with each other, but no longer with the source.
     let circuit = |degrees: [usize; 2]| {
         Circuit::<Standard>::new(
-            degrees.map(|n| value(n, 8, 1, Kind::Public)).to_vec(),
+            degrees.map(|n| value(n, base2k, 1, Kind::Public)).to_vec(),
             vec![operand(Role::Input, 0, 1), operand(Role::Input, 1, 1)],
             vec![],
         )
     };
-    let (src, dst) = ([N, N / 2], [N / 4, N / 8]);
+    let (src, dst) = ([n, n / 2], [n / 4, n / 8]);
     let map = ColumnMap::SwitchDegree;
     let connected = |to: [usize; 2]| {
         MixedChain::new(
@@ -630,8 +670,8 @@ where
     assert_refusal("unexpected replay map destination", || {
         replay_run(&module, t, &a.plans[1], |_| ran = true);
     });
-    std::mem::swap(&mut left[1], &mut right[1]);
-    std::mem::swap(&mut a.plans[1], &mut b.plans[1]);
+    swap(&mut left[1], &mut right[1]);
+    swap(&mut a.plans[1], &mut b.plans[1]);
     assert_refusal("wrong replay map route", || a.allocate(&module, &chain, Rounding::Values));
     assert_refusal("mixed replay allocations", || {
         replay_chain(&module, &mut left, &a, |_| ran = true)
@@ -644,33 +684,47 @@ where
 }
 
 /// Reject incomplete, mismatched and aliased schedules before the first write.
-pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZnxDftImpl + 'static>() {
-    let m = Module::<B>::new(N as u64);
+pub fn test_replay_coverage<B>(params: &TestParams)
+where
+    B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZnxDftImpl + HalVecZnxDftImpl<ConjugateInvariant> + 'static,
+{
+    let (n, base2k) = (params.size / 2, params.base2k);
+    let event = events_at(n);
+    let m = Module::<B>::new(n as u64);
     let c = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Public); 3],
+        vec![value(n, base2k, 1, Kind::Public); 3],
         vec![operand(Role::Input, 0, 1), operand(Role::Output, 1, 2)],
         (1..=2)
-            .map(|v| node(vec![term(1, 0, &[(0, 1); 2])], 8, CircuitOutput::Value(v)))
+            .map(|v| node(vec![term(1, 0, &[(0, 1); 2])], base2k, CircuitOutput::Value(v)))
             .collect(),
     );
     let shape = RoundingShape {
-        n: N,
+        n,
         res_size: 1,
-        res_k: 8,
+        res_k: base2k,
         res_offset: 0,
-        res_base2k: 8,
-        a_base2k: 8,
+        res_base2k: base2k,
+        a_base2k: base2k,
         a_size: 2,
         idft: false,
     };
     for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
-        let mut legacy = Trace::alloc(&m, &c, kept);
+        let mut scheduled = Trace::alloc(&m, &c, kept);
         for bad in [
-            RoundingShape { res_k: 7, ..shape },
-            RoundingShape { n: N / 2, ..shape },
+            RoundingShape {
+                res_k: base2k - 1,
+                ..shape
+            },
+            RoundingShape { n: n / 2, ..shape },
             RoundingShape { res_size: 2, ..shape },
-            RoundingShape { res_base2k: 9, ..shape },
-            RoundingShape { a_base2k: 7, ..shape },
+            RoundingShape {
+                res_base2k: base2k + 1,
+                ..shape
+            },
+            RoundingShape {
+                a_base2k: base2k - 1,
+                ..shape
+            },
         ] {
             let error = if bad.a_base2k != shape.a_base2k {
                 "wrong raw replay accumulator"
@@ -678,7 +732,7 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
                 "wrong replay rounding target"
             };
             assert_refusal(error, || {
-                trace_run(&m, &mut legacy, &[Some(0), Some(1)], |_| {
+                trace_run(&m, &mut scheduled, &[Some(0), Some(1)], |_| {
                     report::<B, Standard, _>(|tap| {
                         tap.witness(&m, &bad);
                     })
@@ -691,9 +745,9 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
     // A one-limb input can carry a scalar at a different radix, or occupy a window
     // of a padded input. Neither case allows an unaccounted change of weight.
     let linear = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Public), value(N, 8, 1, Kind::Internal)],
+        vec![value(n, base2k, 1, Kind::Public), value(n, base2k, 1, Kind::Internal)],
         vec![operand(Role::Input, 0, 1)],
-        vec![node(vec![term(1, 0, &[(0, 1)])], 8, CircuitOutput::Value(1))],
+        vec![node(vec![term(1, 0, &[(0, 1)])], base2k, CircuitOutput::Value(1))],
     );
     let normalize = |kind: fn(RoundingShape) -> ColumnEvent, a_base2k, a_size, res_offset| {
         let s = RoundingShape {
@@ -709,55 +763,62 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
         Trace::alloc_for_replay(&m, &linear, Rounding::Values, &plan)
     };
     for kind in [ColumnEvent::Normalize, ColumnEvent::Round] {
-        normalize(kind, 8, 1, 0);
-        normalize(kind, 8, 2, 8);
-        for (radix, size, offset) in [(8, 1, 1), (8, 1, 8), (8, 2, -8), (7, 1, 0)] {
+        normalize(kind, base2k, 1, 0);
+        normalize(kind, base2k, 2, base2k as i64);
+        for (radix, size, offset) in [
+            (base2k, 1, 1),
+            (base2k, 1, base2k as i64),
+            (base2k, 2, -(base2k as i64)),
+            (base2k - 1, 1, 0),
+        ] {
             assert_refusal("wrong replay rounding target", || normalize(kind, radix, size, offset));
         }
     }
-    normalize(ColumnEvent::Normalize, 7, 1, -1);
-    assert_refusal("wrong replay rounding target", || normalize(ColumnEvent::Round, 7, 1, -1));
+    normalize(ColumnEvent::Normalize, base2k - 1, 1, -1);
+    assert_refusal("wrong replay rounding target", || {
+        normalize(ColumnEvent::Round, base2k - 1, 1, -1)
+    });
 
     // The low limb can break a tie. A direct window may omit limbs outside the
     // window, and a temporary can have extra zero limbs after the window.
-    let digits = |factor: crate::CircuitFactor, size, source| {
+    let digits = |factor: CircuitFactor, size, source| {
         let mut read = term(1, 0, &[(0, 1)]);
         read.factors[0] = factor;
         let circuit = Circuit::<Standard>::new(
             vec![
-                value(N, 8, 2, Kind::Public),
-                value(N, 8, 2, Kind::Public),
-                value(N, 8, 1, Kind::Internal),
+                value(n, base2k, 2, Kind::Public),
+                value(n, base2k, 2, Kind::Public),
+                value(n, base2k, 1, Kind::Internal),
             ],
             vec![operand(Role::Input, 0, 1), operand(Role::Output, 1, 1)],
             vec![
                 node(vec![term(-1, 0, &[(0, 1)])], 0, CircuitOutput::Limbs(1)),
-                node(vec![read], 8, CircuitOutput::Digits(2)),
+                node(vec![read], base2k, CircuitOutput::Digits(2)),
             ],
         );
         let plan = ReplayPlan {
             events: vec![
                 ReplayEvent {
                     size,
-                    ..event(ColumnEvent::DecomposeInput { base2k: 8, k: 8 }, source, None)
+                    ..event(ColumnEvent::DecomposeInput { base2k, k: base2k }, source, None)
                 },
-                event(ColumnEvent::Digits { base2k: 8, k: 8 }, Some(2), None),
+                event(ColumnEvent::Digits { base2k, k: base2k }, Some(2), None),
             ],
             copies: vec![],
         };
         Trace::alloc_for_replay(&m, &circuit, Rounding::Values, &plan)
     };
-    let full = crate::CircuitFactor::new(0);
+    let full = CircuitFactor::new(0);
     digits(full, 2, None);
     digits(full, 3, None);
     digits(full.limbs(1, 1), 1, None);
-    digits(crate::CircuitFactor::new(1), 2, Some(1));
+    digits(CircuitFactor::new(1), 2, Some(1));
     assert_refusal("wrong replay decomposition source", || digits(full, 1, None));
     assert_refusal("wrong replay decomposition source", || digits(full, 2, Some(1)));
 
     // An empty limb sum is a valid writer, but has no linear normalization to replay.
     let empty = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Internal)],
+        vec![value(n, base2k, 1, Kind::Internal)],
         vec![],
         vec![node(vec![], 0, CircuitOutput::Limbs(0))],
     );
@@ -770,20 +831,20 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
     });
 
     let sample = value(
-        N,
-        8,
+        n,
+        base2k,
         1,
         Kind::Sampled {
             prng: m.prng(),
             eta: 3,
-            k: 8,
+            k: base2k,
         },
     );
     let draw = Circuit::<Standard>::new(vec![sample], vec![operand(Role::Noise, 0, 1)], vec![]);
-    let mut legacy = Trace::alloc(&m, &draw, Rounding::Values);
-    let big = Module::<B>::new((2 * N) as u64);
+    let mut scheduled = Trace::alloc(&m, &draw, Rounding::Values);
+    let big = Module::<B>::new((2 * n) as u64);
     let mut second = sample;
-    second.layout.n = 2 * N;
+    second.layout.n = 2 * n;
     let draws = Circuit::<Standard>::new(
         vec![sample, second],
         vec![operand(Role::Noise, 0, 1), operand(Role::Noise, 1, 1)],
@@ -804,31 +865,31 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
             .unwrap();
         });
     };
-    sample(&mut legacy, (N, 1), 8, 8, 3, &first);
+    sample(&mut scheduled, (n, 1), base2k, base2k, 3, &first);
     for (shape, radix, k, eta) in [
-        ((N, 1), 8, 8, 1),
-        ((N, 1), 8, 7, 3),
-        ((N, 1), 9, 8, 3),
-        ((N / 2, 1), 8, 8, 3),
-        ((N, 2), 8, 8, 3),
+        ((n, 1), base2k, base2k, 1),
+        ((n, 1), base2k, base2k - 1, 3),
+        ((n, 1), base2k + 1, base2k, 3),
+        ((n / 2, 1), base2k, base2k, 3),
+        ((n, 2), base2k, base2k, 3),
     ] {
-        assert_refusal("wrong replay sample", || sample(&mut legacy, shape, radix, k, eta, &next));
-        assert!(legacy.seeds()[0].as_bytes() == first.as_bytes());
+        assert_refusal("wrong replay sample", || sample(&mut scheduled, shape, radix, k, eta, &next));
+        assert!(scheduled.seeds()[0].as_bytes() == first.as_bytes());
     }
     for (noise, error) in [
         (Noise::Gaussian { sigma: 3.2 }, "unexpected replay noise distribution"),
         (Noise::CenteredBinomial { eta: 3 }, "unexpected replay sample"),
     ] {
         assert_refusal(error, || {
-            trace_run(&m, &mut legacy, &[], |_| {
+            trace_run(&m, &mut scheduled, &[], |_| {
                 report::<B, Standard, _>(|tap| {
-                    tap.sampled(&m, (N, 1), 8, 8, Noise::CenteredBinomial { eta: 3 }, &first);
-                    tap.sampled(&m, (N, 1), 8, 8, noise, &next);
+                    tap.sampled(&m, (n, 1), base2k, base2k, Noise::CenteredBinomial { eta: 3 }, &first);
+                    tap.sampled(&m, (n, 1), base2k, base2k, noise, &next);
                 })
                 .unwrap();
             })
         });
-        assert!(legacy.seeds()[0].as_bytes() == first.as_bytes());
+        assert!(scheduled.seeds()[0].as_bytes() == first.as_bytes());
     }
 
     let plan = ReplayPlan {
@@ -849,7 +910,7 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
     assert_eq!(trace.sum_offset(1), 0);
     assert!(trace.sum(2).is_none() && trace.sum_mut(2).is_none());
     assert_refusal("the trace has no such node with a product", || trace.sum_offset(2));
-    let output = vec_znx_alloc_zeroed::<B, Standard>(N, 1, 1);
+    let output = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
     // A valid plan still requires the live run to deliver its events, in order.
     assert_refusal("the run does not take the steps of the traced run", || {
         replay_run(&m, &mut trace, &plan, |_| ())
@@ -868,7 +929,7 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
                 let Some(TapWitness::Sum(mut a, _)) = tap.witness(&m, &shape) else {
                     panic!()
                 };
-                B::copy_host_to_view(a.data_mut(), &vec![word; B::vec_znx_big_bytes_of(N, 1, 2)]);
+                B::copy_host_to_view(a.data_mut(), &vec![word; B::vec_znx_big_bytes_of(n, 1, 2)]);
                 drop(a);
                 tap.column(&m, ColumnEvent::Round(shape), &vec_znx_backend_ref::<B, _>(&output), 0);
             })
@@ -882,7 +943,7 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
             replay_run(&m, &mut trace, &bad, |_| ran = true)
         });
         assert!(!ran);
-        let mut bytes = vec![0; B::vec_znx_big_bytes_of(N, 1, 2)];
+        let mut bytes = vec![0; B::vec_znx_big_bytes_of(n, 1, 2)];
         B::copy_view_to_host(trace.sum(1).unwrap().data(), &mut bytes);
         assert!(bytes.iter().all(|&x| x == 7));
     };
@@ -910,7 +971,7 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
         refuse(bad, error);
     }
     let local = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Private { k: 8, bound: None })],
+        vec![value(n, base2k, 1, Kind::Private { k: base2k, bound: None })],
         vec![operand(Role::Plaintext, 0, 1)],
         vec![],
     );
@@ -934,13 +995,13 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
     let invalid = "invalid replay event layout";
     check_events(
         vec![ReplayEvent {
-            n: 2 * poulpy_hal::layouts::MAX_RING_DEGREE as usize,
-            ..event(ColumnEvent::Limbs { base2k: 8 }, None, None)
+            n: 2 * MAX_RING_DEGREE as usize,
+            ..event(ColumnEvent::Limbs { base2k }, None, None)
         }],
         Some((invalid, invalid)),
     );
     let invalid = "invalid replay digit decomposition";
-    for (base2k, k) in [(0, 8), (8, 0), (8, 9)] {
+    for (base2k, k) in [(0, base2k), (base2k, 0), (base2k, base2k + 1)] {
         check_events(
             vec![
                 event(ColumnEvent::DecomposeInput { base2k, k }, None, None),
@@ -966,21 +1027,44 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
         Some(("missing replay map destination", "incomplete replay routing")),
     );
     check_events(
-        vec![input(map), ReplayEvent { n: N / 2, ..dest(map) }],
+        vec![input(map), ReplayEvent { n: n / 2, ..dest(map) }],
         Some((invalid, invalid)),
     );
-    check_events(vec![ReplayEvent { n: N / 2, ..input(map) }, dest(map)], None);
+    check_events(vec![input(map), dest(map)], Some((invalid, invalid)));
+    check_events(vec![input(ColumnMap::Identity), dest(ColumnMap::Identity)], None);
+    check_events(
+        vec![
+            ReplayEvent {
+                n: n / 2,
+                ..input(ColumnMap::Identity)
+            },
+            dest(ColumnMap::Identity),
+        ],
+        Some((invalid, invalid)),
+    );
+    check_events(vec![ReplayEvent { n: n / 2, ..input(map) }, dest(map)], None);
     for map in [ColumnMap::EmbedCI, ColumnMap::RelativeTrace] {
         check_events(vec![input(map), dest(map)], Some((invalid, invalid)));
+        check_events(vec![input(ColumnMap::Identity), dest(ColumnMap::Identity)], None);
+        check_events(
+            vec![
+                ReplayEvent {
+                    n: n / 2,
+                    ..input(ColumnMap::Identity)
+                },
+                dest(ColumnMap::Identity),
+            ],
+            Some((invalid, invalid)),
+        );
     }
 
     // Each retained value names a value of the circuit, once, at its layout and of its kind.
     let retained = |kind, value| event(kind, Some(value), None);
-    let kind = ColumnEvent::Private { base2k: 8, k: 8 };
+    let kind = ColumnEvent::Private { base2k, k: base2k };
     for (events, error) in [
         (vec![retained(ColumnEvent::Ternary, 0)], "invalid ternary scalar"),
         (
-            vec![retained(ColumnEvent::Private { base2k: 8, k: 9 }, 0)],
+            vec![retained(ColumnEvent::Private { base2k, k: base2k + 1 }, 0)],
             "wrong private operand",
         ),
         (vec![retained(kind, 0), retained(kind, 0)], "duplicate retained column"),
@@ -996,7 +1080,7 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
             vec![retained(
                 ColumnEvent::Encoded {
                     role: EncodedRole::Plaintext,
-                    base2k: 8,
+                    base2k,
                 },
                 0,
             )],
@@ -1005,29 +1089,37 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
         (vec![event(kind, None, None)], "missing private operand"),
         (vec![event(ColumnEvent::Ternary, None, None)], "missing private scalar"),
         (
-            vec![retained(ColumnEvent::Limbs { base2k: 8 }, 0)],
+            vec![retained(ColumnEvent::Limbs { base2k }, 0)],
             "missing replay column writer",
         ),
         (
-            vec![event(ColumnEvent::Digits { base2k: 8, k: 8 }, None, None)],
+            vec![event(ColumnEvent::Digits { base2k, k: base2k }, None, None)],
             "missing replay decomposition input",
         ),
         (
-            vec![event(ColumnEvent::Sample { base2k: 8, k: 8, eta: 3 }, None, None)],
+            vec![event(
+                ColumnEvent::Sample {
+                    base2k,
+                    k: base2k,
+                    eta: 3,
+                },
+                None,
+                None,
+            )],
             "unexpected replay sample",
         ),
     ] {
         check_events(events, Some((error, error)));
     }
     let constant = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Public)],
+        vec![value(n, base2k, 1, Kind::Public)],
         vec![operand(Role::Constant, 0, 1)],
         vec![],
     );
     let encoded = event(
         ColumnEvent::Encoded {
             role: EncodedRole::Constant,
-            base2k: 8,
+            base2k,
         },
         Some(0),
         None,
@@ -1040,14 +1132,11 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
         Trace::alloc_for_replay(&m, &constant, Rounding::Values, &declared)
     });
     // A product output is neither limbs nor digits, and an input has no writer to round.
-    let decompose = event(ColumnEvent::DecomposeInput { base2k: 8, k: 8 }, None, None);
+    let decompose = event(ColumnEvent::DecomposeInput { base2k, k: base2k }, None, None);
     for (events, error) in [
+        (vec![retained(ColumnEvent::Limbs { base2k }, 1)], "wrong replay column kind"),
         (
-            vec![retained(ColumnEvent::Limbs { base2k: 8 }, 1)],
-            "wrong replay column kind",
-        ),
-        (
-            vec![decompose, retained(ColumnEvent::Digits { base2k: 8, k: 8 }, 1)],
+            vec![decompose, retained(ColumnEvent::Digits { base2k, k: base2k }, 1)],
             "wrong replay column kind",
         ),
         (
@@ -1060,13 +1149,13 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
     }
     let twice = Circuit::<Standard>::new(
         vec![
-            value(N, 8, 1, Kind::Public),
-            value(N, 8, 1, Kind::Internal),
-            value(N, 8, 1, Kind::Internal),
+            value(n, base2k, 1, Kind::Public),
+            value(n, base2k, 1, Kind::Internal),
+            value(n, base2k, 1, Kind::Internal),
         ],
         vec![operand(Role::Input, 0, 1)],
         (1..=2)
-            .map(|v| node(vec![term(1, 0, &[(0, 1)])], 8, CircuitOutput::Value(v)))
+            .map(|v| node(vec![term(1, 0, &[(0, 1)])], base2k, CircuitOutput::Value(v)))
             .collect(),
     );
     let linear = ColumnEvent::Normalize(RoundingShape { a_size: 1, ..shape });
@@ -1079,16 +1168,23 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
     });
     // The quotient of a node without an output takes the radix of what the node reads.
     let zero = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Public)],
+        vec![value(n, base2k, 1, Kind::Public)],
         vec![operand(Role::Input, 0, 1)],
-        vec![node(vec![term(1, 0, &[(0, 1); 2])], 8, CircuitOutput::Zero)],
+        vec![node(vec![term(1, 0, &[(0, 1); 2])], base2k, CircuitOutput::Zero)],
     );
     let radix = ReplayPlan {
-        events: vec![event(
-            ColumnEvent::Round(RoundingShape { res_base2k: 9, ..shape }),
-            None,
-            Some(0),
-        )],
+        events: vec![ReplayEvent {
+            size: 2,
+            ..event(
+                ColumnEvent::Round(RoundingShape {
+                    res_base2k: base2k - 1,
+                    res_size: 2,
+                    ..shape
+                }),
+                None,
+                Some(0),
+            )
+        }],
         copies: vec![],
     };
     assert_refusal("wrong replay quotient layout", || {
@@ -1109,9 +1205,9 @@ pub fn test_replay_coverage<B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZ
     }
 }
 
-/// A run that leaves its schedule is refused before it writes its trace, and before it resets any trace when the
-/// schedule, the blocks or the route differ from those of the allocation.
-pub fn test_replay_refusals<B>()
+/// A schedule, block or route mismatch fails before reset. A wrong first event leaves the
+/// saved columns unchanged. A failure at a later event can leave earlier writes in place.
+pub fn test_replay_refusals<B>(params: &TestParams)
 where
     B: Backend<ZnxWord = i64>
         + HalModuleImpl
@@ -1121,21 +1217,23 @@ where
         + HalVecZnxDftImpl<ConjugateInvariant>
         + 'static,
 {
-    let m = Module::<B>::new(N as u64);
+    let (n, base2k) = (params.size / 2, params.base2k);
+    let event = events_at(n);
+    let m = Module::<B>::new(n as u64);
     let c = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Public); 3],
+        vec![value(n, base2k, 1, Kind::Public); 3],
         vec![operand(Role::Input, 0, 1), operand(Role::Output, 1, 2)],
         (1..=2)
-            .map(|v| node(vec![term(1, 0, &[(0, 1); 2])], 8, CircuitOutput::Value(v)))
+            .map(|v| node(vec![term(1, 0, &[(0, 1); 2])], base2k, CircuitOutput::Value(v)))
             .collect(),
     );
     let shape = RoundingShape {
-        n: N,
+        n,
         res_size: 1,
-        res_k: 8,
+        res_k: base2k,
         res_offset: 0,
-        res_base2k: 8,
-        a_base2k: 8,
+        res_base2k: base2k,
+        a_base2k: base2k,
         a_size: 2,
         idft: false,
     };
@@ -1144,7 +1242,7 @@ where
         events: (0..2).map(|p| event(ColumnEvent::Round(shape), None, Some(p))).collect(),
         copies: vec![],
     };
-    let big = B::vec_znx_big_bytes_of(N, 1, 2);
+    let big = B::vec_znx_big_bytes_of(n, 1, 2);
     let fill = |trace: &mut Trace<B>| {
         for p in 0..2 {
             B::copy_host_to_view(trace.sum_mut(p).unwrap().data_mut(), &vec![7; big]);
@@ -1157,31 +1255,31 @@ where
             bytes.iter().all(|&x| x == 7)
         })
     };
-    let mut legacy = Trace::alloc(&m, &c, Rounding::Sum);
+    let mut scheduled = Trace::alloc(&m, &c, Rounding::Sum);
     let mut replayed = Trace::alloc_for_replay(&m, &c, Rounding::Sum, &plan);
-    fill(&mut legacy);
+    fill(&mut scheduled);
     fill(&mut replayed);
     // Mark both traces so that a reset is observable even if the run never starts.
-    legacy.progress.remaining = 5;
+    scheduled.progress.remaining = 5;
     replayed.progress.remaining = 5;
     let mut ran = false;
     for bad in [&[Some(1), Some(0)][..], &[Some(0)], &[Some(0), None, Some(1), Some(2)]] {
-        assert_refusal("invalid legacy replay schedule", || {
-            trace_run(&m, &mut legacy, bad, |_| ran = true)
+        assert_refusal("invalid rounding schedule", || {
+            trace_run(&m, &mut scheduled, bad, |_| ran = true)
         });
     }
-    assert_refusal("invalid legacy replay schedule", || {
+    assert_refusal("invalid rounding schedule", || {
         trace_run(&m, &mut replayed, &rounds, |_| ran = true)
     });
-    assert_eq!((legacy.progress.remaining, replayed.progress.remaining), (5, 5));
+    assert_eq!((scheduled.progress.remaining, replayed.progress.remaining), (5, 5));
     assert!(!ran);
 
-    // The legacy schedule names no shape, so the tap checks each rounding against its node and its request.
-    let output = vec_znx_alloc_zeroed::<B, Standard>(N, 1, 1);
-    let wide = vec_znx_alloc_zeroed::<B, Standard>(N, 1, 2);
+    // The rounding schedule names no shape, so the tap checks each rounding against its node and its request.
+    let output = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
+    let wide = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 2);
     let (output, wide) = (vec_znx_backend_ref::<B, _>(&output), vec_znx_backend_ref::<B, _>(&wide));
     let shifted = RoundingShape {
-        res_offset: 8,
+        res_offset: base2k as i64,
         a_size: 3,
         ..shape
     };
@@ -1193,18 +1291,18 @@ where
         }
         assert!(filled(trace));
     };
-    refused(&mut legacy, None, "wrong rounding result layout", &|tap| {
+    refused(&mut scheduled, None, "wrong rounding result layout", &|tap| {
         tap.column(&m, ColumnEvent::Round(shape), &wide, 0)
     });
-    refused(&mut legacy, None, "rounding differs from its witness request", &|tap| {
+    refused(&mut scheduled, None, "rounding differs from its witness request", &|tap| {
         tap.witness(&m, &shape);
         tap.column(&m, ColumnEvent::Round(RoundingShape { a_size: 3, ..shape }), &output, 0);
     });
     let offset = "the trace sum offset differs from the numeric rounding offset";
-    refused(&mut legacy, None, offset, &|tap| {
+    refused(&mut scheduled, None, offset, &|tap| {
         tap.witness(&m, &shifted);
     });
-    refused(&mut legacy, None, offset, &|tap| {
+    refused(&mut scheduled, None, offset, &|tap| {
         tap.column(&m, ColumnEvent::Round(shifted), &output, 0)
     });
     refused(&mut replayed, Some(&plan), "duplicate rounding witness", &|tap| {
@@ -1219,9 +1317,9 @@ where
     });
 
     // A chain checks its blocks and its route before it resets any trace, and the ring of each report.
-    let kind = ColumnEvent::Private { base2k: 8, k: 8 };
+    let kind = ColumnEvent::Private { base2k, k: base2k };
     let local = Circuit::<Standard>::new(
-        vec![value(N, 8, 1, Kind::Private { k: 8, bound: None })],
+        vec![value(n, base2k, 1, Kind::Private { k: base2k, bound: None })],
         vec![operand(Role::Plaintext, 0, 1)],
         vec![],
     );
@@ -1236,7 +1334,7 @@ where
         order: vec![0, 1],
     };
     let mut traces = plan.allocate(&m, &chain, Rounding::Values);
-    let word = 9i64.to_ne_bytes().repeat(N);
+    let word = 9i64.to_ne_bytes().repeat(n);
     for trace in &mut traces {
         let ByRing::Standard(t) = trace else { unreachable!() };
         B::copy_host_to_view(t.saved_mut(0).unwrap().data_mut(), &word);
@@ -1265,7 +1363,7 @@ where
         assert_eq!(t.progress.remaining, 1);
     }
     assert_refusal("missing mixed replay event", || replay_chain(&m, &mut traces, &plan, |_| ()));
-    let ci = vec_znx_alloc_zeroed::<B, ConjugateInvariant>(N, 1, 1);
+    let ci = vec_znx_alloc_zeroed::<B, ConjugateInvariant>(n, 1, 1);
     let ci = vec_znx_backend_ref::<B, _>(&ci);
     let seed = m.source([0x17; 32]).new_private_seed();
     let mut invariant = |run: &dyn Fn(&mut dyn Tap<B, ConjugateInvariant>)| {
@@ -1274,14 +1372,14 @@ where
         });
     };
     invariant(&|tap| tap.column(&m, kind, &ci, 0));
-    invariant(&|tap| tap.host_column(&m, kind, N, &|_| 1));
+    invariant(&|tap| tap.host_column(&m, kind, n, &|_| 1));
     invariant(&|tap| {
         tap.witness(&m, &shape);
     });
-    invariant(&|tap| tap.sampled(&m, (N, 1), 8, 8, Noise::CenteredBinomial { eta: 3 }, &seed));
+    invariant(&|tap| tap.sampled(&m, (n, 1), base2k, base2k, Noise::CenteredBinomial { eta: 3 }, &seed));
     assert_refusal("wrong replay ring", || {
         replay_chain(&m, &mut traces, &plan, |_| {
-            report_constant::<B, ConjugateInvariant>(&m, 8, &[1; N])
+            report_constant::<B, ConjugateInvariant>(&m, base2k, &vec![1; n])
         })
     });
     assert!(kept(&traces));
@@ -1317,13 +1415,4 @@ where
             }
         })
     });
-}
-
-/// Mutates a retained column for a negative proof test.
-pub fn corrupt_saved<BE: Backend, Rg: poulpy_hal::layouts::Ring>(
-    trace: &mut crate::Trace<BE, Rg>,
-    value: usize,
-    corrupt: impl FnOnce(&mut poulpy_hal::layouts::VecZnxBackendMut<'_, BE, Rg>),
-) {
-    corrupt(&mut trace.saved_mut(value).expect("retained replay value"));
 }

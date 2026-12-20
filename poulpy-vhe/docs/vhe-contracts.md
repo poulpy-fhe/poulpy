@@ -20,7 +20,9 @@ Each proof system defines its own bytes and proves the same arithmetic for the s
 
 `BE` is the arithmetic backend holding the values and `Rg` their ring. Commitment size queries
 take a module and column layouts. Their traits omit `Rg` so callers can size the buffers before
-they have a view of the columns. A proof backend implements
+they have a view of the columns. Commitment and anchor verification queries cover both rings and
+every admissible law on the supplied nonempty list of layouts. Session and proof verification
+queries take the prepared circuits of the chain in order. A proof backend implements
 `VHEProofImpl` for every arithmetic backend it serves, generically where it can. Both are on the host or on a
 device, and need not be the same one: a proof backend takes values where `BE` holds them, through backend views,
 and only proofs and anchors are host bytes.
@@ -101,18 +103,20 @@ The columns of a key or of a constant are all public or all anchored. The anchor
 anchors, in the order of its operands: the `a`-th is anchor `a`. A circuit holds no data: a constant is an
 operand, which the verifier holds or has an anchor to.
 
-Nodes write internal values and columns of outputs only. A proof system reads kinds and never roles, and
-addresses values by index. Roles are part of a circuit's encoding, so of its digest.
+Nodes write internal values and columns of outputs only. A proof system addresses values
+by index and consults the operand role during preparation. In particular, a public `Constant`
+can contain an unnormalized integer polynomial, with coefficient magnitude up to `2^63`.
+The circuit determines this exception and the chain determines which other public values
+come from wires. Roles participate in the circuit digest.
 
 ## Chains
 
 The statement of a proof is a `CircuitChain`: a graph of blocks, each one assignment of a circuit of the chain, as
 the computation being proven produced it, given in an order in which a block comes after every block it reads. A
 wire supplies a public column from an earlier block to a public column with no other producer.
-Every wire names the block that produced or first supplied the value. An identity destination aliases
-its source and cannot start another wire. A coefficient map produces a new value that can start a wire.
-Keys and constants are shared separately. Identity wires preserve the layout. Mapped wires preserve
-the radix, adjust the limb count and apply the coefficient map between compatible rings and degrees.
+A `CircuitChain` wire preserves the ring, layout and value. It names the original producer
+or supplier. A destination cannot start another wire. Keys and constants are shared separately.
+Wire order participates in the statement encoding, even for independent wires.
 
 The verifier supplies a forwarded public input once, at its source block. The chain records that
 source automatically, so declaring it with `CircuitChainBlock::external_inputs` gives the same
@@ -120,15 +124,18 @@ encoding. A computed output passed along a wire stays internal unless explicitly
 `external_inputs`, which refuses a value no wire exports. The verifier never supplies the destination of a wire.
 
 The generic proof operations take `CircuitChain`. The experimental `MixedChain` supports replay
-and verifier bindings across rings. Construction rejects blocks with coins.
+and verifier bindings across rings, including coefficient maps. A map produces a new value
+which can itself be the source of a wire. Mixed chains reject blocks with coins and have no
+generic proof operation.
 `MixedChain::resolve_feeds` and `MixedChain::checkpoints` take one trace per block in chain order.
 They check the ring, circuit and any recorded replay position before resolving a feed, including for repeated circuits.
 Routed traces must form one complete set from the same allocation, as for `replay_chain`.
 The chain must match the validated block descriptions, including wire maps and shared operand names.
 An independently built chain with equal blocks and circuits is valid.
-`ChainBindings::write` returns `VHEError::Circuit` before copying if a source column exceeds its backing storage or the module cannot serve its degree.
-`bind_encodings` checks the schedule and each declaration's destination and degree before calling the encoder.
-It reuses one cursor per block and one marker per distinct binding, including across failed calls.
+Mixed verifier setup reports binding and declaration errors as `VHEError::Circuit`.
+`ChainBindings::write` checks the endpoint, source and physical storage before copying.
+`bind_encodings` validates the schedule and destinations before invoking the encoder. A later
+declaration can fail after earlier writes. Discard the bindings on error.
 
 The evaluation keys, the constants and the secret keys are the chain's. A block names those its circuit reads,
 one per operand of that role and none twice (`CircuitChainBlock::keys`, `constants`, `secrets`): a block has only
@@ -172,9 +179,10 @@ column. For `Rounding::Carry` its carry, which `vhe_session_feed_carry` gives it
 a column of a `VecZnx` for the quotient and, when the rounding drops bits, one for the remainder; for
 `Rounding::Values` nothing. When the block lacks nothing it is complete: the prover proves it, absorbing the proof
 of the blocks before, and the session waits for the values of the next. It may absorb that proof while it waits.
-The proof of the blocks up to one carries to the next the values a later block still takes, which
-`CircuitChain::live` names: a session keeps a value until the last block that takes it is complete, and the proof
-of a chain is one proof whatever its wires. `ProverSession::pending` names the values the session waits
+`CircuitChain::live` names only the wire sources a later block still needs. A session must
+also retain shared public keys and constants for later uses, and account for anchored values
+from the openings. The session arena query covers any per-session copies of these columns.
+`ProverSession::pending` names the values the session waits
 for, and `ProverSession::pending_accumulators` and `ProverSession::pending_carries` the nodes whose accumulator or
 carry it waits for. A column supplied through a window contributes only its visible coefficients and limbs,
 in logical order. A refused feed leaves the block and its pending columns unchanged.
@@ -184,8 +192,10 @@ depend on the order the values of a block arrived in.
 
 The prover may run on another device than the arithmetic. Feeding moves a column there and returns once the move
 is queued, without a host copy where the two backends have a direct path, and `vhe_session_finish` alone waits.
-`ProverSession::accept`, `accept_sampled`, `accept_accumulator`, `accept_padded_accumulator`, `accept_carry` and `assert_complete` hold the
-bookkeeping and the refusals every proof system shares.
+A successful `accept*` returning `true` has already advanced the session. Finalize the just-fed
+block and then use `drain_complete` to finalize any following blocks without pending feeds.
+Also drain such blocks at session opening. Safe callers can mutate session state or replace
+the arena. A backend must independently establish storage validity before unsafe access.
 
 ## Traces
 
@@ -206,11 +216,11 @@ Every remaining internal or sampled value that the session needs is computed on 
 value before it, by the kernel that defines it. A value a kernel reads that the call does not derive and the trace
 does not keep, an input of the block, is given through `read`. Derivation gathers a window of a
 smaller-degree input before including it in the larger ring.
-The trace prepares the derivation steps and the indices of their sources at allocation.
-The default derivation checks each required external column once before feeding anything.
-Only the borrowed views use a reusable host table. Numeric temporaries stay in caller scratch.
-Overlapping calls on one trace keep a table for each simultaneous use. The session reuses
-its bookkeeping across block transitions.
+Overrides use `oep::assert_derive_operands`, `oep::assert_derive_scratch` and
+`oep::assert_derive_column`. Check each required external column once, retain that view and
+finish validation before feeding anything. `Trace::saved` resolves exact copies and
+`Trace::feed_source` names their sources. `Trace::quotient` exposes the effective carry layout
+for each retention mode.
 
 A manual replay list names exactly the internal values that have neither a retention event
 nor a derivation kernel. `Trace::alloc_for_replay_with_manual` and `Trace::alloc_for_block_with_manual`
@@ -222,19 +232,26 @@ Derivation also feeds each pending private operand for which `Trace::saved` retu
 The caller feeds the remaining operands. Check `ProverSession::block` and `pending` after derivation,
 which may have completed the block.
 
-`poulpy_vhe::capture` fills a trace while the computation runs. `TraceTap` is a tap of the capturing backend of
-`poulpy-hal`: of each normalization of a sum on wide words of the run, it hands the kernel of the arithmetic
-backend the columns of the trace to write the sum or the carry into, copies the output the trace keeps, and keeps
-the seed of each sampling. Where the normalization of the backend asks for more scratch under a carry than
-without one, the tap takes the sum instead and derives the carry from it once the normalization returned, on buffers the
-trace keeps from one run to the next: a run takes the scratch of its operations on every backend. `trace_run(module, trace, rounds, run)` installs it for `run`. The schedule `rounds`
-gives, per such normalization of the run, in order, the place of the node that states it among the nodes with a
-product, or `None`: the backend that renders the circuit of a computation gives it with the circuit. A run that
-does not take the steps of the schedule is refused. The legacy `trace_run` schedule requires offset zero for sums.
-Use `Trace::alloc_for_replay` and `replay_run` to capture raw sums with signed offsets.
-Before resetting any trace or entering the run, capture checks the module's PRNG against
-the sampled operands and checks that the module covers every scheduled event degree.
-Legacy capture checks the degrees of the tracked products and samples.
+`poulpy_vhe::capture` observes HAL operations only: no workspace library crate implements core or
+scheme families for `Capturing<B>`, so capturing core or scheme operations is not supported. A
+generic computation runs on the HAL wrapper when its bounds require only HAL families.
+[`TraceTap`](../src/capture.rs) supplies the requested sum or carry destinations to the kernel.
+For a carry it also lends the trace's own scratch arena. The caller must still supply the
+ordinary operation's scratch. A sum destination must match the operand limb count for IDFT
+and hold at least that many limbs for big normalization, as [`Tap::witness`](../src/capture/backend/mod.rs) specifies.
+
+`trace_run` takes a caller-supplied schedule of product indices, or `None` for an untracked
+rounding. It uses logical sums at offset zero. For raw sums with signed offsets use
+`Trace::alloc_for_replay` and `replay_run`. Planned replay reserves buffers and checks
+the current module's workspace before the numeric run. An unplanned run can grow reusable
+trace storage when it first sees a larger carry query or a new raw sum shape. Replacement
+and final release erase the old storage.
+
+Capture checks the module's generator against the sampled operands before resetting the trace.
+Under a matching tap, typed sampling must use the module's configured generator for that role.
+The logical schedule checks tracked product and sample degrees, and replay checks every event
+degree. Reports run on the installing thread. Workers and unrelated tasks must not enter the
+observed operation stream.
 Both schedules check the degree, radix, precision and layout of each tracked rounding and sample,
 and the distribution of each sample. Raw sums may have extra padding. For a retained linear
 normalization on narrow or wide words at the input radix width `b`, a term with shift `s` starts at raw limb
@@ -242,17 +259,17 @@ normalization on narrow or wide words at the input radix width `b`, a term with 
 Only a narrow one-word input can use another radix and must compensate for the change in weight.
 A retained digit output requires a paired decomposition input covering the source window.
 A temporary can include trailing zero limbs. A retained input must name the entire source column.
-Local map boundaries must form a same-ring degree inclusion without a retained column. Mixed replay
+Local map boundaries must pair an identity or a same-ring degree inclusion without a retained column. Mixed replay
 checks routed pairs against the wires in global event order at allocation. Before resetting any
 trace, replay checks that all blocks still belong to that allocation and match the schedule.
 A block can run alone under `replay_run` only if all its maps pair locally.
 A retained product output remains available to later kernels even when the caller fed it earlier.
 If replay retains an internal output by both product index and value index, `Trace::output`
 and `Trace::saved` share one column. Drop checkpoints holding that column before using `Trace::output_mut`.
-`vhe_session_derive_tmp_bytes` omits both the columns and the kernel workspace for values retained by the trace.
+The default `vhe_session_derive_tmp_bytes` omits both the columns and the kernel workspace for values retained by the trace.
 It still counts the workspace to derive any requested carries from sums.
 
-A trace of a circuit with a secret input is a secret, all of it. It has no `Debug`, does not serialize and is
+Treat every trace as secret, including shared columns held by checkpoints. It has no `Debug`, does not serialize and is
 erased when it is dropped. `vhe_session_derive` leaves scratch unchanged if a precondition fails.
 Once derivation starts, it erases the workspace on return or unwind, including in blocks that
 read committed keys, committed constants or values carried by wires.
@@ -261,24 +278,22 @@ The verifier gets an `Instance` per block for its public sources and exposed out
 `VerifierKeys` for the public evaluation keys and constants. For a partly wired operand,
 `operand_columns` yields one entry per original column in order, with `None` for absent columns.
 Use `column` or `column_mut` to address an individual column by role, operand index and original column number.
-`holds` requires all columns. `Instance` and `VerifierKeys` are distinct types. Before reading a proof, the verifier checks the operand roles, column ranges, layouts and
-presence of each column against the chain. The chain records shared columns once per circuit
-and the wire endpoints omitted from each block. Validation iterates over these layouts without
-allocating temporary vectors and checks the current buffers even if the caller replaced them.
+`holds` requires all columns. The verifier checks the roles, ranges, layouts and current
+storage of each column against the chain, including any columns replaced by the caller.
 
 A proof carries one claim per anchor of its chain, naming the anchor's digest. A chain with a secret key yields
 a `Proof::Encryption`, and any other chain a `Proof::Circuit`. Both come from the same operations.
 
 ## Anchors
 
-`vhe_commit` commits to the columns of an operand under an `AnchorLaw`, what the anchor states of each column. It
+`vhe_commit` commits to a nonempty list of columns of an operand under an `AnchorLaw`, what the anchor states of each column. It
 reads them from the columns of any number of vectors of the arithmetic backend, in order, and copies none there:
 the ciphertexts of an evaluation key are read where they are. The opening it writes carries the columns in the
 form the proof system proves from, and a session is opened with it.
 
 | Law | Columns | Stated of each column |
 |---|---|---|
-| `Secret(dist)` | a secret key, of one limb | the support of the `Distribution`, and its Hamming weight when the law fixes one; `Anchor` lists what each distribution states |
+| `Secret(dist)` | a secret key, of one limb | the support of the `Distribution`, and its Hamming weight when the law fixes one; `AnchorLaw` lists what each distribution states |
 | `Canonical` | an evaluation key or a constant, of any layout | every limb is in `[-2^(base2k - 1), 2^(base2k - 1))` |
 
 `vhe_anchor_verify` accepts an anchor only to columns of the layouts and of the law the verifier names. An anchor
@@ -303,61 +318,48 @@ A proof states of a secret input what the computation did to get it.
 
 All sampled values of a circuit share one PRNG, even in a block without coins.
 A sampled column holds the centered binomial draw that `vec_znx_add_noise` adds to a zero column.
-With `live = ceil(k / base2k)` and `pad = live * base2k - k`, limb `live - 1` holds the signed draw
-multiplied by `2^pad` and all other limbs are zero. The draw may exceed the signed `k`-bit range.
-The encryption node normalizes the entire sum of products, plaintext and noise once.
-
-When a draw spans several limbs, the HAL reserves room for a balanced digit in the destination.
-If the scaled support plus this allowance exceeds the word capacity, the HAL represents the full draw
-in balanced limbs. With only one live limb the circuit requires `eta * 2^pad < 2^63` so every draw fits.
-See [the HAL sampling laws](../../poulpy-hal/src/api/mod.rs) for the exact placement rule.
+Let `live = ceil(k / base2k)` and `pad = live * base2k - k`. When HAL's
+`Noise::binomial_in_last_limb` holds, limb `live - 1` contains the signed draw scaled by
+`2^pad` and all other limbs are zero. With one live limb the circuit requires
+`eta * 2^pad <= 2^61`. With more live limbs the HAL can instead represent the full draw
+in balanced limbs, as defined by the [HAL sampling laws](../../poulpy-hal/src/api/mod.rs).
+The draw may exceed the signed `k`-bit range. The encryption node normalizes the entire
+sum of products, plaintext and noise once.
 
 ## Refusals
 
-Verifying operations never panic on the content of a proof. `vhe_verify` returns, in this order:
+A verifier validates its own inputs and workspace before interpreting untrusted data.
+The [`VHEProofImpl` safety contract](../src/oep.rs) defines the ordered checks for
+`vhe_verify`, including the public mask comparison. Verification returns the first applicable
+`VHEError` and never panics on proof contents. `VHEHandleImpl` specifies the corresponding
+anchor checks. The law and layouts the verifier expects are caller inputs.
 
-| Error | Refused because |
-|---|---|
-| `System` | the proof or an anchor is of another proof system |
-| `Kind` | the proof is not of the kind of the circuit |
-| `Circuit` | the proof names another chain |
-| `Anchor` | the anchors are not the chain's, or not the ones the claims name |
-| `Malformed` | the tags are not one per block with coins |
-| `Rejected` | a mask of a block with coins is not the draw of its tag |
-| `Malformed` or `Rejected` | the payload: bytes the proof system cannot read, or bytes that do not prove the statement |
-
-The first five come from `oep::proof_header_check` and the sixth from `oep::vhe_verify_masks`, which every implementation
-runs in this order before it reads a payload, after `oep::assert_verify_scratch` has checked its scratch. A proof system may check what it has read of the payload before it reads
-the rest: a payload refused for both reasons returns the one the proof system meets first.
-`vhe_anchor_verify` returns `System`, then `Anchor` for an anchor of another law or of other layouts than the
-verifier names, both from `anchor_header_check`, then `Malformed` or `Rejected` as the proof system reads the payload. It panics on a law no anchor
-to these layouts states, through `assert_anchor_law`: what the verifier expects is its own input.
-Committing and the session operations panic, through `assert_commit_operands`, `assert_session_operands`,
-`ProverSession::accept`, `accept_sampled`, `accept_accumulator`, `accept_padded_accumulator`, `accept_carry`, `assert_coins` and
-`assert_complete`, before their first write. Proof backends check `assert_module_degree` for direct
-commitments and feeds, and `assert_verifier_degrees` for verifier inputs.
+Commitments and session operations check caller preconditions before their first write.
+An inaccessible column fails the selected arithmetic backend's storage check.
 That the values of a block satisfy its circuit, that an accumulator is the sum of its node and a carry the one of
 its rounding, that a sampled value is the draw of its seed, that committed columns are of their law and that a session is opened with the opening of
 each of its anchors are not checked: the resulting proof or anchor is one the verifier refuses.
 
 ## Working memory
 
-An operation takes its temporaries from two memories the caller owns. Those of the arithmetic come from `scratch`,
-sized by `<op>_tmp_bytes`. Those of the proof system come from a `ProofArena<P>`, on the host or on the device the
-proof backend runs on, sized by `<op>_arena_bytes`. Each operation checks the byte count an arena was allocated
-with even when the backend rounds the allocation up to whole words; a scratch is checked by what it holds. A session borrows its arena from its opening to its closing,
-and a prover that absorbs the proof of a block into the next works in memory that does not grow with the chain. An operation takes `arena` before
-`scratch` and panics when either does not suffice, `vhe_commit` erases what it wrote of the columns into the arena
-before it returns, and a session's state is erased when it is dropped. What a verifying operation needs is sized
-by the verifier's own input, never by a proof or an anchor.
+Arithmetic temporaries use `scratch` sized by `<op>_tmp_bytes`. Proof temporaries use
+`ProofArena<P>` sized by `<op>_arena_bytes`. The caller supplies both, with the arena
+before scratch. Check the requested arena byte count independently of allocator padding
+and check the scratch bytes actually available. Verification sizes both from the verifier's own inputs.
+
+After writing, `vhe_commit` wipes its full queried scratch region and every secret copy in
+the arena on return or unwind. `Opening::data_mut` wipes the old state before lending storage
+for a new opening. A session borrows its arena from opening to closing and wipes its state
+and arena on drop. Opening a session must protect any temporary copies before returning the
+session, including on unwind. The arena also wipes its storage on final drop.
 
 ## Transfers
 
 `TransferInto` of `poulpy-hal` moves an `Opening<P>` to another implementation of its proof system, into a
-destination the caller allocated. Either end is on the host or on a device. A proof system has host and device implementations sharing a wire tag, and the
-one whose openings live on a device implements `VHEOpeningTransferImpl` toward the other and back: from the
-transferred opening the destination writes the same proofs. Wire tags that differ do not compile. Proofs and anchors are bytes, and prepared circuits
-never move.
+destination the caller allocated. If a system has host and device implementations, a transfer
+between them must preserve the proofs the destination writes. Wire tag, rounding mode and
+anchor disclosure must all agree. Proofs and anchors are portable bytes. Prepared circuits
+remain on their original backend.
 
 ## What holds across proof systems
 
@@ -372,7 +374,8 @@ anchor is suitable only for testing such statements.
 
 ## Tests
 
-`vhe_backend_test_suite!` registers the suite for one proof system, arithmetic backend and ring. The values a
-session is fed and a verifier is given are computed with `poulpy-hal` operations on the arithmetic backend. Every
-operation runs on exactly the scratch and the
-arena its queries return.
+`vhe_backend_test_suite!` registers one proof system, arithmetic backend and ring.
+`vhe_backend_transfer_test_suite!` exercises opening transfers between implementations.
+`vhe_capture_test_suite!` covers arithmetic capture and replay independently of proof backends.
+The shared fixtures compute witnesses with HAL operations and exercise each backend's own
+workspace queries and refusals.

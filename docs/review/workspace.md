@@ -23,7 +23,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Overrides need parity.** Every override has a registered bit-exact parity test against the oracle, the independent plain-loop backend, or against a backend attested for those operations, that is, one that passed parity transitively from the oracle.
 - **Backend agnostic.** Generic code uses only backend views, backend operations and backend-reported sizes, and moves bytes between host and backend only through the backend's transfer hooks. Host bounds, host views, coefficient accessors and host round trips appear only in serialization, host-named helpers, diagnostics and tests, and a helper touching host memory carries `host` in its name.
 - **Every operation through the OEP.** Every `Module<BE>` method that reads or writes an operand, its queries included, dispatches through a same-named OEP method, whether or not a backend specializes it. Only allocation, sizing, values computed from module parameters alone, aggregate queries, host-named adapters and host diagnostics are exempt.
-- **Caller owns modules and scratch.** No operation, in a library or a backend, builds a module or allocates a scratch arena: the caller supplies both, one arena per worker.
+- **Caller owns modules and scratch.** No operation, in a library or a backend, builds a module or allocates a scratch arena: the caller supplies both, one arena per worker. VHE traces may grow their reusable witness storage when a run needs more than their allocation reserved, and reserve it at allocation for planned replay.
 - **Sampling happens in place.** The backend draws every sampled quantity in place from a seed through hal's sampling operations and fills, never in scheme code. A draw is staged through the host only when it is public and the contract fixes its stream on every backend. A new quantity is a new sampling operation or law of hal.
 - **Presets.** A public parameter set states what was measured on it, derives its key shapes from their use, validates its keys against core's security tables, and is pinned by a test; the test suites and benches read it.
 - **Policy stays with the caller.** The library keeps no key store and no key-selection policy: it exposes information queries (Galois elements, key layouts and uses) and looks keys up through caller sources.
@@ -52,7 +52,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Checked size arithmetic.** Sizes, counts and offsets computed from caller dimensions use checked arithmetic, and an overflow fails as its item fails: a panic, the item's error, or `InvalidData` in a reader.
 - **Static messages on secret paths.** On a path a secret reaches, a message formats no value read from a secret-carrying operand, its layout metadata included, and no scratch size. Public security parameters (law, degree, bound) are not secret and may be formatted, unless a code-scanning alert flags the message.
 - **Overrides refuse like the reference.** An override or fast path rejects exactly what its reference rejects, in the same order, before any write, with the same panic or error. A refusal several implementations make goes through one shared helper with one message.
-- **Per-crate error model.** A change keeps its crate's failure model and switches no operation between panic and `Result`: operations of hal, core, bin-fhe and mhe panic, ckks and blas return typed errors for conditions a caller can branch on, gbfv returns `anyhow::Result` from every operation taking caller input, vhe returns its typed error from verification and panics elsewhere, serialization returns `std::io::Result`, and setup outside the API traits `anyhow::Result`. Allocators and queries returning a bare value panic in every crate. No crate gains an error type, and a variant lands with its first producer. An error from a lower layer or a key source reaches the caller intact.
+- **Per-crate error model.** A change keeps its crate's failure model and switches no operation between panic and `Result`: operations of hal, core, bin-fhe and mhe panic, ckks and blas return typed errors for conditions a caller can branch on, gbfv returns `anyhow::Result` from every operation taking caller input, vhe uses typed errors for verification and experimental mixed-ring binding failures and panics on other caller contract violations, serialization returns `std::io::Result`, and other fallible setup outside the API traits uses `anyhow::Result`. Allocators and queries returning a bare value panic in every crate. No other crate gains an error type, and a variant lands with its first producer. An error from a lower layer or a key source reaches the caller intact.
 
 ## Scratch and allocation
 
@@ -101,7 +101,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 ## Serialization
 
-- **Serialization.** Above hal only ciphertexts, unprepared and compressed keys, composites of them, and VHE proofs and anchors serialize. Plaintexts, plans, secrets and prepared objects never serialize.
+- **Only ciphertexts, keys, proofs and anchors serialize.** Above hal, portable arithmetic formats cover ciphertexts, unprepared and compressed keys and their composites. The VHE wire boundary admits only public proofs and anchors. Plaintexts, plans, secrets and prepared objects never serialize.
 - **Writers refuse, readers distrust.** A writer returns `InvalidInput` for a value unfit to write, such as a flag-clear ciphertext, checks its own invariants before its first byte and never normalizes. A reader never panics on stream content: it checks every header field against its receiver before the payload and returns `InvalidData`, trusting only the digits. A refused read may leave the payload partly overwritten, so it clears the noise estimate first and commits the other metadata last. A format change is breaking.
 
 ## Naming
@@ -143,6 +143,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Coverage narrows, never switches off.** A narrower backend restricts a sweep through the suite's shapes argument or registers a documented subset, never dropping a suite.
 - **Golden fixtures change on purpose.** A golden value changes only with a stated intended change of sampler, draw order, circuit or format.
 - **Ignored tests.** `#[ignore]` serves only diagnostics, timings and full-size runs that keep an enabled small case. Performance comparisons are benches.
+- **Unsafe code runs under Miri.** New `unsafe` code in a library crate gets a Miri-sized unit test reaching it, which the CI Miri job runs.
 
 ## CI and process
 

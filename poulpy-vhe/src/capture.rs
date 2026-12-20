@@ -6,36 +6,32 @@
 //! execution order. Fixed-weight fills do not emit a ternary event. Wide roundings ask the tap
 //! for an optional sum or carry destination before the kernel writes its result.
 //!
-//! A value inside a computation is reported where the computation holds it, with no change to the computation:
-//! this is how a proof of an operation is handed its internal values while the operation runs.
-//!
-//! A crate above this one gives [`Capturing<B>`] the families it dispatches through. One of them that runs a
-//! fused step of `B` reports for the kernels it replaces with [`report`]. It provides the witnesses
-//! requested by [`Tap::witnesses`] through the fused kernel or through the individual steps.
+//! Capture covers HAL operations. It does not implement core or scheme families. A computation that fuses
+//! several HAL operations can call [`report`] to expose their boundaries and [`Tap::witness`] to obtain
+//! destinations for requested witnesses. Reports must run on the installing thread, in execution order.
 //!
 //! A capturing module is a view of a module of `B`, [`Module::reinterpret`], and scratch and prepared operands
-//! are retagged in place ([`ScratchArena::into_backend`](poulpy_hal::layouts::ScratchArena::into_backend),
-//! [`retag`]): none is built, copied or prepared again.
+//! are retagged in place ([`ScratchArena::into_backend`](poulpy_hal::layouts::ScratchArena::into_backend) and the
+//! layout-compatibility markers of [`Capturing<B>`]): none is built, copied or prepared again.
 //!
 //! Operations and queries dispatch to `B`. While a matching tap is active, shift-add and shift-sub expose the
 //! shifted column before accumulating it, and filling all columns reports each fill before drawing the next
-//! column. These compositions use the base normalization, accumulation and single-column fill. Shift queries
-//! cover both the base operation and the reporting composition, even when queried outside capture.
+//! column. These compositions run the derived HAL bodies on the base normalization, accumulation and single-column
+//! fill, so they refuse what those refuse. Shift queries cover both the base operation and the reporting
+//! composition, even when queried outside capture.
 //!
 //! ## The trace of a run
 //!
-//! A computation generic over its backend runs on [`Capturing<BE>`] step for step as it runs on `BE`, and reports
-//! its normalizations and its samplings to the installed tap. [`TraceTap`] is that tap for a proof, which fills a
-//! [`Trace`]: it hands each normalization of a product the columns of the trace, which the kernel of `BE` then
-//! writes, and keeps each seed. The computation is not changed, and nothing it wrote is computed again.
+//! [`TraceTap`] fills a [`Trace`] during a run on [`Capturing<BE>`]. It supplies the witness destinations
+//! for product normalizations and retains the seeds of sampled values.
 //!
-//! The run and the circuit are matched by a schedule: per normalization of a sum on wide words of the run, in
-//! order, the place of the node that states it among the nodes with a product, or none.
+//! The caller supplies one schedule entry per wide normalization, in execution order. Each entry gives
+//! the index of the corresponding product or `None` if no product is tracked.
 //! A replay plan also checks each narrow normalization, decomposition, declaration and map before scratch reuse.
 
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
-    layouts::{Backend, Module, Ring, ScratchOwned, Standard, VecZnxBackendRef},
+    layouts::{Backend, EncodedRole, Module, Ring, ScratchOwned, Standard, VecZnxBackendRef},
     oep::{HalVecZnxDftImpl, HalVecZnxImpl},
     sampling::Noise,
     source::PrivateSeed,
@@ -48,7 +44,11 @@ mod validate;
 
 pub use backend::*;
 
-use crate::layouts::{Rounding, Trace};
+use crate::{
+    derived::draw_sample,
+    layouts::{Rounding, Trace},
+    oep::assert_column_storage,
+};
 pub use chain::{BlockTrace, replay_chain};
 pub(crate) use chain::{ReplayRoute, checked_route};
 pub use encoding::bind_encodings;
@@ -56,9 +56,13 @@ pub use encoding::bind_encodings;
 /// A reporting kernel boundary in execution order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReplayEvent {
+    /// Operation and its numeric parameters.
     pub kind: ColumnEvent,
+    /// [`Ring::WIRE_TAG`] of the reported column.
     pub ring: u8,
+    /// Visible degree of the column.
     pub n: usize,
+    /// Number of visible limbs.
     pub size: usize,
     /// The value supplied at this boundary, from a verifier encoding or captured storage.
     pub value: Option<usize>,
@@ -79,34 +83,34 @@ impl ReplayEvent {
 /// Only boundaries reported by the live run belong in `events`.
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct ReplayPlan {
+    /// Kernel boundaries in execution order.
     pub events: Vec<ReplayEvent>,
-    /// Public wire projections that read an existing prover column without changing it.
+    /// Exact public projections in `(destination, source)` order, both indexed by circuit value.
     pub copies: Vec<(usize, usize)>,
 }
 
 /// A replay schedule for typed blocks interleaved within one numeric run.
 #[derive(Clone, Debug)]
 pub struct ChainReplayPlan {
+    /// One plan per block, in chain order.
     pub plans: Vec<ReplayPlan>,
+    /// Block index of each successive event in the complete run.
     pub order: Vec<usize>,
 }
 
 /// Fills a [`Trace`] from what a run on [`Capturing<BE>`] reports.
 ///
-/// Of normalization `i` of a sum on wide words of the run, with `rounds[i] = Some(j)`, it takes what the trace
-/// keeps of the `j`-th node with a product: the sum, into column `j` of its sums, the carry, into its quotient and
-/// its remainder, and the output when the trace keeps it. Of one with `rounds[i] = None` it takes nothing. It
-/// keeps the seed of each sampling of the run, in order. The tap checks the degree, radix and precision of
-/// tracked roundings and samples, their layouts and the sampling distribution. Raw sums may include padding.
+/// With `rounds[i] = Some(j)`, wide normalization `i` fills the storage of product `j`. A `None` entry
+/// skips that normalization. The tap also keeps each sample's seed in order. It checks the degree,
+/// radix, precision and layout of tracked roundings and samples, and the sampling distribution.
+/// Raw sums may include padding.
 ///
 /// A replay plan records the raw sum layout and signed offset of each normalization.
-/// A legacy schedule uses logical accumulators at offset zero.
+/// A rounding schedule without a plan uses logical accumulators at offset zero.
 ///
-/// The run takes the scratch its operations ask for on [`Capturing<BE>`], whatever the trace keeps. A carry is
-/// written by the normalization that rounds its sum where the carrying normalization of `BE` asks for no more
-/// scratch than its plain one, as on a backend whose walk writes the carry. On a backend that derives it, the tap
-/// takes the sum of that normalization instead and derives the carry from it once the normalization returned, on
-/// buffers the trace keeps from one run to the next: a trace filled again allocates nothing.
+/// The run provides the ordinary scratch required by each operation. For [`Rounding::Carry`] the tap
+/// supplies [`TapWitness::Carry`] with the trace's carry columns and the arena in which the backend
+/// performs the carrying normalization. See [`Trace`] for workspace sizing and reuse.
 pub struct TraceTap<'a, BE: Backend, Rg: Ring = Standard> {
     module: &'a Module<BE>,
     trace: &'a mut Trace<BE, Rg>,
@@ -120,13 +124,8 @@ pub(crate) struct Progress {
     pub(crate) remaining: usize,
     rounded: usize,
     noised: usize,
-    pending: Option<SpareSum>,
+    copy_spare: bool,
     requested: Option<RoundingShape>,
-}
-
-/// What to do with the spare sum when the rounding returns.
-enum SpareSum {
-    Copy,
 }
 
 impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
@@ -139,7 +138,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
     pub fn new(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, rounds: &'a [Option<usize>]) -> Self {
         assert!(
             trace.replay.is_none() && rounds.iter().flatten().copied().eq(0..trace.products()),
-            "invalid legacy replay schedule"
+            "invalid rounding schedule"
         );
         trace.assert_capture_ready(module);
         Self::start(module, trace, rounds)
@@ -167,7 +166,12 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
         );
     }
 
-    fn for_replay(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, plan: &'a ReplayPlan) -> Self {
+    fn for_replay(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, plan: &'a ReplayPlan) -> Self
+    where
+        BE: HalVecZnxDftImpl<Rg>,
+    {
+        // A refill may use a different module. Finish resizing before entering the computation.
+        trace.reserve_carries(module, plan);
         let mut tap = Self::start(module, trace, &[]);
         tap.replay = Some(plan);
         tap.trace.progress.remaining = plan.events.iter().filter(|e| e.product.is_some()).count();
@@ -187,8 +191,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
     ///
     /// # Panics
     ///
-    /// Unless the run took every normalization of the schedule and drew every sampled value of the trace: it is
-    /// then not the run the circuit was rendered from.
+    /// If the run omitted a scheduled normalization, sample or replay event.
     pub fn finish(self) {
         assert!(
             self.replay.map_or_else(
@@ -196,7 +199,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
                 |plan| self.trace.progress.cursor == plan.events.len()
             ) && self.trace.progress.noised == self.trace.seeds().len()
                 && self.trace.progress.remaining == 0
-                && self.trace.progress.pending.is_none()
+                && !self.trace.progress.copy_spare
                 && self.trace.progress.requested.is_none(),
             "the run does not take the steps of the traced run"
         );
@@ -266,9 +269,12 @@ where
         match self.trace.kept() {
             Rounding::Values => None,
             Rounding::Carry => {
-                let (quotient, remainder): (usize, usize) = self.trace.carry_limbs(product)?;
-                let bytes: usize = rounding.carry_tmp_bytes(self.module, quotient, remainder != 0);
-                let (carry, arena) = self.trace.carry_with_arena(product, bytes)?;
+                if self.replay.is_none() {
+                    let (quotient, remainder) = self.trace.carry_limbs(product)?;
+                    let bytes = rounding.carry_tmp_bytes::<BE, Rg>(self.module, quotient, remainder != 0);
+                    self.trace.reserve_arena(bytes);
+                }
+                let (carry, arena) = self.trace.carry_with_arena(product)?;
                 Some(TapWitness::Carry(carry, arena))
             }
             Rounding::Sum => {
@@ -277,7 +283,7 @@ where
                     return self.trace.sum_mut(product).map(|sum| TapWitness::Sum(sum, 0));
                 }
                 // The column of the trace takes whole a sum of the limbs of the operand.
-                self.trace.progress.pending = Some(SpareSum::Copy);
+                self.trace.progress.copy_spare = true;
                 let sum = self.trace.spare_sum(self.module, rounding.n, rounding.a_size);
                 Some(TapWitness::Sum(sum, 0))
             }
@@ -305,7 +311,7 @@ where
     {
         self.event(
             ColumnEvent::Encoded {
-                role: poulpy_hal::layouts::EncodedRole::Constant,
+                role: EncodedRole::Constant,
                 base2k,
             },
             words.len(),
@@ -327,7 +333,7 @@ where
     fn column(&mut self, module: &Module<BE>, kind: ColumnEvent, column: &VecZnxBackendRef<'_, BE, Rg>, col: usize) {
         let mut retained = self.event(kind, column.n(), column.size());
         if retained.is_some() {
-            crate::oep::assert_column_storage::<BE, BE::ZnxWord>(column.data(), column.shape(), col);
+            assert_column_storage::<BE, BE::ZnxWord>(column.data(), column.shape(), col);
         }
         if let ColumnEvent::Round(shape) = kind {
             if let Some(product) = self.product() {
@@ -366,16 +372,15 @@ where
 
     fn rounded(&mut self, module: &Module<BE>, res: &VecZnxBackendRef<'_, BE, Rg>, res_col: usize) {
         if let Some(product) = self.product() {
-            crate::oep::assert_column_storage::<BE, BE::ZnxWord>(res.data(), res.shape(), res_col);
+            assert_column_storage::<BE, BE::ZnxWord>(res.data(), res.shape(), res_col);
             let requested = std::mem::take(&mut self.trace.progress.requested);
             assert!(
                 requested.is_some() || self.trace.kept() == Rounding::Values,
                 "missing rounding witness"
             );
             self.trace.progress.remaining -= 1;
-            match self.trace.progress.pending.take() {
-                Some(SpareSum::Copy) => self.trace.keep_spare_sum(module, product),
-                None => {}
+            if std::mem::take(&mut self.trace.progress.copy_spare) {
+                self.trace.keep_spare_sum(module, product);
             }
             if let Some(mut output) = self.trace.output_mut(product) {
                 BE::vec_znx_copy(module, &mut output, 0, res, res_col);
@@ -402,7 +407,7 @@ where
             if let Some(value) = self.event(ColumnEvent::Sample { base2k, k, eta }, n, size) {
                 {
                     let mut sample = self.trace.saved_mut(value).expect("trace has no sampled column storage");
-                    crate::derived::draw_sample(module, &mut sample, base2k, k, noise, seed);
+                    draw_sample(module, &mut sample, base2k, k, noise, seed);
                 }
             }
             self.trace.progress.cursor += 1;
@@ -419,8 +424,8 @@ where
     }
 }
 
-/// Runs `run` on the capturing backend of `module` and fills `trace` from it, on the schedule `rounds`: `run` is
-/// the computation the circuit of `trace` was rendered from, on its operands, and what it returns is returned.
+/// Executes the caller's HAL computation on the capturing backend of `module`, fills `trace` according to
+/// `rounds` and returns the computation's result. The caller supplies the operands of the agreed circuit.
 ///
 /// # Panics
 ///

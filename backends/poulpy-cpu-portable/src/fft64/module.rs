@@ -125,8 +125,8 @@ impl Backend for FFT64Portable {
         buf.len()
     }
 
-    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
-        shape.check_host_column::<W>(view, col);
+    fn try_check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) -> std::result::Result<(), &'static str> {
+        shape.try_check_host_column::<W>(view, col)
     }
 
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize {

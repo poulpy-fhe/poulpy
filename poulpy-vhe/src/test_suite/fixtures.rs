@@ -24,6 +24,7 @@ use poulpy_hal::{
 };
 
 use crate::{
+    derived::rounded_layout,
     layouts::{
         Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole,
         CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire, Instance, Rounding, Trace,
@@ -42,7 +43,7 @@ pub(crate) const ETA: usize = 21;
 pub(crate) const PT_BOUND: u64 = 8;
 
 /// Galois element of the automorphism of [`evaluation_circuit`].
-const GALOIS: i64 = 5;
+pub(crate) const GALOIS: i64 = 5;
 
 /// One value of a circuit on the backend `BE`, shortened for the suite.
 pub(crate) type Value<BE, Rg> = VecZnx<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord, Rg>;
@@ -127,7 +128,7 @@ where
 }
 
 /// `canon([[a]], res_base2k, k, size)`.
-fn normalize<BE: TestBackend<Rg>, Rg: Ring>(
+pub(crate) fn normalize<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     res_base2k: usize,
     k: usize,
@@ -645,27 +646,32 @@ where
     res
 }
 
-/// Rounds the complete accumulator of [`encryption_circuit`] into the body.
+/// Compute `canon(e + pt - a * s)` independently of the terms in [`encryption_circuit`].
 pub(crate) fn encryption_outputs<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, base2k: usize, values: &mut [Value<BE, Rg>])
 where
     Module<BE>: VHETestModule<BE, Rg>,
 {
     let mut scratch: ScratchOwned<BE> = hal_scratch::<BE, Rg>(module);
     let scratch: &mut ScratchArena<'_, BE> = &mut scratch.borrow();
-    let circuit = encryption_circuit::<Rg>(module.prng(), module.n(), base2k, ETA);
-    let sum = accumulator(module, &circuit, 0, values);
-    module.vec_znx_big_normalize(
-        &mut vec_znx_backend_mut::<BE, Rg>(&mut values[encryption::C]),
-        base2k,
-        SIZE * base2k,
+    // A one-limb secret multiplies each limb of the mask at its current weight. The product
+    // is exact at this precision, so normalizing it before the subtraction loses no low bits.
+    let product = mul_scalar(module, base2k, &values[encryption::A], &values[encryption::S], 0, scratch);
+    let mut sum = alloc::<BE, Rg>(module.n(), SIZE);
+    module.vec_znx_add(
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut sum),
         0,
+        &vec_znx_backend_ref::<BE, Rg>(&values[encryption::E]),
         0,
-        &sum.to_backend_ref(),
-        base2k,
+        &vec_znx_backend_ref::<BE, Rg>(&values[encryption::PT]),
         0,
-        None,
-        scratch,
     );
+    module.vec_znx_sub_assign(
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut sum),
+        0,
+        &vec_znx_backend_ref::<BE, Rg>(&product),
+        0,
+    );
+    values[encryption::C] = normalize(module, base2k, SIZE * base2k, SIZE, &sum, base2k, scratch);
 }
 
 /// Values of [`unsampled_circuit`], in order.
@@ -828,7 +834,7 @@ pub(crate) fn evaluation_circuit<Rg: Ring>(n: usize, base2k: usize) -> Circuit<R
 }
 
 /// A copy of `a`.
-fn copy<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, a: &Value<BE, Rg>) -> Value<BE, Rg>
+pub(crate) fn copy<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, a: &Value<BE, Rg>) -> Value<BE, Rg>
 where
     Module<BE>: VHETestModule<BE, Rg>,
 {
@@ -1240,7 +1246,7 @@ fn write_carry<BE: TestBackend<Rg>, Rg: Ring>(
     Module<BE>: VHETestModule<BE, Rg>,
 {
     let layout = circuit.accumulator(node).expect("a carry requires an accumulator");
-    let rounded = crate::derived::rounded_layout(circuit, node, circuit.quotient(node).expect("a product has a quotient"));
+    let rounded = rounded_layout(circuit, node, circuit.quotient(node).expect("a product has a quotient"));
     let sum = accumulator(module, circuit, node, values);
     let mut out = alloc::<BE, Rg>(rounded.n, rounded.size);
     let bytes = module.vec_znx_big_normalize_carry_tmp_bytes(
@@ -1293,8 +1299,7 @@ where
 
 /// What a run of the computation of `circuit` on `values` leaves in a trace that keeps `kept`: of each of its nodes
 /// with a product, in order, the accumulator, or the carry and the output when it is an internal value, or that
-/// output alone, and the seed of each value it samples. The limbs of a column of sums past its accumulator hold
-/// stale words wide enough to carry into it, which a derivation does not read.
+/// output alone, and the seed of each value it samples.
 pub(crate) fn trace<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     circuit: &Circuit<Rg>,
@@ -1417,7 +1422,7 @@ pub(crate) fn switching_circuit<Rg: Ring>(n: usize, base2k: usize, key_anchored:
 }
 
 /// `X^p * a`, limb by limb. The rotation is of the standard ring: the column is tagged with it, and back.
-fn rotate_by<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, p: i64, a: &Value<BE, Rg>) -> Value<BE, Rg>
+pub(crate) fn rotate_by<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, p: i64, a: &Value<BE, Rg>) -> Value<BE, Rg>
 where
     Module<BE>: VHETestModule<BE, Rg>,
 {

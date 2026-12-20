@@ -1,5 +1,4 @@
-//! The operations of the crate that compose others, as the defaults of [`crate::oep`] run them, and the check of
-//! the masks of a chain, which every verifier runs.
+//! The operations of the crate that compose others, as the defaults of [`crate::oep`] run them.
 
 mod plan;
 
@@ -10,21 +9,19 @@ use poulpy_hal::{
     api::ScratchArenaTakeVecZnx,
     layouts::{
         Backend, Module, Ring, RoundingCarry, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
-        VecZnxBigBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, rounding_remainder_size, vec_znx_backend_ref,
-        vec_znx_backend_ref_from_ref,
+        VecZnxBigBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, rounding_remainder_size, vec_znx_backend_ref_from_ref,
     },
     oep::{HalVecZnxBigImpl, HalVecZnxImpl},
     sampling::Noise,
-    source::{PublicSeed, Source},
+    source::PrivateSeed,
 };
 
 use crate::{
-    error::{Result, VHEError},
     layouts::{
-        Circuit, CircuitChain, CircuitFactor, CircuitLimbs, CircuitNode, CircuitOutput, CircuitValueKind, CircuitValueLayout,
-        Instance, Prover, ProverSession, Rounding, Trace,
+        Circuit, CircuitFactor, CircuitLimbs, CircuitNode, CircuitOutput, CircuitValueKind, CircuitValueLayout, Prover,
+        ProverBackend, ProverSession, Rounding, Trace,
     },
-    oep::VHEProofImpl,
+    oep::{VHEProofImpl, assert_column_storage},
 };
 
 /// Writes the sampled operand independently of the column it was added to.
@@ -34,7 +31,7 @@ pub(crate) fn draw_sample<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
     base2k: usize,
     k: usize,
     noise: Noise,
-    seed: &poulpy_hal::source::PrivateSeed,
+    seed: &PrivateSeed,
 ) {
     BE::vec_znx_zero(module, dst, 0);
     BE::vec_znx_add_noise(module, base2k, k, dst, 0, noise, seed);
@@ -152,7 +149,8 @@ pub(crate) fn rounded_layout<Rg: Ring>(circuit: &Circuit<Rg>, node: usize, quoti
 /// Scratch of [`vhe_session_derive_derived`] for a proof system fed `rounding`.
 /// It takes a column per value that can be derived and is absent from the trace, then the largest workspace of those kernels.
 /// A carrying normalization takes scratch for its output, quotient and remainder when deriving a carry from a sum.
-pub(crate) fn vhe_session_derive_tmp_bytes_derived<BE, Rg: Ring>(
+#[doc(hidden)]
+pub fn vhe_session_derive_tmp_bytes_derived<BE, Rg: Ring>(
     module: &Module<BE>,
     circuit: &Circuit<Rg>,
     trace: &Trace<BE, Rg>,
@@ -244,23 +242,18 @@ impl<BE: Backend> Drop for DerivationScratch<'_, BE> {
     }
 }
 
-/// [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) on the arithmetic backend: each value
-/// the trace does not keep is computed there by its kernel into a column of the scratch, then fed.
+/// Checks the active block, trace, pending kernels, sampler, module degrees and carry widths.
+/// Returns whether any pending feed can be supplied by derivation.
 ///
 /// # Panics
 ///
-/// As the contract of the operation states.
-pub(crate) fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
-    prover: &Prover<P>,
+/// If there is no active block or the trace or module cannot serve the pending feeds.
+/// Validate scratch and external columns separately before performing any feed.
+pub fn assert_derive_operands<P: ProverBackend, BE: Backend, Rg: Ring>(
     module: &Module<BE>,
-    session: &mut ProverSession<'_, P, Rg>,
+    session: &ProverSession<'_, P, Rg>,
     trace: &Trace<BE, Rg>,
-    read: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'a, BE, Rg>, usize)>,
-    scratch: &mut ScratchArena<'_, BE>,
-) where
-    P: VHEProofImpl<BE, Rg>,
-    BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
-{
+) -> bool {
     let chain = session.chain();
     assert!(session.block() < chain.blocks().len(), "the session has no block in progress");
     let block = session.block();
@@ -272,7 +265,7 @@ pub(crate) fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
     let products = &trace.product_nodes;
     let samples = &trace.sample_values;
     if products.is_empty() && samples.is_empty() && plan.steps.is_empty() && plan.private.is_empty() {
-        return;
+        return false;
     }
     let needs_product = products.iter().any(|&node| session.needs_product(block, node));
     let draws = samples.iter().copied().any(pending);
@@ -313,16 +306,72 @@ pub(crate) fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
             "an internal value the session waits for has no kernel that derives it"
         );
     }
-    let tmp_bytes = vhe_session_derive_tmp_bytes_derived::<BE, Rg>(module, circuit, trace, P::ROUNDING);
+    needs_product || draws || steps || private
+}
+
+/// Checks an override's own scratch query before reading columns or feeding the session.
+///
+/// # Panics
+///
+/// If the available byte count is less than `bytes`.
+pub fn assert_derive_scratch<BE: Backend>(scratch: &ScratchArena<'_, BE>, bytes: usize) {
     assert!(
-        scratch.available() >= tmp_bytes,
+        scratch.available() >= bytes,
         "scratch.available() < vhe_session_derive_tmp_bytes"
     );
-    if !needs_product && !draws && !steps && !private {
+}
+
+/// Validates a reader result. Keep this view for every use of the value in this call.
+///
+/// # Panics
+///
+/// If the reader omitted the value or returned the wrong layout or storage.
+pub fn assert_derive_column<'a, BE: Backend, Rg: Ring>(
+    layout: CircuitValueLayout,
+    input: Option<(VecZnxBackendRef<'a, BE, Rg>, usize)>,
+) -> (VecZnxBackendRef<'a, BE, Rg>, usize) {
+    let (a, col) = input.expect("a value the derivation reads was not given");
+    assert!(
+        a.n() == layout.n && a.size() == layout.size && col < a.cols(),
+        "a value the derivation reads was not given at its layout"
+    );
+    assert_column_storage::<BE, BE::ZnxWord>(a.data(), a.shape(), col);
+    (a, col)
+}
+
+/// [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) on the arithmetic backend: each value
+/// the trace does not keep is computed there by its kernel into a column of the scratch, then fed.
+///
+/// # Panics
+///
+/// As the contract of the operation states.
+#[doc(hidden)]
+pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
+    prover: &Prover<P>,
+    module: &Module<BE>,
+    session: &mut ProverSession<'_, P, Rg>,
+    trace: &Trace<BE, Rg>,
+    read: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'a, BE, Rg>, usize)>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    P: VHEProofImpl<BE, Rg>,
+    BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
+{
+    let work = assert_derive_operands(module, session, trace);
+    let block = session.block();
+    let chain = session.chain();
+    let circuit = chain.circuit(block);
+    let tmp_bytes = vhe_session_derive_tmp_bytes_derived::<BE, Rg>(module, circuit, trace, P::ROUNDING);
+    assert_derive_scratch(scratch, tmp_bytes);
+    if !work {
         scratch.wipe(tmp_bytes);
         return;
     }
-
+    let values = circuit.values();
+    let plan = &trace.derivation;
+    let pending = |value| session.needs_value(block, value);
+    let products = &trace.product_nodes;
+    let samples = &trace.sample_values;
     let mut workspace = DerivationScratch {
         arena: scratch.borrow(),
         bytes: 0,
@@ -351,16 +400,8 @@ pub(crate) fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
             if matches!(op, Kernel::Normalized | Kernel::Digits) {
                 let value = circuit.nodes()[node].terms[0].factors[0].value;
                 let slot = &mut views[plan.slot(value)];
-                if matches!(slot, View::Empty) && trace.saved(trace.feed_source(value)).is_none() {
-                    let Some((a, col)) = read(value) else {
-                        panic!("a value the derivation reads was not given");
-                    };
-                    let layout = values[value].layout;
-                    assert!(
-                        a.n() == layout.n && a.size() == layout.size && col < a.cols(),
-                        "a value the derivation reads was not given at its layout"
-                    );
-                    crate::oep::assert_column_storage::<BE, BE::ZnxWord>(a.data(), a.shape(), col);
+                if matches!(slot, View::Empty) && trace.saved(value).is_none() {
+                    let (a, col) = assert_derive_column::<BE, Rg>(values[value].layout, read(value));
                     *slot = View::Input(a, col);
                 }
             }
@@ -531,9 +572,7 @@ pub(crate) fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
                             &mut arena.borrow(),
                         ),
                         View::Empty => {
-                            let saved = trace
-                                .saved(trace.feed_source(factor.value))
-                                .expect("the trace keeps this column");
+                            let saved = trace.saved(factor.value).expect("the trace keeps this column");
                             step.run(module, res, saved, 0, &mut arena.borrow());
                         }
                     }
@@ -550,91 +589,4 @@ pub(crate) fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
             }
         }
     }
-}
-
-/// The layouts of the masks of the blocks of `chain` with coins.
-fn mask_layouts<Rg: Ring>(chain: &CircuitChain<Rg>) -> impl Iterator<Item = CircuitValueLayout> + '_ {
-    chain.coined().flat_map(move |block| {
-        let circuit: &Circuit<Rg> = chain.circuit(block);
-        circuit.masks().iter().map(move |mask| circuit.values()[mask.value].layout)
-    })
-}
-
-/// Scratch of [`vhe_verify_masks`]: a column of the widest mask of a block of `chain` with coins.
-pub fn vhe_verify_masks_tmp_bytes<BE, Rg: Ring>(chain: &CircuitChain<Rg>) -> usize
-where
-    BE: HalVecZnxImpl<Rg>,
-{
-    let column = |layout: CircuitValueLayout| BE::scratch_aligned(BE::vec_znx_bytes_of(layout.n, 1, layout.size));
-    mask_layouts(chain).map(column).max().unwrap_or(0)
-}
-
-/// Refuses ([`VHEError::Rejected`]) unless the masks of every block of `chain` with coins are the draws of its
-/// tag: mask `j` of the circuit of the block is what the `j`-th `vec_znx_fill_uniform_source` of `module` writes
-/// from one source seeded with the tag, at the precision of the mask and the radix width of its value.
-///
-/// `tags` are the tags of a proof, one per block with coins in the order of the blocks, which
-/// [`proof_header_check`](crate::oep::proof_header_check) ensures, and `instances` the public values of the
-/// blocks, as [`assert_instances`](crate::oep::assert_instances) accepts them: they hold every mask of a block
-/// with coins. Every implementation of `vhe_verify` calls it after that check, before it reads the payload. The
-/// columns are compared on the host.
-///
-/// # Panics
-///
-/// If a mask exceeds the module degree, `tags` are not one per block with coins, `instances` not one per block, or
-/// `scratch.available() < vhe_verify_masks_tmp_bytes`.
-pub fn vhe_verify_masks<BE, Rg: Ring>(
-    module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
-    instances: &[&Instance<BE, Rg>],
-    tags: &[PublicSeed],
-    scratch: &mut ScratchArena<'_, BE>,
-) -> Result<()>
-where
-    BE: HalVecZnxImpl<Rg>,
-{
-    assert!(
-        tags.len() == chain.coined().count(),
-        "the tags are not one per block of the chain with coins"
-    );
-    assert!(
-        instances.len() == chain.blocks().len(),
-        "the instances are not one per block of the chain"
-    );
-    assert!(
-        scratch.available() >= vhe_verify_masks_tmp_bytes::<BE, Rg>(chain),
-        "scratch.available() < vhe_verify_masks_tmp_bytes"
-    );
-    // Compare visible words only, including when a verifier keeps a strided window.
-    for layout in mask_layouts(chain) {
-        crate::oep::assert_module_degree(module, layout.n);
-    }
-
-    const CHUNK: usize = 4096;
-    let (mut drawn, mut held) = ([0u8; CHUNK], [0u8; CHUNK]);
-    for (block, tag) in chain.coined().zip(tags) {
-        let circuit: &Circuit<Rg> = chain.circuit(block);
-        let mut source: Source = module.public_mask_source((*tag.as_bytes()).into());
-        for mask in circuit.masks() {
-            let layout: CircuitValueLayout = circuit.values()[mask.value].layout;
-            let (mut column, _) = scratch.borrow().take_vec_znx_scratch::<Rg>(layout.n, 1, layout.size);
-            BE::vec_znx_fill_uniform_source(module, layout.base2k, mask.k, &mut column.to_backend_mut(), 0, &mut source);
-            let actual = column.to_backend_ref();
-            let expected = vec_znx_backend_ref::<BE, Rg>(instances[block].at(mask.value));
-            let word = size_of::<BE::ZnxWord>();
-            let bytes = layout.n * word;
-            for limb in 0..layout.size {
-                let start = expected.shape().scalar_offset(0, limb) * word;
-                for at in (0..bytes).step_by(CHUNK) {
-                    let len = (bytes - at).min(CHUNK);
-                    BE::copy_view_to_host(&BE::region_ref(actual.data(), limb * bytes + at, len), &mut drawn[..len]);
-                    BE::copy_view_to_host(&BE::region_ref(expected.data(), start + at, len), &mut held[..len]);
-                    if drawn[..len] != held[..len] {
-                        return Err(VHEError::Rejected);
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
 }

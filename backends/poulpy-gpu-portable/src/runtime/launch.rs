@@ -60,13 +60,15 @@ impl Binding {
 
     /// Index of the view's first element in [`Self::arg`].
     pub(crate) fn base<T>(&self) -> u32 {
-        Self::base_at::<T>(self.offset)
+        Self::base_at::<T>(self.offset).unwrap_or_else(|message| panic!("{message}"))
     }
 
     /// The same index before a view has been bound.
-    pub(crate) fn base_at<T>(offset: usize) -> u32 {
-        assert!(offset.is_multiple_of(size_of::<T>()), "misaligned coefficient storage");
-        u32::try_from(offset / size_of::<T>()).expect("device view starts beyond the 32-bit element range")
+    pub(crate) fn base_at<T>(offset: usize) -> Result<u32, &'static str> {
+        if !offset.is_multiple_of(size_of::<T>()) {
+            return Err("misaligned coefficient storage");
+        }
+        u32::try_from(offset / size_of::<T>()).map_err(|_| "device view starts beyond the 32-bit element range")
     }
 }
 

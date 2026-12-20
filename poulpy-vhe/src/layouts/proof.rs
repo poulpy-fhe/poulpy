@@ -10,6 +10,7 @@ use crate::layouts::ProofKind;
 pub struct Digest([u8; 32]);
 
 impl Digest {
+    /// The digest in wire order.
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
@@ -102,6 +103,7 @@ impl Proof {
     /// Marker opening a serialized proof, which changes with the format.
     const FORMAT_MARKER: u32 = u32::from_le_bytes(*b"VHP2");
 
+    /// The kind of statement the proof claims to establish.
     pub fn kind(&self) -> ProofKind {
         match self {
             Self::Circuit(_) => ProofKind::Circuit,
@@ -126,12 +128,13 @@ impl Proof {
         self.proof().tags()
     }
 
-    /// Reads a proof. The bytes are stored as they arrive, so a count past the end of the stream fails without an
-    /// allocation of that count: a read never holds more than the stream supplies.
+    /// Reads a proof incrementally, without reserving from an untrusted count.
+    /// Capacity can exceed the number of bytes read.
     ///
     /// # Errors
     ///
-    /// `InvalidData` for another format marker or an unknown kind, `UnexpectedEof` for a truncated stream.
+    /// `InvalidData` for an overflowing record count, another format marker or an unknown kind, `UnexpectedEof` for a
+    /// truncated stream.
     pub fn read_from<R: Read>(reader: &mut R) -> Result<Self> {
         if reader.read_u32::<LittleEndian>()? != Self::FORMAT_MARKER {
             return Err(Error::new(ErrorKind::InvalidData, "the stream is not a serialized proof"));
@@ -210,6 +213,8 @@ pub(crate) fn read_payload(reader: &mut impl Read, truncated: &'static str) -> R
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     fn proofs() -> [Proof; 4] {
@@ -227,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn a_proof_round_trips() {
+    fn test_a_proof_round_trips() {
         for proof in proofs() {
             let mut stream = Vec::new();
             proof.write_to(&mut stream).unwrap();
@@ -238,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn metadata_checks_the_count_and_decodes_only_complete_records() {
+    fn test_metadata_checks_the_count_and_decodes_only_complete_records() {
         let mut stream = u64::MAX.to_le_bytes().to_vec();
         stream.extend([5; 32]);
         let mut reader = stream.as_slice();
@@ -251,7 +256,7 @@ mod tests {
         // A very large but representable count with only one full record.
         stream[..8].copy_from_slice(&(u64::MAX / 32).to_le_bytes());
         stream.extend([7; 31]);
-        let decoded = std::cell::Cell::new(0);
+        let decoded = Cell::new(0);
         let result = read_records(&mut stream.as_slice(), |item: [u8; 32]| {
             assert_eq!(item, [5; 32]);
             decoded.set(decoded.get() + 1);
@@ -262,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_refuses_a_bad_stream_without_panicking() {
+    fn test_a_reader_refuses_a_bad_stream_without_panicking() {
         for proof in proofs() {
             let mut stream = Vec::new();
             proof.write_to(&mut stream).unwrap();
