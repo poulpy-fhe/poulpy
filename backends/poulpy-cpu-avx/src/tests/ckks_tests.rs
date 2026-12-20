@@ -232,6 +232,18 @@ poulpy_ckks::ckks_parity_test_suite! {
     }
 }
 
+// Keys of two limbs per digit, as the presets build them, whose first-factor switches the fused kernels sum in one pass.
+poulpy_ckks::ckks_parity_test_suite! {
+    mod ckks_parity_ntt4x30avx_dsize2,
+    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
+    backend_test = crate::NTT4x30Avx,
+    scalar = f64,
+    params = poulpy_ckks::test_suite::CKKSTestParams { n: 64, hw: 48, base2k: 52, dsize: 2, ..poulpy_ckks::test_suite::BASE52_PARAMS_F64 },
+    ring_free_tests = {
+        bootstrapping => poulpy_ckks::test_suite::parity::test_bootstrapping_parity,
+    }
+}
+
 poulpy_ckks::ckks_parity_test_suite! {
     mod ckks_parity_ntt4x30avx_quad,
     backend_ref = poulpy_cpu_portable::NTT4x30Portable,
