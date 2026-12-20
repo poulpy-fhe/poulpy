@@ -1,6 +1,8 @@
 //! The kernels of [`Capturing<B>`] that report to the installed [`Tap`](super::Tap): each runs the kernel of `B`,
 //! then reports what it wrote.
 
+use std::{cell::Cell, marker::PhantomData};
+
 use super::{Capturing, ColumnEvent, ColumnMap, RoundingShape, Tap, TapWitness, report, retag};
 use poulpy_hal::{
     layouts::{
@@ -9,7 +11,10 @@ use poulpy_hal::{
         mat_znx_at_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_mut,
         scalar_znx_as_vec_znx_backend_ref_from_ref, vec_znx_backend_ref_from_mut,
     },
-    oep::{HalScalarZnxCIImpl, HalVecZnxBigImpl, HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl},
+    oep::{
+        HalScalarZnxCIImpl, HalVecZnxBigImpl, HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_big_normalize,
+        check_idft_normalize,
+    },
     sampling::{Distribution, Noise},
     source::PrivateSeed,
 };
@@ -221,7 +226,7 @@ pub(super) fn vec_znx_fill_uniform_source<B: Backend + 'static, Rg: Ring>(
 /// # Panics
 ///
 /// When both take a witness: a rounding hands over one. When the tap takes one without announcing it through
-/// [`Tap::witnesses`]: the plain budget of the caller was not checked.
+/// [`Tap::witnesses`].
 fn taken<'a, B: Backend, Rg: Ring>(
     tap: &'a mut dyn Tap<B, Rg>,
     module: &Module<B>,
@@ -242,6 +247,35 @@ fn taken<'a, B: Backend, Rg: Ring>(
         Some(TapWitness::Sum(sum, col)) => (Some(RoundingWitness::Sum(sum, col)), None),
         Some(TapWitness::Carry(carry, arena)) => (Some(RoundingWitness::Carry(carry)), Some(arena)),
         None => (caller, None),
+    }
+}
+
+/// Tells the installed tap that the rounding it was asked about was refused, when a refusal unwinds between the
+/// request and the return of the kernel of `B`. It acts once the report has restored the tap, so a caller that
+/// catches the refusal can retry the rounding.
+struct Request<'a, B: Backend + 'static, Rg: Ring> {
+    module: &'a Module<B>,
+    rounding: &'a RoundingShape,
+    pending: Cell<bool>,
+    _ring: PhantomData<fn() -> Rg>,
+}
+
+impl<'a, B: Backend + 'static, Rg: Ring> Request<'a, B, Rg> {
+    fn new(module: &'a Module<B>, rounding: &'a RoundingShape) -> Self {
+        Self {
+            module,
+            rounding,
+            pending: Cell::new(false),
+            _ring: PhantomData,
+        }
+    }
+}
+
+impl<B: Backend + 'static, Rg: Ring> Drop for Request<'_, B, Rg> {
+    fn drop(&mut self) {
+        if self.pending.get() {
+            report::<B, Rg, _>(|tap| tap.refused(self.module, self.rounding));
+        }
     }
 }
 
@@ -275,13 +309,29 @@ pub(super) fn vec_znx_big_normalize<B: HalVecZnxBigImpl<Rg> + 'static, Rg: Ring>
         a_base2k,
         idft: false,
     };
+    let request: Request<'_, B, Rg> = Request::new(module, &rounding);
     let reported: Option<()> = report::<B, Rg, _>(|tap| {
         {
-            // A tap that takes a witness may substitute its own arena. Check the caller's plain budget before asking it.
-            if witness.is_none() && tap.witnesses() {
+            request.pending.set(true);
+            let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
+            if let (Some(witness), Some(arena)) = (&witness, &arena) {
+                // The kernel runs on the arena of the tap: check the call as `B` does, then the plain budget of its caller.
+                check_big_normalize::<B, Rg>(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &a,
+                    a_base2k,
+                    a_col,
+                    witness,
+                    B::vec_znx_big_normalize_carry_tmp_bytes,
+                    arena,
+                );
                 scratch.borrow().split_at(B::vec_znx_big_normalize_tmp_bytes(module));
             }
-            let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
             B::vec_znx_big_normalize(
                 module,
                 res,
@@ -295,6 +345,7 @@ pub(super) fn vec_znx_big_normalize<B: HalVecZnxBigImpl<Rg> + 'static, Rg: Ring>
                 witness,
                 &mut arena.as_mut().map_or_else(|| scratch.borrow(), ScratchArena::borrow),
             );
+            request.pending.set(false);
         }
         tap.column(
             module,
@@ -350,15 +401,50 @@ pub(super) fn vec_znx_idft_normalize<B: HalVecZnxDftImpl<Rg> + 'static, Rg: Ring
         a_base2k,
         idft: true,
     };
+    let request: Request<'_, B, Rg> = Request::new(module, &rounding);
     let reported: Option<()> = report::<B, Rg, _>(|tap| {
         {
-            // A tap that takes a witness may substitute its own arena. Check the caller's plain budget before asking it.
-            if witness.is_none() && tap.witnesses() {
+            // The operands, as `B` checks them first, before the tap is asked.
+            check_idft_normalize::<B, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &a,
+                a_col,
+                a_base2k,
+                addend,
+                witness.as_ref(),
+                B::vec_znx_idft_normalize_tmp_bytes,
+                B::vec_znx_idft_normalize_carry_tmp_bytes,
+                &scratch,
+            );
+            request.pending.set(true);
+            let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
+            if let (Some(witness), Some(arena)) = (&witness, &arena) {
+                // The kernel runs on the arena of the tap: check the call as `B` does, then the plain budget of its caller.
+                check_idft_normalize::<B, Rg>(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &a,
+                    a_col,
+                    a_base2k,
+                    addend,
+                    Some(witness),
+                    B::vec_znx_idft_normalize_tmp_bytes,
+                    B::vec_znx_idft_normalize_carry_tmp_bytes,
+                    arena,
+                );
                 scratch
                     .borrow()
                     .split_at(B::vec_znx_idft_normalize_tmp_bytes(module, res.size(), a.size()));
             }
-            let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
             B::vec_znx_idft_normalize(
                 module,
                 res,
@@ -373,6 +459,7 @@ pub(super) fn vec_znx_idft_normalize<B: HalVecZnxDftImpl<Rg> + 'static, Rg: Ring
                 witness,
                 &mut arena.as_mut().map_or_else(|| scratch.borrow(), ScratchArena::borrow),
             );
+            request.pending.set(false);
         }
         tap.column(
             module,

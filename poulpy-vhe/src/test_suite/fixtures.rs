@@ -1560,7 +1560,7 @@ pub(crate) fn switching_chain<Rg: Ring>(
         to: switching::A,
     };
     let circuit: Circuit<Rg> = switching_circuit(n, base2k, key_anchored, constant_anchored);
-    let block = |wires: Vec<CircuitWire>, key: usize| CircuitChainBlock::in_order(0, &circuit, wires).keys(vec![key]);
+    let block = |wires: Vec<CircuitWire>, key: usize| CircuitChainBlock::in_order(0, &circuit, wires).with_keys(vec![key]);
     let blocks: Vec<CircuitChainBlock> = vec![block(Vec::new(), keys[0]), block(vec![wire], keys[1])];
     CircuitChain::new(vec![circuit], blocks)
 }

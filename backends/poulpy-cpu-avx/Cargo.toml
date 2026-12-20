@@ -20,6 +20,8 @@ enable-rayon = ["enable-avx", "dep:poulpy-cpu-rayon"]
 enable-ckks = ["dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 enable-gbfv = ["dep:poulpy-gbfv", "poulpy-cpu-portable/enable-gbfv"]
+# Run the capture suite of poulpy-vhe on the AVX types.
+enable-capture-tests = ["dep:poulpy-vhe"]
 
 [dependencies]
 poulpy-bin-fhe = {workspace = true, optional = true}
@@ -29,6 +31,7 @@ poulpy-ckks = {workspace = true, optional = true}
 poulpy-gbfv = {workspace = true, optional = true}
 poulpy-core = {workspace = true}
 poulpy-hal = {workspace = true}
+poulpy-vhe = {workspace = true, optional = true}
 poulpy-cpu-portable = {workspace = true}
 poulpy-cpu-rayon = {workspace = true, optional = true}
 rand_distr = {workspace = true}

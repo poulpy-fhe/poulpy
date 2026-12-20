@@ -200,14 +200,17 @@ Run them with the matching features.
 ```sh
 cargo test -p poulpy-core
 cargo test -p poulpy-vhe
-cargo test -p poulpy-cpu-portable --features test-capture --lib tests::vhe
-cargo test -p poulpy-cpu-oracle --features test-capture --lib tests::vhe
-cargo test -p poulpy-cpu-rayon --features test-capture --lib vhe
+cargo test -p poulpy-cpu-portable --features enable-capture-tests --lib tests::vhe
+cargo test -p poulpy-cpu-oracle --features enable-capture-tests --lib tests::vhe
+cargo test -p poulpy-cpu-rayon --features enable-capture-tests --lib tests::vhe
 cargo test -p poulpy-ckks
 cargo test -p poulpy-cpu-portable --features enable-core
 cargo test -p poulpy-cpu-portable --features enable-ckks
 cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 ```
+
+The `tests::vhe` lines run the capture suite of `poulpy-vhe`.
+The AVX, AVX-512, NEON and GPU crates run it under the same `enable-capture-tests`, added to the feature that enables the backend.
 
 Each backend crate but the oracle builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
 The `full`, `standard` and `light` binaries take the features of every scheme they cover.

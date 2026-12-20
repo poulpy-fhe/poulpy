@@ -157,8 +157,10 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// `vec_znx_rsh` itself needs. A backend that overrides some but not all
     /// bodies of the family must therefore either leave this on the default or
     /// return a value large enough for the ones it did not override.
-    /// A backend supporting capture must also cover the aligned temporary
-    /// plus its selected plain shift's scratch when both accumulations are fused.
+    /// A backend that fuses both `_add` and `_sub` still covers the aligned
+    /// temporary plus the scratch of its own [`Self::vec_znx_rsh`]: a backend
+    /// wrapping it to report the shifted column, which a fused body never
+    /// writes, runs that composition on this many bytes.
     fn vec_znx_rsh_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
         crate::oep::vec_znx_rsh_tmp_bytes_derived::<Self, Rg>(module, res_size)
     }
@@ -207,8 +209,10 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// return a value large enough for the ones it did not override.
     /// For example, a backend can override `vec_znx_lsh_assign` and leave
     /// this `_tmp_bytes` on the default.
-    /// A backend supporting capture must also cover the aligned temporary
-    /// plus its selected plain shift's scratch when both accumulations are fused.
+    /// A backend that fuses both `_add` and `_sub` still covers the aligned
+    /// temporary plus the scratch of its own [`Self::vec_znx_lsh`]: a backend
+    /// wrapping it to report the shifted column, which a fused body never
+    /// writes, runs that composition on this many bytes.
     fn vec_znx_lsh_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
         crate::oep::vec_znx_lsh_tmp_bytes_derived::<Self, Rg>(module, res_size)
     }

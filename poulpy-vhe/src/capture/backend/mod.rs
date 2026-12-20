@@ -25,6 +25,10 @@ mod tapped;
 /// calls reach a borrowed tap for the duration of a run while keeping the same module and backend type
 /// for different taps. A type parameter alone could identify a tap type but could not carry its borrow.
 ///
+/// A capturing module is a view of a module of `B` ([`Module::reinterpret`]) and is never created on its own, so
+/// it does not implement module creation or `synchronize`: synchronize through the module of `B`, which shares its
+/// handle.
+///
 /// This HAL wrapper uses a serial task executor because the tap is thread-local. Kernels of `B` can still
 /// parallelize their internal work. Calls made from another thread cannot see the tap. Do not schedule
 /// reporting calls on a work-stealing pool or let unrelated work using this wrapper run on the installing
@@ -300,7 +304,7 @@ impl<B: Backend> Drop for Uploaded<B> {
 /// A typed sampling call must select the module's generator for that sampling family. With a matching
 /// tap installed, a mismatch panics before the backend draws or writes any coefficients.
 pub trait Tap<B: Backend, Rg: Ring> {
-    /// Optional reusable storage for public constants. Reset before each capture.
+    /// Optional reusable storage for public constants. The tap resets it before each run; capture does not.
     fn constants(&mut self) -> Option<&mut PublicConstants> {
         None
     }
@@ -369,9 +373,10 @@ pub trait Tap<B: Backend, Rg: Ring> {
         }
     }
 
-    /// Whether [`Self::witness`] may take a witness of the next rounding. A fused step must supply each
-    /// requested witness in order. When it is `false`, [`Self::witness`] must take nothing: a capturing rounding
-    /// does not check the plain budget of its caller before asking it, and refuses a witness taken unannounced.
+    /// Whether [`Self::witness`] may take a witness of the next rounding. When it is `false`, [`Self::witness`] must
+    /// take nothing: a capturing rounding refuses a witness taken unannounced. A tap that takes a carry substitutes its
+    /// arena for the scratch of the caller, and the rounding then checks the plain budget of its caller before it
+    /// writes.
     fn witnesses(&self) -> bool {
         false
     }
@@ -384,7 +389,7 @@ pub trait Tap<B: Backend, Rg: Ring> {
 
     /// What the tap takes of the normalization of a sum on wide words that is about to run, beside its output:
     /// the sum or the carry of its rounding, into columns of its own that the kernel of `B` writes, or nothing.
-    /// The next [`Self::rounded`] is of that normalization.
+    /// The next [`Self::rounded`] is of that normalization, unless [`Self::refused`] reports it refused.
     ///
     /// A [`TapWitness::Sum`] must have exactly the operand's limb count for
     /// `vec_znx_idft_normalize`, and at least that many limbs for `vec_znx_big_normalize`, which
@@ -392,6 +397,11 @@ pub trait Tap<B: Backend, Rg: Ring> {
     fn witness(&mut self, _module: &Module<B>, _rounding: &RoundingShape) -> Option<TapWitness<'_, B, Rg>> {
         None
     }
+
+    /// The rounding [`Self::witness`] was last asked about was refused before it wrote, and a retry asks again.
+    /// The tap forgets what it recorded for the request. A capturing rounding calls it once the refusal has unwound
+    /// out of its report, so it must not panic.
+    fn refused(&mut self, _module: &Module<B>, _rounding: &RoundingShape) {}
 
     /// A normalization of a sum on wide words wrote column `res_col` of `res`, and what [`Self::witness`] took
     /// of it.

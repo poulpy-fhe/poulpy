@@ -1,10 +1,7 @@
 //! The test marker delegates storage and arithmetic to FFT64. Its larger query and call
 //! log make both the tapped composition and its refusal paths observable.
 
-use std::{
-    cell::RefCell,
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::cell::RefCell;
 
 use crate::FFT64Portable as Base;
 use poulpy_hal::{
@@ -18,7 +15,10 @@ use poulpy_hal::{
     sampling::Noise,
     source::{PrivateSeed, Source},
 };
-use poulpy_vhe::capture::{Capturing, ColumnEvent, Tap, capture_ring};
+use poulpy_vhe::{
+    capture::{Capturing, ColumnEvent, Tap, capture_ring},
+    test_suite::refusal,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Meter;
@@ -121,16 +121,6 @@ impl<B: Backend> Tap<B, Standard> for Events {
     }
 }
 
-/// What `call` panics with, or `None` when it returns.
-fn refusal(call: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(call)).err()?;
-    let message = err
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| err.downcast_ref::<String>().map(String::as_str));
-    Some(message.expect("a refusal panics with a message").to_owned())
-}
-
 /// The calls of the marker since the last one, its queries left out.
 fn calls_made() -> Vec<&'static str> {
     let mut calls = take_calls();
@@ -139,7 +129,7 @@ fn calls_made() -> Vec<&'static str> {
 }
 
 #[test]
-fn test_tapped_shifts_preserve_queries_and_refuse_as_the_base() {
+fn test_capture_shift_dispatch() {
     let base = Module::<Base>::new(16);
     let cm = base.reinterpret::<C>();
     let lhs = C::vec_znx_lsh_tmp_bytes(cm, 1);
@@ -213,7 +203,7 @@ fn test_tapped_shifts_preserve_queries_and_refuse_as_the_base() {
 }
 
 #[test]
-fn test_tapped_fill_calls_the_base_once_per_column_and_sub_preserves_order() {
+fn test_capture_fill_uniform_and_sub_dispatch() {
     let base = Module::<Base>::new(16);
     let cm = base.reinterpret::<C>();
     let mut a = vec_znx_alloc_zeroed::<Meter, Standard>(16, 3, 1);
@@ -294,7 +284,7 @@ mod typed_draw {
     }
 
     #[test]
-    fn test_typed_draw_must_use_the_module_generator_while_tapped() {
+    fn test_capture_typed_draw_refusals() {
         type P = Capturing<Base>;
         let m = Module::<Base>::new(16);
         let cm = m.reinterpret::<P>();

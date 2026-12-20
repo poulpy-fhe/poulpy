@@ -1,9 +1,12 @@
 //! Generic tests of `poulpy-vhe`. Arithmetic backends run
-//! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite) and proof backends run
-//! [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite).
+//! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite), proof backends run
+//! [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite), and two implementations of one proof system run
+//! [`vhe_backend_transfer_test_suite!`](crate::vhe_backend_transfer_test_suite) for their opening transfers.
 //!
 //! The values a session is fed and a verifier is given are computed with `poulpy-hal` operations on an arithmetic
-//! backend, so a suite checks a proof system against the arithmetic it proves, not against a reimplementation of it.
+//! backend, so a suite checks a proof system against the arithmetic it proves. Where a suite needs what a circuit
+//! states between those operations, the sum a term puts on each limb, a host model places the limbs, and the
+//! carry fixtures size their output as the derivation does.
 
 use std::{
     marker::PhantomData,
@@ -12,13 +15,13 @@ use std::{
 
 use poulpy_hal::{
     api::{
-        ScalarZnxFillDistribution, SvpApplyDft, SvpApplyDftTmpBytes, SvpPPolAlloc, SvpPPolPrepare, VecZnxAdd, VecZnxAddAssign,
-        VecZnxAddNoise, VecZnxAutomorphism, VecZnxBigAddAssign, VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigFromSmall,
-        VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftAlloc,
-        VecZnxFillUniformSource, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
-        VecZnxNormalize, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxSubAssign, VecZnxSwitchRing,
+        ModuleNew, ScalarZnxFillDistribution, SvpApplyDft, SvpApplyDftTmpBytes, SvpPPolAlloc, SvpPPolPrepare, VecZnxAdd,
+        VecZnxAddAssign, VecZnxAddNoise, VecZnxAutomorphism, VecZnxBigAddAssign, VecZnxBigAddSmallAssign, VecZnxBigAlloc,
+        VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxCopy,
+        VecZnxDftAlloc, VecZnxFillUniformSource, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply,
+        VecZnxIdftApplyTmpBytes, VecZnxNormalize, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxSubAssign, VecZnxSwitchRing,
     },
-    layouts::{Backend, Ring, ScratchOwned},
+    layouts::{Backend, MAX_RING_DEGREE, Module, Ring, ScratchOwned},
 };
 
 use crate::{
@@ -27,6 +30,7 @@ use crate::{
 };
 
 pub mod capture;
+pub mod derive;
 pub(crate) mod fixtures;
 pub mod proof;
 pub mod replay;
@@ -38,8 +42,9 @@ pub(crate) fn poisoned_scratch<BE: Backend>(bytes: usize) -> ScratchOwned<BE> {
     }
 }
 
-/// The message `call` panics with, or `None` when it returns.
-pub(crate) fn refusal<T>(call: impl FnOnce() -> T) -> Option<String> {
+/// The message `call` panics with, or `None` when it returns. Public for the tests a backend crate writes by hand.
+#[doc(hidden)]
+pub fn refusal<T>(call: impl FnOnce() -> T) -> Option<String> {
     let error = catch_unwind(AssertUnwindSafe(call)).err()?;
     let message = error
         .downcast_ref::<&str>()
@@ -64,6 +69,21 @@ pub(crate) fn assert_session_refusal<'a, P: ProverBackend, Rg: Ring, T>(
     let before = pending(session);
     assert_refusal(message, || call(session));
     assert_eq!(pending(session), before);
+}
+
+/// The module of degree `degree` the proof suites run on, once their envelope is checked: a degree of at least 16,
+/// above the minimum of the backend and at most [`MAX_RING_DEGREE`], and a radix width in `8..=61`.
+#[doc(hidden)]
+pub fn proof_suite_module<BE: Backend>(degree: u64, base2k: usize) -> Module<BE>
+where
+    Module<BE>: ModuleNew<BE>,
+{
+    assert!(
+        degree >= 16 && degree > BE::MIN_DEGREE as u64 && degree <= MAX_RING_DEGREE,
+        "the proof suites run at a module degree of at least 16, above the backend minimum"
+    );
+    assert!((8..=61).contains(&base2k), "the proof suites run at a radix width in 8..=61");
+    Module::<BE>::new(degree)
 }
 
 /// The `poulpy-hal` operations the suite computes its values with, on the ring `Rg`, and the rotation of the
@@ -143,10 +163,16 @@ impl<P, BE: Backend, Rg: Ring> VHETestProver<BE, Rg> for P where
 {
 }
 
-/// Runs replay and both rings of capture. Capture covers the module degree `$n` and
-/// twice the minimum backend degree when these differ.
-/// Use a module degree of at least twice the minimum backend degree and a radix width in `8..=62`.
+/// Runs the tests of `poulpy-vhe` that need an arithmetic backend and no proof system on `$backend`, its module
+/// drawing under the PRNG `$prng`: capture on both rings, at `$base2k` and at the full radix width 62; the plain
+/// forwarders and the word layouts of [`Capturing`](crate::capture::Capturing) against `$backend`; replay; the default
+/// of `vhe_session_derive`; and the mask and carry arithmetic of [`proof::test_vhe_arithmetic`].
+/// `$n` is the degree of that module, the `N` of the module, not an operand degree: capture covers it and twice the
+/// minimum backend degree when these differ.
+/// Use a module degree of at least 16 and of twice the minimum backend degree, and a radix width in `8..=61` for which
+/// a product of two digits at that degree is exact on `$backend`.
 /// The transform must round-trip signed digits of up to `min(base2k, 12)` bits at the selected degrees.
+/// The backend implements every family of `poulpy-hal` on both rings, and the sampling of `$prng`.
 /// Use qualified paths for arguments resolved inside the generated module.
 #[macro_export]
 macro_rules! vhe_capture_test_suite {
@@ -156,12 +182,15 @@ macro_rules! vhe_capture_test_suite {
                 layouts::{Backend, ConjugateInvariant, Module, Standard},
                 test_suite::{TestParams, sweep_degrees},
             };
-            use $crate::test_suite::{capture::test_capture, replay};
+            use $crate::test_suite::{capture, derive, proof, replay};
 
             fn params() -> TestParams {
                 let size: u64 = $n;
                 let n = 2 * <$backend as Backend>::MIN_DEGREE;
-                assert!(size >= n as u64 && (8..=62).contains(&$base2k));
+                assert!(
+                    size >= 16 && size >= n as u64 && (8..=61).contains(&$base2k),
+                    "the capture suite runs at a module degree of at least 16 and a radix width in 8..=61"
+                );
                 TestParams {
                     n,
                     size: size as usize,
@@ -169,22 +198,65 @@ macro_rules! vhe_capture_test_suite {
                 }
             }
 
+            fn module() -> Module<$backend> {
+                Module::<$backend>::with_prng::<$prng>(params().size as u64)
+            }
+
             #[test]
             fn test_capture_standard() {
-                let params = params();
-                let module = Module::<$backend>::with_prng::<$prng>(params.size as u64);
+                let (params, module) = (params(), module());
                 for n in sweep_degrees(&params) {
-                    test_capture::<$backend, $prng, Standard>(&TestParams { n, ..params }, &module);
+                    capture::test_capture::<$backend, $prng, Standard>(&TestParams { n, ..params }, &module);
                 }
             }
 
             #[test]
             fn test_capture_invariant() {
-                let params = params();
-                let module = Module::<$backend>::with_prng::<$prng>(params.size as u64);
+                let (params, module) = (params(), module());
                 for n in sweep_degrees(&params) {
-                    test_capture::<$backend, $prng, ConjugateInvariant>(&TestParams { n, ..params }, &module);
+                    capture::test_capture::<$backend, $prng, ConjugateInvariant>(&TestParams { n, ..params }, &module);
                 }
+            }
+
+            #[test]
+            fn test_capture_full_radix() {
+                let params = TestParams { base2k: 62, ..params() };
+                capture::test_capture::<$backend, $prng, Standard>(&params, &module());
+            }
+
+            #[test]
+            fn test_capture_forwarding_standard() {
+                let (params, module) = (params(), module());
+                for n in sweep_degrees(&params) {
+                    capture::test_capture_forwarding::<$backend, Standard>(&TestParams { n, ..params }, &module);
+                }
+            }
+
+            #[test]
+            fn test_capture_forwarding_invariant() {
+                let (params, module) = (params(), module());
+                for n in sweep_degrees(&params) {
+                    capture::test_capture_forwarding::<$backend, ConjugateInvariant>(&TestParams { n, ..params }, &module);
+                }
+            }
+
+            #[test]
+            fn test_capture_forwarding_ring_free() {
+                let (params, module) = (params(), module());
+                for n in sweep_degrees(&params) {
+                    capture::test_capture_forwarding_ring_free::<$backend>(&TestParams { n, ..params }, &module);
+                }
+            }
+
+            #[test]
+            fn test_capture_word_layouts() {
+                let (params, module) = (params(), module());
+                let params = TestParams {
+                    n: params.size,
+                    ..params
+                };
+                capture::test_capture_word_layouts::<$backend, Standard>(&params, &module);
+                capture::test_capture_word_layouts::<$backend, ConjugateInvariant>(&params, &module);
             }
 
             #[test]
@@ -201,6 +273,58 @@ macro_rules! vhe_capture_test_suite {
             fn test_replay_refusals() {
                 replay::test_replay_refusals::<$backend>(&params());
             }
+
+            #[test]
+            fn test_replay_binding_storage() {
+                replay::test_replay_binding_storage::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_replay_uniform_declarations() {
+                replay::test_replay_uniform_declarations::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_vhe_session_derive_reads_once_and_erases() {
+                derive::test_vhe_session_derive_reads_once_and_erases::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_vhe_session_derive_manual_full_width_constants() {
+                derive::test_vhe_session_derive_manual_full_width_constants::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_vhe_session_derive_retained_copies() {
+                derive::test_vhe_session_derive_retained_copies::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_vhe_session_derive_sampled_and_raw_feeds() {
+                derive::test_vhe_session_derive_sampled_and_raw_feeds::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_vhe_session_derive_propagated_widths() {
+                derive::test_vhe_session_derive_propagated_widths::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_vhe_session_derive_signed_raw_sums() {
+                derive::test_vhe_session_derive_signed_raw_sums::<$backend>(&params());
+            }
+
+            #[test]
+            fn test_vhe_arithmetic_standard() {
+                let params = params();
+                proof::test_vhe_arithmetic::<$backend, Standard>(&module(), params.base2k);
+            }
+
+            #[test]
+            fn test_vhe_arithmetic_invariant() {
+                let params = params();
+                proof::test_vhe_arithmetic::<$backend, ConjugateInvariant>(&module(), params.base2k);
+            }
         }
     };
 }
@@ -209,9 +333,9 @@ macro_rules! vhe_capture_test_suite {
 /// and radix width `$base2k`, on the ring `$ring` (`Standard` when omitted).
 ///
 /// Use qualified paths for arguments resolved inside the generated module. The module degree must
-/// be at least 16 and greater than the backend minimum so the degree tests can build a smaller module.
-/// The values hold three limbs. Use a width in `8..=61` small enough for `$backend` to multiply two
-/// digits of `$base2k` bits at degree `$n` exactly.
+/// be at least 16 and greater than the backend minimum so the degree tests can build a smaller module
+/// ([`proof_suite_module`]). The values hold three limbs. Use a width in `8..=61` small enough for `$backend` to
+/// multiply two digits of `$base2k` bits at degree `$n` exactly.
 #[macro_export]
 macro_rules! vhe_backend_test_suite {
     (mod $modname:ident, prover = $prover:ty, params = $params:expr, backend = $backend:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {
@@ -227,34 +351,31 @@ macro_rules! vhe_backend_test_suite {
     };
     (mod $modname:ident, prover = $prover:ty, params = $params:expr, backend = $backend:ty, ring = $ring:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {
         mod $modname {
-            use ::poulpy_hal::layouts::{Backend, MAX_RING_DEGREE, Module};
+            use ::poulpy_hal::layouts::Module;
 
             fn module() -> Module<$backend> {
-                let degree: u64 = $n;
-                assert!(degree >= 16 && degree > <$backend as Backend>::MIN_DEGREE as u64 && degree <= MAX_RING_DEGREE);
-                assert!((8..=61).contains(&$base2k));
-                Module::<$backend>::new(degree)
+                $crate::test_suite::proof_suite_module::<$backend>($n, $base2k)
             }
 
             #[test]
-            fn test_vhe_signed_permutations() {
-                $crate::test_suite::proof::test_vhe_signed_permutations::<$prover, $backend, $ring>(
+            fn test_vhe_verify_signed_permutations() {
+                $crate::test_suite::proof::test_vhe_verify_signed_permutations::<$prover, $backend, $ring>(
                     &module(),
                     &$params,
                 );
             }
 
             #[test]
-            fn test_vhe_empty_blocks() {
-                $crate::test_suite::proof::test_vhe_empty_blocks::<$prover, $backend, $ring>(
+            fn test_vhe_session_open_empty_blocks() {
+                $crate::test_suite::proof::test_vhe_session_open_empty_blocks::<$prover, $backend, $ring>(
                     &module(),
                     &$params,
                 );
             }
 
             #[test]
-            fn test_vhe_encryption_proof() {
-                $crate::test_suite::proof::test_vhe_encryption_proof::<$prover, $backend, $ring>(
+            fn test_vhe_verify_encryption() {
+                $crate::test_suite::proof::test_vhe_verify_encryption::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -262,8 +383,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_coins() {
-                $crate::test_suite::proof::test_vhe_coins::<$prover, $backend, $ring>(
+            fn test_vhe_session_coins() {
+                $crate::test_suite::proof::test_vhe_session_coins::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -271,8 +392,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_circuit_proof() {
-                $crate::test_suite::proof::test_vhe_circuit_proof::<$prover, $backend, $ring>(
+            fn test_vhe_verify_circuit() {
+                $crate::test_suite::proof::test_vhe_verify_circuit::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -280,8 +401,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_forwarded_input() {
-                $crate::test_suite::proof::test_vhe_forwarded_input::<$prover, $backend, $ring>(
+            fn test_vhe_verify_forwarded_input() {
+                $crate::test_suite::proof::test_vhe_verify_forwarded_input::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -289,8 +410,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_anchored_keys() {
-                $crate::test_suite::proof::test_vhe_anchored_keys::<$prover, $backend, $ring>(
+            fn test_vhe_verify_anchored_keys() {
+                $crate::test_suite::proof::test_vhe_verify_anchored_keys::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -298,8 +419,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_block_keys() {
-                $crate::test_suite::proof::test_vhe_block_keys::<$prover, $backend, $ring>(
+            fn test_vhe_session_feed_block_keys() {
+                $crate::test_suite::proof::test_vhe_session_feed_block_keys::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -307,8 +428,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_session() {
-                $crate::test_suite::proof::test_vhe_session::<$prover, $backend, $ring>(
+            fn test_vhe_session_feed_wired_blocks() {
+                $crate::test_suite::proof::test_vhe_session_feed_wired_blocks::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -316,8 +437,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_graph() {
-                $crate::test_suite::proof::test_vhe_graph::<$prover, $backend, $ring>(
+            fn test_vhe_session_feed_graph() {
+                $crate::test_suite::proof::test_vhe_session_feed_graph::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -325,8 +446,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_accumulators() {
-                $crate::test_suite::proof::test_vhe_accumulators::<$prover, $backend, $ring>(
+            fn test_vhe_session_feed_accumulator() {
+                $crate::test_suite::proof::test_vhe_session_feed_accumulator::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -334,8 +455,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_carries() {
-                $crate::test_suite::proof::test_vhe_carries::<$prover, $backend, $ring>(
+            fn test_vhe_session_feed_carry() {
+                $crate::test_suite::proof::test_vhe_session_feed_carry::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -343,8 +464,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_raw_sums() {
-                $crate::test_suite::proof::test_vhe_raw_sums::<$prover, $backend, $ring>(
+            fn test_vhe_session_feed_accumulator_at() {
+                $crate::test_suite::proof::test_vhe_session_feed_accumulator_at::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -352,8 +473,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_replay_operands() {
-                $crate::test_suite::proof::test_vhe_replay_operands::<$prover, $backend, $ring>(
+            fn test_vhe_session_derive_replay_operands() {
+                $crate::test_suite::proof::test_vhe_session_derive_replay_operands::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -361,8 +482,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_derive_preflight() {
-                $crate::test_suite::proof::test_vhe_derive_preflight::<$prover, $backend, $ring>(
+            fn test_vhe_session_derive_preflight() {
+                $crate::test_suite::proof::test_vhe_session_derive_preflight::<$prover, $backend, $ring>(
                     &module(),
                     &$params,
                 );
@@ -378,8 +499,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_embedded_degrees() {
-                $crate::test_suite::proof::test_vhe_embedded_degrees::<$prover, $backend, $ring>(
+            fn test_vhe_verify_embedded_degrees() {
+                $crate::test_suite::proof::test_vhe_verify_embedded_degrees::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -387,8 +508,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_digits() {
-                $crate::test_suite::proof::test_vhe_digits::<$prover, $backend, $ring>(
+            fn test_vhe_verify_digits() {
+                $crate::test_suite::proof::test_vhe_verify_digits::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -405,8 +526,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_module_degrees() {
-                $crate::test_suite::proof::test_vhe_module_degrees::<$prover, $backend, $ring>(
+            fn test_vhe_session_feed_degree_refusals() {
+                $crate::test_suite::proof::test_vhe_session_feed_degree_refusals::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -414,8 +535,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_public_binding() {
-                $crate::test_suite::proof::test_vhe_public_binding::<$prover, $backend, $ring>(
+            fn test_vhe_verify_public_binding() {
+                $crate::test_suite::proof::test_vhe_verify_public_binding::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -423,8 +544,8 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
-            fn test_vhe_operand_refusals() {
-                $crate::test_suite::proof::test_vhe_operand_refusals::<$prover, $backend, $ring>(
+            fn test_vhe_session_operand_refusals() {
+                $crate::test_suite::proof::test_vhe_session_operand_refusals::<$prover, $backend, $ring>(
                     &module(),
                     $base2k,
                     &$params,
@@ -454,12 +575,10 @@ macro_rules! vhe_backend_transfer_test_suite {
     };
     (mod $modname:ident, from = $from:ty, from_params = $from_params:expr, to = $to:ty, to_params = $to_params:expr, backend = $backend:ty, ring = $ring:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {
         mod $modname {
-            use ::poulpy_hal::layouts::Module;
-
             #[test]
-            fn test_vhe_transfer() {
-                $crate::test_suite::proof::test_vhe_transfer::<$from, $to, $backend, $ring>(
-                    &Module::<$backend>::new($n),
+            fn test_vhe_opening_transfer() {
+                $crate::test_suite::proof::test_vhe_opening_transfer::<$from, $to, $backend, $ring>(
+                    &$crate::test_suite::proof_suite_module::<$backend>($n, $base2k),
                     $base2k,
                     &$from_params,
                     &$to_params,

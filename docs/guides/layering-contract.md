@@ -15,7 +15,7 @@ The table describes arithmetic operations. Proof operations use the handles desc
 | Delegate | The blanket `impl Api<BE> for Module<BE>`. It forwards every call, unchanged, to the backend's OEP method and checks nothing. |
 | OEP family | An `unsafe` trait the backend implements (`GLWERotateImpl`); OEP means open extension point. Its methods take `module: &Module<Self>`, then the API method's parameters. |
 | Reference | A public `<ApiTrait>Reference<BE[, Rg]>` trait, blanket-implemented on `Module<BE>`, whose `<op>_reference` methods define the result by composing lower-layer operations through their public APIs. |
-| Derived default | The default body of an OEP method that composes operations of the same layer. It calls one `<op>_derived` function, which reaches its constituents through the backend's selected implementations: `#[doc(hidden)] pub` in poulpy-hal, crate-private above it, except a body a counting probe forwards to, `#[doc(hidden)] pub` with its `<op>_tmp_bytes_derived` query when it has one and re-exported from `oep`. |
+| Derived default | The default body of an OEP method that composes operations of the same layer. It calls one `<op>_derived` function, which reaches its constituents through the backend's selected implementations: `#[doc(hidden)] pub` in poulpy-hal and poulpy-vhe, so that an override can fall back to it, and crate-private elsewhere, except a body a counting probe forwards to, `#[doc(hidden)] pub` with its `<op>_tmp_bytes_derived` query when it has one and re-exported from `oep`. |
 
 A call runs `api -> delegate -> oep`. For composed arithmetic operations, reference and derived bodies
 define the result. An OEP method forwards to the reference, inherits its derived
@@ -126,7 +126,7 @@ macro is named after its OEP family (`GLWEAddImpl`:
 | Crate | OEP methods | Reference | Derived bodies | Opt-in macros |
 |---|---|---|---|---|
 | poulpy-hal | the API name | none | `#[doc(hidden)] pub fn <op>_derived` in `oep::derived` | `hal_impl_*!` in poulpy-cpu-portable |
-| poulpy-vhe | the API name | none | `#[doc(hidden)] pub fn <op>_derived` re-exported by `oep` | proof backends implement the OEP families directly |
+| poulpy-vhe | the API name; `vhe_opening_transfer` behind `TransferInto` | none | `#[doc(hidden)] pub fn <op>_derived` re-exported by `oep` | proof backends implement the OEP families directly |
 | poulpy-core | the API name | `<Trait>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_core_reference_full!` |
 | poulpy-ckks | the API name; hooks: keyed `ckks_{rotate,conjugate}_with_key_*`, encoding `ckks_{quantize,dequantize}_coeffs_into`, `ckks_encoding_buffer_{slots_to_coeffs,coeffs_to_slots}_assign_with_plan`, `ckks_encoding_plan_cache` and `ckks_encoding_plans_create`, ModUp `ckks_encapsulated_mod_up` and `ckks_mod_up_first_factor`, PaCo `ckks_slot_product_assign`, SHIP `ckks_ship_mux_rotate` | `CKKS<Family>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_ckks_reference_full!` (both-ring families) |
 | poulpy-bin-fhe | the API name | `<Trait>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, group umbrellas `impl_<group>_reference_full!`, `impl_bin_fhe_reference_full!` |

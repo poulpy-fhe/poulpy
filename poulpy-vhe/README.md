@@ -18,8 +18,9 @@ and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
   ring. Each block assigns a circuit and can take values from earlier
   blocks through identity wires. A wire names the original source.
   `CircuitChain::live` lists the wire sources needed after each block.
-  Budget separately for public evaluation keys and constants retained
-  by the session through their last use.
+  It leaves out shared public keys and constants, which the session
+  retains through their last reader. `vhe_session_arena_bytes` accounts
+  for both.
 - `Prover<P>` and `Verifier<P>` are handles for a proof system
   `P: ProverBackend`. Prepare each circuit once for each side with
   `ProverCircuitPrepared` and `VerifierCircuitPrepared`.
@@ -43,6 +44,8 @@ and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
   `AnchorLaw`. Its owner keeps the `Opening<P>`, including the columns,
   and supplies it when opening the session. Check the backend's
   `ANCHOR_DISCLOSURE` before committing to private material.
+- `ProverBackend::ZERO_KNOWLEDGE` declares whether proofs hide the
+  witness. If they do not, a session refuses a chain with a secret input.
 - A `Proof` contains one claim per anchor. A chain with a secret key
   produces `Proof::Encryption`. Other chains produce `Proof::Circuit`.
 
@@ -120,9 +123,14 @@ prover.vhe_session_derive(&module, &mut session, &trace, &read, &mut scratch);
 
 `trace_run` installs `TraceTap` and takes one `rounds` entry for every
 wide normalization. Use `Some(i)` for product index `i` and `None` to skip
-the normalization. This schedule uses logical sums at offset zero. The
+the normalization. The tracked entries follow the order of
+`Circuit::products`, so list the nodes of the circuit in the order the
+computation rounds them. This schedule uses logical sums at offset zero. The
 caller supplies ordinary operation scratch. For `Rounding::Carry`, the tap
 supplies the carry columns and the backend's carrying normalization arena.
+
+A run that unwinds leaves a trace that `vhe_session_derive` refuses until
+a run into it finishes.
 
 When a replay plan records shifted sums, use `Trace::alloc_for_replay` and
 `replay_run`. Derivation uses each raw sum at its signed offset and also

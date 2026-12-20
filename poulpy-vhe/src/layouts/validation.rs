@@ -16,6 +16,7 @@ use crate::{
     layouts::{
         Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainOperand, CircuitOperandRole, CircuitValueLayout, Claim, Digest,
         Instance, Opening, Proof, ProverBackend, ProverCircuitPrepared, VerifierCircuitPrepared, VerifierKeys,
+        assert_zero_knowledge,
     },
 };
 
@@ -177,7 +178,8 @@ pub fn assert_commit_operands<D: Data, W: ZnxWord, Rg: Ring>(
     );
 }
 
-/// Panics unless a session can be opened on `chain` with these circuits and anchors: `circuits` are the circuits
+/// Panics unless a session can be opened on `chain` with these circuits and anchors: the proof system is
+/// zero-knowledge when the chain has a secret input ([`ProverBackend::ZERO_KNOWLEDGE`]), `circuits` are the circuits
 /// of the chain, in order, and there is one anchor and one opening per anchor of the chain, the anchors of the
 /// prover's system, to the layouts of the operands they stand for and of the law of their role.
 ///
@@ -188,6 +190,7 @@ pub fn assert_session_operands<P: ProverBackend, Rg: Ring>(
     anchors: &[&Anchor],
     openings: &[&Opening<P>],
 ) {
+    assert_zero_knowledge::<P, Rg>(chain);
     assert!(
         circuits.iter().map(|circuit| circuit.circuit()).eq(chain.circuits()),
         "a session is opened with circuits that are not those of its chain"
@@ -227,10 +230,7 @@ pub fn assert_verifier_degrees<BE: Backend, Rg: Ring>(
 ///
 /// If `scratch` holds fewer than `bytes` bytes.
 pub fn assert_commit_scratch<BE: Backend>(scratch: &ScratchArena<'_, BE>, bytes: usize) {
-    assert!(
-        scratch.available() >= bytes,
-        "the scratch is smaller than the commitment requires"
-    );
+    assert!(scratch.available() >= bytes, "scratch.available() < vhe_commit_tmp_bytes");
 }
 
 /// Checks the scratch of a verification, `bytes` being its `vhe_verify_tmp_bytes`.
@@ -242,10 +242,7 @@ pub fn assert_commit_scratch<BE: Backend>(scratch: &ScratchArena<'_, BE>, bytes:
 ///
 /// If `scratch` holds fewer than `bytes` bytes.
 pub fn assert_verify_scratch<BE: Backend>(scratch: &ScratchArena<'_, BE>, bytes: usize) {
-    assert!(
-        scratch.available() >= bytes,
-        "the scratch is smaller than the verification requires"
-    );
+    assert!(scratch.available() >= bytes, "scratch.available() < vhe_verify_tmp_bytes");
 }
 
 /// Panics unless `circuits` are the circuits of `chain`, in order, there is one instance per block of the chain,
@@ -310,8 +307,9 @@ where
 ///
 /// # Panics
 ///
-/// If a mask exceeds the module degree, `tags` are not one per block with coins, `instances` not one per block, or
-/// `scratch.available() < vhe_verify_masks_host_tmp_bytes`.
+/// If a mask exceeds the module degree, `tags` are not one per block with coins, `instances` not one per block,
+/// `scratch.available() < vhe_verify_masks_host_tmp_bytes`, or the backend cannot open the ChaCha8 source of
+/// [`Module::public_mask_source`].
 pub fn vhe_verify_masks_host<BE, Rg: Ring>(
     module: &Module<BE>,
     chain: &CircuitChain<Rg>,
@@ -334,7 +332,6 @@ where
         scratch.available() >= vhe_verify_masks_host_tmp_bytes::<BE, Rg>(chain),
         "scratch.available() < vhe_verify_masks_host_tmp_bytes"
     );
-    // Compare visible words only, including when a verifier keeps a strided window.
     for layout in mask_layouts(chain) {
         assert_module_degree(module, layout.n);
     }
@@ -353,7 +350,7 @@ fn verify_masks_host<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
     let (mut drawn, mut held) = ([0u8; CHUNK], [0u8; CHUNK]);
     for (block, tag) in chain.coined().zip(tags) {
         let circuit: &Circuit<Rg> = chain.circuit(block);
-        let mut source: Source = module.public_mask_source((*tag.as_bytes()).into());
+        let mut source: Source = module.public_mask_source(*tag);
         for mask in circuit.masks() {
             let layout: CircuitValueLayout = circuit.values()[mask.value].layout;
             let (mut column, _) = scratch.borrow().take_vec_znx_scratch::<Rg>(layout.n, 1, layout.size);
@@ -362,6 +359,7 @@ fn verify_masks_host<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
             let expected = vec_znx_backend_ref::<BE, Rg>(instances[block].at(mask.value));
             let word = size_of::<BE::ZnxWord>();
             let bytes = layout.n * word;
+            // Compare visible words only, including when a verifier keeps a strided window.
             for limb in 0..layout.size {
                 let start = expected.shape().scalar_offset(0, limb) * word;
                 for at in (0..bytes).step_by(CHUNK) {
@@ -388,10 +386,15 @@ mod tests {
         CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOutput, CircuitProof, CircuitTerm,
         CircuitValue, CircuitValueKind, Rounding, test_suite::assert_refusal,
     };
-    use poulpy_hal::layouts::{HostBytesBackend, MAX_RING_DEGREE, Standard};
+    use poulpy_hal::{
+        api::ScratchOwnedBorrow,
+        layouts::{HostBytesBackend, MAX_RING_DEGREE, Standard, vec_znx_alloc_zeroed},
+    };
+
+    use crate::test_suite::poisoned_scratch;
 
     #[test]
-    fn test_commitment_checks_backend_alignment_and_column_count() {
+    fn test_assert_commit_operands_storage_and_count() {
         #[repr(align(8))]
         struct Bytes([u8; 65]);
         let bytes = Bytes([0; 65]);
@@ -426,6 +429,7 @@ mod tests {
     impl ProverBackend for Model {
         const WIRE_TAG: u32 = 77;
         const ROUNDING: Rounding = Rounding::Values;
+        const ZERO_KNOWLEDGE: bool = true;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -437,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn test_header_checks_report_the_first_fault_before_the_payload() {
+    fn test_proof_header_check_order() {
         use CircuitOperandRole::{Input, Output, Secret};
         let layout = CircuitValueLayout {
             n: 16,
@@ -468,7 +472,7 @@ mod tests {
             }],
         )
         .with_masks(vec![CircuitMask { value: 0, k: 8 }]);
-        let block = CircuitChainBlock::in_order(0, &circuit, vec![]).coins(0, 7);
+        let block = CircuitChainBlock::in_order(0, &circuit, vec![]).with_coins(0, 7);
         let chain = CircuitChain::new(vec![circuit], vec![block]);
         let digest = Digest::from([7; 32]);
         let other = Digest::default();
@@ -512,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn test_canonical_commitment_requires_a_circuit_layout() {
+    fn test_assert_commit_operands_layout_refusals() {
         for (n, base2k, size, message) in [
             (12, 12, 1, "a circuit value's degree is not a power of two"),
             (
@@ -529,5 +533,208 @@ mod tests {
             let column = VecZnx::<_, i64, Standard>::from_data(vec![0u8; n * size * size_of::<i64>()], n, 1, size);
             assert_refusal(message, || assert_commit_operands(&[column], AnchorLaw::Canonical, &[layout]));
         }
+    }
+
+    /// `out = canon(in)`, both public of `layout`, through an internal value when `internal`.
+    fn copy_circuit(layout: CircuitValueLayout, internal: bool) -> Circuit {
+        let value = |kind: CircuitValueKind| CircuitValue { layout, kind };
+        let node = |from: usize, to: usize| CircuitNode {
+            terms: vec![CircuitTerm {
+                coeff: 1,
+                shift: 0,
+                rotate: 0,
+                factors: vec![CircuitFactor::new(from)],
+            }],
+            k: layout.base2k,
+            out: CircuitOutput::Value(to),
+        };
+        let operand = |role, start| CircuitOperand { role, start, cols: 1 };
+        let mut values = vec![value(CircuitValueKind::Public); 2];
+        let nodes = if internal {
+            values.push(value(CircuitValueKind::Internal));
+            vec![node(0, 2), node(2, 1)]
+        } else {
+            vec![node(0, 1)]
+        };
+        Circuit::new(
+            values,
+            vec![operand(CircuitOperandRole::Input, 0), operand(CircuitOperandRole::Output, 1)],
+            nodes,
+        )
+    }
+
+    #[test]
+    fn test_assert_column_law_and_scratch_refusals() {
+        let layout = CircuitValueLayout {
+            n: 16,
+            base2k: 8,
+            size: 1,
+        };
+        let module = Module::<HostBytesBackend>::new(16);
+        assert_module_degree(&module, 1);
+        assert_module_degree(&module, 16);
+        for n in [3, 32] {
+            assert_refusal("column degree outside module", || assert_module_degree(&module, n));
+        }
+
+        let words = [0i64; 16];
+        let bytes: &[u8] = bytemuck::cast_slice(&words);
+        let shape = VecZnxShape::new(8, 1, 2);
+        assert_column_storage::<HostBytesBackend, i64>(&bytes, shape, 0);
+        assert_refusal("column index out of bounds", || {
+            assert_column_storage::<HostBytesBackend, i64>(&bytes, shape, 1)
+        });
+        assert_refusal("column exceeds the backing buffer", || {
+            assert_column_storage::<HostBytesBackend, i64>(&&bytes[..bytes.len() - 8], shape, 0)
+        });
+
+        let secret = |dist| AnchorLaw::Secret(dist);
+        assert_refusal("an anchor to a secret is to columns of one limb", || {
+            assert_anchor_law(
+                secret(Distribution::TernaryFixed(3)),
+                &[layout, CircuitValueLayout { size: 2, ..layout }],
+            )
+        });
+        for dist in [
+            Distribution::TernaryFixed(17),
+            Distribution::BinaryFixed(17),
+            Distribution::BinaryBlock(3),
+            Distribution::TernaryProb(2.0),
+            Distribution::BinaryProb(-0.5),
+            Distribution::NONE,
+        ] {
+            assert_refusal(
+                "an anchor is to a distribution that has no law at the degree of its columns",
+                || assert_anchor_law(secret(dist), &[layout]),
+            );
+        }
+        assert_anchor_law(secret(Distribution::TernaryFixed(16)), &[layout]);
+        let column = VecZnx::<_, i64, Standard>::from_data(vec![0u8; size_of::<[i64; 8]>()], 8, 1, 1);
+        assert_refusal("a commitment does not hold a column at its layout", || {
+            assert_commit_operands(&[column], AnchorLaw::Canonical, &[layout])
+        });
+
+        let mut scratch = poisoned_scratch::<HostBytesBackend>(64);
+        let arena = scratch.borrow();
+        let available = arena.available();
+        assert_commit_scratch(&arena, available);
+        assert_verify_scratch(&arena, available);
+        assert_refusal("scratch.available() < vhe_commit_tmp_bytes", || {
+            assert_commit_scratch(&arena, available + 1)
+        });
+        assert_refusal("scratch.available() < vhe_verify_tmp_bytes", || {
+            assert_verify_scratch(&arena, available + 1)
+        });
+    }
+
+    #[test]
+    fn test_assert_session_operands_refusals() {
+        use CircuitOperandRole::{Input, Output, Secret};
+        let layout = CircuitValueLayout {
+            n: 16,
+            base2k: 8,
+            size: 1,
+        };
+        let value = |kind| CircuitValue { layout, kind };
+        let operand = |role, start| CircuitOperand { role, start, cols: 1 };
+        let circuit = Circuit::<Standard>::new(
+            vec![
+                value(CircuitValueKind::Public),
+                value(CircuitValueKind::Anchored { anchor: 0, col: 0 }),
+                value(CircuitValueKind::Public),
+            ],
+            vec![operand(Input, 0), operand(Secret, 1), operand(Output, 2)],
+            vec![CircuitNode {
+                terms: vec![CircuitTerm {
+                    coeff: 1,
+                    shift: 8,
+                    rotate: 0,
+                    factors: vec![CircuitFactor::new(0), CircuitFactor::new(1)],
+                }],
+                k: 8,
+                out: CircuitOutput::Value(2),
+            }],
+        );
+        let chain = CircuitChain::new(vec![circuit.clone()], vec![CircuitChainBlock::in_order(0, &circuit, vec![])]);
+        let prepared = |circuit: &Circuit| ProverCircuitPrepared::<Model>::from_data(circuit.clone(), Digest::default(), ());
+        let (own, other) = (prepared(&circuit), prepared(&copy_circuit(layout, false)));
+        let law = AnchorLaw::Secret(Distribution::BinaryFixed(3));
+        let anchor = |system, law, layouts| Anchor::new(system, Digest::default(), law, layouts, vec![]);
+        let opening: Opening<Model> = Opening::default();
+        let check = |circuits: &[&ProverCircuitPrepared<Model>], anchors: &[&Anchor], openings: &[&Opening<Model>]| {
+            assert_session_operands(circuits, &chain, anchors, openings)
+        };
+        let fits = anchor(77, law, vec![layout]);
+        check(&[&own], &[&fits], &[&opening]);
+        assert_refusal("a session is opened with circuits that are not those of its chain", || {
+            check(&[&other], &[&fits], &[&opening])
+        });
+        assert_refusal("a session is opened with circuits that are not those of its chain", || {
+            check(&[], &[&fits], &[&opening])
+        });
+        let count = "a proof needs one anchor and one opening per anchor of its chain";
+        assert_refusal(count, || check(&[&own], &[], &[&opening]));
+        assert_refusal(count, || check(&[&own], &[&fits], &[]));
+        assert_refusal("an anchor is of another proof system", || {
+            check(&[&own], &[&anchor(76, law, vec![layout])], &[&opening])
+        });
+        let off = "an anchor does not commit to the operand its chain anchors";
+        assert_refusal(off, || {
+            check(&[&own], &[&anchor(77, AnchorLaw::Canonical, vec![layout])], &[&opening])
+        });
+        assert_refusal(off, || check(&[&own], &[&anchor(77, law, vec![layout; 2])], &[&opening]));
+    }
+
+    #[test]
+    fn test_assert_instances_refusals() {
+        const COUNT: &str = "the values do not have the value count of their block";
+        let layout = CircuitValueLayout {
+            n: 16,
+            base2k: 8,
+            size: 1,
+        };
+        // Two circuits of the same operands, the second with one more value, internal.
+        let circuits = [false, true].map(|internal| copy_circuit(layout, internal));
+        let chains = circuits
+            .clone()
+            .map(|circuit| CircuitChain::new(vec![circuit.clone()], vec![CircuitChainBlock::in_order(0, &circuit, vec![])]));
+        let prepared = circuits
+            .clone()
+            .map(|circuit| VerifierCircuitPrepared::<Model>::from_data(circuit, Digest::default(), ()));
+        let instances = chains.each_ref().map(|chain| Instance::<HostBytesBackend>::alloc(chain, 0));
+        let keys = VerifierKeys::<HostBytesBackend>::alloc(&chains[0]);
+        let check = |chain: usize, instances: &[&Instance<HostBytesBackend>]| {
+            assert_instances(&[&prepared[chain]], &chains[chain], instances, &keys)
+        };
+        check(0, &[&instances[0]]);
+        check(1, &[&instances[1]]);
+        assert_refusal("a proof is verified with circuits that are not those of its chain", || {
+            assert_instances(&[&prepared[1]], &chains[0], &[&instances[0]], &keys)
+        });
+        assert_refusal("a verification needs one instance per block of its chain", || check(0, &[]));
+        assert_refusal(COUNT, || check(0, &[&instances[1]]));
+        assert_refusal(COUNT, || check(1, &[&instances[0]]));
+
+        // An instance of a block of other operands, and a held column off its layout.
+        let other = Instance::<HostBytesBackend>::alloc(&chains[0], 0);
+        let foreign = CircuitChain::new(
+            vec![copy_circuit(CircuitValueLayout { size: 2, ..layout }, false)],
+            vec![CircuitChainBlock::new(0, vec![])],
+        );
+        assert_refusal("the operand roles or layouts do not match the block", || {
+            check(0, &[&Instance::<HostBytesBackend>::alloc(&foreign, 0)])
+        });
+        let mut wide = other;
+        *wide.at_mut(0) = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(16, 1, 2);
+        assert_refusal(
+            "the values do not hold exactly the values of their block, at their layouts",
+            || check(0, &[&wide]),
+        );
+
+        // The verifier's columns are within its module.
+        assert_verifier_degrees(&Module::<HostBytesBackend>::new(16), &[&instances[0]], &keys);
+        assert_refusal("column degree outside module", || {
+            assert_verifier_degrees(&Module::<HostBytesBackend>::new(8), &[&instances[0]], &keys)
+        });
     }
 }

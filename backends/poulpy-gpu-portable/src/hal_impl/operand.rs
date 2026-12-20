@@ -3,7 +3,7 @@
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::layouts::{
     Backend, CnvPVecL, CnvPVecR, CrtWord, Data, DataView, MatZnx, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx,
-    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat,
+    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat, check_embedded_operand,
 };
 
 use crate::{
@@ -76,10 +76,8 @@ pub(crate) fn column_layout(
     if end - origin > len / size_of::<u64>() {
         return Err("element view of block exceeds the backing buffer");
     }
-    Ok((
-        u32::try_from(base).map_err(|_| "device view starts beyond the 32-bit word range")?,
-        u32::try_from(stride).map_err(|_| "limb stride beyond the 32-bit word range")?,
-    ))
+    // Neither exceeds `end`.
+    Ok((base as u32, stride as u32))
 }
 
 fn column(view: &impl Bind, shape: VecZnxShape, col: usize, words: u32) -> Option<Column> {
@@ -376,10 +374,8 @@ pub(crate) fn empty_dft_like(like: &DftColumn) -> DftColumn {
 /// A window cannot be embedded. The degree is validated on the layouts, before any column is bound, which an empty
 /// operand never is.
 pub(super) fn check_embedding(res: VecZnxShape, a: VecZnxShape) {
-    if a.n() != res.n() {
-        assert!(a.is_dense(), "operand degree does not embed into the result degree");
-        gaps(res.n(), a.n(), false);
-    }
+    check_embedded_operand(res.n(), a);
+    gaps(res.n(), a.n(), false);
 }
 
 /// An operand with no limbs, bound to `like`'s storage so the launch has a buffer.

@@ -20,8 +20,10 @@
 //! The crate root exports caller-facing types and operations. Backend implementors
 //! use [`oep`] for the extension traits and shared validators.
 //! [`test_suite`] holds the tests an arithmetic backend instantiates with
-//! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite), capture and replay, and those a proof backend
-//! instantiates with [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite).
+//! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite), capture and replay, those a proof backend
+//! instantiates with [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite), and the opening transfer test two
+//! implementations of one proof system instantiate with
+//! [`vhe_backend_transfer_test_suite!`](crate::vhe_backend_transfer_test_suite).
 pub mod api;
 pub mod capture;
 mod delegates;

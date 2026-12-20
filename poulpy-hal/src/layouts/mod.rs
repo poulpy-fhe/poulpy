@@ -688,6 +688,7 @@ macro_rules! impl_backend_from {
         ) -> ::core::result::Result<(), &'static str> {
             <$from as $crate::layouts::Backend>::try_check_znx_column::<W>(view, shape, col)
         }
+
         fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: $crate::layouts::VecZnxShape, col: usize) {
             <$from as $crate::layouts::Backend>::check_znx_column::<W>(view, shape, col);
         }

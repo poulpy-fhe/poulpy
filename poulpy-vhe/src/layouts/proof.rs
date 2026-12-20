@@ -1,7 +1,13 @@
-use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::{
+    fmt,
+    io::{Error, ErrorKind, Read, Result, Write},
+};
 
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
-use poulpy_hal::{layouts::WriterTo, source::PublicSeed};
+use poulpy_hal::{
+    layouts::{ReaderFrom, WriterTo},
+    source::PublicSeed,
+};
 
 use crate::layouts::ProofKind;
 
@@ -29,8 +35,9 @@ pub struct Claim {
 }
 
 /// The proof that some assignment satisfies a chain, as the bytes of one proof system, with one [`Claim`] per
-/// anchor of the chain, in anchor order, and the tag of each block with coins, in block order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// anchor of the chain, in anchor order, and the tag of each block with coins, in block order. Its `Debug` prints
+/// the length of the payload, not its bytes.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CircuitProof {
     system: u32,
     circuit: Digest,
@@ -79,12 +86,24 @@ impl CircuitProof {
     }
 }
 
+impl fmt::Debug for CircuitProof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CircuitProof")
+            .field("system", &self.system)
+            .field("circuit", &self.circuit)
+            .field("claims", &self.claims)
+            .field("tags", &self.tags)
+            .field("payload_len", &self.payload.len())
+            .finish()
+    }
+}
+
 /// A proof about a chain: of a computation on public and committed values, or of one under a secret key.
 ///
 /// A stream holds a format marker, the kind (`0` for a circuit proof, `1` for an encryption proof), the system's
-/// wire tag, the chain digest, the payload's byte count and bytes, the claim count and each claim's anchor digest,
-/// then the tag count and each tag, integers little-endian. These are the bytes a ciphertext stores as its
-/// statement.
+/// wire tag, the chain digest, the claim count and each claim's anchor digest, the tag count and each tag, then the
+/// payload's byte count and bytes, integers little-endian: a reader sees the whole header before the payload. These
+/// are the bytes a ciphertext stores as its statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proof {
     /// The chain has no secret key.
@@ -127,15 +146,17 @@ impl Proof {
     pub fn tags(&self) -> &[PublicSeed] {
         self.proof().tags()
     }
+}
 
-    /// Reads a proof incrementally, without reserving from an untrusted count.
-    /// Capacity can exceed the number of bytes read.
+impl ReaderFrom for Proof {
+    /// Reads a proof incrementally, without reserving from an untrusted count, and overwrites `self` only once the
+    /// whole proof is read. Capacity can exceed the number of bytes read.
     ///
     /// # Errors
     ///
     /// `InvalidData` for an overflowing record count, another format marker or an unknown kind, `UnexpectedEof` for a
-    /// truncated stream.
-    pub fn read_from<R: Read>(reader: &mut R) -> Result<Self> {
+    /// truncated stream. `self` is then unchanged.
+    fn read_from<R: Read>(&mut self, reader: &mut R) -> Result<()> {
         if reader.read_u32::<LittleEndian>()? != Self::FORMAT_MARKER {
             return Err(Error::new(ErrorKind::InvalidData, "the stream is not a serialized proof"));
         }
@@ -145,14 +166,15 @@ impl Proof {
         }
         let system: u32 = reader.read_u32::<LittleEndian>()?;
         let circuit: Digest = read_digest(reader)?;
-        let payload = read_payload(reader, "the serialized proof is truncated")?;
         let claims = read_records(reader, |bytes| Ok(Claim { anchor: Digest(bytes) }))?;
         let tags = read_records(reader, |bytes: [u8; 32]| Ok(PublicSeed::from(bytes)))?;
+        let payload = read_payload(reader, "the serialized proof is truncated")?;
         let proof = CircuitProof::new(system, circuit, claims, tags, payload);
-        Ok(match kind {
+        *self = match kind {
             0 => Self::Circuit(proof),
             _ => Self::Encryption(proof),
-        })
+        };
+        Ok(())
     }
 }
 
@@ -166,8 +188,6 @@ impl WriterTo for Proof {
         })?;
         writer.write_u32::<LittleEndian>(proof.system)?;
         writer.write_all(proof.circuit.as_bytes())?;
-        writer.write_u64::<LittleEndian>(proof.payload.len() as u64)?;
-        writer.write_all(&proof.payload)?;
         writer.write_u64::<LittleEndian>(proof.claims.len() as u64)?;
         for claim in &proof.claims {
             writer.write_all(claim.anchor.as_bytes())?;
@@ -176,7 +196,8 @@ impl WriterTo for Proof {
         for tag in &proof.tags {
             writer.write_all(tag.as_bytes())?;
         }
-        Ok(())
+        writer.write_u64::<LittleEndian>(proof.payload.len() as u64)?;
+        writer.write_all(&proof.payload)
     }
 }
 
@@ -231,19 +252,35 @@ mod tests {
         ]
     }
 
+    /// The proof `stream` holds, read into a receiver that holds another, which a refused read leaves as it was.
+    fn read(stream: &[u8]) -> Result<Proof> {
+        let before: Proof = proofs()[3].clone();
+        let mut proof: Proof = before.clone();
+        let read = proof.read_from(&mut &stream[..]);
+        if read.is_err() {
+            assert_eq!(proof, before);
+        }
+        read.map(|()| proof)
+    }
+
     #[test]
-    fn test_a_proof_round_trips() {
+    fn test_proof_read_from_round_trip() {
         for proof in proofs() {
             let mut stream = Vec::new();
             proof.write_to(&mut stream).unwrap();
             let mut reader = stream.as_slice();
-            assert_eq!(Proof::read_from(&mut reader).unwrap(), proof);
+            let mut read = Proof::default();
+            read.read_from(&mut reader).unwrap();
+            assert_eq!(read, proof);
             assert!(reader.is_empty());
+            // The header precedes the payload, which ends the stream.
+            assert!(stream.ends_with(b"payload"));
+            assert!(format!("{proof:?}").contains("payload_len: 7"));
         }
     }
 
     #[test]
-    fn test_metadata_checks_the_count_and_decodes_only_complete_records() {
+    fn test_read_records_count_and_truncation() {
         let mut stream = u64::MAX.to_le_bytes().to_vec();
         stream.extend([5; 32]);
         let mut reader = stream.as_slice();
@@ -267,33 +304,27 @@ mod tests {
     }
 
     #[test]
-    fn test_a_reader_refuses_a_bad_stream_without_panicking() {
+    fn test_proof_read_from_refusals() {
         for proof in proofs() {
             let mut stream = Vec::new();
             proof.write_to(&mut stream).unwrap();
             for len in 0..stream.len() {
-                assert!(Proof::read_from(&mut &stream[..len]).is_err());
+                assert_eq!(read(&stream[..len]).unwrap_err().kind(), ErrorKind::UnexpectedEof);
             }
             let mut other = stream.clone();
             other[0] ^= 1;
-            assert_eq!(
-                Proof::read_from(&mut other.as_slice()).unwrap_err().kind(),
-                ErrorKind::InvalidData
-            );
+            assert_eq!(read(&other).unwrap_err().kind(), ErrorKind::InvalidData);
             let mut other = stream.clone();
             other[4] = 2;
-            assert_eq!(
-                Proof::read_from(&mut other.as_slice()).unwrap_err().kind(),
-                ErrorKind::InvalidData
-            );
-            // A count past the stream fails on the bytes present.
+            assert_eq!(read(&other).unwrap_err().kind(), ErrorKind::InvalidData);
+            // A claim count that overflows is refused, and a payload length past the stream fails on the bytes present.
             let mut other = stream[..41].to_vec();
             other.extend(u64::MAX.to_le_bytes());
+            assert_eq!(read(&other).unwrap_err().kind(), ErrorKind::InvalidData);
+            let mut other = stream[..41].to_vec();
+            other.extend([0, 0, u64::MAX].into_iter().flat_map(u64::to_le_bytes));
             other.extend(b"short");
-            assert_eq!(
-                Proof::read_from(&mut other.as_slice()).unwrap_err().kind(),
-                ErrorKind::UnexpectedEof
-            );
+            assert_eq!(read(&other).unwrap_err().kind(), ErrorKind::UnexpectedEof);
         }
     }
 }

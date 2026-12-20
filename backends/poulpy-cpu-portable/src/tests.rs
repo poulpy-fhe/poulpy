@@ -42,7 +42,7 @@ mod libm_tests;
 mod linear_transformation_batch;
 #[cfg(feature = "enable-core")]
 mod product_step_hooks;
-#[cfg(feature = "test-capture")]
+#[cfg(feature = "enable-capture-tests")]
 mod vhe;
 
 #[test]

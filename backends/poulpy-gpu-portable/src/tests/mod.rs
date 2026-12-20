@@ -46,6 +46,11 @@ mod chacha8_parity {
     }
 }
 
+#[cfg(feature = "enable-capture-tests")]
+mod vhe {
+    poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::tests::Gpu, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+}
+
 /// Serializes the full-size tests: each takes gigabytes of device memory, and the launch
 /// counters the replay tests assert are global to the process.
 #[cfg(any(feature = "enable-ckks", feature = "enable-gbfv"))]

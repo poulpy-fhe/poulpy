@@ -63,7 +63,8 @@ impl MixedChain {
 }
 
 impl<'a, BE: Backend> ChainBindings<'a, BE> {
-    /// Allocates every verifier-held column at its agreed layout.
+    /// Allocates every verifier-held column at its agreed layout. It takes no module, as
+    /// [`Instance::alloc`](crate::layouts::Instance::alloc) does not: [`Self::write`] checks the module's degree.
     pub fn alloc(chain: &'a MixedChain) -> Self {
         let mut columns = Vec::new();
         let slots = chain.binding_slots(|c, layout| {

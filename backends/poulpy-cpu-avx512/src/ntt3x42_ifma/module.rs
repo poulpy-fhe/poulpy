@@ -161,7 +161,7 @@ impl Backend for NTT3x42Ifma {
         buf.len()
     }
 
-    fn try_check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) -> std::result::Result<(), &'static str> {
+    fn try_check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) -> Result<(), &'static str> {
         shape.try_check_host_column::<W>(view, col)
     }
 

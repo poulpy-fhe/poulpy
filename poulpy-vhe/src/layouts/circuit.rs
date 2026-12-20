@@ -10,8 +10,11 @@ use poulpy_hal::{
 /// Shape of one circuit value: a single column of `size` limbs of degree `n`, read at radix width `base2k`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitValueLayout {
+    /// Degree of the column.
     pub n: usize,
+    /// Radix width the column is read at, in bits per limb.
     pub base2k: usize,
+    /// Limbs of the column.
     pub size: usize,
 }
 
@@ -62,7 +65,9 @@ pub enum CircuitValueKind {
 /// One value of a [`Circuit`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitValue {
+    /// Shape of the value.
     pub layout: CircuitValueLayout,
+    /// Who holds the value, and what a proof states about it.
     pub kind: CircuitValueKind,
 }
 
@@ -71,7 +76,9 @@ pub struct CircuitValue {
 /// function of its source alone: no module's PRNG enters it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitMask {
+    /// The value drawn.
     pub value: usize,
+    /// Precision of the draw, in bits.
     pub k: usize,
 }
 
@@ -103,15 +110,20 @@ pub enum CircuitOperandRole {
 /// columns, of one layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitOperand {
+    /// Who holds the columns, and their public limb bounds.
     pub role: CircuitOperandRole,
+    /// The first value of the operand.
     pub start: usize,
+    /// Number of columns, consecutive values from `start`.
     pub cols: usize,
 }
 
 /// The limbs `start..start + size` of a value, read as a value of `size` limbs at the same radix width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitLimbs {
+    /// The first limb read.
     pub start: usize,
+    /// Number of limbs read.
     pub size: usize,
 }
 
@@ -173,16 +185,19 @@ impl CircuitFactor {
 /// `coeff * 2^shift * X^rotate` times the ring product of one or two factors.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitTerm {
+    /// Integer coefficient of the term.
     pub coeff: i64,
+    /// Signed binary shift of the term, in bits.
     pub shift: i64,
     /// Exponent of the monomial, taken modulo twice the degree: `0` outside the standard ring.
     pub rotate: i64,
+    /// The one or two factors of the product.
     pub factors: Vec<CircuitFactor>,
 }
 
 impl CircuitTerm {
     /// Resolve the exponent of the term once its selected digits are known.
-    pub fn rotation(&self, digit: impl Fn(usize, usize) -> i64) -> i64 {
+    pub(crate) fn rotation(&self, digit: impl Fn(usize, usize) -> i64) -> i64 {
         self.factors
             .iter()
             .filter_map(|f| f.rotate_by)
@@ -226,8 +241,12 @@ impl CircuitOutput {
 /// [`Limbs`](CircuitOutput::Limbs). With [`Digits`](CircuitOutput::Digits), `k` is the width of a digit.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitNode {
+    /// The terms of the sum.
     pub terms: Vec<CircuitTerm>,
+    /// Precision of the rounding in bits, or digit width for [`Digits`](CircuitOutput::Digits), `0` for
+    /// [`Limbs`](CircuitOutput::Limbs).
     pub k: usize,
+    /// What the sum is compared with.
     pub out: CircuitOutput,
 }
 
@@ -292,37 +311,20 @@ pub enum ProofKind {
 /// ([`Rounding::Sum`](crate::layouts::Rounding::Sum)).
 ///
 /// The carry of a node that has a product is what its rounding leaves beside its output, in place of the sum: with
-/// `sum` the value of the accumulator, of `size` limbs at the radix width `base2k`, and `out` the value of the
-/// output, zero for `Zero`,
+/// `sum` the value of the accumulator and `out` the value of the output, zero for `Zero`,
 ///
 /// ```text
 /// sum = out + quotient + error      quotient = rnd(sum, k) - out      error = sum - rnd(sum, k)
 /// ```
 ///
-/// where the quotient is an integer coefficient-wise, `abs(error) <= 2^-(k + 1)`, and `2^k * rnd(sum, k)` is even
-/// where the error is at either end: the two ends of a tie are told apart. The quotient is laid out as the limbs
-/// above the output when the sum is made canonical with room above it: at the radix width `b` of the output, that
-/// of the values read for `Zero`, on the `m` limbs [`quotient`](Self::quotient) gives,
-///
-/// ```text
-/// (quotient limbs, output limbs) = canon(sum * 2^(-b * m), b, b * m + k, m + live(k, b))
-/// ```
-///
-/// so that `2^(b * m)` times the value of the `m` limbs is the quotient, modulo `2^(b * m)` at a radix width of 1.
-/// The remainder is the error on the limbs of the sum, from the one that holds the precision down. With
-/// `l = ceil(k / base2k)` the limbs of the sum the precision reaches, it is, when the rounding drops a bit,
-/// `base2k * size > k`, at the radix width of the values read and on the `R = size - l + 1` limbs
-/// [`remainder`](Self::remainder) gives,
-///
-/// ```text
-/// remainder limbs = canon(error * 2^(base2k * (l - 1)), base2k, base2k * R, R)
-/// ```
-///
-/// of value `error * 2^(base2k * (l - 1))`, within `[-1/4, 1/4]`, modulo 1 at a radix width of 1: limb `t` of the
-/// remainder weighs what limb `l - 1 + t` of the sum does. A node whose rounding drops no bit has no remainder:
-/// its error is zero. The quotient and the remainder are those `vec_znx_big_normalize` of `poulpy-hal`
-/// writes of the sum, rounded with no offset. A proof system that proves a rounding from its carry asks to be fed
-/// it ([`Rounding::Carry`](crate::layouts::Rounding::Carry)).
+/// the quotient an integer coefficient-wise and the error what the rounding drops. The carry is the quotient and
+/// the remainder [`vec_znx_big_normalize`](poulpy_hal::api::VecZnxBigNormalize::vec_znx_big_normalize) writes
+/// beside the output when it rounds the sum with no offset under a carry witness, and its contract defines their
+/// limbs: the quotient at the radix width of the output, that of the values read for `Zero`, on the limbs
+/// [`quotient`](Self::quotient) gives, and the remainder at the radix width of the values read, on the limbs
+/// [`remainder`](Self::remainder) gives. A node whose rounding drops no bit has no remainder: its error is zero. A
+/// proof system that proves a rounding from its carry asks to be fed it
+/// ([`Rounding::Carry`](crate::layouts::Rounding::Carry)).
 ///
 /// An assignment satisfies the circuit when every node holds, each [`Private`](CircuitValueKind::Private)
 /// value is canonical at its precision and within its bound, and each [`Sampled`](CircuitValueKind::Sampled)
@@ -580,6 +582,17 @@ impl<Rg: Ring> Circuit<Rg> {
                 !node.terms.is_empty() || matches!(node.out, CircuitOutput::Limbs(_)),
                 "only a limb sum may be empty"
             );
+            // The shape of each term is checked before an assertion infers its degree from what the terms read.
+            for term in &node.terms {
+                assert!(
+                    (1..=2).contains(&term.factors.len()),
+                    "a circuit term does not have one or two factors"
+                );
+                assert!(
+                    term.factors.iter().all(|factor| factor.value < values.len()),
+                    "a circuit term reads a value out of range"
+                );
+            }
             let degree = node
                 .out
                 .value()
@@ -589,29 +602,18 @@ impl<Rg: Ring> Circuit<Rg> {
                     node.terms
                         .iter()
                         .flat_map(|term| &term.factors)
-                        .map(|f| {
-                            values
-                                .get(f.value)
-                                .expect("a circuit term reads a value out of range")
-                                .layout
-                                .n
-                        })
+                        .map(|f| values[f.value].layout.n)
                         .max()
-                        .expect("an assertion reads an operand")
+                        .expect("an assertion has a term of a factor")
                 });
             degrees.push(degree);
             let mut base2k: Option<usize> = None;
             for term in &node.terms {
                 assert!(
-                    (1..=2).contains(&term.factors.len()),
-                    "a circuit term does not have one or two factors"
-                );
-                assert!(
                     term.rotate == 0 || Rg::WIRE_TAG == Standard::WIRE_TAG,
                     "a circuit term has a monomial outside the standard ring"
                 );
                 for factor in &term.factors {
-                    assert!(factor.value < values.len(), "a circuit term reads a value out of range");
                     assert!(factor.galois % 2 != 0, "a circuit factor's Galois element is even");
                     assert!(
                         !is_output[factor.value] || written[factor.value],
@@ -813,16 +815,6 @@ impl<Rg: Ring> Circuit<Rg> {
         *self.degrees.get(index).expect("the circuit has no such node")
     }
 
-    /// The largest degree needed to evaluate any value or node.
-    pub fn max_degree(&self) -> usize {
-        self.values
-            .iter()
-            .map(|v| v.layout.n)
-            .chain(self.degrees.iter().copied())
-            .max()
-            .unwrap_or(1)
-    }
-
     /// The values in statement order, including internal values.
     pub fn values(&self) -> &[CircuitValue] {
         &self.values
@@ -961,16 +953,16 @@ impl<Rg: Ring> Circuit<Rg> {
         (0..self.values.len()).filter(sampled).collect()
     }
 
-    /// Whether the circuit declares a potentially secret input. An anchored constant or evaluation key
-    /// may be private. A wire can also carry a secret from another circuit.
-    pub fn secret(&self) -> bool {
+    /// Whether the circuit has a secret input: a secret key, a private value or a sampled value. An anchored
+    /// evaluation key or constant may be secret too, which the circuit does not tell.
+    pub(crate) fn secret(&self) -> bool {
         let hidden = |value: &CircuitValue| {
             matches!(
                 value.kind,
-                CircuitValueKind::Private { .. } | CircuitValueKind::Sampled { .. } | CircuitValueKind::Anchored { .. }
+                CircuitValueKind::Private { .. } | CircuitValueKind::Sampled { .. }
             )
         };
-        self.values.iter().any(hidden)
+        self.kind() == ProofKind::Encryption || self.values.iter().any(hidden)
     }
 
     /// The anchored operands, in anchor order: the secret keys, and the evaluation keys and the constants the
@@ -1002,7 +994,9 @@ impl<Rg: Ring> Circuit<Rg> {
     /// The canonical bytes of the circuit: equal circuits, and only they, give equal bytes.
     ///
     /// Little-endian 64-bit words give `VHECIRC2`, the ring's wire tag, value, operand and node counts, then per value
-    /// its layout, its kind's tag and the kind's three fields (zero when absent, a bound plus one), then per operand
+    /// its layout (`n`, `base2k`, `size`), its kind's tag and the kind's three fields, zero when absent: `Public` 0;
+    /// `Anchored` 1, the anchor and the column; `Private` 2, `k` and the bound plus one, zero for none; `Internal` 3;
+    /// `Sampled` 5, `k`, `eta` and the PRNG. Then per operand
     /// its role, first value and column count, then per node `k`, the output's tag (zero for `Zero`, one for
     /// `Value`, two for `Limbs`, three for `Digits`) and index, the term count, and per term `coeff`, `shift`,
     /// `rotate`, the factor count
@@ -1210,7 +1204,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_masks_of_a_circuit_are_public_values_no_node_writes() {
+    fn test_circuit_with_masks() {
         let mask = |&(value, k): &(usize, usize)| CircuitMask { value, k };
         let masked =
             |masks: &[(usize, usize)]| -> Circuit { build(encryption_circuit()).with_masks(masks.iter().map(mask).collect()) };
@@ -1267,7 +1261,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_circuit_reports_its_kind_anchors_and_operands() {
+    fn test_circuit_kind_anchors_and_operands() {
         let parts: Parts = encryption_circuit();
         let circuit: Circuit = build(parts.clone());
         assert_eq!(circuit.kind(), ProofKind::Encryption);
@@ -1301,7 +1295,7 @@ mod tests {
     }
 
     #[test]
-    fn test_an_operand_groups_columns_of_one_layout() {
+    fn test_circuit_new_operand_columns() {
         // An input of two columns and an output written by one node per column.
         let parts = || -> Parts {
             let node = |value: usize| CircuitNode {
@@ -1343,7 +1337,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_key_or_a_constant_is_public_or_anchored() {
+    fn test_circuit_new_key_and_constant_kinds() {
         let role_error = "a circuit operand holds a value its role does not allow";
         // An anchored evaluation key keeps its limbs, is an anchor of the circuit and makes no encryption proof.
         for role in [CircuitOperandRole::Key, CircuitOperandRole::Constant] {
@@ -1388,7 +1382,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_factor_reads_a_window_of_limbs_or_a_coefficient() {
+    fn test_circuit_new_factor_windows() {
         let with = |factor: CircuitFactor| -> Parts {
             let (values, operands, mut nodes) = evaluation_circuit();
             nodes[0].terms[0].factors[0] = factor;
@@ -1420,7 +1414,45 @@ mod tests {
     }
 
     #[test]
-    fn test_selected_rotations_bind_a_prior_normalized_digit() {
+    fn test_circuit_new_bound_and_term_refusals() {
+        let private = |bound: u64| {
+            let value = value(CircuitValueKind::Private {
+                k: 36,
+                bound: Some(bound),
+            });
+            build((vec![value], vec![operand(CircuitOperandRole::Plaintext, 0, 1)], vec![]))
+        };
+        private((1 << 63) - 1);
+        assert_refusal("a private circuit value's bound is not below 2^63", || private(1 << 63));
+
+        let refused = |message, alter: &dyn Fn(&mut Parts)| {
+            let mut parts = evaluation_circuit();
+            alter(&mut parts);
+            assert_refusal(message, || build(parts));
+        };
+        let empty = "a circuit term does not have one or two factors";
+        let range = "a circuit term reads a value out of range";
+        refused("a circuit node writes a value out of range", &|parts| {
+            parts.2[1].out = CircuitOutput::Value(7)
+        });
+        refused("only a limb sum may be empty", &|parts| parts.2[1].terms.clear());
+        refused(range, &|parts| parts.2[1].terms[0].factors[0].value = 9);
+        refused(empty, &|parts| parts.2[1].terms[0].factors.clear());
+        refused(empty, &|parts| parts.2[0].terms[0].factors.push(CircuitFactor::new(0)));
+        refused("a circuit factor's Galois element is even", &|parts| {
+            parts.2[1].terms[0].factors[0].galois = 2
+        });
+        // An assertion infers its degree from what its terms read, after their shape is checked.
+        for (message, factors) in [(range, vec![CircuitFactor::new(9)]), (empty, vec![])] {
+            refused(message, &|parts| {
+                parts.2[1].out = CircuitOutput::Zero;
+                parts.2[1].terms[0].factors = factors.clone();
+            });
+        }
+    }
+
+    #[test]
+    fn test_circuit_new_selected_rotations() {
         let with = |v, j| {
             let (mut values, operands, mut nodes) = evaluation_circuit();
             values[2].layout.size = 1;
@@ -1440,7 +1472,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_term_has_a_monomial_in_the_standard_ring_only() {
+    fn test_circuit_new_monomial_ring_refusal() {
         let (values, operands, mut nodes) = evaluation_circuit();
         nodes[1].terms[0].rotate = -3;
         build((values.clone(), operands.clone(), nodes.clone()));
@@ -1450,7 +1482,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_node_writes_exact_limb_sums_and_products() {
+    fn test_circuit_new_limbs_nodes() {
         let limbs = || -> Parts {
             let (values, operands, mut nodes) = evaluation_circuit();
             nodes[1] = CircuitNode {
@@ -1534,7 +1566,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_node_writes_the_digits_of_one_value() {
+    fn test_circuit_new_digits_nodes() {
         let digits = |k: usize, size: usize| -> Parts {
             let (mut values, operands, mut nodes) = evaluation_circuit();
             values[3].layout.size = size;
@@ -1576,7 +1608,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_node_with_a_product_has_an_accumulator() {
+    fn test_circuit_accumulator() {
         let (values, operands, mut nodes) = evaluation_circuit();
         let circuit: Circuit = build((values.clone(), operands.clone(), nodes.clone()));
         // Limbs `i` and `l` of two values of three limbs meet at limb `i + l + 1`.
@@ -1627,7 +1659,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_quotient_of_a_node_holds_a_bound_on_its_sum() {
+    fn test_circuit_quotient() {
         let limbs = |circuit: &Circuit, node: usize| circuit.quotient(node).map(|quotient| (quotient.base2k, quotient.size));
         let of = |parts: Parts| limbs(&build(parts), 0);
         let product = |coeff: i64, shift: i64| product_circuit(coeff, shift, CircuitFactor::new(1), 12, LIMB);
@@ -1716,7 +1748,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_remainder_of_a_node_holds_one_bit_more_than_its_rounding_drops() {
+    fn test_circuit_remainder() {
         // The sum of a product of two limbs of 12 bits has 24 bits.
         let two = CircuitValueLayout { size: 2, ..LAYOUT };
         let remainder =
@@ -1741,7 +1773,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_encoding_separates_circuits() {
+    fn test_circuit_encoding() {
         let (values, operands, nodes) = encryption_circuit();
         let encoding = |values: &[CircuitValue], operands: &[CircuitOperand], nodes: &[CircuitNode]| {
             Circuit::<Standard>::new(values.to_vec(), operands.to_vec(), nodes.to_vec()).encoding()
@@ -1831,105 +1863,115 @@ mod tests {
     #[test]
     fn test_circuit_degree_limits() {
         let max = MAX_RING_DEGREE as usize;
-        assert_eq!(assertion_circuit(1, max).max_degree(), max);
-        assert_eq!(assertion_circuit(max, max).max_degree(), max);
+        assert_eq!(assertion_circuit(1, max).node_degree(0), max);
+        assert_eq!(assertion_circuit(max, max).node_degree(0), max);
     }
 
     #[test]
-    #[should_panic(expected = "invalid ambient assertion degree")]
-    fn test_an_oversized_assertion_is_refused() {
-        assertion_circuit(1, MAX_RING_DEGREE as usize * 2);
+    fn test_circuit_assertion_degree_refusal() {
+        assert_refusal("invalid ambient assertion degree", || {
+            assertion_circuit(1, MAX_RING_DEGREE as usize * 2);
+        });
     }
 
     #[test]
-    #[should_panic(expected = "circuit value exceeds the maximum ring degree")]
-    fn test_an_oversized_value_is_refused() {
-        let mut input = value(CircuitValueKind::Public);
-        input.layout.n = MAX_RING_DEGREE as usize * 2;
-        build((vec![input], vec![operand(CircuitOperandRole::Input, 0, 1)], vec![]));
+    fn test_circuit_new_value_degree_refusal() {
+        assert_refusal("circuit value exceeds the maximum ring degree", || {
+            let mut input = value(CircuitValueKind::Public);
+            input.layout.n = MAX_RING_DEGREE as usize * 2;
+            build((vec![input], vec![operand(CircuitOperandRole::Input, 0, 1)], vec![]));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "a circuit node reads the output of a later node")]
-    fn test_a_node_reading_a_later_output_is_refused() {
-        let (values, operands, mut nodes) = encryption_circuit();
-        nodes.swap(0, 1);
-        build((values, operands, nodes));
+    fn test_circuit_new_later_output_refusal() {
+        assert_refusal("a circuit node reads the output of a later node", || {
+            let (values, operands, mut nodes) = encryption_circuit();
+            nodes.swap(0, 1);
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "an input of a circuit is the output of a node")]
-    fn test_a_written_input_is_refused() {
-        // The noise in place of the output.
-        let (values, operands, mut nodes) = encryption_circuit();
-        nodes[1] = CircuitNode {
-            terms: vec![term(&[2])],
-            k: 30,
-            out: CircuitOutput::Value(4),
-        };
-        build((values, operands, nodes));
+    fn test_circuit_new_written_input_refusal() {
+        assert_refusal("an input of a circuit is the output of a node", || {
+            // The noise in place of the output.
+            let (values, operands, mut nodes) = encryption_circuit();
+            nodes[1] = CircuitNode {
+                terms: vec![term(&[2])],
+                k: 30,
+                out: CircuitOutput::Value(4),
+            };
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "an internal circuit value is not the output of a node")]
-    fn test_an_internal_input_is_refused() {
-        let (mut values, operands, nodes) = encryption_circuit();
-        values.push(value(CircuitValueKind::Internal));
-        build((values, operands, nodes));
+    fn test_circuit_new_unwritten_internal_refusal() {
+        assert_refusal("an internal circuit value is not the output of a node", || {
+            let (mut values, operands, nodes) = encryption_circuit();
+            values.push(value(CircuitValueKind::Internal));
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "a circuit value that is not internal belongs to no operand")]
-    fn test_a_value_outside_every_operand_is_refused() {
-        let (mut values, operands, nodes) = encryption_circuit();
-        values[2].kind = CircuitValueKind::Private { k: 36, bound: None };
-        build((values, operands, nodes));
+    fn test_circuit_new_value_without_operand_refusal() {
+        assert_refusal("a circuit value that is not internal belongs to no operand", || {
+            let (mut values, operands, nodes) = encryption_circuit();
+            values[2].kind = CircuitValueKind::Private { k: 36, bound: None };
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "a circuit operand holds a value its role does not allow")]
-    fn test_a_secret_naming_another_anchor_column_is_refused() {
-        let (mut values, operands, nodes) = encryption_circuit();
-        values[1].kind = CircuitValueKind::Anchored { anchor: 0, col: 1 };
-        build((values, operands, nodes));
+    fn test_circuit_new_secret_column_refusal() {
+        assert_refusal("a circuit operand holds a value its role does not allow", || {
+            let (mut values, operands, nodes) = encryption_circuit();
+            values[1].kind = CircuitValueKind::Anchored { anchor: 0, col: 1 };
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "a circuit operand holds a value its role does not allow")]
-    fn test_a_role_of_another_kind_is_refused() {
-        let (values, mut operands, nodes) = encryption_circuit();
-        operands[3].role = CircuitOperandRole::Input;
-        build((values, operands, nodes));
+    fn test_circuit_new_role_refusal() {
+        assert_refusal("a circuit operand holds a value its role does not allow", || {
+            let (values, mut operands, nodes) = encryption_circuit();
+            operands[3].role = CircuitOperandRole::Input;
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "a circuit operand holds a value its role does not allow")]
-    fn test_a_noise_that_is_not_sampled_is_refused() {
-        let (mut values, operands, nodes) = encryption_circuit();
-        values[4].kind = CircuitValueKind::Private { k: 30, bound: Some(21) };
-        build((values, operands, nodes));
+    fn test_circuit_new_noise_kind_refusal() {
+        assert_refusal("a circuit operand holds a value its role does not allow", || {
+            let (mut values, operands, nodes) = encryption_circuit();
+            values[4].kind = CircuitValueKind::Private { k: 30, bound: Some(21) };
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "the sampled values of a circuit use different PRNGs")]
-    fn test_a_circuit_with_two_sampling_generators_is_refused() {
-        let other = CircuitValueKind::Sampled {
-            prng: PRNGId::Poseidon2,
-            eta: 3,
-            k: 12,
-        };
-        build((
-            vec![value(sampled(3, 12)), value(other)],
-            vec![
-                operand(CircuitOperandRole::Noise, 0, 1),
-                operand(CircuitOperandRole::Noise, 1, 1),
-            ],
-            vec![],
-        ));
+    fn test_circuit_new_prng_refusal() {
+        assert_refusal("the sampled values of a circuit use different PRNGs", || {
+            let other = CircuitValueKind::Sampled {
+                prng: PRNGId::Poseidon2,
+                eta: 3,
+                k: 12,
+            };
+            build((
+                vec![value(sampled(3, 12)), value(other)],
+                vec![
+                    operand(CircuitOperandRole::Noise, 0, 1),
+                    operand(CircuitOperandRole::Noise, 1, 1),
+                ],
+                vec![],
+            ));
+        });
     }
 
     #[test]
-    fn test_sample_bounds_include_the_raw_draw_and_exclude_padding_limbs() {
+    fn test_circuit_bounds_of_a_sample() {
         let (mut values, operands, nodes) = encryption_circuit();
         values[4].kind = sampled(21, 13);
         let circuit = build((values, operands, nodes));
@@ -1938,7 +1980,7 @@ mod tests {
     }
 
     #[test]
-    fn test_single_live_limb_sample_limit() {
+    fn test_circuit_new_single_limb_sample_bound() {
         let sample = |eta| {
             let mut sample = value(sampled(eta, 1));
             sample.layout = CircuitValueLayout {
@@ -1955,7 +1997,7 @@ mod tests {
     }
 
     #[test]
-    fn test_precision_must_fit_the_layout_without_overflow() {
+    fn test_circuit_new_precision_overflow() {
         let layout = CircuitValueLayout {
             base2k: 32,
             size: usize::MAX / 32 + 1,
@@ -1974,41 +2016,45 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a sampled circuit value's eta is outside 1..=32")]
-    fn test_a_sampling_outside_its_law_is_refused() {
-        let (mut values, operands, nodes) = encryption_circuit();
-        values[4].kind = sampled(33, 30);
-        build((values, operands, nodes));
+    fn test_circuit_new_sampling_law_refusal() {
+        assert_refusal("a sampled circuit value's eta is outside 1..=32", || {
+            let (mut values, operands, nodes) = encryption_circuit();
+            values[4].kind = sampled(33, 30);
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "a secret key of a circuit has more than one limb")]
-    fn test_a_secret_of_several_limbs_is_refused() {
-        let (mut values, operands, nodes) = encryption_circuit();
-        values[1].layout = LAYOUT;
-        build((values, operands, nodes));
+    fn test_circuit_new_secret_size_refusal() {
+        assert_refusal("a secret key of a circuit has more than one limb", || {
+            let (mut values, operands, nodes) = encryption_circuit();
+            values[1].layout = LAYOUT;
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    #[should_panic(expected = "the values a circuit node reads differ in base2k")]
-    fn test_a_node_reading_two_radix_widths_is_refused() {
-        let (mut values, operands, nodes) = encryption_circuit();
-        values[4].layout.base2k = 10;
-        build((values, operands, nodes));
+    fn test_circuit_new_input_radix_refusal() {
+        assert_refusal("the values a circuit node reads differ in base2k", || {
+            let (mut values, operands, nodes) = encryption_circuit();
+            values[4].layout.base2k = 10;
+            build((values, operands, nodes));
+        });
     }
 
     #[test]
-    fn test_an_output_has_its_own_radix_width() {
+    fn test_circuit_new_output_radix() {
         let (mut values, operands, nodes) = encryption_circuit();
         values[3].layout.base2k = 10;
         build((values, operands, nodes));
     }
 
     #[test]
-    #[should_panic(expected = "a circuit node's k exceeds its output's limbs")]
-    fn test_a_precision_past_the_output_is_refused() {
-        let (values, operands, mut nodes) = encryption_circuit();
-        nodes[0].k = 37;
-        build((values, operands, nodes));
+    fn test_circuit_new_precision_refusal() {
+        assert_refusal("a circuit node's k exceeds its output's limbs", || {
+            let (values, operands, mut nodes) = encryption_circuit();
+            nodes[0].k = 37;
+            build((values, operands, nodes));
+        });
     }
 }

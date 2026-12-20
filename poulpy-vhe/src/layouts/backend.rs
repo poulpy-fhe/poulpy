@@ -8,7 +8,10 @@ use crate::{
 /// A value that holds secrets and erases them on request.
 ///
 /// The owner of a secret holder erases it through this trait when it drops or overwrites it, whatever the holder
-/// is made of.
+/// is made of. A move copies the bytes a value holds inline and leaves them at the place it left, where no `wipe`
+/// reaches them. The handles move the state of an [`Opening`](crate::layouts::Opening), of a [`ProofArena`] and of
+/// a [`ProverSession`] by value, so such a state keeps its secret bytes behind an owned allocation, on the heap, in
+/// an arena or on a device, which a move does not copy.
 pub trait Wipe {
     /// Overwrites every secret the value holds, in host memory or on a device, with stores the compiler cannot
     /// remove, so that none can be read from memory the value owns or has released. The value remains valid to
@@ -48,7 +51,7 @@ impl Rounding {
 }
 
 /// What a public anchor discloses about the columns in addition to its law and layouts.
-/// This is independent of the zero-knowledge property of subsequent proofs.
+/// This is independent of what proofs disclose ([`ProverBackend::ZERO_KNOWLEDGE`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnchorDisclosure {
     /// Only the law and layouts are public. Fresh commitments hide equality of the columns.
@@ -76,6 +79,17 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
     /// Disclosure of this system's anchors. Assume public columns unless the backend promises more.
     const ANCHOR_DISCLOSURE: AnchorDisclosure = AnchorDisclosure::PublicColumns;
 
+    /// Whether a proof of the system reveals nothing of the secret values of its chain beyond the statement. A
+    /// session of a system that is not refuses a chain with a secret input, a secret key, a private value or a
+    /// sampled value ([`ProverSession::from_data`]).
+    const ZERO_KNOWLEDGE: bool;
+
+    /// Set only by a transparent proof system built for tests, such as an oracle whose proofs hold the values in the
+    /// clear: it then proves chains with a secret input though it is not zero-knowledge. A system meant for use
+    /// leaves it false.
+    #[doc(hidden)]
+    const TRANSPARENT_TEST_SYSTEM: bool = false;
+
     /// Parameters of the proof system that a handle is built from.
     type Params;
     /// State of a [`Prover`], built whole at construction.
@@ -87,14 +101,24 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
     /// What a verifier precomputes from a circuit.
     type VerifierCircuit: Send + Sync + 'static;
     /// What a prover keeps of an anchor, the state of an [`Opening`](crate::layouts::Opening). Its default is the
-    /// value a commitment overwrites.
+    /// value a commitment overwrites. The handles move it: its secret bytes sit behind an owned allocation ([`Wipe`]).
     type Opening: Default + Wipe + Send + Sync + 'static;
     /// Working memory of the proof system, on the host or on the device it runs on, the state of a
-    /// [`ProofArena`]. Its erasure is of what the operations wrote in it.
+    /// [`ProofArena`]. Its erasure is of what the operations wrote in it. The handles move it: what it holds of a
+    /// secret sits behind an owned allocation ([`Wipe`]).
     type Arena: Wipe + Send + 'static;
     /// What a prover holds of a proof in progress, on the host or on the device it runs on: the state of a
-    /// [`ProverSession`].
+    /// [`ProverSession`]. The handles move it: its secret bytes sit behind an owned allocation ([`Wipe`]).
     type Session: Wipe + Send + 'static;
+}
+
+/// Panics unless the proof system `P` may prove `chain`: a chain with a secret input needs a zero-knowledge system,
+/// or a transparent one built for tests ([`ProverBackend::ZERO_KNOWLEDGE`]).
+pub(crate) fn assert_zero_knowledge<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>) {
+    assert!(
+        P::ZERO_KNOWLEDGE || P::TRANSPARENT_TEST_SYSTEM || !chain.circuits().iter().any(Circuit::secret),
+        "a proof system that is not zero-knowledge is opened on a chain with a secret input"
+    );
 }
 
 /// Working memory of the proof system `P`, the counterpart of
@@ -322,12 +346,19 @@ pub struct ProverSession<'a, P: ProverBackend, Rg: Ring = Standard> {
 impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     /// A session on `chain`, whose circuits are prepared as `circuits`, working in `arena` and owning the backend state
     /// `data`. [`Self::pending`] lists the first block's values still required after applying anchors.
+    ///
+    /// # Panics
+    ///
+    /// If the chain has a secret input and `P` is not zero-knowledge ([`ProverBackend::ZERO_KNOWLEDGE`]). Every
+    /// session is built here, so no proof system skips this check of
+    /// [`assert_session_operands`](crate::oep::assert_session_operands).
     pub fn from_data(
         circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
         chain: &'a CircuitChain<Rg>,
         arena: &'a mut ProofArena<P>,
         data: P::Session,
     ) -> Self {
+        assert_zero_knowledge::<P, Rg>(chain);
         let columns = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
         let values = chain.circuits().iter().map(|c| c.values().len()).max().unwrap_or(0);
         let nodes = chain.circuits().iter().map(|c| c.nodes().len()).max().unwrap_or(0);
@@ -401,17 +432,31 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
         self.block
     }
 
-    // A feed can advance the session. A derivation must stay on the block it started with.
-    /// Whether a value still needs a feed in the original derivation block.
-    /// Panics if `block` is current and `value` is out of range.
+    /// Whether value `value` of block `block` still needs a feed: false once the session is past `block`. A feed can
+    /// complete the block and advance the session, so a derivation asks about the block it started with.
+    ///
+    /// # Panics
+    ///
+    /// If `block` is the block in progress and `value` is not a value of its circuit.
     pub fn needs_value(&self, block: usize, value: usize) -> bool {
-        self.block == block && !self.fed[value]
+        self.block == block
+            && !*self
+                .fed
+                .get(value)
+                .expect("a session is asked about a value its block in progress does not have")
     }
 
-    /// Whether a product still needs a witness in the original derivation block.
-    /// Panics if `block` is current and `node` is out of range.
+    /// Whether node `node` of block `block` still needs its accumulator or its carry, as [`Self::needs_value`].
+    ///
+    /// # Panics
+    ///
+    /// If `block` is the block in progress and `node` is not a node of its circuit.
     pub fn needs_product(&self, block: usize, node: usize) -> bool {
-        self.block == block && !self.summed[node]
+        self.block == block
+            && !*self
+                .summed
+                .get(node)
+                .expect("a session is asked about a node its block in progress does not have")
     }
 
     /// The values of the block in progress the session waits for, in the order of its circuit: none once the last
@@ -653,19 +698,26 @@ impl<P: ProverBackend, Rg: Ring> Drop for ProverSession<'_, P, Rg> {
 mod tests {
     use std::{cell::Cell, panic::catch_unwind};
 
-    use poulpy_hal::layouts::{HostBytesBackend, VecZnxOwned, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_ref};
+    use poulpy_hal::{
+        layouts::{HostBytesBackend, VecZnxOwned, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_ref},
+        prng::PRNGId,
+    };
 
     use super::*;
     use crate::layouts::{
-        CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput, CircuitTerm,
-        CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire,
+        CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput,
+        CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire,
     };
-    use crate::{oep::assert_session_operands, test_suite::assert_session_refusal};
+    use crate::{
+        oep::assert_session_operands,
+        test_suite::{assert_refusal, assert_session_refusal, refusal},
+    };
 
     const UNFINISHED: &str = "a session is closed before the last block of its chain is complete";
     const NO_VALUE: &str = "a session is fed a value its block in progress does not have";
     const HELD: &str = "a session is fed a value it holds: one it was fed, one a wire brings or an anchored one";
     const OFF_LAYOUT: &str = "a session is fed a column that is not at the layout of its value";
+    const NOT_SAMPLED: &str = "a session is fed a sampled value without its seed, or a seed with a value that is not sampled";
     const NO_ACCUMULATOR: &str = "a session is fed an accumulator it does not wait for";
     const NO_CARRY: &str = "a session is fed a carry it does not wait for";
 
@@ -701,6 +753,7 @@ mod tests {
     impl ProverBackend for Keeping {
         const WIRE_TAG: u32 = 3;
         const ROUNDING: Rounding = Rounding::Values;
+        const ZERO_KNOWLEDGE: bool = false;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -725,6 +778,7 @@ mod tests {
     impl ProverBackend for Accumulating {
         const WIRE_TAG: u32 = 1;
         const ROUNDING: Rounding = Rounding::Sum;
+        const ZERO_KNOWLEDGE: bool = false;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -741,6 +795,7 @@ mod tests {
     impl ProverBackend for Carrying {
         const WIRE_TAG: u32 = 2;
         const ROUNDING: Rounding = Rounding::Carry;
+        const ZERO_KNOWLEDGE: bool = false;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -754,6 +809,7 @@ mod tests {
     impl ProverBackend for Counting {
         const WIRE_TAG: u32 = 0;
         const ROUNDING: Rounding = Rounding::Values;
+        const ZERO_KNOWLEDGE: bool = false;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -798,7 +854,7 @@ mod tests {
     }
 
     #[test]
-    fn test_chain_preserves_circuit_identity() {
+    fn test_circuit_chain_circuit_identity() {
         let product = circuit();
         let mut node = product.nodes()[0].clone();
         node.out = CircuitOutput::Limbs(2);
@@ -835,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_session_waits_for_what_its_block_lacks_and_is_erased_when_dropped() {
+    fn test_session_pending_and_wipe() {
         // Two blocks, the output of the first the input of the second.
         let wire = CircuitWire {
             block: 0,
@@ -882,6 +938,7 @@ mod tests {
         assert_session_refusal(&mut session, NO_VALUE, |session| session.accept(3, &narrow, 0));
         assert_session_refusal(&mut session, OFF_LAYOUT, |session| session.accept(0, &wide, 0));
         assert_session_refusal(&mut session, OFF_LAYOUT, |session| session.accept(0, &narrow, 2));
+        assert_session_refusal(&mut session, NOT_SAMPLED, |session| session.accept_sampled(0, &narrow, 0));
         assert!(!session.accept(0, &narrow, 0));
         assert_session_refusal(&mut session, HELD, |session| session.accept(0, &narrow, 0));
         assert!(!session.accept(1, &wide, 0));
@@ -910,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_session_reaches_its_state_with_its_arena_and_erases_the_arena_when_dropped() {
+    fn test_session_parts_mut_and_arena_wipe() {
         let chain: CircuitChain =
             CircuitChain::new(vec![circuit()], vec![CircuitChainBlock::in_order(0, &circuit(), Vec::new())]);
         let prepared: ProverCircuitPrepared<Keeping> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
@@ -936,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_session_waits_for_the_accumulators_its_proof_system_asks_for() {
+    fn test_session_pending_accumulators() {
         let chain: CircuitChain =
             CircuitChain::new(vec![circuit()], vec![CircuitChainBlock::in_order(0, &circuit(), Vec::new())]);
         let column = |size: usize| -> VecZnxOwned<i64> { vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(8, 2, size) };
@@ -982,7 +1039,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_session_waits_for_the_carries_its_proof_system_asks_for() {
+    fn test_session_pending_carries() {
         let chain: CircuitChain =
             CircuitChain::new(vec![circuit()], vec![CircuitChainBlock::in_order(0, &circuit(), Vec::new())]);
         let column = |size: usize| -> VecZnxOwned<i64> { vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(8, 2, size) };
@@ -1044,5 +1101,164 @@ mod tests {
         assert!(session.accept_carry(0, &quotient, 1, Some((&remainder, 1))));
         assert_eq!((session.block(), session.pending_carries()), (1, vec![]));
         session.assert_complete();
+    }
+
+    /// A proof system that declares whether it is zero-knowledge, and whether it is a transparent one built for
+    /// tests.
+    struct Declaring<const ZK: bool, const TEST: bool>;
+
+    impl<const ZK: bool, const TEST: bool> ProverBackend for Declaring<ZK, TEST> {
+        const WIRE_TAG: u32 = 4;
+        const ROUNDING: Rounding = Rounding::Values;
+        const ZERO_KNOWLEDGE: bool = ZK;
+        const TRANSPARENT_TEST_SYSTEM: bool = TEST;
+        type Params = ();
+        type ProverHandle = ();
+        type VerifierHandle = ();
+        type ProverCircuit = ();
+        type VerifierCircuit = ();
+        type Opening = ();
+        type Arena = ();
+        type Session = ();
+    }
+
+    /// A circuit of one column of kind `kind`, in an operand of role `role`.
+    fn single(kind: CircuitValueKind, role: CircuitOperandRole) -> Circuit {
+        let value = CircuitValue {
+            layout: CircuitValueLayout {
+                n: 8,
+                base2k: 12,
+                size: 1,
+            },
+            kind,
+        };
+        Circuit::new(vec![value], vec![CircuitOperand { role, start: 0, cols: 1 }], vec![])
+    }
+
+    /// What the shared check of an opening, then the constructor of the session, refuse of a session of `P` on a
+    /// chain of one block of `circuit`, with neither anchor nor opening.
+    fn opened<P: ProverBackend<ProverCircuit = (), Arena = (), Session = ()>>(circuit: &Circuit) -> [Option<String>; 2] {
+        let chain: CircuitChain = CircuitChain::new(vec![circuit.clone()], vec![CircuitChainBlock::in_order(0, circuit, vec![])]);
+        let prepared: ProverCircuitPrepared<P> = ProverCircuitPrepared::from_data(circuit.clone(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<P> = ProofArena::from_data(0, ());
+        [
+            refusal(|| assert_session_operands::<P, Standard>(&circuits, &chain, &[], &[])),
+            refusal(|| drop(ProverSession::from_data(&circuits, &chain, &mut arena, ()))),
+        ]
+    }
+
+    #[test]
+    fn test_session_zero_knowledge_refusal() {
+        const DISCLOSING: &str = "a proof system that is not zero-knowledge is opened on a chain with a secret input";
+        let disclosing = || Some(DISCLOSING.to_owned());
+        // Past the check, the shared check refuses a secret key for its missing anchor, and the constructor accepts.
+        let accepted = |[operands, session]: [Option<String>; 2]| operands != disclosing() && session.is_none();
+        let secrets = [
+            single(CircuitValueKind::Anchored { anchor: 0, col: 0 }, CircuitOperandRole::Secret),
+            single(
+                CircuitValueKind::Private { k: 12, bound: None },
+                CircuitOperandRole::Plaintext,
+            ),
+            single(
+                CircuitValueKind::Sampled {
+                    prng: PRNGId::ChaCha8,
+                    eta: 2,
+                    k: 12,
+                },
+                CircuitOperandRole::Noise,
+            ),
+        ];
+        for circuit in &secrets {
+            assert_eq!(opened::<Declaring<false, false>>(circuit), [disclosing(), disclosing()]);
+            assert!(accepted(opened::<Declaring<true, false>>(circuit)));
+            assert!(accepted(opened::<Declaring<false, true>>(circuit)));
+        }
+        // Public values, and an anchored evaluation key or constant, which a circuit does not tell from a public one.
+        for (kind, role) in [
+            (CircuitValueKind::Public, CircuitOperandRole::Input),
+            (CircuitValueKind::Anchored { anchor: 0, col: 0 }, CircuitOperandRole::Key),
+            (CircuitValueKind::Anchored { anchor: 0, col: 0 }, CircuitOperandRole::Constant),
+        ] {
+            assert!(accepted(opened::<Declaring<false, false>>(&single(kind, role))));
+        }
+    }
+
+    #[test]
+    fn test_session_index_and_arena_refusals() {
+        let chain: CircuitChain =
+            CircuitChain::new(vec![circuit()], vec![CircuitChainBlock::in_order(0, &circuit(), Vec::new())]);
+        let prepared: ProverCircuitPrepared<Accumulating> = ProverCircuitPrepared::from_data(circuit(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena: ProofArena<Accumulating> = ProofArena::from_data(3, ());
+        arena.assert_capacity(3);
+        assert_refusal("the proof arena is smaller than the operation requires", || {
+            arena.assert_capacity(4)
+        });
+        let session: ProverSession<'_, Accumulating> = ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        assert!(session.needs_value(0, 2) && session.needs_product(0, 0));
+        assert_refusal("a session is asked about a value its block in progress does not have", || {
+            session.needs_value(0, 3)
+        });
+        assert_refusal("a session is asked about a node its block in progress does not have", || {
+            session.needs_product(0, 1)
+        });
+        // A block other than the one in progress needs nothing, whatever the index.
+        assert!(!session.needs_value(1, usize::MAX) && !session.needs_product(1, usize::MAX));
+    }
+
+    #[test]
+    fn test_session_coins_refusals() {
+        const NONE: &str = "a session derives the coins of a block that has none";
+        const EARLY: &str = "a session derives the coins of a block before it holds its private inputs";
+        // A mask, a secret key and a private plaintext, with no node.
+        let layout = CircuitValueLayout {
+            n: 8,
+            base2k: 12,
+            size: 1,
+        };
+        let value = |kind: CircuitValueKind| CircuitValue { layout, kind };
+        let operand = |role: CircuitOperandRole, start: usize| CircuitOperand { role, start, cols: 1 };
+        let coined: Circuit = Circuit::new(
+            vec![
+                value(CircuitValueKind::Public),
+                value(CircuitValueKind::Anchored { anchor: 0, col: 0 }),
+                value(CircuitValueKind::Private { k: 12, bound: None }),
+            ],
+            vec![
+                operand(CircuitOperandRole::Input, 0),
+                operand(CircuitOperandRole::Secret, 1),
+                operand(CircuitOperandRole::Plaintext, 2),
+            ],
+            vec![],
+        )
+        .with_masks(vec![CircuitMask { value: 0, k: 12 }]);
+        let block = CircuitChainBlock::in_order(0, &coined, Vec::new());
+        let column: VecZnxOwned<i64> = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(8, 1, 1);
+        let column = vec_znx_backend_ref::<HostBytesBackend, Standard>(&column);
+        let prepared: ProverCircuitPrepared<Declaring<true, false>> =
+            ProverCircuitPrepared::from_data(coined.clone(), Digest::default(), ());
+        let circuits = [&prepared];
+        for coins in [false, true] {
+            let block = if coins {
+                block.clone().with_coins(0, 7)
+            } else {
+                block.clone()
+            };
+            let chain: CircuitChain = CircuitChain::new(vec![coined.clone()], vec![block]);
+            let mut arena: ProofArena<Declaring<true, false>> = ProofArena::from_data(0, ());
+            let mut session = ProverSession::from_data(&circuits, &chain, &mut arena, ());
+            if coins {
+                assert_session_refusal(&mut session, EARLY, |s| s.assert_coins());
+                assert!(!session.accept(2, &column, 0));
+                session.assert_coins();
+            } else {
+                assert_session_refusal(&mut session, NONE, |s| s.assert_coins());
+                assert!(!session.accept(2, &column, 0));
+            }
+            assert!(session.accept(0, &column, 0));
+            // Past the last block, no block has coins.
+            assert_session_refusal(&mut session, NONE, |s| s.assert_coins());
+        }
     }
 }

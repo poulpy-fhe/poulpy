@@ -14,6 +14,7 @@ The [operation contracts](../../poulpy-vhe/docs/vhe-contracts.md) hold the table
 
 A *proof system* lets a *prover* convince a *verifier* that a statement holds. Verification cost depends on the proof system.
 A proof system has *zero knowledge* when the proof reveals nothing of the prover's secrets beyond the statement.
+A backend declares it with `ProverBackend::ZERO_KNOWLEDGE`. A session on a system without it refuses a chain with a secret input: a secret key, a private value or a sampled value.
 A *commitment* binds its author to a value. A backend specifies what its commitments reveal through [`ProverBackend::ANCHOR_DISCLOSURE`](#anchors-and-openings).
 
 | Term in the crate | Meaning |
@@ -166,7 +167,7 @@ A proof system proves the blocks in the order of the chain, into one proof.
 The proof system determines how to combine evidence for successive blocks.
 The session retains values until their last use. Here the output of `C0` is live until `C2` is proven.
 `CircuitChain::live` lists the wire sources needed after each block.
-Budget separately for shared public keys and constants. They stay with the session through the last block that reads them, even across intervening blocks that do not use them.
+It leaves out shared public keys and constants, which the session retains through the last block that reads them, even across intervening blocks that do not use them. `vhe_session_arena_bytes` accounts for both.
 A block order that keeps fewer values live at once reduces the number of columns that need to cross block boundaries.
 
 Three rules follow from this shape.
@@ -196,7 +197,7 @@ Three independent encryptions under one key can share one circuit in three block
 A model of three layers is three blocks of one circuit, each with its own weights and all with one evaluation key.
 
 ```rust
-let block = |layer: usize, wires| CircuitChainBlock::new(0, wires).keys(vec![0]).constants(vec![layer]);
+let block = |layer: usize, wires| CircuitChainBlock::new(0, wires).with_keys(vec![0]).with_constants(vec![layer]);
 // Connect each layer's output to the next layer's input.
 let wires = |block: usize| vec![CircuitWire { block, from: output, to: input }];
 let chain = CircuitChain::new(vec![layer_circuit], vec![block(0, vec![]), block(1, wires(0)), block(2, wires(1))]);
@@ -218,11 +219,11 @@ Both come from the same operations.
 
 An encryption draws its masks and its noise.
 In a block without coins the prover chooses both, and a proof states of the noise only that it is the draw of some seed.
-Use `coins` to derive both from the inputs of a block.
+Use `with_coins` to derive both from the inputs of a block.
 
 ```rust
 // The block encrypts with coins derived from secret key 0 of the chain, under the sequence number 7.
-let block = CircuitChainBlock::in_order(0, &circuit, vec![]).coins(0, 7);
+let block = CircuitChainBlock::in_order(0, &circuit, vec![]).with_coins(0, 7);
 ```
 
 A proof system derives a public *tag* from the secret key, the sequence number, the chain, the place of the block in it, the anchors and the private inputs of the block, and a secret *seed* from the tag and the secret key.
@@ -340,6 +341,9 @@ For mixed replay, `ChainReplayPlan::allocate_with_manual` takes one slice per bl
 in chain order. Use an empty slice for a block without manual values.
 Allocation rejects any missing, repeated, already retained or derivable entry.
 
+A run that unwinds, or a replay refused after it started, leaves a trace that mixes two runs.
+`vhe_session_derive` refuses that trace before it feeds anything, until a run or a replay into it finishes.
+
 Derivation also feeds each pending private operand that the replay trace retained.
 The caller feeds the remaining operands. Check the block number before using `pending()` because derivation can advance the session.
 
@@ -434,7 +438,9 @@ The trace reuses these buffers and wipes each replaced arena before release.
 
 Supply `rounds` alongside the circuit, with one entry per normalization of a wide sum in execution order.
 Use `Some(i)` for the product at index `i` in `Circuit::products` and `None` for an untracked rounding.
-Only the current tracked rounding can request a witness. In every retention mode the logical schedule
+The tracked entries name the products in the order of `Circuit::products`, each once, so list the nodes of the circuit in the order the computation rounds them.
+For example, the schedule `[Some(1), Some(0)]` is refused: build the circuit with the two nodes swapped and pass `[Some(0), Some(1)]`. The product roundings of a replay plan follow the same order.
+Only the current tracked rounding can request a witness. A rounding the backend refuses after the request leaves the trace as before it, so a run that catches the refusal can retry the call. In every retention mode the logical schedule
 takes sums at offset zero, including any residual bit shifts already applied to the terms.
 Use the layouts and input canonicality assumed by the circuit. For signed offsets, supply a `ReplayPlan` to `replay_run`.
 Replay refuses a run that leaves the schedule and records raw sums with their planned signed offsets.
@@ -517,10 +523,11 @@ The proof carries the anchor's digest. The verifier obtains and checks the ancho
 A proof system that commits and opens within one proof keeps the opening inside its prover.
 An anchor can outlive a proof. Commit a key once and use its opening in subsequent sessions.
 The caller keeps the opening and lends it to `vhe_session_open` for the duration of that call.
-Overlapping sessions can each retain a copy. Account for each session's storage when sizing its arena.
+Overlapping sessions can each retain a copy, which the arena query of each session counts.
 
 An opening is secret.
 Its state is a type of the proof system, it has no `Debug`, it does not serialize, and it is erased when it is dropped or overwritten.
+A move leaves a copy of inline bytes that no erasure reaches, so a proof system keeps the secret bytes of its openings, arenas and sessions behind an [owned allocation](../../poulpy-vhe/docs/vhe-contracts.md#working-memory).
 
 ## Verifying
 
@@ -604,17 +611,17 @@ The checks every proof system shares are exported by `poulpy_vhe::oep`, and an i
 `ProverSession` tracks what it still needs and when each block is complete. A proof backend relies on that bookkeeping for the order of its work, never for memory safety: safe code can change it (see the Safety text of `VHESessionImpl`).
 
 `ProverBackend::ROUNDING` specifies whether sessions receive only the values, an accumulator as well, or a carry as well.
+`ProverBackend::ZERO_KNOWLEDGE` has no default: each system declares whether its proofs are zero-knowledge.
 
 The default derivation feeds the values retained by the trace, computes the remaining derivable values on the arithmetic backend and feeds them through the same family of methods.
 A proof system that derives on its own side overrides `vhe_session_derive` and its scratch query.
-The shared `oep` helpers check derivation operands, scratch and callback columns. Use `Trace::quotient` for the effective quotient layout, including any chain bounds.
+The shared `oep` helpers check derivation operands, an unfinished trace included, scratch and callback columns. Use `Trace::quotient` for the effective quotient layout, including any chain bounds.
 
 A proof backend registers the shared suite with `vhe_backend_test_suite!` for each arithmetic backend and each ring.
 Use `vhe_backend_transfer_test_suite!` for opening transfers between implementations.
-Arithmetic backends register `vhe_capture_test_suite!` for capture and replay.
-Run the portable registrations with `cargo test -p poulpy-cpu-portable --features test-capture --lib vhe`.
+Arithmetic backends register `vhe_capture_test_suite!` for capture, replay and the default derivation. [Getting started](getting-started.md#building-testing-and-benchmarking) lists the commands.
 The suite feeds sessions and fills instances with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.
-A proof system that proves a part of what a chain may hold calls by name the tests of `poulpy_vhe::test_suite::proof` within that part, and its documentation names what it refuses.
+`vhe_backend_test_suite!` registers every test. A proof system that proves a part of what a chain may hold instead registers one by one the tests of `poulpy_vhe::test_suite::proof` within that part, and its documentation names what it refuses.
 
 ## Limits
 
@@ -626,6 +633,7 @@ A proof system that proves a part of what a chain may hold calls by name the tes
 - A captured run must use the layouts and canonical inputs assumed by its circuit. Capture rejects a different rounding schedule. Verification checks the statement itself.
 - In sum mode, replay keeps each planned raw sum with its signed rounding offset. A schedule without a plan uses logical accumulators at offset zero.
 - Capture reports the sampling seed through the narrow and wide noise paths.
+- Outside an announced witness, `Capturing<B>` accepts exactly the scratch `B` accepts, for a `B` whose shift queries cover the reporting composition. Every backend of the workspace does. The [operation contracts](../../poulpy-vhe/docs/vhe-contracts.md#traces) state the rule for one that fuses its shift accumulations.
 - The tap is thread-local. Keep reporting calls on the installing thread. Avoid work-stealing pools during capture, where a reporting task may move to another thread or an unrelated task may run under the tap. Base kernels may parallelize internally.
 - A trace stays in the process that captured it. A backend's `VecZnxBig` limbs have no wire format. Treat an encryption trace as carefully as the key.
 - The session derives values only for the block currently in progress.

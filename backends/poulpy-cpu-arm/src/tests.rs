@@ -8,6 +8,16 @@ mod gbfv_tests;
 mod libm_tests;
 mod prng_parity;
 
+#[cfg(feature = "enable-capture-tests")]
+mod vhe {
+    poulpy_vhe::vhe_capture_test_suite!(mod fft, backend = crate::FFT64Neon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30Neon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    #[cfg(feature = "enable-rayon")]
+    poulpy_vhe::vhe_capture_test_suite!(mod fft_rayon, backend = crate::FFT64NeonRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    #[cfg(feature = "enable-rayon")]
+    poulpy_vhe::vhe_capture_test_suite!(mod ntt_rayon, backend = crate::NTT4x30NeonRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+}
+
 #[test]
 fn glwe_mul_plain_plaintext_degree() {
     use poulpy_core::test_suite::noise::glwe_tensor::test_glwe_mul_plain_plaintext_degree;

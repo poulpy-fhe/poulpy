@@ -15,6 +15,20 @@ mod prng_parity;
 
 pub(crate) use poulpy_cpu_portable::test_suite::bounded_emulation_params;
 
+#[cfg(feature = "enable-capture-tests")]
+mod vhe {
+    poulpy_vhe::vhe_capture_test_suite!(mod fft, backend = crate::FFT64Avx512, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30Avx512, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    #[cfg(feature = "enable-ifma")]
+    poulpy_vhe::vhe_capture_test_suite!(mod ifma, backend = crate::NTT3x42Ifma, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    #[cfg(feature = "enable-rayon")]
+    poulpy_vhe::vhe_capture_test_suite!(mod fft_rayon, backend = crate::FFT64Avx512Rayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    #[cfg(feature = "enable-rayon")]
+    poulpy_vhe::vhe_capture_test_suite!(mod ntt_rayon, backend = crate::NTT4x30Avx512Rayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+    #[cfg(all(feature = "enable-ifma", feature = "enable-rayon"))]
+    poulpy_vhe::vhe_capture_test_suite!(mod ifma_rayon, backend = crate::NTT3x42IfmaRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+}
+
 #[test]
 fn glwe_copy() {
     use poulpy_core::test_suite::copy::test_glwe_copy;

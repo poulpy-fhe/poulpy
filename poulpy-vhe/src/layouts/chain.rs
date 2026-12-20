@@ -21,21 +21,27 @@ pub enum ByRing<S, I> {
 /// A circuit of either supported ring.
 pub type RingCircuit = ByRing<Circuit<Standard>, Circuit<ConjugateInvariant>>;
 
-/// The structural information shared by homogeneous and mixed-ring chain validation.
-pub(crate) trait ChainCircuit {
-    const SUPPORTS_COINS: bool;
-    const SUPPORTS_MAPS: bool;
-    fn bounds(&self, inputs: Vec<(usize, Vec<UBig>)>) -> (Vec<usize>, Vec<Vec<UBig>>);
-    fn ring_tag(&self) -> u8;
-    fn values(&self) -> &[CircuitValue];
-    fn operands(&self) -> &[CircuitOperand];
-    fn written(&self) -> Vec<bool>;
-    fn shared(&self) -> Vec<bool>;
-    fn write_encoding(&self, out: &mut dyn FnMut(&[u8]));
-    fn widths(&self) -> &Arc<[usize]>;
-    fn masks(&self) -> &[CircuitMask];
-    fn sampled(&self) -> Vec<usize>;
+mod sealed {
+    use super::*;
+
+    /// The structural information shared by homogeneous and mixed-ring chain validation. It is sealed: only the
+    /// circuits of this crate implement it, and no caller names it.
+    pub trait ChainCircuit {
+        const SUPPORTS_COINS: bool;
+        const SUPPORTS_MAPS: bool;
+        fn bounds(&self, inputs: Vec<(usize, Vec<UBig>)>) -> (Vec<usize>, Vec<Vec<UBig>>);
+        fn ring_tag(&self) -> u8;
+        fn values(&self) -> &[CircuitValue];
+        fn operands(&self) -> &[CircuitOperand];
+        fn written(&self) -> Vec<bool>;
+        fn shared(&self) -> Vec<bool>;
+        fn write_encoding(&self, out: &mut dyn FnMut(&[u8]));
+        fn widths(&self) -> &Arc<[usize]>;
+        fn masks(&self) -> &[CircuitMask];
+        fn sampled(&self) -> Vec<usize>;
+    }
 }
+pub(crate) use sealed::ChainCircuit;
 
 macro_rules! chain_accessors {
     ($($name:ident -> $ret:ty),+) => {
@@ -94,7 +100,9 @@ pub type MixedChain = BlockChain<RingCircuit>;
 pub struct CircuitWire {
     /// The block the value is taken from, by its place in the chain.
     pub block: usize,
+    /// The value taken, among the values of the circuit of `block`.
     pub from: usize,
+    /// The value it supplies, among the values of the circuit of the block the wire comes in.
     pub to: usize,
 }
 
@@ -134,7 +142,8 @@ pub struct CircuitChainBlock {
 
 impl CircuitChainBlock {
     /// A block of circuit `circuit` with `wires`, without coins, of a circuit without a key, a constant or a secret
-    /// key until [`keys`](Self::keys), [`constants`](Self::constants) and [`secrets`](Self::secrets) name them.
+    /// key until [`with_keys`](Self::with_keys), [`with_constants`](Self::with_constants) and
+    /// [`with_secrets`](Self::with_secrets) name them.
     pub fn new(circuit: usize, wires: Vec<CircuitWire>) -> Self {
         Self {
             circuit,
@@ -192,31 +201,32 @@ impl CircuitChainBlock {
         self.wires.iter().copied()
     }
 
-    /// Whether this column is a declared external source.
+    /// Whether the verifier holds this exported column at this block: a declared external source or, on a block of
+    /// a built chain, a forwarded input the chain exposes itself.
     pub fn is_external(&self, value: usize) -> bool {
         self.external.binary_search(&value).is_ok()
     }
 
     /// The block, its circuit reading the evaluation keys `keys` of the chain, in the order of its operands.
-    pub fn keys(mut self, keys: Vec<usize>) -> Self {
+    pub fn with_keys(mut self, keys: Vec<usize>) -> Self {
         self.keys = keys;
         self
     }
 
     /// The block, its circuit reading the constants `constants` of the chain, in the order of its operands.
-    pub fn constants(mut self, constants: Vec<usize>) -> Self {
+    pub fn with_constants(mut self, constants: Vec<usize>) -> Self {
         self.constants = constants;
         self
     }
 
     /// The block, its circuit reading the secret keys `secrets` of the chain, in the order of its operands.
-    pub fn secrets(mut self, secrets: Vec<usize>) -> Self {
+    pub fn with_secrets(mut self, secrets: Vec<usize>) -> Self {
         self.secrets = secrets;
         self
     }
 
     /// The block, with coins derived from the secret key `secret` of the chain under the sequence number `sequence`.
-    pub fn coins(mut self, secret: usize, sequence: u64) -> Self {
+    pub fn with_coins(mut self, secret: usize, sequence: u64) -> Self {
         self.coins = Some(CircuitCoins { secret, sequence });
         self
     }
@@ -230,7 +240,9 @@ impl CircuitChainBlock {
 /// An operand the blocks of a chain share: an evaluation key, a constant or a secret key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitChainOperand {
+    /// The role of the operand in the circuits that read it: an evaluation key, a constant or a secret key.
     pub role: CircuitOperandRole,
+    /// [`Ring::WIRE_TAG`] of the circuits that read it.
     pub ring: u8,
     /// Layouts of its columns, in order.
     pub layouts: Vec<CircuitValueLayout>,
@@ -245,7 +257,7 @@ pub struct CircuitChainOperand {
 /// of the chain proves every block and that the wired values agree.
 ///
 /// A proof system proves the blocks in order, absorbing the preceding proofs as it goes.
-/// [`live`](Self::live) counts the wired values a proof must keep after each block.
+/// [`live`](Self::live) lists the wired values a proof must keep after a block.
 /// The session also retains shared operands, including public keys and constants, until their
 /// last reader. The order of the blocks and the order of the wires within each block affect the digest.
 ///
@@ -284,7 +296,6 @@ pub struct BlockChain<C> {
     last: Vec<BTreeMap<usize, usize>>,
 }
 
-#[allow(private_bounds)]
 impl<C: ChainCircuit> BlockChain<C> {
     /// Marker opening the encoding of a chain, which changes with the encoding.
     const ENCODING_MARKER: [u8; 8] = *b"VHECHAI4";
@@ -641,25 +652,12 @@ impl<C: ChainCircuit> BlockChain<C> {
     /// # Panics
     ///
     /// If `block` is not a block of the chain.
-    pub fn last_taken(&self, block: usize) -> Vec<Option<usize>> {
+    pub(crate) fn last_taken(&self, block: usize) -> Vec<Option<usize>> {
         let mut last: Vec<Option<usize>> = vec![None; self.circuit(block).values().len()];
         for (&value, &position) in &self.last[block] {
             last[value] = Some(position);
         }
         last
-    }
-
-    /// Per value of block `block`, whether a block after it takes it through a wire.
-    ///
-    /// # Panics
-    ///
-    /// If `block` is not a block of the chain.
-    pub fn wired_out(&self, block: usize) -> Vec<bool> {
-        let mut wired = vec![false; self.circuit(block).values().len()];
-        for &value in self.last[block].keys() {
-            wired[value] = true;
-        }
-        wired
     }
 
     /// The wired columns that a later block still needs after `block`, in source block and value order.
@@ -709,28 +707,14 @@ impl<C: ChainCircuit> BlockChain<C> {
     ///
     /// If `block` is not a block of the chain.
     pub fn block_anchors(&self, block: usize) -> Vec<usize> {
-        self.named_anchors(block).collect()
-    }
-
-    fn named_anchors(&self, block: usize) -> impl Iterator<Item = usize> + '_ {
-        self.named(block).filter_map(|(_, role, name)| self.shared[role][name].anchor)
+        self.named(block)
+            .filter_map(|(_, role, name)| self.shared[role][name].anchor)
+            .collect()
     }
 
     /// The blocks with coins, in order.
     pub fn coined(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.blocks.len()).filter(|block| self.blocks[*block].coins.is_some())
-    }
-
-    /// The anchor of the circuit of block `block` its coins derive from, as an index among the anchors of that
-    /// circuit, `None` for a block without coins.
-    ///
-    /// # Panics
-    ///
-    /// If `block` is not a block of the chain.
-    pub fn coins_anchor(&self, block: usize) -> Option<usize> {
-        let coins: CircuitCoins = self.block(block).coins?;
-        let anchor: Option<usize> = self.shared[2][coins.secret].anchor;
-        self.named_anchors(block).position(|named| Some(named) == anchor)
     }
 
     /// Per value of block `block`, its index among the columns of the evaluation keys of the chain, then of its
@@ -860,7 +844,7 @@ mod tests {
     use crate::layouts::{CircuitFactor, CircuitMask, CircuitNode, CircuitOutput, CircuitTerm};
 
     #[test]
-    fn test_reordering_wires_preserves_their_maps() {
+    fn test_circuit_chain_block_incoming_reordered() {
         let [identity, mapped] = [0, 1].map(|v| CircuitWire {
             block: 0,
             from: v,
@@ -875,7 +859,7 @@ mod tests {
     }
 
     #[test]
-    fn test_identity_wire_encoding_includes_order_map_and_empty_lists() {
+    fn test_circuit_chain_encoding_identity_wires() {
         let c = Circuit::<Standard>::new(
             vec![
                 CircuitValue {
@@ -952,20 +936,20 @@ mod tests {
     /// A block of the circuit, its wires given as `(block, from, to)`.
     fn block(wires: &[(usize, usize, usize)]) -> CircuitChainBlock {
         let wires = wires.iter().map(|&(block, from, to)| CircuitWire { block, from, to });
-        CircuitChainBlock::new(0, wires.collect()).keys(vec![0])
+        CircuitChainBlock::new(0, wires.collect()).with_keys(vec![0])
     }
 
     #[test]
-    fn test_a_chain_wires_a_block_to_blocks_before_it() {
+    fn test_circuit_chain_wired_in() {
         let chain: CircuitChain = CircuitChain::new(vec![circuit(1)], vec![block(&[]), block(&[(0, 2, 0)]), block(&[])]);
         assert_eq!(chain.kind(), ProofKind::Circuit);
         assert_eq!(chain.keys().len(), 1);
         assert!(chain.anchors().is_empty());
         assert_eq!(chain.wired_in(0), [None, None, None]);
-        assert_eq!(chain.wired_out(0), [false, false, true]);
+        assert_eq!(chain.last_taken(0), [None, None, Some(1)]);
         assert_eq!(chain.wired_in(1), [Some((0, 2)), None, None]);
-        assert_eq!(chain.wired_out(1), [false, false, false]);
-        assert_eq!(chain.wired_out(2), [false, false, false]);
+        assert_eq!(chain.last_taken(1), [None, None, None]);
+        assert_eq!(chain.last_taken(2), [None, None, None]);
         assert_eq!((chain.live(0), chain.live(1), chain.live(2)), (vec![(0, 2)], vec![], vec![]));
 
         // The circuits, the order of the blocks and each wire, the block it comes from included, change the bytes.
@@ -989,7 +973,7 @@ mod tests {
     /// A block exposes to the verifier a source a wire of a later block exports, and nothing else: a value the
     /// verifier already holds, or one no wire takes, would change the encoding and not the statement.
     #[test]
-    fn test_an_external_input_is_a_source_a_wire_exports() {
+    fn test_circuit_chain_block_external_inputs() {
         let two = |first: CircuitChainBlock, second: CircuitChainBlock| CircuitChain::new(vec![circuit(1)], vec![first, second]);
         let exposed: CircuitChain = two(block(&[]).external_inputs(vec![2]), block(&[(0, 2, 0)]));
         assert_ne!(exposed.encoding(), two(block(&[]), block(&[(0, 2, 0)])).encoding());
@@ -1007,9 +991,9 @@ mod tests {
     }
 
     #[test]
-    fn test_live_values_follow_column_order_even_when_first_used_in_reverse() {
+    fn test_circuit_chain_live_column_order() {
         let chain: CircuitChain = CircuitChain::new(vec![circuit(1)], vec![block(&[]), block(&[(0, 2, 0)]), block(&[(0, 0, 0)])]);
-        assert_eq!(chain.wired_out(0), [true, false, true]);
+        assert_eq!(chain.last_taken(0), [Some(2), None, Some(1)]);
         assert_eq!(chain.live(0), [(0, 0), (0, 2)]);
         assert_eq!(chain.live(1), [(0, 0)]);
         assert!(chain.live(2).is_empty());
@@ -1018,15 +1002,13 @@ mod tests {
     /// The output of the first block is the input of the second and of the fourth, and the output of the second
     /// the input of the third: a value is alive from its block to the last block that takes it.
     #[test]
-    fn test_a_chain_keeps_a_value_alive_until_the_last_block_that_takes_it() {
+    fn test_circuit_chain_live_until_last_use() {
         let blocks = vec![block(&[]), block(&[(0, 2, 0)]), block(&[(1, 2, 0)]), block(&[(0, 2, 0)])];
         let chain: CircuitChain = CircuitChain::new(vec![circuit(1)], blocks);
         assert_eq!(chain.wired_in(3), [Some((0, 2)), None, None]);
         assert_eq!(chain.last_taken(0), [None, None, Some(3)]);
         assert_eq!(chain.last_taken(1), [None, None, Some(2)]);
         assert_eq!(chain.last_taken(2), [None, None, None]);
-        assert_eq!(chain.wired_out(0), [false, false, true]);
-        assert_eq!(chain.wired_out(2), [false, false, false]);
         assert_eq!(chain.live(0), [(0, 2)]);
         assert_eq!(chain.live(1), [(0, 2), (1, 2)]);
         assert_eq!(chain.live(2), [(0, 2)]);
@@ -1078,9 +1060,9 @@ mod tests {
     }
 
     #[test]
-    fn test_shared_columns_remain_available_between_readers_outside_live() {
+    fn test_circuit_chain_shared_columns() {
         let c = sharing(&[(CircuitOperandRole::Key, false, 1), (CircuitOperandRole::Constant, false, 1)]);
-        let blocks = [0, 1, 0].map(|i| CircuitChainBlock::new(0, vec![]).keys(vec![i]).constants(vec![i]));
+        let blocks = [0, 1, 0].map(|i| CircuitChainBlock::new(0, vec![]).with_keys(vec![i]).with_constants(vec![i]));
         let chain = CircuitChain::new(vec![c], blocks.to_vec());
         assert!(chain.live(0).is_empty());
         assert!(chain.live(1).is_empty());
@@ -1089,7 +1071,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_block_names_the_keys_the_constants_and_the_secrets_it_reads() {
+    fn test_circuit_chain_block_operands() {
         use CircuitOperandRole::{Constant, Key, Secret};
         let layout = |size: usize| CircuitValueLayout { n: 8, base2k: 12, size };
         let shared = |role: CircuitOperandRole, size: usize, anchor: Option<usize>| CircuitChainOperand {
@@ -1109,8 +1091,8 @@ mod tests {
             ]
         };
         let blocks: Vec<CircuitChainBlock> = vec![
-            block(0).keys(vec![1, 0]).constants(vec![0]).secrets(vec![0]),
-            block(1).keys(vec![0]).constants(vec![1]),
+            block(0).with_keys(vec![1, 0]).with_constants(vec![0]).with_secrets(vec![0]),
+            block(1).with_keys(vec![0]).with_constants(vec![1]),
         ];
         let chain: CircuitChain = CircuitChain::new(circuits(), blocks.clone());
         assert_eq!(chain.kind(), ProofKind::Encryption);
@@ -1139,7 +1121,10 @@ mod tests {
 
         // A block in the order of its circuit names its `j`-th operand of a role as the `j`-th of the chain.
         let in_order: CircuitChainBlock = CircuitChainBlock::in_order(0, &circuits()[0], Vec::new());
-        assert_eq!(in_order, block(0).keys(vec![0, 1]).constants(vec![0]).secrets(vec![0]));
+        assert_eq!(
+            in_order,
+            block(0).with_keys(vec![0, 1]).with_constants(vec![0]).with_secrets(vec![0])
+        );
 
         // What a block names is part of the statement: the second block reading the constant of the first.
         let mut same_constant: Vec<CircuitChainBlock> = blocks.clone();
@@ -1169,7 +1154,7 @@ mod tests {
         let keys = |first: (bool, usize), second: (bool, usize)| {
             let circuits = vec![sharing(&[(Key, first.0, first.1)]), sharing(&[(Key, second.0, second.1)])];
             assert_refusal(differ, || {
-                CircuitChain::new(circuits, vec![block(0).keys(vec![0]), block(1).keys(vec![0])])
+                CircuitChain::new(circuits, vec![block(0).with_keys(vec![0]), block(1).with_keys(vec![0])])
             });
         };
         keys((true, 2), (true, 3));
@@ -1228,21 +1213,26 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "mixed chains do not support block coins")]
-    fn test_mixed_chain_refuses_block_coins() {
-        let c = encrypting(1, false).with_masks(vec![CircuitMask { value: 0, k: 12 }]);
-        let block = CircuitChainBlock::in_order(0, &c, vec![]).coins(0, 9);
-        MixedChain::new(vec![ByRing::Standard(c)], vec![block]);
+    fn test_mixed_chain_new_coins_refusal() {
+        assert_refusal("mixed chains do not support block coins", || {
+            let c = encrypting(1, false).with_masks(vec![CircuitMask { value: 0, k: 12 }]);
+            let block = CircuitChainBlock::in_order(0, &c, vec![]).with_coins(0, 9);
+            MixedChain::new(vec![ByRing::Standard(c)], vec![block]);
+        });
     }
 
     #[test]
-    fn test_a_block_with_coins_names_their_secret_and_its_sequence_number() {
-        let block = |secrets: &[usize]| CircuitChainBlock::new(0, Vec::new()).secrets(secrets.to_vec());
+    fn test_circuit_chain_block_with_coins() {
+        let block = |secrets: &[usize]| CircuitChainBlock::new(0, Vec::new()).with_secrets(secrets.to_vec());
         let chain = |blocks: Vec<CircuitChainBlock>| CircuitChain::new(vec![encrypting(2, true)], blocks);
 
         // The second block reads the secret keys of the chain in the other order: its coins derive from the first
         // of the chain, the second anchor of its circuit.
-        let coined: CircuitChain = chain(vec![block(&[0, 1]), block(&[1, 0]).coins(0, 7), block(&[0, 1]).coins(1, 8)]);
+        let coined: CircuitChain = chain(vec![
+            block(&[0, 1]),
+            block(&[1, 0]).with_coins(0, 7),
+            block(&[0, 1]).with_coins(1, 8),
+        ]);
         assert_eq!(coined.coined().collect::<Vec<usize>>(), [1, 2]);
         let encoding = coined.encoding();
         assert_eq!(&encoding[..8], b"VHECHAI4");
@@ -1252,16 +1242,19 @@ mod tests {
         }
         assert_eq!(coined.blocks()[0].coins, None);
         assert_eq!(coined.blocks()[1].coins, Some(CircuitCoins { secret: 0, sequence: 7 }));
-        assert_eq!([0, 1, 2].map(|block| coined.coins_anchor(block)), [None, Some(1), Some(1)]);
+        assert_eq!(
+            [0, 1, 2].map(|block| coined.block_anchors(block)),
+            [vec![0, 1], vec![1, 0], vec![0, 1]]
+        );
 
         // That a block has coins, the secret key they derive from and its sequence number are part of the
         // statement.
         let chains: Vec<Vec<u8>> = [
             vec![block(&[0, 1])],
-            vec![block(&[0, 1]).coins(0, 0)],
-            vec![block(&[0, 1]).coins(0, 1)],
-            vec![block(&[0, 1]).coins(1, 0)],
-            vec![block(&[0, 1]).coins(1, 1)],
+            vec![block(&[0, 1]).with_coins(0, 0)],
+            vec![block(&[0, 1]).with_coins(0, 1)],
+            vec![block(&[0, 1]).with_coins(1, 0)],
+            vec![block(&[0, 1]).with_coins(1, 1)],
         ]
         .into_iter()
         .map(|blocks| chain(blocks).encoding())
@@ -1272,15 +1265,15 @@ mod tests {
 
         assert_refusal(
             "the coins of a block of a circuit chain derive from a secret the block does not name",
-            || CircuitChain::new(vec![encrypting(1, true)], vec![block(&[0]).coins(1, 0)]),
+            || CircuitChain::new(vec![encrypting(1, true)], vec![block(&[0]).with_coins(1, 0)]),
         );
         assert_refusal(
             "a block of a circuit chain has coins and neither a sampled value nor a mask",
-            || CircuitChain::new(vec![encrypting(1, false)], vec![block(&[0]).coins(0, 0)]),
+            || CircuitChain::new(vec![encrypting(1, false)], vec![block(&[0]).with_coins(0, 0)]),
         );
         let rounding = || encrypting(1, false).with_masks(vec![CircuitMask { value: 0, k: 12 }]);
-        let rounded: CircuitChain = CircuitChain::new(vec![rounding()], vec![block(&[0]).coins(0, 3)]);
-        assert_eq!(rounded.coins_anchor(0), Some(0));
+        let rounded: CircuitChain = CircuitChain::new(vec![rounding()], vec![block(&[0]).with_coins(0, 3)]);
+        assert_eq!(rounded.blocks()[0].coins, Some(CircuitCoins { secret: 0, sequence: 3 }));
 
         // No wire starts or ends at a mask of a block with coins: its verifier holds what it draws again. The
         // second block takes the input of the first, which is the mask of the circuit.
@@ -1292,8 +1285,10 @@ mod tests {
                 to: 0,
             };
             let coined = |place: usize, wires: Vec<CircuitWire>| match coins[place] {
-                true => CircuitChainBlock::new(0, wires).secrets(vec![0]).coins(0, place as u64),
-                false => CircuitChainBlock::new(0, wires).secrets(vec![0]),
+                true => CircuitChainBlock::new(0, wires)
+                    .with_secrets(vec![0])
+                    .with_coins(0, place as u64),
+                false => CircuitChainBlock::new(0, wires).with_secrets(vec![0]),
             };
             vec![coined(0, Vec::new()), coined(1, vec![wire])]
         };
@@ -1307,7 +1302,7 @@ mod tests {
     }
 
     #[test]
-    fn test_bindings_follow_the_first_use_of_each_shared_column() {
+    fn test_mixed_chain_reused_columns() {
         let c = Circuit::<Standard>::new(
             vec![
                 CircuitValue {
@@ -1339,7 +1334,7 @@ mod tests {
             ],
             vec![],
         );
-        let block = |names| CircuitChainBlock::new(0, vec![]).keys(names);
+        let block = |names| CircuitChainBlock::new(0, vec![]).with_keys(names);
         let chain = MixedChain::new(vec![ByRing::Standard(c)], vec![block(vec![1, 0]), block(vec![0, 1])]);
         let mut count = 0;
         let slots = chain.binding_slots(|_, _| count += 1);
@@ -1353,7 +1348,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_map_reads_the_original_source_or_a_prior_map() {
+    fn test_mixed_chain_new_mapped_wires() {
         let input = |n| {
             Circuit::<Standard>::new(
                 vec![CircuitValue {
@@ -1411,7 +1406,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_chain_refuses_wires_that_do_not_fit() {
+    fn test_circuit_chain_new_wire_refusals() {
         let before = "a wire of a circuit chain does not come from a block before its own";
         let written = "a wire of a circuit chain ends at a value its block already has";
         let layout = "a wire of a circuit chain does not join two public values of one layout";
@@ -1439,16 +1434,14 @@ mod tests {
     }
 
     #[test]
-    fn test_block_index_refusals() {
+    fn test_circuit_chain_block_index_refusals() {
         let chain = CircuitChain::new(vec![circuit(1)], vec![block(&[])]);
         let missing = "a circuit chain has no such block";
         assert_refusal(missing, || chain.circuit(1));
         assert_refusal(missing, || chain.block_anchors(1));
-        assert_refusal(missing, || chain.coins_anchor(1));
         assert_refusal(missing, || chain.live(1));
         assert_refusal(missing, || chain.shared_columns(1));
         assert_refusal(missing, || chain.wired_in(1));
-        assert_refusal(missing, || chain.wired_out(1));
         assert_refusal(missing, || chain.last_taken(1));
     }
 }

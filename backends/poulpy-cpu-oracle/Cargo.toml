@@ -18,7 +18,8 @@ enable-mhe = ["dep:poulpy-mhe", "enable-core"]
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
 # Registers the GBFV encoding hooks and every reference family on the oracle backend types.
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv"]
-test-capture = ["dep:poulpy-vhe"]
+# Run the capture suite of poulpy-vhe on the oracle types.
+enable-capture-tests = ["dep:poulpy-vhe"]
 
 [dependencies]
 anyhow = {workspace = true, optional = true}

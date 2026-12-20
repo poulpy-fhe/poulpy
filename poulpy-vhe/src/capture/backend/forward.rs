@@ -13,18 +13,15 @@ use poulpy_hal::prng::{PRNG, PRNGId};
 use poulpy_hal::sampling::{Distribution, Noise};
 use poulpy_hal::source::{PrivateSeed, Source};
 
-// The offsets of the normalizations the shifts run, `(k, a_size, base2k, res_k)`, as HAL's derived shifts compute them.
-fn lsh_normalize_offset(k: usize, a_size: usize, base2k: usize, _res_k: usize) -> i64 {
-    lsh_offset(k, a_size.checked_mul(base2k).expect("shift width overflows usize"))
+// The normalization a right shift runs, under the signature of `lsh_normalization`: it does not depend on the source.
+fn rsh_normalization_of<B: Backend>(base2k: usize, k: usize, res_size: usize, _a_size: usize) -> (usize, i64) {
+    rsh_normalization::<B>(base2k, k, res_size)
 }
 
-fn rsh_normalize_offset<B: Backend>(k: usize, _a_size: usize, _base2k: usize, res_k: usize) -> i64 {
-    rsh_offset::<B>(k, res_k)
-}
-
-// A plain or in-place shift leaves its normalized column available for reporting.
+// A plain or in-place shift leaves its normalized column available for reporting. `$normalization` gives the precision
+// and the offset HAL's derived shifts round at.
 macro_rules! shift {
-    ($shift:ident, $assign:ident, $offset:expr) => {
+    ($shift:ident, $assign:ident, $normalization:expr) => {
         fn $shift(
             module: &Module<Self>,
             base2k: usize,
@@ -36,9 +33,8 @@ macro_rules! shift {
             scratch: &mut ScratchArena<'_, Self>,
         ) {
             let base = module.reinterpret::<B>();
-            let res_k = res.size().checked_mul(base2k).expect("shift precision overflows usize");
-            let offset = ($offset)(k, a.size(), base2k, res_k);
-            B::$shift(
+            let (res_k, offset) = ($normalization)(base2k, k, res.size(), a.size());
+            <B as HalVecZnxImpl<Rg>>::$shift(
                 base,
                 base2k,
                 k,
@@ -67,9 +63,8 @@ macro_rules! shift {
         ) {
             let base = module.reinterpret::<B>();
             let size = a.size();
-            let res_k = size.checked_mul(base2k).expect("shift precision overflows usize");
-            let offset = ($offset)(k, size, base2k, res_k);
-            B::$assign(base, base2k, k, a, a_col, &mut scratch.borrow().into_backend::<B>());
+            let (res_k, offset) = ($normalization)(base2k, k, size, size);
+            <B as HalVecZnxImpl<Rg>>::$assign(base, base2k, k, a, a_col, &mut scratch.borrow().into_backend::<B>());
             tapped::report_normalized::<B, Rg>(
                 base,
                 &vec_znx_backend_ref_from_mut::<B, Rg>(a),
@@ -84,7 +79,7 @@ macro_rules! shift {
 // A fused accumulation hides the shifted column. When observing, run the derived accumulation of `B`, step by step,
 // so that it refuses what `B` refuses, in its order, and report the shifted column before accumulating it.
 macro_rules! shift_accumulate {
-    ($name:ident, $shift:ident, $accumulate:ident, $offset:expr) => {
+    ($name:ident, $shift:ident, $accumulate:ident, $normalization:expr) => {
         fn $name(
             module: &Module<Self>,
             base2k: usize,
@@ -98,17 +93,16 @@ macro_rules! shift_accumulate {
             let base = module.reinterpret::<B>();
             let mut scratch = scratch.borrow().into_backend::<B>();
             if super::installed::<B, Rg>().is_none() {
-                return B::$name(base, base2k, k, res, res_col, a, a_col, &mut scratch);
+                return <B as HalVecZnxImpl<Rg>>::$name(base, base2k, k, res, res_col, a, a_col, &mut scratch);
             }
             vec_znx_shift_accumulate::<B, Rg>(
                 a.n(),
                 res.size(),
                 &mut scratch,
-                |tmp, rest| B::$shift(base, base2k, k, tmp, 0, a, a_col, rest),
+                |tmp, rest| <B as HalVecZnxImpl<Rg>>::$shift(base, base2k, k, tmp, 0, a, a_col, rest),
                 |tmp| {
                     check_shift_accumulator::<B, Rg>(res, res_col, a);
-                    let res_k = tmp.size().checked_mul(base2k).expect("shift precision overflows usize");
-                    let offset = ($offset)(k, a.size(), base2k, res_k);
+                    let (res_k, offset) = ($normalization)(base2k, k, tmp.size(), a.size());
                     tapped::report_normalized::<B, Rg>(base, tmp, 0, (base2k, res_k, offset), (a.size(), base2k));
                     <B as HalVecZnxImpl<Rg>>::$accumulate(base, res, res_col, tmp, 0);
                 },
@@ -238,17 +232,19 @@ unsafe impl<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring> HalVecZnxImpl<Rg> for Capt
         <B as HalVecZnxImpl<Rg>>::vec_znx_negate_assign(module.reinterpret::<B>(), a, a_col)
     }
     fn vec_znx_lsh_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
-        B::vec_znx_lsh_tmp_bytes(module.reinterpret(), res_size).max(vec_znx_lsh_tmp_bytes_derived::<Self, Rg>(module, res_size))
+        <B as HalVecZnxImpl<Rg>>::vec_znx_lsh_tmp_bytes(module.reinterpret::<B>(), res_size)
+            .max(vec_znx_lsh_tmp_bytes_derived::<Self, Rg>(module, res_size))
     }
     fn vec_znx_rsh_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
-        B::vec_znx_rsh_tmp_bytes(module.reinterpret(), res_size).max(vec_znx_rsh_tmp_bytes_derived::<Self, Rg>(module, res_size))
+        <B as HalVecZnxImpl<Rg>>::vec_znx_rsh_tmp_bytes(module.reinterpret::<B>(), res_size)
+            .max(vec_znx_rsh_tmp_bytes_derived::<Self, Rg>(module, res_size))
     }
-    shift!(vec_znx_lsh, vec_znx_lsh_assign, lsh_normalize_offset);
-    shift!(vec_znx_rsh, vec_znx_rsh_assign, rsh_normalize_offset::<B>);
-    shift_accumulate!(vec_znx_lsh_add, vec_znx_lsh, vec_znx_add_assign, lsh_normalize_offset);
-    shift_accumulate!(vec_znx_lsh_sub, vec_znx_lsh, vec_znx_sub_assign, lsh_normalize_offset);
-    shift_accumulate!(vec_znx_rsh_add, vec_znx_rsh, vec_znx_add_assign, rsh_normalize_offset::<B>);
-    shift_accumulate!(vec_znx_rsh_sub, vec_znx_rsh, vec_znx_sub_assign, rsh_normalize_offset::<B>);
+    shift!(vec_znx_lsh, vec_znx_lsh_assign, lsh_normalization);
+    shift!(vec_znx_rsh, vec_znx_rsh_assign, rsh_normalization_of::<B>);
+    shift_accumulate!(vec_znx_lsh_add, vec_znx_lsh, vec_znx_add_assign, lsh_normalization);
+    shift_accumulate!(vec_znx_lsh_sub, vec_znx_lsh, vec_znx_sub_assign, lsh_normalization);
+    shift_accumulate!(vec_znx_rsh_add, vec_znx_rsh, vec_znx_add_assign, rsh_normalization_of::<B>);
+    shift_accumulate!(vec_znx_rsh_sub, vec_znx_rsh, vec_znx_sub_assign, rsh_normalization_of::<B>);
     fn vec_znx_automorphism(
         module: &Module<Self>,
         k: i64,
@@ -316,7 +312,13 @@ unsafe impl<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring> HalVecZnxImpl<Rg> for Capt
         if super::installed::<B, Rg>().is_some() {
             vec_znx_fill_uniform_source_all_derived::<Self, _, Rg>(module, base2k, k, res, source);
         } else {
-            B::vec_znx_fill_uniform_source_all(module.reinterpret(), base2k, k, &mut &mut res.to_backend_mut(), source);
+            <B as HalVecZnxImpl<Rg>>::vec_znx_fill_uniform_source_all(
+                module.reinterpret::<B>(),
+                base2k,
+                k,
+                &mut &mut res.to_backend_mut(),
+                source,
+            );
         }
     }
     fn vec_znx_add_noise(
@@ -335,7 +337,7 @@ unsafe impl<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring> HalVecZnxImpl<Rg> for Capt
 
 impl<B: HalSamplingPrngs + 'static> HalSamplingPrngs for Capturing<B> {
     fn prepare_prng_id(id: PRNGId) {
-        B::prepare_prng_id(id)
+        <B as HalSamplingPrngs>::prepare_prng_id(id)
     }
 }
 
@@ -348,7 +350,7 @@ fn check_generator<B: Backend + 'static, P: PRNG, Rg: Ring>(expected: PRNGId) {
 }
 
 unsafe impl<B: HalSamplingImpl<P, Rg> + 'static, P: PRNG, Rg: Ring> HalSamplingImpl<P, Rg> for Capturing<B> {
-    const MODULE_SUPPORTED: bool = B::MODULE_SUPPORTED;
+    const MODULE_SUPPORTED: bool = <B as HalSamplingImpl<P, Rg>>::MODULE_SUPPORTED;
 
     fn prepare_prng() {
         <B as HalSamplingImpl<P, Rg>>::prepare_prng()
@@ -442,7 +444,7 @@ unsafe impl<B: HalMatZnxImpl<Rg> + 'static, Rg: Ring> HalMatZnxImpl<Rg> for Capt
         <B as HalMatZnxImpl<Rg>>::mat_znx_copy(module.reinterpret::<B>(), res, res_col, a, a_col)
     }
     fn mat_znx_normalize_tmp_bytes(module: &Module<Self>) -> usize {
-        B::mat_znx_normalize_tmp_bytes(module.reinterpret())
+        <B as HalMatZnxImpl<Rg>>::mat_znx_normalize_tmp_bytes(module.reinterpret::<B>())
     }
     fn mat_znx_normalize(
         module: &Module<Self>,
@@ -457,7 +459,7 @@ unsafe impl<B: HalMatZnxImpl<Rg> + 'static, Rg: Ring> HalMatZnxImpl<Rg> for Capt
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let base = module.reinterpret::<B>();
-        B::mat_znx_normalize(
+        <B as HalMatZnxImpl<Rg>>::mat_znx_normalize(
             base,
             res,
             res_base2k,
@@ -487,7 +489,15 @@ unsafe impl<B: HalMatZnxImpl<Rg> + 'static, Rg: Ring> HalMatZnxImpl<Rg> for Capt
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let base = module.reinterpret::<B>();
-        B::mat_znx_normalize_assign(base, base2k, k, a_offset, a, a_col, &mut scratch.borrow().into_backend::<B>());
+        <B as HalMatZnxImpl<Rg>>::mat_znx_normalize_assign(
+            base,
+            base2k,
+            k,
+            a_offset,
+            a,
+            a_col,
+            &mut scratch.borrow().into_backend::<B>(),
+        );
         tapped::report_matrix::<B, Rg>(base, a, a_col, (base2k, k, a_offset), (a.rows(), a.size(), base2k));
     }
 }
@@ -1314,7 +1324,7 @@ unsafe impl<B: HalVmpImpl<Rg> + 'static, Rg: Ring> HalVmpImpl<Rg> for Capturing<
         b: &VmpPMatBackendRef<'_, Self, Rg>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        B::vmp_apply_dft(
+        <B as HalVmpImpl<Rg>>::vmp_apply_dft(
             module.reinterpret::<B>(),
             &mut &mut retag::dft_mut(&mut res.to_backend_mut()),
             a,

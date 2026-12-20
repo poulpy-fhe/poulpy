@@ -3536,6 +3536,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
 ]
@@ -3560,6 +3561,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "rand_distr",
@@ -3588,6 +3590,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "rand_distr",
@@ -3720,6 +3723,7 @@ dependencies = [
  "poulpy-cpu-portable",
  "poulpy-gbfv",
  "poulpy-hal",
+ "poulpy-vhe",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
 ]

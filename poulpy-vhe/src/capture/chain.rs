@@ -185,6 +185,14 @@ macro_rules! route {
                 };
                 TraceTap::resume(self.module, t, &self.plan.plans[i]).into_witness(shape)
             }
+            // Called while a refusal unwinds: a step or ring off the plan was refused before any request.
+            fn refused(&mut self, m: &Module<BE>, shape: &RoundingShape) {
+                if let Some(&i) = self.plan.order.get(self.position)
+                    && let ByRing::$variant(t) = &mut self.traces[i]
+                {
+                    TraceTap::resume(self.module, t, &self.plan.plans[i]).refused(m, shape);
+                }
+            }
             fn column(&mut self, m: &Module<BE>, kind: ColumnEvent, v: &VecZnxBackendRef<'_, BE, $ring>, col: usize) {
                 let i = self.block();
                 let ByRing::$variant(t) = &mut self.traces[i] else {

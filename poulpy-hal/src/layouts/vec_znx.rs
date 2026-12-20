@@ -150,6 +150,7 @@ impl VecZnxShape {
     }
 
     /// Host implementation of [`Backend::try_check_znx_column`] for word-addressed views.
+    /// The caller checks the logical column index separately.
     ///
     /// # Errors
     ///
@@ -160,17 +161,6 @@ impl VecZnxShape {
             return Err("misaligned coefficient storage");
         }
         Ok(())
-    }
-
-    /// Host implementation of [`Backend::check_znx_column`] for word-addressed views.
-    /// The caller checks the logical column index separately.
-    ///
-    /// # Panics
-    ///
-    /// If a nonempty column is misaligned or extends beyond the backing bytes.
-    pub fn check_host_column<W>(self, view: &[u8], col: usize) {
-        self.try_check_host_column::<W>(view, col)
-            .unwrap_or_else(|message| panic!("{message}"));
     }
 
     /// Restricts the view to coefficients `offset..offset + len` of every visible limb.
@@ -966,13 +956,14 @@ mod window_shape_tests {
     }
 
     #[test]
-    fn test_check_host_column_alignment() {
+    fn test_try_check_host_column_alignment() {
         let bytes = crate::alloc_aligned::<u8>(128);
         let shape = VecZnxShape::new(8, 1, 1);
-        shape.check_host_column::<i64>(&bytes, 0);
-        crate::test_suite::assert_refused("misaligned coefficient storage", || {
-            shape.check_host_column::<i64>(&bytes[1..], 0);
-        });
+        assert_eq!(shape.try_check_host_column::<i64>(&bytes, 0), Ok(()));
+        assert_eq!(
+            shape.try_check_host_column::<i64>(&bytes[1..], 0),
+            Err("misaligned coefficient storage")
+        );
     }
 
     #[test]

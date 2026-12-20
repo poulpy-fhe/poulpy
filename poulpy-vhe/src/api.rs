@@ -61,7 +61,7 @@ pub trait VerifierNew<P: ProverBackend> {
 /// mutation   none
 /// domain     bytes: any count
 /// ensures    returns working memory of the proof system, on the host or on the device the proof backend runs on, with res.bytes() = bytes, which serves every operation whose _arena_bytes query returns at most bytes
-/// test       test_vhe_encryption_proof, test_vhe_circuit_proof
+/// test       test_vhe_verify_encryption, test_vhe_verify_circuit
 /// ```
 pub trait ProofArenaAlloc<P: ProverBackend> {
     /// Returns working memory of `bytes` bytes for the proof system.
@@ -76,7 +76,7 @@ pub trait ProofArenaAlloc<P: ProverBackend> {
 /// mutation   none
 /// domain     circuit: any circuit
 /// ensures    returns the circuit with what the proof system precomputes to prove it and the digest it names it by; the digest depends on circuit.encoding() and the proof system only, and equals the one vhe_verifier_circuit_prepare gives
-/// test       test_vhe_encryption_proof, test_vhe_circuit_proof
+/// test       test_vhe_verify_encryption, test_vhe_verify_circuit
 /// ```
 pub trait VHEProverCircuitPrepare<P: ProverBackend, Rg: Ring = Standard> {
     /// Prepares `circuit` for [`VHESession::vhe_session_open`]. The result is owned by the caller, who prepares a circuit once.
@@ -91,7 +91,7 @@ pub trait VHEProverCircuitPrepare<P: ProverBackend, Rg: Ring = Standard> {
 /// mutation   none
 /// domain     circuit: any circuit, which the verifier rendered itself
 /// ensures    returns the circuit with what the proof system precomputes to verify proofs of it and the digest it names it by, as vhe_prover_circuit_prepare
-/// test       test_vhe_encryption_proof, test_vhe_circuit_proof
+/// test       test_vhe_verify_encryption, test_vhe_verify_circuit
 /// ```
 pub trait VHEVerifierCircuitPrepare<P: ProverBackend, Rg: Ring = Standard> {
     /// Prepares `circuit` for [`VHEVerify::vhe_verify`]. The result is owned by the caller, who prepares a circuit
@@ -107,7 +107,7 @@ pub trait VHEVerifierCircuitPrepare<P: ProverBackend, Rg: Ring = Standard> {
 /// mutation   none
 /// domain     module serves every column of the nonempty list of valid circuit layouts
 /// ensures    returns the scratch and proof arena requirements of vhe_commit, respectively, for both rings and every law admissible on these layouts
-/// test       test_vhe_encryption_proof, test_vhe_anchored_keys
+/// test       test_vhe_verify_encryption, test_vhe_verify_anchored_keys
 /// ```
 pub trait VHECommitSize<P: ProverBackend, BE: Backend> {
     /// Scratch required to commit to columns of `layouts`.
@@ -127,7 +127,7 @@ pub trait VHECommitSize<P: ProverBackend, BE: Backend> {
 /// domain     module: serves every committed column; layouts: nonempty list of valid circuit layouts; a: vectors whose columns are, in order, one per layout of `layouts`, each at that layout, read with the n() and the size() of its vector; law: Secret(dist) for columns of one limb, dist a distribution with a law at that degree, or Canonical; every column of law, as AnchorLaw states it, which is not checked
 /// requires   scratch >= vhe_commit_tmp_bytes(module, layouts); arena.bytes() >= vhe_commit_arena_bytes(module, layouts)
 /// ensures    wipes the entire queried scratch region and every secret arena copy on return or unwind after writing. res is binding: no other columns open it; what res reveals of a beyond its law and layouts is given by ProverBackend::ANCHOR_DISCLOSURE, under either law; res and res_opening depend on the columns, law, layouts and the bytes drawn from source_xr only, not on the vectors the columns are read from; no column is copied on the arithmetic backend; vhe_anchor_verify(law, res, layouts) accepts when every column of a is of law; from a column that is not, res is an anchor vhe_anchor_verify refuses
-/// test       test_vhe_encryption_proof, test_vhe_anchored_keys, test_vhe_verify_refusals, test_vhe_operand_refusals, test_vhe_module_degrees
+/// test       test_vhe_verify_encryption, test_vhe_verify_anchored_keys, test_vhe_verify_refusals, test_vhe_session_operand_refusals, test_vhe_session_feed_degree_refusals
 /// ```
 pub trait VHECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: VHECommitSize<P, BE> {
     /// Writes into `res` an anchor to the columns of the vectors of `a`, read at `layouts` where the arithmetic
@@ -147,8 +147,9 @@ pub trait VHECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: VHEComm
     ///
     /// # Panics
     ///
-    /// Before any write, on operands [`assert_commit_operands`](crate::oep::assert_commit_operands) refuses, or
-    /// when a committed column exceeds the module degree or the scratch or the arena does not suffice.
+    /// Before any write, on operands [`assert_commit_operands`](crate::oep::assert_commit_operands) refuses, on a
+    /// column [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or when a committed column exceeds
+    /// the module degree or the scratch or the arena does not suffice.
     #[allow(clippy::too_many_arguments)]
     fn vhe_commit(
         &self,
@@ -172,7 +173,7 @@ pub trait VHECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: VHEComm
 /// mutation   none
 /// domain     nonempty list of valid circuit layouts chosen by the verifier
 /// ensures    bounds the arena for every admissible law on these layouts in either ring, independent of the anchor
-/// test       test_vhe_anchored_keys, test_vhe_verify_refusals, test_vhe_operand_refusals
+/// test       test_vhe_verify_anchored_keys, test_vhe_verify_refusals, test_vhe_session_operand_refusals
 /// ```
 ///
 /// ```text
@@ -183,7 +184,7 @@ pub trait VHECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: VHEComm
 /// domain     a: any anchor, trusted or not; law, layouts: the law and the nonempty list of layouts the verifier expects, those of the operand the anchor stands for; a distribution has a law at the degree of the layouts, which then have one limb
 /// requires   arena.bytes() >= vhe_anchor_verify_arena_bytes(layouts)
 /// ensures    never panics on the content of a; errors in the order of anchor_header_check, Err(System) for an anchor of another proof system then Err(Anchor) for one of another law or of other layouts, then, as the proof system reads the payload, Err(Malformed) for bytes it cannot read or Err(Rejected) for bytes that do not show the law, whichever it meets first; it does not state whose columns a commits to
-/// test       test_vhe_encryption_proof, test_vhe_anchored_keys, test_vhe_verify_refusals, test_vhe_operand_refusals
+/// test       test_vhe_verify_encryption, test_vhe_verify_anchored_keys, test_vhe_verify_refusals, test_vhe_session_operand_refusals
 /// ```
 pub trait VHEAnchorVerify<P: ProverBackend> {
     /// Bytes of proof arena required to verify an anchor to columns of `layouts`.
@@ -221,7 +222,7 @@ pub trait VHEAnchorVerify<P: ProverBackend> {
 /// mutation   none
 /// domain     circuits are the prover preparations of chain.circuits() in order
 /// ensures    bounds the proof arena from opening through completion for any valid inputs and feed order, including per-session copies of opening data
-/// test       test_vhe_session, test_vhe_graph
+/// test       test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph
 /// ```
 ///
 /// ```text
@@ -232,7 +233,7 @@ pub trait VHEAnchorVerify<P: ProverBackend> {
 /// domain     circuits: the circuits of chain, in order, as the prover prepared them; anchors, openings: one per anchor of chain, openings[i] the opening vhe_commit wrote with anchors[i], which is not checked
 /// requires   arena.bytes() >= vhe_session_arena_bytes(circuits, chain)
 /// ensures    the session depends on chain, anchors, openings and the bytes drawn from source_xr only, and draws no other randomness until it is closed; it borrows openings only for this call and erases session copies on drop or unwind; from an opening that is not the one of its anchor, the proof of the session is one vhe_verify refuses
-/// test       test_vhe_encryption_proof, test_vhe_circuit_proof, test_vhe_anchored_keys, test_vhe_session, test_vhe_graph, test_vhe_block_keys, test_vhe_operand_refusals
+/// test       test_vhe_verify_encryption, test_vhe_verify_circuit, test_vhe_verify_anchored_keys, test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph, test_vhe_session_feed_block_keys, test_vhe_session_open_empty_blocks, test_vhe_session_operand_refusals
 /// ```
 ///
 /// ```text
@@ -242,7 +243,7 @@ pub trait VHEAnchorVerify<P: ProverBackend> {
 /// definition res_tag is the tag of the block of session in progress and res_seed the seed of its coins: res_tag a function, which the proof system defines, of the columns the opening of the secret key its coins name carries, of its sequence number, of chain, of its place in chain, of anchors and of the private values it was fed, and res_seed a function of those columns and of res_tag
 /// domain     session: its block in progress has coins, and holds every private value of its circuit
 /// ensures    session waits for what it waited for, and a second call writes the same bytes; to who holds neither the columns nor the opening, res_tag and res_seed are not told apart from random bytes, and two blocks that differ in one of what the definition names have unrelated ones; the session keeps nothing of res_seed past the call; the proof of the session holds res_tag as the tag of the block, and from a sampled value of the block that is not the draw of its seed, seed j of the block being the j-th new_private_seed() gives, from one source initialized with res_seed under the PRNG declared by the sampled values, for its j-th sampled value, or from a mask of the block that is not the draw of res_tag, mask j of its circuit being what the j-th vec_znx_fill_uniform_source writes from one module.public_mask_source(res_tag), under ChaCha8 for its seeds and its columns whatever the PRNGs of the module, it is one vhe_verify refuses
-/// test       test_vhe_coins
+/// test       test_vhe_session_coins
 /// ```
 ///
 /// ```text
@@ -251,8 +252,8 @@ pub trait VHEAnchorVerify<P: ProverBackend> {
 /// mutation   out-of-place
 /// definition res is a proof of the proof system that the public values the blocks of chain were fed, including forwarded external sources and excluding intermediate wire values, extend to an assignment of every block that satisfies its circuit, agrees on the two ends of every wire, whose sampled values are those their laws draw from the seeds they were fed with, and whose anchored values are the columns the openings carry, which anchors open to; of a block with coins, that res.tags() holds its tag and its seeds are those of its coins, as vhe_session_coins defines them on those columns; res.claims()[i].anchor = anchors[i].digest(), res.tags() has one tag per block with coins, in order, and res is Proof::Encryption when chain has a secret key, Proof::Circuit otherwise
 /// domain     session: the last block of its chain is complete; the values of each block satisfy its circuit, which is not checked
-/// ensures    waits for the last block to be proven; vhe_verify accepts res with one instance per block holding the public values the block was fed, the evaluation keys and the constants that are not anchored as keys, and anchors; res depends on what the session was opened with and fed only, whatever the order the values of a block arrived in; with a zero-knowledge proof system res reveals nothing of the secret values beyond the statement; from values that do not satisfy chain, res is a proof vhe_verify refuses
-/// test       test_vhe_encryption_proof, test_vhe_circuit_proof, test_vhe_anchored_keys, test_vhe_block_keys, test_vhe_session, test_vhe_graph, test_vhe_coins, test_vhe_verify_refusals, test_vhe_operand_refusals
+/// ensures    waits for the last block to be proven; vhe_verify accepts res with one instance per block holding the public values the block was fed that the chain exposes (Instance::alloc), the evaluation keys and the constants that are not anchored as keys, and anchors; res depends on what the session was opened with and fed only, whatever the order the values of a block arrived in; with a zero-knowledge proof system res reveals nothing of the secret values beyond the statement; from values that do not satisfy chain, res is a proof vhe_verify refuses
+/// test       test_vhe_verify_encryption, test_vhe_verify_circuit, test_vhe_verify_anchored_keys, test_vhe_session_feed_block_keys, test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph, test_vhe_session_coins, test_vhe_verify_refusals, test_vhe_session_operand_refusals
 /// ```
 pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
     /// Bytes of proof arena a session on `chain` requires.
@@ -266,8 +267,9 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, on operands [`assert_session_operands`](crate::oep::assert_session_operands) refuses,
-    /// or when the arena does not suffice.
+    /// Before any write, on operands [`assert_session_operands`](crate::oep::assert_session_operands) refuses, a
+    /// chain with a secret input on a proof system that is not zero-knowledge
+    /// ([`ProverBackend::ZERO_KNOWLEDGE`]) included, or when the arena does not suffice.
     fn vhe_session_open<'a>(
         &self,
         circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
@@ -313,7 +315,7 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
 /// definition value `value` of the block in progress is a[a_col]. The session proves consecutive complete blocks in order until it reaches a pending feed or the end of the chain.
 /// domain     module: serves the column degree; value: a value of the circuit of the block in progress, an input or one a node writes, not a sampled one, which the session waits for: no wire brings it from a block before, it is not anchored, and it is no column of an evaluation key or of a constant the session was fed; a[a_col]: at the layout of value, read with a.n() and a.size(), and, of a public value no node writes and no constant holds, with limbs of magnitude at most 2^(base2k - 1) as Circuit requires, which is not checked
 /// ensures    session.pending() and session.block() follow; queues and returns: the session holds the column a[a_col] had at the call, wherever the prover runs, moved there without a host copy where the two backends have a direct path; a host copy a secret reaches is erased; the session may absorb the proof of a complete block while it waits for the values of the next
-/// test       test_vhe_encryption_proof, test_vhe_circuit_proof, test_vhe_session, test_vhe_graph, test_vhe_block_keys, test_vhe_public_binding, test_vhe_operand_refusals, test_vhe_module_degrees
+/// test       test_vhe_verify_encryption, test_vhe_verify_circuit, test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph, test_vhe_session_feed_block_keys, test_vhe_session_open_empty_blocks, test_vhe_verify_public_binding, test_vhe_session_operand_refusals, test_vhe_session_feed_degree_refusals
 /// ```
 ///
 /// ```text
@@ -323,7 +325,7 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
 /// definition as vhe_session_feed, and seed is the seed value `value` was drawn from
 /// domain     module: serves the column degree; value: a sampled value of the circuit of the block in progress, which the session waits for; a[a_col]: at the layout of value, what vec_znx_add_noise(base2k, k, a, a_col, CenteredBinomial { eta }, seed) writes into a zero column at the base2k of the layout and the eta and k of value, under the PRNG of value, which is not checked; in a block with coins, seed is the one vhe_session_coins states for value, which is not checked
 /// ensures    as vhe_session_feed; the session holds a copy of seed, erased with it; from a column that is not the one seed draws, or in a block with coins from a seed that is not the one of its coins, the proof of the session is one vhe_verify refuses
-/// test       test_vhe_encryption_proof, test_vhe_verify_refusals, test_vhe_operand_refusals, test_vhe_module_degrees
+/// test       test_vhe_verify_encryption, test_vhe_verify_refusals, test_vhe_session_operand_refusals, test_vhe_session_feed_degree_refusals
 /// ```
 ///
 /// ```text
@@ -333,7 +335,7 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
 /// definition the accumulator of node `node` of the block of session in progress is the first limbs of a[a_col]; the block is then complete as vhe_session_feed states it
 /// domain     module: serves the accumulator degree; the proof system asks for accumulators (ProverBackend::ROUNDING is Rounding::Sum); node: a node of the circuit of the block in progress that has a product, whose accumulator the session waits for; a[a_col]: of the degree and at least the limbs of Circuit::accumulator(node), its first limbs the sum Circuit defines, limb for limb, on the values the block is fed, which is not checked
 /// ensures    session.pending_accumulators() and session.block() follow; queues and returns as vhe_session_feed; limbs of a past those of the accumulator are not read; from a column that is not the sum of the node on the values the block is fed, the proof of the session is one vhe_verify refuses
-/// test       test_vhe_accumulators, test_vhe_module_degrees
+/// test       test_vhe_session_feed_accumulator, test_vhe_session_feed_degree_refusals
 /// ```
 ///
 /// ```text
@@ -343,7 +345,7 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
 /// definition let b be the accumulator radix width, q = floor(offset/b) and r = offset mod b, with 0 <= r < b. Logical limb j equals a[a_col, j + q] * 2^r, with zero outside the raw column.
 /// domain     module: serves the accumulator degree; session, node: as for vhe_session_feed_accumulator; a[a_col]: of the degree of the accumulator, its sum at offset, which is not checked
 /// ensures    as vhe_session_feed_accumulator on the logical limbs
-/// test       test_vhe_raw_sums, test_vhe_module_degrees
+/// test       test_vhe_session_feed_accumulator_at, test_vhe_session_feed_degree_refusals
 /// ```
 ///
 /// ```text
@@ -353,7 +355,7 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
 /// definition the quotient of node `node` of the block of session in progress is quotient[quotient_col] and, with remainder = Some((r, r_col)), its remainder is r[r_col]; the block is then complete as vhe_session_feed states it
 /// domain     module: serves both carry columns; the proof system asks for carries (ProverBackend::ROUNDING is Rounding::Carry); node: a node of the circuit of the block in progress that has a product, whose carry the session waits for; quotient[quotient_col]: at the layout of CircuitChain::quotient(block, node), the quotient Circuit defines on the values the block is fed, which is not checked; remainder: Some exactly when Circuit::remainder(node) is, r[r_col] at that layout, the remainder Circuit defines, which is not checked
 /// ensures    session.pending_carries() and session.block() follow; queues and returns as vhe_session_feed; from a quotient or a remainder that is not the one of the node on the values the block is fed, the proof of the session is one vhe_verify refuses
-/// test       test_vhe_carries, test_vhe_module_degrees
+/// test       test_vhe_session_feed_carry, test_vhe_session_feed_degree_refusals
 /// ```
 pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// Feeds `session` column `a_col` of `a` as value `value` of its block in progress.
@@ -367,8 +369,9 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, on a value or a column [`ProverSession::accept`] refuses,
-    /// or if the module cannot serve the supplied column degrees.
+    /// Before any write, if the module cannot serve the supplied column degrees, on a column
+    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or on a value or a column
+    /// [`ProverSession::accept`] refuses, in this order.
     fn vhe_session_feed(
         &self,
         module: &Module<BE>,
@@ -387,8 +390,9 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, on a value or a column [`ProverSession::accept_sampled`] refuses,
-    /// or if the module cannot serve the supplied column degrees.
+    /// Before any write, if the module cannot serve the supplied column degrees, on a column
+    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or on a value or a column
+    /// [`ProverSession::accept_sampled`] refuses, in this order.
     fn vhe_session_feed_sampled(
         &self,
         module: &Module<BE>,
@@ -409,8 +413,9 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, on a node or a column [`ProverSession::accept_accumulator`] refuses,
-    /// or if the module cannot serve the supplied column degrees.
+    /// Before any write, if the module cannot serve the supplied column degrees, on a column
+    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or on a node or a column
+    /// [`ProverSession::accept_accumulator`] refuses, in this order.
     fn vhe_session_feed_accumulator(
         &self,
         module: &Module<BE>,
@@ -425,8 +430,9 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, on a node or column [`ProverSession::accept_padded_accumulator`] refuses,
-    /// or if the module cannot serve the supplied column degrees.
+    /// Before any write, if the module cannot serve the supplied column degrees, on a column
+    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or on a node or a column
+    /// [`ProverSession::accept_padded_accumulator`] refuses, in this order.
     fn vhe_session_feed_accumulator_at(
         &self,
         module: &Module<BE>,
@@ -447,8 +453,9 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, on a node or a column [`ProverSession::accept_carry`] refuses,
-    /// or if the module cannot serve the supplied column degrees.
+    /// Before any write, if the module cannot serve the supplied column degrees, on a column
+    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or on a node or a column
+    /// [`ProverSession::accept_carry`] refuses, in this order.
     fn vhe_session_feed_carry(
         &self,
         module: &Module<BE>,
@@ -469,21 +476,21 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 /// mutation   none
 /// domain     trace belongs to circuit and module serves the degrees to derive or feed
 /// ensures    bounds derivation scratch for any pending subset on this trace. Retaining a column cannot increase the requirement
-/// test       test_vhe_session_derive, test_vhe_derive_preflight
+/// test       test_vhe_session_derive, test_vhe_session_derive_preflight
 /// ```
 ///
 /// ```text
 /// op         vhe_session_derive(module, session, trace, read, scratch)
 /// class      derived
 /// mutation   in-place
-/// definition feeds session, as vhe_session_feed, vhe_session_feed_sampled, vhe_session_feed_accumulator_at and vhe_session_feed_carry do, what its block in progress waits for that the operands of the block and trace determine: the accumulator of each node with a product it waits for, the raw sum at trace.sum_offset(j) from column j of the sums of trace for the j-th such node of the circuit; the carry of each node it waits for one of, the one trace keeps for it, or from a trace that keeps sums the one vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) writes from that column on the limbs of CircuitChain::quotient(block, node) and of Circuit::remainder(node); each pending private operand retained by trace, its saved column; each internal value, the output of its node as trace keeps it, or as the kernel of poulpy_hal::api that defines it writes it; each sampled value, the draw of its seed, seed i of trace for the i-th sampled value of the circuit. The kernels: of a node with a product, from a trace that keeps sums, vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) of its accumulator; of a node that writes digits, vec_znx_gadget_decompose(o.base2k, k) of what its factor reads; of a Value node with a single term 1 * 2^shift * X^0 reading a column or limb window directly, without a coefficient selection, automorphism or rotation, at a degree dividing the output degree, vec_znx_normalize(o.base2k, k, shift) of what its factor reads; of a sampled value, vec_znx_add_noise(base2k, k, CenteredBinomial { eta }, seed) on a zero column
-/// domain     module: serves the degrees of the columns to derive or feed; session: with a block in progress; trace: one of the circuit of the block in progress, with the chain carry widths of Trace::alloc_for_block when the session waits for carries, filled by a run of the computation on the operands of the block, which is not checked; it keeps sums when the session waits for an accumulator, and sums or carries when it waits for a carry; read(value): column (vector, column) of value `value`, at its layout, for every value a kernel above reads that this call does not derive and trace does not keep; every internal value the session waits for is retained by the trace or has one of the kernels above; the sampled values it waits for are of the PRNG of module
-///            manual outputs have already been fed. For each automatic narrow kernel, every visible input digit, including one from a wire, window or unnormalized column, lies in [-2^61, 2^61] for vec_znx_gadget_decompose and [-2^62, 2^62] for vec_znx_normalize. The caller guarantees these bounds and the HAL bounds for wide sums
+/// definition feeds session, as vhe_session_feed, vhe_session_feed_sampled, vhe_session_feed_accumulator_at and vhe_session_feed_carry do, what its block in progress waits for that the operands of the block and trace determine: the accumulator of each node with a product it waits for, the raw sum trace.sum(j), column 0, at trace.sum_offset(j) for the j-th such node of the circuit; the carry of each node it waits for one of, the one trace keeps for it, or from a trace that keeps sums the one vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) writes from that column on the limbs of CircuitChain::quotient(block, node) and of Circuit::remainder(node); each pending private operand retained by trace, its saved column; each internal value, the output of its node as trace keeps it, or as the kernel of poulpy_hal::api that defines it writes it; each sampled value, the draw of its seed, seed i of trace for the i-th sampled value of the circuit. The kernels: of a node with a product, from a trace that keeps sums, vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) of the raw sum trace.sum(j); of a node that writes digits, vec_znx_gadget_decompose(o.base2k, k) of what its factor reads; of a Value node with a single term 1 * 2^shift * X^0 reading a column or limb window directly, without a coefficient selection, automorphism or rotation, at a degree dividing the output degree, vec_znx_normalize(o.base2k, k, shift) of what its factor reads; of a sampled value, vec_znx_add_noise(base2k, k, CenteredBinomial { eta }, seed) on a zero column
+/// domain     module: serves the degrees of the columns to derive or feed; session: with a block in progress; trace: one of the circuit of the block in progress, with the chain carry widths of Trace::alloc_for_block when the session waits for carries, filled by a run of the computation on the operands of the block that finished, of which only the finish is checked; it keeps sums when the session waits for an accumulator, and sums or carries when it waits for a carry; read(value): column (vector, column) of value `value`, at its layout, for every value a kernel above reads that this call does not derive and trace does not keep; every internal value the session waits for is retained by the trace or has one of the kernels above; the sampled values it waits for are of the PRNG of module;
+///            manual outputs have already been fed; for each automatic narrow kernel, every visible input digit, including one from a wire, window or unnormalized column, lies in [-2^61, 2^61] for vec_znx_gadget_decompose and [-2^62, 2^62] for vec_znx_normalize, which the caller guarantees, as the HAL bounds for wide sums
 /// requires   scratch >= vhe_session_derive_tmp_bytes(module, session.chain().circuit(session.block()), trace)
 /// fallback   vhe_session_derive_derived on the arithmetic backend
 /// override   allowed with vhe_session_derive_tmp_bytes, preserving the shared checks and feeds
 /// ensures    session.pending(), session.pending_accumulators(), session.pending_carries() and session.block() follow; the session waits for no internal value, no sampled value, no accumulator and no carry of that block; a pending private operand is also fed exactly when trace.saved(value) is present; the caller feeds the remaining operands; a value derived is the one the computation wrote when trace and read are those of that run; the entire queried scratch region is erased on return and on unwind after writing; the computation is not run
-/// test       test_vhe_session_derive, test_vhe_derive_preflight, test_vhe_replay_operands, test_vhe_raw_sums
+/// test       test_vhe_session_derive, test_vhe_session_derive_preflight, test_vhe_session_derive_replay_operands, test_vhe_session_feed_accumulator_at, test_vhe_session_derive_reads_once_and_erases, test_vhe_session_derive_manual_full_width_constants, test_vhe_session_derive_retained_copies, test_vhe_session_derive_sampled_and_raw_feeds, test_vhe_session_derive_propagated_widths, test_vhe_session_derive_signed_raw_sums
 /// ```
 pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// Scratch required by [`vhe_session_derive`](Self::vhe_session_derive) on a block of `circuit`.
@@ -510,9 +517,9 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write if the session has no block in progress, a manual result is pending, a required
-    /// kernel or retained column is missing, or the module, trace, reader layouts or scratch do not fit.
-    /// Numeric input bounds are unchecked.
+    /// Before any write if the session has no block in progress, the last run into `trace` did not finish, a
+    /// manual result is pending, a required kernel or retained column is missing, or the module, trace, reader
+    /// layouts or scratch do not fit. Numeric input bounds are unchecked.
     #[allow(clippy::type_complexity)]
     fn vhe_session_derive<'a>(
         &self,
@@ -533,7 +540,7 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 /// mutation   none
 /// domain     circuits are the verifier preparations of chain.circuits() in order. module serves the public columns
 /// ensures    bounds verification scratch including the mask checks for any proof
-/// test       test_vhe_verify_refusals, test_vhe_coins
+/// test       test_vhe_verify_refusals, test_vhe_session_coins
 /// ```
 ///
 /// ```text
@@ -542,7 +549,7 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 /// mutation   none
 /// domain     circuits are the verifier preparations of chain.circuits() in order. module serves the public columns
 /// ensures    bounds verification arena usage for any proof
-/// test       test_vhe_verify_refusals, test_vhe_coins
+/// test       test_vhe_verify_refusals, test_vhe_session_coins
 /// ```
 ///
 /// ```text
@@ -553,7 +560,7 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 /// domain     module: serves every held instance and key column; circuits: the circuits of chain, in order, as the verifier prepared them; instances: one per block of chain, each holding the public inputs and exposed outputs of its block at their layouts, including forwarded external sources and excluding wire destinations, intermediate outputs, keys and constants; keys: exactly the evaluation keys and the constants of chain that are not anchored, at their layouts; anchors: one per anchor of chain, which the verifier trusts; proof: any proof, trusted or not
 /// requires   scratch >= vhe_verify_tmp_bytes(module, circuits, chain); arena.bytes() >= vhe_verify_arena_bytes(module, circuits, chain)
 /// ensures    never panics on the content of proof; errors in the order System, Kind, Circuit, Anchor of proof_header_check, then Malformed for tags that are not one per block with coins, then Rejected for a mask of a block with coins that is not the draw of its tag, then, as the proof system reads the payload, Malformed for bytes it cannot read or Rejected for bytes that do not prove the statement, whichever it meets first; a proof of the same blocks under other sequence numbers is of another chain; the masks of a block without coins are of any content
-/// test       test_vhe_encryption_proof, test_vhe_circuit_proof, test_vhe_anchored_keys, test_vhe_block_keys, test_vhe_session, test_vhe_graph, test_vhe_coins, test_vhe_public_binding, test_vhe_verify_refusals, test_vhe_operand_refusals, test_vhe_module_degrees, test_vhe_embedded_degrees
+/// test       test_vhe_verify_encryption, test_vhe_verify_circuit, test_vhe_verify_forwarded_input, test_vhe_verify_anchored_keys, test_vhe_session_feed_block_keys, test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph, test_vhe_session_coins, test_vhe_verify_public_binding, test_vhe_verify_refusals, test_vhe_session_operand_refusals, test_vhe_session_feed_degree_refusals, test_vhe_verify_embedded_degrees, test_vhe_verify_digits, test_vhe_verify_signed_permutations
 /// ```
 pub trait VHEVerify<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// Scratch required to verify a proof of `chain`.

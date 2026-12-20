@@ -1,14 +1,17 @@
+#!/usr/bin/env python3
 """Checks that `Capturing<B>` forwards every HAL method and constant that has a default.
 
 The compiler enforces the items without a default. An item with one that `Capturing<B>` leaves out would run
 the HAL default in place of the base backend's override, unreported, so every such item must be implemented:
 in the impl itself or through the `@storage` arm of `impl_backend_from!`. Every extension point of
-`poulpy-hal/src/oep/hal_impl.rs` but module creation must also be implemented for `Capturing<B>`.
+`poulpy-hal/src/oep/hal_impl.rs` must also be implemented for `Capturing<B>`, except `HalModuleImpl`: a
+capturing module is a view of a module of `B`, which creates it and synchronizes the work submitted through it.
 
-This checks declaration coverage for the forwarding patterns used here. It cannot verify
-argument order or method bodies. Portable dispatch tests cover those separately.
+This checks declaration coverage for the forwarding patterns used here. It cannot verify argument order or
+method bodies: `vhe_capture_test_suite!` runs the parity tests of `poulpy-hal` with each registered backend as
+the reference and a capturing view of its module as the backend under test.
 
-Usage: python3 tools/check_capture_forwarding.py
+Usage: python3 tools/capture_forwarding_check.py
 """
 
 import pathlib
@@ -108,6 +111,20 @@ def sources(path):
     return {p: blank(p.read_text()) for p in sorted(path.rglob("*.rs"))}
 
 
+def top_level_macros(body):
+    """The macros invoked at the top level of `body`, whose items this check cannot read."""
+    found, depth = [], 0
+    invocation = re.compile(r"\b(\w+)!\s*[({\[]")
+    for i, c in enumerate(body):
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif depth == 0 and (m := invocation.match(body, i)) and (i == 0 or not (body[i - 1].isalnum() or body[i - 1] == "_")):
+            found.append(m.group(1))
+    return found
+
+
 def trait_items(hal, name):
     """The items of the HAL trait `name`, or None if the HAL does not define it."""
     pattern = re.compile(rf"\bpub\s+(?:unsafe\s+)?trait\s+{name}\b")
@@ -119,7 +136,10 @@ def trait_items(hal, name):
     path, m = found[0]
     src = hal[path]
     start = src.index("{", m.end())
-    return items(src[start + 1 : closing(src, start)])
+    body = src[start + 1 : closing(src, start)]
+    if macros := top_level_macros(body):
+        sys.exit(f"trait {name} declares items through {', '.join(macros)}!, which this check cannot read")
+    return items(body)
 
 
 def storage_items(hal):
@@ -217,6 +237,9 @@ def main():
             for name, has_default in sorted(declared.items()):
                 if has_default and name not in defined:
                     errors.append(f"{head} keeps the HAL default of {trait}::{name}: forward it to B")
+            # The compiler refuses an item the trait does not declare, so one here is an item the parse lost.
+            for name in sorted(defined - declared.keys()):
+                errors.append(f"{head} defines {name}, which the parse of {trait} did not find")
 
     for error in errors:
         print(f"error: {error}", file=sys.stderr)

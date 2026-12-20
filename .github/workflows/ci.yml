@@ -31,7 +31,7 @@ env:
     poulpy-cpu-oracle/enable-blas
     poulpy-cpu-oracle/enable-gbfv
     poulpy-cpu-oracle/enable-poseidon2
-    poulpy-cpu-oracle/test-capture
+    poulpy-cpu-oracle/enable-capture-tests
     poulpy-cpu-portable/enable-core
     poulpy-cpu-portable/enable-ckks
     poulpy-cpu-portable/enable-bin-fhe
@@ -45,9 +45,9 @@ env:
     poulpy-cpu-rayon/enable-blas
     poulpy-cpu-rayon/enable-gbfv
     poulpy-cpu-rayon/enable-poseidon2
-    poulpy-cpu-rayon/test-capture
+    poulpy-cpu-rayon/enable-capture-tests
     poulpy-bin-fhe/enable-bin-fhe
-    poulpy-cpu-portable/test-capture
+    poulpy-cpu-portable/enable-capture-tests
   AVX_FEATURES: >-
     poulpy-core/enable-core
     poulpy-cpu-portable/enable-core
@@ -61,6 +61,7 @@ env:
     poulpy-cpu-avx/enable-blas
     poulpy-cpu-avx/enable-gbfv
     poulpy-cpu-avx/enable-poseidon2
+    poulpy-cpu-avx/enable-capture-tests
     poulpy-bin-fhe/enable-bin-fhe
   AVX512_FEATURES: >-
     poulpy-core/enable-core
@@ -79,6 +80,7 @@ env:
     poulpy-cpu-avx512/enable-blas
     poulpy-cpu-avx512/enable-gbfv
     poulpy-cpu-avx512/enable-poseidon2
+    poulpy-cpu-avx512/enable-capture-tests
     poulpy-bin-fhe/enable-bin-fhe
   NEON_FEATURES: >-
     poulpy-core/enable-core
@@ -93,6 +95,7 @@ env:
     poulpy-cpu-arm/enable-blas
     poulpy-cpu-arm/enable-gbfv
     poulpy-cpu-arm/enable-poseidon2
+    poulpy-cpu-arm/enable-capture-tests
     poulpy-bin-fhe/enable-bin-fhe
 
 jobs:
@@ -154,7 +157,7 @@ jobs:
         run: cargo check -p poulpy-cpu-portable -p poulpy-cpu-oracle --tests
 
       - name: Check capture forwarding
-        run: python3 tools/check_capture_forwarding.py
+        run: python3 tools/capture_forwarding_check.py
 
       - name: Check all non-AVX features
         run: cargo check --workspace --all-targets --features "$PORTABLE_FEATURES"
@@ -165,7 +168,7 @@ jobs:
       # The GPU crate's backend, registrations, tests and benches need a
       # runtime feature; Vulkan's builds without a vendor toolkit.
       - name: Clippy GPU backend
-        run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv -- -D warnings
+        run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv,enable-capture-tests -- -D warnings
 
       - name: Check scheme documentation
         run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-vhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils
@@ -261,11 +264,11 @@ jobs:
         # Per-backend split of PORTABLE_FEATURES.
         include:
           - backend: portable
-            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 test-capture
+            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 enable-capture-tests
           - backend: oracle
-            features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2 test-capture
+            features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2 enable-capture-tests
           - backend: rayon
-            features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 test-capture
+            features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 enable-capture-tests
 
     env:
       CARGO_PROFILE_CI_DEBUG: 0
@@ -617,7 +620,7 @@ jobs:
         shell: bash
         run: |
           # The native feature set includes the emulated one, so one binary serves both modes.
-          cargo test -p poulpy-cpu-avx512 --lib --test determinism --profile ci --features enable-ifma,enable-rayon,enable-poseidon2,enable-ckks,enable-bin-fhe,enable-blas,enable-gbfv \
+          cargo test -p poulpy-cpu-avx512 --lib --test determinism --profile ci --features enable-ifma,enable-rayon,enable-poseidon2,enable-capture-tests,enable-ckks,enable-bin-fhe,enable-blas,enable-gbfv \
             --no-run --message-format=json-render-diagnostics |
             bash .github/scripts/test-shard.sh pack "$RUNNER_TEMP/tests"
           tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/tests.tar" tests
@@ -830,12 +833,12 @@ jobs:
 
       - name: Test NEON HAL, core and CKKS operations
         shell: bash
-        # Exercise optional HAL, core and CKKS contract coverage and include constant-convolution kernel tests.
+        # Exercise optional HAL, core, CKKS and capture contract coverage and include constant-convolution kernel tests.
         run: |
-          command=(cargo test -p poulpy-cpu-arm --lib --profile ci --features enable-neon,enable-rayon,enable-poseidon2,enable-ckks)
+          command=(cargo test -p poulpy-cpu-arm --lib --profile ci --features enable-neon,enable-rayon,enable-poseidon2,enable-capture-tests,enable-ckks)
           filters=(tests::prng_parity:: test_vec_znx test_svp test_vmp test_convolution test_cnv
             test_word_compat test_transfer raw_transform_matches_contract convolution_by_const core_parity
-            core_encryption glwe_copy ckks_parity)
+            core_encryption glwe_copy ckks_parity tests::vhe::)
           "${command[@]}" -- --list --format terse "${filters[@]}" | bash .github/scripts/check-hal-suites.sh 4
           "${command[@]}" -- "${filters[@]}" --test-threads=2
 
@@ -884,12 +887,15 @@ jobs:
         shell: bash
         run: |
           command=(cargo miri test -p poulpy-vhe --lib)
-          count=$("${command[@]}" -- --list --format terse capture::backend:: | grep -c ': test$' || true)
-          if [[ "$count" == 0 ]]; then
-            echo "::error::No test matches capture::backend::"
-            exit 1
-          fi
-          "${command[@]}" -- capture::backend::
+          filters=(capture::backend::tests:: capture::backend::retag::tests::)
+          for filter in "${filters[@]}"; do
+            count=$("${command[@]}" -- --list --format terse "$filter" | grep -c ': test$' || true)
+            if [[ "$count" == 0 ]]; then
+              echo "::error::No test matches $filter"
+              exit 1
+            fi
+          done
+          "${command[@]}" -- "${filters[@]}"
 
   build-and-test:
     name: build-and-test

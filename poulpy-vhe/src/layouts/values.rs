@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{ops::Range, panic::panic_any};
 
 use poulpy_hal::layouts::{Backend, Ring, Standard, VecZnx, vec_znx_alloc_zeroed, vec_znx_backend_ref};
 
@@ -11,8 +11,8 @@ use crate::layouts::{
 /// Wire destinations and unexposed computed intermediates are absent.
 pub type Instance<BE, Rg = Standard> = CircuitValues<BE, Rg, false>;
 
-/// The evaluation keys and the constants of a chain that are not anchored, which every block shares and a verifier
-/// holds once.
+/// The evaluation keys and the constants of a chain that are not anchored, which the blocks that name them share and a
+/// verifier holds once.
 pub type VerifierKeys<BE, Rg = Standard> = CircuitValues<BE, Rg, true>;
 
 /// Public values of a chain on the backend `BE`, one single-column `VecZnx` per value held, as a verifier gives
@@ -51,6 +51,9 @@ impl<BE: Backend, Rg: Ring> CircuitValues<BE, Rg, false> {
 
     /// Zeroed public values of block `block` of `chain`, those a verifier holds.
     ///
+    /// It takes no module, as hal's `vec_znx_alloc_zeroed` does not: the chain fixes every layout, and the operation
+    /// that reads the columns checks that its module serves their degrees.
+    ///
     /// # Panics
     ///
     /// If `block` is not a block of the chain.
@@ -83,7 +86,8 @@ impl<BE: Backend, Rg: Ring> CircuitValues<BE, Rg, true> {
         chain.keys().iter().chain(chain.constants()).map(operand)
     }
 
-    /// Zeroed evaluation keys and constants of `chain`, those a verifier holds.
+    /// Zeroed evaluation keys and constants of `chain`, those a verifier holds. It takes no module, as
+    /// [`Instance::alloc`] does not.
     pub fn alloc(chain: &CircuitChain<Rg>) -> Self {
         Self::from_layouts(Self::keys_operands(chain), Self::keys_layouts(chain))
     }
@@ -144,10 +148,9 @@ impl<BE: Backend, Rg: Ring, const SHARED: bool> CircuitValues<BE, Rg, SHARED> {
                 BE::check_znx_column::<BE::ZnxWord>(data.data(), data.shape(), 0);
             }
         }
-        assert!(
-            layouts.next().is_none(),
-            "the values do not have the value count of their block"
-        );
+        if layouts.next().is_some() {
+            panic_any(COUNT_ERROR);
+        }
     }
 
     /// Number of values, held or absent.
@@ -447,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn test_forwarding_preserves_external_inputs_and_hides_only_computed_intermediates() {
+    fn test_instance_alloc_forwarded_inputs() {
         let c = circuit(CircuitValueKind::Public);
         let wire = |from, to| CircuitWire { block: 0, from, to };
         let build = |first| {
@@ -462,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn test_partial_operands_keep_their_column_numbers() {
+    fn test_instance_operand_columns() {
         let c = circuit(CircuitValueKind::Public);
         let wire = CircuitWire {
             block: 0,
@@ -482,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn test_an_instance_holds_the_public_values_of_its_block_that_no_wire_carries() {
+    fn test_instance_alloc_public_values() {
         let hidden: CircuitChain = chain(CircuitValueKind::Private { k: 12, bound: None });
         // The first block: its input. A wire takes its output to the second.
         let mut first: Instance<HostBytesBackend> = Instance::alloc(&hidden, 0);
@@ -513,6 +516,12 @@ mod tests {
             Instance::<HostBytesBackend>::alloc(&hidden, 2)
         });
         assert_refusal("the circuit has no such value", || first.get(first.len()));
+        assert_refusal("the circuit has no such value", || first.at(first.len()));
+        // The private plaintext is the prover's: no instance holds it.
+        assert_refusal("the circuit value is absent", || first.at(0));
+        assert_refusal("the circuit value is absent", || {
+            first.at_mut(0);
+        });
         assert_refusal("the circuit operand has no such column", || {
             first.column(CircuitOperandRole::Input, 0, 2)
         });
@@ -525,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn test_keys_hold_the_evaluation_keys_and_the_constants_of_the_chain() {
+    fn test_verifier_keys_alloc() {
         let chain: CircuitChain = chain(CircuitValueKind::Private { k: 12, bound: None });
         let mut keys: VerifierKeys<HostBytesBackend> = VerifierKeys::alloc(&chain);
         assert_eq!(held(&keys), [0, 1, 2, 3]);
@@ -541,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn test_keys_do_not_hold_an_anchored_evaluation_key() {
+    fn test_verifier_keys_alloc_anchored_key() {
         let anchored = [0, 1].map(|col| CircuitValueKind::Anchored { anchor: 1, col });
         let circuit: Circuit = circuit_with(CircuitValueKind::Public, anchored);
         let block: CircuitChainBlock = CircuitChainBlock::in_order(0, &circuit, Vec::new());

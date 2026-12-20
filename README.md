@@ -155,7 +155,7 @@ checks reference forwarding and dispatch through custom core methods; the
 * `core_parity_test_suite!` compares integer outputs and metadata from caller-selected `backend_ref` and `backend_test` implementations on identical inputs.
 * `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair on the same seeds: by the sampling laws of `poulpy-hal`, modules of the same PRNG draw the same values from a seed.
 
-[`poulpy-vhe`](poulpy-vhe) provides `vhe_capture_test_suite!` for capture and replay on an arithmetic backend. The portable, oracle and Rayon CPU crates run it with `test-capture`. Proof systems use `vhe_backend_test_suite!` for proving and verification and `vhe_backend_transfer_test_suite!` to test transfers between two implementations of one proof system.
+[`poulpy-vhe`](poulpy-vhe) provides `vhe_capture_test_suite!` for capture and replay on an arithmetic backend. Every CPU backend crate and `poulpy-gpu-portable` run it with `enable-capture-tests`. Proof systems use `vhe_backend_test_suite!` for proving and verification and `vhe_backend_transfer_test_suite!` to test transfers between two implementations of one proof system.
 
 A validated backend can bootstrap another for the same operations and parameter ranges. The accelerated Rayon suites exercise this transitivity by comparing with their serial siblings.
 
@@ -167,7 +167,7 @@ Coverage degrades rather than switching off. A backend with a narrower envelope 
 | --- | --- | --- | --- | --- |
 | HAL, per backend | yes | yes | yes | yes |
 | HAL, cross backend | `NTT4x30Portable` vs `FFT64Portable` | vs `poulpy-cpu-portable` | vs `poulpy-cpu-portable` | vs `poulpy-cpu-portable` |
-| VHE capture and replay | `FFT64Portable`, `NTT4x30Portable` | no | no | no |
+| VHE capture and replay | `FFT64Portable`, `NTT4x30Portable` | FFT64, NTT4x30 | FFT64, NTT4x30, NTT3x42Ifma | FFT64, NTT4x30 |
 | Core noise | `FFT64Portable`, `NTT4x30Portable` | — | — | — |
 | Core parity | FFT64 ↔ NTT4x30 | FFT64, NTT4x30 | FFT64, NTT4x30, NTT3x42Ifma | FFT64, NTT4x30 |
 | CKKS parity | FFT64 ↔ NTT4x30 | FFT64, NTT4x30 | FFT64, NTT4x30, NTT3x42Ifma | FFT64, NTT4x30 |

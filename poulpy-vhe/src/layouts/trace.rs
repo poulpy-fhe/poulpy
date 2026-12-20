@@ -60,6 +60,8 @@ pub struct Trace<BE: Backend, Rg: Ring = Standard> {
     pub(crate) constants: PublicConstants,
     pub(crate) route: Option<(usize, Arc<ReplayRoute>)>,
     pub(crate) progress: Progress,
+    /// Whether a run into the trace started and did not finish: its columns then mix two runs.
+    interrupted: bool,
     sums: Option<Sums<BE>>,
     /// Per node with a product, its quotient and its remainder: `None` unless the trace keeps carries.
     carries: Option<Carries<BE>>,
@@ -335,6 +337,21 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         assert!(&self.circuit == circuit, "trace belongs to another circuit");
     }
 
+    /// Marks a run into the trace as started. Until [`Self::finish_run`], derivation refuses the trace.
+    pub(crate) fn start_run(&mut self) {
+        self.interrupted = true;
+    }
+
+    /// Marks the run into the trace as finished, every step of the traced run taken.
+    pub(crate) fn finish_run(&mut self) {
+        self.interrupted = false;
+    }
+
+    /// Refuses a trace whose last run unwound or was refused after its first write, before derivation reads it.
+    pub(crate) fn assert_finished(&self) {
+        assert!(!self.interrupted, "the last run into the trace did not finish");
+    }
+
     /// A replay must use the generator named by its sampled operands.
     pub(crate) fn assert_prng(&self, module: &Module<BE>) {
         assert!(
@@ -358,8 +375,8 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     ///
     /// # Panics
     ///
-    /// If `block` is not a block of the chain, or the plan is invalid or omits an internal value that no kernel
-    /// derives.
+    /// If `block` is not a block of the chain, or the plan is invalid, as [`Self::alloc_for_replay`] states, or omits
+    /// an internal value that no kernel derives.
     pub fn alloc_for_block(
         module: &Module<BE>,
         chain: &CircuitChain<Rg>,
@@ -485,6 +502,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
             constants: Default::default(),
             route: None,
             progress: Default::default(),
+            interrupted: false,
             sums: layout.sums.map(|sums| Sums {
                 buffer: BE::alloc_zeroed_bytes(sums.bytes),
                 places: sums.places,
@@ -533,11 +551,13 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         }
     }
 
-    /// Allocates the rounding witnesses and internal columns named by a replay plan.
+    /// Allocates the rounding witnesses and internal columns named by a replay plan, whose roundings follow the order
+    /// of the nodes of `circuit` ([`ReplayPlan`]).
     ///
     /// # Panics
     ///
-    /// If the plan is invalid or omits an internal value that no kernel derives.
+    /// If the plan is invalid, its roundings out of that order included, or omits an internal value that no kernel
+    /// derives.
     pub fn alloc_for_replay(module: &Module<BE>, circuit: &Circuit<Rg>, kept: Rounding, plan: &ReplayPlan) -> Self
     where
         BE: HalVecZnxDftImpl<Rg>,
@@ -670,7 +690,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         self.kept
     }
 
-    /// The nodes with a product the trace was allocated for.
+    /// The number of nodes with a product the trace was allocated for.
     pub fn products(&self) -> usize {
         match self.kept {
             Rounding::Sum => self.sums.as_ref().map_or(0, |sums| sums.places.len()),
@@ -1037,7 +1057,7 @@ mod tests {
     }
 
     #[test]
-    fn test_trace_erases_each_carry_arena_and_owned_output() {
+    fn test_trace_wipe_carry_arenas_and_outputs() {
         let c = circuit(true);
         let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Carry, None, &[]);
         let carries = region(Recording::view(&trace.carries.as_ref().unwrap().buffer.data));
@@ -1068,7 +1088,7 @@ mod tests {
     }
 
     #[test]
-    fn test_trace_erases_packed_and_spare_sums() {
+    fn test_trace_wipe_sums() {
         let c = circuit(true);
         let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Sum, None, &[]);
         let module = Module::<HostBytesBackend>::new(N as u64);
@@ -1085,7 +1105,7 @@ mod tests {
     }
 
     #[test]
-    fn test_padded_host_column_and_last_saved_feed_owner() {
+    fn test_trace_saved_padded_column() {
         let c = circuit(false);
         let plan = ReplayPlan {
             events: vec![ReplayEvent {
@@ -1122,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn test_default_host_column_erases_backend_copy_on_unwind() {
+    fn test_tap_host_column_wipe_on_unwind() {
         struct Visitor;
         impl Tap<Recording, Standard> for Visitor {
             fn column(&mut self, _: &Module<Recording>, _: ColumnEvent, column: &VecZnxBackendRef<'_, Recording>, _: usize) {

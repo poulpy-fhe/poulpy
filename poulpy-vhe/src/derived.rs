@@ -247,7 +247,8 @@ impl<BE: Backend> Drop for DerivationScratch<'_, BE> {
 ///
 /// # Panics
 ///
-/// If there is no active block or the trace or module cannot serve the pending feeds.
+/// If there is no active block, the trace is of another circuit or of a run that did not finish, or the trace or
+/// module cannot serve the pending feeds.
 /// Validate scratch and external columns separately before performing any feed.
 pub fn assert_derive_operands<P: ProverBackend, BE: Backend, Rg: Ring>(
     module: &Module<BE>,
@@ -259,6 +260,7 @@ pub fn assert_derive_operands<P: ProverBackend, BE: Backend, Rg: Ring>(
     let block = session.block();
     let circuit = chain.circuit(block);
     trace.assert_circuit(circuit);
+    trace.assert_finished();
     let values = circuit.values();
     let plan = &trace.derivation;
     let pending = |value| session.needs_value(block, value);
@@ -588,5 +590,286 @@ pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
                 P::vhe_session_feed(prover, module, session, value, &column, 0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use poulpy_hal::{
+        api::ScratchOwnedBorrow,
+        layouts::{HostBytesBackend, Standard, VecZnxOwned, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_ref},
+        prng::PRNGId,
+    };
+
+    use super::*;
+    use crate::{
+        layouts::{
+            CircuitChain, CircuitChainBlock, CircuitOperand, CircuitOperandRole, CircuitTerm, CircuitValue, CircuitWire, Digest,
+            ProofArena, ProverCircuitPrepared,
+        },
+        test_suite::{assert_refusal, poisoned_scratch, refusal},
+    };
+
+    /// A proof system fed what `$rounding` names of each node with a product, whose sessions a test only books.
+    macro_rules! system {
+        ($name:ident, $rounding:ident) => {
+            struct $name;
+
+            impl ProverBackend for $name {
+                const WIRE_TAG: u32 = 9;
+                const ROUNDING: Rounding = Rounding::$rounding;
+                const ZERO_KNOWLEDGE: bool = true;
+                type Params = ();
+                type ProverHandle = ();
+                type VerifierHandle = ();
+                type ProverCircuit = ();
+                type VerifierCircuit = ();
+                type Opening = ();
+                type Arena = ();
+                type Session = ();
+            }
+        };
+    }
+    system!(Valued, Values);
+    system!(Summed, Sum);
+    system!(Carried, Carry);
+
+    const N: usize = 8;
+
+    fn layout(size: usize) -> CircuitValueLayout {
+        CircuitValueLayout { n: N, base2k: 12, size }
+    }
+
+    fn column(size: usize) -> VecZnxOwned<i64> {
+        vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(N, 1, size)
+    }
+
+    fn term(coeff: i64, factors: &[usize]) -> CircuitTerm {
+        CircuitTerm {
+            coeff,
+            shift: 0,
+            rotate: 0,
+            factors: factors.iter().map(|&value| CircuitFactor::new(value)).collect(),
+        }
+    }
+
+    /// An input, a key of two limbs and an output, the output written by `node` of the input and of the key.
+    fn circuit(node: CircuitNode) -> Circuit {
+        let public = |size: usize| CircuitValue {
+            layout: layout(size),
+            kind: CircuitValueKind::Public,
+        };
+        let operand = |role: CircuitOperandRole, start: usize| CircuitOperand { role, start, cols: 1 };
+        Circuit::new(
+            vec![public(1), public(2), public(1)],
+            vec![
+                operand(CircuitOperandRole::Input, 0),
+                operand(CircuitOperandRole::Key, 1),
+                operand(CircuitOperandRole::Output, 2),
+            ],
+            vec![node],
+        )
+    }
+
+    /// `v2 = canon(v0 * v1)`: one node with a product.
+    fn product() -> Circuit {
+        circuit(CircuitNode {
+            terms: vec![term(1, &[0, 1])],
+            k: 12,
+            out: CircuitOutput::Value(2),
+        })
+    }
+
+    /// An internal value no kernel derives, `v1 = v0` limb by limb.
+    fn limbs() -> Circuit {
+        let value = |kind: CircuitValueKind| CircuitValue { layout: layout(1), kind };
+        Circuit::new(
+            vec![value(CircuitValueKind::Public), value(CircuitValueKind::Internal)],
+            vec![CircuitOperand {
+                role: CircuitOperandRole::Input,
+                start: 0,
+                cols: 1,
+            }],
+            vec![CircuitNode {
+                terms: vec![term(1, &[0])],
+                k: 0,
+                out: CircuitOutput::Limbs(1),
+            }],
+        )
+    }
+
+    fn one(circuit: &Circuit) -> CircuitChain {
+        CircuitChain::new(vec![circuit.clone()], vec![CircuitChainBlock::in_order(0, circuit, vec![])])
+    }
+
+    /// What the shared preflight of a derivation refuses on `trace`, in a session of `P` on `chain` first fed by
+    /// `feed`.
+    fn preflight<P>(
+        module: &Module<HostBytesBackend>,
+        chain: &CircuitChain,
+        trace: &Trace<HostBytesBackend>,
+        feed: impl FnOnce(&mut ProverSession<'_, P>),
+    ) -> Option<String>
+    where
+        P: ProverBackend<ProverCircuit = (), Arena = (), Session = ()>,
+    {
+        let prepared: Vec<ProverCircuitPrepared<P>> = chain
+            .circuits()
+            .iter()
+            .map(|circuit| ProverCircuitPrepared::from_data(circuit.clone(), Digest::default(), ()))
+            .collect();
+        let circuits: Vec<&ProverCircuitPrepared<P>> = prepared.iter().collect();
+        let mut arena: ProofArena<P> = ProofArena::from_data(0, ());
+        let mut session: ProverSession<'_, P> = ProverSession::from_data(&circuits, chain, &mut arena, ());
+        feed(&mut session);
+        refusal(|| assert_derive_operands(module, &session, trace))
+    }
+
+    #[test]
+    fn test_vhe_session_derive_preflight_refusals() {
+        let module = Module::<HostBytesBackend>::new(N as u64);
+        let refused = |message: &str| Some(message.to_owned());
+        let trace = |circuit: &Circuit, kept: Rounding| Trace::<HostBytesBackend>::alloc(&module, circuit, kept);
+        let (product, limbs) = (product(), limbs());
+        let (chain, limbed) = (one(&product), one(&limbs));
+
+        // The trace keeps what the proof system asks for, of the circuit of the block, at a degree of the module.
+        assert_eq!(
+            preflight::<Summed>(&module, &chain, &trace(&product, Rounding::Sum), |_| {}),
+            None
+        );
+        assert_eq!(
+            preflight::<Carried>(&module, &chain, &trace(&product, Rounding::Sum), |_| {}),
+            None
+        );
+        assert_eq!(
+            preflight::<Summed>(&module, &chain, &trace(&product, Rounding::Carry), |_| {}),
+            refused("the trace keeps no sums, which the proof system asks for")
+        );
+        assert_eq!(
+            preflight::<Carried>(&module, &chain, &trace(&product, Rounding::Values), |_| {}),
+            refused("the trace keeps neither the carries the proof system asks for nor the sums they follow from")
+        );
+        assert_eq!(
+            preflight::<Summed>(&module, &chain, &trace(&limbs, Rounding::Sum), |_| {}),
+            refused("trace belongs to another circuit")
+        );
+        let small = Module::<HostBytesBackend>::new(N as u64 / 2);
+        assert_eq!(
+            preflight::<Summed>(&small, &chain, &trace(&product, Rounding::Sum), |_| {}),
+            refused("derivation degree outside module")
+        );
+
+        // A trace of a run that did not finish, until a run into it finishes.
+        let mut interrupted = trace(&product, Rounding::Sum);
+        interrupted.start_run();
+        assert_eq!(
+            preflight::<Summed>(&module, &chain, &interrupted, |_| {}),
+            refused("the last run into the trace did not finish")
+        );
+        interrupted.finish_run();
+        assert_eq!(preflight::<Summed>(&module, &chain, &interrupted, |_| {}), None);
+
+        // An internal value no kernel derives is fed first, and a session past its last block derives nothing.
+        let (input, internal) = (column(1), column(1));
+        let traced = trace(&limbs, Rounding::Values);
+        assert_eq!(
+            preflight::<Valued>(&module, &limbed, &traced, |_| {}),
+            refused("an internal value must be fed before derivation")
+        );
+        let fed = |session: &mut ProverSession<'_, Valued>| assert!(!session.accept(1, &internal, 0));
+        assert_eq!(preflight::<Valued>(&module, &limbed, &traced, fed), None);
+        let complete = |session: &mut ProverSession<'_, Valued>| {
+            assert!(!session.accept(1, &internal, 0));
+            assert!(session.accept(0, &input, 0));
+        };
+        assert_eq!(
+            preflight::<Valued>(&module, &limbed, &traced, complete),
+            refused("the session has no block in progress")
+        );
+
+        // A carry is at the widths of the chain: an input wired from a scaled limb sum widens the quotient.
+        let source = circuit(CircuitNode {
+            terms: vec![term(1 << 30, &[0])],
+            k: 0,
+            out: CircuitOutput::Limbs(2),
+        });
+        let wire = CircuitWire {
+            block: 0,
+            from: 2,
+            to: 0,
+        };
+        let wired = CircuitChain::new(
+            vec![source.clone(), product.clone()],
+            vec![
+                CircuitChainBlock::in_order(0, &source, vec![]),
+                CircuitChainBlock::in_order(1, &product, vec![wire]),
+            ],
+        );
+        assert!(wired.quotient(1, 0) != product.quotient(0));
+        let (key, output) = (column(2), column(1));
+        let first = |session: &mut ProverSession<'_, Carried>| {
+            assert!(!session.accept(0, &input, 0) && !session.accept(1, &key, 0));
+            assert!(session.accept(2, &output, 0));
+        };
+        assert_eq!(
+            preflight::<Carried>(&module, &wired, &trace(&product, Rounding::Carry), first),
+            refused("trace has the wrong chain carry layout")
+        );
+    }
+
+    #[test]
+    fn test_vhe_session_derive_sampler_scratch_and_reader_refusals() {
+        let module = Module::<HostBytesBackend>::new(N as u64);
+        let other = match module.prng() {
+            PRNGId::ChaCha8 => PRNGId::Poseidon2,
+            PRNGId::Poseidon2 => PRNGId::ChaCha8,
+        };
+        let sampled = |prng: PRNGId| {
+            let kind = CircuitValueKind::Sampled { prng, eta: 2, k: 12 };
+            let value = CircuitValue { layout: layout(1), kind };
+            let noise = CircuitOperand {
+                role: CircuitOperandRole::Noise,
+                start: 0,
+                cols: 1,
+            };
+            Circuit::new(vec![value], vec![noise], vec![])
+        };
+        for (prng, expected) in [
+            (module.prng(), None),
+            (
+                other,
+                Some("a sampled value is not drawn under the PRNG of the module".to_owned()),
+            ),
+        ] {
+            let circuit = sampled(prng);
+            let trace = Trace::<HostBytesBackend>::alloc(&module, &circuit, Rounding::Values);
+            assert_eq!(preflight::<Valued>(&module, &one(&circuit), &trace, |_| {}), expected);
+        }
+
+        let mut scratch = poisoned_scratch::<HostBytesBackend>(64);
+        let arena = scratch.borrow();
+        let available = arena.available();
+        assert_derive_scratch(&arena, available);
+        assert_refusal("scratch.available() < vhe_session_derive_tmp_bytes", || {
+            assert_derive_scratch(&arena, available + 1)
+        });
+
+        let a = column(1);
+        let view = || vec_znx_backend_ref::<HostBytesBackend, Standard>(&a);
+        assert_derive_column::<HostBytesBackend, Standard>(layout(1), Some((view(), 0)));
+        assert_refusal("a value the derivation reads was not given", || {
+            assert_derive_column::<HostBytesBackend, Standard>(layout(1), None)
+        });
+        let off = "a value the derivation reads was not given at its layout";
+        assert_refusal(off, || {
+            assert_derive_column::<HostBytesBackend, Standard>(layout(2), Some((view(), 0)))
+        });
+        assert_refusal(off, || {
+            assert_derive_column::<HostBytesBackend, Standard>(layout(1), Some((view(), 1)))
+        });
+        assert_refusal("column exceeds the backing buffer", || {
+            assert_derive_column::<HostBytesBackend, Standard>(layout(2), Some((view().with_shape(VecZnxShape::new(N, 1, 2)), 0)))
+        });
     }
 }

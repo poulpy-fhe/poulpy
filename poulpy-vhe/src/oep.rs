@@ -96,14 +96,17 @@ pub unsafe trait VHECircuitPrepareImpl<Rg: Ring = Standard>: ProverBackend {
 /// # Safety
 ///
 /// Every method meets the contract block of the API method of its name. `vhe_session_open` runs
-/// [`assert_session_operands`] before its first write and takes from the
-/// arena all the memory the session uses, including copies of the openings required after
-/// the call. Protect secret copies on unwind even before the session is returned. `vhe_session_finish` runs
+/// [`assert_session_operands`], then [`ProofArena::assert_capacity`] with its `vhe_session_arena_bytes`, before
+/// its first write, and takes from the arena all the memory the session uses, including copies of the openings
+/// required after the call. Protect secret copies on unwind even before the session is returned. The session it
+/// returns is built with [`ProverSession::from_data`](crate::layouts::ProverSession::from_data), which refuses a
+/// chain with a secret input on a proof system that is not zero-knowledge. `vhe_session_finish` runs
 /// [`ProverSession::assert_complete`](crate::layouts::ProverSession::assert_complete) before its first write, and
 /// alone waits for the prover. `vhe_session_coins` runs
 /// [`ProverSession::assert_coins`](crate::layouts::ProverSession::assert_coins) before its first write, and erases
 /// every copy of the seed it makes outside its result. What a session holds of a secret is in its state or in its
-/// arena, and is erased by the [`Wipe`](crate::layouts::Wipe) of each. After opening and after recording a feed that
+/// arena, behind an owned allocation that a move does not copy, and is erased by the
+/// [`Wipe`](crate::layouts::Wipe) of each. After opening and after recording a feed that
 /// completes a block, call [`ProverSession::drain_complete`] to finalize every following block with no pending
 /// feeds. An `accept*` returning true already advanced the session. Finalize the just-fed block first.
 /// Safe callers can construct and mutate session state and replace the arena. Never use feed
@@ -162,10 +165,10 @@ pub unsafe trait VHECommitSizeImpl<BE: Backend>: ProverBackend {
 /// On return or unwind after writing it wipes the full queried scratch region and every secret
 /// copy in the proof arena. Erase any prior opening before reusing its storage.
 ///
-/// Check [`assert_module_degree`] and [`assert_column_storage`] on every borrowed feed column
-/// before recording it. Check backend state independently for memory safety, as required by
-/// [`VHESessionImpl`]. `vhe_session_feed` calls
-/// [`ProverSession::accept`](crate::layouts::ProverSession::accept) before its first write, returns once the move
+/// Before its first write, each feed runs, in this order, [`assert_module_degree`] and [`assert_column_storage`] on
+/// every column it borrows, then its `accept*`, which records the feed. Check backend state independently for
+/// memory safety, as required by [`VHESessionImpl`]. `vhe_session_feed` calls
+/// [`ProverSession::accept`](crate::layouts::ProverSession::accept), returns once the move
 /// of its column is queued, and moves it without a host copy where the two backends have a direct path.
 /// `vhe_session_feed_sampled` does the same with
 /// [`ProverSession::accept_sampled`](crate::layouts::ProverSession::accept_sampled), and what the session keeps of
@@ -338,7 +341,7 @@ mod tests {
     use crate::test_suite::assert_refusal;
 
     #[test]
-    fn test_raw_accumulator_offsets_use_euclidean_division_and_clip_both_ends() {
+    fn test_accumulator_window() {
         assert_eq!(accumulator_window(8, 4, 3, 9), (1, 0, 2, 1));
         assert_eq!(accumulator_window(8, 4, 3, -9), (0, 2, 2, 7));
         assert_eq!(accumulator_window(8, 4, 3, i64::MIN), (0, 4, 0, 0));
@@ -348,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn test_raw_accumulator_offsets_refuse_a_radix_outside_the_circuit_range() {
+    fn test_accumulator_window_radix_refusal() {
         for base2k in [0, 63] {
             assert_refusal("invalid accumulator radix", || accumulator_window(base2k, 4, 3, 0));
         }

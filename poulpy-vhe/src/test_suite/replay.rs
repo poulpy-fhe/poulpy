@@ -8,21 +8,25 @@ use std::mem::swap;
 use super::{
     assert_refusal,
     fixtures::{node, operand, term, value},
+    poisoned_scratch, refusal,
 };
 use crate::{
-    ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChainBlock, CircuitFactor, CircuitOperandRole as Role,
-    CircuitOutput, CircuitValueKind as Kind, CircuitWire, MixedChain, RingFeed, Rounding, Trace, VHEError,
+    ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitOperandRole as Role,
+    CircuitOutput, CircuitValueKind as Kind, CircuitWire, Digest, MixedChain, ProofArena, ProverBackend, ProverCircuitPrepared,
+    ProverSession, RingFeed, Rounding, Trace, VHEError,
     capture::{
-        BlockTrace, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness,
-        bind_encodings, replay_chain, replay_run, report, report_constant, trace_run,
+        BlockTrace, Capturing, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness,
+        bind_encodings, replay_chain, replay_run, report, report_constant, retag::capturing_big_ref, trace_run,
     },
+    oep::assert_derive_operands,
 };
 use poulpy_hal::{
     layouts::{
-        Backend, ConjugateInvariant, DataView, DataViewMut, EncodedRole, MAX_RING_DEGREE, Module, Ring, Standard, VecZnxShape,
-        vec_znx_alloc_zeroed, vec_znx_backend_ref,
+        Backend, ConjugateInvariant, DataView, DataViewMut, EncodedRole, MAX_RING_DEGREE, Module, Ring, Standard, VecZnx,
+        VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendRef, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_mut,
+        vec_znx_backend_ref,
     },
-    oep::{HalModuleImpl, HalVecZnxDftImpl, HalVecZnxImpl},
+    oep::{HalModuleImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
     prng::PRNGId,
     sampling::Noise,
     test_suite::TestParams,
@@ -230,6 +234,38 @@ where
             copies: vec![],
         }],
     };
+    // A rounding refused into a column out of range writes nothing, and its retry is replayed as a first call.
+    let wide = VecZnxBigOwned::<B, Standard>::from_data(B::alloc_zeroed_bytes(B::vec_znx_big_bytes_of(n, 1, 2)), n, 1, 2);
+    let budget = <B as HalVecZnxBigImpl<Standard>>::vec_znx_big_normalize_tmp_bytes(&module);
+    for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
+        let mut traces = plan.allocate(&module, &chain, kept);
+        replay_chain(&module, &mut traces, &plan, |marker| {
+            for res_col in [1, 0] {
+                let mut out = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
+                B::copy_from_host(out.data_mut(), &5i64.to_ne_bytes().repeat(n));
+                let refused = refusal(|| {
+                    Capturing::<B>::vec_znx_big_normalize(
+                        marker,
+                        &mut vec_znx_backend_mut::<B, Standard>(&mut out),
+                        base2k,
+                        base2k,
+                        0,
+                        res_col,
+                        &capturing_big_ref(&wide.to_backend_ref()),
+                        base2k,
+                        0,
+                        None,
+                        &mut poisoned_scratch::<B>(budget).arena().into_backend::<Capturing<B>>(),
+                    )
+                });
+                assert_eq!(refused.is_some(), res_col == 1, "a rounding into a column out of range");
+                check(
+                    ByRing::Standard((vec_znx_backend_ref::<B, _>(&out), 0)),
+                    if res_col == 1 { 5 } else { 0 },
+                );
+            }
+        });
+    }
     for kept in [Rounding::Values, Rounding::Carry] {
         let mut traces = plan.allocate(&module, &chain, kept);
         replay_chain(&module, &mut traces, &plan, |_| {
@@ -274,7 +310,7 @@ where
                 to: 0,
             }],
         )
-        .keys(vec![0]),
+        .with_keys(vec![0]),
     ];
     let chain = MixedChain::new(vec![ByRing::Standard(c.clone())], blocks.to_vec());
     let traces = [0, 1].map(|_| ByRing::Standard(Trace::alloc(&module, &c, Rounding::Values)));
@@ -885,8 +921,11 @@ where
         assert!(scheduled.seeds()[0].as_bytes() == first.as_bytes());
     }
     for (noise, error) in [
-        (Noise::Gaussian { sigma: 3.2 }, "unexpected replay noise distribution"),
-        (Noise::CenteredBinomial { eta: 3 }, "unexpected replay sample"),
+        (Noise::Gaussian { sigma: 3.2 }, "unexpected sampling distribution"),
+        (
+            Noise::CenteredBinomial { eta: 3 },
+            "the run samples a value the traced run did not",
+        ),
     ] {
         assert_refusal(error, || {
             trace_run(&m, &mut scheduled, &[], |_| {
@@ -1203,7 +1242,8 @@ where
 }
 
 /// A schedule, block or route mismatch fails before reset. A wrong first event leaves the
-/// saved columns unchanged. A failure at a later event can leave earlier writes in place.
+/// saved columns unchanged. A failure at a later event can leave earlier writes in place, and derivation refuses
+/// the trace until a run into it finishes.
 pub fn test_replay_refusals<B>(params: &TestParams)
 where
     B: Backend<ZnxWord = i64>
@@ -1270,6 +1310,40 @@ where
     });
     assert_eq!((scheduled.progress.remaining, replayed.progress.remaining), (5, 5));
     assert!(!ran);
+
+    // A proof system whose sessions only book what a derivation would feed.
+    struct Booking;
+    impl ProverBackend for Booking {
+        const WIRE_TAG: u32 = u32::MAX;
+        const ROUNDING: Rounding = Rounding::Sum;
+        const ZERO_KNOWLEDGE: bool = false;
+        const TRANSPARENT_TEST_SYSTEM: bool = true;
+        type Params = ();
+        type ProverHandle = ();
+        type VerifierHandle = ();
+        type ProverCircuit = ();
+        type VerifierCircuit = ();
+        type Opening = ();
+        type Arena = ();
+        type Session = ();
+    }
+    const UNFINISHED: &str = "the last run into the trace did not finish";
+    // What the shared preflight of a derivation refuses on `trace`, at the first block of a chain of `circuit`.
+    let derivable = |trace: &Trace<B>, circuit: &Circuit| {
+        let chain = CircuitChain::new(vec![circuit.clone()], vec![CircuitChainBlock::in_order(0, circuit, vec![])]);
+        let prepared = ProverCircuitPrepared::<Booking>::from_data(circuit.clone(), Digest::default(), ());
+        let circuits = [&prepared];
+        let mut arena = ProofArena::<Booking>::from_data(0, ());
+        let session = ProverSession::from_data(&circuits, &chain, &mut arena, ());
+        refusal(|| assert_derive_operands(&m, &session, trace))
+    };
+    // A refusal before the run starts leaves the trace as derivable as it was. One after it started, as a run that
+    // unwinds, does not.
+    assert_eq!(derivable(&scheduled, &c), None);
+    assert_refusal("interrupted run", || {
+        trace_run(&m, &mut scheduled, &rounds, |_| panic!("interrupted run"))
+    });
+    assert_eq!(derivable(&scheduled, &c).as_deref(), Some(UNFINISHED));
 
     // The rounding schedule names no shape, so the tap checks each rounding against its node and its request.
     let output = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
@@ -1360,6 +1434,11 @@ where
         assert_eq!(t.progress.remaining, 1);
     }
     assert_refusal("missing mixed replay event", || replay_chain(&m, &mut traces, &plan, |_| ()));
+    // Neither block of an unfinished chain is derivable.
+    for trace in &traces {
+        let ByRing::Standard(t) = trace else { unreachable!() };
+        assert_eq!(derivable(t, &local).as_deref(), Some(UNFINISHED));
+    }
     let ci = vec_znx_alloc_zeroed::<B, ConjugateInvariant>(n, 1, 1);
     let ci = vec_znx_backend_ref::<B, _>(&ci);
     let seed = m.source([0x17; 32]).new_private_seed();
@@ -1405,6 +1484,12 @@ where
     };
     extra("unexpected replay event", &|tap| tap.column(&m, kind, &output, 0));
     extra("unexpected rounding event", &|tap| tap.rounded(&m, &output, 0));
+    // A replay refused after its first event leaves a trace derivation refuses, until a replay into it finishes.
+    assert_eq!(derivable(&trace, &local).as_deref(), Some(UNFINISHED));
+    replay_run(&m, &mut trace, &single, |_| {
+        report::<B, Standard, _>(|tap| tap.column(&m, kind, &output, 0)).unwrap()
+    });
+    assert_eq!(derivable(&trace, &local), None);
     assert_refusal("unexpected mixed replay event", || {
         replay_chain(&m, &mut traces, &plan, |_| {
             for _ in 0..3 {
@@ -1412,4 +1497,140 @@ where
             }
         })
     });
+}
+
+/// A verifier binding refuses a source its backend's storage check refuses, here a column past the buffer of the
+/// vector, with [`VHEError::Circuit`] and before it copies anything.
+pub fn test_replay_binding_storage<B>(params: &TestParams)
+where
+    B: Backend<ZnxWord = i64> + HalModuleImpl + HalVecZnxImpl + HalVecZnxImpl<ConjugateInvariant> + 'static,
+{
+    let (n, base2k) = (params.size / 2, params.base2k);
+    let m = Module::<B>::new(n as u64);
+    let circuit = Circuit::<Standard>::new(
+        vec![value(n, base2k, 1, Kind::Public)],
+        vec![operand(Role::Plaintext, 0, 1)],
+        vec![],
+    );
+    let chain = MixedChain::new(vec![ByRing::Standard(circuit)], vec![CircuitChainBlock::new(0, vec![])]);
+    let mut bindings = ChainBindings::alloc(&chain);
+    let mut short = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
+    B::copy_from_host(short.data_mut(), &7i64.to_ne_bytes().repeat(n));
+    let past: VecZnxBackendRef<'_, B, Standard> = VecZnx::from_data(B::view(short.data()), n, 2, 1);
+    assert!(
+        B::try_check_znx_column::<i64>(past.data(), past.shape(), 1).is_err(),
+        "the backend reads past the buffer of a vector"
+    );
+    assert_eq!(
+        bindings.write(&m, 0, 0, base2k, ByRing::Standard((past, 1))),
+        Err(VHEError::Circuit)
+    );
+    let Some(ByRing::Standard(held)) = bindings.get(0, 0) else {
+        panic!("the binding of a public input is missing")
+    };
+    assert_eq!(B::to_host_bytes(held.data()), vec![0u8; B::len_bytes(held.data())]);
+}
+
+/// A valued uniform declaration binds the mask an encoder draws under capture to its public plaintext, after a mask
+/// exported as an output and drawn on the module itself, outside capture, from the same source. The exported draw
+/// made under capture instead fails the bindings. A uniform event of no precision, of a precision past its limbs, or
+/// of a radix past 62, and a declaration of another role or another layout, are refused at allocation and at binding.
+pub fn test_replay_uniform_declarations<B>(params: &TestParams)
+where
+    B: Backend<ZnxWord = i64>
+        + HalModuleImpl
+        + HalVecZnxImpl
+        + HalVecZnxDftImpl
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxDftImpl<ConjugateInvariant>
+        + 'static,
+{
+    let (n, base2k) = (params.size / 2, params.base2k);
+    let module = Module::<B>::new(n as u64);
+    let k = base2k - 1;
+    let public = value(n, base2k, 1, Kind::Public);
+    let circuit = Circuit::<Standard>::new(
+        vec![public, public],
+        vec![operand(Role::Plaintext, 0, 1), operand(Role::Constant, 1, 1)],
+        vec![],
+    );
+    let block = CircuitChainBlock::in_order(0, &circuit, vec![]);
+    let chain = MixedChain::new(vec![ByRing::Standard(circuit)], vec![block]);
+    let event = events_at(n);
+    let uniform = ColumnEvent::Uniform { base2k, k };
+    let plan = |events: Vec<ReplayEvent>| ChainReplayPlan {
+        order: vec![0; events.len()],
+        plans: vec![ReplayPlan { events, copies: vec![] }],
+    };
+    let declared = plan(vec![event(uniform, Some(0), None)]);
+    declared.allocate(&module, &chain, Rounding::Values);
+
+    // The exported mask, then the internal one, drawn from one public source.
+    let seed = [0x51; 32];
+    let draws = |marker: Option<&Module<Capturing<B>>>, captured: bool| {
+        let mut source = module.source(seed);
+        let [mut exported, mut internal] = [0; 2].map(|_| vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1));
+        {
+            let exported = &mut vec_znx_backend_mut::<B, Standard>(&mut exported);
+            match marker {
+                Some(marker) if captured => {
+                    Capturing::<B>::vec_znx_fill_uniform_source(marker, base2k, k, exported, 0, &mut source)
+                }
+                _ => B::vec_znx_fill_uniform_source(&module, base2k, k, exported, 0, &mut source),
+            }
+            let internal = &mut vec_znx_backend_mut::<B, Standard>(&mut internal);
+            match marker {
+                Some(marker) => Capturing::<B>::vec_znx_fill_uniform_source(marker, base2k, k, internal, 0, &mut source),
+                None => B::vec_znx_fill_uniform_source(&module, base2k, k, internal, 0, &mut source),
+            }
+        }
+        B::to_host_bytes(internal.data())
+    };
+    let want = draws(None, false);
+    let mut bindings = ChainBindings::alloc(&chain);
+    bind_encodings(&module, &declared, &mut bindings, |marker, next| {
+        assert_eq!(next(), Some(declared.plans[0].events[0]));
+        assert_eq!(draws(Some(marker), false), want);
+        assert!(next().is_none());
+    })
+    .unwrap();
+    let Some(ByRing::Standard(held)) = bindings.get(0, 0) else {
+        panic!("the binding of a public plaintext is missing")
+    };
+    assert_eq!(B::to_host_bytes(held.data()), want);
+    assert_eq!(
+        bind_encodings(&module, &declared, &mut ChainBindings::alloc(&chain), |marker, _| {
+            draws(Some(marker), true)
+        }),
+        Err(VHEError::Circuit)
+    );
+
+    let invalid = "invalid replay declaration";
+    let refused = [
+        (event(ColumnEvent::Uniform { base2k, k: 0 }, None, None), invalid),
+        (event(ColumnEvent::Uniform { base2k, k: 0 }, Some(0), None), invalid),
+        (event(ColumnEvent::Uniform { base2k, k: base2k + 1 }, Some(0), None), invalid),
+        (event(ColumnEvent::Uniform { base2k: 63, k: 1 }, Some(0), None), invalid),
+        (event(uniform, Some(1), None), invalid),
+        (
+            ReplayEvent {
+                n: n / 2,
+                ..event(uniform, Some(0), None)
+            },
+            "wrong replay target layout",
+        ),
+    ];
+    for (bad, message) in refused {
+        let bad_plan = plan(vec![bad]);
+        assert_refusal(message, || bad_plan.allocate(&module, &chain, Rounding::Values));
+        if bad.value.is_some() {
+            let mut bindings = ChainBindings::alloc(&chain);
+            assert_eq!(
+                bind_encodings(&module, &bad_plan, &mut bindings, |_, _| {
+                    panic!("an invalid declaration reached the encoder")
+                }),
+                Err(VHEError::Circuit)
+            );
+        }
+    }
 }

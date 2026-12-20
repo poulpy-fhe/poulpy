@@ -132,15 +132,15 @@ Mixed verifier setup reports binding and declaration errors as `VHEError::Circui
 declaration can fail after earlier writes. Discard the bindings on error.
 
 The evaluation keys, the constants and the secret keys are the chain's. A block names those its circuit reads,
-one per operand of that role and none twice (`CircuitChainBlock::keys`, `constants`, `secrets`): a block has only
-the operands it uses, and two blocks read one key wherever it is among their operands. The blocks that name an
+one per operand of that role and none twice (`CircuitChainBlock::with_keys`, `with_constants`, `with_secrets`): a block
+has only the operands it uses, and two blocks read one key wherever it is among their operands. The blocks that name an
 operand agree on its layouts and on whether it is anchored, and every operand of the chain is named. The anchors
 of the chain are its anchored evaluation keys, then its anchored constants, then its secret keys, each in the
 order of the chain: anchors and openings are passed in that order, and `CircuitChain::block_anchors` gives, per
 anchor of a block's circuit, the anchor of the chain it is. What a block names is part of
 `CircuitChain::encoding`, by a digest of which a proof names its chain.
 
-A block has coins or not (`CircuitCoins`, `CircuitChainBlock::coins`). One that has some names a secret key it
+A block has coins or not (`CircuitCoins`, `CircuitChainBlock::with_coins`). One that has some names a secret key it
 reads and a sequence number, both part of the encoding of the chain, and samples a value or has a mask: one
 that samples no value reads the tag alone. Its randomness is
 derived, by a derivation the proof system defines: a public tag from the columns of that secret key, the sequence
@@ -156,8 +156,10 @@ coins constrain nothing.
 ## Sessions
 
 A proof is made by a `ProverSession`, opened on a chain, the prepared circuits of the chain, and the anchors and
-openings of its anchored operands. The session proves the blocks in order and waits only for what the block in
-progress lacks: its values, those the nodes write included, less the ones a wire brings from a block before,
+openings of its anchored operands. Opening runs `assert_session_operands`, then `ProofArena::assert_capacity`, before
+its first write. The former refuses a chain with a secret input on a proof system that is not zero-knowledge, and so
+does `ProverSession::from_data`, which builds every session. The session proves the blocks in order and waits only for
+what the block in progress lacks: its values, those the nodes write included, less the ones a wire brings from a block before,
 the anchored ones, and the columns of the public keys and constants the session already holds. An anchored value
 is never fed: the opening the session was opened with carries its columns. The computation runs once, on the
 arithmetic backend, and a proof system evaluates no circuit. `vhe_session_feed` gives the session one value, column
@@ -180,7 +182,9 @@ from the openings. The session arena query covers any per-session copies of thes
 for, and `ProverSession::pending_accumulators` and `ProverSession::pending_carries` the nodes whose accumulator or
 carry it waits for. A column supplied through a window contributes only its visible coefficients and limbs,
 in logical order. A refused feed leaves the block and its pending columns unchanged.
-Check the backing storage with `assert_column_storage` before recording a borrowed view in the session.
+Before its first write each feed runs, in this order, `assert_module_degree` and `assert_column_storage` on every column
+it borrows, then its `accept*`, which records the feed. The column index is part of the storage check, so an index out of
+range gives the message of the storage check on every proof system.
 `vhe_session_finish` closes it once the last block is complete and writes the proof of the chain, which does not
 depend on the order the values of a block arrived in.
 
@@ -197,6 +201,9 @@ A run of the computation a circuit states leaves a `Trace` beside its operands: 
 order of the values (`Circuit::sampled`), and of each node with a product, in the order of the nodes
 (`Circuit::products`), what the `Rounding` it was allocated with names (`Trace::alloc(module, circuit, kept)`).
 
+A trace records whether the last run into it finished. Derivation refuses, before any write, a trace left by a run that
+unwound or by a replay refused once it started, and a run or a replay that finishes clears the refusal.
+
 | `kept` | Per node with a product | Feeds a session that waits for |
 |---|---|---|
 | `Rounding::Sum` | its raw `VecZnxBig` column and signed offset | accumulators, carries or neither |
@@ -210,7 +217,7 @@ Every remaining internal or sampled value that the session needs is computed on 
 value before it, by the kernel that defines it. A value a kernel reads that the call does not derive and the trace
 does not keep, an input of the block, is given through `read`. Derivation gathers a window of a
 smaller-degree input before including it in the larger ring.
-Overrides use `oep::assert_derive_operands`, `oep::assert_derive_scratch` and
+Overrides use `oep::assert_derive_operands`, which also refuses an unfinished trace, `oep::assert_derive_scratch` and
 `oep::assert_derive_column`. Check each required external column once, retain that view and
 finish validation before feeding anything. `Trace::saved` resolves exact copies and
 `Trace::feed_source` names their sources. `Trace::quotient` exposes the effective carry layout
@@ -237,11 +244,21 @@ generic computation runs on the HAL wrapper when its bounds require only HAL fam
 [`TraceTap`](../src/capture.rs) supplies the requested sum or carry destinations to the kernel.
 For a carry it also lends the trace's own scratch arena. The caller must still supply the
 ordinary operation's scratch. A trace announces a witness only for the current tracked rounding.
-Skipped roundings use the same scratch checks as the base operation. A sum destination must match the operand limb count for IDFT
+When the tap takes a carry, the call is checked as the base checks it on the arena of the tap, then against the plain
+budget of the caller. In every other case the base decides and refuses with its own message. A rounding refused after the
+request leaves the trace as before it. A sum destination must match the operand limb count for IDFT
 and hold at least that many limbs for big normalization, as [`Tap::witness`](../src/capture/backend/mod.rs) specifies.
 
+Under capture a shift accumulation runs the selected plain shift of `B` into an aligned temporary, reports that column
+and accumulates it. `Capturing<B>` therefore accepts exactly the scratch budgets `B` accepts when the shift query of `B`
+covers this composition, as it does on every backend of the workspace. A backend that fuses both accumulations must size
+its query for the composition even if its fused kernels need less
+([`HalVecZnxImpl`](../../poulpy-hal/src/oep/hal_impl.rs)).
+
 `trace_run` takes a caller-supplied schedule of product indices, or `None` for an untracked
-rounding. In every retention mode a tracked logical sum uses offset zero and already includes
+rounding. The tracked indices follow the order of `Circuit::products`, each once, and so do the product roundings of a
+replay plan. `Circuit::new` requires only that a node comes after those it reads, so list independent nodes in the order
+the computation rounds them. In every retention mode a tracked logical sum uses offset zero and already includes
 each term's residual bit shift. A nonzero raw offset must align with every term at the input radix
 and must preserve every contributing limb. For raw sums with signed offsets use
 `Trace::alloc_for_replay` and `replay_run`. Planned replay reserves buffers and checks
@@ -349,6 +366,10 @@ Arithmetic temporaries use `scratch` sized by `<op>_tmp_bytes`. Proof temporarie
 before scratch. Check the requested arena byte count independently of allocator padding
 and check the scratch bytes actually available. Verification sizes both from the verifier's own inputs.
 
+The handles move the `Opening`, `Arena` and `Session` states of a proof system by value, and a move leaves at the old
+place a copy of the bytes a value holds inline, which no `Wipe` reaches. Such a state keeps its secret bytes behind an
+owned allocation, on the heap, in an arena or on a device.
+
 After writing, `vhe_commit` wipes its full queried scratch region and every secret copy in
 the arena on return or unwind. `Opening::data_mut` wipes the old state before lending storage
 for a new opening. A session borrows its arena from opening to closing and wipes its state
@@ -359,7 +380,7 @@ session, including on unwind. The arena also wipes its storage on final drop.
 
 `TransferInto` of `poulpy-hal` moves an `Opening<P>` to another implementation of its proof system, into a
 destination the caller allocated. If a system has host and device implementations, a transfer
-between them must preserve the proofs the destination writes. Wire tag, rounding mode and
+between them must preserve the proofs the destination writes. Wire tag, rounding mode, zero knowledge and
 anchor disclosure must all agree. Proofs and anchors are portable bytes. Prepared circuits
 remain on their original backend.
 
@@ -367,17 +388,21 @@ remain on their original backend.
 
 Implementations sharing a `ProverBackend::WIRE_TAG` are implementations of one proof system: from the same
 circuit, operands and prover randomness they write the same proof and the same anchor, and they agree on
-`ProverBackend::ROUNDING` and `ProverBackend::ANCHOR_DISCLOSURE`. Across proof systems only acceptance is contract: every proof system accepts its
-own proofs of true statements and refuses every proof of a false one.
+`ProverBackend::ROUNDING`, `ProverBackend::ZERO_KNOWLEDGE` and `ProverBackend::ANCHOR_DISCLOSURE`. Across proof
+systems only acceptance is contract: every proof system accepts its own proofs of true statements and refuses every proof of a false one.
 
 A circuit with a secret input needs a proof system with zero knowledge, and so does one with an anchored key or
-constant its owner keeps secret. A proof system that discloses the witness or the columns of an
-anchor is suitable only for testing such statements.
+constant its owner keeps secret. `ProverBackend::ZERO_KNOWLEDGE`, which has no default, declares it, and a session
+refuses a chain with a secret key, a private value or a sampled value on a system without it. An anchored key or constant
+is not refused: whether it is secret is known to its owner alone. A proof system that discloses the witness or the
+columns of an anchor is suitable only for testing such statements, and a transparent one built for tests sets the hidden
+`TRANSPARENT_TEST_SYSTEM` to prove them.
 
 ## Tests
 
 `vhe_backend_test_suite!` registers one proof system, arithmetic backend and ring.
 `vhe_backend_transfer_test_suite!` exercises opening transfers between implementations.
-`vhe_capture_test_suite!` covers arithmetic capture and replay independently of proof backends.
+`vhe_capture_test_suite!` covers capture, the plain forwarders of `Capturing<B>`, replay, the default derivation and the
+mask and carry arithmetic on an arithmetic backend, without a proof backend.
 The shared fixtures compute witnesses with HAL operations and exercise each backend's own
 workspace queries and refusals.

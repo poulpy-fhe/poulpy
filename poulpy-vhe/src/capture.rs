@@ -9,10 +9,17 @@
 //! Capture covers HAL operations. It does not implement core or scheme families. A computation that fuses
 //! several HAL operations can call [`report`] to expose their boundaries and [`Tap::witness`] to obtain
 //! destinations for requested witnesses. Reports must run on the installing thread, in execution order.
+//! A fused rounding follows the protocol of the capturing ones. It asks [`Tap::witness`] once, and refuses a
+//! witness of its caller when the tap takes one. When the tap takes a carry, it checks the call against the arena of
+//! the tap, then the plain budget of its caller, before it writes. When it is refused after asking, it calls
+//! [`Tap::refused`] in a later report, which leaves the tap as before the request.
 //!
 //! A capturing module is a view of a module of `B`, [`Module::reinterpret`], and scratch and prepared operands
 //! are retagged in place ([`ScratchArena::into_backend`](poulpy_hal::layouts::ScratchArena::into_backend) and the
-//! layout-compatibility markers of [`Capturing<B>`]): none is built, copied or prepared again.
+//! layout-compatibility markers of [`Capturing<B>`]): none is built, copied or prepared again. The markers go from
+//! [`Capturing<B>`] to `B` only, as the orphan rule forbids the other direction: allocate, prepare or compute the
+//! wide, transformed and prepared operands of a run on the capturing module, outside capture when they are not part
+//! of the run, and `B` reads them through the markers.
 //!
 //! Operations and queries dispatch to `B`. While a matching tap is active, shift-add and shift-sub expose the
 //! shifted column before accumulating it, and filling all columns reports each fill before drawing the next
@@ -26,7 +33,9 @@
 //! for product normalizations and retains the seeds of sampled values.
 //!
 //! The caller supplies one schedule entry per wide normalization, in execution order. Each entry gives
-//! the index of the corresponding product or `None` if no product is tracked.
+//! the index of the corresponding product or `None` if no product is tracked. The tracked entries name the
+//! products in the order of [`Circuit::products`](crate::layouts::Circuit::products), each once, so a circuit lists
+//! its nodes in the order the computation rounds them.
 //! A replay plan also checks each narrow normalization, decomposition, declaration and map before scratch reuse.
 
 use poulpy_hal::{
@@ -66,7 +75,8 @@ pub struct ReplayEvent {
     pub size: usize,
     /// The value supplied at this boundary, from a verifier encoding or captured storage.
     pub value: Option<usize>,
-    /// The wide sum or carry requested at this boundary.
+    /// The wide sum or carry requested at this boundary. The events of a plan name the products in the order of
+    /// [`Circuit::products`](crate::layouts::Circuit::products), each once.
     pub product: Option<usize>,
 }
 
@@ -80,7 +90,8 @@ impl ReplayEvent {
 
 /// The reporting boundaries of an agreed computation, with final circuit indices.
 /// Declare manual intermediates at [trace allocation](Trace::alloc_for_replay_with_manual).
-/// Only boundaries reported by the live run belong in `events`.
+/// Only boundaries reported by the live run belong in `events`. Its roundings that write a value, wide or narrow,
+/// follow the order of the nodes of the circuit, and its wide roundings name the products in that order.
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct ReplayPlan {
     /// Kernel boundaries in execution order.
@@ -101,9 +112,10 @@ pub struct ChainReplayPlan {
 /// Fills a [`Trace`] from what a run on [`Capturing<BE>`] reports.
 ///
 /// With `rounds[i] = Some(j)`, wide normalization `i` fills the storage of product `j`. A `None` entry
-/// skips that normalization. The tap also keeps each sample's seed in order. It checks the degree,
-/// radix, precision and layout of tracked roundings and samples, and the sampling distribution.
-/// Raw sums may include padding.
+/// skips that normalization. The tracked entries are `Some(0)`, `Some(1)` and so on, in the order of
+/// [`Circuit::products`](crate::layouts::Circuit::products). The tap also keeps each sample's seed in order.
+/// It checks the degree, radix, precision and layout of tracked roundings and samples, and the sampling
+/// distribution. Raw sums may include padding.
 ///
 /// A replay plan records the raw sum layout and signed offset of each normalization.
 /// Without a plan every tracked rounding uses a logical accumulator at offset zero, with
@@ -134,8 +146,8 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
     ///
     /// # Panics
     ///
-    /// If the schedule differs, the module cannot serve a tracked degree or the sampling PRNG,
-    /// or checkpoints still hold the feeds of `trace`.
+    /// If the schedule does not name each product once in the order of the circuit, the module cannot serve a
+    /// tracked degree or the sampling PRNG, or checkpoints still hold the feeds of `trace`.
     pub fn new(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, rounds: &'a [Option<usize>]) -> Self {
         assert!(
             trace.replay.is_none() && rounds.iter().flatten().copied().eq(0..trace.products()),
@@ -146,6 +158,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
     }
 
     fn start(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, rounds: &'a [Option<usize>]) -> Self {
+        trace.start_run();
         trace.constants.reset();
         trace.progress = Progress {
             remaining: rounds.iter().flatten().count(),
@@ -204,6 +217,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
                 && self.trace.progress.requested.is_none(),
             "the run does not take the steps of the traced run"
         );
+        self.trace.finish_run();
     }
 
     /// Checks the next reporting boundary and returns the column to retain, if any.
@@ -369,6 +383,11 @@ where
         .into_witness(rounding)
     }
 
+    fn refused(&mut self, _: &Module<BE>, _: &RoundingShape) {
+        self.trace.progress.requested = None;
+        self.trace.progress.copy_spare = false;
+    }
+
     fn rounded(&mut self, module: &Module<BE>, res: &VecZnxBackendRef<'_, BE, Rg>, res_col: usize) {
         if let Some(product) = self.product() {
             assert_column_storage::<BE, BE::ZnxWord>(res.data(), res.shape(), res_col);
@@ -399,7 +418,7 @@ where
     ) {
         self.trace.assert_prng(module);
         let Noise::CenteredBinomial { eta } = noise else {
-            panic!("unexpected replay noise distribution")
+            panic!("unexpected sampling distribution")
         };
         let index = self.trace.progress.noised;
         if self.replay.is_some() {
@@ -411,7 +430,11 @@ where
             }
             self.trace.progress.cursor += 1;
         } else {
-            let &value = self.trace.sample_values.get(index).expect("unexpected replay sample");
+            let &value = self
+                .trace
+                .sample_values
+                .get(index)
+                .expect("the run samples a value the traced run did not");
             validate::check_sample(&self.trace.circuit, value, (n, size), base2k, k, eta);
         }
         self.trace
@@ -425,6 +448,10 @@ where
 
 /// Executes the caller's HAL computation on the capturing backend of `module`, fills `trace` according to
 /// `rounds` and returns the computation's result. The caller supplies the operands of the agreed circuit.
+///
+/// `rounds` names the products in the order of [`Circuit::products`](crate::layouts::Circuit::products), each once
+/// ([`TraceTap`]). A run that unwinds, or is refused once it started, leaves a trace that
+/// [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) refuses until a run into it finishes.
 ///
 /// # Panics
 ///
@@ -447,7 +474,8 @@ where
 }
 
 /// Runs the agreed computation and records the columns and rounding witnesses named by its replay plan.
-/// Drop any checkpoints holding the feeds of `trace` before replay.
+/// Drop any checkpoints holding the feeds of `trace` before replay. A replay refused once it started leaves a trace
+/// that [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) refuses until a replay finishes.
 ///
 /// # Panics
 ///

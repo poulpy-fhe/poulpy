@@ -573,10 +573,40 @@ backend_test_suite! {
 }
 
 // Capture accepts and refuses what the Rayon variants do, though they need less scratch than their queries.
-#[cfg(feature = "test-capture")]
+#[cfg(feature = "enable-capture-tests")]
 mod vhe {
+    use poulpy_cpu_portable::ChaCha8;
+    use poulpy_hal::{
+        layouts::{ConjugateInvariant, Module, Standard},
+        test_suite::TestParams,
+    };
+    use poulpy_vhe::test_suite::capture::test_capture;
+
     poulpy_vhe::vhe_capture_test_suite!(mod fft, backend = crate::FFT64PortableRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
     poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30PortableRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+
+    // The suites stay below the floor at which a normalization splits: these runs are at the first degree that does.
+    macro_rules! test_capture_split {
+        ($name:ident, $twin:ty) => {
+            #[test]
+            fn $name() {
+                let n = 2 * <$twin as crate::RayonTuning>::NORMALIZE_MIN_TASK;
+                let params = TestParams { size: n, n, base2k: 12 };
+                let module = Module::<$twin>::with_prng::<ChaCha8>(n as u64);
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
+                    .build()
+                    .unwrap()
+                    .install(|| {
+                        assert_eq!(crate::normalize::normalize_tasks::<$twin>(n), 2);
+                        test_capture::<$twin, ChaCha8, Standard>(&params, &module);
+                        test_capture::<$twin, ChaCha8, ConjugateInvariant>(&params, &module);
+                    });
+            }
+        };
+    }
+    test_capture_split!(test_capture_split_fft64, crate::FFT64PortableRayon);
+    test_capture_split!(test_capture_split_ntt4x30, crate::NTT4x30PortableRayon);
 }
 
 #[cfg(feature = "enable-gbfv")]

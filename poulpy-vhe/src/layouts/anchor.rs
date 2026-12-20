@@ -1,8 +1,11 @@
-use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::{
+    fmt,
+    io::{Error, ErrorKind, Read, Result, Write},
+};
 
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 use poulpy_hal::{
-    layouts::{TransferInto, WriterTo},
+    layouts::{ReaderFrom, TransferInto, WriterTo},
     sampling::Distribution,
 };
 
@@ -81,8 +84,8 @@ impl AnchorLaw {
 ///
 /// A stream holds a format marker, the system's wire tag, the digest, the law, a tag then the distribution of a
 /// secret in its nine-byte form, the column count and each column's `n`, `base2k` and `size`, then the payload's
-/// byte count and bytes, integers little-endian.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// byte count and bytes, integers little-endian. Its `Debug` prints the length of the payload, not its bytes.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Anchor {
     /// Wire tag of the proof system that made the anchor, its `ProverBackend::WIRE_TAG`: a handle of another
     /// system refuses the anchor.
@@ -137,15 +140,30 @@ impl Anchor {
     pub fn payload(&self) -> &[u8] {
         &self.payload
     }
+}
 
-    /// Reads an anchor incrementally. Capacity can exceed the number of bytes read.
+impl fmt::Debug for Anchor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Anchor")
+            .field("system", &self.system)
+            .field("digest", &self.digest)
+            .field("law", &self.law)
+            .field("layouts", &self.layouts)
+            .field("payload_len", &self.payload.len())
+            .finish()
+    }
+}
+
+impl ReaderFrom for Anchor {
+    /// Reads an anchor incrementally, and overwrites `self` only once the whole anchor is read. Capacity can exceed
+    /// the number of bytes read.
     ///
     /// # Errors
     ///
     /// `InvalidData` for another format marker, an invalid law or layout, an empty list of columns,
     /// a dimension past `usize` or an overflowing record count. The header is checked before reading
-    /// the payload. A truncated stream returns `UnexpectedEof`.
-    pub fn read_from<R: Read>(reader: &mut R) -> Result<Self> {
+    /// the payload. A truncated stream returns `UnexpectedEof`. `self` is then unchanged.
+    fn read_from<R: Read>(&mut self, reader: &mut R) -> Result<()> {
         if reader.read_u32::<LittleEndian>()? != Self::FORMAT_MARKER {
             return Err(Error::new(ErrorKind::InvalidData, "the stream is not a serialized anchor"));
         }
@@ -165,7 +183,8 @@ impl Anchor {
         })?;
         validate_anchor_law(law, &layouts).map_err(|message| Error::new(ErrorKind::InvalidData, message))?;
         let payload = read_payload(reader, "the serialized anchor is truncated")?;
-        Ok(Self::new(system, digest, law, layouts, payload))
+        *self = Self::new(system, digest, law, layouts, payload);
+        Ok(())
     }
 }
 
@@ -261,6 +280,10 @@ impl<P: VHEOpeningTransferImpl<Dst>, Dst: ProverBackend> TransferInto<Opening<Ds
                 P::ANCHOR_DISCLOSURE as u8 == Dst::ANCHOR_DISCLOSURE as u8,
                 "opening transfer requires matching disclosure"
             );
+            assert!(
+                P::ZERO_KNOWLEDGE == Dst::ZERO_KNOWLEDGE,
+                "opening transfer requires matching zero knowledge"
+            );
         };
         P::vhe_opening_transfer(self, dst)
     }
@@ -298,6 +321,7 @@ mod tests {
     impl ProverBackend for Counting {
         const WIRE_TAG: u32 = 0;
         const ROUNDING: Rounding = Rounding::Values;
+        const ZERO_KNOWLEDGE: bool = false;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -323,6 +347,7 @@ mod tests {
     impl<const DEVICE: bool> ProverBackend for Salted<DEVICE> {
         const WIRE_TAG: u32 = 1;
         const ROUNDING: Rounding = Rounding::Values;
+        const ZERO_KNOWLEDGE: bool = false;
         type Params = ();
         type ProverHandle = ();
         type VerifierHandle = ();
@@ -340,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn test_an_opening_moves_to_another_backend_of_its_system() {
+    fn test_opening_transfer_into() {
         let opening: Opening<Salted<true>> = Opening::from_data(Salt(7));
         let mut res: Opening<Salted<false>> = Opening::from_data(Salt(42));
         assert_eq!(res.data_mut().0, 0);
@@ -349,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn test_an_opening_is_erased_when_overwritten_and_when_dropped() {
+    fn test_opening_wipe_on_overwrite_and_drop() {
         // A commitment writes through its destination.
         let commit = |res: &mut Opening<Counting>| *res = Opening::from_data(CountingOpening);
         let mut opening: Opening<Counting> = Opening::default();
@@ -360,8 +385,19 @@ mod tests {
         assert_eq!(WIPED.load(Ordering::SeqCst), 2);
     }
 
+    /// The anchor `reader` holds, read into a receiver that holds another, which a refused read leaves as it was.
+    fn read_into(reader: &mut &[u8]) -> Result<Anchor> {
+        let before = Anchor::new(9, Digest::from([9; 32]), AnchorLaw::Canonical, vec![], b"before".to_vec());
+        let mut anchor = before.clone();
+        let read = anchor.read_from(reader);
+        if read.is_err() {
+            assert_eq!(anchor, before);
+        }
+        read.map(|()| anchor)
+    }
+
     #[test]
-    fn test_anchor_rejects_invalid_headers_before_the_payload() {
+    fn test_anchor_invalid_header_refusals() {
         let layout = CircuitValueLayout {
             n: 8,
             base2k: 12,
@@ -406,13 +442,13 @@ mod tests {
             }
             stream.extend(0u64.to_le_bytes());
             let mut reader = stream.as_slice();
-            assert_eq!(Anchor::read_from(&mut reader).unwrap_err().kind(), ErrorKind::InvalidData);
+            assert_eq!(read_into(&mut reader).unwrap_err().kind(), ErrorKind::InvalidData);
             assert_eq!(reader, 0u64.to_le_bytes());
         }
     }
 
     #[test]
-    fn test_an_anchor_round_trips_and_a_bad_stream_is_refused() {
+    fn test_anchor_read_from_round_trip_and_refusals() {
         let mut layouts = vec![
             CircuitValueLayout {
                 n: 8,
@@ -430,7 +466,7 @@ mod tests {
         let mut stream = Vec::new();
         anchor.write_to(&mut stream).unwrap();
         let mut reader = stream.as_slice();
-        assert_eq!(Anchor::read_from(&mut reader).unwrap(), anchor);
+        assert_eq!(read_into(&mut reader).unwrap(), anchor);
         assert!(reader.is_empty());
 
         // An anchor to canonical columns is another anchor, and round-trips.
@@ -439,7 +475,7 @@ mod tests {
         assert_ne!(canonical, anchor);
         let mut other = Vec::new();
         canonical.write_to(&mut other).unwrap();
-        assert_eq!(Anchor::read_from(&mut other.as_slice()).unwrap(), canonical);
+        assert_eq!(read_into(&mut other.as_slice()).unwrap(), canonical);
         // A secret of a distribution without a wire form does not write.
         for dist in [
             Distribution::ENCAPSULATED("key"),
@@ -459,39 +495,24 @@ mod tests {
         }
 
         for len in 0..stream.len() {
-            assert_eq!(
-                Anchor::read_from(&mut &stream[..len]).unwrap_err().kind(),
-                ErrorKind::UnexpectedEof
-            );
+            assert_eq!(read_into(&mut &stream[..len]).unwrap_err().kind(), ErrorKind::UnexpectedEof);
         }
         let mut other = stream.clone();
         other[0] ^= 1;
-        assert_eq!(
-            Anchor::read_from(&mut other.as_slice()).unwrap_err().kind(),
-            ErrorKind::InvalidData
-        );
+        assert_eq!(read_into(&mut other.as_slice()).unwrap_err().kind(), ErrorKind::InvalidData);
         // A law, then a distribution, that does not read.
         for at in [40, 41] {
             let mut other = stream.clone();
             other[at] = u8::MAX;
-            assert_eq!(
-                Anchor::read_from(&mut other.as_slice()).unwrap_err().kind(),
-                ErrorKind::InvalidData
-            );
+            assert_eq!(read_into(&mut other.as_slice()).unwrap_err().kind(), ErrorKind::InvalidData);
         }
         // A count past the stream fails on the bytes present.
         let mut other = stream[..50].to_vec();
         other.extend(u64::MAX.to_le_bytes());
-        assert_eq!(
-            Anchor::read_from(&mut other.as_slice()).unwrap_err().kind(),
-            ErrorKind::InvalidData
-        );
+        assert_eq!(read_into(&mut other.as_slice()).unwrap_err().kind(), ErrorKind::InvalidData);
         let mut other = stream[..50].to_vec();
         other.extend((u64::MAX / 24).to_le_bytes());
         other.extend(b"short");
-        assert_eq!(
-            Anchor::read_from(&mut other.as_slice()).unwrap_err().kind(),
-            ErrorKind::UnexpectedEof
-        );
+        assert_eq!(read_into(&mut other.as_slice()).unwrap_err().kind(), ErrorKind::UnexpectedEof);
     }
 }
