@@ -2,6 +2,7 @@ use poulpy_core::layouts::prepared::GGLWEPreparedToBackendRef;
 use poulpy_core::{
     GLWEFill, GLWEKeyswitch,
     api::GGLWEPreparedFactory,
+    gglwe_product_accumulation_output_size,
     layouts::{
         Base2K, Degree, Dnum, GGLWEAlloc, GGLWELayout, GLWEAlloc, GLWELayout, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
         k_digit_of,
@@ -10,8 +11,11 @@ use poulpy_core::{
 };
 use poulpy_hal::api::ModuleSynchronize;
 use poulpy_hal::{
-    api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxDftAlloc},
-    layouts::{Backend, Module, ScratchOwned, VecZnxDftToBackendMut},
+    api::{
+        ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAlloc, VecZnxDftAlloc, VecZnxIdftNormalize,
+        VecZnxIdftNormalizeTmpBytes,
+    },
+    layouts::{Backend, Module, ScratchOwned, Standard, VecZnx, VecZnxDftOwned, VecZnxDftToBackendMut, VecZnxToBackendMut},
     source::Source,
 };
 
@@ -19,7 +23,7 @@ use std::hint::black_box;
 
 use criterion::{Bencher, measurement::Measurement};
 
-use crate::core::params::{CoreParams, switching_key_dnum_k_aux};
+use crate::core::params::{CoreParams, DFT_SUM_TERMS, KeyswitchDftSumParams, switching_key_dnum_k_aux};
 
 /// The ciphertext and the switching key of the point `cp`.
 fn layouts(cp: &CoreParams) -> (GLWELayout, GGLWELayout) {
@@ -144,5 +148,114 @@ where
         );
         module.synchronize();
         black_box(());
+    });
+}
+
+/// Times a single sum or its overwrite-and-add composition on the same
+/// independent inputs and prepared keys. Both start with an overwrite.
+pub fn runner_glwe_keyswitch_dft_sum<BE, M: Measurement, const COMPOSED: bool>(
+    bencher: &mut Bencher<'_, M>,
+    point: &KeyswitchDftSumParams,
+) where
+    BE: Backend<ZnxWord = i64> + 'static,
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>
+        + GLWEKeyswitch<BE>
+        + GGLWEPreparedFactory<BE>
+        + GLWEFill<BE>
+        + VecZnxDftAlloc<BE>
+        + VecZnxAlloc<BE>
+        + VecZnxIdftNormalize<BE>
+        + VecZnxIdftNormalizeTmpBytes,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let name = if COMPOSED {
+        "glwe_keyswitch_dft_sum_composed"
+    } else {
+        "glwe_keyswitch_dft_sum"
+    };
+    crate::timed::<BE, _, _>(bencher, name, point, || {
+        let key = &point.key;
+        let (n, base2k) = (key.n.as_usize(), key.base2k.as_usize());
+        let module = Module::<BE>::new(n as u64);
+        let input = GLWELayout {
+            n: key.n,
+            base2k: key.base2k,
+            rank: key.rank_in,
+            k: key.max_input_k(),
+        };
+        let raised = GLWELayout {
+            k: TorusPrecision(input.k.0 + key.k_offset.0),
+            rank: key.rank_out,
+            ..input
+        };
+        let size = gglwe_product_accumulation_output_size(&raised, &input, key, DFT_SUM_TERMS, 0);
+        let cols = key.rank_out.as_usize() + 1;
+        let mut source: Source = module.source([0u8; 32]);
+        let inputs: [_; DFT_SUM_TERMS] = std::array::from_fn(|_| {
+            let mut ct = module.glwe_alloc_from_infos(&input);
+            module.glwe_fill_from_source(&mut ct, &mut source);
+            ct
+        });
+        let keys: [_; DFT_SUM_TERMS] = {
+            let mut coeffs = module.gglwe_alloc_from_infos(key);
+            let mut prepare = ScratchOwned::<BE>::alloc(module.gglwe_prepare_tmp_bytes(key));
+            std::array::from_fn(|_| {
+                fill_by_digit(&module, &mut coeffs, 1, &mut source);
+                let mut prepared = module.gglwe_prepared_alloc_from_infos(key);
+                module.gglwe_prepare(&mut prepared, &coeffs, &mut prepare.borrow());
+                prepared
+            })
+        };
+        let mut acc = module.vec_znx_dft_alloc(n, cols, size);
+        let mut scratch = ScratchOwned::<BE>::alloc(
+            module
+                .glwe_keyswitch_dft_sum_tmp_bytes(size, &input, key)
+                .max(module.glwe_keyswitch_dft_tmp_bytes(size, &input, key))
+                .max(module.glwe_keyswitch_dft_add_tmp_bytes(size, &input, key)),
+        );
+        let mut switch = move |composed: bool, module: &Module<BE>, acc: &mut VecZnxDftOwned<BE>| {
+            let views = keys.each_ref().map(|k| k.to_backend_ref());
+            let mut dst = acc.to_backend_mut();
+            if composed {
+                module.glwe_keyswitch_dft(&mut dst, &inputs[0], &views[0], &mut scratch.borrow());
+                for (ct, key) in inputs.iter().zip(&views).skip(1) {
+                    module.glwe_keyswitch_dft_add(&mut dst, ct, key, &mut scratch.borrow());
+                }
+            } else {
+                module.glwe_keyswitch_dft_sum(&mut dst, &inputs.each_ref(), &views.each_ref(), &mut scratch.borrow());
+            }
+            module.synchronize();
+        };
+
+        // Verify all accumulated limbs in the coefficient domain before timing.
+        let mut result = |composed| {
+            switch(composed, &module, &mut acc);
+            let mut out = module.vec_znx_alloc::<Standard>(n, cols, size);
+            let mut scratch = ScratchOwned::<BE>::alloc(module.vec_znx_idft_normalize_tmp_bytes(size, size));
+            for col in 0..cols {
+                module.vec_znx_idft_normalize(
+                    &mut <VecZnx<BE::OwnedBuf, i64> as VecZnxToBackendMut<BE, Standard>>::to_backend_mut(&mut out),
+                    base2k,
+                    size * base2k,
+                    0,
+                    col,
+                    &mut acc.to_backend_mut(),
+                    col,
+                    base2k,
+                    None,
+                    None,
+                    &mut scratch.borrow(),
+                );
+            }
+            module.synchronize();
+            BE::to_host_bytes(out.data())
+        };
+        assert!(
+            result(false) == result(true),
+            "DFT switch sum differs from composition at {point}"
+        );
+        Box::new(move || switch(COMPOSED, &module, &mut acc))
     });
 }

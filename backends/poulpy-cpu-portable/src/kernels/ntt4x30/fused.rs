@@ -9,13 +9,21 @@
 use std::{any::TypeId, mem::size_of};
 
 use bytemuck::{cast_slice, cast_slice_mut};
-use poulpy_core::oep::gglwe_product_digit_output_size;
+use poulpy_core::{
+    layouts::{GGLWEInfos, assert_gglwe_product_fused, assert_gglwe_products_sum, prepared::GGLWEPreparedBackendRef},
+    oep::{
+        GGLWEProductDigitsStridedImpl, MAX_KEYSWITCH_BATCH, gglwe_product_digit_output_size, gglwe_products_sum_derived,
+        gglwe_products_sum_tmp_bytes_derived,
+    },
+    reference::keyswitching::{GGLWEProductDigitsStridedReference, glwe::gglwe_product_limbs},
+};
 use poulpy_hal::{
-    execution::{TaskExecutor, worker_count},
+    api::{HostBufMut, VecZnxDftAutomorphismPlan},
+    execution::{TaskExecutor, scratch_workers_within, worker_count},
     layouts::{
         Backend, CnvDftAccTerm, CnvPVecLBackendRef, CnvPVecRBackendRef, ConjugateInvariant, CrtWord, HostDataMut, HostDataRef,
-        Module, Ring, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef, ZnxView, ZnxViewMut, check_cnv_dft_term,
-        check_cnv_dft_terms, check_degree,
+        Module, Ring, ScratchArena, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef, ZnxView, ZnxViewMut,
+        check_cnv_dft_term, check_cnv_dft_terms, check_degree,
     },
 };
 
@@ -23,7 +31,10 @@ use super::{
     ntt::modq_pow_portable,
     primes::{PrimeSet, PrimeSetCrt4, Primes30},
 };
-use crate::kernels::{RightRead, SendPtr, right_read_ntt, with_thread_buffer};
+use crate::{
+    hal_defaults::take_host_typed,
+    kernels::{RightRead, SendPtr, right_read_ntt, with_thread_buffer},
+};
 
 /// The four primes, one per lane.
 pub const Q_VEC: [u64; 4] = [
@@ -372,8 +383,8 @@ pub unsafe trait FusedKernels {
     fn reconstruct(tmp: &[u64], dst: &mut [i128]);
 
     /// The rank-one gadget product of a single-column input against a key of `rows` rows and two output columns, on a
-    /// shape [`rank_one_fits`] accepts; false, before any write, for the key shapes it does not take. Checks the
-    /// shapes it takes with [`check_rank_one`].
+    /// shape [`rank_one_fits`] accepts, each output stored with what `fold` adds to it; false, before any write, for
+    /// the key shapes it does not take. Checks the shapes it takes with [`check_rank_one`].
     #[allow(clippy::too_many_arguments)]
     fn gadget_rank_one<E: TaskExecutor>(
         n: usize,
@@ -385,29 +396,23 @@ pub unsafe trait FusedKernels {
         src: &[u32],
         key: &[u32],
         out: &mut [u32],
+        fold: &Fold<'_>,
     ) -> bool;
 
-    /// The gadget product of any shape on canonical operands: output `f` sums, for each digit `di` with `f` below
-    /// `digits[2 * di]`, its first `digits[2 * di + 1]` rows, row `r` reading input limb
-    /// `dsize - 1 - di + (r / a_cols) * dsize` of column `r % a_cols` against key column `f + di * cols_out`.
-    /// `workers` holds [`general_worker_words`] per worker. Checks its arguments with [`check_gadget_general`].
-    #[allow(clippy::too_many_arguments)]
+    /// The sum of the gadget products of `terms`, of any shape, on canonical operands: output `f` sums, for each term
+    /// and each of its digits `di` with `f` below `digits[2 * di]`, the digit's first `digits[2 * di + 1]` rows, row
+    /// `r` reading input limb `dsize - 1 - di + (r / a_cols) * dsize` of column `r % a_cols` against key column
+    /// `f + di * cols_out`, and is stored once, with what `fold` adds to it. `workers` holds
+    /// [`general_worker_words`] of the widest term's input limbs per worker. Checks its arguments with
+    /// [`check_gadget_general`].
     fn gadget_general<E: TaskExecutor>(
         n: usize,
         out: &mut [u32],
         res_cols: usize,
         res_size: usize,
-        src: &[u32],
-        a_cols: usize,
-        a_size: usize,
-        dsize: usize,
-        digits: &[u64],
-        key: &[u64],
-        rows: usize,
-        cols_in: usize,
-        cols_out: usize,
-        key_size: usize,
+        terms: &[GadgetTerm<'_>],
         workers: &mut [u64],
+        fold: &Fold<'_>,
     );
 
     /// Limb `k` of `res[res_col]` gets `sum_t a_t (x) b_t` at limb `k`, plus its old value with `ACC`, and 0 past every
@@ -545,6 +550,93 @@ pub fn spans<E: TaskExecutor>(count: usize, task: impl Fn(usize) + Send + Sync) 
     });
 }
 
+/// One gadget product of [`FusedKernels::gadget_general`]: `src`, `a_cols` columns of `a_size` packed limbs, against
+/// `key`, a prepared matrix of `rows` rows of `cols_in` columns, `cols_out` output columns and `key_size` limbs, read
+/// as digits of `dsize` limbs. Each pair in `digits` gives the digit's output reach and row count.
+#[derive(Clone, Copy, Default)]
+pub struct GadgetTerm<'a> {
+    pub src: &'a [u32],
+    pub a_cols: usize,
+    pub a_size: usize,
+    pub dsize: usize,
+    pub digits: &'a [u64],
+    pub key: &'a [u64],
+    pub rows: usize,
+    pub cols_in: usize,
+    pub cols_out: usize,
+    pub key_size: usize,
+}
+
+impl GadgetTerm<'_> {
+    /// The input limbs of the term, every column counted.
+    pub fn input_limbs(&self) -> usize {
+        self.a_cols * self.a_size
+    }
+}
+
+/// Two four-coefficient blocks cover eight consecutive coefficients per task,
+/// keeping adjacent blocks on the same worker while it streams a key.
+pub const SUM_BLOCKS: usize = 2;
+/// Both SIMD widths use 128 bytes per output per block. A 64-output tile covers
+/// two columns of 31 limbs and keeps the sums in half of a 32 KiB L1 data cache.
+pub const SUM_OUTPUTS: usize = 64;
+
+/// Two full producer batches fit in one pass. On 64-bit CPUs 32 descriptors take
+/// 3328 bytes, keeping the table below one 4 KiB stack page.
+pub(crate) const MAX_GADGET_TERMS: usize = 32;
+
+/// Four column descriptors fit in two 64-byte cache lines on 64-bit CPUs.
+const FOLD_ADDENDS: usize = 4;
+
+/// The selected column starts at `data[0]`. Its limbs are `stride` packed words apart.
+#[derive(Clone, Copy)]
+struct Addend<'a> {
+    data: &'a [u32],
+    stride: usize,
+    size: usize,
+}
+
+/// What the gadget kernels add to each output as they store it, as `gglwe_product_fused` composes its product.
+/// All residues are canonical, so one conditional subtraction per addition gives the same sum in either order.
+#[derive(Clone, Copy, Default)]
+pub struct Fold<'a> {
+    /// Include the old value of every output.
+    pub accumulate: bool,
+    limb_words: usize,
+    addends: &'a [Option<Addend<'a>>],
+}
+
+impl Fold<'_> {
+    /// Nothing added to the products.
+    pub const NONE: Fold<'static> = Fold {
+        accumulate: false,
+        limb_words: 0,
+        addends: &[],
+    };
+
+    fn fits(&self, n: usize, res_cols: usize) -> bool {
+        self.addends.is_empty() || (self.addends.len() <= res_cols && n.checked_mul(4) == Some(self.limb_words))
+    }
+
+    /// The preselected column's packed limb for output `f`, if present.
+    #[inline(always)]
+    pub fn addend(&self, res_cols: usize, f: usize) -> Option<&[u32]> {
+        if self.addends.is_empty() {
+            return None;
+        }
+        let (limb, col) = (f / res_cols, f % res_cols);
+        match self.addends.get(col) {
+            Some(Some(x)) if limb < x.size => {
+                let start = limb * x.stride;
+                // SAFETY: the only constructor selects a checked column of a dense vector with
+                // `x.size` limbs. The last limb ends within the validated element view.
+                Some(unsafe { x.data.get_unchecked(start..start + self.limb_words) })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Asserts that `a` and `res` have the degree of `pmat`, and its input and output columns.
 pub fn check_gadget_product<BE: Backend, Rg: Ring>(
     res: &VecZnxDftBackendMut<'_, BE, Rg>,
@@ -559,8 +651,8 @@ pub fn check_gadget_product<BE: Backend, Rg: Ring>(
 
 /// Asserts that [`FusedKernels::gadget_rank_one`] reads and writes within its operands on a shape it takes: a key of
 /// at least `dsize` limbs that covers the outputs past the digits an input of `a_size` limbs leaves absent, as
-/// [`rank_one_fits`] requires, an input of `a_size` limbs, a key of `rows` rows and two output columns, and two
-/// output columns of `res_size` limbs.
+/// [`rank_one_fits`] requires, an input of `a_size` limbs, a key of `rows` rows and two output columns, two output
+/// columns of `res_size` limbs and matching addend columns.
 #[allow(clippy::too_many_arguments)]
 pub fn check_rank_one(
     n: usize,
@@ -572,60 +664,47 @@ pub fn check_rank_one(
     src: &[u32],
     key: &[u32],
     out: &[u32],
+    fold: &Fold<'_>,
 ) {
     assert!(
         dsize <= key_size
             && res_size <= key_size - dsize.saturating_sub(a_size)
             && holds(src.len(), &[4, n, a_size])
             && holds(key.len(), &[8, n, key_size, rows])
-            && holds(out.len(), &[8, n, res_size]),
+            && holds(out.len(), &[8, n, res_size])
+            && fold.fits(n, 2),
         "gadget product: the operands do not hold the rank-one kernel's shape"
     );
 }
 
-/// Asserts that [`FusedKernels::gadget_general`] reads and writes within its operands: slices of the shapes its
-/// arguments state, and for each digit outputs on the key's columns and rows on the key's rows and on the input's
-/// limbs, as [`gadget_product`] plans them.
-#[allow(clippy::too_many_arguments)]
-pub fn check_gadget_general(
-    n: usize,
-    out: &[u32],
-    res_cols: usize,
-    res_size: usize,
-    src: &[u32],
-    a_cols: usize,
-    a_size: usize,
-    dsize: usize,
-    digits: &[u64],
-    key: &[u64],
-    rows: usize,
-    cols_in: usize,
-    cols_out: usize,
-    key_size: usize,
-) {
-    let (nrows, ncols, res_flat) = (
-        words(&[cols_in, rows]),
-        words(&[cols_out, key_size]),
-        words(&[res_cols, res_size]),
-    );
-    let digit_fits = |di: usize, digit: &[u64]| {
-        let (reach, row_end) = ((digit[0] as usize).min(res_flat.unwrap_or(0)), digit[1] as usize);
-        let rows_read = words(&[a_cols, a_size.saturating_add(di) / dsize]);
-        let room = words(&[di, cols_out]).and_then(|first| ncols?.checked_sub(first));
-        (reach == 0 || room.is_some_and(|room| reach <= room))
-            && nrows.is_some_and(|nrows| row_end <= nrows)
-            && rows_read.is_some_and(|rows_read| row_end <= rows_read)
-    };
-    assert!(
-        dsize > 0
-            && n.is_multiple_of(4)
-            && digits.len() == 2 * dsize
-            && holds(src.len(), &[4, n, a_size, a_cols])
+/// Asserts that [`FusedKernels::gadget_general`] reads and writes within its operands: outputs of the shape its
+/// arguments state, matching addend columns, and for each term slices of the shapes it states and, for each
+/// digit, outputs within the key's columns and rows within both the key and input.
+pub fn check_gadget_general(n: usize, out: &[u32], res_cols: usize, res_size: usize, terms: &[GadgetTerm<'_>], fold: &Fold<'_>) {
+    let res_flat = words(&[res_cols, res_size]);
+    let term_fits = |t: &GadgetTerm<'_>| {
+        let (nrows, ncols) = (words(&[t.cols_in, t.rows]), words(&[t.cols_out, t.key_size]));
+        let digit_fits = |di: usize, digit: &[u64]| {
+            let (reach, row_end) = ((digit[0] as usize).min(res_flat.unwrap_or(0)), digit[1] as usize);
+            let rows_read = words(&[t.a_cols, t.a_size.saturating_add(di) / t.dsize]);
+            let room = words(&[di, t.cols_out]).and_then(|first| ncols?.checked_sub(first));
+            (reach == 0 || room.is_some_and(|room| reach <= room))
+                && nrows.is_some_and(|nrows| row_end <= nrows)
+                && rows_read.is_some_and(|rows_read| row_end <= rows_read)
+        };
+        t.dsize > 0
+            && t.dsize.checked_mul(2) == Some(t.digits.len())
+            && holds(t.src.len(), &[4, n, t.a_size, t.a_cols])
             && ncols
                 .zip(nrows)
-                .is_some_and(|(ncols, nrows)| holds(key.len(), &[8, n / 4, ncols, nrows]))
+                .is_some_and(|(ncols, nrows)| holds(t.key.len(), &[8, n / 4, ncols, nrows]))
+            && t.digits.chunks_exact(2).enumerate().all(|(di, digit)| digit_fits(di, digit))
+    };
+    assert!(
+        n.is_multiple_of(4)
             && res_flat.is_some_and(|res_flat| holds(out.len(), &[4, n, res_flat]))
-            && digits.chunks_exact(2).enumerate().all(|(di, digit)| digit_fits(di, digit)),
+            && fold.fits(n, res_cols)
+            && terms.iter().all(term_fits),
         "gadget product: the operands do not hold the general kernel's shape"
     );
 }
@@ -663,22 +742,30 @@ pub fn check_dense(
 }
 
 /// Words one worker of [`FusedKernels::gadget_general`] holds: the four-lane inputs of a block of four coefficients,
-/// one per input limb.
-pub fn general_worker_words(a_cols: usize, a_size: usize) -> usize {
-    a_cols
-        .checked_mul(a_size)
-        .and_then(|limbs| limbs.checked_mul(16))
+/// one per input limb of the widest term. Terms reuse the same storage.
+pub fn general_worker_words(input_limbs: usize) -> usize {
+    input_limbs
+        .checked_mul(16)
         .expect("gadget product: scratch size overflows usize")
         .max(16)
 }
 
-/// Scratch bytes of [`gadget_product`] on `workers` workers: two bounds per digit, then each worker's inputs.
-pub fn gadget_product_tmp_bytes(a_cols: usize, a_size: usize, dsize: usize, workers: usize) -> usize {
+/// Scratch bytes of [`gadget_products`] on `workers` workers. `input_limbs` counts the widest input, all columns
+/// included. `digits` is the largest sum of digit counts in any pass of up to [`MAX_GADGET_TERMS`] terms.
+pub(crate) fn gadget_products_tmp_bytes(input_limbs: usize, digits: usize, workers: usize) -> usize {
     workers
-        .checked_mul(general_worker_words(a_cols, a_size))
-        .and_then(|words| words.checked_add(dsize.checked_mul(2)?))
+        .checked_mul(general_worker_words(input_limbs))
+        .and_then(|words| words.checked_add(digits.checked_mul(2)?))
         .and_then(|words| words.checked_mul(size_of::<u64>()))
         .expect("gadget product: scratch size overflows usize")
+}
+
+/// Scratch bytes of [`gadget_product`] on `workers` workers.
+pub fn gadget_product_tmp_bytes(a_cols: usize, a_size: usize, dsize: usize, workers: usize) -> usize {
+    let input_limbs = a_cols
+        .checked_mul(a_size)
+        .expect("gadget product: scratch size overflows usize");
+    gadget_products_tmp_bytes(input_limbs, dsize, workers)
 }
 
 /// Whether the rank-one kernel reproduces the reference on this shape: every digit present in an input of `a_size`
@@ -696,15 +783,17 @@ pub fn rank_one_fits(n: usize, dsize: usize, a_size: usize, key_size: usize, res
         })
 }
 
-/// `gglwe_product_digits_strided` through [`FusedKernels::gadget_rank_one`] for the rank-one shapes it takes, else
-/// through [`FusedKernels::gadget_general`] on `tmp`, of [`gadget_product_tmp_bytes`]. Refuses `dsize == 0`, then the
-/// shapes [`check_gadget_product`] refuses, before any write.
+/// `gglwe_product_digits_strided` over the first `product_size` limbs of `res`, each output stored with what `fold`
+/// adds to it, and the limbs past them zeroed, or kept with `fold.accumulate`.
+#[allow(clippy::too_many_arguments)]
 pub fn gadget_product<K, E, Rg, BE>(
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    product_size: usize,
     a: &VecZnxDftBackendRef<'_, BE, Rg>,
     dsize: usize,
     product_limbs: usize,
     pmat: &VmpPMatBackendRef<'_, BE, Rg>,
+    fold: &Fold<'_>,
     tmp: &mut [u64],
 ) where
     K: FusedKernels,
@@ -714,49 +803,455 @@ pub fn gadget_product<K, E, Rg, BE>(
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    assert_ne!(dsize, 0);
-    check_gadget_product(res, a, pmat);
-    let n = res.n();
-    let (rows, a_size, key_size, res_size) = (pmat.rows(), a.size(), pmat.size(), res.size());
-    let (res_cols, a_cols) = (res.cols(), a.cols());
-    let (cols_in, cols_out) = (pmat.cols_in(), pmat.cols_out());
-    let src: &[u32] = cast_slice(a.raw());
-    let key: &[u32] = cast_slice(pmat.raw());
-    let out: &mut [u32] = cast_slice_mut(res.raw_mut());
-    if cols_out == 2
-        && cols_in == 1
-        && rank_one_fits(n, dsize, a_size, key_size, res_size, product_limbs)
-        && K::gadget_rank_one::<E>(n, rows, dsize, a_size, key_size, res_size, src, key, out)
-    {
-        return;
+    gadget_products::<K, E, Rg, BE>(res, product_size, 1, |_| (a, dsize, product_limbs, pmat), fold, tmp)
+}
+
+// Read the single product or the two lists of the sum directly, without collecting descriptors.
+type GadgetInput<'r, 'a, 'k, BE, Rg> = (
+    &'r VecZnxDftBackendRef<'a, BE, Rg>,
+    usize,
+    usize,
+    &'r VmpPMatBackendRef<'k, BE, Rg>,
+);
+
+/// Sum `count` products in passes, applying the fold only once. Before any store,
+/// check the operand shapes and the widest input and digit table over all passes.
+pub(crate) fn gadget_products<'r, 'a: 'r, 'k: 'r, K, E, Rg, BE>(
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    product_size: usize,
+    count: usize,
+    input: impl Fn(usize) -> GadgetInput<'r, 'a, 'k, BE, Rg>,
+    fold: &Fold<'_>,
+    tmp: &mut [u64],
+) where
+    K: FusedKernels,
+    E: TaskExecutor,
+    Rg: Ring,
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64> + 'a + 'k,
+    for<'a0> BE::BufRef<'a0>: HostDataRef,
+    for<'a0> BE::BufMut<'a0>: HostDataMut,
+{
+    assert!(count > 0, "gadget product: no inputs");
+    let (mut widest, mut digits, mut pass_digits) = (0, 0, 0usize);
+    for i in 0..count {
+        let (a, dsize, _, pmat) = input(i);
+        assert_ne!(dsize, 0);
+        check_gadget_product(res, a, pmat);
+        // The first pass opens every one of its views before storing. Check the later passes' views now too.
+        if i >= MAX_GADGET_TERMS {
+            let _ = a.raw();
+            let _: &[u64] = cast_slice(pmat.raw());
+        }
+        if i.is_multiple_of(MAX_GADGET_TERMS) {
+            pass_digits = 0;
+        }
+        pass_digits = pass_digits
+            .checked_add(dsize)
+            .expect("gadget product: scratch size overflows usize");
+        digits = digits.max(pass_digits);
+        widest = widest.max(
+            a.cols()
+                .checked_mul(a.size())
+                .expect("gadget product: scratch size overflows usize"),
+        );
     }
-    assert!(tmp.len() >= 2 * dsize, "gadget product: scratch below its query");
-    let (digits, workers) = tmp.split_at_mut(2 * dsize);
-    let (nrows, ncols) = (cols_in * rows, cols_out * key_size);
-    // Per digit: the output columns it reaches and the rows it reads.
-    for (di, digit) in digits.chunks_exact_mut(2).enumerate() {
-        let digit_limbs = ((a_size + di) / dsize).min(rows);
-        let active = gglwe_product_digit_output_size(res_size, key_size, dsize, di, product_limbs);
-        digit[0] = ncols.saturating_sub(di * cols_out).min(res_cols * active) as u64;
-        digit[1] = (a_cols * digit_limbs).min(nrows) as u64;
+    assert!(product_size <= res.size(), "gadget product: a product past res");
+    let (n, res_cols, res_size) = (res.n(), res.cols(), product_size);
+    let out_words = words(&[4, n, res_cols, product_size]).expect("gadget product: output size overflows usize");
+    let (out, rest) = cast_slice_mut::<_, u32>(res.raw_mut()).split_at_mut(out_words);
+    let rank_one = count == 1 && {
+        let (a, dsize, product_limbs, pmat) = input(0);
+        pmat.cols_out() == 2
+            && pmat.cols_in() == 1
+            && rank_one_fits(n, dsize, a.size(), pmat.size(), res_size, product_limbs)
+            && K::gadget_rank_one::<E>(
+                n,
+                pmat.rows(),
+                dsize,
+                a.size(),
+                pmat.size(),
+                res_size,
+                cast_slice(a.raw()),
+                cast_slice(pmat.raw()),
+                out,
+                fold,
+            )
+    };
+    if !rank_one {
+        // A later pass may need a wider worker than the first. Check all passes before the first store.
+        let needed = gadget_products_tmp_bytes(widest, digits, 1) / size_of::<u64>();
+        assert!(tmp.len() >= needed, "gadget product: scratch below its query");
+        let (tables, workers) = tmp.split_at_mut(2 * digits);
+        for start in (0..count).step_by(MAX_GADGET_TERMS) {
+            let mut digits = &mut *tables;
+            let mut terms = [GadgetTerm::default(); MAX_GADGET_TERMS];
+            let terms = &mut terms[..(count - start).min(MAX_GADGET_TERMS)];
+            for (i, term) in terms.iter_mut().enumerate() {
+                let (a, dsize, product_limbs, pmat) = input(start + i);
+                let (rows, a_size, key_size) = (pmat.rows(), a.size(), pmat.size());
+                let (cols_in, cols_out) = (pmat.cols_in(), pmat.cols_out());
+                let (nrows, ncols) = (cols_in * rows, cols_out * key_size);
+                let (table, others) = core::mem::take(&mut digits).split_at_mut(2 * dsize);
+                digits = others;
+                // Per digit: the output columns it reaches and the rows it reads.
+                for (di, digit) in table.chunks_exact_mut(2).enumerate() {
+                    let digit_limbs = ((a_size + di) / dsize).min(rows);
+                    let active = gglwe_product_digit_output_size(res_size, key_size, dsize, di, product_limbs);
+                    digit[0] = ncols.saturating_sub(di * cols_out).min(res_cols * active) as u64;
+                    digit[1] = (a.cols() * digit_limbs).min(nrows) as u64;
+                }
+                *term = GadgetTerm {
+                    src: cast_slice(a.raw()),
+                    a_cols: a.cols(),
+                    a_size,
+                    dsize,
+                    digits: table,
+                    key: cast_slice(pmat.raw()),
+                    rows,
+                    cols_in,
+                    cols_out,
+                    key_size,
+                };
+            }
+            // A later pass adds to the outputs of the first, which took the fold.
+            let later = Fold {
+                accumulate: true,
+                ..Fold::NONE
+            };
+            let fold = if start == 0 { fold } else { &later };
+            K::gadget_general::<E>(n, out, res_cols, res_size, terms, workers, fold);
+        }
     }
-    K::gadget_general::<E>(
-        n,
-        out,
-        res_cols,
-        res_size,
-        src,
-        a_cols,
-        a_size,
-        dsize,
-        digits,
-        cast_slice(key),
-        rows,
-        cols_in,
-        cols_out,
-        key_size,
-        workers,
+    if !fold.accumulate {
+        rest.fill(0);
+    }
+}
+
+/// Scratch for one product or one pass, sized for as many workers as fit up to `cap`.
+/// The caller checks the full operation's budget before taking this region.
+pub fn gadget_workspace<'a, BE, E>(
+    a_cols: usize,
+    a_size: usize,
+    digits: usize,
+    cap: usize,
+    scratch: ScratchArena<'a, BE>,
+) -> &'a mut [u64]
+where
+    BE: Backend<ZnxWord = i64> + 'a,
+    BE::BufMut<'a>: HostBufMut<'a>,
+    E: TaskExecutor,
+{
+    let base = gadget_product_tmp_bytes(a_cols, a_size, digits, 0);
+    let per_worker = gadget_product_tmp_bytes(a_cols, a_size, digits, 1) - base;
+    let workers = scratch_workers_within::<E>(cap, per_worker, scratch.available().saturating_sub(base));
+    let words = gadget_product_tmp_bytes(a_cols, a_size, digits, workers) / size_of::<u64>();
+    take_host_typed::<BE, u64>(scratch, words).0
+}
+
+/// Reproduces [`GGLWEProductDigitsStridedReference::gglwe_product_fused_reference`] within its
+/// scratch budget. On stride-one keys with several limbs per digit, [`gadget_product`] folds the
+/// previous output and addends into each store using up to `cap` workers. Calls with an automorphism,
+/// other key layouts or more than four addends use the reference implementation.
+///
+/// # Panics
+///
+/// Refuses the same operands and short scratch as [`assert_gglwe_product_fused`] before writing `res`.
+#[allow(clippy::too_many_arguments)]
+pub fn gglwe_product_fused<K, E, Rg, BE>(
+    module: &Module<BE>,
+    cap: usize,
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    product_size: usize,
+    a: &VecZnxDftBackendRef<'_, BE, Rg>,
+    key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
+    term_count: usize,
+    addends: &[Option<(&VecZnxDftBackendRef<'_, BE, Rg>, usize)>],
+    automorphism: Option<&<Module<BE> as VecZnxDftAutomorphismPlan<BE, Rg>>::Plan>,
+    accumulate: bool,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    K: FusedKernels,
+    E: TaskExecutor,
+    Rg: Ring,
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64>,
+    Module<BE>: GGLWEProductDigitsStridedReference<BE, Rg> + VecZnxDftAutomorphismPlan<BE, Rg>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut + HostBufMut<'a>,
+{
+    if automorphism.is_some() || !joint_key(key) || addends.len() > FOLD_ADDENDS {
+        return module.gglwe_product_fused_reference(
+            res,
+            product_size,
+            a,
+            key,
+            term_count,
+            addends,
+            automorphism,
+            accumulate,
+            scratch,
+        );
+    }
+    assert_gglwe_product_fused(res, product_size, a, key, addends, scratch, || {
+        module.gglwe_product_fused_tmp_bytes_reference(res.size(), product_size, a.size(), key)
+    });
+    let limb_words = res.n().checked_mul(4).expect("gadget product: limb size overflows usize");
+    let mut slots = [None; FOLD_ADDENDS];
+    for (slot, addend) in slots.iter_mut().zip(addends) {
+        if let Some((x, col)) = *addend
+            && x.size() != 0
+        {
+            // The shape check guarantees col < x.cols(). A dense raw view covers
+            // every column of every limb, so it bounds the column offset and stride.
+            let data: &[u32] = cast_slice(x.raw());
+            *slot = Some(Addend {
+                data: &data[col * limb_words..],
+                stride: x.cols() * limb_words,
+                size: x.size(),
+            });
+        }
+    }
+    let fold = Fold {
+        accumulate,
+        limb_words,
+        addends: &slots[..addends.len()],
+    };
+    let dsize = key.dsize().as_usize();
+    let tmp = gadget_workspace::<BE, E>(a.cols(), a.size(), dsize, cap, scratch.borrow());
+    let product_limbs = gglwe_product_limbs(key, term_count);
+    gadget_product::<K, E, Rg, BE>(res, product_size, a, dsize, product_limbs, key.data(), &fold, tmp);
+}
+
+fn joint_key(key: &impl GGLWEInfos) -> bool {
+    key.stride() == 1 && key.dsize().as_usize() >= 2
+}
+
+/// Number of operands the key-switch reference stages together. Keys sent to the default loop need only one.
+pub fn gglwe_products_batch_size(key: &impl GGLWEInfos) -> usize {
+    if joint_key(key) { MAX_KEYSWITCH_BATCH } else { 1 }
+}
+
+fn pass_digits(dsize: usize, count: usize) -> usize {
+    dsize
+        .checked_mul(count.min(MAX_GADGET_TERMS))
+        .expect("gadget product: scratch size overflows usize")
+}
+
+/// Scratch bytes of [`gglwe_products_sum`]. The default composition needs one fused product. On a key the joint
+/// kernel takes, also cover the largest pass's digit tables and one worker's widest input.
+pub fn gglwe_products_sum_tmp_bytes<Rg, BE, K>(
+    module: &Module<BE>,
+    res_size: usize,
+    product_size: usize,
+    a_size: usize,
+    key_infos: &K,
+) -> usize
+where
+    Rg: Ring,
+    BE: GGLWEProductDigitsStridedImpl<Rg>,
+    K: GGLWEInfos,
+{
+    let fallback = gglwe_products_sum_tmp_bytes_derived::<BE, _, Rg>(module, res_size, product_size, a_size, key_infos);
+    if !joint_key(key_infos) {
+        return fallback;
+    }
+    let digits = pass_digits(key_infos.dsize().as_usize(), MAX_GADGET_TERMS);
+    fallback.max(gadget_product_tmp_bytes(key_infos.rank_in().as_usize(), a_size, digits, 1))
+}
+
+/// `gglwe_products_sum` of a fused NTT4x30 backend, reproducing [`gglwe_products_sum_derived`] within
+/// [`gglwe_products_sum_tmp_bytes`]. Stride-one keys of several limbs per digit use bounded
+/// passes over the inputs, on the scratch of up to `cap` workers.
+///
+/// # Panics
+///
+/// Refuses the same operands and short scratch as [`assert_gglwe_products_sum`] before writing `res`.
+#[allow(clippy::too_many_arguments)]
+pub fn gglwe_products_sum<K, E, Rg, BE>(
+    module: &Module<BE>,
+    cap: usize,
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    product_size: usize,
+    a: &[&VecZnxDftBackendRef<'_, BE, Rg>],
+    keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+    term_count: usize,
+    accumulate: bool,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    K: FusedKernels,
+    E: TaskExecutor,
+    Rg: Ring,
+    BE: Backend<DftWord = CrtWord<Primes30, u32>, ZnxWord = i64> + GGLWEProductDigitsStridedImpl<Rg>,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut + HostBufMut<'a>,
+{
+    assert_gglwe_products_sum(module, res, product_size, a, keys, scratch, BE::gglwe_products_sum_tmp_bytes);
+    if !joint_key(keys[0]) {
+        return gglwe_products_sum_derived(module, res, product_size, a, keys, term_count, accumulate, scratch);
+    }
+    let dsize = keys[0].dsize().as_usize();
+    let digits = pass_digits(dsize, a.len());
+    let tmp = gadget_workspace::<BE, E>(a[0].cols(), a[0].size(), digits, cap, scratch.borrow());
+    let product_limbs = gglwe_product_limbs(keys[0], term_count);
+    let fold = Fold {
+        accumulate,
+        ..Fold::NONE
+    };
+    gadget_products::<K, E, Rg, BE>(
+        res,
+        product_size,
+        a.len(),
+        |i| (a[i], dsize, product_limbs, keys[i].data()),
+        &fold,
+        tmp,
     );
+}
+
+/// Bind the interleaved-digit and fused gadget products of a packed NTT4x30 backend.
+/// Serial and parallel backends share the kernel type and differ only in executor and worker cap.
+/// Invoke inside the backend's `GGLWEProductDigitsStridedImpl` block for one ring.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! impl_ntt4x30_gadget_product {
+    ($ring:ty, $kernels:ty, $executor:ty, $cap:expr) => {
+        fn gglwe_product_digits_strided_tmp_bytes(
+            _module: &::poulpy_hal::layouts::Module<Self>,
+            _res_size: usize,
+            a_cols: usize,
+            a_size: usize,
+            dsize: usize,
+            _pmat_rows: usize,
+            _pmat_cols_in: usize,
+            _pmat_cols_out: usize,
+            _pmat_size: usize,
+        ) -> usize {
+            $crate::kernels::ntt4x30::fused::gadget_product_tmp_bytes(
+                a_cols,
+                a_size,
+                dsize,
+                ::poulpy_hal::execution::scratch_workers::<$executor>($cap),
+            )
+        }
+
+        fn gglwe_product_digits_strided(
+            _module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
+            a: &::poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
+            dsize: usize,
+            product_limbs: usize,
+            pmat: &::poulpy_hal::layouts::VmpPMatBackendRef<'_, Self, $ring>,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+        ) {
+            let tmp = $crate::kernels::ntt4x30::fused::gadget_workspace::<Self, $executor>(
+                a.cols(),
+                a.size(),
+                dsize,
+                $cap,
+                scratch.borrow(),
+            );
+            let size = res.size();
+            $crate::kernels::ntt4x30::fused::gadget_product::<$kernels, $executor, $ring, Self>(
+                res,
+                size,
+                a,
+                dsize,
+                product_limbs,
+                pmat,
+                &$crate::kernels::ntt4x30::fused::Fold::NONE,
+                tmp,
+            );
+        }
+
+        fn gglwe_product_fused_tmp_bytes<K>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res_size: usize,
+            product_size: usize,
+            a_size: usize,
+            key_infos: &K,
+        ) -> usize
+        where
+            K: ::poulpy_core::layouts::GGLWEInfos,
+        {
+            <::poulpy_hal::layouts::Module<Self> as ::poulpy_core::reference::keyswitching::GGLWEProductDigitsStridedReference<
+                Self,
+                $ring,
+            >>::gglwe_product_fused_tmp_bytes_reference(module, res_size, product_size, a_size, key_infos)
+        }
+
+        fn gglwe_product_fused(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
+            product_size: usize,
+            a: &::poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
+            key: &::poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>,
+            term_count: usize,
+            addends: &[Option<(&::poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>, usize)>],
+            automorphism: Option<&<Self as ::poulpy_hal::oep::HalVecZnxDftImpl<$ring>>::AutomorphismPlan>,
+            accumulate: bool,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+        ) {
+            $crate::kernels::ntt4x30::fused::gglwe_product_fused::<$kernels, $executor, $ring, Self>(
+                module,
+                $cap,
+                res,
+                product_size,
+                a,
+                key,
+                term_count,
+                addends,
+                automorphism,
+                accumulate,
+                scratch,
+            );
+        }
+
+        fn gglwe_products_batch_size<K: ::poulpy_core::layouts::GGLWEInfos>(key_infos: &K) -> usize {
+            $crate::kernels::ntt4x30::fused::gglwe_products_batch_size(key_infos)
+        }
+
+        fn gglwe_products_sum_tmp_bytes<K>(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res_size: usize,
+            product_size: usize,
+            a_size: usize,
+            key_infos: &K,
+        ) -> usize
+        where
+            K: ::poulpy_core::layouts::GGLWEInfos,
+        {
+            $crate::kernels::ntt4x30::fused::gglwe_products_sum_tmp_bytes::<$ring, Self, K>(
+                module,
+                res_size,
+                product_size,
+                a_size,
+                key_infos,
+            )
+        }
+
+        fn gglwe_products_sum(
+            module: &::poulpy_hal::layouts::Module<Self>,
+            res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
+            product_size: usize,
+            a: &[&::poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>],
+            keys: &[&::poulpy_core::layouts::prepared::GGLWEPreparedBackendRef<'_, Self, $ring>],
+            term_count: usize,
+            accumulate: bool,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
+        ) {
+            $crate::kernels::ntt4x30::fused::gglwe_products_sum::<$kernels, $executor, $ring, Self>(
+                module,
+                $cap,
+                res,
+                product_size,
+                a,
+                keys,
+                term_count,
+                accumulate,
+                scratch,
+            );
+        }
+
+        ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring, without_fused);
+    };
 }
 
 /// Terms of a sum gathered on the stack for one pass of [`FusedKernels::sum`] over the result, about 3 KiB: each

@@ -115,7 +115,8 @@ pub trait BootstrappingLinearKeys<BE: Backend>: GetAutomorphismKey<BE> {
     }
 
     /// Layouts of these keys, against whose scratch query the bootstrap checks its
-    /// arena at entry, or `None`, the default, to leave the arena unchecked.
+    /// arena at entry, or `None`, the default, to leave the arena unchecked. When
+    /// supplied, the first-factor layout must match every requested representative.
     fn keys_layout(&self) -> Option<&BootstrappingKeysLayout> {
         None
     }
@@ -218,6 +219,7 @@ pub struct BootstrappingKeysPrepared<D: Data, BE: Backend> {
     /// Prepared switching keys and secret gap for sparse-secret encapsulation, when enabled.
     pub encapsulation_keys: Option<EncapsulationKeys<GLWESwitchingKeyPrepared<D, BE>>>,
     /// Prepared first-factor keys by the Galois element of their diagonal, possibly none.
+    /// Replacements must preserve the layout recorded at preparation.
     pub first_factor_keys: HashMap<i64, GLWESwitchingKeyPrepared<D, BE>>,
     /// Prepared trace and embedding keys, with EvalMod on the conjugate-invariant ring.
     pub conversion_keys: Option<(GLWECITraceKeyPrepared<D, BE>, GLWECIEmbedKeyPrepared<D, BE>)>,

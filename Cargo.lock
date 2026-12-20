@@ -3487,6 +3487,7 @@ name = "poulpy-ckks"
 version = "0.11.0"
 dependencies = [
  "anyhow",
+ "arrayvec",
  "astro-float-num",
  "bytemuck",
  "dashu-float",
@@ -3504,6 +3505,7 @@ name = "poulpy-core"
 version = "0.11.0"
 dependencies = [
  "anyhow",
+ "arrayvec",
  "bytemuck",
  "byteorder",
  "dashu-float",

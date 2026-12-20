@@ -4,7 +4,7 @@
 //! at the radix the backend's failure model selects: the preset, and the preset
 //! with the keys of power-of-two rotations only
 //! ([`BootstrappingPreset::with_power_of_two_keys`]), labelled by
-//! [`preset_label`](poulpy_ckks::test_suite::presets::preset_label) with a `+pow2` suffix.
+//! [`preset_label`] with a `+pow2` suffix.
 //! Then one benchmark per row of [`replicated_presets`], labelled with its maps, batch, period and output `k`, at
 //! its own radix, on a backend whose model selects at least that radix for every preset of the full layout.
 //! Criterion's name filter selects a preset by its name. The setup, bootstrap call, and precision measurement use
@@ -124,7 +124,7 @@ fn check_precision(backend: &str, id: &str, preset: &BootstrappingPreset, (re, i
 }
 
 /// Exercises every preset at the radix
-/// [`preset_for_backend`](poulpy_ckks::test_suite::presets::preset_for_backend)
+/// [`preset_for_backend`]
 /// selects for `BE`, EvalMod running on the conjugate-invariant ring for the presets
 /// that put it there, then every row of [`replicated_presets`] at its own radix when
 /// that radix is at most each one selected.

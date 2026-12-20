@@ -10,7 +10,10 @@ use poulpy_core::{
 };
 use poulpy_hal::api::ModuleSynchronize;
 use poulpy_hal::{
-    api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxDftAlloc},
+    api::{
+        ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAlloc, VecZnxDftAlloc, VecZnxIdftNormalize,
+        VecZnxIdftNormalizeTmpBytes,
+    },
     layouts::{Backend, Module, ScratchOwned},
 };
 
@@ -22,7 +25,9 @@ use crate::{
     BenchOp, bench_ops, bin_fhe_n,
     core::{
         automorphism, decryption, encryption, external_product, glwe_tensor, keyswitch, operations,
-        params::{CoreParams, default_bench_params_core, default_bench_params_encrypt_pk},
+        params::{
+            CoreParams, default_bench_params_core, default_bench_params_encrypt_pk, default_bench_params_keyswitch_dft_sum,
+        },
     },
 };
 
@@ -190,6 +195,37 @@ where
             runner: keyswitch::runner_glwe_keyswitch_dft_add::<BE, _>,
         },
     ]
+}
+
+/// Sixteen independent switches into one accumulator, in one call or one by one.
+pub fn bench_glwe_keyswitch_dft_sum<BE>(c: &mut Criterion<WallTime>)
+where
+    BE: Backend<ZnxWord = i64> + 'static,
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>
+        + GLWEKeyswitch<BE>
+        + GGLWEPreparedFactory<BE>
+        + GLWEFill<BE>
+        + VecZnxDftAlloc<BE>
+        + VecZnxAlloc<BE>
+        + VecZnxIdftNormalize<BE>
+        + VecZnxIdftNormalizeTmpBytes,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let ops = [
+        BenchOp {
+            layer: "core",
+            name: "glwe_keyswitch_dft_sum",
+            runner: keyswitch::runner_glwe_keyswitch_dft_sum::<BE, WallTime, false>,
+        },
+        BenchOp {
+            layer: "core",
+            name: "glwe_keyswitch_dft_sum_composed",
+            runner: keyswitch::runner_glwe_keyswitch_dft_sum::<BE, WallTime, true>,
+        },
+    ];
+    bench_ops(PhantomData::<BE>, &ops, default_bench_params_keyswitch_dft_sum(), c);
 }
 
 // ── glwe_tensor ──────────────────────────────────────────────────────────────

@@ -1,16 +1,14 @@
 //! Rayon-scheduled wrapper for the AVX-512 NTT4x30 backend.
 
-use std::mem::size_of;
-
-use poulpy_cpu_portable::kernels::ntt4x30::fused;
+use poulpy_core::oep::GGLWEProductDigitsStridedImpl;
+use poulpy_cpu_portable::impl_ntt4x30_gadget_product;
 use poulpy_cpu_rayon::{NTT4x30PortableRayon, RayonTaskExecutor};
 use poulpy_hal::{
     execution::ScratchWorkers,
-    layouts::{ConjugateInvariant, Module, ScratchArena, Standard, VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendRef},
+    layouts::{ConjugateInvariant, Standard},
 };
 
 use super::{NTT4x30Avx512, NTT4x30Avx512Rayon, convolution, vec_znx_dft, vmp};
-use crate::hal_impl::take_host_typed;
 
 poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx512, Standard, drivers, cnv_apply_dft_sum);
 poulpy_cpu_rayon::impl_packed_ntt4x30_base!(NTT4x30Avx512, ConjugateInvariant, drivers, cnv_apply_dft_sum);
@@ -249,58 +247,21 @@ mod backend {
     }
 }
 
-/// Interleaved-digit product of the Rayon backend over one ring, on per-worker scratch.
-macro_rules! impl_digits_strided {
-    ($ring:ty) => {
-        unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<$ring> for NTT4x30Avx512Rayon {
-            fn gglwe_product_digits_strided_tmp_bytes(
-                _module: &Module<Self>,
-                _res_size: usize,
-                a_cols: usize,
-                a_size: usize,
-                dsize: usize,
-                _pmat_rows: usize,
-                _pmat_cols_in: usize,
-                _pmat_cols_out: usize,
-                _pmat_size: usize,
-            ) -> usize {
-                fused::gadget_product_tmp_bytes(
-                    a_cols,
-                    a_size,
-                    dsize,
-                    poulpy_cpu_rayon::workers(<Self as ScratchWorkers>::VMP),
-                )
-            }
-
-            fn gglwe_product_digits_strided(
-                module: &Module<Self>,
-                res: &mut VecZnxDftBackendMut<'_, Self, $ring>,
-                a: &VecZnxDftBackendRef<'_, Self, $ring>,
-                dsize: usize,
-                product_limbs: usize,
-                pmat: &VmpPMatBackendRef<'_, Self, $ring>,
-                scratch: &mut ScratchArena<'_, Self>,
-            ) {
-                let _ = module;
-                let digits = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 0);
-                let per_worker = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, 1) - digits;
-                let workers = poulpy_cpu_rayon::workers_within(
-                    <Self as ScratchWorkers>::VMP,
-                    per_worker,
-                    scratch.available().saturating_sub(digits),
-                );
-                let words = fused::gadget_product_tmp_bytes(a.cols(), a.size(), dsize, workers) / size_of::<u64>();
-                let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), words);
-                fused::gadget_product::<NTT4x30Avx512, RayonTaskExecutor, $ring, Self>(res, a, dsize, product_limbs, pmat, tmp);
-            }
-
-            ::poulpy_core::impl_gglwe_product_digits_strided_reference!($ring);
-        }
-    };
+// SAFETY: the serial kernels and shared checks run over disjoint blocks of coefficients
+// and worker scratch, joined by RayonTaskExecutor before the call returns.
+unsafe impl GGLWEProductDigitsStridedImpl<Standard> for NTT4x30Avx512Rayon {
+    impl_ntt4x30_gadget_product!(Standard, NTT4x30Avx512, RayonTaskExecutor, <Self as ScratchWorkers>::VMP);
 }
 
-impl_digits_strided!(Standard);
-impl_digits_strided!(ConjugateInvariant);
+// SAFETY: the same partition applies to packed residues of the conjugate-invariant ring.
+unsafe impl GGLWEProductDigitsStridedImpl<ConjugateInvariant> for NTT4x30Avx512Rayon {
+    impl_ntt4x30_gadget_product!(
+        ConjugateInvariant,
+        NTT4x30Avx512,
+        RayonTaskExecutor,
+        <Self as ScratchWorkers>::VMP
+    );
+}
 
 /// The caps of [`NTT4x30PortableRayon`], so that the pool sets the workers at run time as it does there.
 impl ScratchWorkers for NTT4x30Avx512Rayon {
