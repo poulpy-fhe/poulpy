@@ -20,6 +20,11 @@ use poulpy_cpu_avx512::FFT64Avx512 as Fft;
 use poulpy_cpu_avx512::NTT3x42Ifma as Ifma;
 use poulpy_cpu_avx512::NTT4x30Avx512 as Ntt;
 
+fn bench_ckks_bootstrapping_ntt_rayon(_c: &mut criterion::Criterion) {
+    #[cfg(feature = "enable-rayon")]
+    bench_ckks_bootstrapping::<poulpy_cpu_avx512::NTT4x30Avx512Rayon>(_c);
+}
+
 fn bench_ckks_bootstrapping_ifma(_c: &mut Criterion) {
     #[cfg(feature = "enable-ifma")]
     bench_ckks_bootstrapping::<Ifma>(_c);
@@ -50,6 +55,7 @@ criterion_group! {
      bench_ckks::<Ntt>,
      bench_libm::<Ntt>,
      bench_ckks_bootstrapping::<Ntt>,
+     bench_ckks_bootstrapping_ntt_rayon,
      bench_hal_ifma,
      bench_ckks_bootstrapping_ifma,
      bench_ckks_bootstrapping_ifma_rayon,

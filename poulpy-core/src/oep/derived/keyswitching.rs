@@ -251,7 +251,10 @@ mod gglwe_product {
     };
 
     use crate::{
-        layouts::{assert_gglwe_product_idft_normalize, prepared::GGLWEPreparedBackendRef},
+        layouts::{
+            GGLWEInfos, GGLWELayout, assert_gglwe_product_idft_normalize, assert_gglwe_products_sum,
+            prepared::GGLWEPreparedBackendRef,
+        },
         oep::GGLWEProductDigitsStridedImpl,
     };
 
@@ -323,5 +326,121 @@ mod gglwe_product {
             );
         }
     }
+
+    /// Scratch of [`gglwe_products_sum_derived`]: that of one [`GGLWEProductDigitsStridedImpl::gglwe_product_fused`],
+    /// whatever the count.
+    #[doc(hidden)]
+    pub fn gglwe_products_sum_tmp_bytes_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, K: GGLWEInfos, Rg: Ring>(
+        module: &Module<BE>,
+        res_size: usize,
+        product_size: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize {
+        BE::gglwe_product_fused_tmp_bytes(module, res_size, product_size, a_size, key_infos)
+    }
+
+    /// [`GGLWEProductDigitsStridedImpl::gglwe_product_fused`] of each term in order, the first storing or adding as
+    /// `accumulate` says and the others adding. A wrapping override checks its full query first, then
+    /// provides [`gglwe_products_sum_tmp_bytes_derived`] here after carving its own workspace.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gglwe_products_sum_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+        module: &Module<BE>,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        product_size: usize,
+        a: &[&VecZnxDftBackendRef<'_, BE, Rg>],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        term_count: usize,
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) {
+        gglwe_products_sum_with_query(
+            module,
+            res,
+            product_size,
+            a,
+            keys,
+            term_count,
+            accumulate,
+            scratch,
+            gglwe_products_sum_tmp_bytes_derived::<BE, _, Rg>,
+        );
+    }
+
+    /// The trait default checks the selected query, even if a backend overrides only that query.
+    /// The exported fallback checks its own budget on the scratch left by the override.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn gglwe_products_sum_with_query<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+        module: &Module<BE>,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        product_size: usize,
+        a: &[&VecZnxDftBackendRef<'_, BE, Rg>],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        term_count: usize,
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, BE>,
+        query: impl FnOnce(&Module<BE>, usize, usize, usize, &GGLWELayout) -> usize,
+    ) {
+        assert_gglwe_products_sum(module, res, product_size, a, keys, scratch, query);
+        for (t, (&a, &key)) in a.iter().zip(keys).enumerate() {
+            BE::gglwe_product_fused(
+                module,
+                res,
+                product_size,
+                a,
+                key,
+                term_count,
+                &[],
+                None,
+                accumulate || t > 0,
+                scratch,
+            );
+        }
+    }
 }
-pub(crate) use gglwe_product::*;
+pub use gglwe_product::*;
+
+mod glwe_sum {
+    use poulpy_hal::layouts::{Module, Ring, ScratchArena, VecZnxDftBackendMut};
+
+    use crate::{
+        layouts::assert_glwe_keyswitch_dft_sum,
+        layouts::{GGLWEInfos, GLWEInfos, GLWEToBackendRef, prepared::GGLWEPreparedBackendRef},
+        oep::GLWEKeyswitchImpl,
+    };
+
+    /// Scratch of [`glwe_keyswitch_dft_sum_derived`]: one switch's.
+    pub(crate) fn glwe_keyswitch_dft_sum_tmp_bytes_derived<BE: GLWEKeyswitchImpl<Rg>, A: GLWEInfos, K: GGLWEInfos, Rg: Ring>(
+        module: &Module<BE>,
+        res_size: usize,
+        a_infos: &A,
+        key_infos: &K,
+    ) -> usize {
+        BE::glwe_keyswitch_dft_tmp_bytes(module, res_size, a_infos, key_infos)
+            .max(BE::glwe_keyswitch_dft_add_tmp_bytes(module, res_size, a_infos, key_infos))
+    }
+
+    /// [`GLWEKeyswitchImpl::glwe_keyswitch_dft`] of the first input unless accumulating and
+    /// [`GLWEKeyswitchImpl::glwe_keyswitch_dft_add`] of each other, every input and the scratch
+    /// checked before the first write.
+    pub(crate) fn glwe_keyswitch_dft_sum_derived<BE: GLWEKeyswitchImpl<Rg>, A, Rg: Ring>(
+        module: &Module<BE>,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        accumulate: bool,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
+    {
+        assert_glwe_keyswitch_dft_sum(module, res, a, keys, scratch, BE::glwe_keyswitch_dft_sum_tmp_bytes);
+        for (t, (&a, &key)) in a.iter().zip(keys).enumerate() {
+            if t == 0 && !accumulate {
+                BE::glwe_keyswitch_dft(module, res, a, key, scratch);
+            } else {
+                BE::glwe_keyswitch_dft_add(module, res, a, key, scratch);
+            }
+        }
+    }
+}
+pub(crate) use glwe_sum::*;

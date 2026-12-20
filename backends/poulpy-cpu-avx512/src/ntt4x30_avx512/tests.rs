@@ -1,5 +1,9 @@
 use std::mem::size_of;
 
+#[cfg(feature = "enable-rayon")]
+use poulpy_core::test_suite::parity::{ParityShapes, test_gglwe_products_sum_parity};
+#[cfg(feature = "enable-rayon")]
+use poulpy_cpu_rayon::__private::rayon::ThreadPoolBuilder;
 use poulpy_hal::{backend_test_suite, cross_backend_test_suite};
 use poulpy_hal::{
     layouts::{Backend, MAX_RING_DEGREE, Module, PrepareHint, Standard},
@@ -13,6 +17,8 @@ use poulpy_hal::{
 };
 
 use crate::NTT4x30Avx512;
+#[cfg(feature = "enable-rayon")]
+use crate::NTT4x30Avx512Rayon;
 
 cross_backend_test_suite! {
     mod vec_znx,
@@ -448,6 +454,37 @@ fn split_parity() {
         1 << 13,
     );
     poulpy_cpu_portable::test_suite::fused::test_fused_split_transform::<NTT4x30Avx512>(params.n);
+}
+
+#[test]
+fn gadget_products_scratch() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gadget_products_scratch(&Module::<NTT4x30Avx512>::new(64));
+}
+
+#[test]
+fn gglwe_products_sum_scratch() {
+    poulpy_cpu_portable::test_suite::fused::test_fused_gglwe_products_sum_scratch(&Module::<NTT4x30Avx512>::new(64));
+    #[cfg(feature = "enable-rayon")]
+    poulpy_cpu_portable::test_suite::fused::test_fused_gglwe_products_sum_scratch(&Module::<crate::NTT4x30Avx512Rayon>::new(64));
+}
+
+#[cfg(feature = "enable-rayon")]
+#[test]
+fn gglwe_products_sum_rayon_scratch_workers() {
+    for threads in [1, 4] {
+        ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+            let serial = Module::<NTT4x30Avx512>::new(256);
+            let parallel = Module::<NTT4x30Avx512Rayon>::new(256);
+            poulpy_cpu_portable::test_suite::fused::test_fused_gglwe_products_sum_workers(&parallel, threads);
+            // Distinct nonzero blocks expose a worker that reads its neighbour's key or input.
+            let params = TestParams {
+                n: 256,
+                size: 256,
+                base2k: 30,
+            };
+            test_gglwe_products_sum_parity::<_, _, Standard>(&params, &ParityShapes::default(), &serial, &parallel);
+        });
+    }
 }
 
 #[test]

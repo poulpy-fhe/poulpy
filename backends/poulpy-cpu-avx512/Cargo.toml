@@ -91,6 +91,11 @@ harness = false
 required-features = ["enable-avx512f"]
 
 [[bench]]
+name = "keyswitch_dft_sum"
+harness = false
+required-features = ["enable-avx512f"]
+
+[[bench]]
 name = "blas_scale"
 harness = false
 required-features = ["enable-avx512f", "enable-blas"]

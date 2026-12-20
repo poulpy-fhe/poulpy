@@ -72,6 +72,65 @@ pub trait GLWEKeyswitch<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
+
+    /// Number of switches the selected backend can combine in one batch for these keys.
+    /// Always between one and [`MAX_KEYSWITCH_BATCH`](crate::oep::MAX_KEYSWITCH_BATCH).
+    /// Producers may use this to bound temporary storage. The sum accepts any positive length.
+    fn glwe_keyswitch_dft_sum_batch_size<K: GGLWEInfos>(&self, key_infos: &K) -> usize;
+
+    /// Scratch for [`Self::glwe_keyswitch_dft_sum`] and [`Self::glwe_keyswitch_dft_sum_add`]
+    /// at `res_size` accumulator limbs.
+    /// Each list shares a logical layout. If inputs have different backing capacities,
+    /// take the maximum query over their `a_infos`. The bound is independent of list length.
+    ///
+    /// # Panics
+    ///
+    /// Panics on incompatible degrees or if the scratch size overflows.
+    fn glwe_keyswitch_dft_sum_tmp_bytes<A, K>(&self, res_size: usize, a_infos: &A, key_infos: &K) -> usize
+    where
+        A: GLWEInfos,
+        K: GGLWEInfos;
+
+    /// Sums the transform-domain products of `a[i]` against `keys[i]` into `res`.
+    /// Overwrites `res` with [`Self::glwe_keyswitch_dft`] of the first pair and adds the
+    /// remaining products as [`Self::glwe_keyswitch_dft_add`] does, bit for bit. Inputs may
+    /// be unnormalized. Add the bodies and normalize once after the last batch.
+    ///
+    /// Size `res` with [`gglwe_product_accumulation_output_size`](crate::gglwe_product_accumulation_output_size)
+    /// for the total number of switches before normalization, across all batches. The caller
+    /// must choose a radix with enough headroom for the accumulated polynomial products
+    /// (up to `rank_in * dnum * dsize` per switch per output limb). See
+    /// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k) for the model and its assumptions.
+    ///
+    /// # Panics
+    ///
+    /// Panics before writing `res` or scratch if the lists are empty or differ in length,
+    /// inputs or keys differ in layout within their list, a pair fails the degree, rank,
+    /// radix or key coverage checks of [`Self::glwe_keyswitch_dft`], or scratch is short.
+    fn glwe_keyswitch_dft_sum<A>(
+        &self,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
+
+    /// Adds each product to `res`, bit for bit as repeated [`Self::glwe_keyswitch_dft_add`].
+    /// Use [`Self::glwe_keyswitch_dft_sum_tmp_bytes`] for scratch. The bounds and preconditions
+    /// of [`Self::glwe_keyswitch_dft_sum`] apply, counting the products already in `res` too.
+    ///
+    /// # Panics
+    ///
+    /// Refuses the same inputs as [`Self::glwe_keyswitch_dft_sum`] before any write.
+    fn glwe_keyswitch_dft_sum_add<A>(
+        &self,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        a: &[&A],
+        keys: &[&GGLWEPreparedBackendRef<'_, BE, Rg>],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        A: GLWEToBackendRef<BE, Rg> + GLWEInfos;
 }
 
 pub trait GGLWEKeyswitch<BE: Backend, Rg: Ring = Standard> {
