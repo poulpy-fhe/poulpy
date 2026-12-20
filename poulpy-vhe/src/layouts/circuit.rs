@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, marker::PhantomData, sync::Arc};
+use std::{collections::BTreeMap, marker::PhantomData, panic::panic_any, sync::Arc};
 
 use dashu_int::{UBig, ops::BitTest};
 use poulpy_hal::{
@@ -20,12 +20,21 @@ impl CircuitValueLayout {
         self.size.checked_mul(self.base2k).is_some_and(|bits| k <= bits)
     }
 
-    pub(super) fn assert_valid(self) {
+    pub(super) fn validate(self) -> Result<(), &'static str> {
         let Self { n, base2k, size } = self;
-        assert!(n.is_power_of_two(), "a circuit value's degree is not a power of two");
-        assert!(n <= MAX_RING_DEGREE as usize, "circuit value exceeds the maximum ring degree");
-        assert!((1..=62).contains(&base2k), "a circuit value's base2k is outside 1..=62");
-        assert!(size >= 1, "a circuit value has no limb");
+        if !n.is_power_of_two() {
+            return Err("a circuit value's degree is not a power of two");
+        }
+        if n > MAX_RING_DEGREE as usize {
+            return Err("circuit value exceeds the maximum ring degree");
+        }
+        if !(1..=62).contains(&base2k) {
+            return Err("a circuit value's base2k is outside 1..=62");
+        }
+        if size == 0 {
+            return Err("a circuit value has no limb");
+        }
+        Ok(())
     }
 }
 
@@ -334,9 +343,10 @@ pub enum ProofKind {
 ///
 /// The values that are not [`Internal`](CircuitValueKind::Internal) are the columns of the operands of the circuit,
 /// each with a [`CircuitOperandRole`]: its inputs, encrypted or plaintext, its evaluation keys, its constants, its
-/// outputs, its secrets and its noise. A prover feeds a [`ProverSession`](crate::layouts::ProverSession) every
-/// value, an operand's by the index [`column`](Self::column) gives, and a verifier fills an
-/// [`Instance`](crate::layouts::Instance) operand by operand.
+/// outputs, its secrets and its noise. Feed only the current block's
+/// [pending values](crate::layouts::ProverSession::pending), using [`column`](Self::column) for
+/// operand columns. Wires, openings and shared columns the session holds need no feed.
+/// The verifier fills an [`Instance`](crate::layouts::Instance) operand by operand.
 ///
 /// A circuit holds no operand data. Its structure can depend on public inputs,
 /// including the route selected by the ciphertext in an extended blind rotation.
@@ -465,7 +475,9 @@ impl<Rg: Ring> Circuit<Rg> {
         }
         let mut sampling_prng = None;
         for value in &values {
-            value.layout.assert_valid();
+            if let Err(message) = value.layout.validate() {
+                panic_any(message);
+            }
             let base2k = value.layout.base2k;
             match value.kind {
                 CircuitValueKind::Private { k, bound } => {

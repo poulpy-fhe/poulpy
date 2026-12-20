@@ -42,10 +42,10 @@ use crate::{
         VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxBigToBackendRef, VecZnxDftBackendMut,
         VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxInfos, VecZnxToBackendMut, VecZnxToBackendRef,
         VmpPMatBackendRef, ZnxInfos, ZnxWord, assert_normalize_witness, assert_rounding_witness, check_cnv_dft_term,
-        check_cnv_dft_terms, check_degree, mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_ref,
-        rounding_remainder_size, scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref,
-        vec_znx_backend_ref_from_mut, vec_znx_big_backend_ref_from_mut, vec_znx_dft_backend_ref_from_mut,
-        vec_znx_reborrow_backend_mut,
+        check_cnv_dft_terms, check_degree, check_embedded_degree, mat_znx_at_backend_mut_from_mut,
+        mat_znx_at_backend_ref_from_ref, rounding_remainder_size, scalar_znx_as_vec_znx_backend_mut_from_mut,
+        scalar_znx_as_vec_znx_backend_ref_from_ref, vec_znx_backend_ref_from_mut, vec_znx_big_backend_ref_from_mut,
+        vec_znx_dft_backend_ref_from_mut, vec_znx_reborrow_backend_mut,
     },
     oep::{
         HalCnvImpl, HalScalarZnxCIImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl,
@@ -274,6 +274,27 @@ pub fn vec_znx_shift_accumulate<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
     accumulate(&tmp.to_backend_ref());
 }
 
+/// Checks the destination before the shift of `a` is reported or accumulated.
+/// The original view determines whether embedding is allowed, as the temporary is always dense.
+/// Equal-width coefficient windows need no embedding.
+///
+/// # Panics
+///
+/// If the shifted column cannot embed or the destination column is inaccessible.
+#[doc(hidden)]
+pub fn check_shift_accumulator<BE: Backend, Rg: Ring>(
+    res: &VecZnxBackendMut<'_, BE, Rg>,
+    res_col: usize,
+    a: &VecZnxBackendRef<'_, BE, Rg>,
+) {
+    if a.n() != res.n() {
+        assert!(a.shape().is_dense(), "operand degree does not embed into the result degree");
+        check_embedded_degree(res.n(), a.n());
+    }
+    assert!(res_col < res.cols(), "column index out of bounds");
+    BE::check_znx_column::<BE::ZnxWord>(&BE::view_ref_mut(res.data()), res.shape(), res_col);
+}
+
 /// `res += a * 2^k`. Sized by [`vec_znx_lsh_tmp_bytes_derived`].
 #[doc(hidden)]
 pub fn vec_znx_lsh_add_derived<BE, Rg: Ring>(
@@ -293,7 +314,10 @@ pub fn vec_znx_lsh_add_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_add_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_add_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 
@@ -316,7 +340,10 @@ pub fn vec_znx_lsh_sub_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_sub_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_sub_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 
@@ -339,7 +366,10 @@ pub fn vec_znx_rsh_add_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_add_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_add_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 
@@ -362,7 +392,10 @@ pub fn vec_znx_rsh_sub_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_sub_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_sub_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 

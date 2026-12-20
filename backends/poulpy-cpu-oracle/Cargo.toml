@@ -18,6 +18,7 @@ enable-mhe = ["dep:poulpy-mhe", "enable-core"]
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
 # Registers the GBFV encoding hooks and every reference family on the oracle backend types.
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv"]
+test-capture = ["dep:poulpy-vhe"]
 
 [dependencies]
 anyhow = {workspace = true, optional = true}
@@ -29,6 +30,7 @@ poulpy-bin-fhe = {workspace = true, optional = true}
 poulpy-mhe = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 poulpy-hal = {workspace = true}
+poulpy-vhe = {workspace = true, optional = true}
 bytemuck = {workspace = true}
 # The PRNGs the oracle instantiates: the official ChaCha8, and Poseidon2 over Goldilocks from Plonky3.
 p3-field = {workspace = true, optional = true}

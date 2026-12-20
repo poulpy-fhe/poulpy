@@ -319,11 +319,14 @@ The arithmetic backend can reconstruct the following values and feed them to the
 | the output of a node with a product, from its sum | `vec_znx_big_normalize` |
 | the carry of a node with a product, from its sum | `vec_znx_big_normalize`, with a witness that takes it |
 | digits | `vec_znx_gadget_decompose` of what the node reads |
-| the output of a node of one term `2^shift * a` | `vec_znx_normalize` of `a`, included first by `vec_znx_switch_ring` when it is of a smaller degree |
+| a `Value` output of a single term `2^shift * a` reading a column or limb window directly, without an automorphism, coefficient selection or rotation | `vec_znx_normalize` of `a`, included first by `vec_znx_switch_ring` when it is of a smaller degree |
 | a sampled value | `vec_znx_add_noise` from its seed |
 
 A value a kernel reads that the call does not derive and the trace does not keep, an input of the block, is given by the caller through `read`.
-When the caller holds an internal value that no single kernel writes, feed it before derivation.
+Feed unsaved `Limbs` results and other internal values that no single kernel writes before derivation.
+Check the [kernel input bounds](../../poulpy-vhe/src/api.rs) when choosing what to retain.
+For example, a full-width constant may be too large for digit decomposition. Retain the digits
+or name their output in the manual list and feed the result computed during the original run.
 For planned replay, declare its circuit index when allocating the trace. For example, if
 value 1 is an unsaved `Limbs` result and a later product uses a shifted sum, keep the
 product's rounding event and signed offset in `plan` and allocate the trace with
@@ -384,20 +387,10 @@ Logical limb `j` is raw limb `j + q` times `2^r`, with zeros outside the raw col
 
 ### Carries
 
-The carry of a node is what its rounding leaves beside its output.
-Write `sum` for the accumulator and `out` for the output. For a node that states an integer, set `out` to zero.
-
-```text
-sum = out + quotient + error      quotient = rnd(sum, k) - out      error = sum - rnd(sum, k)
-```
-
-For each coefficient, the quotient is the integer dropped when the output is reduced modulo 1.
-The error is what the rounding drops below precision `k`, at most `2^-(k + 1)` in magnitude, and a tie goes to the even side.
-
-A carry consists of up to two columns of canonical digits.
-
-- The *quotient* holds the limbs above the output when the sum is made canonical with room above it, at the radix width of the output.
-- The *remainder* holds the error on the limbs from the one containing precision `k` down, at the radix width of the sum. `Circuit::remainder` gives the layout. With `size` limbs in the sum, `l = ceil(k / base2k)` and `R = size - l + 1`, the remainder is `canon(error * 2^(base2k * (l - 1)), base2k, base2k * R, R)`. This distinguishes the two ends of a tie. A node whose rounding drops no bits needs no remainder.
+A carry records the integer quotient above the rounded output and, when precision drops bits,
+the remainder below it. The [circuit definition](../../poulpy-vhe/src/layouts/circuit.rs) specifies
+the digits of both columns and how they distinguish the two ends of a rounding tie.
+`Circuit::remainder` gives the remainder layout.
 
 `Circuit::quotient` sizes the standalone quotient from bounds on the limbs each term reads.
 `CircuitChain::quotient(block, node)` includes the bounds propagated across wires and uses the largest width needed by any use of that circuit in the chain.
@@ -440,7 +433,9 @@ Without a plan the trace learns raw shapes from the run, so a first use can allo
 The trace reuses these buffers and wipes each replaced arena before release.
 
 Supply `rounds` alongside the circuit, with one entry per normalization of a wide sum in execution order.
-Use `Some(i)` for the product at index `i` in `Circuit::products` and `None` for a sum without a product.
+Use `Some(i)` for the product at index `i` in `Circuit::products` and `None` for an untracked rounding.
+Only the current tracked rounding can request a witness. In every retention mode the logical schedule
+takes sums at offset zero, including any residual bit shifts already applied to the terms.
 Use the layouts and input canonicality assumed by the circuit. For signed offsets, supply a `ReplayPlan` to `replay_run`.
 Replay refuses a run that leaves the schedule and records raw sums with their planned signed offsets.
 
@@ -634,9 +629,9 @@ A proof system that proves a part of what a chain may hold calls by name the tes
 - The tap is thread-local. Keep reporting calls on the installing thread. Avoid work-stealing pools during capture, where a reporting task may move to another thread or an unrelated task may run under the tap. Base kernels may parallelize internally.
 - A trace stays in the process that captured it. A backend's `VecZnxBig` limbs have no wire format. Treat an encryption trace as carefully as the key.
 - The session derives values only for the block currently in progress.
-- The derivation covers the nodes a single kernel writes. An internal value of another form, a sum of several terms without a product, a value through an automorphism or a monomial, is fed by hand.
-- An anchor commits to columns at one `base2k`. A key used at two radix widths has two anchors.
-- An anchor binds one operand. Commit each constant of a model separately.
+- Derivation covers the eligible kernels listed above. An internal value of another form, a sum of several terms without a product, a value through an automorphism or a monomial, is fed by hand.
+- Each anchor used in a chain binds one operand, whose columns share one `base2k`. A key used at two radix widths has two anchors. Standalone commitments accept a layout per column.
+- Commit each constant of a model separately.
 - A sampled value uses the centered binomial law. Without coins, the prover chooses the seed and the proof binds the draw to that seed.
 - The coins of a block derive from one secret key it reads. Its masks must be held by the verifier, so no wire can carry one. The verifier must track the sequence numbers it expects.
 - A private value's bound must be below `2^63` in units of its precision.

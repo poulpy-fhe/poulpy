@@ -34,6 +34,7 @@ impl DerivationPlan {
         samples: &[usize],
         saved: &[Option<CircuitValueLayout>],
         kept: Rounding,
+        manual: &[usize],
     ) -> Self {
         let retained = |v: usize| saved.get(v).is_some_and(Option::is_some);
         let private = circuit
@@ -42,6 +43,10 @@ impl DerivationPlan {
             .enumerate()
             .filter_map(|(i, v)| (matches!(v.kind, CircuitValueKind::Private { .. }) && retained(i)).then_some(i))
             .collect();
+        let mut supplied = vec![false; if manual.is_empty() { 0 } else { circuit.values().len() }];
+        for &v in manual {
+            supplied[v] = true;
+        }
         let mut steps = Vec::new();
         let mut slots = Vec::new();
         let mut count = 0;
@@ -66,6 +71,8 @@ impl DerivationPlan {
             }
             let op = if retained(out) {
                 Kernel::Saved
+            } else if supplied.get(out) == Some(&true) {
+                Kernel::Manual
             } else {
                 match kernel(circuit, products.binary_search(&node).ok(), node) {
                     None => Kernel::Manual,

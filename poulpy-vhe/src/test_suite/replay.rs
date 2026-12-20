@@ -710,6 +710,14 @@ where
     };
     for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
         let mut scheduled = Trace::alloc(&m, &c, kept);
+        assert_refusal("the trace sum offset differs from the numeric rounding offset", || {
+            trace_run(&m, &mut scheduled, &[Some(0), Some(1)], |_| {
+                report::<B, Standard, _>(|tap| {
+                    tap.witness(&m, &RoundingShape { res_offset: 1, ..shape });
+                })
+                .unwrap();
+            })
+        });
         for bad in [
             RoundingShape {
                 res_k: base2k - 1,
@@ -1045,17 +1053,6 @@ where
     check_events(vec![ReplayEvent { n: n / 2, ..input(map) }, dest(map)], None);
     for map in [ColumnMap::EmbedCI, ColumnMap::RelativeTrace] {
         check_events(vec![input(map), dest(map)], Some((invalid, invalid)));
-        check_events(vec![input(ColumnMap::Identity), dest(ColumnMap::Identity)], None);
-        check_events(
-            vec![
-                ReplayEvent {
-                    n: n / 2,
-                    ..input(ColumnMap::Identity)
-                },
-                dest(ColumnMap::Identity),
-            ],
-            Some((invalid, invalid)),
-        );
     }
 
     // Each retained value names a value of the circuit, once, at its layout and of its kind.

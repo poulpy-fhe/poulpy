@@ -57,8 +57,29 @@ macro_rules! with_scratch {
 
 const EXTRA: usize = 256;
 
+// Charge the extra bytes in the selected shift so replacing it by its derived body
+// is visible both in the call log and at one byte below the family query.
+macro_rules! metered_shift {
+    ($name:ident, $derived:ident) => {
+        fn $name(
+            m: &Module<Self>,
+            b: usize,
+            k: usize,
+            res: &mut Out<'_>,
+            i: usize,
+            a: &Input<'_>,
+            j: usize,
+            scratch: &mut ScratchArena<'_, Self>,
+        ) {
+            CALLS.with_borrow_mut(|calls| calls.push(stringify!($name)));
+            let (_, mut rest) = scratch.borrow().split_at(EXTRA);
+            poulpy_hal::oep::$derived::<Self, Standard>(m, b, k, res, i, a, j, &mut rest)
+        }
+    };
+}
+
 // SAFETY: all views, handles and scratch use Base's representation. Every required
-// operation forwards unchanged, and the two overridden queries add spare capacity.
+// operation forwards unchanged, and each shift query covers its extra scratch.
 unsafe impl HalVecZnxImpl<Standard> for Meter {
     delegate!(vec_znx_zero(r: &mut Out<'_>, i: usize));
     delegate!(vec_znx_normalize_tmp_bytes() -> usize);
@@ -80,6 +101,9 @@ unsafe impl HalVecZnxImpl<Standard> for Meter {
     delegate!(vec_znx_copy(r: &mut Out<'_>, i: usize, a: &Input<'_>, j: usize));
     delegate!(vec_znx_fill_uniform_source(b: usize, k: usize, r: &mut Out<'_>, i: usize, source: &mut Source));
     delegate!(vec_znx_add_noise(b: usize, k: usize, r: &mut Out<'_>, i: usize, noise: Noise, seed: &PrivateSeed));
+
+    metered_shift!(vec_znx_lsh, vec_znx_lsh_derived);
+    metered_shift!(vec_znx_rsh, vec_znx_rsh_derived);
 
     fn vec_znx_lsh_tmp_bytes(m: &Module<Self>, size: usize) -> usize {
         <Base as HalVecZnxImpl<Standard>>::vec_znx_lsh_tmp_bytes(m.reinterpret(), size) + EXTRA
@@ -132,23 +156,23 @@ fn test_tapped_shifts_preserve_queries_and_refuse_as_the_base() {
     a.at_mut(0, 0)[0] = 4;
     let input = vec_znx_backend_ref::<Meter, Standard>(&a);
     type Shift = fn(&Module<C>, usize, usize, &mut Out<'_>, usize, &Input<'_>, usize, &mut ScratchArena<'_, C>);
-    for (shift, bytes, accumulate, expected) in [
-        (C::vec_znx_lsh_add as Shift, lhs, "vec_znx_add_assign", 8),
-        (C::vec_znx_lsh_sub, lhs, "vec_znx_sub_assign", -8),
-        (C::vec_znx_rsh_add, rhs, "vec_znx_add_assign", 2),
-        (C::vec_znx_rsh_sub, rhs, "vec_znx_sub_assign", -2),
+    for (shift, bytes, selected, accumulate, expected) in [
+        (C::vec_znx_lsh_add as Shift, lhs, "vec_znx_lsh", "vec_znx_add_assign", 25),
+        (C::vec_znx_lsh_sub, lhs, "vec_znx_lsh", "vec_znx_sub_assign", 9),
+        (C::vec_znx_rsh_add, rhs, "vec_znx_rsh", "vec_znx_add_assign", 19),
+        (C::vec_znx_rsh_sub, rhs, "vec_znx_rsh", "vec_znx_sub_assign", 15),
     ] {
-        // The marker's query exceeds what its derived accumulation needs: a tapped run accepts the difference too.
-        // A short arena is refused at the temporary, before the shift, and a column out of range after it.
-        for (len, col, error, shifted) in [
-            (bytes - 1, 0, None, true),
-            (bytes - EXTRA - 1, 0, Some("insufficient scratch arena capacity"), false),
-            (bytes, 1, Some("column index out of bounds"), true),
-            (bytes, 0, None, true),
+        let path = [selected, "vec_znx_normalize", accumulate];
+        for (len, col, error, count) in [
+            (bytes - EXTRA - 1, 0, Some("insufficient scratch arena capacity"), 0),
+            (bytes - 1, 0, Some("insufficient scratch arena capacity"), 1),
+            (bytes, 1, Some("column index out of bounds"), 2),
+            (bytes, 0, None, 3),
         ] {
             let mut scratch = ScratchOwned::<C>::alloc(bytes);
             let mut run = |tapped: bool| {
                 let mut r = vec_znx_alloc_zeroed::<Meter, Standard>(16, 1, 1);
+                r.at_mut(0, 0).fill(17);
                 let mut events = Events::default();
                 take_calls();
                 let mut call = || {
@@ -175,14 +199,12 @@ fn test_tapped_shifts_preserve_queries_and_refuse_as_the_base() {
             assert_eq!(refused.as_deref(), error);
             assert_eq!(untapped.as_deref(), error);
             assert_eq!(result, untapped_result);
+            assert_eq!(calls, &path[..count]);
+            assert_eq!(calls, untapped_calls);
             if error.is_some() {
-                // The shift, if any, ran on scratch only: nothing was reported or accumulated.
-                assert_eq!(calls, &["vec_znx_normalize"][..usize::from(shifted)]);
                 assert!(events.is_empty());
-                assert_eq!(result, 0);
+                assert_eq!(result, 17);
             } else {
-                assert_eq!(calls, ["vec_znx_normalize", accumulate]);
-                assert_eq!(calls, untapped_calls);
                 assert_eq!(events, [0]);
                 assert_eq!(result, expected);
             }

@@ -201,6 +201,8 @@ Run them with the matching features.
 cargo test -p poulpy-core
 cargo test -p poulpy-vhe
 cargo test -p poulpy-cpu-portable --features test-capture --lib tests::vhe
+cargo test -p poulpy-cpu-oracle --features test-capture --lib tests::vhe
+cargo test -p poulpy-cpu-rayon --features test-capture --lib vhe
 cargo test -p poulpy-ckks
 cargo test -p poulpy-cpu-portable --features enable-core
 cargo test -p poulpy-cpu-portable --features enable-ckks

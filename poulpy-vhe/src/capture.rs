@@ -16,9 +16,9 @@
 //!
 //! Operations and queries dispatch to `B`. While a matching tap is active, shift-add and shift-sub expose the
 //! shifted column before accumulating it, and filling all columns reports each fill before drawing the next
-//! column. These compositions run the derived HAL bodies on the base normalization, accumulation and single-column
-//! fill, so they refuse what those refuse. Shift queries cover both the base operation and the reporting
-//! composition, even when queried outside capture.
+//! column. Accumulations use the selected shift and accumulation of `B`. Fills use its selected
+//! single-column operation. Shift queries cover both the base operation and the reporting composition,
+//! even when queried outside capture.
 //!
 //! ## The trace of a run
 //!
@@ -106,7 +106,8 @@ pub struct ChainReplayPlan {
 /// Raw sums may include padding.
 ///
 /// A replay plan records the raw sum layout and signed offset of each normalization.
-/// A rounding schedule without a plan uses logical accumulators at offset zero.
+/// Without a plan every tracked rounding uses a logical accumulator at offset zero, with
+/// residual bit shifts already applied to the limbs. This holds for every retention mode.
 ///
 /// The run provides the ordinary scratch required by each operation. For [`Rounding::Carry`] the tap
 /// supplies [`TapWitness::Carry`] with the trace's carry columns and the arena in which the backend
@@ -218,17 +219,15 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
 
     fn check_rounding(&self, product: usize, rounding: &RoundingShape) {
         if self.replay.is_none() {
+            assert!(
+                rounding.res_offset == 0,
+                "the trace sum offset differs from the numeric rounding offset"
+            );
             validate::check_product(
                 &self.trace.circuit,
                 self.trace.product_nodes[product],
                 self.trace.kept(),
                 rounding,
-            );
-        }
-        if self.trace.kept() == Rounding::Sum {
-            assert!(
-                rounding.res_offset == self.trace.sum_offset(product),
-                "the trace sum offset differs from the numeric rounding offset"
             );
         }
     }
@@ -298,7 +297,7 @@ where
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
     fn witnesses(&self) -> bool {
-        self.trace.kept() != Rounding::Values && self.trace.progress.remaining != 0
+        self.trace.kept() != Rounding::Values && self.trace.progress.remaining != 0 && self.product().is_some()
     }
 
     fn constants(&mut self) -> Option<&mut PublicConstants> {

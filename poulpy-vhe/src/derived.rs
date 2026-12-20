@@ -303,7 +303,7 @@ pub fn assert_derive_operands<P: ProverBackend, BE: Backend, Rg: Ring>(
     for &(_, out, op) in &plan.steps {
         assert!(
             !pending(out) || !matches!(op, Kernel::Manual),
-            "an internal value the session waits for has no kernel that derives it"
+            "an internal value must be fed before derivation"
         );
     }
     needs_product || draws || steps || private

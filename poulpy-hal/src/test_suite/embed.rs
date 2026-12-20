@@ -15,7 +15,7 @@ use crate::{
     },
     layouts::{
         Module, Ring, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxBigBackendRef,
-        VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxOwned,
+        VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxOwned, ZnxViewMut,
     },
     source::Source,
     test_suite::{TestBackend, TestParams, download_vec_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref},
@@ -263,6 +263,35 @@ where
                 );
             }
         }
+    }
+
+    // A dense source can divide a result window with a non-power-of-two gap.
+    // Use different impulses in the two embedding slots and check the guard coefficients too.
+    if n >= 16 {
+        let mut input = VecZnxOwned::<i64, Rg>::alloc(4, 2, 1);
+        input.at_mut(0, 0)[1] = 1;
+        input.at_mut(1, 0)[2] = 3;
+        let operands = upload_vec_znx::<BE, Rg>(&input);
+        let a = vec_znx_backend_ref::<BE, Rg>(&operands);
+        for gap in [2, 3] {
+            let mut want = VecZnxOwned::<i64, Rg>::alloc(16, 1, 1);
+            want.at_mut(0, 0).fill(17);
+            let mut have = upload_vec_znx::<BE, Rg>(&want);
+            module.vec_znx_sub(
+                &mut vec_znx_backend_mut::<BE, Rg>(&mut have).window_coeffs(2, 4 * gap),
+                0,
+                &a,
+                0,
+                &a,
+                1,
+            );
+            let expected = &mut want.at_mut(0, 0)[2..2 + 4 * gap];
+            expected.fill(0);
+            expected[gap] = 1;
+            expected[2 * gap] = -3;
+            assert_eq!(download_vec_znx::<BE, Rg>(&have), want, "window embedding gap {gap}");
+        }
+        assert_eq!(download_vec_znx::<BE, Rg>(&operands), input);
     }
 
     // A degree above the destination's is not an embedding and is rejected.

@@ -14,7 +14,7 @@ use poulpy_vhe::{
     Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole,
     CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire, Digest, Instance, Opening,
     Proof, ProofArena, Prover, ProverBackend, ProverCircuitPrepared, ProverSession, Result, Rounding, Trace, VHESessionDerive,
-    Verifier, VerifierCircuitPrepared, VerifierKeys, Wipe,
+    VHESessionFeed, Verifier, VerifierCircuitPrepared, VerifierKeys, Wipe,
     capture::{ColumnEvent, ReplayEvent, ReplayPlan},
     oep::{VHEProofImpl, assert_column_storage, assert_derive_operands, assert_module_degree},
 };
@@ -294,6 +294,77 @@ fn test_derivation_reads_once_checks_before_feeding_and_wipes_on_unwind() {
         if case == "exact" {
             assert_eq!(sess.pending(), [0]);
         }
+    }
+}
+
+#[test]
+fn test_manual_results_for_full_width_constants() {
+    let m = Module::<B>::new(N as u64);
+    let public = val(CircuitValueKind::Public, 1);
+    let internal = val(CircuitValueKind::Internal, 1);
+    let step = |input, out| CircuitNode {
+        terms: vec![CircuitTerm {
+            coeff: 1,
+            shift: 0,
+            rotate: 0,
+            factors: vec![CircuitFactor::new(input)],
+        }],
+        k: 8,
+        out,
+    };
+    let c = Circuit::<Standard>::new(
+        vec![public, public, internal, internal, internal],
+        vec![op(CircuitOperandRole::Input, 0), op(CircuitOperandRole::Constant, 1)],
+        vec![
+            step(0, CircuitOutput::Value(2)),
+            step(1, CircuitOutput::Digits(3)),
+            step(1, CircuitOutput::Value(4)),
+        ],
+    );
+    let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, &c, vec![])]);
+    let pc = ProverCircuitPrepared::<Model>::from_data(c.clone(), Digest::default(), ());
+    let pcs = [&pc];
+    let prover = Prover::<Model>::from_handle(());
+    let plan = ReplayPlan::default();
+    let automatic = Trace::alloc_for_replay(&m, &c, Rounding::Values, &plan);
+    let manual = Trace::alloc_for_block_with_manual(&m, &chain, 0, Rounding::Values, &plan, &[3, 4]);
+    let query = |t| prover.vhe_session_derive_tmp_bytes(&m, &c, t);
+    assert!(query(&manual) < query(&automatic));
+    for word in [127, 1 << 61, -(1 << 61), i64::MAX, i64::MIN] {
+        let mut src = vec_znx_alloc_zeroed::<B, Standard>(N, 3, 1);
+        src.at_mut(1, 0).fill(word);
+        // Both one-limb outputs are the centered low byte.
+        src.at_mut(2, 0).fill(word as i8 as i64);
+        let mut arena = ProofArena::from_data(0, ());
+        let mut session = ProverSession::from_data(&pcs, &chain, &mut arena, Observed::default());
+        let wide = word.unsigned_abs() > 1 << 61;
+        let trace = if wide { &manual } else { &automatic };
+        let need = query(trace);
+        let mut scratch = ScratchOwned::<B>::alloc(need);
+        let mut derive = |session: &mut ProverSession<'_, Model>| {
+            prover.vhe_session_derive(
+                &m,
+                session,
+                trace,
+                &|v| {
+                    assert!(v == 0 || (!wide && v == 1));
+                    Some((vec_znx_backend_ref::<B, Standard>(&src), v))
+                },
+                &mut scratch.arena().split_at(need).0,
+            );
+        };
+        if wide {
+            let before = session.pending();
+            assert!(catch_unwind(AssertUnwindSafe(|| derive(&mut session))).is_err());
+            assert_eq!(session.pending(), before);
+            assert!(session.data().feeds.is_empty());
+            for v in [4, 3] {
+                prover.vhe_session_feed(&m, &mut session, v, &vec_znx_backend_ref::<B, Standard>(&src), 2);
+            }
+        }
+        derive(&mut session);
+        assert_eq!(session.pending(), [0, 1]);
+        assert_eq!(session.data().feeds.len(), 3);
     }
 }
 

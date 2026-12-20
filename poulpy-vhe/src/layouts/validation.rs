@@ -1,3 +1,5 @@
+use std::panic::panic_any;
+
 use poulpy_hal::{
     api::ScratchArenaTakeVecZnx,
     layouts::{
@@ -103,17 +105,24 @@ pub fn proof_header_check<P: ProverBackend, Rg: Ring>(
 /// `vhe_anchor_verify` calls it on the layouts and the law the verifier expects, its own input, before it reads the
 /// anchor.
 pub fn assert_anchor_law(law: AnchorLaw, layouts: &[CircuitValueLayout]) {
-    assert!(!layouts.is_empty(), "an anchor needs at least one column");
+    if let Err(message) = validate_anchor_law(law, layouts) {
+        panic_any(message);
+    }
+}
+
+pub(super) fn validate_anchor_law(law: AnchorLaw, layouts: &[CircuitValueLayout]) -> std::result::Result<(), &'static str> {
+    if layouts.is_empty() {
+        return Err("an anchor needs at least one column");
+    }
     for layout in layouts {
-        layout.assert_valid();
+        layout.validate()?;
     }
     let AnchorLaw::Secret(dist) = law else {
-        return;
+        return Ok(());
     };
-    assert!(
-        layouts.iter().all(|layout| layout.size == 1),
-        "an anchor to a secret is to columns of one limb"
-    );
+    if layouts.iter().any(|layout| layout.size != 1) {
+        return Err("an anchor to a secret is to columns of one limb");
+    }
     for layout in layouts {
         let fits: bool = match dist {
             Distribution::TernaryFixed(weight) | Distribution::BinaryFixed(weight) => weight <= layout.n,
@@ -122,11 +131,11 @@ pub fn assert_anchor_law(law: AnchorLaw, layouts: &[CircuitValueLayout]) {
             Distribution::ZERO => true,
             Distribution::NONE | Distribution::ENCAPSULATED(_) => false,
         };
-        assert!(
-            fits,
-            "an anchor is to a distribution that has no law at the degree of its columns"
-        );
+        if !fits {
+            return Err("an anchor is to a distribution that has no law at the degree of its columns");
+        }
     }
+    Ok(())
 }
 
 /// Refuses an anchor that is not what it is verified as, in this order: of another system ([`VHEError::System`]),

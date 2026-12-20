@@ -17,11 +17,34 @@ use poulpy_vhe::{
 
 use crate::{FFT64Portable, NTT4x30Portable};
 
+use poulpy_vhe::test_suite::proof::test_vhe_arithmetic;
+
 mod derive;
 mod dispatch;
 
 vhe_capture_test_suite!(mod fft, backend = crate::FFT64Portable, prng = crate::ChaCha8, n = 64, base2k = 12);
 vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30Portable, prng = crate::ChaCha8, n = 64, base2k = 12);
+
+#[test]
+fn test_masks_and_carries() {
+    let fft = Module::<FFT64Portable>::new(32);
+    let ntt = Module::<NTT4x30Portable>::new(32);
+    test_vhe_arithmetic::<_, Standard>(&fft, 12);
+    test_vhe_arithmetic::<_, ConjugateInvariant>(&fft, 12);
+    test_vhe_arithmetic::<_, Standard>(&ntt, 12);
+    test_vhe_arithmetic::<_, ConjugateInvariant>(&ntt, 12);
+}
+
+#[test]
+fn test_capture_full_radix() {
+    let params = TestParams {
+        n: 32,
+        size: 32,
+        base2k: 62,
+    };
+    let module = Module::<FFT64Portable>::with_prng::<crate::ChaCha8>(32);
+    poulpy_vhe::test_suite::capture::test_capture::<FFT64Portable, crate::ChaCha8, Standard>(&params, &module);
+}
 
 // Capturing declares compatibility towards its base backend in this direction only.
 macro_rules! check_layout {

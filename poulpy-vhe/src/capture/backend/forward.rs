@@ -6,7 +6,7 @@ use poulpy_hal::layouts::{
     MatZnxBackendMut, MatZnxBackendRef, Module, Ring, RoundingWitness, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena,
     SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef,
     VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxToBackendMut, VmpPMatBackendMut, VmpPMatBackendRef,
-    check_embedded_degree, vec_znx_backend_ref_from_mut,
+    vec_znx_backend_ref_from_mut,
 };
 use poulpy_hal::oep::*;
 use poulpy_hal::prng::{PRNG, PRNGId};
@@ -104,12 +104,9 @@ macro_rules! shift_accumulate {
                 a.n(),
                 res.size(),
                 &mut scratch,
-                |tmp, rest| $shift::<B, Rg>(base, base2k, k, tmp, 0, a, a_col, rest),
+                |tmp, rest| B::$shift(base, base2k, k, tmp, 0, a, a_col, rest),
                 |tmp| {
-                    // The accumulation would refuse after the report: check what it refuses first.
-                    check_embedded_degree(res.n(), tmp.n());
-                    assert!(res_col < res.cols(), "column index out of bounds");
-                    B::check_znx_column::<B::ZnxWord>(&B::view_ref_mut(res.data()), res.shape(), res_col);
+                    check_shift_accumulator::<B, Rg>(res, res_col, a);
                     let res_k = tmp.size().checked_mul(base2k).expect("shift precision overflows usize");
                     let offset = ($offset)(k, a.size(), base2k, res_k);
                     tapped::report_normalized::<B, Rg>(base, tmp, 0, (base2k, res_k, offset), (a.size(), base2k));
@@ -248,20 +245,10 @@ unsafe impl<B: HalVecZnxImpl<Rg> + 'static, Rg: Ring> HalVecZnxImpl<Rg> for Capt
     }
     shift!(vec_znx_lsh, vec_znx_lsh_assign, lsh_normalize_offset);
     shift!(vec_znx_rsh, vec_znx_rsh_assign, rsh_normalize_offset::<B>);
-    shift_accumulate!(vec_znx_lsh_add, vec_znx_lsh_derived, vec_znx_add_assign, lsh_normalize_offset);
-    shift_accumulate!(vec_znx_lsh_sub, vec_znx_lsh_derived, vec_znx_sub_assign, lsh_normalize_offset);
-    shift_accumulate!(
-        vec_znx_rsh_add,
-        vec_znx_rsh_derived,
-        vec_znx_add_assign,
-        rsh_normalize_offset::<B>
-    );
-    shift_accumulate!(
-        vec_znx_rsh_sub,
-        vec_znx_rsh_derived,
-        vec_znx_sub_assign,
-        rsh_normalize_offset::<B>
-    );
+    shift_accumulate!(vec_znx_lsh_add, vec_znx_lsh, vec_znx_add_assign, lsh_normalize_offset);
+    shift_accumulate!(vec_znx_lsh_sub, vec_znx_lsh, vec_znx_sub_assign, lsh_normalize_offset);
+    shift_accumulate!(vec_znx_rsh_add, vec_znx_rsh, vec_znx_add_assign, rsh_normalize_offset::<B>);
+    shift_accumulate!(vec_znx_rsh_sub, vec_znx_rsh, vec_znx_sub_assign, rsh_normalize_offset::<B>);
     fn vec_znx_automorphism(
         module: &Module<Self>,
         k: i64,

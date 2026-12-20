@@ -369,7 +369,7 @@ pub trait Tap<B: Backend, Rg: Ring> {
         }
     }
 
-    /// Whether [`Self::witness`] takes something of a rounding to come. A fused step must supply each
+    /// Whether [`Self::witness`] may take a witness of the next rounding. A fused step must supply each
     /// requested witness in order. When it is `false`, [`Self::witness`] must take nothing: a capturing rounding
     /// does not check the plain budget of its caller before asking it, and refuses a witness taken unannounced.
     fn witnesses(&self) -> bool {

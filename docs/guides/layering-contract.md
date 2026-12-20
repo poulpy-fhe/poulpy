@@ -54,7 +54,7 @@ per family and ring:
   ```
 
   A family whose methods all have default bodies has
-  `impl_<family>_derived_full!`, an empty `unsafe impl`. Each crate has one
+  `impl_<family>_derived_full!`, an empty `unsafe impl`. Each crate with reference families has one
   umbrella, `impl_<crate>_reference_full!`, that expands to its family macros;
   those of poulpy-core and poulpy-ckks cover the families serving both rings
   that their docs list, the backend adding the rest (the scalar-generic CKKS

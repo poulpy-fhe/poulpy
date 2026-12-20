@@ -3,7 +3,7 @@
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::layouts::{
     Backend, CnvPVecL, CnvPVecR, CrtWord, Data, DataView, MatZnx, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx,
-    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat, check_embedded_degree,
+    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     module::handle,
     ntt4x30::{DftColumn, Pmat},
     runtime::{Binding, GpuBuf, GpuMut, GpuRef, GpuRuntime},
-    znx::{CarryColumns, Column, Map, Taken, move_from_temp, permute},
+    znx::{CarryColumns, Column, Map, Taken, gaps, move_from_temp, permute},
 };
 
 type Word = CrtWord<Primes30, u32>;
@@ -378,7 +378,7 @@ pub(crate) fn empty_dft_like(like: &DftColumn) -> DftColumn {
 pub(super) fn check_embedding(res: VecZnxShape, a: VecZnxShape) {
     if a.n() != res.n() {
         assert!(a.is_dense(), "operand degree does not embed into the result degree");
-        check_embedded_degree(res.n(), a.n());
+        gaps(res.n(), a.n(), false);
     }
 }
 
@@ -424,6 +424,13 @@ pub(crate) fn permute_assign<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, re
 #[cfg(test)]
 mod tests {
     use super::{VecZnxShape, column_layout};
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    #[should_panic(expected = "embedding gap exceeds the 32-bit index range")]
+    fn test_empty_operand_checks_embedding_gap_before_binding() {
+        super::check_embedding(VecZnxShape::new(1usize << 32, 1, 0), VecZnxShape::new(1, 1, 0));
+    }
 
     #[test]
     fn test_column_layout_checks_physical_bounds_without_a_device_binding() {

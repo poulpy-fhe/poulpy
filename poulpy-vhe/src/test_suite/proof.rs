@@ -576,6 +576,18 @@ pub fn test_vhe_encryption_proof<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, 
     assert_ne!(digests[0], digests[1], "two chains have one digest");
 }
 
+/// Checks the public mask comparison and the integer carry identities without a proof backend.
+/// Use a module degree of at least 16 and a radix width in `8..=61` for which a product of
+/// two digits at the module degree is exact on `BE`.
+pub fn test_vhe_arithmetic<BE: TestBackend<Rg> + HalVecZnxDftImpl<Rg>, Rg: Ring>(module: &Module<BE>, base2k: usize)
+where
+    Module<BE>: VHETestModule<BE, Rg>,
+{
+    masks_follow_their_tags::<BE, Rg>(module, base2k);
+    carry_holds::<BE, Rg>(module, base2k);
+    quotient_holds_a_sum_at_its_bound::<BE, Rg>(module, base2k);
+}
+
 /// [`vhe_verify_masks_host`] on a chain of three blocks of a circuit of three masks, the second block without coins:
 /// the masks of a block with coins are the draws of its tag, each of them, in the order the circuit states and at
 /// the precisions it states.
@@ -2469,7 +2481,7 @@ pub fn test_vhe_raw_sums<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + HalVecZ
     assert_refusal("replay omits an internal witness", || {
         Trace::alloc_for_replay(module, &manual, Rounding::Sum, &plan)
     });
-    for list in [[1, 1], [0, 1], [1, 2], [1, 3], [1, 5]] {
+    for list in [[1, 1], [0, 1], [1, 2], [1, 5]] {
         assert_refusal("invalid manual replay value", || {
             Trace::alloc_for_replay_with_manual(module, &manual, Rounding::Sum, &plan, &list)
         });
@@ -2506,7 +2518,7 @@ pub fn test_vhe_raw_sums<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + HalVecZ
         let a = || vec_znx_backend_ref::<BE, Rg>(&values[0]);
         for missing in [true, false] {
             let expected = if missing {
-                "an internal value the session waits for has no kernel that derives it"
+                "an internal value must be fed before derivation"
             } else {
                 "a value the derivation reads was not given"
             };
@@ -3275,13 +3287,9 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
             &mut scratch.borrow().split_at(bytes).0,
         );
     };
-    assert_session_refusal(
-        &mut session,
-        "an internal value the session waits for has no kernel that derives it",
-        |s| {
-            derive(s, &mut scratch);
-        },
-    );
+    assert_session_refusal(&mut session, "an internal value must be fed before derivation", |s| {
+        derive(s, &mut scratch);
+    });
     assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
     prover.vhe_session_feed(module, &mut session, L, &read(L), 0);
     derive(&mut session, &mut scratch);
@@ -4283,8 +4291,9 @@ pub fn test_vhe_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, 
     refuse_anchor(ONE_LIMB, law, &[wider]);
 }
 
-/// An opening moved to `Q`, another implementation of the proof system of `P`, each on the host or on a device: a
-/// session of `Q` opened with it and fed the same values writes the proof `P` writes, and `Q` accepts it.
+/// Two implementations of one proof system commit independently to the same columns with the same randomness.
+/// Their serialized anchors agree and each verifier accepts the other's anchor. A session of `Q` opened with
+/// the opening transferred from `P` writes the same proof as `P` when fed the same values, and `Q` accepts it.
 pub fn test_vhe_transfer<P, Q, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     base2k: usize,
@@ -4297,6 +4306,18 @@ pub fn test_vhe_transfer<P, Q, BE: TestBackend<Rg>, Rg: Ring>(
 {
     let parties: Encryption<P, BE, Rg> = Encryption::new(module, base2k, params);
     let Encryption { circuit, anchor, .. } = &parties;
+    let (prover, verifier) = (Prover::<Q>::new(to_params), Verifier::<Q>::new(to_params));
+    let layouts = circuit.anchor_layouts(0);
+    let other = commit(module, &prover, parties.dist, &parties.s, &layouts).0;
+    let (from_bytes, to_bytes) = (serialized(anchor), serialized(&other));
+    assert!(from_bytes == to_bytes, "the two implementations write different anchors");
+    let read = |mut bytes: &[u8]| Anchor::read_from(&mut bytes).expect("a written anchor reads back");
+    assert_eq!(anchor_verify(&verifier, &read(&from_bytes), parties.dist, &layouts), Ok(()));
+    assert_eq!(
+        anchor_verify(&parties.verifier, &read(&to_bytes), parties.dist, &layouts),
+        Ok(())
+    );
+
     let chain: CircuitChain<Rg> = independent(circuit, 1);
     let values: Assignment<BE, Rg> = parties.values(module, base2k, 2);
     let proof: Proof = parties.prove(module, &[&values]);
@@ -4304,7 +4325,6 @@ pub fn test_vhe_transfer<P, Q, BE: TestBackend<Rg>, Rg: Ring>(
     let mut opening: Opening<Q> = Opening::default();
     parties.opening.transfer_into(&mut opening);
 
-    let (prover, verifier) = (Prover::<Q>::new(to_params), Verifier::<Q>::new(to_params));
     let prover_circuit: ProverCircuitPrepared<Q, Rg> = prover.vhe_prover_circuit_prepare(circuit);
     let verifier_circuit: VerifierCircuitPrepared<Q, Rg> = verifier.vhe_verifier_circuit_prepare(circuit);
     let moved: Proof = prove(

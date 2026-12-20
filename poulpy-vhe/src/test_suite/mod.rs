@@ -146,6 +146,7 @@ impl<P, BE: Backend, Rg: Ring> VHETestProver<BE, Rg> for P where
 /// Runs replay and both rings of capture. Capture covers the module degree `$n` and
 /// twice the minimum backend degree when these differ.
 /// Use a module degree of at least twice the minimum backend degree and a radix width in `8..=62`.
+/// The transform must round-trip signed digits of up to `min(base2k, 12)` bits at the selected degrees.
 /// Use qualified paths for arguments resolved inside the generated module.
 #[macro_export]
 macro_rules! vhe_capture_test_suite {

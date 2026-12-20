@@ -10,6 +10,7 @@ use crate::{
     layouts::{
         CircuitValueLayout, Digest, ProverBackend, Wipe,
         proof::{read_digest, read_payload, read_records},
+        validation::validate_anchor_law,
     },
     oep::VHEOpeningTransferImpl,
 };
@@ -38,14 +39,6 @@ pub enum AnchorLaw {
 }
 
 impl AnchorLaw {
-    /// Fails for a law without a wire form: a secret of a distribution that has none.
-    fn validate_wire(&self) -> Result<()> {
-        match self {
-            Self::Secret(dist) => dist.validate_wire(),
-            Self::Canonical => Ok(()),
-        }
-    }
-
     /// Writes the law: a tag, zero for a secret and one for canonical columns, then the distribution of a secret in
     /// its nine-byte form.
     fn write_to<W: Write>(&self, writer: &mut W) -> Result<()> {
@@ -149,8 +142,9 @@ impl Anchor {
     ///
     /// # Errors
     ///
-    /// `InvalidData` for another format marker, an unreadable law, a dimension past `usize` or an overflowing record count,
-    /// `UnexpectedEof` for a truncated stream.
+    /// `InvalidData` for another format marker, an invalid law or layout, an empty list of columns,
+    /// a dimension past `usize` or an overflowing record count. The header is checked before reading
+    /// the payload. A truncated stream returns `UnexpectedEof`.
     pub fn read_from<R: Read>(reader: &mut R) -> Result<Self> {
         if reader.read_u32::<LittleEndian>()? != Self::FORMAT_MARKER {
             return Err(Error::new(ErrorKind::InvalidData, "the stream is not a serialized anchor"));
@@ -169,6 +163,7 @@ impl Anchor {
                 size: dimension(&layout[16..])?,
             })
         })?;
+        validate_anchor_law(law, &layouts).map_err(|message| Error::new(ErrorKind::InvalidData, message))?;
         let payload = read_payload(reader, "the serialized anchor is truncated")?;
         Ok(Self::new(system, digest, law, layouts, payload))
     }
@@ -188,11 +183,9 @@ impl Default for Anchor {
 }
 
 impl WriterTo for Anchor {
-    /// Returns `InvalidInput` before any write for a law without a wire form.
+    /// Returns `InvalidInput` before any write for an invalid law or layout, or an empty list of columns.
     fn write_to<W: Write>(&self, writer: &mut W) -> Result<()> {
-        self.law
-            .validate_wire()
-            .map_err(|error| Error::new(ErrorKind::InvalidInput, error))?;
+        validate_anchor_law(self.law, &self.layouts).map_err(|message| Error::new(ErrorKind::InvalidInput, message))?;
         writer.write_u32::<LittleEndian>(Self::FORMAT_MARKER)?;
         writer.write_u32::<LittleEndian>(self.system)?;
         writer.write_all(self.digest.as_bytes())?;
@@ -285,6 +278,7 @@ mod tests {
 
     use super::*;
     use crate::layouts::Rounding;
+    use poulpy_hal::layouts::MAX_RING_DEGREE;
 
     /// Number of states of [`Counting`] erased so far.
     static WIPED: AtomicUsize = AtomicUsize::new(0);
@@ -367,8 +361,59 @@ mod tests {
     }
 
     #[test]
+    fn test_anchor_rejects_invalid_headers_before_the_payload() {
+        let layout = CircuitValueLayout {
+            n: 8,
+            base2k: 12,
+            size: 1,
+        };
+        let invalid = |law, layouts| Anchor::new(0, Digest::default(), law, layouts, Vec::new());
+        let secret = AnchorLaw::Secret(Distribution::TernaryFixed(5));
+        for anchor in [
+            Anchor::default(),
+            invalid(AnchorLaw::Canonical, vec![]),
+            invalid(AnchorLaw::Canonical, vec![CircuitValueLayout { n: 3, ..layout }]),
+            invalid(
+                AnchorLaw::Canonical,
+                vec![CircuitValueLayout {
+                    n: 2 * MAX_RING_DEGREE as usize,
+                    ..layout
+                }],
+            ),
+            invalid(AnchorLaw::Canonical, vec![CircuitValueLayout { base2k: 0, ..layout }]),
+            invalid(AnchorLaw::Canonical, vec![CircuitValueLayout { base2k: 63, ..layout }]),
+            invalid(AnchorLaw::Canonical, vec![CircuitValueLayout { size: 0, ..layout }]),
+            invalid(secret, vec![layout, CircuitValueLayout { size: 3, ..layout }]),
+            invalid(secret, vec![layout, CircuitValueLayout { n: 4, ..layout }]),
+            invalid(AnchorLaw::Secret(Distribution::BinaryBlock(0)), vec![layout]),
+            invalid(AnchorLaw::Secret(Distribution::BinaryBlock(3)), vec![layout]),
+            invalid(AnchorLaw::Secret(Distribution::NONE), vec![layout]),
+        ] {
+            let mut out = Vec::new();
+            assert_eq!(anchor.write_to(&mut out).unwrap_err().kind(), ErrorKind::InvalidInput);
+            assert!(out.is_empty());
+
+            // Build the refused header independently. The reader must leave even the payload length unread.
+            let mut stream = Anchor::FORMAT_MARKER.to_le_bytes().to_vec();
+            stream.extend(anchor.system().to_le_bytes());
+            stream.extend(anchor.digest().as_bytes());
+            anchor.law().write_to(&mut stream).unwrap();
+            stream.extend((anchor.layouts().len() as u64).to_le_bytes());
+            for layout in anchor.layouts() {
+                for dimension in [layout.n, layout.base2k, layout.size] {
+                    stream.extend((dimension as u64).to_le_bytes());
+                }
+            }
+            stream.extend(0u64.to_le_bytes());
+            let mut reader = stream.as_slice();
+            assert_eq!(Anchor::read_from(&mut reader).unwrap_err().kind(), ErrorKind::InvalidData);
+            assert_eq!(reader, 0u64.to_le_bytes());
+        }
+    }
+
+    #[test]
     fn test_an_anchor_round_trips_and_a_bad_stream_is_refused() {
-        let layouts = vec![
+        let mut layouts = vec![
             CircuitValueLayout {
                 n: 8,
                 base2k: 12,
@@ -377,7 +422,7 @@ mod tests {
             CircuitValueLayout {
                 n: 16,
                 base2k: 17,
-                size: 3,
+                size: 1,
             },
         ];
         let secret = AnchorLaw::Secret(Distribution::TernaryFixed(5));
@@ -389,6 +434,7 @@ mod tests {
         assert!(reader.is_empty());
 
         // An anchor to canonical columns is another anchor, and round-trips.
+        layouts[1].size = 3;
         let canonical = Anchor::new(7, Digest::from([3; 32]), AnchorLaw::Canonical, layouts, b"payload".to_vec());
         assert_ne!(canonical, anchor);
         let mut other = Vec::new();
@@ -400,14 +446,23 @@ mod tests {
             Distribution::TernaryProb(f64::NAN),
             Distribution::BinaryProb(1.5),
         ] {
-            let lawless = Anchor::new(7, Digest::default(), AnchorLaw::Secret(dist), Vec::new(), Vec::new());
+            let lawless = Anchor::new(
+                7,
+                Digest::default(),
+                AnchorLaw::Secret(dist),
+                anchor.layouts().to_vec(),
+                Vec::new(),
+            );
             let mut out = Vec::new();
             assert_eq!(lawless.write_to(&mut out).unwrap_err().kind(), ErrorKind::InvalidInput);
             assert!(out.is_empty());
         }
 
         for len in 0..stream.len() {
-            assert!(Anchor::read_from(&mut &stream[..len]).is_err());
+            assert_eq!(
+                Anchor::read_from(&mut &stream[..len]).unwrap_err().kind(),
+                ErrorKind::UnexpectedEof
+            );
         }
         let mut other = stream.clone();
         other[0] ^= 1;

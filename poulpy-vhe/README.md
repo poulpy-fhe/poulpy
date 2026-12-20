@@ -131,8 +131,9 @@ reserves the largest requested carry arena for the module. Without a plan
 the trace may grow its workspace as raw shapes become known. Check
 `session.block()` and `session.pending()` before feeding the remaining columns.
 
-If the caller holds an internal column that no single derivation kernel writes, pass its
-value index to `Trace::alloc_for_replay_with_manual`. Feed it before derivation. If a
+For an unsaved internal column without a derivation kernel, pass its value index to
+`Trace::alloc_for_replay_with_manual`. You can also mark a narrow normalization or digit
+output manual if its source can exceed the [kernel input bounds](src/api.rs). Feed it before derivation. If a
 kernel reads it, return its column from `read` as well. This works with shifted sums.
 Use `Trace::alloc_for_block_with_manual` for chain-specific carry widths.
 
@@ -163,7 +164,6 @@ declarations may already have been written.
 ## Testing
 
 Arithmetic backends register capture and replay with `vhe_capture_test_suite!`.
-Run the portable registrations with
-`cargo test -p poulpy-cpu-portable --features test-capture --lib vhe`.
+The [getting started guide](../docs/guides/getting-started.md#building-testing-and-benchmarking) lists the test commands.
 Proof backends register their own suites with `vhe_backend_test_suite!`
 and `vhe_backend_transfer_test_suite!` for opening transfers.

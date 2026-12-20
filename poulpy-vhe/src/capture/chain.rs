@@ -58,11 +58,12 @@ impl ChainReplayPlan {
         i: usize,
         kept: Rounding,
         route: Arc<ReplayRoute>,
+        manual: &[usize],
     ) -> BlockTrace<BE> {
         let plan = &self.plans[i];
         let mut trace = match chain.circuit(i) {
-            ByRing::Standard(c) => ByRing::Standard(Trace::allocate(module, c, chain.widths(i), kept, Some(plan))),
-            ByRing::Invariant(c) => ByRing::Invariant(Trace::allocate(module, c, chain.widths(i), kept, Some(plan))),
+            ByRing::Standard(c) => ByRing::Standard(Trace::allocate(module, c, chain.widths(i), kept, Some(plan), manual)),
+            ByRing::Invariant(c) => ByRing::Invariant(Trace::allocate(module, c, chain.widths(i), kept, Some(plan), manual)),
         };
         match &mut trace {
             ByRing::Standard(t) => t.route = Some((i, route)),
@@ -115,7 +116,7 @@ impl ChainReplayPlan {
             blocks: Arc::clone(chain.block_schedule()),
         });
         (0..self.plans.len())
-            .map(|i| self.allocate_checked(module, chain, i, kept, route.clone()))
+            .map(|i| self.allocate_checked(module, chain, i, kept, route.clone(), manual.map_or(&[], |values| values[i])))
             .collect()
     }
 }
@@ -172,7 +173,8 @@ macro_rules! route {
                 self.plan.order.get(self.position).is_some_and(|&i| {
                     matches!(
                         &self.traces[i],
-                        ByRing::$variant(t) if t.kept() != Rounding::Values && t.progress.remaining != 0
+                        ByRing::$variant(t) if t.kept() != Rounding::Values
+                            && self.plan.plans[i].events.get(t.progress.cursor).is_some_and(|event| event.product.is_some())
                     )
                 })
             }

@@ -11,14 +11,14 @@
 - **Independent preparation.** Keep prepared circuits reusable across chains. Size chain-dependent witnesses from the whole composition.
 - **Explicit disclosure.** Distinguish the claim about a committed value from what its commitment reveals and from who supplied it. A proof's privacy guarantee starts with the information already made public.
 - **Secret provenance.** A secret input is stated by how it was obtained: a key by its distribution and weight, a noise by its sampling from a seed and never by a bound on its result, a hidden plaintext by its bound. A sampled law reads fixed bits of its seed's stream, so a law with a table or a rejection loop is not a sampled kind.
-- **Wire bytes or system types.** What crosses the wire is a system tag and bytes only that system reads, and what stays on one side is a type of its proof backend, so another system's does not compile.
+- **Wire bytes or system types.** Common metadata identifies the proof system. Only that system interprets its opaque payload, and private state stays local and typed by its backend.
 
 ## Capture and lifetime
 
 - **Faithful observation.** Preserve arithmetic results, dispatch, sampling and refusals under observation. A fused implementation must expose the same witness information in the agreed order.
 - **Isolated observers.** Keep reports scoped to the intended run, including across nested calls, parallel work and unwinding.
 - **Single execution.** A proof consumes values and evidence from the original run. Each intermediate needs a defined derivation or an explicit source.
-- **Reusable storage.** Trace-owned observation buffers are reused on every later matching run.
+- **Reusable storage.** Reserve witness storage before planned replay. A trace may grow its buffers for a larger requirement and reuses them on later matching runs.
 - **Secret lifetime.** Keep private proof state opaque and local. Wipe secret material through its owning backend on replacement, release and unwind, including when a shared copy outlives the original trace.
 - **Static messages.** Every vhe path is secret-carrying, so a panic message is a literal that formats nothing.
 

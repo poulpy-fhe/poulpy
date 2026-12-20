@@ -476,8 +476,9 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 /// op         vhe_session_derive(module, session, trace, read, scratch)
 /// class      derived
 /// mutation   in-place
-/// definition feeds session, as vhe_session_feed, vhe_session_feed_sampled, vhe_session_feed_accumulator_at and vhe_session_feed_carry do, what its block in progress waits for that the operands of the block and trace determine: the accumulator of each node with a product it waits for, the raw sum at trace.sum_offset(j) from column j of the sums of trace for the j-th such node of the circuit; the carry of each node it waits for one of, the one trace keeps for it, or from a trace that keeps sums the one vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) writes from that column on the limbs of CircuitChain::quotient(block, node) and of Circuit::remainder(node); each pending private operand retained by trace, its saved column; each internal value, the output of its node as trace keeps it, or as the kernel of poulpy_hal::api that defines it writes it; each sampled value, the draw of its seed, seed i of trace for the i-th sampled value of the circuit. The kernels: of a node with a product, from a trace that keeps sums, vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) of its accumulator; of a node that writes digits, vec_znx_gadget_decompose(o.base2k, k) of what its factor reads; of a node of one term 1 * 2^shift * X^0 of one factor read as it is through no automorphism, vec_znx_normalize(o.base2k, k, shift) of what its factor reads; of a sampled value, vec_znx_add_noise(base2k, k, CenteredBinomial { eta }, seed) on a zero column
+/// definition feeds session, as vhe_session_feed, vhe_session_feed_sampled, vhe_session_feed_accumulator_at and vhe_session_feed_carry do, what its block in progress waits for that the operands of the block and trace determine: the accumulator of each node with a product it waits for, the raw sum at trace.sum_offset(j) from column j of the sums of trace for the j-th such node of the circuit; the carry of each node it waits for one of, the one trace keeps for it, or from a trace that keeps sums the one vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) writes from that column on the limbs of CircuitChain::quotient(block, node) and of Circuit::remainder(node); each pending private operand retained by trace, its saved column; each internal value, the output of its node as trace keeps it, or as the kernel of poulpy_hal::api that defines it writes it; each sampled value, the draw of its seed, seed i of trace for the i-th sampled value of the circuit. The kernels: of a node with a product, from a trace that keeps sums, vec_znx_big_normalize(o.base2k, k, trace.sum_offset(j)) of its accumulator; of a node that writes digits, vec_znx_gadget_decompose(o.base2k, k) of what its factor reads; of a Value node with a single term 1 * 2^shift * X^0 reading a column or limb window directly, without a coefficient selection, automorphism or rotation, at a degree dividing the output degree, vec_znx_normalize(o.base2k, k, shift) of what its factor reads; of a sampled value, vec_znx_add_noise(base2k, k, CenteredBinomial { eta }, seed) on a zero column
 /// domain     module: serves the degrees of the columns to derive or feed; session: with a block in progress; trace: one of the circuit of the block in progress, with the chain carry widths of Trace::alloc_for_block when the session waits for carries, filled by a run of the computation on the operands of the block, which is not checked; it keeps sums when the session waits for an accumulator, and sums or carries when it waits for a carry; read(value): column (vector, column) of value `value`, at its layout, for every value a kernel above reads that this call does not derive and trace does not keep; every internal value the session waits for is retained by the trace or has one of the kernels above; the sampled values it waits for are of the PRNG of module
+///            manual outputs have already been fed. For each automatic narrow kernel, every visible input digit, including one from a wire, window or unnormalized column, lies in [-2^61, 2^61] for vec_znx_gadget_decompose and [-2^62, 2^62] for vec_znx_normalize. The caller guarantees these bounds and the HAL bounds for wide sums
 /// requires   scratch >= vhe_session_derive_tmp_bytes(module, session.chain().circuit(session.block()), trace)
 /// fallback   vhe_session_derive_derived on the arithmetic backend
 /// override   allowed with vhe_session_derive_tmp_bytes, preserving the shared checks and feeds
@@ -497,6 +498,10 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// is, a sum or a carry, and every other value between the operands follows at the cost of a normalization:
     /// this operation computes each with the kernel the circuit states it by, where the arithmetic backend holds
     /// it, and feeds it. A replay trace also feeds every pending private operand it retained.
+    /// Only `Value` outputs use automatic narrow normalization. Supply unsaved `Limbs` results
+    /// explicitly, including identity copies. The numeric bounds above are caller obligations.
+    /// If a kernel's input can exceed its bound, retain the result or feed it before derivation.
+    /// A replay plan can mark that output manual to enforce this order before any feed.
     /// First feed any manual values declared with [`Trace::alloc_for_replay_with_manual`] or
     /// [`Trace::alloc_for_block_with_manual`]. If a kernel needs such a column, supply it through
     /// `read` as well. A retained column stays available even after an early feed.
@@ -505,8 +510,9 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, unless the session has a block in progress, every internal value it waits for has a
-    /// kernel or a saved column, and `module`, `trace`, `read` and the scratch are as the contract states.
+    /// Before any write if the session has no block in progress, a manual result is pending, a required
+    /// kernel or retained column is missing, or the module, trace, reader layouts or scratch do not fit.
+    /// Numeric input bounds are unchecked.
     #[allow(clippy::type_complexity)]
     fn vhe_session_derive<'a>(
         &self,

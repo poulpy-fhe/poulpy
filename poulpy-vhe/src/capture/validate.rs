@@ -72,12 +72,12 @@ pub(super) fn check_product<Rg: Ring>(c: &Circuit<Rg>, i: usize, kept: Rounding,
     assert!(
         base2k == s.a_base2k
             && (extent <= 0 || s.a_size as i128 >= extent + offset)
-            && c.nodes()[i].terms.iter().all(|t| {
-                // Products start one limb below a linear term. A negative
-                // offset may omit leading zeros but no contributing limb.
+            // At offset zero the logical limbs already include each term's residual bit shift.
+            // A shifted raw column must align every term and can omit only leading zeros.
+            && (s.res_offset == 0 || node.terms.iter().all(|t| {
                 let logical = t.factors.len() as i128 - 1 - i128::from(t.shift.div_euclid(b));
                 offset + logical.max(0) >= 0 && t.shift.rem_euclid(b) == s.res_offset.rem_euclid(b)
-            }),
+            })),
         "wrong raw replay accumulator"
     );
     if kept == Rounding::Carry {
@@ -305,7 +305,7 @@ impl ReplayPlan {
                 values.get(v).is_some_and(|value| value.kind == CircuitValueKind::Internal)
                     && !saved[v]
                     && supplied.insert(v)
-                    && writers[v].is_some_and(|i| !can_derive(c, &products, i)),
+                    && writers[v].is_some_and(|i| !c.nodes()[i].has_product()),
                 "invalid manual replay value"
             );
         }

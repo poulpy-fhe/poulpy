@@ -184,7 +184,7 @@ impl<BE: Backend> Carries<BE> {
     /// The quotient and the remainder of the `product`-th node, to read.
     #[allow(clippy::type_complexity)]
     fn columns<Rg: Ring>(&self, product: usize) -> (VecZnxBackendRef<'_, BE, Rg>, Option<VecZnxBackendRef<'_, BE, Rg>>) {
-        let place: &CarryPlace = &self.places[product];
+        let place: &CarryPlace = self.places.get(product).expect("the trace has no such node with a product");
         let column = |(offset, size): (usize, usize)| -> VecZnxBackendRef<'_, BE, Rg> {
             VecZnx::from_data(
                 BE::region(&self.buffer.data, offset, BE::vec_znx_bytes_of(place.n, 1, size)),
@@ -198,9 +198,8 @@ impl<BE: Backend> Carries<BE> {
 
     /// Disjoint mutable carry columns at the stored offset of this product.
     fn carry_mut<Rg: Ring>(&mut self, product: usize) -> RoundingCarry<'_, BE, Rg> {
-        assert!(product < self.places.len(), "the trace has no such node with a product");
         let bytes = |n: usize, size: usize| BE::vec_znx_bytes_of(n, 1, size);
-        let place = &self.places[product];
+        let place = self.places.get(product).expect("the trace has no such node with a product");
         let arena = self.buffer.arena().split_at(place.quotient.0).1;
         let (region, arena) = arena.take_region(bytes(place.n, place.quotient.1));
         let quotient: VecZnxBackendMut<'_, BE, Rg> = VecZnx::from_data(region, place.n, 1, place.quotient.1);
@@ -351,7 +350,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     /// Allocates a trace with each product at its logical accumulator layout.
     /// The module selects the storage backend. This schedule has no raw kernel shapes to query in advance.
     pub fn alloc(_module: &Module<BE>, circuit: &Circuit<Rg>, kept: Rounding) -> Self {
-        Self::allocate_storage(circuit, circuit.widths(), kept, None)
+        Self::allocate_storage(circuit, circuit.widths(), kept, None, &[])
     }
 
     /// Allocates a block trace using the quotient widths of the complete chain.
@@ -375,7 +374,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         if let Some(plan) = plan {
             plan.validate(circuit, kept, &[]);
         }
-        Self::allocate(module, circuit, chain.widths(block), kept, plan)
+        Self::allocate(module, circuit, chain.widths(block), kept, plan, &[])
     }
 
     /// Like [`Self::alloc_for_block`] with a replay plan and manual values as in
@@ -397,7 +396,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     {
         let circuit = chain.circuit(block);
         plan.validate(circuit, kept, manual);
-        Self::allocate(module, circuit, chain.widths(block), kept, Some(plan))
+        Self::allocate(module, circuit, chain.widths(block), kept, Some(plan), manual)
     }
 
     pub(crate) fn allocate(
@@ -406,11 +405,12 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         widths: &Arc<[usize]>,
         kept: Rounding,
         plan: Option<&ReplayPlan>,
+        manual: &[usize],
     ) -> Self
     where
         BE: HalVecZnxDftImpl<Rg>,
     {
-        let mut trace = Self::allocate_storage(circuit, widths, kept, plan);
+        let mut trace = Self::allocate_storage(circuit, widths, kept, plan, manual);
         if let Some(plan) = plan {
             trace.reserve_carries(module, plan);
         }
@@ -450,7 +450,13 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         }
     }
 
-    fn allocate_storage(circuit: &Circuit<Rg>, widths: &Arc<[usize]>, kept: Rounding, plan: Option<&ReplayPlan>) -> Self {
+    fn allocate_storage(
+        circuit: &Circuit<Rg>,
+        widths: &Arc<[usize]>,
+        kept: Rounding,
+        plan: Option<&ReplayPlan>,
+        manual: &[usize],
+    ) -> Self {
         let layout = TraceLayout::new::<BE, Rg>(circuit, widths, kept, plan);
         let host_words = layout
             .saved
@@ -499,7 +505,14 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
                     Some(v) => ProductOutput::Owned(column(circuit.values()[v].layout)),
                 })
                 .collect(),
-            derivation: DerivationPlan::new::<BE, Rg>(circuit, &layout.product_nodes, &layout.sample_values, &layout.saved, kept),
+            derivation: DerivationPlan::new::<BE, Rg>(
+                circuit,
+                &layout.product_nodes,
+                &layout.sample_values,
+                &layout.saved,
+                kept,
+                manual,
+            ),
             feeds: Arc::new(TraceFeeds {
                 saved: layout.saved.into_iter().map(|layout| layout.map(column)).collect(),
                 copies: plan.into_iter().flat_map(|plan| plan.copies.iter().copied()).collect(),
@@ -534,7 +547,10 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
 
     /// Allocates a replay trace when the caller provides some intermediates directly.
     ///
-    /// List each internal value without a retention event or a derivation kernel once in `manual`.
+    /// List each unsaved internal value with no derivation kernel once in `manual`.
+    /// You may also list unsaved outputs of narrow normalization and digit decomposition,
+    /// for example when their inputs exceed the kernel's numeric bounds. Product outputs
+    /// are covered by the rounding schedule and cannot be listed.
     /// Feed those values before calling [`vhe_session_derive`](crate::VHESessionDerive::vhe_session_derive).
     /// Supply them through its `read` callback too if a later kernel reads them.
     /// Replay still checks every product, including raw sums at signed offsets.
@@ -553,7 +569,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         BE: HalVecZnxDftImpl<Rg>,
     {
         plan.validate(circuit, kept, manual);
-        Self::allocate(module, circuit, circuit.widths(), kept, Some(plan))
+        Self::allocate(module, circuit, circuit.widths(), kept, Some(plan), manual)
     }
 
     /// The quotient layout of a product node, including incoming wire bounds for a chain block.
@@ -712,7 +728,12 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     ///
     /// If the trace keeps carries and has no such node.
     pub fn carry_limbs(&self, product: usize) -> Option<(usize, usize)> {
-        let place: &CarryPlace = &self.carries.as_ref()?.places[product];
+        let place: &CarryPlace = self
+            .carries
+            .as_ref()?
+            .places
+            .get(product)
+            .expect("the trace has no such node with a product");
         Some((place.quotient.1, place.remainder.map_or(0, |(_, size)| size)))
     }
 
@@ -741,7 +762,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         if self.kept == Rounding::Sum {
             return None;
         }
-        match &self.outputs[product] {
+        match self.outputs.get(product).expect("the trace has no such node with a product") {
             ProductOutput::Absent => None,
             ProductOutput::Owned(output) => Some(vec_znx_backend_ref::<BE, Rg>(output)),
             ProductOutput::Saved(value) => self.saved(*value),
@@ -757,7 +778,11 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         if self.kept == Rounding::Sum {
             return None;
         }
-        match &mut self.outputs[product] {
+        match self
+            .outputs
+            .get_mut(product)
+            .expect("the trace has no such node with a product")
+        {
             ProductOutput::Absent => None,
             ProductOutput::Owned(output) => Some(vec_znx_backend_mut::<BE, Rg>(output)),
             ProductOutput::Saved(value) => Self::exclusive_feeds(&mut self.feeds).saved[*value]
@@ -997,9 +1022,24 @@ mod tests {
     }
 
     #[test]
+    fn test_trace_index_refusals() {
+        let c = circuit(true);
+        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Carry, None, &[]);
+        let message = "the trace has no such node with a product";
+        for i in [1, usize::MAX] {
+            crate::test_suite::assert_refusal(message, || trace.carry(i));
+            crate::test_suite::assert_refusal(message, || trace.carry_limbs(i));
+            crate::test_suite::assert_refusal(message, || trace.output(i));
+            crate::test_suite::assert_refusal(message, || {
+                let _ = trace.output_mut(i);
+            });
+        }
+    }
+
+    #[test]
     fn test_trace_erases_each_carry_arena_and_owned_output() {
         let c = circuit(true);
-        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Carry, None);
+        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Carry, None, &[]);
         let carries = region(Recording::view(&trace.carries.as_ref().unwrap().buffer.data));
         let output = region(trace.output(0).unwrap().data());
         let bytes = Recording::SCRATCH_ALIGN;
@@ -1030,7 +1070,7 @@ mod tests {
     #[test]
     fn test_trace_erases_packed_and_spare_sums() {
         let c = circuit(true);
-        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Sum, None);
+        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Sum, None, &[]);
         let module = Module::<HostBytesBackend>::new(N as u64);
         let sums = region(Recording::view(&trace.sums.as_ref().unwrap().buffer));
         let spare = [3, 5].map(|size| region(trace.spare_sum(module.reinterpret(), N, size).data()));
@@ -1059,7 +1099,7 @@ mod tests {
             copies: vec![(1, 0)],
         };
         plan.validate(&c, Rounding::Values, &[]);
-        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Values, Some(&plan));
+        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Values, Some(&plan), &[]);
         let input = [3i64; N];
         trace.save_host_column(0, &|i| input[i]);
         assert_eq!(trace.work.host.0, bytemuck::cast_slice(&input));

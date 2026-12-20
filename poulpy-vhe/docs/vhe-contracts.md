@@ -61,15 +61,9 @@ The sum a node with a product normalizes is its accumulator, of the layout `Circ
 weighs `2^(-base2k * (j + 1))` at the `base2k` of the values the node reads, and holds the terms that land on it,
 unreduced. It is what the arithmetic backend holds in a `VecZnxBig` before it normalizes.
 
-The carry of such a node is what its rounding leaves beside its output: with `sum` the value of the accumulator
-and `out` that of the output, zero for a node that states an integer, `sum = out + quotient + error`, where
-`quotient = rnd(sum, k) - out` is an integer and `error = sum - rnd(sum, k)` is at most `2^-(k + 1)` in magnitude,
-a tie going to the even side. The quotient is the `m` limbs above the output of
-`canon(sum * 2^(-b * m), b, b * m + k, m + live(k, b))`, at the radix width `b` of the output and the layout
-`CircuitChain::quotient(block, node)` gives. The remainder is the error on the limbs of the sum from the one that holds the
-precision down: with `size` the limbs of the accumulator, `l = ceil(k / base2k)` and `R = size - l + 1`, it is
-`canon(error * 2^(base2k * (l - 1)), base2k, base2k * R, R)`, at the radix width of the sum and the layout
-`Circuit::remainder` gives, when the rounding drops a bit. It tells the two ends of a tie apart. `Circuit::quotient` gives the standalone layout.
+[`Circuit`](../src/layouts/circuit.rs) defines the carry, its ties and the weights of its quotient and
+remainder. `Circuit::quotient` gives the standalone quotient layout and `Circuit::remainder` gives the
+remainder layout when rounding drops bits. `CircuitChain::quotient(block, node)` gives the chain layout.
 The chain propagates limb bounds across its wires and takes the maximum quotient width over all uses
 of each circuit without changing the circuit or its encoding. Use `vec_znx_big_normalize` at the radix
 of the output and precision `k` to obtain the carry. The offset is zero for a logical accumulator
@@ -222,8 +216,13 @@ finish validation before feeding anything. `Trace::saved` resolves exact copies 
 `Trace::feed_source` names their sources. `Trace::quotient` exposes the effective carry layout
 for each retention mode.
 
-A manual replay list names exactly the internal values that have neither a retention event
-nor a derivation kernel. `Trace::alloc_for_replay_with_manual` and `Trace::alloc_for_block_with_manual`
+The [derivation contract](../src/api.rs) gives the numeric bounds for each HAL kernel.
+The caller guarantees them for all digits read, including windows and columns arriving over wires.
+An unsaved `Limbs` output always needs a manual feed, even for an identity copy.
+A manual replay list must name every unsaved internal value with no derivation kernel.
+It may also name unsaved internal results of narrow normalization or digit decomposition,
+for example when a public constant uses the full signed word. This skips those kernels and their
+workspace. Product outputs remain covered by their scheduled rounding. `Trace::alloc_for_replay_with_manual` and `Trace::alloc_for_block_with_manual`
 take circuit value indices. `ChainReplayPlan::allocate_with_manual` takes one such list per block.
 The ordinary allocators use empty lists. Feed manual values before derivation and supply them
 through `read` when needed. Derivation checks pending manual values and the degrees the module
@@ -237,11 +236,14 @@ scheme families for `Capturing<B>`, so capturing core or scheme operations is no
 generic computation runs on the HAL wrapper when its bounds require only HAL families.
 [`TraceTap`](../src/capture.rs) supplies the requested sum or carry destinations to the kernel.
 For a carry it also lends the trace's own scratch arena. The caller must still supply the
-ordinary operation's scratch. A sum destination must match the operand limb count for IDFT
+ordinary operation's scratch. A trace announces a witness only for the current tracked rounding.
+Skipped roundings use the same scratch checks as the base operation. A sum destination must match the operand limb count for IDFT
 and hold at least that many limbs for big normalization, as [`Tap::witness`](../src/capture/backend/mod.rs) specifies.
 
 `trace_run` takes a caller-supplied schedule of product indices, or `None` for an untracked
-rounding. It uses logical sums at offset zero. For raw sums with signed offsets use
+rounding. In every retention mode a tracked logical sum uses offset zero and already includes
+each term's residual bit shift. A nonzero raw offset must align with every term at the input radix
+and must preserve every contributing limb. For raw sums with signed offsets use
 `Trace::alloc_for_replay` and `replay_run`. Planned replay reserves buffers and checks
 the current module's workspace before the numeric run. An unplanned run can grow reusable
 trace storage when it first sees a larger carry query or a new raw sum shape. Replacement

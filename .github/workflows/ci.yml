@@ -31,6 +31,7 @@ env:
     poulpy-cpu-oracle/enable-blas
     poulpy-cpu-oracle/enable-gbfv
     poulpy-cpu-oracle/enable-poseidon2
+    poulpy-cpu-oracle/test-capture
     poulpy-cpu-portable/enable-core
     poulpy-cpu-portable/enable-ckks
     poulpy-cpu-portable/enable-bin-fhe
@@ -262,7 +263,7 @@ jobs:
           - backend: portable
             features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 test-capture
           - backend: oracle
-            features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2
+            features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2 test-capture
           - backend: rayon
             features: enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 test-capture
 
