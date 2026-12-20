@@ -57,6 +57,8 @@ pub struct Trace<BE: Backend, Rg: Ring = Standard> {
     pub(crate) replay: Option<ReplayPlan>,
     /// Largest tracked operation, including events that retain no column.
     capture_degree: usize,
+    /// Only inverse transforms require the backend floor. A coefficient window may be narrower.
+    min_idft_degree: Option<usize>,
     pub(crate) constants: PublicConstants,
     pub(crate) route: Option<(usize, Arc<ReplayRoute>)>,
     pub(crate) progress: Progress,
@@ -347,7 +349,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         self.interrupted = false;
     }
 
-    /// Refuses a trace whose last run unwound or was refused after its first write, before derivation reads it.
+    /// Refuses a trace whose last run started and did not finish.
     pub(crate) fn assert_finished(&self) {
         assert!(!self.interrupted, "the last run into the trace did not finish");
     }
@@ -499,6 +501,15 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
                     .max(),
             }
             .unwrap_or(1),
+            min_idft_degree: plan.and_then(|plan| {
+                plan.events
+                    .iter()
+                    .filter_map(|event| match event.kind {
+                        ColumnEvent::Round(shape) if shape.idft => Some(event.n),
+                        _ => None,
+                    })
+                    .min()
+            }),
             constants: Default::default(),
             route: None,
             progress: Default::default(),
@@ -615,7 +626,10 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     /// Check all known capture requirements before resetting any block of a run.
     pub(crate) fn assert_capture_ready(&mut self, module: &Module<BE>) {
         self.assert_prng(module);
-        assert!(self.capture_degree <= module.n(), "capture degree outside module");
+        assert!(
+            self.capture_degree <= module.n() && self.min_idft_degree.is_none_or(|n| n >= BE::MIN_DEGREE),
+            "capture degree outside module"
+        );
         Self::exclusive_feeds(&mut self.feeds);
     }
 

@@ -159,8 +159,8 @@ all blocks before starting the computation.
 
 Pass the traces in block order to `MixedChain::resolve_feeds` to borrow
 their columns or to `MixedChain::checkpoints` to keep them in a
-`ChainCheckpoints` after dropping the traces. Drop the checkpoints before
-refilling those traces.
+`ChainCheckpoints` after dropping the traces. Both methods refuse an interrupted
+run until replay finishes successfully. Drop the checkpoints before refilling those traces.
 
 Supply verifier-generated encodings and internal uniform masks in order
 to `bind_encodings`. Verifier setup can return `VHEError::Circuit` when

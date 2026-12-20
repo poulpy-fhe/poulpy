@@ -294,8 +294,8 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
         shape.try_check_column_bytes::<W>(col, Self::len_bytes_ref(view))
     }
 
-    /// Enforces [`Self::try_check_znx_column`] after the caller checked the logical shape. A backend overrides
-    /// that method and never this one, so that both refuse the same columns.
+    /// Enforces [`Self::try_check_znx_column`] after the caller checked the logical shape. Put custom checks
+    /// in the fallible method. A storage adapter may forward both methods to its base backend.
     ///
     /// # Panics
     ///

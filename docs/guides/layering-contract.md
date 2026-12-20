@@ -2,7 +2,7 @@
 
 The arithmetic libraries (poulpy-hal, poulpy-core, poulpy-ckks, poulpy-bin-fhe,
 poulpy-gbfv, poulpy-mhe and poulpy-blas) and poulpy-vhe share a dispatch model.
-This file states them once. Each crate's contracts doc lists its families and
+This file describes the shared model. Each crate's contracts doc lists its families and
 its own rules, and links here.
 
 ## Layers
@@ -61,9 +61,9 @@ per family and ring:
   families) and the standard-only and cross-ring ones; poulpy-gbfv's forwards
   every family to its reference, polynomial evaluation and bootstrapping
   included, but its encoding hooks, which the backend implements beside it.
-- **A hand-written `unsafe impl` of the family.** It implements the methods it
-  replaces, forwards the other required methods and their `_tmp_bytes` queries
-  to the reference, and keeps the derived defaults.
+- **A hand-written `unsafe impl` of the family.** It implements basis operations
+  directly and can keep or override derived defaults. In a family with a reference,
+  it forwards the remaining required methods and their queries to that reference.
 
 A macro and a hand-written implementation of the same family and ring exclude
 each other, so a backend that replaces one family lists the macros of the other

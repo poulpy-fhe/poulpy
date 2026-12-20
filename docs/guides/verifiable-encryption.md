@@ -339,10 +339,13 @@ sum needs no additional read of its factors.
 Use `Trace::alloc_for_block_with_manual` for a block with chain-specific carry widths.
 For mixed replay, `ChainReplayPlan::allocate_with_manual` takes one slice per block
 in chain order. Use an empty slice for a block without manual values.
-Allocation rejects any missing, repeated, already retained or derivable entry.
+List each unsaved internal value with no derivation kernel exactly once. You may also list unsaved
+outputs of narrow normalization or digit decomposition. Allocation rejects duplicates, retained
+values, product results and values outside the internal set.
 
 A run that unwinds, or a replay refused after it started, leaves a trace that mixes two runs.
-`vhe_session_derive` refuses that trace before it feeds anything, until a run or a replay into it finishes.
+Until a run into that trace finishes, `vhe_session_derive` refuses it before feeding anything.
+`MixedChain::resolve_feeds` and `MixedChain::checkpoints` also refuse the interrupted traces.
 
 Derivation also feeds each pending private operand that the replay trace retained.
 The caller feeds the remaining operands. Check the block number before using `pending()` because derivation can advance the session.

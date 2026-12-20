@@ -1,6 +1,6 @@
 //! Tests of the proof operations: commitment, sessions, verification and their refusals.
 
-use std::{array::from_fn, cell::Cell, mem::swap, slice::from_ref};
+use std::{array::from_fn, cell::Cell, iter::once_with, mem::swap, slice::from_ref};
 
 use poulpy_hal::{
     alloc_aligned,
@@ -308,6 +308,22 @@ fn anchor_verify_as<P: VHEHandleImpl>(
 /// read and false.
 fn is_payload_refusal(verdict: Result<()>) -> bool {
     matches!(verdict, Err(VHEError::Malformed | VHEError::Rejected))
+}
+
+// For one or two bytes some cuts coincide. Keep each distinct prefix once and extend even an empty payload.
+fn altered_payloads(payload: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+    let n = payload.len();
+    [n.checked_sub(1), (n > 2).then_some(n / 2), (n > 1).then_some(0)]
+        .into_iter()
+        .flatten()
+        .map(move |end| payload[..end].to_vec())
+        .chain(once_with(move || [payload, &[0]].concat()))
+}
+
+fn other_digest(digest: &Digest) -> Digest {
+    let mut bytes = *digest.as_bytes();
+    bytes[0] ^= 1;
+    Digest::from(bytes)
 }
 
 fn serialized(value: &impl WriterTo) -> Vec<u8> {
@@ -696,6 +712,25 @@ where
             tmp_bytes - 1,
         );
     }
+
+    // A block that only samples still consumes one tag, but needs no mask workspace.
+    let sampled = circuit.clone().with_masks(vec![]);
+    let first = block(Some(5));
+    let alone = CircuitChain::new(vec![sampled.clone()], vec![first.clone()]);
+    assert_eq!(vhe_verify_masks_host_tmp_bytes::<BE, Rg>(&alone), 0);
+    let mut scratch = poisoned_scratch::<BE>(tmp_bytes);
+    let mut check_alone =
+        |tags: &[PublicSeed]| vhe_verify_masks_host(module, &alone, &instances[..1], tags, &mut scratch.borrow().split_at(0).0);
+    assert_eq!(check_alone(&tags[1..]), Ok(()));
+    assert_refusal(TAGS, || check_alone(&[]));
+
+    // The following masked block must draw from the second tag.
+    let second = CircuitChainBlock::in_order(1, &circuit, vec![]).with_coins(0, 6);
+    let both = CircuitChain::new(vec![sampled, circuit], vec![first, second]);
+    let mut check_both =
+        |tags: &[PublicSeed]| vhe_verify_masks_host(module, &both, &[instances[0], instances[2]], tags, &mut scratch.borrow());
+    assert_eq!(check_both(&tags), Ok(()));
+    assert_eq!(check_both(&[tags[1], tags[0]]), Err(VHEError::Rejected));
 }
 
 /// A block with coins that samples no value, under a committed secret: its session
@@ -3611,20 +3646,16 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
 
     // A payload the prover did not write.
     let payload: &[u8] = proof.proof().payload();
-    let with_payload = |payload: &[u8]| {
-        Proof::Encryption(CircuitProof::new(
+    for altered in altered_payloads(payload) {
+        let other = Proof::Encryption(CircuitProof::new(
             P::WIRE_TAG,
             *proof.proof().circuit(),
             proof.claims().to_vec(),
-            Vec::new(),
-            payload.to_vec(),
-        ))
-    };
-    for payload in [&payload[..payload.len() - 1], &payload[..payload.len() / 2], &[]] {
-        assert!(is_payload_refusal(parties.verify(module, &instances, &with_payload(payload))));
+            proof.tags().to_vec(),
+            altered,
+        ));
+        assert!(is_payload_refusal(parties.verify(module, &instances, &other)));
     }
-    let longer: Vec<u8> = [payload, &[0]].concat();
-    assert!(is_payload_refusal(parties.verify(module, &instances, &with_payload(&longer))));
 
     // A header that does not match what the proof is verified against, in the order of the header check.
     let foreign: u32 = P::WIRE_TAG ^ 1;
@@ -3632,10 +3663,12 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
         CircuitProof::new(system, circuit, claims.to_vec(), Vec::new(), payload.to_vec())
     };
     let digest: Digest = *proof.proof().circuit();
+    let wrong_circuit = other_digest(&digest);
+    let wrong_anchor = other_digest(anchor.digest());
     let claims: Vec<Claim> = proof.claims().to_vec();
     let header = |proof: Proof| parties.verify(module, &instances, &proof);
     assert_eq!(
-        header(Proof::Circuit(inner(foreign, Digest::default(), &[]))),
+        header(Proof::Circuit(inner(foreign, wrong_circuit, &[]))),
         Err(VHEError::System)
     );
     assert_eq!(
@@ -3643,16 +3676,14 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
         Err(VHEError::Kind)
     );
     assert_eq!(
-        header(Proof::Circuit(inner(P::WIRE_TAG, Digest::default(), &[]))),
+        header(Proof::Circuit(inner(P::WIRE_TAG, wrong_circuit, &[]))),
         Err(VHEError::Kind)
     );
-    let other_circuit = Proof::Encryption(inner(P::WIRE_TAG, Digest::default(), &[]));
+    let other_circuit = Proof::Encryption(inner(P::WIRE_TAG, wrong_circuit, &[]));
     assert_eq!(header(other_circuit), Err(VHEError::Circuit));
     for claims in [
         Vec::new(),
-        vec![Claim {
-            anchor: Digest::default(),
-        }],
+        vec![Claim { anchor: wrong_anchor }],
         [claims.clone(), claims].concat(),
     ] {
         let other_claims = Proof::Encryption(inner(P::WIRE_TAG, digest, &claims));
@@ -3783,13 +3814,11 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
         ),
         Ok(())
     );
-    // Not as written.
-    let payload: &[u8] = anchor.payload();
-    for payload in [&payload[..payload.len() - 1], &payload[..payload.len() / 2], &[]] {
-        let cut = Anchor::new(P::WIRE_TAG, *anchor.digest(), secret, layouts.clone(), payload.to_vec());
-        assert!(is_payload_refusal(anchor_verify(verifier, &cut, dist, &layouts)));
+    for altered in altered_payloads(anchor.payload()) {
+        let other = Anchor::new(P::WIRE_TAG, *anchor.digest(), secret, layouts.clone(), altered);
+        assert!(is_payload_refusal(anchor_verify(verifier, &other, dist, &layouts)));
     }
-    let renamed = Anchor::new(P::WIRE_TAG, Digest::default(), secret, layouts.clone(), payload.to_vec());
+    let renamed = Anchor::new(P::WIRE_TAG, wrong_anchor, secret, layouts.clone(), anchor.payload().to_vec());
     assert!(is_payload_refusal(anchor_verify(verifier, &renamed, dist, &layouts)));
 }
 
@@ -4587,4 +4616,21 @@ pub fn test_vhe_session_open_empty_blocks<P: VHETestProver<B, Rg>, B: TestBacken
         &proof,
     )
     .unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Digest, altered_payloads, other_digest};
+
+    #[test]
+    fn test_distinct_refusal_inputs() {
+        let variants = |bytes: &[u8]| altered_payloads(bytes).collect::<Vec<_>>();
+        assert_eq!(variants(&[]), [vec![0]]);
+        assert_eq!(variants(&[1]), [vec![], vec![1, 0]]);
+        assert_eq!(variants(&[1, 2]), [vec![1], vec![], vec![1, 2, 0]]);
+        assert_eq!(variants(&[1, 2, 3]), [vec![1, 2], vec![1], vec![], vec![1, 2, 3, 0]]);
+        for digest in [Digest::default(), Digest::from([0xff; 32])] {
+            assert_ne!(other_digest(&digest), digest);
+        }
+    }
 }

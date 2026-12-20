@@ -220,8 +220,14 @@ impl MixedChain {
         }
         for (block, trace) in traces.iter().enumerate() {
             match (self.circuit(block), trace) {
-                (ByRing::Standard(circuit), ByRing::Standard(trace)) => trace.assert_circuit(circuit),
-                (ByRing::Invariant(circuit), ByRing::Invariant(trace)) => trace.assert_circuit(circuit),
+                (ByRing::Standard(circuit), ByRing::Standard(trace)) => {
+                    trace.assert_circuit(circuit);
+                    trace.assert_finished();
+                }
+                (ByRing::Invariant(circuit), ByRing::Invariant(trace)) => {
+                    trace.assert_circuit(circuit);
+                    trace.assert_finished();
+                }
                 _ => panic!("wrong checkpoint ring"),
             }
         }
@@ -233,7 +239,7 @@ impl MixedChain {
     ///
     /// # Panics
     ///
-    /// If the block count, ring, circuit or recorded block position differs from this chain,
+    /// If a run started and did not finish, the block count, ring, circuit or recorded block position differs from this chain,
     /// or routed traces do not form a complete set from one allocation with the same block descriptions.
     pub fn resolve_feeds<'a, BE: Backend>(
         &self,
@@ -261,7 +267,7 @@ impl MixedChain {
     ///
     /// # Panics
     ///
-    /// If the block count, ring, circuit or recorded block position differs from this chain,
+    /// If a run started and did not finish, the block count, ring, circuit or recorded block position differs from this chain,
     /// or routed traces do not form a complete set from one allocation with the same block descriptions.
     pub fn checkpoints<BE: Backend>(&self, traces: &[BlockTrace<BE>]) -> ChainCheckpoints<BE> {
         self.assert_traces(traces);

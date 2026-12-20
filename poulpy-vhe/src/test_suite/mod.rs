@@ -332,6 +332,10 @@ macro_rules! vhe_capture_test_suite {
 /// Runs the proof tests on the proof system `$prover` at `$params`, with values of `$backend` of degree `$n`
 /// and radix width `$base2k`, on the ring `$ring` (`Standard` when omitted).
 ///
+/// The fixtures include secret inputs. Use a system with [zero knowledge](crate::ProverBackend::ZERO_KNOWLEDGE)
+/// or a transparent system built for tests. A system limited to public statements can run the applicable
+/// [individual tests](crate::test_suite::proof) directly.
+///
 /// Use qualified paths for arguments resolved inside the generated module. The module degree must
 /// be at least 16 and greater than the backend minimum so the degree tests can build a smaller module
 /// ([`proof_suite_module`]). The values hold three limbs. Use a width in `8..=61` small enough for `$backend` to
@@ -556,8 +560,8 @@ macro_rules! vhe_backend_test_suite {
 }
 
 /// Runs the transfer test from the proof backend `$from` to `$to`, two implementations of one proof system, each on
-/// the host or on a device. Supply qualified paths and the same arithmetic parameters as
-/// [`vhe_backend_test_suite!`]. The ring defaults to `Standard`.
+/// the host or on a device. Both implementations must support the secret inputs of [`vhe_backend_test_suite!`].
+/// Supply qualified paths and the same arithmetic parameters as that suite. The ring defaults to `Standard`.
 #[macro_export]
 macro_rules! vhe_backend_transfer_test_suite {
     (mod $modname:ident, from = $from:ty, from_params = $from_params:expr, to = $to:ty, to_params = $to_params:expr, backend = $backend:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {

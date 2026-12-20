@@ -150,7 +150,8 @@ from those columns and the tag. Sampled value `j` of the block is the draw of th
 public values no node writes, none a column of an evaluation key or of a constant, that its computation draws
 uniformly, in the order it draws them: mask `j` of a block with coins, of precision `k` on a value of radix width
 `base2k`, is what the `j`-th `vec_znx_fill_uniform_source(base2k, k)` writes from one `module.public_mask_source(tag)`, under ChaCha8 for its seeds and its columns whatever the PRNGs of the module. A mask
-of a block with coins is a value its verifier holds: no wire starts or ends at one. The masks of a block without
+of a block with coins is a value its verifier holds. No wire starts or ends at one.
+A block with coins and no masks still has a tag. Its verifier needs no public mask source for that block. The masks of a block without
 coins constrain nothing.
 
 ## Sessions
@@ -158,7 +159,9 @@ coins constrain nothing.
 A proof is made by a `ProverSession`, opened on a chain, the prepared circuits of the chain, and the anchors and
 openings of its anchored operands. Opening runs `assert_session_operands`, then `ProofArena::assert_capacity`, before
 its first write. The former refuses a chain with a secret input on a proof system that is not zero-knowledge, and so
-does `ProverSession::from_data`, which builds every session. The session proves the blocks in order and waits only for
+does `ProverSession::from_data`, which builds every session. Only the circuits selected by blocks contribute inputs.
+On refusal the constructor wipes the incoming backend state and leaves the caller's arena untouched.
+The session proves the blocks in order and waits only for
 what the block in progress lacks: its values, those the nodes write included, less the ones a wire brings from a block before,
 the anchored ones, and the columns of the public keys and constants the session already holds. An anchored value
 is never fed: the opening the session was opened with carries its columns. The computation runs once, on the
@@ -262,14 +265,17 @@ the computation rounds them. In every retention mode a tracked logical sum uses 
 each term's residual bit shift. A nonzero raw offset must align with every term at the input radix
 and must preserve every contributing limb. For raw sums with signed offsets use
 `Trace::alloc_for_replay` and `replay_run`. Planned replay reserves buffers and checks
-the current module's workspace before the numeric run. An unplanned run can grow reusable
+the current module's workspace before the numeric run. Each scheduled inverse transform must reach
+the backend's minimum degree. A coefficient window may be narrower. An unplanned run can grow reusable
 trace storage when it first sees a larger carry query or a new raw sum shape. Replacement
 and final release erase the old storage.
 
 Capture checks the module's generator against the sampled operands before resetting the trace.
 Under a matching tap, typed sampling must use the module's configured generator for that role.
 The logical schedule checks tracked product and sample degrees, and replay checks every event
-degree. Reports run on the installing thread. Workers and unrelated tasks must not enter the
+degree. A fused producer reports a successful rounding through `Tap::column` with `ColumnEvent::Round`.
+A trace tap also accepts `Tap::rounded` after `Tap::witness`, even when the request returned `None`.
+Both paths check the output against the request and advance the schedule once. Reports run on the installing thread. Workers and unrelated tasks must not enter the
 observed operation stream.
 Both schedules check the degree, radix, precision and layout of each tracked rounding and sample,
 and the distribution of each sample. Raw sums may have extra padding. For a retained linear
@@ -281,6 +287,7 @@ A temporary can include trailing zero limbs. A retained input must name the enti
 Local map boundaries must pair an identity or a same-ring degree inclusion without a retained column. Mixed replay
 checks routed pairs against the wires in global event order at allocation. Before resetting any
 trace, replay checks that all blocks still belong to that allocation and match the schedule.
+After an interrupted run, `MixedChain::resolve_feeds` and `MixedChain::checkpoints` refuse the traces until replay finishes.
 A block can run alone under `replay_run` only if all its maps pair locally.
 A retained product output remains available to later kernels even when the caller fed it earlier.
 If replay retains an internal output by both product index and value index, `Trace::output`
@@ -402,6 +409,7 @@ columns of an anchor is suitable only for testing such statements, and a transpa
 
 `vhe_backend_test_suite!` registers one proof system, arithmetic backend and ring.
 `vhe_backend_transfer_test_suite!` exercises opening transfers between implementations.
+Both suites use secret inputs and require a zero-knowledge system or a transparent test system.
 `vhe_capture_test_suite!` covers capture, the plain forwarders of `Capturing<B>`, replay, the default derivation and the
 mask and carry arithmetic on an arithmetic backend, without a proof backend.
 The shared fixtures compute witnesses with HAL operations and exercise each backend's own

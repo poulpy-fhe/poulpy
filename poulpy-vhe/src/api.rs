@@ -557,7 +557,7 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 /// class      basis
 /// mutation   none
 /// definition Ok(()) when proof proves that instances and keys extend to an assignment of every block of chain that satisfies its circuit, agrees on the two ends of every wire, whose anchored values are the columns anchors open to, each of the law of its anchor, and, of every block with coins, that proof.tags() holds its tag and its sampled values are the draws of the seeds of its coins, as vhe_session_coins defines them on those columns, on the sequence number chain states and on the private values of the assignment, and when the masks of every block with coins are the draws of its tag: mask j of its circuit, of precision k on a value of radix width base2k, what the j-th vec_znx_fill_uniform_source(base2k, k) of module writes from one module.public_mask_source(tag)
-/// domain     module: serves every held instance and key column; circuits: the circuits of chain, in order, as the verifier prepared them; instances: one per block of chain, each holding the public inputs and exposed outputs of its block at their layouts, including forwarded external sources and excluding wire destinations, intermediate outputs, keys and constants; keys: exactly the evaluation keys and the constants of chain that are not anchored, at their layouts; anchors: one per anchor of chain, which the verifier trusts; proof: any proof, trusted or not
+/// domain     module: serves every held instance and key column and supports ChaCha8 when a block with coins has masks; circuits: the circuits of chain, in order, as the verifier prepared them; instances: one per block of chain, each holding the public inputs and exposed outputs of its block at their layouts, including forwarded external sources and excluding wire destinations, intermediate outputs, keys and constants; keys: exactly the evaluation keys and the constants of chain that are not anchored, at their layouts; anchors: one per anchor of chain, which the verifier trusts; proof: any proof, trusted or not
 /// requires   scratch >= vhe_verify_tmp_bytes(module, circuits, chain); arena.bytes() >= vhe_verify_arena_bytes(module, circuits, chain)
 /// ensures    never panics on the content of proof; errors in the order System, Kind, Circuit, Anchor of proof_header_check, then Malformed for tags that are not one per block with coins, then Rejected for a mask of a block with coins that is not the draw of its tag, then, as the proof system reads the payload, Malformed for bytes it cannot read or Rejected for bytes that do not prove the statement, whichever it meets first; a proof of the same blocks under other sequence numbers is of another chain; the masks of a block without coins are of any content
 /// test       test_vhe_verify_encryption, test_vhe_verify_circuit, test_vhe_verify_forwarded_input, test_vhe_verify_anchored_keys, test_vhe_session_feed_block_keys, test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph, test_vhe_session_coins, test_vhe_verify_public_binding, test_vhe_verify_refusals, test_vhe_session_operand_refusals, test_vhe_session_feed_degree_refusals, test_vhe_verify_embedded_degrees, test_vhe_verify_digits, test_vhe_verify_signed_permutations
@@ -592,8 +592,8 @@ pub trait VHEVerify<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// # Panics
     ///
     /// On circuits, instances or keys [`assert_instances`](crate::oep::assert_instances) refuses,
-    /// if a held column exceeds the module degree, or when the
-    /// scratch or the arena does not suffice: they are the verifier's own input.
+    /// if a held column exceeds the module degree, if a block with coins has masks and the module cannot open
+    /// their ChaCha8 source, or if the scratch or arena is too small.
     #[allow(clippy::too_many_arguments)]
     fn vhe_verify(
         &self,

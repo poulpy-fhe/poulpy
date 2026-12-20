@@ -201,6 +201,14 @@ macro_rules! route {
                 TraceTap::resume(self.module, t, &self.plan.plans[i]).column(m, kind, v, col);
                 self.position += 1;
             }
+            fn rounded(&mut self, m: &Module<BE>, v: &VecZnxBackendRef<'_, BE, $ring>, col: usize) {
+                let i = self.block();
+                let ByRing::$variant(t) = &mut self.traces[i] else {
+                    panic!("wrong replay ring")
+                };
+                TraceTap::resume(self.module, t, &self.plan.plans[i]).rounded(m, v, col);
+                self.position += 1;
+            }
             fn sampled(&mut self, m: &Module<BE>, shape: (usize, usize), b: usize, k: usize, noise: Noise, seed: &PrivateSeed) {
                 let i = self.block();
                 let ByRing::$variant(t) = &mut self.traces[i] else {

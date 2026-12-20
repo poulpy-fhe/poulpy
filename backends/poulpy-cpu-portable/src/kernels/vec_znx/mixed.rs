@@ -119,6 +119,14 @@ where
     }
 }
 
+// An operand aligned with the result window already has stride one, even for a non-power-of-two width.
+fn check_binary_operand(res_n: usize, a: &impl ZnxView) {
+    if a.n() != res_n {
+        assert!(a.is_dense(), "operand degree does not embed into the result degree");
+        check_embedded_degree(res_n, a.n());
+    }
+}
+
 /// `res[res_col] = a[a_col] + b[b_col]`, each operand embedded into `res`'s degree;
 /// limbs past an operand's size read as zero, every limb of `res` is written.
 pub fn vec_znx_add_mixed_portable<R, A, B>(res: &mut R, res_col: usize, a: &A, a_col: usize, b: &B, b_col: usize)
@@ -130,9 +138,8 @@ where
     A::Scalar: Into<R::Scalar>,
     B::Scalar: Into<R::Scalar>,
 {
-    let n = res.n();
-    embedding_gap_portable(n, a.n());
-    embedding_gap_portable(n, b.n());
+    check_binary_operand(res.n(), a);
+    check_binary_operand(res.n(), b);
     let (a_size, b_size) = (a.size(), b.size());
     for j in 0..res.size() {
         let r = res.at_mut(res_col, j);
@@ -156,9 +163,8 @@ where
     A::Scalar: Into<R::Scalar>,
     B::Scalar: Into<R::Scalar>,
 {
-    let n = res.n();
-    embedding_gap_portable(n, a.n());
-    embedding_gap_portable(n, b.n());
+    check_binary_operand(res.n(), a);
+    check_binary_operand(res.n(), b);
     let (a_size, b_size) = (a.size(), b.size());
     for j in 0..res.size() {
         let r = res.at_mut(res_col, j);
@@ -216,6 +222,37 @@ where
         r.iter_mut().for_each(|x| *x = x.wneg());
         if j < a_size {
             znx_add_strided_portable(r, a.at(a_col, j));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{vec_znx_add_mixed_portable, vec_znx_sub_mixed_portable};
+    use crate::layouts::{Standard, VecZnxOwned, ZnxView, ZnxViewMut};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    #[test]
+    fn test_mixed_window_requires_dense_embedding() {
+        let column = || VecZnxOwned::<i64, Standard>::from_bytes(16, 1, 1, vec![0; 16 * size_of::<i64>()]);
+        let aligned = column().window_coeffs(1, 12);
+        let short = column().window_coeffs(1, 4);
+        let mut dst = column().window_coeffs(2, 12);
+        dst.at_mut(0, 0).fill(17);
+        for subtract in [false, true] {
+            let error = catch_unwind(AssertUnwindSafe(|| {
+                if subtract {
+                    vec_znx_sub_mixed_portable(&mut dst, 0, &short, 0, &aligned, 0);
+                } else {
+                    vec_znx_add_mixed_portable(&mut dst, 0, &aligned, 0, &short, 0);
+                }
+            }))
+            .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<&str>(),
+                Some(&"operand degree does not embed into the result degree")
+            );
+            assert_eq!(dst.at(0, 0), &[17; 12]);
         }
     }
 }

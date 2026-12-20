@@ -308,7 +308,7 @@ where
 /// # Panics
 ///
 /// If a mask exceeds the module degree, `tags` are not one per block with coins, `instances` not one per block,
-/// `scratch.available() < vhe_verify_masks_host_tmp_bytes`, or the backend cannot open the ChaCha8 source of
+/// `scratch.available() < vhe_verify_masks_host_tmp_bytes`, or a block with coins has masks and the backend cannot open the ChaCha8 source of
 /// [`Module::public_mask_source`].
 pub fn vhe_verify_masks_host<BE, Rg: Ring>(
     module: &Module<BE>,
@@ -350,6 +350,9 @@ fn verify_masks_host<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
     let (mut drawn, mut held) = ([0u8; CHUNK], [0u8; CHUNK]);
     for (block, tag) in chain.coined().zip(tags) {
         let circuit: &Circuit<Rg> = chain.circuit(block);
+        if circuit.masks().is_empty() {
+            continue;
+        }
         let mut source: Source = module.public_mask_source(*tag);
         for mask in circuit.masks() {
             let layout: CircuitValueLayout = circuit.values()[mask.value].layout;

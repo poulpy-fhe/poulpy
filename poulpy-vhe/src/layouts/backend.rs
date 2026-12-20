@@ -79,9 +79,9 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
     /// Disclosure of this system's anchors. Assume public columns unless the backend promises more.
     const ANCHOR_DISCLOSURE: AnchorDisclosure = AnchorDisclosure::PublicColumns;
 
-    /// Whether a proof of the system reveals nothing of the secret values of its chain beyond the statement. A
-    /// session of a system that is not refuses a chain with a secret input, a secret key, a private value or a
-    /// sampled value ([`ProverSession::from_data`]).
+    /// Whether a proof of the system reveals nothing of the secret values of its chain beyond the statement.
+    /// Without zero knowledge, [`ProverSession::from_data`] refuses a chain if any block takes a secret key,
+    /// a private value or a sampled value. Unused circuit definitions contribute no inputs.
     const ZERO_KNOWLEDGE: bool;
 
     /// Set only by a transparent proof system built for tests, such as an oracle whose proofs hold the values in the
@@ -116,7 +116,7 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
 /// or a transparent one built for tests ([`ProverBackend::ZERO_KNOWLEDGE`]).
 pub(crate) fn assert_zero_knowledge<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>) {
     assert!(
-        P::ZERO_KNOWLEDGE || P::TRANSPARENT_TEST_SYSTEM || !chain.circuits().iter().any(Circuit::secret),
+        P::ZERO_KNOWLEDGE || P::TRANSPARENT_TEST_SYSTEM || (0..chain.blocks().len()).all(|i| !chain.circuit(i).secret()),
         "a proof system that is not zero-knowledge is opened on a chain with a secret input"
     );
 }
@@ -345,7 +345,8 @@ pub struct ProverSession<'a, P: ProverBackend, Rg: Ring = Standard> {
 
 impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     /// A session on `chain`, whose circuits are prepared as `circuits`, working in `arena` and owning the backend state
-    /// `data`. [`Self::pending`] lists the first block's values still required after applying anchors.
+    /// `data`. If the chain is refused, the constructor wipes `data` and leaves `arena` unchanged.
+    /// [`Self::pending`] lists the first block's values still required after applying anchors.
     ///
     /// # Panics
     ///
@@ -358,6 +359,18 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
         arena: &'a mut ProofArena<P>,
         data: P::Session,
     ) -> Self {
+        // The constructor owns the state before it can claim the caller's arena.
+        struct Guard<T: Wipe>(Option<T>);
+
+        impl<T: Wipe> Drop for Guard<T> {
+            fn drop(&mut self) {
+                if let Some(data) = &mut self.0 {
+                    data.wipe();
+                }
+            }
+        }
+
+        let mut guard = Guard(Some(data));
         assert_zero_knowledge::<P, Rg>(chain);
         let columns = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
         let values = chain.circuits().iter().map(|c| c.values().len()).max().unwrap_or(0);
@@ -372,7 +385,7 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
             summed: Vec::with_capacity(nodes),
             slots: Vec::with_capacity(values),
             shared: vec![false; columns(chain.keys()) + columns(chain.constants()) + columns(chain.secrets())],
-            data,
+            data: guard.0.take().expect("missing session state"),
         };
         session.begin();
         session
@@ -769,6 +782,7 @@ mod tests {
     impl Wipe for KeepingSession {
         fn wipe(&mut self) {
             self.0 = 0;
+            WIPED.set(WIPED.get() + 1);
         }
     }
 
@@ -1148,9 +1162,43 @@ mod tests {
         ]
     }
 
+    const DISCLOSING: &str = "a proof system that is not zero-knowledge is opened on a chain with a secret input";
+
+    #[test]
+    fn test_session_zero_knowledge_uses_only_block_inputs() {
+        let definitions = [
+            single(
+                CircuitValueKind::Private { k: 12, bound: None },
+                CircuitOperandRole::Plaintext,
+            ),
+            single(CircuitValueKind::Public, CircuitOperandRole::Input),
+        ];
+        let prepared = definitions
+            .clone()
+            .map(|c| ProverCircuitPrepared::<Keeping>::from_data(c, Digest::default(), ()));
+        let circuits = [&prepared[0], &prepared[1]];
+        let public = CircuitChainBlock::new(1, vec![]);
+        let chain = CircuitChain::new(definitions.to_vec(), vec![public.clone()]);
+        let mut arena = ProofArena::from_data(4, KeepingArena(vec![3; 4]));
+        assert_session_operands(&circuits, &chain, &[], &[]);
+        let session = ProverSession::from_data(&circuits, &chain, &mut arena, KeepingSession(3));
+        assert_eq!(WIPED.get(), 0);
+        drop(session);
+        assert_eq!((WIPED.get(), ARENA_WIPES.get()), (1, 1));
+
+        // The second block now uses the private plaintext. A refusal owns only the incoming state.
+        let chain = CircuitChain::new(definitions.to_vec(), vec![public, CircuitChainBlock::new(0, vec![])]);
+        arena.data_mut().0.fill(7);
+        assert_refusal(DISCLOSING, || assert_session_operands(&circuits, &chain, &[], &[]));
+        assert_refusal(DISCLOSING, || {
+            drop(ProverSession::from_data(&circuits, &chain, &mut arena, KeepingSession(7)))
+        });
+        assert_eq!((WIPED.get(), ARENA_WIPES.get()), (2, 1));
+        assert_eq!(arena.data_mut().0, [7; 4]);
+    }
+
     #[test]
     fn test_session_zero_knowledge_refusal() {
-        const DISCLOSING: &str = "a proof system that is not zero-knowledge is opened on a chain with a secret input";
         let disclosing = || Some(DISCLOSING.to_owned());
         // Past the check, the shared check refuses a secret key for its missing anchor, and the constructor accepts.
         let accepted = |[operands, session]: [Option<String>; 2]| operands != disclosing() && session.is_none();

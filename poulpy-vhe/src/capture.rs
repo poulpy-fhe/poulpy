@@ -12,7 +12,9 @@
 //! A fused rounding follows the protocol of the capturing ones. It asks [`Tap::witness`] once, and refuses a
 //! witness of its caller when the tap takes one. When the tap takes a carry, it checks the call against the arena of
 //! the tap, then the plain budget of its caller, before it writes. When it is refused after asking, it calls
-//! [`Tap::refused`] in a later report, which leaves the tap as before the request.
+//! [`Tap::refused`] in a later report, which leaves the tap as before the request. On success it reports
+//! [`ColumnEvent::Round`] through [`Tap::column`]. A trace tap also accepts [`Tap::rounded`] after the
+//! request and uses the requested shape to check and record that same event.
 //!
 //! A capturing module is a view of a module of `B`, [`Module::reinterpret`], and scratch and prepared operands
 //! are retagged in place ([`ScratchArena::into_backend`](poulpy_hal::layouts::ScratchArena::into_backend) and the
@@ -275,10 +277,13 @@ where
                 "unexpected wide rounding witness"
             );
         }
-        let product: usize = self.product()?;
-        self.check_rounding(product, rounding);
+        let product = self.product();
+        if let Some(product) = product {
+            self.check_rounding(product, rounding);
+        }
         assert!(self.trace.progress.requested.is_none(), "duplicate rounding witness");
         self.trace.progress.requested = Some(*rounding);
+        let product = product?;
         match self.trace.kept() {
             Rounding::Values => None,
             Rounding::Carry => {
@@ -345,28 +350,37 @@ where
 
     fn column(&mut self, module: &Module<BE>, kind: ColumnEvent, column: &VecZnxBackendRef<'_, BE, Rg>, col: usize) {
         let mut retained = self.event(kind, column.n(), column.size());
-        if retained.is_some() {
-            assert_column_storage::<BE, BE::ZnxWord>(column.data(), column.shape(), col);
-        }
         if let ColumnEvent::Round(shape) = kind {
+            assert!(
+                (shape.n, shape.res_size) == (column.n(), column.size()),
+                "wrong rounding result layout"
+            );
+            if let Some(requested) = self.trace.progress.requested {
+                assert!(requested == shape, "rounding differs from its witness request");
+            }
             if let Some(product) = self.product() {
-                assert!(
-                    (shape.n, shape.res_size) == (column.n(), column.size()),
-                    "wrong rounding result layout"
-                );
-                if let Some(requested) = self.trace.progress.requested {
-                    assert!(requested == shape, "rounding differs from its witness request");
-                } else {
+                if self.trace.progress.requested.is_none() {
                     self.check_rounding(product, &shape);
+                    assert!(self.trace.kept() == Rounding::Values, "missing rounding witness");
+                }
+                assert_column_storage::<BE, BE::ZnxWord>(column.data(), column.shape(), col);
+                if std::mem::take(&mut self.trace.progress.copy_spare) {
+                    self.trace.keep_spare_sum(module, product);
                 }
                 if self.trace.output_is_saved(product) {
-                    // rounded writes this same column through output_mut.
+                    // output_mut writes this same column.
                     retained = None;
                 }
+                if let Some(mut output) = self.trace.output_mut(product) {
+                    BE::vec_znx_copy(module, &mut output, 0, column, col);
+                }
+                self.trace.progress.remaining -= 1;
             }
-            self.rounded(module, column, col);
+            self.trace.progress.requested = None;
+            self.trace.progress.rounded += 1;
         }
         if let Some(value) = retained {
+            assert_column_storage::<BE, BE::ZnxWord>(column.data(), column.shape(), col);
             let mut saved = self.trace.saved_mut(value).expect("trace has no storage for a replay value");
             BE::vec_znx_copy(module, &mut saved, 0, column, col);
         }
@@ -389,22 +403,8 @@ where
     }
 
     fn rounded(&mut self, module: &Module<BE>, res: &VecZnxBackendRef<'_, BE, Rg>, res_col: usize) {
-        if let Some(product) = self.product() {
-            assert_column_storage::<BE, BE::ZnxWord>(res.data(), res.shape(), res_col);
-            let requested = std::mem::take(&mut self.trace.progress.requested);
-            assert!(
-                requested.is_some() || self.trace.kept() == Rounding::Values,
-                "missing rounding witness"
-            );
-            self.trace.progress.remaining -= 1;
-            if std::mem::take(&mut self.trace.progress.copy_spare) {
-                self.trace.keep_spare_sum(module, product);
-            }
-            if let Some(mut output) = self.trace.output_mut(product) {
-                BE::vec_znx_copy(module, &mut output, 0, res, res_col);
-            }
-        }
-        self.trace.progress.rounded += 1;
+        let shape = self.trace.progress.requested.expect("missing rounding witness");
+        self.column(module, ColumnEvent::Round(shape), res, res_col);
     }
 
     fn sampled(

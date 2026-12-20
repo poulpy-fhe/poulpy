@@ -266,20 +266,34 @@ where
             }
         });
     }
+    // A fused producer may complete its request directly. Both paths check the output and consume one event.
+    let complete = |direct: bool| {
+        report::<B, Standard, _>(|tap| {
+            drop(tap.witness(&module, &shape));
+            let out = vec_znx_backend_ref::<B, _>(&columns[if direct { 0 } else { 1 }]);
+            if direct {
+                tap.rounded(&module, &out, 0);
+            } else {
+                tap.column(&module, ColumnEvent::Round(shape), &out, 0);
+            }
+        })
+        .unwrap();
+    };
+    let ByRing::Standard(circuit) = chain.circuit(0) else {
+        unreachable!()
+    };
+    let mut legacy = Trace::alloc(&module, circuit, Rounding::Values);
+    let mut planned = Trace::alloc_for_replay(&module, circuit, Rounding::Values, &plan.plans[0]);
+    for (direct, expected) in [(true, 5), (false, 7)] {
+        trace_run(&module, &mut legacy, &[Some(0)], |_| complete(direct));
+        replay_run(&module, &mut planned, &plan.plans[0], |_| complete(direct));
+        for trace in [&legacy, &planned] {
+            check(ByRing::Standard((trace.output(0).unwrap(), 0)), expected);
+        }
+    }
     for kept in [Rounding::Values, Rounding::Carry] {
         let mut traces = plan.allocate(&module, &chain, kept);
-        replay_chain(&module, &mut traces, &plan, |_| {
-            report::<B, Standard, _>(|tap| {
-                drop(tap.witness(&module, &shape));
-                tap.column(
-                    &module,
-                    ColumnEvent::Round(shape),
-                    &vec_znx_backend_ref::<B, _>(&columns[0]),
-                    0,
-                );
-            })
-            .unwrap();
-        });
+        replay_chain(&module, &mut traces, &plan, |_| complete(true));
         let ByRing::Standard(t) = &mut traces[0] else { unreachable!() };
         check(ByRing::Standard((t.saved(1).unwrap(), 0)), 5);
         B::copy_host_to_view(t.output_mut(0).unwrap().data_mut(), &7i64.to_ne_bytes().repeat(n));
@@ -531,6 +545,52 @@ where
     let ByRing::Standard(first) = &traces[0] else { unreachable!() };
     assert_eq!(first.progress.remaining, 1);
     assert!(!ran);
+
+    // The maximum event degree alone misses a small IDFT in a later block. A coefficient window of
+    // the same width remains valid, and an untracked rounding still completes its witness request.
+    if B::MIN_DEGREE > 1 {
+        let small = B::MIN_DEGREE / 2;
+        let round = RoundingShape {
+            n: small,
+            res_offset: 0,
+            idft: true,
+            ..shape
+        };
+        let mut temporary = ReplayPlan {
+            events: vec![events_at(small)(ColumnEvent::Round(round), None, None)],
+            copies: vec![],
+        };
+        let mut trace = Trace::alloc_for_replay(&module, &c, Rounding::Values, &temporary);
+        assert_refusal("capture degree outside module", || {
+            replay_run(&module, &mut trace, &temporary, |_| ran = true)
+        });
+        let schedule = ChainReplayPlan {
+            plans: vec![local.clone(), temporary.clone()],
+            order: vec![0, 1],
+        };
+        let mut traces = schedule.allocate(&module, &chain, Rounding::Values);
+        let ByRing::Standard(first) = &mut traces[0] else {
+            unreachable!()
+        };
+        first.progress.remaining = 1;
+        assert_refusal("capture degree outside module", || {
+            replay_chain(&module, &mut traces, &schedule, |_| ran = true)
+        });
+        let ByRing::Standard(first) = &traces[0] else { unreachable!() };
+        assert_eq!(first.progress.remaining, 1);
+        assert!(!ran);
+
+        let window = RoundingShape { idft: false, ..round };
+        temporary.events[0].kind = ColumnEvent::Round(window);
+        let mut trace = Trace::alloc_for_replay(&module, &c, Rounding::Values, &temporary);
+        replay_run(&module, &mut trace, &temporary, |_| {
+            report::<B, Standard, _>(|tap| {
+                assert!(tap.witness(&module, &window).is_none());
+                tap.rounded(&module, &vec_znx_backend_ref::<B, _>(&columns[0]).window_coeffs(0, small), 0);
+            })
+            .unwrap()
+        });
+    }
 
     let input = Circuit::new(
         vec![value(2 * n, base2k, 1, Kind::Public)],
@@ -1365,6 +1425,17 @@ where
     refused(&mut scheduled, None, "wrong rounding result layout", &|tap| {
         tap.column(&m, ColumnEvent::Round(shape), &wide, 0)
     });
+    let wrong_width = |tap: &mut dyn Tap<B, Standard>| {
+        tap.witness(&m, &shape);
+        tap.rounded(&m, &wide, 0);
+    };
+    refused(&mut scheduled, None, "wrong rounding result layout", &wrong_width);
+    refused(
+        &mut replayed,
+        Some(&plan),
+        "misordered or mismatched replay event",
+        &wrong_width,
+    );
     refused(&mut scheduled, None, "rounding differs from its witness request", &|tap| {
         tap.witness(&m, &shape);
         tap.column(&m, ColumnEvent::Round(RoundingShape { a_size: 3, ..shape }), &output, 0);
@@ -1434,7 +1505,11 @@ where
         assert_eq!(t.progress.remaining, 1);
     }
     assert_refusal("missing mixed replay event", || replay_chain(&m, &mut traces, &plan, |_| ()));
-    // Neither block of an unfinished chain is derivable.
+    // Neither block of an unfinished chain is derivable or available to feed readers.
+    assert_refusal(UNFINISHED, || chain.checkpoints(&traces));
+    assert_refusal(UNFINISHED, || {
+        let _ = chain.resolve_feeds(&traces, &|_, _| None);
+    });
     for trace in &traces {
         let ByRing::Standard(t) = trace else { unreachable!() };
         assert_eq!(derivable(t, &local).as_deref(), Some(UNFINISHED));
@@ -1483,7 +1558,7 @@ where
         });
     };
     extra("unexpected replay event", &|tap| tap.column(&m, kind, &output, 0));
-    extra("unexpected rounding event", &|tap| tap.rounded(&m, &output, 0));
+    extra("missing rounding witness", &|tap| tap.rounded(&m, &output, 0));
     // A replay refused after its first event leaves a trace derivation refuses, until a replay into it finishes.
     assert_eq!(derivable(&trace, &local).as_deref(), Some(UNFINISHED));
     replay_run(&m, &mut trace, &single, |_| {

@@ -389,7 +389,8 @@ pub trait Tap<B: Backend, Rg: Ring> {
 
     /// What the tap takes of the normalization of a sum on wide words that is about to run, beside its output:
     /// the sum or the carry of its rounding, into columns of its own that the kernel of `B` writes, or nothing.
-    /// The next [`Self::rounded`] is of that normalization, unless [`Self::refused`] reports it refused.
+    /// A successful rounding reports [`ColumnEvent::Round`] through [`Self::column`], which by default calls
+    /// [`Self::rounded`]. A refusal reports [`Self::refused`] instead.
     ///
     /// A [`TapWitness::Sum`] must have exactly the operand's limb count for
     /// `vec_znx_idft_normalize`, and at least that many limbs for `vec_znx_big_normalize`, which
@@ -404,7 +405,8 @@ pub trait Tap<B: Backend, Rg: Ring> {
     fn refused(&mut self, _module: &Module<B>, _rounding: &RoundingShape) {}
 
     /// A normalization of a sum on wide words wrote column `res_col` of `res`, and what [`Self::witness`] took
-    /// of it.
+    /// of it. On a trace tap a direct call completes the pending [`Self::witness`] request, including a request
+    /// that returned `None`. It checks the result and consumes one rounding event.
     fn rounded(&mut self, _module: &Module<B>, _res: &VecZnxBackendRef<'_, B, Rg>, _res_col: usize) {}
 
     /// The sample added to a narrow coefficient column, whose result is available to the observer.

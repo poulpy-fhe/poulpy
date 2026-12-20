@@ -291,6 +291,33 @@ where
             expected[2 * gap] = -3;
             assert_eq!(download_vec_znx::<BE, Rg>(&have), want, "window embedding gap {gap}");
         }
+        let mut aligned = VecZnxOwned::<i64, Rg>::alloc(16, 1, 1);
+        aligned.at_mut(0, 0)[1..13].fill(5);
+        let window = upload_vec_znx::<BE, Rg>(&aligned);
+        let dense = vec_znx_backend_ref::<BE, Rg>(&operands);
+        let b = vec_znx_backend_ref::<BE, Rg>(&window).window_coeffs(1, 12);
+        for (x, y, subtract, background, delta) in [
+            (&dense, &b, false, 5, 1),
+            (&b, &dense, false, 5, 1),
+            (&dense, &b, true, -5, 1),
+            (&b, &dense, true, 5, -1),
+        ] {
+            let mut want = VecZnxOwned::<i64, Rg>::alloc(16, 1, 1);
+            want.at_mut(0, 0).fill(17);
+            let mut have = upload_vec_znx::<BE, Rg>(&want);
+            {
+                let mut dst = vec_znx_backend_mut::<BE, Rg>(&mut have).window_coeffs(2, 12);
+                if subtract {
+                    module.vec_znx_sub(&mut dst, 0, x, 0, y, 0);
+                } else {
+                    module.vec_znx_add(&mut dst, 0, x, 0, y, 0);
+                }
+            }
+            want.at_mut(0, 0)[2..14].fill(background);
+            want.at_mut(0, 0)[5] += delta;
+            assert_eq!(download_vec_znx::<BE, Rg>(&have), want);
+        }
+        assert_eq!(download_vec_znx::<BE, Rg>(&window), aligned);
         assert_eq!(download_vec_znx::<BE, Rg>(&operands), input);
     }
 
@@ -421,6 +448,31 @@ where
             module.vec_znx_big_sub(r, rc, x, xc, y, yc)
         }),
     ];
+    // A dense impulse beside a window of the result width, with a gap of three.
+    let d = BE::MIN_DEGREE.max(4);
+    if n >= 4 * d {
+        let mut impulse = VecZnxOwned::<i64, Rg>::alloc(d, 1, 1);
+        impulse.at_mut(0, 0)[1] = 1;
+        let mut aligned = VecZnxOwned::<i64, Rg>::alloc(4 * d, 1, 1);
+        aligned.at_mut(0, 0)[1..1 + 3 * d].fill(5);
+        let a = big_at_own_degree(module, &upload_vec_znx::<BE, Rg>(&impulse));
+        let b = big_at_own_degree(module, &upload_vec_znx::<BE, Rg>(&aligned));
+        let dense = a.to_backend_ref();
+        let window = b.to_backend_ref().window_coeffs(1, 3 * d);
+        for ((what, op), sign) in big_bin.iter().zip([1, -1]) {
+            for (x, y, background, delta) in [(&dense, &window, 5 * sign, 1), (&window, &dense, 5, sign)] {
+                let mut want = VecZnxOwned::<i64, Rg>::alloc(4 * d, 1, 1);
+                want.at_mut(0, 0).fill(17);
+                let mut have = big_at_own_degree(module, &upload_vec_znx::<BE, Rg>(&want));
+                op(&mut have.to_backend_mut().window_coeffs(2, 3 * d), 0, x, 0, y, 0);
+                want.at_mut(0, 0)[2..2 + 3 * d].fill(background);
+                want.at_mut(0, 0)[5] += delta;
+                assert_eq!(normalized(module, 8, &have, &mut scratch), want, "{what} into a window");
+            }
+        }
+        assert_eq!(normalized(module, 8, &a, &mut scratch), impulse);
+        assert_eq!(normalized(module, 8, &b, &mut scratch), aligned);
+    }
     let big_assign: [(&str, BigAssign<'_, BE, Rg>); 3] = [
         ("vec_znx_big_add_assign", &|r, rc, x, xc| {
             module.vec_znx_big_add_assign(r, rc, x, xc)
