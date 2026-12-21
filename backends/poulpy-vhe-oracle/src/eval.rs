@@ -46,10 +46,9 @@ pub(crate) enum Claimed<Rg: OracleRing> {
 /// Bound on the coefficients of a product of two limbs, below half the modulus of the transform of [`Arith`].
 const PRODUCT_MAX: u128 = 1 << 118;
 
-/// Whether `value` is canonical at radix `base2k` and precision `k`.
-pub(crate) fn is_canonical<Rg: OracleRing>(value: &VecZnxOwned<i64, Rg>, base2k: usize, k: usize) -> bool {
-    let live: usize = k.div_ceil(base2k);
-    let pad: usize = live * base2k - k;
+/// Whether `value` is canonical at radix `base2k` and precision `k`, or on all limbs for an anchor.
+pub(crate) fn is_canonical<Rg: OracleRing>(value: &VecZnxOwned<i64, Rg>, base2k: usize, k: Option<usize>) -> bool {
+    let (live, pad) = k.map_or((value.size(), 0), |k| (k.div_ceil(base2k), (base2k - k % base2k) % base2k));
     let half: i64 = 1 << (base2k - 1);
     (0..value.size()).all(|j| {
         value.at(0, j).iter().all(|&c| {
@@ -117,6 +116,17 @@ fn rotated<Rg: OracleRing>(module: &Module<Arith>, a: &VecZnxOwned<i64, Rg>, rot
     VecZnx::from_data(image.into_data(), a.n(), 1, a.size())
 }
 
+fn embedded<Rg: OracleRing>(module: &Module<Arith>, a: &VecZnxOwned<i64, Rg>, n: usize) -> VecZnxOwned<i64, Rg> {
+    let mut image = vec_znx_alloc_zeroed::<Arith, Rg>(n, 1, a.size());
+    module.vec_znx_switch_ring(
+        &mut vec_znx_backend_mut::<Arith, Rg>(&mut image),
+        0,
+        &vec_znx_backend_ref::<Arith, Rg>(a),
+        0,
+    );
+    image
+}
+
 /// What `factor` reads of `value`, times `X^rotate`: the value or a window of its limbs through the automorphism
 /// of the factor, or the constant polynomial of one of its coefficients. Written into `image` unless it is `value`
 /// itself.
@@ -151,14 +161,7 @@ fn read<'a, Rg: OracleRing>(
         read = through;
     }
     if read.n() != degree {
-        let mut embedded = vec_znx_alloc_zeroed::<Arith, Rg>(degree, 1, size);
-        module.vec_znx_switch_ring(
-            &mut vec_znx_backend_mut::<Arith, Rg>(&mut embedded),
-            0,
-            &vec_znx_backend_ref::<Arith, Rg>(&read),
-            0,
-        );
-        read = embedded;
+        read = embedded(module, &read, degree);
     }
     if rotate != 0 {
         read = rotated(module, &read, rotate);
@@ -169,12 +172,13 @@ fn read<'a, Rg: OracleRing>(
 struct Sum {
     n: usize,
     size: usize,
+    k: usize,
     words: Vec<IBig>,
 }
 
 impl Sum {
     fn add_limb(&mut self, limb: i128, coeff: i64, shift: u32, words: impl Iterator<Item = i128>) {
-        if limb >= 0 {
+        if (0..self.size as i128).contains(&limb) {
             let scale = IBig::from(coeff) << shift as usize;
             for (dst, word) in self.words[limb as usize * self.n..].iter_mut().zip(words) {
                 *dst += &scale * word;
@@ -242,7 +246,11 @@ fn convolution<Rg: OracleRing>(
     if ma == 0 || mb == 0 {
         return;
     }
-    let n = a.n();
+    // Below the transform floor, embed both operands after the monomial acts at the node degree.
+    // The product lies in that same subring, with its coefficients at multiples of the degree ratio.
+    let n = a.n().max(Arith::MIN_DEGREE);
+    let lifted = (a.n() < n).then(|| (embedded(module, a, n), embedded(module, b, n)));
+    let (a, b) = lifted.as_ref().map_or((a, b), |(a, b)| (a, b));
     let degree = Rg::std_degree(n) as u128;
     let bound = ma.saturating_mul(mb).saturating_mul(degree);
     let bits = if bound <= PRODUCT_MAX {
@@ -306,47 +314,87 @@ fn convolution<Rg: OracleRing>(
     }
 }
 
-/// The exact logical sum of a node, dropping limbs above limb zero as specified by the circuit.
+/// A linear rounding has no accumulator witness. Its shifts can leave arbitrarily long runs of empty
+/// limbs. Shorten gaps below the rounding position without changing which side of a tie the sum lies on.
+/// For an integrality test we can also shorten gaps above that position, moving the precision with it.
+fn linear_extent(node: &CircuitNode, layouts: &[CircuitValue], b: usize, starts: &mut [i128]) -> (usize, usize) {
+    // Each term contributes at most 2^(63 + 63 + b - 1) per limb. Even with usize::MAX terms and
+    // the geometric tail of all lower limbs, the part below this gap is less than a quarter unit
+    // of the limb above. It can only break an exact tie or distinguish zero, both by its sign.
+    let gap = (63 + 63 + b - 1 + usize::BITS as usize + 3).div_ceil(b) as i128;
+    let mut ranges: Vec<_> = node
+        .terms
+        .iter()
+        .enumerate()
+        .map(|(i, term)| {
+            let a = term.factors[0];
+            let size = a.limbs.map_or(layouts[a.value].layout.size, |l| l.size);
+            (starts[i], starts[i] + size as i128, i)
+        })
+        .collect();
+    let end = ranges.iter().map(|&(_, end, _)| end).max().unwrap_or(0).max(1);
+    let mut k = node.k as i128;
+    if node.out == CircuitOutput::Zero {
+        k = k.min(end * b as i128);
+    }
+    let cut = (k + b as i128 - 1) / b as i128;
+    // Keep the limb containing the rounding position, even when no term reaches it.
+    ranges.push((cut - 1, cut, starts.len()));
+    ranges.sort_unstable();
+    let mut covered = if node.out == CircuitOutput::Zero { 0 } else { cut };
+    let mut skipped = 0;
+    for (start, stop, i) in ranges {
+        skipped += (start - covered - gap).max(0);
+        if i == starts.len() {
+            k -= skipped * b as i128;
+        } else {
+            starts[i] -= skipped;
+        }
+        covered = covered.max(stop);
+    }
+    (usize::try_from(end - skipped).expect("linear sum size overflow"), k as usize)
+}
+
+/// The logical sum of a node, dropping limbs above limb zero as specified by the circuit.
 fn node_sum<Rg: OracleRing>(
     module: &Module<Arith>,
     circuit: &Circuit<Rg>,
     values: &[VecZnxOwned<i64, Rg>],
     index: usize,
-    min_size: usize,
     scratch: &mut ScratchArena<'_, Arith>,
 ) -> Sum {
-    let layout = |value: usize| -> CircuitValueLayout { circuit.values()[value].layout };
     let node = &circuit.nodes()[index];
     let n = circuit.node_degree(index);
-    let base2k = layout(node.terms[0].factors[0].value).base2k;
-    let read_size = |factor: &CircuitFactor| factor.limbs.map_or(layout(factor.value).size, |limbs| limbs.size);
+    let base2k = circuit.values()[node.terms[0].factors[0].value].layout.base2k;
 
     // Limb `j` of the sum weighs `2^(-base2k * (j + 1))`. A term `2^(q * base2k + r) * a`, or `* a * b`, puts
     // `2^r` times limb `j` of `a` at limb `j - q`, or times the product of limbs `i` and `l` at limb `i + l + 1 - q`.
-    let limbs = |term_limbs: usize, shift: i64| term_limbs as i128 - shift.div_euclid(base2k as i64) as i128;
-    let size: usize = node
+    let mut starts: Vec<_> = node
         .terms
         .iter()
-        .map(|term| limbs(term.factors.iter().map(read_size).sum(), term.shift))
-        .max()
-        .map_or(1, |size| {
-            usize::try_from(size.max(1)).expect("accumulator layout exceeds addressable storage")
-        })
-        .max(min_size);
+        .map(|term| -i128::from(term.shift.div_euclid(base2k as i64)))
+        .collect();
+    let (size, k) = match node.out {
+        CircuitOutput::Limbs(out) => (values[out].size(), 0),
+        _ => match circuit.accumulator(index) {
+            Some(layout) => (layout.size, node.k),
+            None => linear_extent(node, circuit.values(), base2k, &mut starts),
+        },
+    };
     let mut sum = Sum {
         n,
         size,
-        words: vec![IBig::ZERO; n * size],
+        k,
+        words: vec![IBig::ZERO; n.checked_mul(size).expect("node sum size overflow")],
     };
 
-    for term in &node.terms {
-        let first: i128 = limbs(0, term.shift);
+    for (term, first) in node.terms.iter().zip(starts) {
+        if first >= size as i128 {
+            continue;
+        }
         let shift = term.shift.rem_euclid(base2k as i64) as u32;
         let factors = &term.factors;
-        let rotation: i64 = factors
-            .iter()
-            .filter_map(|factor| factor.rotate_by)
-            .fold(term.rotate, |rotation, (v, i)| rotation.wrapping_add(values[v].at(0, 0)[i]));
+        let rotation = term.rotation(|v, i| values[v].at(0, 0)[i]);
         images(module, &values[factors[0].value], &factors[0], rotation, n, |left, a| {
             let Some(factor) = factors.get(1) else {
                 for j in 0..a.size() {
@@ -365,7 +413,7 @@ fn node_sum<Rg: OracleRing>(
                         first + limb as i128 + 1,
                         term.coeff,
                         shift + left + right + bits,
-                        words.iter().copied(),
+                        words.iter().step_by(words.len() / n).copied(),
                     );
                 });
             });
@@ -420,7 +468,7 @@ fn node_holds<Rg: OracleRing>(
         CircuitOutput::Limbs(out) => {
             // The sum has every limb of the output, and its limbs past them are not read.
             let out: &VecZnxOwned<i64, Rg> = &values[out];
-            let sum = node_sum(module, circuit, values, index, out.size(), scratch);
+            let sum = node_sum(module, circuit, values, index, scratch);
             return (0..out.size()).all(|j| {
                 out.at(0, j)
                     .iter()
@@ -428,13 +476,9 @@ fn node_holds<Rg: OracleRing>(
                     .all(|(i, &v)| sum.words[j * n + i] == IBig::from(v))
             });
         }
-        // A rounded sum is an integer exactly when its canonical form, on the limbs of its precision, is zero.
-        CircuitOutput::Zero => {
-            let size: usize = node.k.div_ceil(base2k).max(1);
-            CircuitValueLayout { n, base2k, size }
-        }
+        CircuitOutput::Zero => CircuitValueLayout { n, base2k, size: 0 },
     };
-    let sum = node_sum(module, circuit, values, index, 1, scratch);
+    let sum = node_sum(module, circuit, values, index, scratch);
     if let Claimed::Sum { words, shift } = claimed
         && (words.len() != n * sum.size
             || words
@@ -462,21 +506,28 @@ fn node_holds<Rg: OracleRing>(
     };
     // A sum can exceed the wide word of [`Arith`], so its rounding is checked on the integers the normalization of
     // `poulpy-cpu-oracle` is defined by. The digits of the carry and of the output are those of one rounded integer.
-    let bits = base2k * sum.size;
+    let bits = base2k.checked_mul(sum.size).expect("node sum precision overflow");
+    // Beyond the last limb no rounding takes place. Padding cannot affect integrality or the quotient.
+    let (k, size) = if node.out == CircuitOutput::Zero {
+        let k = sum.k.min(bits);
+        (k, k.div_ceil(base2k))
+    } else {
+        (sum.k, out.size)
+    };
     let head = quotient.map_or(0, |q| q.size());
     (0..n).all(|i| {
         let numerator = sum.coefficient(i, base2k);
-        let rounded = if node.k < bits {
-            round_ties_even(numerator.clone(), bits - node.k)
+        let rounded = if k < bits {
+            round_ties_even(numerator.clone(), bits - k)
         } else {
-            &numerator << (node.k - bits)
+            &numerator << (k - bits)
         };
         let mut equal = true;
         if let Some(r) = remainder {
-            let error = numerator - (&rounded << (bits - node.k));
+            let error = numerator - (&rounded << (bits - k));
             centered_digits(error, r.size(), base2k, r.size() * base2k, |j, v| equal &= r.at(0, j)[i] == v);
         }
-        centered_digits(rounded, head + out.size, out.base2k, head * out.base2k + node.k, |j, v| {
+        centered_digits(rounded, head + size, out.base2k, head * out.base2k + k, |j, v| {
             let expected = if j < head {
                 quotient.unwrap().at(0, j)[i]
             } else {
@@ -530,7 +581,7 @@ pub(crate) fn satisfies<Rg: OracleRing>(
     let input_holds = |((value, data), seed): ((&CircuitValue, &VecZnxOwned<i64, Rg>), &Option<Seed>)| match value.kind {
         CircuitValueKind::Private { k, bound } => {
             let base2k: usize = value.layout.base2k;
-            is_canonical(data, base2k, k) && bound.is_none_or(|bound| is_within(data, base2k, k, bound))
+            is_canonical(data, base2k, Some(k)) && bound.is_none_or(|bound| is_within(data, base2k, k, bound))
         }
         // The sampled values of a circuit share one PRNG, which its preparation gave `module`.
         CircuitValueKind::Sampled { eta, k, .. } => seed
@@ -578,13 +629,9 @@ mod tests {
         limb
     }
 
-    fn public(size: usize) -> CircuitValue {
+    fn public(base2k: usize, size: usize) -> CircuitValue {
         CircuitValue {
-            layout: CircuitValueLayout {
-                n: N,
-                base2k: BASE2K,
-                size,
-            },
+            layout: CircuitValueLayout { n: N, base2k, size },
             kind: CircuitValueKind::Public,
         }
     }
@@ -622,6 +669,7 @@ mod tests {
     /// Whether `node`, which writes the value after `inputs`, holds on them and `out`, with `sum` its accumulator.
     fn satisfied<Rg: OracleRing>(inputs: &[&[[i64; N]]], node: CircuitNode, out: &[[i64; N]], sum: Option<Vec<i128>>) -> bool {
         claimed::<Rg>(
+            BASE2K,
             inputs,
             node,
             out,
@@ -631,9 +679,15 @@ mod tests {
 
     /// Whether `node`, which writes the value after `inputs`, holds on them and `out`, with `claimed` what is
     /// claimed of its rounding.
-    fn claimed<Rg: OracleRing>(inputs: &[&[[i64; N]]], node: CircuitNode, out: &[[i64; N]], claimed: Claimed<Rg>) -> bool {
-        let mut values: Vec<CircuitValue> = inputs.iter().map(|input| public(input.len())).collect();
-        values.push(public(out.len()));
+    fn claimed<Rg: OracleRing>(
+        base2k: usize,
+        inputs: &[&[[i64; N]]],
+        node: CircuitNode,
+        out: &[[i64; N]],
+        claimed: Claimed<Rg>,
+    ) -> bool {
+        let mut values: Vec<CircuitValue> = inputs.iter().map(|input| public(base2k, input.len())).collect();
+        values.push(public(base2k, out.len()));
         let operand = |role: CircuitOperandRole, start: usize| CircuitOperand { role, start, cols: 1 };
         let mut operands: Vec<CircuitOperand> = (0..inputs.len()).map(|i| operand(CircuitOperandRole::Input, i)).collect();
         operands.push(operand(CircuitOperandRole::Output, inputs.len()));
@@ -661,7 +715,7 @@ mod tests {
         ];
         let circuit = |degree: Option<usize>| {
             Circuit::<Standard>::with_assertion_degrees(
-                vec![public(1)],
+                vec![public(BASE2K, 1)],
                 vec![CircuitOperand {
                     role: CircuitOperandRole::Input,
                     start: 0,
@@ -689,15 +743,72 @@ mod tests {
     }
 
     #[test]
+    fn test_satisfies_extreme_shifts_and_precision() {
+        let a = [constant(1)];
+        let linear = |coeff, shift| term(coeff, shift, &[(0, 1)]);
+        // 1/16 lies exactly halfway between 0 and 1/8. A term of arbitrarily small
+        // magnitude can break the tie, including after larger terms cancel.
+        for (coeff, expected) in [(1, 2), (-1, 0), (0, 0)] {
+            let terms = vec![linear(1, 0), linear(coeff, i64::MIN), linear(3, -1024), linear(-6, -1025)];
+            assert!(holds::<Standard>(&[&a], terms, 3, constant(expected)));
+        }
+        let integral = |k, terms| {
+            satisfied::<Standard>(
+                &[&a],
+                CircuitNode {
+                    terms,
+                    k,
+                    out: CircuitOutput::Zero,
+                },
+                &[constant(0)],
+                None,
+            )
+        };
+        assert!(integral(usize::MAX, vec![linear(1, 0), linear(-1, 0)]));
+        assert!(!integral(usize::MAX, vec![linear(1, 0)]));
+        assert!(integral(usize::MAX, vec![term(1, 0, &[(0, 1), (0, 1)]), linear(-1, -4)]));
+        // At precision 1027, 2^-1028 is the midpoint between zero and the first positive unit.
+        assert!(integral(1027, vec![linear(1, -1024)]));
+        assert!(!integral(1027, vec![linear(1, -1024), linear(1, i64::MIN)]));
+        assert!(!integral(1028, vec![linear(1, -1024)]));
+    }
+
+    #[test]
+    fn test_convolution_across_chunks() {
+        fn check<Rg: OracleRing>() {
+            let x = (1i64 << 61) - 1;
+            let a = [x, 1 - x, x - 2];
+            let b = [3 - x, x - 4, x - 5];
+            // These magnitudes require splitting each coefficient and dividing the right operand
+            // into chunks. The two constant polynomials still multiply by ordinary convolution.
+            let mut words = vec![0i128; 5 * N];
+            for (i, &left) in a.iter().enumerate() {
+                for (j, &right) in b.iter().enumerate() {
+                    words[(i + j) * N] += i128::from(left) * i128::from(right);
+                }
+            }
+            let node = CircuitNode {
+                terms: vec![term(1, 62, &[(0, 1), (1, 1)])],
+                k: 0,
+                out: CircuitOutput::Value(2),
+            };
+            assert!(claimed::<Rg>(
+                62,
+                &[&a.map(constant), &b.map(constant)],
+                node,
+                &[constant(0)],
+                Claimed::Sum { words, shift: 0 }
+            ));
+        }
+        check::<Standard>();
+        check::<ConjugateInvariant>();
+    }
+
+    #[test]
     fn test_satisfies_full_width_products() {
         fn check<Rg: OracleRing>() {
             let b = 62;
             let x = -(1i64 << 61);
-            let layout = CircuitValueLayout {
-                n: N,
-                base2k: b,
-                size: 1,
-            };
             let operands = [CircuitOperandRole::Input, CircuitOperandRole::Output]
                 .into_iter()
                 .enumerate()
@@ -710,17 +821,7 @@ mod tests {
                 k: b,
                 out: CircuitOutput::Value(1),
             };
-            let circuit = Circuit::<Rg>::new(
-                vec![
-                    CircuitValue {
-                        layout,
-                        kind: CircuitValueKind::Public
-                    };
-                    2
-                ],
-                operands,
-                vec![node],
-            );
+            let circuit = Circuit::<Rg>::new(vec![public(b, 1); 2], operands, vec![node]);
             let m = Module::<Arith>::new(N as u64);
             let mut input = constant(x);
             input[1] = x;
@@ -757,48 +858,25 @@ mod tests {
         }
         // A valid raw word can still exceed i128 after its residual shift.
         let x = 1i64 << 53;
-        let inputs = [value(&[constant(x)]), value(&[[0; N]])];
         let node = CircuitNode {
             terms: vec![term(1, 123, &[(0, 1), (0, 1)])],
             k: 62,
             out: CircuitOutput::Value(1),
         };
-        let layout = CircuitValueLayout {
-            base2k: 62,
-            n: N,
-            size: 1,
-        };
-        let circuit = Circuit::<Standard>::new(
-            vec![
-                CircuitValue {
-                    layout,
-                    kind: CircuitValueKind::Public
-                };
-                2
-            ],
-            [CircuitOperandRole::Input, CircuitOperandRole::Output]
-                .into_iter()
-                .enumerate()
-                .map(|(start, role)| CircuitOperand { role, start, cols: 1 })
-                .collect(),
-            vec![node],
-        );
-        let m = Module::<Arith>::new(N as u64);
         let mut words = vec![0; N];
         words[0] = i128::from(x).pow(2);
         for bad in [false, true] {
             words[0] += i128::from(bad);
             assert_eq!(
-                satisfies(
-                    &m,
-                    &circuit,
-                    &inputs,
-                    &[None, None],
-                    &[Claimed::Sum {
+                claimed::<Standard>(
+                    62,
+                    &[&[constant(x)]],
+                    node.clone(),
+                    &[constant(0)],
+                    Claimed::Sum {
                         words: words.clone(),
                         shift: 61
-                    }],
-                    |i| circuit.quotient(i)
+                    },
                 ),
                 !bad
             );
@@ -888,6 +966,7 @@ mod tests {
             let quotient: Vec<[i64; N]> = quotient.iter().map(|c| constant(*c)).collect();
             let remainder = remainder.map(|limbs| value::<Standard>(&limbs.map(constant)));
             claimed::<Standard>(
+                BASE2K,
                 &[&[constant(a)], &[constant(b)]],
                 product(shift),
                 &[constant(out)],
@@ -1187,13 +1266,13 @@ mod tests {
         // One unit off is within the bound of the law and is not its draw.
         let shift: i64 = if drawn.at(0, 1)[0] < 7 { 1 } else { -1 };
         drawn.at_mut(0, 1)[0] += shift;
-        assert!(is_canonical(&drawn, BASE2K, 2 * BASE2K));
+        assert!(is_canonical(&drawn, BASE2K, None));
         assert!(!is_sampled(&module, &drawn, BASE2K, law, &[1; 32]));
     }
 
     #[test]
     fn test_is_canonical_and_within_bound() {
-        let canonical = |limbs: &[[i64; N]], k: usize| is_canonical(&value::<Standard>(limbs), BASE2K, k);
+        let canonical = |limbs: &[[i64; N]], k: usize| is_canonical(&value::<Standard>(limbs), BASE2K, Some(k));
         assert!(canonical(&[constant(-8), constant(7)], 8));
         assert!(!canonical(&[constant(8), constant(0)], 8));
         // At precision 6 the last two bits of limb 1 are zero, and at precision 4 limb 1 is.

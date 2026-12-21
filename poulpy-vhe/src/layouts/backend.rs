@@ -72,21 +72,18 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
     /// Number naming the proof system in a serialized proof or anchor, a stable part of their formats.
     const WIRE_TAG: u32;
 
-    /// What a session of the proof system is fed, beside the values of a block, of each of its nodes that has a
-    /// product.
+    /// What a session receives for each node that rounds a product, in addition to the values of the block.
     const ROUNDING: Rounding;
 
     /// Disclosure of this system's anchors. Assume public columns unless the backend promises more.
     const ANCHOR_DISCLOSURE: AnchorDisclosure = AnchorDisclosure::PublicColumns;
 
     /// Whether a proof of the system reveals nothing of the secret values of its chain beyond the statement.
-    /// Without zero knowledge, [`ProverSession::from_data`] refuses a chain if any block takes a secret key,
-    /// a private value or a sampled value. Unused circuit definitions contribute no inputs.
+    /// [`ProverSession::from_data`] requires zero knowledge if any block takes a secret key, a private value
+    /// or a sampled value. Only transparent test systems are exempt. Unused circuit definitions contribute no inputs.
     const ZERO_KNOWLEDGE: bool;
 
-    /// Set only by a transparent proof system built for tests, such as an oracle whose proofs hold the values in the
-    /// clear: it then proves chains with a secret input though it is not zero-knowledge. A system meant for use
-    /// leaves it false.
+    /// Only transparent test systems may set this to `true` for the exception in [`Self::ZERO_KNOWLEDGE`].
     #[doc(hidden)]
     const TRANSPARENT_TEST_SYSTEM: bool = false;
 
@@ -359,9 +356,8 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     ///
     /// # Panics
     ///
-    /// If the chain has a secret input and `P` is not zero-knowledge ([`ProverBackend::ZERO_KNOWLEDGE`]). Every
-    /// session is built here, so no proof system skips this check of
-    /// [`assert_session_operands`](crate::oep::assert_session_operands).
+    /// If `P` fails the [secret input check](ProverBackend::ZERO_KNOWLEDGE) for this chain. Every session
+    /// is built here, so no proof system skips this check of [`assert_session_operands`](crate::oep::assert_session_operands).
     pub fn from_data(
         circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
         chain: &'a CircuitChain<Rg>,

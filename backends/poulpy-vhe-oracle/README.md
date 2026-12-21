@@ -2,38 +2,37 @@
 
 The transparent proof system of `poulpy-vhe`, for correctness tests only.
 
-A proof of `VHEOracle` holds, in the clear, the values of its blocks that the verifier does not have: the private, the sampled with their seeds, the internal, and the wired ones no instance exposes. An anchor holds the columns it commits to. It gives no secrecy, and its digests are four FNV-1a lanes, which resist no adversary.
+A proof of `VHEOracle` reveals private values, sampled values and their seeds, internal values, and wired outputs that no instance exposes. An anchor reveals the columns it commits to. The oracle provides no secrecy. Its digests use four FNV-1a lanes and offer no collision resistance.
 
-The oracle defines which statements hold: a proof system is tested against the statements it accepts and refuses, through the shared suite of `poulpy-vhe`.
+The shared suite of `poulpy-vhe` tests proof systems against the statements the oracle accepts and refuses.
 
 ## Proving
 
-A session copies each fed column to the host and evaluates no circuit. When a block lacks nothing, the session keeps the values the verifier does not hold, and a digest of the others. A proof also holds a digest of the columns of each opening its session was opened with.
+A session copies each fed column to the host. Once a block is complete, the session keeps the values the verifier cannot reconstruct and a digest of the other feeds. For each opening, the proof binds the column words and the anchor digest, which identifies the law and column layouts. Only the verifier evaluates the circuit.
 
-The tag and the seed of a block with coins are digests of the columns the anchor of the coins commits to, of the chain, of the place of the block, of the digests of the anchors and of the private values of the block. They state what a block with coins proves, and are no derivation to deploy.
+For a block with coins, the oracle derives the tag and seed from the anchored secret key, the chain, the block index, the anchor digests and the block's private inputs. This derivation is for tests only.
 
 ## Verifying
 
-The verifier rebuilds the assignment of each block from its instance, the keys, the anchors, the blocks before and the proof, and evaluates the circuit on it with the ring operations and the coefficient rounding of `poulpy-cpu-oracle`. It refuses:
+Call `vhe_anchor_verify` once for each anchor to check its digest, the expected law and column layouts, and whether the columns satisfy that law. You can reuse a verified anchor across proofs.
 
-- values that are not those the session was fed or opened with;
-- a public input past the digits of its radix width;
-- a value or a node that does not satisfy the circuit;
-- a sampled value that is not the draw of its seed, under the PRNG the circuit names;
-- in a block with coins, a tag that is not the one it computes, a seed that is not the next one of its source, or a mask that is not the draw of the tag;
-- an anchor to columns that are not of its law.
+`vhe_verify` checks the proof against those anchors. For each block the verifier reconstructs the assignment from the instance, keys, anchors, earlier blocks and proof, then evaluates the circuit using the ring operations and coefficient rounding of `poulpy-cpu-oracle`.
+
+The proof must agree with the session's openings and feeds. Public inputs must meet their digit bounds, and sampled values must match the draws from their seeds under the circuit's PRNG. For a block with coins, the verifier also checks the tag, the sequence of sample seeds and the masks drawn from the tag.
 
 ## Three systems
 
 | Type | A session is also fed | The verifier also refuses | Wire tag |
 |---|---|---|---|
 | `VHEOracle` | nothing | | `ORCL` |
-| `VHEOracle<Sums>` | the accumulator of each node with a product | one that is not the sum of its node, limb for limb | `ORS2` |
+| `VHEOracle<Sums>` | the accumulator of each node that rounds a product | one that is not the sum of its node, limb for limb | `ORS2` |
 | `VHEOracle<Carries>` | the carry of each such node | a quotient or a remainder that is not the one of the rounding of that sum | `ORCC` |
 
 ## Memory
 
-The oracle heap-allocates its temporaries, and a verifier builds its arithmetic module when it prepares a circuit. No operation takes a proof arena, and none takes scratch but `vhe_verify`, for the masks of a block with coins. Openings and session states are erased when they are dropped. Proofs, anchors and the verifier's temporaries are not.
+The oracle allocates temporaries on the heap. All proof arena queries return zero bytes. The verifier builds its arithmetic module during circuit preparation. Use `vhe_verify_tmp_bytes` to size scratch for checking public masks and `vhe_session_derive_tmp_bytes` for the default derivation on the arithmetic backend.
+
+The oracle erases openings and session state on drop. Proofs, anchors and verifier temporaries can retain cleartext.
 
 ## Use
 

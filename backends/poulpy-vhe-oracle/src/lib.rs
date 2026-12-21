@@ -1,16 +1,16 @@
 //! The transparent proof system of `poulpy-vhe`, for tests only.
 //!
-//! A proof holds, in the clear, the values its session was fed that the verifier does not have, an anchor the columns
-//! it commits to, and the verifier evaluates the circuit as [`Circuit`](poulpy_vhe::layouts::Circuit) defines it, in
-//! the exact arithmetic of `poulpy-cpu-oracle`. What it accepts is the definition of the statements that hold, which a
-//! proof system is tested against. It gives no secrecy and its digests are not collision resistant: its openings and
-//! the state of its sessions are erased when they are dropped, but its proofs, its anchors and the temporaries it keeps
-//! on the heap hold the values in the clear.
+//! A proof reveals the values the verifier cannot reconstruct. An anchor reveals the columns it commits to.
+//! The verifier evaluates each [`Circuit`](poulpy_vhe::layouts::Circuit) using the exact arithmetic of
+//! `poulpy-cpu-oracle`. The shared tests use its decisions as a reference for other proof systems.
 //!
-//! It comes in three proof systems, by what a session is fed of a node that has a product. [`VHEOracle`] is fed the
-//! values of a block. `VHEOracle<Sums>` also asks for the accumulator of each such node, and its verifier refuses one
-//! that is not the sum of its node, limb for limb. `VHEOracle<Carries>` asks for the carry instead, its quotient and
-//! its remainder, and its verifier refuses one that is not the carry of the rounding of the sum it computes.
+//! The oracle provides no secrecy or collision resistance. It erases openings and session state on drop.
+//! Proofs, anchors and verifier temporaries can retain cleartext.
+//!
+//! [`VHEOracle`] takes the values of a block. The other systems also take a witness for each node that rounds a
+//! product, as listed by [`Circuit::products`](poulpy_vhe::layouts::Circuit::products). `VHEOracle<Sums>` checks the
+//! accumulator against the sum of the node, limb for limb. `VHEOracle<Carries>` checks the quotient and any
+//! remainder against the rounding of that sum.
 
 mod eval;
 mod vhe_impl;
@@ -22,8 +22,16 @@ use std::{fmt::Debug, hash::Hash, marker::PhantomData};
 
 use poulpy_vhe::layouts::Rounding;
 
-/// What an oracle is fed of a node that has a product: [`Values`], [`Sums`] or [`Carries`].
-pub trait OracleRounding: Copy + Debug + Default + Eq + Hash + Send + Sync + 'static {
+mod sealed {
+    pub trait Sealed {}
+
+    impl Sealed for super::Values {}
+    impl Sealed for super::Sums {}
+    impl Sealed for super::Carries {}
+}
+
+/// The three oracle systems [`Values`], [`Sums`] and [`Carries`] each fix a rounding mode and its wire tag.
+pub trait OracleRounding: sealed::Sealed + Copy + Debug + Default + Eq + Hash + Send + Sync + 'static {
     /// What a session of the oracle is fed.
     const ROUNDING: Rounding;
     /// The wire tag of the oracle.
@@ -38,7 +46,7 @@ pub struct Values;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Sums;
 
-/// The oracle fed the carry of each node that has a product.
+/// The oracle fed the carry of each node that rounds a product.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Carries;
 
@@ -57,7 +65,6 @@ impl OracleRounding for Carries {
     const WIRE_TAG: u32 = u32::from_le_bytes(*b"ORCC");
 }
 
-/// The transparent proof system, fed what `W` names of a node that has a product. It has no parameter and no
-/// state.
+/// A stateless transparent proof system. `W` selects the witness for nodes that round a product.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct VHEOracle<W: OracleRounding = Values>(PhantomData<W>);

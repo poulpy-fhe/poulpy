@@ -59,9 +59,9 @@ pub fn accumulator_window(base2k: usize, logical: usize, raw: usize, offset: i64
 /// Every method meets the contract block of the API method of its name. `vhe_anchor_verify` runs
 /// [`assert_anchor_law`] on what the verifier expects, then [`ProofArena::assert_capacity`] and
 /// [`anchor_header_check`] before reading the payload. Its query covers every admissible law on
-/// the supplied layouts. Verification stays within the arena
-/// its query returns, never panics on the content of its anchor, and accepts no anchor to a column that is not of
-/// its law. It refuses, with `Malformed` or `Rejected`, an anchor whose digest is not the one the system computes
+/// the supplied layouts. Verification stays within the queried arena. Only a transparent test system may
+/// allocate temporaries on the heap. Verification never panics on anchor content and accepts only columns
+/// satisfying the law. It refuses, with `Malformed` or `Rejected`, an anchor whose digest is not the one the system computes
 /// from its other fields ([`Anchor::digest`]) and a payload with bytes past those the system reads.
 pub unsafe trait VHEHandleImpl: ProverBackend {
     fn prover_new(params: &Self::Params) -> Prover<Self>;
@@ -100,10 +100,11 @@ pub unsafe trait VHECircuitPrepareImpl<Rg: Ring = Standard>: ProverBackend {
 ///
 /// Every method meets the contract block of the API method of its name. `vhe_session_open` runs
 /// [`assert_session_operands`], then [`ProofArena::assert_capacity`] with its `vhe_session_arena_bytes`, before
-/// its first write, and takes from the arena all the memory the session uses, including copies of the openings
-/// required after the call. Protect secret copies on unwind even before the session is returned. The session it
-/// returns is built with [`ProverSession::from_data`](crate::layouts::ProverSession::from_data), which refuses a
-/// chain with a secret input on a proof system that is not zero-knowledge. `vhe_session_finish` runs
+/// its first write. The session takes all its working memory from the arena, including copies of the openings
+/// required after the call. Only a transparent test system may allocate this memory on the heap.
+/// Protect secret copies on unwind even before the session is returned. Build the session with
+/// [`ProverSession::from_data`](crate::layouts::ProverSession::from_data), which enforces the
+/// [secret input check](ProverBackend::ZERO_KNOWLEDGE). `vhe_session_finish` runs
 /// [`ProverSession::assert_complete`](crate::layouts::ProverSession::assert_complete) before its first write, and
 /// alone waits for the prover. `vhe_session_coins` runs
 /// [`ProverSession::assert_coins`](crate::layouts::ProverSession::assert_coins) before its first write, and erases

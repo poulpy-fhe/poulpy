@@ -1,13 +1,13 @@
 //! The `poulpy-vhe` families of the oracle.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, mem};
 
 use poulpy_cpu_oracle::{OracleRing, Poseidon2};
 use poulpy_hal::{
-    AlignedBuf, alloc_aligned,
+    AlignedBuf, alloc_aligned, cast_mut,
     layouts::{
-        Backend, Module, Ring, ScratchArena, Standard, VecZnx, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef, VecZnxOwned,
-        VecZnxShape, ZnxView, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_ref,
+        Backend, HostDataRef, Module, Ring, ScratchArena, Standard, VecZnx, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef,
+        VecZnxOwned, VecZnxShape, ZnxView, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_ref,
     },
     oep::HalVecZnxImpl,
     prng::PRNGId,
@@ -48,60 +48,80 @@ impl<W: OracleRounding> ProverBackend for VHEOracle<W> {
     type ProverHandle = ();
     type VerifierHandle = ();
     type ProverCircuit = ();
-    /// The arithmetic the verifier evaluates the circuit in, at the largest degree of its values and nodes, which
-    /// samples under the common PRNG of the sampled values of the circuit.
+    /// The verifier module covers every value and node, with at least the minimum transform degree,
+    /// and uses the common PRNG of the sampled values.
     type VerifierCircuit = Module<Arith>;
     type Opening = OracleOpening;
     type Arena = ();
     type Session = OracleSession;
 }
 
-/// The columns an anchor commits to, in host words, as its payload holds them: the oracle commits in the clear.
+/// Keep each secret in its own allocation until it is released to the public proof or anchor.
+/// Dropping a partial transfer or a partially assembled session must erase it too.
+#[derive(Clone, Default)]
+struct Wiping<T: AsMut<[u8]>>(T);
+
+impl<T: AsMut<[u8]>> Drop for Wiping<T> {
+    fn drop(&mut self) {
+        wipe_bytes(self.0.as_mut());
+    }
+}
+
+impl<T: AsMut<[u8]> + Default> Wiping<T> {
+    fn release(mut self) -> T {
+        mem::take(&mut self.0)
+    }
+}
+
+type Words = Wiping<Vec<u8>>;
+
+/// The public digest identifies the law and column layouts even when two openings hold the same words.
 #[derive(Default)]
 pub struct OracleOpening {
-    columns: Vec<u8>,
+    anchor: Digest,
+    columns: Words,
 }
 
 impl Wipe for OracleOpening {
     fn wipe(&mut self) {
-        wipe_bytes(&mut self.columns);
+        *self = Self::default();
     }
 }
 
 /// What the oracle holds of a proof in progress, in host words.
 pub struct OracleSession {
+    /// The same chain encoding binds every coined block and the finished proof.
+    chain: Digest,
     /// Per value of the block in progress, the words it was fed, then the seed of a sampled value, empty when the
     /// session was not fed it.
-    fed: Vec<Vec<u8>>,
+    fed: Vec<Words>,
     /// Per node of the block in progress, the words of the accumulator it was fed, or those of the quotient then
     /// of the remainder of its carry, empty when it was fed neither.
-    summed: Vec<Vec<u8>>,
+    summed: Vec<Words>,
     /// The accumulators and the carries of the complete blocks, in block then node order.
-    sums: Vec<u8>,
+    sums: Vec<Words>,
     claims: Vec<Claim>,
     /// Per anchor, the columns its opening carries: the coins of a block derive from those of a secret key.
-    openings: Vec<Vec<u8>>,
+    openings: Vec<Words>,
     /// The tags of the complete blocks with coins, in order.
     tags: Vec<PublicSeed>,
     /// The values of the complete blocks the verifier does not hold, in block then value order, a sampled one
     /// followed by its seed.
-    payload: Vec<u8>,
-    /// Per anchor, the digest of the columns its opening carries, then per complete block the digest of the
+    payload: Vec<Words>,
+    /// Per anchor, the digest of its opening, then per complete block the digest of the
     /// values it was fed that the verifier holds, in value order: a proof is of the values its session was opened
     /// with and fed, those the verifier supplies or has an anchor to included.
-    bound: Vec<u8>,
+    bound: Words,
 }
 
 impl Wipe for OracleSession {
     fn wipe(&mut self) {
-        self.fed
-            .iter_mut()
-            .chain(&mut self.summed)
-            .chain(&mut self.openings)
-            .for_each(|words| wipe_bytes(words));
-        wipe_bytes(&mut self.payload);
-        wipe_bytes(&mut self.sums);
-        wipe_bytes(&mut self.bound);
+        self.fed.clear();
+        self.summed.clear();
+        self.openings.clear();
+        self.payload.clear();
+        self.sums.clear();
+        self.bound = Words::default();
     }
 }
 
@@ -114,7 +134,7 @@ enum Domain {
     Chain,
     /// The values of a block the verifier supplies.
     Supplied,
-    /// The columns an opening holds.
+    /// The anchor and the columns an opening holds.
     Opening,
     /// The secret key the coins of a block derive from.
     Key,
@@ -126,17 +146,23 @@ enum Domain {
 
 /// 32 bytes separating the inputs a test gives the oracle: four FNV-1a lanes, which resist no adversary.
 fn digest(domain: Domain, bytes: impl IntoIterator<Item = u8>) -> Digest {
+    let mut out = [0; 32];
+    digest_into(domain, bytes, &mut out);
+    Digest::from(out)
+}
+
+/// A private seed is written directly into guarded storage, never returned as a copyable digest.
+fn digest_into(domain: Domain, bytes: impl IntoIterator<Item = u8>, out: &mut Seed) {
     let mut lanes: [u64; 4] = std::array::from_fn(|i| 0xcbf2_9ce4_8422_2325 ^ ((domain as u64) << 8 | i as u64));
     for byte in bytes {
         for lane in &mut lanes {
             *lane = (*lane ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
-    let mut digest = [0; 32];
-    for (chunk, lane) in digest.chunks_exact_mut(8).zip(lanes) {
+    for (chunk, lane) in out.chunks_exact_mut(8).zip(&lanes) {
         chunk.copy_from_slice(&lane.to_le_bytes());
     }
-    Digest::from(digest)
+    wipe_bytes(cast_mut(&mut lanes));
 }
 
 fn circuit_digest<Rg: Ring>(circuit: &Circuit<Rg>) -> Digest {
@@ -147,29 +173,36 @@ fn chain_digest<Rg: Ring>(chain: &CircuitChain<Rg>) -> Digest {
     digest(Domain::Chain, chain.encoding())
 }
 
-/// The tag and the seed of the coins of block `block` of `chain`, proven relative to the anchors of digests
-/// `anchors`, `None` for a block without coins: digests, which resist no adversary, of `columns`, the words of the
-/// secret key the coins derive from, of the chain, which states the sequence number of the block, of the place of
-/// the block in it, of the anchors and of `private`, the words of its private values, in order. The seed is the
-/// digest of the key and of the tag.
-fn coins<Rg: Ring>(
-    chain: &CircuitChain<Rg>,
+fn opening_digest(anchor: &Digest, columns: &[u8]) -> Digest {
+    digest(Domain::Opening, anchor.as_bytes().iter().chain(columns).copied())
+}
+
+/// The tag of a block with coins binds the secret key, the chain (including the sequence number),
+/// the block index, the anchors and the private inputs. Only the caller drawing samples needs the seed.
+fn coins(
+    chain: &Digest,
     block: usize,
     anchors: impl Iterator<Item = Digest>,
     columns: &[u8],
-    private: &[u8],
-) -> Option<(Seed, Seed)> {
-    chain.blocks()[block].coins?;
-    let key: Digest = digest(Domain::Key, columns.iter().copied());
-    let mut stated: Vec<u8> = chain_digest(chain).as_bytes().to_vec();
-    stated.extend((block as u64).to_le_bytes());
-    anchors.for_each(|anchor| stated.extend(anchor.as_bytes()));
-    stated.extend(private);
-    let context: Digest = digest(Domain::Context, stated.iter().copied());
-    wipe_bytes(&mut stated);
-    let keyed = |domain, of: Digest| *digest(domain, key.as_bytes().iter().chain(of.as_bytes()).copied()).as_bytes();
-    let tag: Seed = keyed(Domain::Tag, context);
-    Some((tag, keyed(Domain::Seed, Digest::from(tag))))
+    private: impl Iterator<Item = u8>,
+    res_seed: Option<&mut PrivateSeed>,
+) -> PublicSeed {
+    let mut key = Wiping([0; 32]);
+    digest_into(Domain::Key, columns.iter().copied(), &mut key.0);
+    let stated = (*chain.as_bytes())
+        .into_iter()
+        .chain((block as u64).to_le_bytes())
+        .chain(anchors.flat_map(|anchor| *anchor.as_bytes()))
+        .chain(private);
+    let mut context = Wiping([0; 32]);
+    digest_into(Domain::Context, stated, &mut context.0);
+    let tag = digest(Domain::Tag, key.0.iter().chain(&context.0).copied());
+    if let Some(res_seed) = res_seed {
+        let mut seed = Wiping([0; 32]);
+        digest_into(Domain::Seed, key.0.iter().chain(tag.as_bytes()).copied(), &mut seed.0);
+        res_seed.copy_from(&PrivateSeed::from(seed.0));
+    }
+    PublicSeed::from(*tag.as_bytes())
 }
 
 /// The anchor of `chain` to the secret key the coins of block `block` derive from, `None` for a block without coins.
@@ -180,34 +213,46 @@ fn coins_anchor<Rg: Ring>(chain: &CircuitChain<Rg>, block: usize) -> Option<usiz
 
 /// The coins of block `block` of `chain`, the block in progress of a session of state `state`, from the private
 /// values it was fed.
-fn session_coins<Rg: Ring>(chain: &CircuitChain<Rg>, block: usize, state: &OracleSession) -> Option<(Seed, Seed)> {
-    let anchor: usize = coins_anchor(chain, block)?;
-    let mut private: Vec<u8> = Vec::new();
-    for (value, words) in chain.circuit(block).values().iter().zip(&state.fed) {
-        if matches!(value.kind, CircuitValueKind::Private { .. }) {
-            private.extend_from_slice(words);
-        }
-    }
+fn session_coins<Rg: Ring>(
+    chain: &CircuitChain<Rg>,
+    block: usize,
+    state: &OracleSession,
+    res_seed: Option<&mut PrivateSeed>,
+) -> Option<PublicSeed> {
+    let anchor = coins_anchor(chain, block)?;
+    let private = chain
+        .circuit(block)
+        .values()
+        .iter()
+        .zip(&state.fed)
+        .filter(|(value, _)| matches!(value.kind, CircuitValueKind::Private { .. }))
+        .flat_map(|(_, words)| words.0.iter().copied());
     let anchors = state.claims.iter().map(|claim| claim.anchor);
-    let coins: Option<(Seed, Seed)> = coins(chain, block, anchors, &state.openings[anchor], &private);
-    wipe_bytes(&mut private);
-    coins
+    Some(coins(
+        &state.chain,
+        block,
+        anchors,
+        &state.openings[anchor].0,
+        private,
+        res_seed,
+    ))
 }
 
 /// Per value of block `block` of `chain`, whether it travels in the proof: the verifier has neither it nor an
 /// anchor to it, and no wire brings it from a block before.
-fn in_payload<Rg: Ring>(chain: &CircuitChain<Rg>, block: usize) -> Vec<bool> {
-    let live: Vec<(usize, usize)> = chain.live(block);
-    let values = chain.circuit(block).values().iter().zip(chain.wired_in(block));
-    values
+fn in_payload<Rg: Ring>(chain: &CircuitChain<Rg>, block: usize, last: &[Option<usize>]) -> Vec<bool> {
+    chain
+        .circuit(block)
+        .values()
+        .iter()
         .enumerate()
-        .map(|(index, (value, wired_in))| {
+        .map(|(index, value)| {
             let hidden = matches!(
                 value.kind,
                 CircuitValueKind::Private { .. } | CircuitValueKind::Sampled { .. } | CircuitValueKind::Internal
             );
-            let forwarded = live.contains(&(block, index)) && !chain.blocks()[block].is_external(index);
-            wired_in.is_none() && (hidden || forwarded)
+            // Only public columns can be wired. A destination cannot itself start a wire.
+            hidden || (last[index].is_some() && !chain.blocks()[block].is_external(index))
         })
         .collect()
 }
@@ -250,13 +295,13 @@ fn is_of(dist: Distribution, column: &[i64]) -> bool {
 }
 
 /// The words of a host column in the proof's little-endian limb order.
-fn column_bytes<Rg: Ring>(host: &VecZnxOwned<i64, Rg>, col: usize) -> impl Iterator<Item = u8> + '_ {
+fn column_bytes<Rg: Ring>(host: &VecZnx<impl HostDataRef, i64, Rg>, col: usize) -> impl Iterator<Item = u8> + '_ {
     (0..host.size()).flat_map(move |j| host.at(col, j).iter().flat_map(|word| word.to_le_bytes()))
 }
 
 /// Gathers only the visible words of one column, whose storage the caller checked. The shape's offsets include both
 /// the limb stride and the coefficient window.
-fn host_column<BE: Backend, W>(data: &BE::BufRef<'_>, shape: VecZnxShape, col: usize) -> AlignedBuf {
+fn host_column<BE: Backend, W>(data: &BE::BufRef<'_>, shape: VecZnxShape, col: usize) -> Wiping<AlignedBuf> {
     let limb_bytes = shape.n().checked_mul(size_of::<W>()).expect("limb size overflow");
     let len = shape.size().checked_mul(limb_bytes).expect("column size overflow");
     let offset = |j| {
@@ -265,24 +310,38 @@ fn host_column<BE: Backend, W>(data: &BE::BufRef<'_>, shape: VecZnxShape, col: u
             .checked_mul(size_of::<W>())
             .expect("column offset overflow")
     };
-    let mut host = alloc_aligned::<u8>(len);
+    let mut host = Wiping(alloc_aligned::<u8>(len));
     if len != 0 && shape.is_dense() && shape.cols() == 1 {
-        BE::copy_view_to_host(&BE::region_ref(data, offset(0), len), &mut host[..len]);
+        BE::copy_view_to_host(&BE::region_ref(data, offset(0), len), &mut host.0[..len]);
     } else if len != 0 {
-        for (j, limb) in host[..len].chunks_exact_mut(limb_bytes).enumerate() {
+        for (j, limb) in host.0[..len].chunks_exact_mut(limb_bytes).enumerate() {
             BE::copy_view_to_host(&BE::region_ref(data, offset(j), limb_bytes), limb);
         }
     }
     host
 }
 
-/// Appends a column to the proof or commitment in little-endian limb order.
-fn append_column<BE: Backend<ZnxWord = i64>, Rg: Ring>(bytes: &mut Vec<u8>, a: &VecZnxBackendRef<'_, BE, Rg>, a_col: usize) {
+/// Append a column only to storage already reserved for the entire feed or commitment.
+/// Growing the allocation after a partial write would release unwiped bytes.
+fn append_column<BE: Backend<ZnxWord = i64>, Rg: Ring>(bytes: &mut Words, a: &VecZnxBackendRef<'_, BE, Rg>, a_col: usize) {
     let data = host_column::<BE, i64>(a.data(), a.shape(), a_col);
-    let mut host: VecZnxOwned<i64, Rg> = VecZnx::from_data(data, a.n(), 1, a.size());
-    bytes.reserve(a.n() * a.size() * size_of::<i64>());
-    bytes.extend(column_bytes(&host, 0));
-    wipe_bytes(host.data_mut());
+    let host = VecZnx::<_, i64, Rg>::from_data(data.0.as_slice(), a.n(), 1, a.size());
+    bytes.0.extend(column_bytes(&host, 0));
+}
+
+fn column_len(shape: VecZnxShape) -> usize {
+    shape
+        .n()
+        .checked_mul(shape.size())
+        .and_then(|n| n.checked_mul(size_of::<i64>()))
+        .expect("column size overflow")
+}
+
+fn column_with_tail<BE: Backend<ZnxWord = i64>, Rg: Ring>(a: &VecZnxBackendRef<'_, BE, Rg>, a_col: usize, tail: usize) -> Words {
+    let len = column_len(a.shape()).checked_add(tail).expect("feed size overflow");
+    let mut bytes = Wiping(Vec::with_capacity(len));
+    append_column::<BE, Rg>(&mut bytes, a, a_col);
+    bytes
 }
 
 /// The residual bit shift and the raw words aligned to the logical accumulator, in little-endian order.
@@ -291,25 +350,31 @@ fn sum_to_bytes<BE: Backend, Rg: Ring>(
     a_col: usize,
     layout: CircuitValueLayout,
     offset: i64,
-) -> Vec<u8>
+) -> Words
 where
     BE::BigWord: Into<i128>,
 {
-    let data = host_column::<BE, BE::BigWord>(&a.data, a.shape(), a_col);
-    let mut host: VecZnxBig<AlignedBuf, BE::BigWord, BE, Rg> = VecZnxBig::from_data(data, a.n(), 1, a.size());
-    let (raw, pad, count, shift) = accumulator_window(layout.base2k, layout.size, host.size(), offset);
-    let stride = layout.n * size_of::<i128>();
-    let length = 1 + stride * layout.size;
-    let mut bytes = Vec::with_capacity(length);
-    bytes.push(shift as u8);
-    bytes.resize(1 + pad * stride, 0);
-    for j in raw..raw + count {
-        for &word in host.at(0, j) {
-            bytes.extend_from_slice(&Into::<i128>::into(word).to_le_bytes());
+    let (raw, pad, count, shift) = accumulator_window(layout.base2k, layout.size, a.size(), offset);
+    let stride = layout.n.checked_mul(size_of::<i128>()).expect("limb size overflow");
+    let length = stride
+        .checked_mul(layout.size)
+        .and_then(|bytes| bytes.checked_add(1))
+        .expect("accumulator size overflow");
+    let mut bytes = Wiping(Vec::with_capacity(length));
+    bytes.0.push(shift as u8);
+    if count > 0 {
+        // Only this window is part of the feed. A raw accumulator may have unused limbs on either side.
+        let shape = a.shape().window_limbs(raw, 1, count);
+        let data = host_column::<BE, BE::BigWord>(&a.data, shape, a_col);
+        let host = VecZnxBig::<_, BE::BigWord, BE, Rg>::from_data(data.0.as_slice(), a.n(), 1, count);
+        bytes.0.resize(1 + pad * stride, 0);
+        for j in 0..count {
+            for &word in host.at(0, j) {
+                bytes.0.extend_from_slice(&Into::<i128>::into(word).to_le_bytes());
+            }
         }
     }
-    wipe_bytes(&mut host.data);
-    bytes.resize(length, 0);
+    bytes.0.resize(length, 0);
     bytes
 }
 
@@ -446,7 +511,7 @@ unsafe impl<W: OracleRounding> VHEHandleImpl for VHEOracle<W> {
         let holds = |((column, _), layout): (&Read<Standard>, &CircuitValueLayout)| match law {
             // A secret has one limb.
             AnchorLaw::Secret(dist) => is_of(dist, column.at(0, 0)),
-            AnchorLaw::Canonical => is_canonical(column, layout.base2k, layout.size * layout.base2k),
+            AnchorLaw::Canonical => is_canonical(column, layout.base2k, None),
         };
         match columns.iter().zip(layouts).all(holds) {
             true => Ok(()),
@@ -463,7 +528,7 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHECircuitPrepareImpl<Rg> for VHE
     fn vhe_verifier_circuit_prepare(_verifier: &Verifier<Self>, circuit: &Circuit<Rg>) -> VerifierCircuitPrepared<Self, Rg> {
         let degrees = circuit.values().iter().map(|value| value.layout.n);
         let nodes = (0..circuit.nodes().len()).map(|node| circuit.node_degree(node));
-        let n: usize = degrees.chain(nodes).max().expect("a circuit has a value");
+        let n = degrees.chain(nodes).fold(Arith::MIN_DEGREE, usize::max);
         let sampled = circuit.values().iter().find_map(|value| match value.kind {
             CircuitValueKind::Sampled { prng, .. } => Some(prng),
             _ => None,
@@ -501,8 +566,19 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<
         let claims = |anchor: &&Anchor| Claim {
             anchor: *anchor.digest(),
         };
-        let opened = |opening: &&Opening<Self>| *digest(Domain::Opening, opening.data().columns.iter().copied()).as_bytes();
+        let opened = |opening: &&Opening<Self>| {
+            let data = opening.data();
+            *opening_digest(&data.anchor, &data.columns.0).as_bytes()
+        };
+        let bindings = openings
+            .len()
+            .checked_add(chain.blocks().len())
+            .and_then(|len| len.checked_mul(32))
+            .expect("binding size overflow");
+        let mut bound = Wiping(Vec::with_capacity(bindings));
+        bound.0.extend(openings.iter().flat_map(opened));
         let state = OracleSession {
+            chain: chain_digest(chain),
             fed: Vec::new(),
             summed: Vec::new(),
             sums: Vec::new(),
@@ -510,7 +586,7 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<
             openings: openings.iter().map(|opening| opening.data().columns.clone()).collect(),
             tags: Vec::new(),
             payload: Vec::new(),
-            bound: openings.iter().flat_map(opened).collect(),
+            bound,
         };
         let mut session = ProverSession::from_data(circuits, chain, arena, state);
         session.drain_complete(|s| complete_block(s, s.block()));
@@ -526,11 +602,8 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<
         session: &mut ProverSession<'_, Self, Rg>,
     ) {
         session.assert_coins();
-        let coins: Option<(Seed, Seed)> = session_coins(session.chain(), session.block(), session.data());
-        let (tag, mut seed): (Seed, Seed) = coins.expect("the session found its block in progress to have coins");
-        *res_tag = PublicSeed::from(tag);
-        res_seed.copy_from(&PrivateSeed::from(seed));
-        wipe_bytes(&mut seed);
+        *res_tag = session_coins(session.chain(), session.block(), session.data(), Some(res_seed))
+            .expect("the session found its block in progress to have coins");
     }
 
     /// Writes the digest of what each opening carries and of what each block was fed of the
@@ -540,16 +613,23 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<
         session.assert_complete();
 
         let chain: &CircuitChain<Rg> = session.chain();
-        let mut payload: Vec<u8> = session.data().bound.clone();
-        payload.extend_from_slice(&session.data().payload);
-        payload.extend_from_slice(&session.data().sums);
-        let state: &OracleSession = session.data();
+        let state = session.data();
+        let columns = state.payload.iter().chain(&state.sums);
+        let len = columns
+            .clone()
+            .try_fold(state.bound.0.len(), |len, column| len.checked_add(column.0.len()))
+            .expect("proof size overflow");
+        let mut payload = Wiping(Vec::with_capacity(len));
+        payload.0.extend_from_slice(&state.bound.0);
+        for column in columns {
+            payload.0.extend_from_slice(&column.0);
+        }
         let proof = CircuitProof::new(
             Self::WIRE_TAG,
-            chain_digest(chain),
+            state.chain,
             state.claims.clone(),
             state.tags.clone(),
-            payload,
+            payload.release(),
         );
         *res = match chain.kind() {
             ProofKind::Circuit => Proof::Circuit(proof),
@@ -589,13 +669,18 @@ unsafe impl<BE: Backend<ZnxWord = i64>, Rg: OracleRing, W: OracleRounding> VHECo
         assert_commit_scratch(scratch, Self::vhe_commit_tmp_bytes(prover, module, layouts));
         arena.assert_capacity(ARENA_BYTES);
 
-        let mut payload: Vec<u8> = Vec::new();
+        let len = layouts
+            .iter()
+            .try_fold(0usize, |len, layout| len.checked_add(value_bytes(layout)?))
+            .expect("commitment size overflow");
+        let mut payload = Wiping(Vec::with_capacity(len));
         columns().for_each(|(a, col)| append_column::<BE, Rg>(&mut payload, a, col));
-        let digest: Digest = anchor_digest(law, layouts, &payload);
+        let digest: Digest = anchor_digest(law, layouts, &payload.0);
         *res_opening = Opening::from_data(OracleOpening {
+            anchor: digest,
             columns: payload.clone(),
         });
-        *res = Anchor::new(Self::WIRE_TAG, digest, law, layouts.to_vec(), payload);
+        *res = Anchor::new(Self::WIRE_TAG, digest, law, layouts.to_vec(), payload.release());
     }
 }
 
@@ -620,11 +705,7 @@ where
             session,
             Held::Value(value),
             |s| s.accept(value, a, a_col),
-            |_| {
-                let mut bytes = Vec::new();
-                append_column::<BE, Rg>(&mut bytes, a, a_col);
-                bytes
-            },
+            |_| column_with_tail::<BE, Rg>(a, a_col, 0),
         );
     }
 
@@ -645,9 +726,8 @@ where
             Held::Value(value),
             |s| s.accept_sampled(value, a, a_col),
             |_| {
-                let mut bytes = Vec::new();
-                append_column::<BE, Rg>(&mut bytes, a, a_col);
-                bytes.extend_from_slice(seed.as_bytes());
+                let mut bytes = column_with_tail::<BE, Rg>(a, a_col, seed.as_bytes().len());
+                bytes.0.extend_from_slice(seed.as_bytes());
                 bytes
             },
         );
@@ -721,8 +801,8 @@ where
             Held::Sum(node),
             |s| s.accept_carry(node, quotient, quotient_col, remainder),
             |_| {
-                let mut bytes = Vec::new();
-                append_column::<BE, Rg>(&mut bytes, quotient, quotient_col);
+                let tail = remainder.map_or(0, |(column, _)| column_len(column.shape()));
+                let mut bytes = column_with_tail::<BE, Rg>(quotient, quotient_col, tail);
                 if let Some((remainder, remainder_col)) = remainder {
                     append_column::<BE, Rg>(&mut bytes, remainder, remainder_col);
                 }
@@ -760,11 +840,6 @@ unsafe impl<BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: OracleRing, W: O
     /// tag of a block with coins is the one `coins` gives on that assignment, the seeds of its sampled values
     /// those its seed draws, in order, and its masks the draws of that tag
     /// ([`vhe_verify_preflight`]).
-    ///
-    /// # Panics
-    ///
-    /// Also when a sum or a product of a circuit leaves the exact range of that arithmetic, which the chain, the
-    /// instances, the keys and the anchors decide, never the proof.
     fn vhe_verify(
         verifier: &Verifier<Self>,
         module: &Module<BE>,
@@ -790,11 +865,11 @@ unsafe impl<BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: OracleRing, W: O
             arena,
             scratch,
         )?;
-        verify_payload(circuits, chain, anchors, proof.tags(), payload, |block, value, slot| {
+        verify_payload(circuits, chain, anchors, proof.proof(), payload, |block, value, slot| {
             let column = slot.map_or_else(|| instances[block].at(value), |slot| keys.at(slot));
             let view = vec_znx_backend_ref::<BE, Rg>(column);
             let data = host_column::<BE, i64>(view.data(), view.shape(), 0);
-            VecZnx::from_data(data, view.n(), 1, view.size())
+            VecZnx::from_data(data.release(), view.n(), 1, view.size())
         })
     }
 }
@@ -805,7 +880,7 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
     circuits: &[&VerifierCircuitPrepared<VHEOracle<W>, Rg>],
     chain: &CircuitChain<Rg>,
     anchors: &[&Anchor],
-    tags: &[PublicSeed],
+    proof: &CircuitProof,
     payload: &[u8],
     supplied: impl Fn(usize, usize, Option<usize>) -> VecZnxOwned<i64, Rg>,
 ) -> Result<()> {
@@ -820,7 +895,11 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
     let (bound, payload): (&[u8], &[u8]) = payload.split_at_checked(32 * blocks).ok_or(VHEError::Malformed)?;
     let layouts: Vec<(CircuitValueLayout, bool)> = (0..blocks)
         .flat_map(|block| {
-            let values = chain.circuit(block).values().iter().zip(in_payload(chain, block));
+            let values = chain
+                .circuit(block)
+                .values()
+                .iter()
+                .zip(in_payload(chain, block, &chain.last_taken(block)));
             values.filter_map(|(value, in_payload)| in_payload.then_some((value.layout, is_sampled(value.kind))))
         })
         .collect();
@@ -847,13 +926,7 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
         return Err(VHEError::Malformed);
     }
 
-    // The columns the session was opened with are those the anchors commit to.
-    let opens = |(anchor, opened): (&&Anchor, &[u8])| {
-        digest(Domain::Opening, anchor.payload().iter().copied())
-            .as_bytes()
-            .as_slice()
-            == opened
-    };
+    let opens = |(anchor, opened): (&&Anchor, &[u8])| opening_digest(anchor.digest(), anchor.payload()).as_bytes() == opened;
     if !anchors.iter().zip(opened.chunks_exact(32)).all(opens) {
         return Err(VHEError::Rejected);
     }
@@ -861,18 +934,23 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
     // A session is fed a column of a key or of a constant by the first block that names it.
     let shared = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
     let mut fed: Vec<bool> = vec![false; shared(chain.keys()) + shared(chain.constants()) + shared(chain.secrets())];
-    // The verified columns a later block takes, by source block and value.
-    let mut wired: HashMap<(usize, usize), VecZnxOwned<i64, Rg>> = HashMap::new();
+    // Keep a column only until the last block reading it has built its assignment.
+    let mut wired: HashMap<(usize, usize), (usize, VecZnxOwned<i64, Rg>)> = HashMap::new();
     // The header check found one tag per block with coins.
-    let mut tags = tags.iter();
+    let mut tags = proof.tags().iter();
     for block in 0..blocks {
         let circuit: &Circuit<Rg> = chain.circuit(block);
         let module: &Module<Arith> = circuits[chain.blocks()[block].circuit].data();
-        let (wired_in, in_payload, slots) = (chain.wired_in(block), in_payload(chain, block), chain.shared_columns(block));
+        let last = chain.last_taken(block);
+        let (wired_in, in_payload, slots) = (
+            chain.wired_in(block),
+            in_payload(chain, block, &last),
+            chain.shared_columns(block),
+        );
         let block_anchors: Vec<usize> = chain.block_anchors(block);
         let value = |index: usize| -> Read<Rg> {
             if let Some(source) = wired_in[index] {
-                return (wired[&source].clone(), None);
+                return (wired[&source].1.clone(), None);
             }
             if let CircuitValueKind::Anchored { anchor, col } = circuit.values()[index].kind {
                 return anchored[block_anchors[anchor]][col].clone();
@@ -883,6 +961,11 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
             (supplied(block, index, slots[index]), None)
         };
         let (assignment, seeds): (Vec<VecZnxOwned<i64, Rg>>, Vec<Option<Seed>>) = (0..circuit.values().len()).map(value).unzip();
+        for source in wired_in.iter().flatten() {
+            if wired.get(source).is_some_and(|(reader, _)| *reader == block) {
+                wired.remove(source);
+            }
+        }
 
         // A public input holds digits. The nodes check what they write, a wire brings a column its source block
         // checked, and a constant may hold any word.
@@ -912,7 +995,7 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
                 wired_in[*index].is_none()
                     && !in_payload[*index]
                     && !matches!(circuit.values()[*index].kind, CircuitValueKind::Anchored { .. })
-                    && slots[*index].is_none_or(|slot| !std::mem::replace(&mut fed[slot], true))
+                    && slots[*index].is_none_or(|slot| !mem::replace(&mut fed[slot], true))
             })
             .flat_map(|(_, column)| column_bytes(column, 0));
         if digest(Domain::Supplied, supplied).as_bytes().as_slice() != &bound[32 * block..32 * (block + 1)] {
@@ -924,32 +1007,35 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
             return Err(VHEError::Rejected);
         }
         if let Some(anchor) = coins_anchor(chain, block) {
-            let private: Vec<u8> = circuit
+            let private = circuit
                 .values()
                 .iter()
                 .zip(&assignment)
                 .filter(|(value, _)| matches!(value.kind, CircuitValueKind::Private { .. }))
-                .flat_map(|(_, column)| column_bytes(column, 0))
-                .collect();
+                .flat_map(|(_, column)| column_bytes(column, 0));
             let digests = anchors.iter().map(|anchor| *anchor.digest());
-            let (tag, seed): (Seed, Seed) = coins(chain, block, digests, anchors[anchor].payload(), &private)
-                .expect("a block with an anchor of coins has coins");
-            let mut source: Source = module.source(seed);
+            let mut seed = PrivateSeed::from([0; 32]);
+            let tag = coins(
+                proof.circuit(),
+                block,
+                digests,
+                anchors[anchor].payload(),
+                private,
+                Some(&mut seed),
+            );
+            let mut source: Source = module.source(*seed.as_bytes());
             let mut sampled = circuit.sampled().into_iter();
             let drawn: bool = sampled.all(|value| seeds[value] == Some(*source.new_private_seed().as_bytes()));
-            if tags.next().map(PublicSeed::as_bytes) != Some(&tag) || !drawn {
+            if tags.next() != Some(&tag) || !drawn {
                 return Err(VHEError::Rejected);
             }
         }
 
-        let live: Vec<(usize, usize)> = chain.live(block);
-        wired.extend(
-            assignment
-                .into_iter()
-                .enumerate()
-                .map(|(value, column)| ((block, value), column)),
-        );
-        wired.retain(|source, _| live.contains(source));
+        for (value, (column, reader)) in assignment.into_iter().zip(last).enumerate() {
+            if let Some(reader) = reader {
+                wired.insert((block, value), (reader, column));
+            }
+        }
     }
     Ok(())
 }
@@ -959,15 +1045,15 @@ fn hold<'a, Rg: Ring, W: OracleRounding>(
     session: &mut ProverSession<'a, VHEOracle<W>, Rg>,
     held: Held,
     accept: impl FnOnce(&mut ProverSession<'a, VHEOracle<W>, Rg>) -> bool,
-    bytes: impl FnOnce(&Circuit<Rg>) -> Vec<u8>,
+    bytes: impl FnOnce(&Circuit<Rg>) -> Words,
 ) {
     session.record_feed(
         accept,
         |session, block| {
             let circuit = session.chain().circuit(block);
             let state = session.data_mut();
-            state.fed.resize(circuit.values().len(), Vec::new());
-            state.summed.resize(circuit.nodes().len(), Vec::new());
+            state.fed.resize_with(circuit.values().len(), Words::default);
+            state.summed.resize_with(circuit.nodes().len(), Words::default);
             match held {
                 Held::Value(value) => state.fed[value] = bytes(circuit),
                 Held::Sum(node) => state.summed[node] = bytes(circuit),
@@ -982,9 +1068,8 @@ fn hold<'a, Rg: Ring, W: OracleRounding>(
 fn complete_block<Rg: Ring, W: OracleRounding>(session: &mut ProverSession<'_, VHEOracle<W>, Rg>, block: usize) {
     let chain = session.chain();
     let state = session.data_mut();
-    if let Some((tag, mut seed)) = session_coins(chain, block, state) {
-        state.tags.push(PublicSeed::from(tag));
-        wipe_bytes(&mut seed);
+    if let Some(tag) = session_coins(chain, block, state, None) {
+        state.tags.push(tag);
     }
     let OracleSession {
         fed,
@@ -994,31 +1079,26 @@ fn complete_block<Rg: Ring, W: OracleRounding>(session: &mut ProverSession<'_, V
         bound,
         ..
     } = state;
-    for words in summed.iter_mut() {
-        sums.extend_from_slice(words);
-        wipe_bytes(words);
-    }
-    summed.clear();
-    let private = in_payload(chain, block);
+    sums.extend(summed.drain(..).filter(|words| !words.0.is_empty()));
+    let private = in_payload(chain, block, &chain.last_taken(block));
     let supplied = fed
         .iter()
         .zip(&private)
         .filter(|(_, included)| !**included)
-        .flat_map(|(words, _)| words.iter().copied());
-    bound.extend_from_slice(digest(Domain::Supplied, supplied).as_bytes());
-    for (words, included) in fed.iter_mut().zip(private) {
-        if included {
-            payload.extend_from_slice(words);
-        }
-        wipe_bytes(words);
-    }
-    fed.clear();
+        .flat_map(|(words, _)| words.0.iter().copied());
+    bound.0.extend_from_slice(digest(Domain::Supplied, supplied).as_bytes());
+    payload.extend(
+        fed.drain(..)
+            .zip(private)
+            .filter_map(|(words, included)| included.then_some(words)),
+    );
 }
 
 /// The columns move as they are: each oracle has one implementation.
 unsafe impl<W: OracleRounding> VHEOpeningTransferImpl<VHEOracle<W>> for VHEOracle<W> {
     fn vhe_opening_transfer(src: &Opening<Self>, dst: &mut Opening<Self>) {
         *dst = Opening::from_data(OracleOpening {
+            anchor: src.data().anchor,
             columns: src.data().columns.clone(),
         });
     }
@@ -1026,12 +1106,51 @@ unsafe impl<W: OracleRounding> VHEOpeningTransferImpl<VHEOracle<W>> for VHEOracl
 
 #[cfg(test)]
 mod tests {
-    use poulpy_hal::{api::VecZnxBigAlloc, layouts::VecZnxBigToBackendRef};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use poulpy_hal::{api::VecZnxBigAlloc, cast, layouts::VecZnxBigToBackendRef};
     use poulpy_vhe::layouts::{
         CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOutput, CircuitTerm, CircuitValue,
     };
 
     use super::*;
+
+    #[test]
+    fn test_wiping_on_drop_and_unwind() {
+        let mut bytes = [0xAA; 32];
+        drop(Wiping(&mut bytes));
+        assert_eq!(bytes, [0; 32]);
+
+        let interrupted = catch_unwind(AssertUnwindSafe(|| {
+            let buffer = Wiping(&mut bytes);
+            buffer.0[..8].fill(0x55);
+            panic!("interrupted transfer");
+        }));
+        assert!(interrupted.is_err());
+        assert_eq!(bytes, [0; 32]);
+    }
+
+    #[test]
+    fn test_sum_to_bytes_reads_only_logical_limbs() {
+        // Only the helper sees these views. Leave the unused suffix unbacked to catch any overread.
+        let mut raw = alloc_aligned::<i128>(8);
+        raw.fill(42);
+        let prefix = VecZnxBig::<_, i128, Arith, Standard>::from_data(cast::<_, u8>(&raw), 8, 1, 3);
+        let layout = CircuitValueLayout {
+            n: 8,
+            base2k: 8,
+            size: 1,
+        };
+        let encoded = sum_to_bytes::<Arith, _>(&prefix, 0, layout, 0);
+        assert_eq!(encoded.0[0], 0);
+        assert_eq!(encoded.0[1..], 42i128.to_le_bytes().repeat(8));
+
+        let absent = VecZnxBig::<_, i128, Arith, Standard>::from_data([].as_slice(), 8, 1, 3);
+        for offset in [-8, 24] {
+            let encoded = sum_to_bytes::<Arith, _>(&absent, 0, layout, offset);
+            assert_eq!(encoded.0, vec![0; 1 + layout.n * size_of::<i128>()]);
+        }
+    }
 
     #[test]
     fn test_sum_to_bytes_window() {
@@ -1051,8 +1170,8 @@ mod tests {
         };
         for offset in [-9, 0, 9] {
             assert_eq!(
-                sum_to_bytes(&window, 1, layout, offset),
-                sum_to_bytes(&dense.to_backend_ref(), 0, layout, offset)
+                sum_to_bytes(&window, 1, layout, offset).0,
+                sum_to_bytes(&dense.to_backend_ref(), 0, layout, offset).0
             );
         }
     }

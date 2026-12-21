@@ -2440,7 +2440,7 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
     base2k: usize,
     params: &P::Params,
 ) where
-    Module<BE>: VHETestModule<BE, Rg> + ModuleNew<BE>,
+    Module<BE>: VHETestModule<BE, Rg>,
 {
     carry_holds::<BE, Rg>(module, base2k);
     quotient_holds_a_sum_at_its_bound::<BE, Rg>(module, base2k);
@@ -2590,23 +2590,14 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         assert_session_refusal(&mut session, WRONG_REMAINDER, |s| feed(s, node, &quotient, None));
         assert_session_refusal(&mut session, WRONG_QUOTIENT, |s| feed(s, node, &long_q, Some(&remainder)));
         assert_session_refusal(&mut session, WRONG_REMAINDER, |s| feed(s, node, &quotient, Some(&long_r)));
-        // The remainder is checked as the quotient is: its storage, then, on a smaller module, its degree before the
-        // storage of either, beside a quotient past its buffer at a degree that module serves.
+        // The remainder's degree must be checked before either column's storage.
         let whole = vec_znx_backend_ref::<BE, Rg>(&quotient);
         assert_session_refusal(&mut session, PAST, |s| {
             prover.vhe_session_feed_carry(module, s, node, &whole, 0, Some((&past::<BE, Rg>(&remainder), 1)))
         });
-        let small = Module::<BE>::new((module.n() / 2) as u64);
-        let half = whole.with_shape(VecZnxShape::new(quotient.n() / 2, 3, quotient.size()));
+        let large = vec_znx_backend_ref::<BE, Rg>(&remainder).with_shape(VecZnxShape::new(2 * module.n(), 1, remainder.size()));
         assert_session_refusal(&mut session, DEGREE, |s| {
-            prover.vhe_session_feed_carry(
-                &small,
-                s,
-                node,
-                &half,
-                2,
-                Some((&vec_znx_backend_ref::<BE, Rg>(&remainder), 0)),
-            )
+            prover.vhe_session_feed_carry(module, s, node, &past::<BE, Rg>(&quotient), 1, Some((&large, 0)))
         });
         feed(&mut session, node, &quotient, Some(&remainder));
     }
@@ -3669,6 +3660,24 @@ pub fn test_vhe_verify_embedded_degrees<P: VHETestProver<BE, Rg>, BE: TestBacken
             &proof,
         )
     };
+    // At degree one the product is scalar multiplication. Terms shifted out of the output contribute nothing.
+    let scalar = value(1, base2k, 1, CircuitValueKind::Public);
+    let product = Circuit::new(
+        vec![scalar; 2],
+        vec![operand(Input, 0, 1), operand(Output, 1, 1)],
+        vec![node(
+            vec![term(1, base2k as i64, &[(0, 1), (0, 1)]), term(1, i64::MIN, &[(0, 1)])],
+            0,
+            CircuitOutput::Limbs(1),
+        )],
+    );
+    let mut scalars = Assignment::from((0..2).map(|_| vec_znx_alloc_zeroed::<BE, Rg>(1, 1, 1)).collect::<Vec<_>>());
+    set::<BE, Rg>(&mut scalars[0], 0, -1);
+    set::<BE, Rg>(&mut scalars[1], 0, 1);
+    assert_eq!(verdict(&product, &scalars), Ok(()));
+    set::<BE, Rg>(&mut scalars[1], 0, -1);
+    assert_eq!(verdict(&product, &scalars), Err(VHEError::Rejected));
+
     let mut scratch: ScratchOwned<BE> = hal_scratch::<BE, Rg>(module);
     let mut a: Value<BE, Rg> = vec_znx_alloc_zeroed::<BE, Rg>(n / 2, 1, SIZE);
     module.vec_znx_fill_uniform_source(
@@ -4909,6 +4918,7 @@ where
 }
 
 /// Leading, reused and trailing empty blocks advance as soon as the sole shared column is fed.
+/// The opening of the anchored zero column must match its law and layout.
 pub fn test_vhe_session_open_empty_blocks<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     params: &P::Params,
@@ -4925,36 +4935,52 @@ pub fn test_vhe_session_open_empty_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let zero = vec_znx_alloc_zeroed::<BE, Rg>(module.n(), 1, 1);
     let col = vec_znx_backend_ref::<BE, _>(&zero);
-    let circuits = [CircuitValueKind::Anchored { anchor: 0, col: 0 }, CircuitValueKind::Public].map(assertion);
-    let (anchor, opening) = commit_view(&prover, module, &[circuits[1].values()[0].layout], &col, AnchorLaw::Canonical);
+    let circuits = [
+        assertion(CircuitValueKind::Anchored { anchor: 0, col: 0 }),
+        assertion(CircuitValueKind::Public),
+        Circuit::new(vec![], vec![], vec![]),
+    ];
+    let layout = circuits[0].values()[0].layout;
+    let commit_zero = |law, layout| commit_view(&prover, module, &[layout], &col, law);
+    let (anchor, opening) = commit_zero(AnchorLaw::Canonical, layout);
     let pc = circuits.each_ref().map(|c| prover.vhe_prover_circuit_prepare(c));
     let vc = circuits.each_ref().map(|c| verifier.vhe_verifier_circuit_prepare(c));
     let chain = CircuitChain::new(
         Vec::from(circuits),
-        [0, 1, 0, 1, 0]
-            .map(|i| CircuitChainBlock::new(i, vec![]).with_constants(vec![i]))
+        [0, 1, 2, 0, 1, 0]
+            .map(|i| CircuitChainBlock::new(i, vec![]).with_constants(if i == 2 { vec![] } else { vec![i] }))
             .to_vec(),
     );
     let pc = pc.each_ref();
-    let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&pc, &chain));
-    let mut session = prover.vhe_session_open(&pc, &chain, &[&anchor], &[&opening], &mut module.source(SEED_XR), &mut arena);
-    assert_eq!(session.block(), 1);
-    prover.vhe_session_feed(module, &mut session, 0, &col, 0);
-    assert_eq!(session.block(), 5);
-    let mut proof = Proof::default();
-    prover.vhe_session_finish(&mut proof, session);
-    let instances = from_fn::<_, 5, _>(|i| Instance::alloc(&chain, i));
-    verify(
-        module,
-        &verifier,
-        &vc.each_ref(),
-        &chain,
-        &instances.each_ref(),
-        &VerifierKeys::alloc(&chain),
-        &[&anchor],
-        &proof,
-    )
-    .unwrap();
+    let instances = from_fn::<_, 6, _>(|i| Instance::alloc(&chain, i));
+    let keys = VerifierKeys::alloc(&chain);
+    let verdict = |opening: &Opening<P>| {
+        let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&pc, &chain));
+        let mut session = prover.vhe_session_open(&pc, &chain, &[&anchor], &[opening], &mut module.source(SEED_XR), &mut arena);
+        assert_eq!(session.block(), 1);
+        prover.vhe_session_feed(module, &mut session, 0, &col, 0);
+        assert_eq!(session.block(), chain.blocks().len());
+        let mut proof = Proof::default();
+        prover.vhe_session_finish(&mut proof, session);
+        verify(
+            module,
+            &verifier,
+            &vc.each_ref(),
+            &chain,
+            &instances.each_ref(),
+            &keys,
+            &[&anchor],
+            &proof,
+        )
+    };
+    assert_eq!(verdict(&opening), Ok(()));
+    for (law, other) in [
+        (AnchorLaw::Secret(Distribution::ZERO), layout),
+        (AnchorLaw::Canonical, CircuitValueLayout { base2k: 7, ..layout }),
+    ] {
+        let (_, wrong) = commit_zero(law, other);
+        assert_eq!(verdict(&wrong), Err(VHEError::Rejected));
+    }
 }
 
 #[cfg(test)]

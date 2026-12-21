@@ -228,7 +228,7 @@ pub trait VHEAnchorVerify<P: ProverBackend> {
 /// class      support
 /// mutation   none
 /// domain     circuits are the prover preparations of chain.circuits() in order
-/// ensures    bounds the proof arena from opening through completion for any valid inputs and feed order, including per-session copies of opening data
+/// ensures    bounds the proof arena from opening through completion for any valid inputs and feed order, including per-session copies of opening data unless a transparent test system keeps them on the heap
 /// test       test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph
 /// ```
 ///
@@ -249,7 +249,7 @@ pub trait VHEAnchorVerify<P: ProverBackend> {
 /// mutation   out-of-place
 /// definition res_tag is the tag of the block of session in progress and res_seed the seed of its coins: res_tag a function, which the proof system defines, of the columns the opening of the secret key its coins name carries, of its sequence number, of chain, of its place in chain, of anchors and of the private values it was fed, and res_seed a function of those columns and of res_tag
 /// domain     session: its block in progress has coins, and holds every private value of its circuit
-/// ensures    session waits for what it waited for, and a second call writes the same bytes; to who holds neither the columns nor the opening, res_tag and res_seed are not told apart from random bytes, and two blocks that differ in one of what the definition names have unrelated ones; the session keeps nothing of res_seed past the call; the proof of the session holds res_tag as the tag of the block, and from a sampled value of the block that is not the draw of its seed, seed j of the block being the j-th new_private_seed() gives, from one source initialized with res_seed under the PRNG declared by the sampled values, for its j-th sampled value, or from a mask of the block that is not the draw of res_tag, mask j of its circuit being what the j-th vec_znx_fill_uniform_source writes from one module.public_mask_source(res_tag), under ChaCha8 for its seeds and its columns whatever the PRNGs of the module, it is one vhe_verify refuses
+/// ensures    the session still waits for the same feeds and a second call writes the same bytes. Except in transparent test systems, res_tag and res_seed are indistinguishable from random bytes to anyone holding neither the columns nor the opening, and distinct derivation inputs yield unrelated outputs. The session keeps nothing of res_seed past the call. The proof holds res_tag as the block tag. For sampled value j, the seed must be the j-th new_private_seed() from one source initialized with res_seed under the PRNG declared by the sampled values. Mask j must be the j-th draw of vec_znx_fill_uniform_source from one module.public_mask_source(res_tag), under ChaCha8 for both seeds and columns regardless of the module PRNGs. vhe_verify refuses a proof with a different tag, seed, sampled value or mask than these draws require
 /// test       test_vhe_session_coins
 /// ```
 ///
@@ -275,8 +275,8 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
     /// # Panics
     ///
     /// Before any write, in this order, on operands [`assert_session_operands`](crate::oep::assert_session_operands)
-    /// refuses, a chain with a secret input on a proof system that is not zero-knowledge
-    /// ([`ProverBackend::ZERO_KNOWLEDGE`]) included, or when the arena does not suffice.
+    /// refuses, including a failed [secret input check](ProverBackend::ZERO_KNOWLEDGE), or when the arena
+    /// does not suffice.
     fn vhe_session_open<'a>(
         &self,
         circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
@@ -294,7 +294,8 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
     /// prover does not choose. The caller feeds the session the private values of the block, asks for its coins,
     /// and runs the computation with them: it draws every uniform column of the block from a source seeded with
     /// the tag, and every noise from one seeded with the seed, in the order of the circuit. The proof then states
-    /// the tag and the noise. The tag is public: it travels with the proof. The seed is as secret as the key.
+    /// the tag and the noise. The tag travels with the proof. Protect the seed like the secret key.
+    /// Transparent test systems provide no secrecy or pseudorandomness guarantee.
     ///
     /// # Panics
     ///

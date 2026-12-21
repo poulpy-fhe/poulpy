@@ -159,20 +159,20 @@ coins constrain nothing.
 
 A proof is made by a `ProverSession`, opened on a chain, the prepared circuits of the chain, and the anchors and
 openings of its anchored operands. Opening runs `assert_session_operands`, then `ProofArena::assert_capacity`, before
-its first write. The former refuses a chain with a secret input on a proof system that is not zero-knowledge, and so
-does `ProverSession::from_data`, which builds every session. Only the circuits selected by blocks contribute inputs.
+its first write. Both `assert_session_operands` and `ProverSession::from_data`, which builds every session, enforce
+the [rule for secret inputs](#what-holds-across-proof-systems). Only the circuits selected by blocks contribute inputs.
 On refusal the constructor wipes the incoming backend state and leaves the caller's arena untouched.
 The session proves the blocks in order and waits only for
 what the block in progress lacks: its values, those the nodes write included, less the ones a wire brings from a block before,
 the anchored ones, and the columns of the public keys and constants the session already holds. An anchored value
 is never fed: the opening the session was opened with carries its columns. The computation runs once, on the
-arithmetic backend, and a proof system evaluates no circuit. `vhe_session_feed` gives the session one value, column
+arithmetic backend, and the prover session evaluates no circuit. `vhe_session_feed` gives the session one value, column
 `a_col` of a `VecZnx` of the arithmetic backend, in any order within the block, and `vhe_session_feed_sampled` a
 sampled value with the seed it was drawn from. `vhe_session_coins` states the tag and the seed of a block with
 coins once the session holds its private values, for the caller to draw the masks and the noise of the block
-from, and the proof holds the tag (`Proof::tags`, one per block with coins, in order). `ProverBackend::ROUNDING` says what a session also waits for of each
-node of the block that has a product: for `Rounding::Sum` its accumulator, which `vhe_session_feed_accumulator`
-gives it as a logical column of a `VecZnxBig`. Alternatively, `vhe_session_feed_accumulator_at`
+from, and the proof holds the tag (`Proof::tags`, one per block with coins, in order). `ProverBackend::ROUNDING` specifies
+the witness for each node that rounds a product. For `Rounding::Sum`, `vhe_session_feed_accumulator` supplies the
+accumulator as a logical column of a `VecZnxBig`. Alternatively, `vhe_session_feed_accumulator_at`
 takes a raw column and a signed binary offset. For radix width `b`, write `offset = q*b + r` with
 `0 <= r < b`. Logical limb `j` is raw limb `j + q` multiplied by `2^r`, with zeros outside the raw
 column. For `Rounding::Carry` its carry, which `vhe_session_feed_carry` gives it as
@@ -181,7 +181,7 @@ a column of a `VecZnx` for the quotient and, when the rounding drops bits, one f
 of the blocks before, and the session waits for the values of the next. It may absorb that proof while it waits.
 `CircuitChain::live` names only the wire sources a later block still needs. A session must
 also retain shared public keys and constants for later uses, and account for anchored values
-from the openings. The session arena query covers any per-session copies of these columns.
+from the openings. The [working memory rules](#working-memory) cover per-session copies of these columns.
 `ProverSession::pending` names the values the session waits
 for, and `ProverSession::pending_accumulators` and `ProverSession::pending_carries` the nodes whose accumulator or
 carry it waits for. A column supplied through a window contributes only its visible coefficients and limbs,
@@ -395,6 +395,8 @@ Arithmetic temporaries use `scratch` sized by `<op>_tmp_bytes`. Proof temporarie
 `ProofArena<P>` sized by `<op>_arena_bytes`. The caller supplies both, with the arena
 before scratch. Check the requested arena byte count independently of allocator padding
 and check the scratch bytes actually available. Verification sizes both from the verifier's own inputs.
+The session arena query includes copies of opening data. Only a transparent test system may allocate proof
+temporaries and session copies on the heap outside the arena.
 
 The handles move the `Opening`, `Arena` and `Session` states of a proof system by value, and a move leaves at the old
 place a copy of the bytes a value holds inline, which no `Wipe` reaches. Such a state keeps its secret bytes behind an

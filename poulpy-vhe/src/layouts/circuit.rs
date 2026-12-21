@@ -197,9 +197,9 @@ pub struct CircuitTerm {
 }
 
 impl CircuitTerm {
-    /// Resolve the exponent of the term once its selected digits are known.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub(crate) fn rotation(&self, digit: impl Fn(usize, usize) -> i64) -> i64 {
+    /// Returns the monomial exponent with the selected digits added using wrapping arithmetic.
+    /// For each [`CircuitFactor::rotate_by`] selection `(v, i)`, `digit(v, i)` supplies coefficient `i` of value `v`.
+    pub fn rotation(&self, digit: impl Fn(usize, usize) -> i64) -> i64 {
         self.factors
             .iter()
             .filter_map(|f| f.rotate_by)
