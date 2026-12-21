@@ -86,8 +86,9 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
     ///
     /// # Errors
     ///
-    /// As [`Self::new`], and when `t_square` does not generate the ideal `(t^2)`
-    /// ([`GBFVPlaintextModulus::generates_same_ideal`]) or lives in a ring of degree above `n`,
+    /// As [`Self::new`], and when `t_square` does not generate the ideal `(t^2)` (it has another
+    /// characteristic, or one of `t_square` and `t^2` lies outside the ideal of the other) or
+    /// lives in a ring of degree above `n`,
     /// so that the encoder does not support it.
     pub fn with_t_square(
         module: &Module<BE>,

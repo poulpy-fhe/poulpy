@@ -59,14 +59,11 @@ pub enum GBFVBootstrappingVariant {
     /// `[0, lut.len())`, `lut.len()` the auxiliary modulus, and the bootstrapping maps `m` to
     /// `lut[m]`; the identity table removes the noise only.
     ///
-    /// With `lifting`, SlotToCoeff runs modulo `p^2` instead of `p`: the input is a ciphertext
-    /// under the generator `t_sq` of `(t^2)` of the moduli
-    /// ([`GBFVBootstrappingModuli::t_square`]), whose slots, modulo `p^2`, may hold
-    /// `m + aux v` for an overflow `v`, and the output is still `lut[m]` under `t`. The slots are
-    /// scaled by `round(p^2 / aux)`, so the overflow adds only about `|v| aux / (2 p)` to the
-    /// input of the polynomial once the mod raise divides by `p`, but the caller accounts for it
-    /// in the noise bound `B`. At this scale, near `p / aux`, an even table must satisfy
-    /// `lut[m] = lut[aux - m]`, as the table `[0, 1]` of a reduction modulo 2 does.
+    /// With `lifting`, the input is under the generator `t_sq` of `(t^2)` of the moduli
+    /// ([`GBFVBootstrappingModuli::t_square`]) and SlotToCoeff runs modulo `p^2`, as the lifted
+    /// field bootstrapping of
+    /// [`GBFVBootstrappingOps`](crate::api::GBFVBootstrappingOps#lifted-field-bootstrapping)
+    /// describes.
     Field {
         /// The lookup table, its length the auxiliary modulus.
         lut: Vec<UBig>,
@@ -79,13 +76,13 @@ pub enum GBFVBootstrappingVariant {
 
 impl GBFVBootstrappingVariant {
     /// Whether this is field bootstrapping with `lifting`.
-    pub fn is_lifted(&self) -> bool {
+    pub(crate) fn is_lifted(&self) -> bool {
         matches!(self, Self::Field { lifting: true, .. })
     }
 
     /// The modulus the input of the bootstrapping records: `t_sq` for lifted field
     /// bootstrapping, `t` otherwise.
-    pub fn input_modulus(&self) -> GBFVBootstrappingModulus {
+    pub(crate) fn input_modulus(&self) -> GBFVBootstrappingModulus {
         if self.is_lifted() {
             GBFVBootstrappingModulus::TSquare
         } else {
@@ -95,7 +92,7 @@ impl GBFVBootstrappingVariant {
 
     /// The modulus the SlotToCoeff stages before the mod raise run under: `p^2` for lifted field
     /// bootstrapping, `p` otherwise.
-    pub fn slot_to_coeff_modulus(&self) -> GBFVBootstrappingModulus {
+    pub(crate) fn slot_to_coeff_modulus(&self) -> GBFVBootstrappingModulus {
         if self.is_lifted() {
             GBFVBootstrappingModulus::PSquare
         } else {

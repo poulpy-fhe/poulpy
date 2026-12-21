@@ -262,7 +262,7 @@ impl GBFVPlaintextModulus {
     /// so that they differ by a unit. They then define the same plaintext ring and slots, and
     /// either can stand for the other, for instance a short generator of `(t^2)` for the square
     /// [`Self::square`].
-    pub fn generates_same_ideal(&self, other: &Self) -> bool {
+    pub(crate) fn generates_same_ideal(&self, other: &Self) -> bool {
         self.characteristic == other.characteristic
             && self.ideal_contains(&other.ptxt_mod)
             && other.ideal_contains(&self.ptxt_mod)

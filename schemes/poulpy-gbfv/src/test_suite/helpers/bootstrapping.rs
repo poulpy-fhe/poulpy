@@ -449,7 +449,7 @@ where
 
     /// The message `m` in `[0, aux)` of a slot of [`Self::input`] of field bootstrapping, without
     /// its overflow: lifted, the slot centered modulo `p^2`, taken modulo `aux`; else the slot.
-    pub(crate) fn message_of(&self, slot: &UBig) -> usize {
+    fn message_of(&self, slot: &UBig) -> usize {
         let GBFVBootstrappingVariant::Field { lut, lifting, .. } = &self.setup.params().variant else {
             panic!("a message of field bootstrapping");
         };
@@ -501,7 +501,7 @@ where
 
     /// The input modulus prepared for the ciphertexts of the setup's layout and plaintexts of
     /// `pt_k` bits.
-    pub(crate) fn input_prepared(&self, module: &Module<BE>, pt_k: TorusPrecision) -> GBFVPlaintextModulusPrepared<BE> {
+    fn input_prepared(&self, module: &Module<BE>, pt_k: TorusPrecision) -> GBFVPlaintextModulusPrepared<BE> {
         module.prepare_ptxt_mod(self.input_modulus(), &self.layout, pt_k)
     }
 
@@ -832,7 +832,7 @@ pub(crate) const FIELD_LUT: [u64; 4] = [3, 0, 1, 2];
 
 /// The largest overflow `|v|` of the slots `m + aux v` of the inputs of lifted field
 /// bootstrapping, as the Magma reference tests it.
-pub(crate) const LIFTED_OVERFLOW: u64 = 3;
+const LIFTED_OVERFLOW: u64 = 3;
 
 /// The ring or field bootstrapping of the `N = 2^14` tests
 /// ([`test_gbfv_bootstrap_ring`], [`test_gbfv_bootstrap_field`]), built once for a benchmark: the

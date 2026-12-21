@@ -5,7 +5,7 @@
 use anyhow::{Result, ensure};
 use poulpy_core::{
     api::GLWEBytesOf,
-    layouts::{Degree, GLWEInfos, GLWELayout, LWEInfos, SetK, TorusPrecision},
+    layouts::{Base2K, Degree, GLWEInfos, GLWELayout, LWEInfos, Rank, SetK, TorusPrecision},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -39,9 +39,10 @@ pub use mod_up::GBFVModUpReference;
 /// selected implementations of the GBFV operations.
 pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
     /// Scratch of [`Self::gbfv_bootstrap_reference`]: two ciphertexts carved at the setup's
-    /// layout beside the largest query of the steps, each at the layouts it reads and writes on
-    /// the setup's precision schedule, the last one into the destination, with the automorphism
-    /// keys at each layout of `keys_layout`.
+    /// layout beside the largest query of the steps, each on the operands it reads and writes on
+    /// the setup's precision schedule (the carved ciphertexts at the step's precision and their
+    /// carved width), the last one into the destination, with the automorphism keys at each
+    /// layout of `keys_layout`.
     fn gbfv_bootstrap_tmp_bytes_reference<R, A>(
         &self,
         res_infos: &R,
@@ -222,9 +223,52 @@ where
     bootstrap_steps(module, setup, res, a, keys, ring, observer, scratch)
 }
 
+/// An operand of a bootstrapping step as the step's query reads it: its layout at the step's
+/// precision and its allocated width. The work ciphertexts are carved at the setup's layout and
+/// narrowed in place, so they keep the width of the setup's precision, which queries sized off
+/// the allocated width count.
+#[derive(Clone, Copy)]
+struct StepOperand {
+    layout: GLWELayout,
+    max_size: usize,
+}
+
+impl StepOperand {
+    fn of<I: GLWEInfos>(infos: &I) -> Self {
+        Self {
+            layout: infos.glwe_layout(),
+            max_size: infos.max_size(),
+        }
+    }
+}
+
+impl LWEInfos for StepOperand {
+    fn n(&self) -> Degree {
+        self.layout.n
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.layout.base2k
+    }
+
+    fn max_size(&self) -> usize {
+        self.max_size
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.layout.k
+    }
+}
+
+impl GLWEInfos for StepOperand {
+    fn rank(&self) -> Rank {
+        self.layout.rank
+    }
+}
+
 /// The largest query of the steps of a bootstrapping of a ciphertext of the layout of `a_infos`
-/// into a destination of the layout of `res_infos`, each step at the layouts it reads and writes on
-/// the setup's schedule: the switch of the input down to the leading precision, the SlotToCoeff
+/// into a destination of the layout of `res_infos`, each step at the operands it reads and writes
+/// on the setup's schedule: the switch of the input down to the leading precision, the SlotToCoeff
 /// stages before the mod raise (or the field multiplier) at that precision, the mod raise
 /// from it to the setup's precision, the trace there, each CoeffToSlot stage from the precision of
 /// its input to its own (or the folded constant), the switch to the polynomial's precision when it
@@ -250,18 +294,22 @@ where
     A: GLWEInfos,
 {
     let levels: &GBFVBootstrappingLevels = setup.levels();
-    let layout: GLWELayout = *setup.layout();
-    let at = |k: TorusPrecision| layout_at(&layout, k);
+    let setup_layout: GLWELayout = *setup.layout();
+    let at = |k: TorusPrecision| StepOperand {
+        layout: layout_at(&setup_layout, k),
+        max_size: setup_layout.max_size(),
+    };
+    let layout: StepOperand = at(setup_layout.k);
     let ring: bool = matches!(setup.params().variant, GBFVBootstrappingVariant::Ring { .. });
     let deferred: usize = setup.stc_deferred();
-    let stage = |res: &GLWELayout, a: &GLWELayout, map: &GBFVLinearTransformationPrepared<BE>| {
+    let stage = |res: &StepOperand, a: &StepOperand, map: &GBFVLinearTransformationPrepared<BE>| {
         keys_layout
             .automorphism_key_layouts()
             .map(|key| module.gbfv_linear_transformation_eval_tmp_bytes(res, a, map, key))
             .max()
             .unwrap_or(0)
     };
-    let leading: GLWELayout = at(levels.leading_k);
+    let leading: StepOperand = at(levels.leading_k);
     let mut bytes: usize = module.gbfv_mod_switch_tmp_bytes(&leading, a_infos);
     for map in &setup.stc_maps()[deferred..] {
         bytes = bytes.max(stage(&leading, &leading, map));
@@ -273,22 +321,22 @@ where
     for key in keys_layout.automorphism_key_layouts() {
         bytes = bytes.max(module.gbfv_scaled_trace_tmp_bytes(&layout, &layout, key));
     }
-    let mut current: GLWELayout = layout;
+    let mut current: StepOperand = layout;
     for (map, &k) in setup.cts_maps().iter().zip(&levels.cts_k) {
-        let res: GLWELayout = at(k);
+        let res: StepOperand = at(k);
         bytes = bytes.max(stage(&res, &current, map));
         current = res;
     }
     if let (true, Some(multiplier)) = (setup.cts_maps().is_empty(), setup.cts_multiplier()) {
         bytes = bytes.max(module.gbfv_mul_pt_tmp_bytes(&current, &current, multiplier));
     }
-    if current.k != levels.poly_k {
-        let res: GLWELayout = at(levels.poly_k);
+    if current.k() != levels.poly_k {
+        let res: StepOperand = at(levels.poly_k);
         bytes = bytes.max(module.gbfv_mod_switch_tmp_bytes(&res, &current));
         current = res;
     }
-    let last: GLWELayout = res_infos.glwe_layout();
-    let res: GLWELayout = if deferred == 0 { last } else { at(levels.poly_k) };
+    let last: StepOperand = StepOperand::of(res_infos);
+    let res: StepOperand = if deferred == 0 { last } else { at(levels.poly_k) };
     bytes = bytes.max(module.gbfv_eval_poly_tmp_bytes(
         &res,
         &current,
@@ -298,7 +346,7 @@ where
     ));
     current = res;
     for (index, (map, &k)) in setup.stc_maps()[..deferred].iter().zip(&levels.deferred_k).enumerate() {
-        let res: GLWELayout = if index + 1 == deferred { last } else { at(k) };
+        let res: StepOperand = if index + 1 == deferred { last } else { at(k) };
         bytes = bytes.max(stage(&res, &current, map));
         current = res;
     }

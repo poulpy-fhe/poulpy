@@ -80,7 +80,7 @@ pub(crate) fn field_scale(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) ->
 /// # Errors
 ///
 /// As [`field_scale`].
-pub(crate) fn field_scale_lifted(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<UBig> {
+fn field_scale_lifted(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<UBig> {
     field_scale(t, auxiliary_modulus)?;
     let p: &UBig = t.characteristic();
     Ok((p * p + (auxiliary_modulus >> 1)) / auxiliary_modulus)
