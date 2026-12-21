@@ -26,12 +26,8 @@ use crate::{
 /// `(t^2)`, for ciphertexts of one `base2k` written at a precision of at most `k`: the
 /// constants `v` and `C = round(2^K / d)`, `1 / u = v / d` with `v` a ring element and `d` a
 /// positive integer with no common factor, `K = k + bits(|v|_1) + 2`, as integer plaintexts
-/// uploaded once, `v` at the degree of `t` and `t_sq` and `C` of degree 1.
-///
-/// [`GBFVRaisePtxtModOps::gbfv_raise_ptxt_mod`](crate::api::GBFVRaisePtxtModOps::gbfv_raise_ptxt_mod)
-/// divides a ciphertext under `t` by `u` with two products by them and records `t_sq`: a
-/// ciphertext of `m` becomes one of `m + t r` under `t_sq`, `r` a ring element, which decrypts
-/// to `m` modulo `t`.
+/// uploaded once, `v` at the degree of `t` and `t_sq` and `C` of degree 1, for
+/// [`GBFVRaisePtxtModOps::gbfv_raise_ptxt_mod`](crate::api::GBFVRaisePtxtModOps::gbfv_raise_ptxt_mod).
 pub struct GBFVRaisePtxtModPrepared<BE: Backend> {
     t: GBFVPlaintextModulusId,
     t_square: GBFVPlaintextModulus,

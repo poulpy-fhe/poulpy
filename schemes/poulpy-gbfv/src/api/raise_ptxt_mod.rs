@@ -16,10 +16,9 @@ use crate::layouts::{GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBF
 /// the rounding of the coefficients, about `2^-k` times the norm of the secret. The result
 /// records `t_sq` and no noise estimate.
 ///
-/// The division is two core products by the constants of [`GBFVRaisePtxtModPrepared`], `v` and
-/// `round(2^K / d)`, `1 / u = v / d`: the product by `v` is exact, held at the width of `v` above
-/// the precision of `a`. The products accumulate digit products as every GBFV product does, so
-/// the ciphertext's `base2k` keeps them exact on the backend (`Module::max_base2k`).
+/// The division is two core products by the constants of [`GBFVRaisePtxtModPrepared`], which
+/// accumulate digit products as every GBFV product does, so the ciphertext's `base2k` keeps them
+/// exact on the backend (`Module::max_base2k`).
 ///
 /// The operation goes through the extension point
 /// [`GBFVRaisePtxtModImpl`](crate::oep::GBFVRaisePtxtModImpl), whose reference

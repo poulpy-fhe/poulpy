@@ -15,6 +15,7 @@ pub mod mul;
 pub mod polynomial_evaluation;
 pub mod raise_ptxt_mod;
 pub mod scaled_trace;
+mod two_products;
 
 pub use add::GBFVAddReference;
 pub use automorphism::GBFVAutomorphismReference;

@@ -12,19 +12,18 @@
 //! a multiple of `M`, which `y / M` loses modulo 1, but for the side a tie of `M x` takes.
 
 use anyhow::Result;
-use poulpy_core::{
-    GLWEMulPlain, ScratchArenaTakeGLWE,
-    api::GLWEBytesOf,
-    layouts::{GLWEInfos, GLWELayout},
-};
+use poulpy_core::{GLWEMulPlain, api::GLWEBytesOf, layouts::GLWEInfos};
 use poulpy_hal::{
     api::ModuleN,
     layouts::{Backend, Module, ScratchArena},
 };
 
-use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVModRaisePrepared,
-    validation::{check_mod_up_operands, check_scratch},
+use crate::{
+    layouts::{
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVModRaisePrepared,
+        validation::{check_mod_up_operands, check_scratch},
+    },
+    reference::two_products::{two_products, two_products_tmp_bytes},
 };
 
 /// Reference bodies of [`GBFVModUpImpl`](crate::oep::GBFVModUpImpl), which
@@ -40,13 +39,15 @@ pub trait GBFVModUpReference<BE: Backend<ZnxWord = i64>> {
         A: GLWEInfos,
         Self: GLWEMulPlain<BE> + GLWEBytesOf<BE>,
     {
-        let switched: GLWELayout = mod_raise.switched_layout(a_infos);
-        let products: usize = self
-            .glwe_mul_plain_tmp_bytes(&switched, a_infos, mod_raise.switch())
-            .max(self.glwe_mul_plain_tmp_bytes(res_infos, &switched, mod_raise.scale()));
-        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&switched))
-            .checked_add(products)
-            .expect("gbfv mod up: scratch size overflows usize")
+        two_products_tmp_bytes(
+            self,
+            "gbfv mod up",
+            res_infos,
+            a_infos,
+            &mod_raise.switched_layout(a_infos),
+            mod_raise.switch(),
+            mod_raise.scale(),
+        )
     }
 
     /// Writes `a` raised to the modulus of `mod_raise` into `res`: the core `glwe_mul_plain` of `a`
@@ -73,9 +74,16 @@ pub trait GBFVModUpReference<BE: Backend<ZnxWord = i64>> {
             self.gbfv_mod_up_tmp_bytes_reference(&*res, a, mod_raise),
             scratch.available(),
         )?;
-        let (mut switched, mut rest) = scratch.borrow().take_glwe_scratch(&mod_raise.switched_layout(a));
-        self.glwe_mul_plain(0, &mut switched, a, mod_raise.switch(), &mut rest.borrow());
-        self.glwe_mul_plain(mod_raise.scale_offset(), res, &switched, mod_raise.scale(), &mut rest);
+        two_products(
+            self,
+            res,
+            a,
+            &mod_raise.switched_layout(a),
+            mod_raise.switch(),
+            mod_raise.scale(),
+            mod_raise.scale_offset(),
+            scratch,
+        );
         res.set_noise(None);
         res.set_ptxt_mod_id(mod_raise.modulus().id());
         Ok(())

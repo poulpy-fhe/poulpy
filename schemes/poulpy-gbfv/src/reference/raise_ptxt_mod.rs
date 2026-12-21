@@ -10,19 +10,18 @@
 //! `x v / d`.
 
 use anyhow::Result;
-use poulpy_core::{
-    GLWEMulPlain, ScratchArenaTakeGLWE,
-    api::GLWEBytesOf,
-    layouts::{GLWEInfos, GLWELayout},
-};
+use poulpy_core::{GLWEMulPlain, api::GLWEBytesOf, layouts::GLWEInfos};
 use poulpy_hal::{
     api::ModuleN,
     layouts::{Backend, Module, ScratchArena},
 };
 
-use crate::layouts::{
-    GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVRaisePtxtModPrepared,
-    validation::{check_raise_ptxt_mod_operands, check_scratch},
+use crate::{
+    layouts::{
+        GBFVCiphertextToBackendMut, GBFVCiphertextToBackendRef, GBFVRaisePtxtModPrepared,
+        validation::{check_raise_ptxt_mod_operands, check_scratch},
+    },
+    reference::two_products::{two_products, two_products_tmp_bytes},
 };
 
 /// Reference bodies of [`GBFVRaisePtxtModImpl`](crate::oep::GBFVRaisePtxtModImpl), which
@@ -30,8 +29,7 @@ use crate::layouts::{
 /// forwards to; an override reproduces them bit for bit.
 pub trait GBFVRaisePtxtModReference<BE: Backend<ZnxWord = i64>> {
     /// Scratch of [`Self::gbfv_raise_ptxt_mod_reference`] for a destination of the layout of
-    /// `res_infos` and a ciphertext of the layout of `a_infos`: the product by `v` beside the
-    /// larger of the two core products.
+    /// `res_infos` and a ciphertext of the layout of `a_infos`.
     fn gbfv_raise_ptxt_mod_tmp_bytes_reference<R, A>(
         &self,
         res_infos: &R,
@@ -43,19 +41,19 @@ pub trait GBFVRaisePtxtModReference<BE: Backend<ZnxWord = i64>> {
         A: GLWEInfos,
         Self: GLWEMulPlain<BE> + GLWEBytesOf<BE>,
     {
-        let multiplied: GLWELayout = raise.multiplied_layout(a_infos);
-        let products: usize = self
-            .glwe_mul_plain_tmp_bytes(&multiplied, a_infos, raise.multiplier())
-            .max(self.glwe_mul_plain_tmp_bytes(res_infos, &multiplied, raise.scale()));
-        BE::scratch_aligned(self.glwe_bytes_of_from_infos(&multiplied))
-            .checked_add(products)
-            .expect("gbfv raise ptxt mod: scratch size overflows usize")
+        two_products_tmp_bytes(
+            self,
+            "gbfv raise ptxt mod",
+            res_infos,
+            a_infos,
+            &raise.multiplied_layout(a_infos),
+            raise.multiplier(),
+            raise.scale(),
+        )
     }
 
-    /// Writes `a` divided by `u` into `res`: the core `glwe_mul_plain` of `a` by `v` at the
-    /// offset 0 into a ciphertext carved at the precision of `a` plus the width of `v`, then the
-    /// core `glwe_mul_plain` of it by `round(2^K / d)` into `res`, as the module documentation
-    /// derives. `res` records `t_sq` and no noise estimate. Refuses, before writing, the operands
+    /// Writes `a` divided by `u` into `res`, the two products the module documentation derives.
+    /// `res` records `t_sq` and no noise estimate. Refuses, before writing, the operands
     /// [`GBFVRaisePtxtModOps::gbfv_raise_ptxt_mod`](crate::api::GBFVRaisePtxtModOps::gbfv_raise_ptxt_mod)
     /// documents.
     fn gbfv_raise_ptxt_mod_reference<D, A>(
@@ -77,9 +75,16 @@ pub trait GBFVRaisePtxtModReference<BE: Backend<ZnxWord = i64>> {
             self.gbfv_raise_ptxt_mod_tmp_bytes_reference(&*res, a, raise),
             scratch.available(),
         )?;
-        let (mut multiplied, mut rest) = scratch.borrow().take_glwe_scratch(&raise.multiplied_layout(a));
-        self.glwe_mul_plain(0, &mut multiplied, a, raise.multiplier(), &mut rest.borrow());
-        self.glwe_mul_plain(raise.scale_offset(), res, &multiplied, raise.scale(), &mut rest);
+        two_products(
+            self,
+            res,
+            a,
+            &raise.multiplied_layout(a),
+            raise.multiplier(),
+            raise.scale(),
+            raise.scale_offset(),
+            scratch,
+        );
         res.set_noise(None);
         res.set_ptxt_mod_id(raise.t_square().id());
         Ok(())

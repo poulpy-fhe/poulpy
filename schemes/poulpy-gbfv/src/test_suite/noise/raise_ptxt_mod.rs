@@ -2,7 +2,7 @@
 
 use dashu_int::{
     IBig, UBig,
-    ops::{BitTest, DivEuclid, Gcd, RemEuclid, UnsignedAbs},
+    ops::{BitTest, UnsignedAbs},
 };
 use poulpy_core::{
     layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision},
@@ -25,15 +25,20 @@ use crate::{
     },
 };
 
-/// `1 / u = v / d` for `u = t_sq / t`: `v` a ring element of the degree of `t` and `t_sq`, `d` a
-/// positive integer with no common factor with every coefficient of `v`.
+/// `1 / u = v / d` for `u = t_sq / t`, from the inverse of `u` as a plaintext modulus:
+/// `u = t_sq numerator(t) / characteristic(t)`, an exact division, and `v / d` its numerator over
+/// its characteristic.
 fn inverse_of_factor(t: &GBFVPlaintextModulus, t_square: &GBFVPlaintextModulus) -> (Vec<IBig>, UBig) {
-    let numerator: Vec<IBig> = negacyclic_mul(t.ptxt_mod(), t_square.numerator());
-    let content: UBig = numerator
-        .iter()
-        .fold(t_square.characteristic().clone(), |g, c| g.gcd(c.unsigned_abs()));
-    let v: Vec<IBig> = numerator.iter().map(|c| c / IBig::from(content.clone())).collect();
-    let d: UBig = t_square.characteristic() / &content;
+    let characteristic: IBig = IBig::from(t.characteristic().clone());
+    let u: Vec<IBig> = negacyclic_mul(t_square.ptxt_mod(), t.numerator())
+        .into_iter()
+        .map(|c| {
+            assert_eq!(&c % &characteristic, IBig::ZERO, "t divides t_sq");
+            c / &characteristic
+        })
+        .collect();
+    let u: GBFVPlaintextModulus = GBFVPlaintextModulus::from_coeffs(u).unwrap();
+    let (v, d): (Vec<IBig>, UBig) = (u.numerator().to_vec(), u.characteristic().clone());
     let t_times_d: Vec<IBig> = t.ptxt_mod().iter().map(|c| c * IBig::from(d.clone())).collect();
     let degree: usize = v.len().max(t.n());
     assert_eq!(
@@ -66,15 +71,6 @@ fn raise_model(
     let scale_k: usize = raise_k + norm.bit_len() + 2;
     let c: IBig = IBig::from(((UBig::ONE << scale_k) + (d >> 1)) / d);
     let v: Vec<IBig> = Host::embedded(v, n);
-    let round = |num: IBig, den: &IBig| -> IBig {
-        let quotient: IBig = (&num).div_euclid(den);
-        let twice: IBig = (num - &quotient * den) << 1;
-        if twice > *den || (twice == *den && quotient.bit(0)) {
-            quotient + IBig::ONE
-        } else {
-            quotient
-        }
-    };
     let den: IBig = IBig::ONE << (base2k * a_size + scale_k);
     let mut res: Vec<Vec<i64>> = vec![vec![0; n]; cols * res_size];
     for col in 0..cols {
@@ -82,13 +78,9 @@ fn raise_model(
             .map(|i| (0..a_size).fold(IBig::ZERO, |acc, l| (acc << base2k) + IBig::from(a[col * a_size + l][i])))
             .collect();
         for (i, y) in negacyclic_mul(&x, &v).into_iter().enumerate() {
-            let mut value: IBig = round((y * &c) << res_k, &den) << (base2k * res_size - res_k);
-            for l in (0..res_size).rev() {
-                let base: IBig = IBig::ONE << base2k;
-                let half: IBig = IBig::ONE << (base2k - 1);
-                let digit: IBig = IBig::from((&value + &half).rem_euclid(&base)) - &half;
-                value = (value - &digit) >> base2k;
-                res[col * res_size + l][i] = i64::try_from(digit).unwrap();
+            let value: IBig = Host::round_half_even((y * &c) << res_k, &den) << (base2k * res_size - res_k);
+            for (l, digit) in Host::balanced_digits(value, base2k, res_size).into_iter().enumerate() {
+                res[col * res_size + l][i] = digit;
             }
         }
     }
