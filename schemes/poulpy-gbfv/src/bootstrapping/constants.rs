@@ -10,7 +10,8 @@
 //! inversion modulo `t` over `F_p[X]`, so they are the constants of the whole ring. Their use:
 //! - field bootstrapping folds [`field_multiplier`] into the first SlotToCoeff stage and
 //!   [`beta`] into the last CoeffToSlot stage, and evaluates the lookup table polynomial at the
-//!   scale [`field_scale`];
+//!   scale [`field_scale`]; lifted, its SlotToCoeff runs modulo `p^2` and takes
+//!   [`field_multiplier_lifted`] instead, and the polynomial the scale [`field_lut_scale_lifted`];
 //! - ring bootstrapping folds [`beta_square`] into the last CoeffToSlot stage and multiplies
 //!   the lowest digit removal polynomial by [`ring_post_multiplier`].
 
@@ -18,8 +19,9 @@ use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
 
 use crate::{
+    bootstrapping::polynomial::LutScale,
     layouts::GBFVPlaintextModulus,
-    numerics::{is_prime, poly_inverse_mod, poly_reduced, poly_scaled},
+    numerics::{centered_rem, is_prime, negacyclic_mul, poly_inverse_mod, poly_reduced, poly_scaled},
 };
 
 /// `beta = p / t`, `p` the characteristic of `t`, in the subring of `t`, of degree `t.n()`:
@@ -69,6 +71,35 @@ pub(crate) fn field_scale(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) ->
     Ok(p / auxiliary_modulus)
 }
 
+/// The scale of lifted field bootstrapping, whose SlotToCoeff runs modulo `p^2`:
+/// `round(p^2 / aux)`, halves rounded up. Rounding, rather than flooring, keeps
+/// `aux round(p^2 / aux)` within `aux / 2` of `p^2`, so that an overflow `v` of a slot
+/// `m + aux v` adds at most `|v| aux / 2` to the scaled slot modulo `p^2`, which the division by
+/// `p` of the mod raise all but removes. For `aux = 2` it is `(p^2 + 1) / 2`, the inverse of 2.
+///
+/// # Errors
+///
+/// As [`field_scale`].
+// Lifted field bootstrapping takes the lifted constants; until then only the tests read them.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn field_scale_lifted(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<UBig> {
+    field_scale(t, auxiliary_modulus)?;
+    let p: &UBig = t.characteristic();
+    Ok((p * p + (auxiliary_modulus >> 1)) / auxiliary_modulus)
+}
+
+/// The scale of the lookup table polynomial of lifted field bootstrapping,
+/// `round(p^2 / aux) / p` ([`field_scale_lifted`] over `p`): the mod raise from `p^2` to `p`
+/// divides the scaled slots by `p`.
+///
+/// # Errors
+///
+/// As [`field_scale`].
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn field_lut_scale_lifted(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<LutScale> {
+    LutScale::fraction(field_scale_lifted(t, auxiliary_modulus)?, t.characteristic().clone())
+}
+
 /// The multiplier of field bootstrapping, folded into its first SlotToCoeff stage:
 /// `floor(p / aux) (beta^-1 mod t) (n / nb_slots)`, the inverse taken modulo `t` over
 /// `F_p[X]` with its coefficients in `[0, p)` (`1` for an integer `t`), and `n / nb_slots` the
@@ -89,6 +120,50 @@ pub(crate) fn field_multiplier(
     let factor: UBig = trace_factor(t, n, nb_slots)? * scale;
     let inverse: Vec<UBig> = inverse_mod_t(t, &beta(t)?)?;
     Ok(poly_scaled(&inverse, &factor, t.n()))
+}
+
+/// The multiplier of lifted field bootstrapping, folded into its first SlotToCoeff stage, which
+/// runs modulo `p^2` on inputs under the generator `t_sq` of `(t^2)`:
+/// `round(p^2 / aux) inv (n / nb_slots)`, `n / nb_slots` as for [`field_multiplier`] and `inv`
+/// the inverse of `beta_sq = p^2 / t_sq` ([`beta_square`]) modulo `(t_sq)`: its inverse modulo
+/// `t` over `F_p[X]`, `i`, lifted by one Hensel step, `i (2 - beta_sq i)`, as `beta_sq i - 1`
+/// in `(t)` makes `beta_sq i (2 - beta_sq i) - 1 = -(beta_sq i - 1)^2` lie in `(t^2) = (t_sq)`.
+/// Its coefficients are centered modulo `p^2`, which lies in `(t_sq)`. In the larger of the
+/// subrings of `t` and `t_sq`.
+///
+/// # Errors
+///
+/// As [`field_scale`] and [`beta_square`], when `n` and `nb_slots` are not powers of two with
+/// `nb_slots <= n` or `t` or `t_square` does not live in the ring of degree `n`, and when
+/// `beta_sq` is not invertible modulo `t`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn field_multiplier_lifted(
+    t: &GBFVPlaintextModulus,
+    t_square: &GBFVPlaintextModulus,
+    n: usize,
+    nb_slots: usize,
+    auxiliary_modulus: &UBig,
+) -> Result<Vec<IBig>> {
+    let scale: UBig = field_scale_lifted(t, auxiliary_modulus)?;
+    let factor: UBig = trace_factor(t, n, nb_slots)? * scale;
+    ensure!(
+        t_square.n() <= n,
+        "bootstrapping constants: t_square must live in the ring of degree n"
+    );
+    let beta_square: Vec<IBig> = beta_square(t, t_square)?;
+    let degree: usize = beta_square.len().max(t.n());
+    let inverse: Vec<IBig> = poly_scaled(&inverse_mod_t(t, &beta_square)?, &UBig::ONE, degree);
+
+    // The Hensel step `inv (2 - beta_sq inv)`, then the factors, modulo `p^2`.
+    let p: &UBig = t.characteristic();
+    let p_square: IBig = IBig::from(p * p);
+    let mut correction: Vec<IBig> = negacyclic_mul(&beta_square, &inverse).into_iter().map(|c| -c).collect();
+    correction[0] += IBig::from(2u8);
+    let factor: IBig = IBig::from(factor);
+    Ok(negacyclic_mul(&inverse, &correction)
+        .into_iter()
+        .map(|c| centered_rem(c * &factor, &p_square))
+        .collect())
 }
 
 /// The post-multiplier of ring bootstrapping, the factor of every coefficient of its lowest
@@ -180,9 +255,9 @@ fn embedded(a: &[IBig], n: usize) -> Vec<IBig> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dashu_int::ops::RemEuclid;
+    use dashu_int::ops::{RemEuclid, UnsignedAbs};
 
-    use crate::numerics::{inverse_mod_p, negacyclic_mul, poly_div_rem, poly_mul};
+    use crate::numerics::{inverse_mod_p, poly_div_rem, poly_mul};
 
     fn ints(coeffs: &[i64]) -> Vec<IBig> {
         coeffs.iter().map(|&c| IBig::from(c)).collect()
@@ -350,6 +425,99 @@ mod tests {
     }
 
     #[test]
+    fn lifted_scales() {
+        for t in moduli() {
+            let context: String = format!("t={:?}", t.ptxt_mod());
+            // `aux = 2`: the inverse of 2 modulo `p^2`, `(p^2 + 1) / 2`.
+            let p: &UBig = t.characteristic();
+            let q: UBig = p * p;
+            let two: UBig = field_scale_lifted(&t, &UBig::from(2u8)).unwrap();
+            assert_eq!(two, (&q + UBig::ONE) / UBig::from(2u8), "{context}");
+            assert_eq!(&two * UBig::from(2u8) % &q, UBig::ONE, "{context}: the inverse of 2");
+            for aux in [2u32, 3, 4, 5, 16, 1000].map(UBig::from).into_iter().filter(|aux| aux <= p) {
+                let scale: UBig = field_scale_lifted(&t, &aux).unwrap();
+                // `|aux scale - p^2| <= aux / 2`.
+                let gap: IBig = IBig::from(&aux * &scale) - IBig::from(q.clone());
+                assert!(
+                    gap.unsigned_abs() <= &aux >> 1,
+                    "{context}, aux={aux}: round(p^2 / aux) is {scale}"
+                );
+                assert_eq!(
+                    field_lut_scale_lifted(&t, &aux).unwrap(),
+                    LutScale::fraction(scale, p.clone()).unwrap(),
+                    "{context}, aux={aux}"
+                );
+            }
+        }
+        // Refused as the plain scale.
+        let t: GBFVPlaintextModulus = binomial_modulus();
+        let p: UBig = t.characteristic().clone();
+        let aux: &str = "bootstrapping constants: the auxiliary modulus must be in 2..=p";
+        assert_eq!(field_scale_lifted(&t, &UBig::ONE).unwrap_err().to_string(), aux);
+        assert_eq!(field_scale_lifted(&t, &(&p + UBig::ONE)).unwrap_err().to_string(), aux);
+        assert!(field_scale_lifted(&t, &p).is_ok());
+    }
+
+    /// The lifted multiplier `mul` satisfies `beta_sq mul = round(p^2 / aux) (n / nb_slots)`
+    /// modulo `(t_sq)`, for `t_sq = t^2` and for unit multiples in the subring of `t` and a
+    /// larger one; its coefficients are centered modulo `p^2`. The inverse modulo `t` alone, before
+    /// the Hensel step, does not satisfy it for the binomial `t`.
+    #[test]
+    fn lifted_multiplier_inverts_beta_square_modulo_t_square() {
+        let (n, nb_slots): (usize, usize) = (512, 32);
+        let factor: UBig = UBig::from(n / nb_slots);
+        for t in moduli() {
+            let p: &UBig = t.characteristic();
+            let q: IBig = IBig::from(p * p);
+            let mut generators: Vec<GBFVPlaintextModulus> = vec![t.square().unwrap()];
+            for degree in [t.n().max(4), 4 * t.n().max(4)] {
+                generators.push(square_times_unit(&t, degree));
+            }
+            for aux in [2u8, 3, 4] {
+                let aux: UBig = UBig::from(aux);
+                let want: IBig = IBig::from(field_scale_lifted(&t, &aux).unwrap() * &factor);
+                for t_square in &generators {
+                    let context: String = format!("t={:?}, t_sq of degree {}, aux={aux}", t.ptxt_mod(), t_square.n());
+                    let multiplier: Vec<IBig> = field_multiplier_lifted(&t, t_square, n, nb_slots, &aux).unwrap();
+                    assert_eq!(multiplier.len(), t.n().max(t_square.n()), "{context}: degree");
+                    assert!(
+                        multiplier
+                            .iter()
+                            .all(|c| IBig::from(2u8) * c >= -&q && IBig::from(2u8) * c < q),
+                        "{context}: centered modulo p^2"
+                    );
+                    let beta_square: Vec<IBig> = beta_square(&t, t_square).unwrap();
+                    let mut difference: Vec<IBig> = negacyclic_mul(&beta_square, &multiplier);
+                    difference[0] -= &want;
+                    assert!(t_square.ideal_contains(&difference), "{context}: modulo t_sq");
+                }
+            }
+        }
+        // Without the Hensel step: `beta^2 (beta^-2 mod t) - 1` is a multiple of `t`, not of `t^2`.
+        let t: GBFVPlaintextModulus = binomial_modulus();
+        let square: GBFVPlaintextModulus = t.square().unwrap();
+        let beta_square: Vec<IBig> = beta_square(&t, &square).unwrap();
+        let inverse: Vec<IBig> = poly_scaled(&inverse_mod_t(&t, &beta_square).unwrap(), &UBig::ONE, t.n());
+        let mut difference: Vec<IBig> = negacyclic_mul(&beta_square, &inverse);
+        difference[0] -= IBig::ONE;
+        assert!(t.ideal_contains(&difference));
+        assert!(!square.ideal_contains(&difference), "the Hensel step is needed");
+    }
+
+    #[test]
+    fn lifted_multiplier_of_an_integer_modulus() {
+        // BFV, `t = p` and `t_sq = p^2`: `beta_sq = 1`, so the multiplier is the factors alone,
+        // reduced modulo `p^2`.
+        let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
+        let q: IBig = IBig::from(65_537u64 * 65_537);
+        let scale: UBig = field_scale_lifted(&t, &UBig::from(4u8)).unwrap();
+        assert_eq!(
+            field_multiplier_lifted(&t, &t.square().unwrap(), 64, 8, &UBig::from(4u8)).unwrap(),
+            vec![centered_rem(IBig::from(scale * UBig::from(8u8)), &q)]
+        );
+    }
+
+    #[test]
     fn rejects_invalid_parameters() {
         let error = |result: Result<Vec<IBig>>| result.unwrap_err().to_string();
         // `3 - 2X - 2X^3` has characteristic 17 and norm `17^2`: not a prime of degree one.
@@ -387,5 +555,30 @@ mod tests {
         let aux: &str = "bootstrapping constants: the auxiliary modulus must be in 2..=p";
         assert_eq!(error(field_multiplier(&t, 512, 32, &UBig::ONE)), aux);
         assert_eq!(error(field_multiplier(&t, 512, 32, &UBig::from(65_538u32))), aux);
+
+        // The lifted multiplier refuses as the plain one and as the post-multiplier.
+        let lifted = |t_square: &GBFVPlaintextModulus, n: usize, nb_slots: usize, aux: u32| {
+            error(field_multiplier_lifted(&t, t_square, n, nb_slots, &UBig::from(aux)))
+        };
+        assert_eq!(lifted(&square, 512, 32, 1), aux);
+        assert_eq!(lifted(&square, 48, 8, 4), shape);
+        assert_eq!(
+            lifted(&square_times_unit(&t, 64), 32, 4, 4),
+            "bootstrapping constants: t_square must live in the ring of degree n"
+        );
+        assert_eq!(
+            lifted(&t, 512, 32, 4),
+            "bootstrapping constants: t_square must have characteristic p^2"
+        );
+        assert_eq!(
+            error(field_multiplier_lifted(
+                &product,
+                &product.square().unwrap(),
+                64,
+                8,
+                &UBig::from(4u8)
+            )),
+            prime
+        );
     }
 }
