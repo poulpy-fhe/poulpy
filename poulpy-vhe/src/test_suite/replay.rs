@@ -1747,3 +1747,12 @@ where
         }
     }
 }
+
+/// Mutates a retained column for a negative proof test.
+pub fn corrupt_saved<BE: Backend, Rg: poulpy_hal::layouts::Ring>(
+    trace: &mut crate::Trace<BE, Rg>,
+    value: usize,
+    corrupt: impl FnOnce(&mut poulpy_hal::layouts::VecZnxBackendMut<'_, BE, Rg>),
+) {
+    corrupt(&mut trace.saved_mut(value).expect("retained replay value"));
+}

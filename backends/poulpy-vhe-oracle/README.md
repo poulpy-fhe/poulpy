@@ -28,6 +28,12 @@ The proof must agree with the session's openings and feeds. Public inputs must m
 | `VHEOracle<Sums>` | the accumulator of each node that rounds a product | one that is not the sum of its node, limb for limb | `ORS2` |
 | `VHEOracle<Carries>` | the carry of each such node | a quotient or a remainder that is not the one of the rounding of that sum | `ORCC` |
 
+## Mixed chains
+
+The `mixed` module prepares each distinct circuit once. It proves each block in its own ring with the quotient widths of the complete `MixedChain`. A mixed proof contains those block proofs and the hidden columns needed for later blocks, all in the clear.
+
+The verifier uses the public columns in `ChainBindings` and applies each wire's coefficient map to the checked source before verifying the next block. Mixed proofs use separate wire tags `OMVL`, `OMS2` and `OMCR` for values, sums and carries.
+
 ## Memory
 
 The oracle allocates temporaries on the heap. All proof arena queries return zero bytes. The verifier builds its arithmetic module during circuit preparation. Use `vhe_verify_tmp_bytes` to size scratch for checking public masks and `vhe_session_derive_tmp_bytes` for the default derivation on the arithmetic backend.

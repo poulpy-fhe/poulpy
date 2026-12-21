@@ -191,7 +191,7 @@ Three rules follow from this shape.
 Use `CircuitChain` with the generic proving and verification traits.
 `MixedChain` supports replay and verifier bindings across rings. It accepts coefficient maps between compatible layouts with equal radix widths.
 A mapped value can itself supply a later wire. The constructor rejects blocks with coins.
-There is no mixed-ring proof operation.
+Only the [test oracle](#the-oracle) provides a mixed-ring proof operation. The generic proof traits take a single-ring chain.
 Keep the traces from `ChainReplayPlan::allocate` in block order, even for blocks that share a circuit.
 Use `chain.resolve_feeds` while borrowing the traces. Use `chain.checkpoints` to keep the feeds after dropping the traces.
 Keep all routed traces from one allocation together and resolve feeds against the same block wiring and shared operands.
@@ -762,6 +762,21 @@ Arithmetic backends register `vhe_capture_test_suite!` for capture, replay and t
 The suite feeds sessions and fills instances with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.
 `vhe_backend_test_suite!` registers every test. A proof system that proves a part of what a chain may hold instead registers one by one the tests of `poulpy_vhe::test_suite::proof` within that part, and its documentation names what it refuses.
 
+## Tracing a circuit
+
+Use [`poulpy-vhe-tracer`](../../backends/poulpy-vhe-tracer) to derive a circuit from backend-generic code.
+The computation must follow the same path on symbols and on numeric data.
+Declare the inputs and their roles after `begin`, run the computation on a `Module<Tracer>`, and name its outputs.
+Call `end` for the circuit or `end_with_replay` for the circuit and a `ReplayPlan`.
+Prepare the plan against that circuit, allocate a trace on the numeric module and replay the same computation.
+The symbolic run determines which columns to capture. Only the numeric run supplies their values.
+
+Enable `enable-core` for core operations, `enable-ckks` for deterministic CKKS evaluation, or `enable-bin-fhe` for blind rotation.
+Both scheme features include `enable-core`. Use `end_chain` for computations with coefficient maps between rings.
+It returns a `MixedChain`, a `ChainReplayPlan` and the operand locations in each block.
+The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
+See [tracer limits](../../backends/poulpy-vhe-tracer/README.md#limits) before choosing a computation.
+
 ## The oracle
 
 `poulpy-vhe-oracle` is the reference proof system, for tests only.
@@ -770,6 +785,10 @@ The shared suites of `poulpy-vhe` and `poulpy-core` fix the verdict on each of t
 
 `VHEOracle` is fed the values alone, `VHEOracle<Sums>` accumulators as well and `VHEOracle<Carries>` carries, so an operation that feeds any of them can be tested without another proof system.
 The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what its verifier refuses.
+
+The oracle's `mixed` module checks mixed chains block by block. It uses `MixedChain::session_chain`
+to retain the quotient widths required by later blocks. The verifier applies each coefficient map
+to the checked source before verifying the receiving block. The same disclosure limits apply to these proofs.
 
 ## Limits
 

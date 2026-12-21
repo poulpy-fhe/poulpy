@@ -3828,6 +3828,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "poulpy-vhe-tracer"
+version = "0.11.0"
+dependencies = [
+ "poulpy-bin-fhe",
+ "poulpy-ckks",
+ "poulpy-core",
+ "poulpy-cpu-oracle",
+ "poulpy-cpu-portable",
+ "poulpy-hal",
+ "poulpy-vhe",
+ "poulpy-vhe-oracle",
+]
+
+[[package]]
 name = "powerfmt"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

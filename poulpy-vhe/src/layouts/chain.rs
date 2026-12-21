@@ -847,6 +847,29 @@ impl<Rg: Ring> CircuitChain<Rg> {
     }
 }
 
+impl MixedChain {
+    /// Project distinct circuit `index` into a typed single-block session. Its quotient
+    /// widths include the bounds propagated over the wires of every use of that circuit.
+    ///
+    /// The caller resolves the outer wires and shared columns and verifies their maps
+    /// against this mixed chain. The local session alone covers only the projected block.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is outside [`Self::circuits`].
+    pub fn session_chain(&self, index: usize) -> ByRing<CircuitChain<Standard>, CircuitChain<ConjugateInvariant>> {
+        fn project<Rg: Ring>(c: &Circuit<Rg>, widths: &Arc<[usize]>) -> CircuitChain<Rg> {
+            let mut local = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, c, vec![])]);
+            local.widths[0] = widths.clone();
+            local
+        }
+        match &self.circuits[index] {
+            ByRing::Standard(c) => ByRing::Standard(project(c, &self.widths[index])),
+            ByRing::Invariant(c) => ByRing::Invariant(project(c, &self.widths[index])),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1015,6 +1038,15 @@ mod tests {
         assert_eq!(chain.quotient(1, 0).unwrap().size, 3);
         assert_eq!(single(chained), single(&product));
         assert_eq!(single(chained).quotient(0, 0), product.quotient(0));
+        // Projecting a mixed block retains the chain's propagated quotient width.
+        let mixed = MixedChain::new(
+            vec![ByRing::Standard(source.clone()), ByRing::Standard(product.clone())],
+            chain.blocks().to_vec(),
+        );
+        let ByRing::Standard(projected) = mixed.session_chain(1) else {
+            panic!("expected a standard circuit");
+        };
+        assert_eq!(projected.quotient(0, 0), chain.quotient(1, 0));
         // The chain keeps the circuits it was given, which a session is opened with.
         assert_eq!(chain.circuits(), [source, product]);
     }

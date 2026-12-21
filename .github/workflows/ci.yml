@@ -24,6 +24,8 @@ env:
   SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
   SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
   PORTABLE_FEATURES: >-
+    poulpy-vhe-tracer/enable-ckks
+    poulpy-vhe-tracer/enable-bin-fhe
     poulpy-core/enable-core
     poulpy-cpu-oracle/enable-ckks
     poulpy-cpu-oracle/enable-bin-fhe
@@ -218,7 +220,15 @@ jobs:
         run: >-
           cargo test --workspace --profile ci
           --exclude poulpy-cpu-portable --exclude poulpy-cpu-oracle --exclude poulpy-cpu-rayon
-          --features "poulpy-core/enable-core poulpy-bin-fhe/enable-bin-fhe"
+          --features "poulpy-core/enable-core poulpy-bin-fhe/enable-bin-fhe
+          poulpy-vhe-tracer/enable-ckks poulpy-vhe-tracer/enable-bin-fhe"
+
+      - name: Check tracer features independently
+        run: |
+          cargo check --profile ci -p poulpy-vhe-tracer --lib --no-default-features
+          cargo check --profile ci -p poulpy-vhe-tracer --lib --no-default-features --features enable-core
+          cargo check --profile ci -p poulpy-vhe-tracer --lib --no-default-features --features enable-ckks
+          cargo check --profile ci -p poulpy-vhe-tracer --lib --no-default-features --features enable-bin-fhe
 
       - name: Test all non-AVX doctests
         run: cargo test --workspace --doc --profile ci --features "$PORTABLE_FEATURES"

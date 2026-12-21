@@ -80,7 +80,7 @@ fn commit_as<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
 }
 
 /// Commit a borrowed test vector on the exact workspace of the selected backend.
-fn commit_view<P, BE: Backend, Rg: Ring>(
+pub fn commit_view<P, BE: Backend, Rg: Ring>(
     prover: &Prover<P>,
     module: &Module<BE>,
     layouts: &[CircuitValueLayout],

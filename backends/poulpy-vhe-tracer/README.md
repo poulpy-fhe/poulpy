@@ -1,0 +1,97 @@
+# Poulpy VHE Tracer
+
+`poulpy-vhe-tracer` runs a computation symbolically and produces the circuit and capture schedule for `poulpy-vhe`. It is an unpublished arithmetic backend for `poulpy-hal`. A separate numeric run supplies the values for a proof.
+
+Run the same backend-generic function twice. On `Tracer`, the first word of each limb holds a handle to a symbolic sum. Each term contains an integer coefficient, a power of `X` and up to two circuit limbs, possibly transformed by an automorphism. On a numeric backend, capture supplies the corresponding concrete columns.
+
+| operation of `poulpy-hal` | on the tracer |
+|---|---|
+| additions, negations, copies, rotations, automorphisms | the same on symbols |
+| transforms to and from the DFT domain | a copy of the symbols |
+| `svp_apply_dft_to_dft`, `vmp_apply_dft_to_dft` | symbolic products, a monomial of two limbs each |
+| `cnv_pvec_left_prepare`, `cnv_pvec_right_prepare` | a copy of the symbols |
+| `cnv_apply_dft`, `cnv_by_const_apply` | the bivariate convolution of the limbs, each product a monomial of two limbs, the right operand read through its automorphism |
+| `vec_znx_normalize`, `vec_znx_big_normalize` | a node, whose output is a value |
+| `vec_znx_normalize` of a value of one limb read at another radix width than its own | a node that reads the value times a power of two |
+| a product that reads a column of a secret key at another radix width than its own | a node that reads the column at that radix width, on one limb, then the product of what it writes |
+| `vec_znx_switch_ring` to the same or a larger degree | include the source in place and retain no column. Report `Identity` at the same degree and `SwitchDegree` for an embedding |
+| `vec_znx_big_normalize` with a witness | a node whose sum is the source. Carry columns hold no symbols |
+| `vec_znx_gadget_decompose` | a node of digits |
+| `vec_znx_add_noise`, `vec_znx_big_add_noise` | a sampled value, added |
+| `vec_znx_fill_uniform_source` | a public output or an internal mask the verifier regenerates from the public seed, and a mask of the circuit at the precision it is drawn with |
+
+Optional operations use the default HAL implementations, so the tracer records each constituent operation of a fused kernel.
+
+## A run
+
+```rust
+begin(&module);
+declare_vec_znx(&module, CircuitOperandRole::Input, Holder::Public, base2k, &mut a, 0..cols);
+// ... the computation, on `module` ...
+let outputs = [output_vec_znx(&res, base2k, 0..cols)];
+let (traced, plan) = end_with_replay::<Standard>(&module, &outputs);
+```
+
+- Use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat` to register each operand, its role and its holder. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
+- `output_vec_znx` and `output_mat_znx` name output columns. Matrix outputs follow the column order of `declare_mat_znx`.
+- `end` returns the circuit. Its values are declared operands, sampled noise, intermediates and outputs, in that order. Nodes follow normalization order and masks follow the order of uniform draws.
+- `end_with_replay` also returns a `ReplayPlan`. Check the schedule once against the circuit, select the witness retention mode and allocate a trace for each numeric run that must remain available.
+
+```rust
+let checked = plan.prepare(&traced.circuit, Rounding::Carry, &[])?;
+let mut trace = checked.allocate(&numeric_module);
+trace.replay(&numeric_module, |captured| computation(captured, &mut result, &input));
+```
+
+The third argument to `prepare` lists manually supplied intermediate values. The empty slice above assumes that capture and derivation cover all of them. Reuse a trace by calling `replay` again after its previous values are no longer needed. Use `prepare_for_block` for carry widths determined by a chain.
+
+For a run with logical accumulators at offset zero, `end` returns the circuit and a simpler `Traced::rounds` schedule. Each wide normalization names the product slot it writes, or `None` when it writes no product. Pass this schedule to `poulpy_vhe::capture::trace_run`. Shifted accumulators require a replay plan.
+
+The `enable-core` feature registers the reference implementations of `poulpy-core` so you can trace core operations directly.
+
+## Limits
+
+- Use backend-generic code with a fixed execution path. A data-dependent branch would inspect a symbolic handle. Declare values computed outside the HAL as operands.
+- Normalize between successive products. A term with more than two factors causes a panic.
+- Sample secrets on a numeric backend and declare them as operands before use. The optional ternary bridge draw is a private value bounded by one. The tracer rejects other fresh secret distributions and supports only centered binomial noise.
+- Reading a carry column written by a normalization causes a panic.
+- The tracer does not implement `vec_znx_big_inner_sum`, `vec_znx_big_col_weighted_sum` or `vec_znx_big_scalar_product`.
+- Reading a value at another radix requires a single limb. In a product, that limb must be a secret-key column with coefficients in `{-1, 0, 1}`.
+- Each module traces one run at a time.
+
+## Workspace dependency
+
+Use it through a path-only development dependency within the workspace.
+
+```toml
+[dev-dependencies]
+poulpy-vhe-tracer = { workspace = true, features = ["enable-core"] }
+```
+
+## CKKS evaluation
+
+The `enable-ckks` feature registers deterministic CKKS evaluation on both rings.
+Use `end_chain` for switches to a smaller degree, invariant embeddings and relative traces.
+It returns checked blocks, the ordered replay schedule and the block-local address of each declared operand.
+See the [mixed-ring replay instructions](../../poulpy-vhe/README.md#mixed-ring-replay) for allocation, refill and verifier bindings. The transparent oracle exercises mixed chains in tests.
+
+Encoded plaintexts use the integer columns of the public encoder.
+CKKS setup explicitly declares fixed diagonals and other program constants, and ordinary encoders declare plaintexts.
+The verifier calls `bind_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
+For direct PaCo the verifier uses its original input, the context's branch shifts and `paco_branch_encodings` at the agreed scalar precision, with scratch from `paco_branch_encodings_tmp_bytes`.
+The tracer rejects both SHIP coefficient methods, including calls with a public source, and accepts PaCo encodings only from the original verifier input.
+Fresh CKKS encryption and key generation require randomness relations beyond deterministic evaluation.
+
+## Binary FHE
+
+The `enable-bin-fhe` feature selects the ordinary CGGI, circuit bootstrap and BDD references with symbolic switch and rotation dispatch.
+Declare key rows, prepare them through the ordinary factories, and supply public LWE operands with `tfhe::public_input`.
+CGGI switching is scoped to rotation and consumes the actual source limbs, including internal key-switch results.
+The LWE dimension must fit the ring degree and its radix must be in 1 through 62.
+For extended tables use `tfhe::with_public_route` with the verifier's numeric ciphertext.
+The circuit fixes each routed digit, including skips, to the signed switch of the symbolic input.
+Reproduce `blind_rotation_switch_unit` once for every extended switch and every switch dropping precision.
+For compressed keys, pass the same private LWE column to each row through coefficient selection.
+The verifier expands one public seed per key, then branches in row and column order to regenerate the masks consumed during encryption.
+Repeat the schedule for decompression when the masks stay internal.
+The [binary FHE tests](src/tests/proven/tfhe.rs) show this binding and check circuit bootstrapping followed by byte complement with value, sum and carry witnesses.
