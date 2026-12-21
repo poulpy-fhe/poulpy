@@ -201,8 +201,8 @@ pub fn assert_commit_operands<D: Data, W: ZnxWord, Rg: Ring>(
 
 /// Panics on the first failed check. The proof system must pass the [secret input check](ProverBackend::ZERO_KNOWLEDGE)
 /// for `chain`. Then `circuits` must match the circuits of the chain in order. There must be one anchor and one
-/// opening per anchor of the chain. Each anchor must belong to the prover's system and match the layouts and
-/// law of its operand.
+/// opening per anchor of the chain. Then each anchor, in chain order, must belong to the prover's system, then match
+/// the layouts and law of its operand.
 ///
 /// Every implementation of `vhe_session_open` calls it before its first write.
 pub fn assert_session_operands<P: ProverBackend, Rg: Ring>(

@@ -329,8 +329,8 @@ The arithmetic backend can reconstruct the following values and feed them to the
 
 | value | kernel |
 |---|---|
-| the output of a node with a product, from its sum | `vec_znx_big_normalize` |
-| the carry of a node with a product, from its sum | `vec_znx_big_normalize`, with a witness that takes it |
+| the output of a node that rounds a product, from its sum | `vec_znx_big_normalize` |
+| the carry of a node that rounds a product, from its sum | `vec_znx_big_normalize`, with a witness that takes it |
 | digits | `vec_znx_gadget_decompose` of what the node reads |
 | a `Value` output of a single term `2^shift * a` reading a column or limb window directly, without an automorphism, coefficient selection or rotation | `vec_znx_normalize` of `a`, included first by `vec_znx_switch_ring` when it is of a smaller degree |
 | a sampled value | `vec_znx_add_noise` from its seed |
@@ -706,7 +706,7 @@ The suite feeds sessions and fills instances with values an arithmetic backend c
 
 `poulpy-vhe-oracle` is the reference proof system, for tests only.
 Its proofs reveal every value the verifier does not have. Its verifier evaluates each circuit of the chain in the exact arithmetic of `poulpy-cpu-oracle`.
-What it accepts defines which statements hold, whatever proof system is tested.
+The shared suite fixes the verdict on each of its statements, and the oracle checks those verdicts by direct evaluation.
 
 `VHEOracle` is fed the values alone, `VHEOracle<Sums>` accumulators as well and `VHEOracle<Carries>` carries, so an operation that feeds any of them can be tested without another proof system.
 The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what its verifier refuses.

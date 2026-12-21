@@ -346,6 +346,35 @@ where
     sum
 }
 
+/// The value node `node` of `circuit` writes on `values`: its accumulator, rounded at the precision of the node.
+pub(crate) fn rounded<BE: TestBackend<Rg>, Rg: Ring>(
+    module: &Module<BE>,
+    circuit: &Circuit<Rg>,
+    node: usize,
+    values: &[Value<BE, Rg>],
+) -> Value<BE, Rg>
+where
+    Module<BE>: VHETestModule<BE, Rg>,
+{
+    let CircuitNode { k, out, .. } = &circuit.nodes()[node];
+    let layout = circuit.values()[out.value().expect("the node writes a value")].layout;
+    let sum = accumulator(module, circuit, node, values);
+    let mut res = alloc::<BE, Rg>(layout.n, layout.size);
+    module.vec_znx_big_normalize(
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        layout.base2k,
+        *k,
+        0,
+        0,
+        &sum.to_backend_ref(),
+        circuit.accumulator(node).expect("the node has an accumulator").base2k,
+        0,
+        None,
+        &mut hal_scratch::<BE, Rg>(module).borrow(),
+    );
+    res
+}
+
 pub(super) fn value(n: usize, base2k: usize, size: usize, kind: CircuitValueKind) -> CircuitValue {
     CircuitValue {
         layout: CircuitValueLayout { n, base2k, size },
@@ -1314,7 +1343,7 @@ where
 }
 
 /// What a run of the computation of `circuit` on `values` leaves in a trace that keeps `kept`: of each of its nodes
-/// with a product, in order, the accumulator, or the carry and the output when it is an internal value, or that
+/// that round a product, in order, the accumulator, or the carry and the output when it is an internal value, or that
 /// output alone, and the seed of each value it samples.
 pub(crate) fn trace<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,

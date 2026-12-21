@@ -342,7 +342,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
         }
     }
 
-    /// The place of the normalization in progress among the nodes with a product.
+    /// The place of the normalization in progress among the nodes that round a product.
     fn product(&self) -> Option<usize> {
         if let Some(plan) = self.replay {
             return plan

@@ -4,7 +4,7 @@ The transparent proof system of `poulpy-vhe`, for correctness tests only.
 
 A proof of `VHEOracle` reveals private values, sampled values and their seeds, internal values, and wired outputs that no instance exposes. An anchor reveals the columns it commits to. The oracle provides no secrecy. Its digests use four FNV-1a lanes and offer no collision resistance.
 
-The shared suite of `poulpy-vhe` tests proof systems against the statements the oracle accepts and refuses.
+The shared suite of `poulpy-vhe` fixes the verdict on each of its statements. The oracle checks those verdicts by direct evaluation.
 
 ## Proving
 

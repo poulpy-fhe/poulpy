@@ -2,7 +2,8 @@
 //!
 //! A proof reveals the values the verifier cannot reconstruct. An anchor reveals the columns it commits to.
 //! The verifier evaluates each [`Circuit`](poulpy_vhe::layouts::Circuit) using the exact arithmetic of
-//! `poulpy-cpu-oracle`. The shared tests use its decisions as a reference for other proof systems.
+//! `poulpy-cpu-oracle`. It runs the shared suite of `poulpy-vhe`, which
+//! fixes the verdict every proof system must reach.
 //!
 //! The oracle provides no secrecy or collision resistance. It erases openings and session state on drop.
 //! Proofs, anchors and verifier temporaries can retain cleartext.

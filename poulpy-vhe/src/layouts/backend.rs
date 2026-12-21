@@ -24,8 +24,8 @@ impl Wipe for () {
     fn wipe(&mut self) {}
 }
 
-/// What a session of a proof system is fed of a node that has a product, beside the values of its block: what its
-/// proof of the rounding of the node is made from.
+/// What a session of a proof system is fed of a node that rounds a product, beside the values of its block: what its
+/// proof of the rounding is made from.
 ///
 /// The product of a node is rounded from its accumulator ([`Circuit::accumulator`]), a sum no proof system
 /// computes: the computation being proven rounds it, and hands the sum or the carry of its rounding to the tap of
@@ -34,7 +34,7 @@ impl Wipe for () {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rounding {
     /// Nothing: the proof system proves a rounding from the values of the block. A trace then keeps the internal
-    /// value a node with a product writes, and nothing of a node that writes an operand.
+    /// value a node that rounds a product writes, and nothing of one that writes an operand.
     Values,
     /// The accumulator of the node: the sum, before its rounding, limb for limb.
     Sum,
@@ -44,7 +44,7 @@ pub enum Rounding {
 }
 
 impl Rounding {
-    /// Whether a session is fed something of a node that has a product, beside the values of its block.
+    /// Whether a session is fed something of a node that rounds a product, beside the values of its block.
     pub const fn needs_witness(self) -> bool {
         !matches!(self, Self::Values)
     }
@@ -83,7 +83,9 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
     /// or a sampled value. Only transparent test systems are exempt. Unused circuit definitions contribute no inputs.
     const ZERO_KNOWLEDGE: bool;
 
-    /// Only transparent test systems may set this to `true` for the exception in [`Self::ZERO_KNOWLEDGE`].
+    /// Set only by a transparent proof system built for tests, whose proofs hold its values in the clear. Such a system
+    /// proves chains with a secret input though it is not zero-knowledge ([`Self::ZERO_KNOWLEDGE`]), may keep its
+    /// working memory on the heap, and derives coins with no pseudorandomness. A system meant for use leaves it `false`.
     #[doc(hidden)]
     const TRANSPARENT_TEST_SYSTEM: bool = false;
 
@@ -315,7 +317,7 @@ impl<P: ProverBackend, Rg: Ring> VerifierCircuitPrepared<P, Rg> {
 /// last block gives the proof of the chain.
 ///
 /// A session of a proof system that asks for more than the values ([`ProverBackend::ROUNDING`]) also waits, per
-/// block, for the accumulator or for the carry of each node that has a product:
+/// block, for the accumulator or for the carry of each node that rounds a product:
 /// [`pending_accumulators`](Self::pending_accumulators) and [`pending_carries`](Self::pending_carries) name them,
 /// and the block is complete when it lacks neither a value, nor an accumulator, nor a carry.
 ///

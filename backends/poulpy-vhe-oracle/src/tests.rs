@@ -97,34 +97,54 @@ oracle_test_suite!(
     base2k = 50,
 );
 
-/// The tests of the suite that draw noise, on a module that draws under Poseidon2: the suite's own draw under ChaCha8.
+/// Tests of the suite that draw noise, on a module that draws under Poseidon2: the suite's own draw under ChaCha8.
 macro_rules! poseidon2_test_suite {
     (mod $modname:ident, backend = $backend:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {
         mod $modname {
             use poulpy_cpu_portable::Poseidon2;
             use poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
-            use poulpy_vhe::test_suite::proof::{test_vhe_session_coins, test_vhe_session_derive, test_vhe_verify_encryption};
+            use poulpy_vhe::test_suite::proof;
 
             use crate::{Carries, Sums, VHEOracle, Values};
 
             poseidon2_test_suite!(@each $backend, $n, $base2k,
-                test_values_standard: Values, Standard;
-                test_values_invariant: Values, ConjugateInvariant;
-                test_sums_standard: Sums, Standard;
-                test_sums_invariant: Sums, ConjugateInvariant;
-                test_carries_standard: Carries, Standard;
-                test_carries_invariant: Carries, ConjugateInvariant;
+                values_standard: Values, Standard;
+                values_invariant: Values, ConjugateInvariant;
+                sums_standard: Sums, Standard;
+                sums_invariant: Sums, ConjugateInvariant;
+                carries_standard: Carries, Standard;
+                carries_invariant: Carries, ConjugateInvariant;
             );
         }
     };
-    (@each $backend:ty, $n:expr, $base2k:expr, $($test:ident: $rounding:ty, $ring:ty;)*) => {
+    (@each $backend:ty, $n:expr, $base2k:expr, $($modname:ident: $rounding:ty, $ring:ty;)*) => {
         $(
-            #[test]
-            fn $test() {
-                let module = Module::<$backend>::with_prng::<Poseidon2>($n);
-                test_vhe_verify_encryption::<VHEOracle<$rounding>, _, $ring>(&module, $base2k, &());
-                test_vhe_session_coins::<VHEOracle<$rounding>, _, $ring>(&module, $base2k, &());
-                test_vhe_session_derive::<VHEOracle<$rounding>, _, $ring>(&module, $base2k, &());
+            mod $modname {
+                use super::*;
+
+                #[test]
+                fn test_vhe_verify_encryption() {
+                    let module = Module::<$backend>::with_prng::<Poseidon2>($n);
+                    proof::test_vhe_verify_encryption::<VHEOracle<$rounding>, _, $ring>(&module, $base2k, &());
+                }
+
+                #[test]
+                fn test_vhe_verify_refusals() {
+                    let module = Module::<$backend>::with_prng::<Poseidon2>($n);
+                    proof::test_vhe_verify_refusals::<VHEOracle<$rounding>, _, $ring>(&module, $base2k, &());
+                }
+
+                #[test]
+                fn test_vhe_session_coins() {
+                    let module = Module::<$backend>::with_prng::<Poseidon2>($n);
+                    proof::test_vhe_session_coins::<VHEOracle<$rounding>, _, $ring>(&module, $base2k, &());
+                }
+
+                #[test]
+                fn test_vhe_session_derive() {
+                    let module = Module::<$backend>::with_prng::<Poseidon2>($n);
+                    proof::test_vhe_session_derive::<VHEOracle<$rounding>, _, $ring>(&module, $base2k, &());
+                }
             }
         )*
     };

@@ -53,7 +53,8 @@ and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
   and supplies it when opening the session. Check the backend's
   `ANCHOR_DISCLOSURE` before committing to private material.
 - `ProverBackend::ZERO_KNOWLEDGE` declares whether proofs hide the
-  witness. If they do not, a session refuses a chain with a secret input.
+  witness. If they do not, a session refuses a chain with a secret input,
+  except on a transparent test system.
 - A `Proof` contains one claim per anchor. A chain with a secret key
   produces `Proof::Encryption`. Other chains produce `Proof::Circuit`.
 

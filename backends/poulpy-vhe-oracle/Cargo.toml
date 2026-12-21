@@ -5,7 +5,7 @@ edition.workspace = true
 publish = false
 license.workspace = true
 readme = "README.md"
-description = "Transparent proof system for Poulpy correctness tests: its proofs hold the values it is fed"
+description = "Transparent proof system for Poulpy correctness tests"
 repository.workspace = true
 homepage.workspace = true
 

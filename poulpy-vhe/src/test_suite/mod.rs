@@ -601,6 +601,15 @@ macro_rules! vhe_backend_test_suite {
             }
 
             #[test]
+            fn test_vhe_verify_wide_columns() {
+                $crate::test_suite::proof::test_vhe_verify_wide_columns::<$prover, $backend, $ring>(
+                    &module(),
+                    $base2k,
+                    &$params,
+                );
+            }
+
+            #[test]
             fn test_vhe_session_operand_refusals() {
                 $crate::test_suite::proof::test_vhe_session_operand_refusals::<$prover, $backend, $ring>(
                     &module(),

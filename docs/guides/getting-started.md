@@ -64,7 +64,7 @@ It provides `FFT64Portable` and `NTT4x30Portable`.
 
 `poulpy-cpu-oracle` is the correctness oracle the other backends, the portable one included, are checked against.
 It implements only the required HAL operations, directly and with plain loops, inherits every optional one, and has no fast paths.
-It is a test dependency only and is not published.
+It serves tests only and is not published.
 
 `poulpy-cpu-avx`, `poulpy-cpu-avx512` and `poulpy-cpu-arm` do not reimplement the whole HAL.
 They hand-vectorize only the hot paths, the transform butterflies and the matrix-vector products, and delegate every other operation to the portable backend through shared macros.

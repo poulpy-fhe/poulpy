@@ -612,7 +612,7 @@ mod tests {
         test_suite::{assert_refusal, poisoned_scratch, refusal},
     };
 
-    /// A proof system fed what `$rounding` names of each node with a product, whose sessions a test only books.
+    /// A proof system fed what `$rounding` names of each node that rounds a product, whose sessions a test only books.
     macro_rules! system {
         ($name:ident, $rounding:ident) => {
             struct $name;
@@ -673,7 +673,7 @@ mod tests {
         )
     }
 
-    /// `v2 = canon(v0 * v1)`: one node with a product.
+    /// `v2 = canon(v0 * v1)`: one node that rounds a product.
     fn product() -> Circuit {
         circuit(CircuitNode {
             terms: vec![term(1, &[0, 1])],

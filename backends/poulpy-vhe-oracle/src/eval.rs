@@ -31,10 +31,10 @@ pub(crate) type Arith = NTT4x30Oracle;
 /// The bytes of the seed a sampled value travels with.
 pub(crate) type Seed = [u8; 32];
 
-/// What a prover claims of the rounding of a node, beside its values.
+/// What a prover claims of the rounding of a node, beside its values, at the layouts of the chain.
 pub(crate) enum Claimed<Rg: OracleRing> {
     Nothing,
-    /// The words of its accumulator, limb by limb.
+    /// The words of its accumulator, limb by limb, each scaled by `2^shift`.
     Sum {
         words: Vec<i128>,
         shift: u32,
@@ -43,7 +43,8 @@ pub(crate) enum Claimed<Rg: OracleRing> {
     Carry(VecZnxOwned<i64, Rg>, Option<VecZnxOwned<i64, Rg>>),
 }
 
-/// Bound on the coefficients of a product of two limbs, below half the modulus of the transform of [`Arith`].
+/// Bound on each coefficient of a sum of limb products entering one inverse transform, below `Q / 2 = 2^118.886` for
+/// the four primes of [`Arith`].
 const PRODUCT_MAX: u128 = 1 << 118;
 
 /// Whether `value` is canonical at radix `base2k` and precision `k`, or on all limbs for an anchor.
@@ -128,18 +129,16 @@ fn embedded<Rg: OracleRing>(module: &Module<Arith>, a: &VecZnxOwned<i64, Rg>, n:
 }
 
 /// What `factor` reads of `value`, times `X^rotate`: the value or a window of its limbs through the automorphism
-/// of the factor, or the constant polynomial of one of its coefficients. Written into `image` unless it is `value`
-/// itself.
+/// of the factor, or the constant polynomial of one of its coefficients. Borrowed when it is `value` itself.
 fn read<'a, Rg: OracleRing>(
     module: &Module<Arith>,
     value: &'a VecZnxOwned<i64, Rg>,
     factor: &CircuitFactor,
     rotate: i64,
     degree: usize,
-    image: &'a mut Option<VecZnxOwned<i64, Rg>>,
-) -> &'a VecZnxOwned<i64, Rg> {
+) -> Cow<'a, VecZnxOwned<i64, Rg>> {
     if factor.limbs.is_none() && factor.coeff.is_none() && factor.galois == 1 && rotate == 0 && value.n() == degree {
-        return value;
+        return Cow::Borrowed(value);
     }
     let (start, size): (usize, usize) = factor.limbs.map_or((0, value.size()), |limbs| (limbs.start, limbs.size));
     let mut read: VecZnxOwned<i64, Rg> = vec_znx_alloc_zeroed::<Arith, Rg>(value.n(), 1, size);
@@ -166,7 +165,7 @@ fn read<'a, Rg: OracleRing>(
     if rotate != 0 {
         read = rotated(module, &read, rotate);
     }
-    image.insert(read)
+    Cow::Owned(read)
 }
 
 struct Sum {
@@ -186,8 +185,8 @@ impl Sum {
         }
     }
 
-    fn coefficient(&self, i: usize, b: usize) -> IBig {
-        (0..self.size).fold(IBig::ZERO, |a, j| (a << b) + &self.words[j * self.n + i])
+    fn coefficient(&self, i: usize, base2k: usize) -> IBig {
+        (0..self.size).fold(IBig::ZERO, |a, j| (a << base2k) + &self.words[j * self.n + i])
     }
 }
 
@@ -224,13 +223,12 @@ fn images<Rg: OracleRing>(
     n: usize,
     mut emit: impl FnMut(u32, &VecZnxOwned<i64, Rg>),
 ) {
-    let mut image = None;
     if (rotate != 0 || factor.galois != 1) && (0..value.size()).any(|j| value.at(0, j).contains(&i64::MIN)) {
         for (shift, part) in pieces(value, 1 << 63, 63) {
-            emit(shift, read(module, &part, factor, rotate, n, &mut None));
+            emit(shift, &read(module, &part, factor, rotate, n));
         }
     } else {
-        emit(0, read(module, value, factor, rotate, n, &mut image));
+        emit(0, &read(module, value, factor, rotate, n));
     }
 }
 
@@ -317,11 +315,11 @@ fn convolution<Rg: OracleRing>(
 /// A linear rounding has no accumulator witness. Its shifts can leave arbitrarily long runs of empty
 /// limbs. Shorten gaps below the rounding position without changing which side of a tie the sum lies on.
 /// For an integrality test we can also shorten gaps above that position, moving the precision with it.
-fn linear_extent(node: &CircuitNode, layouts: &[CircuitValue], b: usize, starts: &mut [i128]) -> (usize, usize) {
-    // Each term contributes at most 2^(63 + 63 + b - 1) per limb. Even with usize::MAX terms and
+fn linear_extent(node: &CircuitNode, layouts: &[CircuitValue], base2k: usize, starts: &mut [i128]) -> (usize, usize) {
+    // Each term contributes at most 2^(63 + 63 + base2k - 1) per limb. Even with usize::MAX terms and
     // the geometric tail of all lower limbs, the part below this gap is less than a quarter unit
     // of the limb above. It can only break an exact tie or distinguish zero, both by its sign.
-    let gap = (63 + 63 + b - 1 + usize::BITS as usize + 3).div_ceil(b) as i128;
+    let gap = (63 + 63 + base2k - 1 + usize::BITS as usize + 3).div_ceil(base2k) as i128;
     let mut ranges: Vec<_> = node
         .terms
         .iter()
@@ -335,9 +333,9 @@ fn linear_extent(node: &CircuitNode, layouts: &[CircuitValue], b: usize, starts:
     let end = ranges.iter().map(|&(_, end, _)| end).max().unwrap_or(0).max(1);
     let mut k = node.k as i128;
     if node.out == CircuitOutput::Zero {
-        k = k.min(end * b as i128);
+        k = k.min(end * base2k as i128);
     }
-    let cut = (k + b as i128 - 1) / b as i128;
+    let cut = (k + base2k as i128 - 1) / base2k as i128;
     // Keep the limb containing the rounding position, even when no term reaches it.
     ranges.push((cut - 1, cut, starts.len()));
     ranges.sort_unstable();
@@ -346,7 +344,7 @@ fn linear_extent(node: &CircuitNode, layouts: &[CircuitValue], b: usize, starts:
     for (start, stop, i) in ranges {
         skipped += (start - covered - gap).max(0);
         if i == starts.len() {
-            k -= skipped * b as i128;
+            k -= skipped * base2k as i128;
         } else {
             starts[i] -= skipped;
         }
@@ -433,7 +431,6 @@ fn node_holds<Rg: OracleRing>(
     values: &[VecZnxOwned<i64, Rg>],
     index: usize,
     claimed: &Claimed<Rg>,
-    quotient_layout: Option<CircuitValueLayout>,
     scratch: &mut ScratchArena<'_, Arith>,
 ) -> bool {
     let node: &CircuitNode = &circuit.nodes()[index];
@@ -451,13 +448,12 @@ fn node_holds<Rg: OracleRing>(
         CircuitOutput::Digits(out) => {
             let out: &VecZnxOwned<i64, Rg> = &values[out];
             let factor: &CircuitFactor = &node.terms[0].factors[0];
-            let mut image: Option<VecZnxOwned<i64, Rg>> = None;
-            let read: &VecZnxOwned<i64, Rg> = read(module, &values[factor.value], factor, 0, n, &mut image);
+            let read = read(module, &values[factor.value], factor, 0, n);
             let mut digits: VecZnxOwned<i64, Rg> = vec_znx_alloc_zeroed::<Arith, Rg>(n, 1, out.size());
             module.vec_znx_gadget_decompose(
                 &mut vec_znx_backend_mut::<Arith, Rg>(&mut digits),
                 0,
-                &vec_znx_backend_ref::<Arith, Rg>(read),
+                &vec_znx_backend_ref::<Arith, Rg>(&read),
                 0,
                 base2k,
                 node.k,
@@ -479,30 +475,16 @@ fn node_holds<Rg: OracleRing>(
         CircuitOutput::Zero => CircuitValueLayout { n, base2k, size: 0 },
     };
     let sum = node_sum(module, circuit, values, index, scratch);
-    if let Claimed::Sum { words, shift } = claimed
-        && (words.len() != n * sum.size
-            || words
-                .iter()
-                .enumerate()
-                .any(|(i, &v)| sum.words[i] != (IBig::from(v) << *shift as usize)))
-    {
-        return false;
-    }
     let (quotient, remainder) = match claimed {
-        Claimed::Carry(q, r) => {
-            let fits = |v: &VecZnxOwned<i64, Rg>, l: CircuitValueLayout| v.n() == l.n && v.size() == l.size;
-            if !quotient_layout.is_some_and(|l| fits(q, l))
-                || !match (circuit.remainder(index), r) {
-                    (None, None) => true,
-                    (Some(l), Some(v)) => fits(v, l),
-                    _ => false,
-                }
-            {
+        Claimed::Nothing => (None, None),
+        Claimed::Sum { words, shift } => {
+            let differs = |(sum, &word): (&IBig, &i128)| *sum != IBig::from(word) << *shift as usize;
+            if sum.words.iter().zip(words).any(differs) {
                 return false;
             }
-            (Some(q), r.as_ref())
+            (None, None)
         }
-        _ => (None, None),
+        Claimed::Carry(quotient, remainder) => (Some(quotient), remainder.as_ref()),
     };
     // A sum can exceed the wide word of [`Arith`], so its rounding is checked on the integers the normalization of
     // `poulpy-cpu-oracle` is defined by. The digits of the carry and of the output are those of one rounded integer.
@@ -564,9 +546,9 @@ fn scratch<Rg: OracleRing>(module: &Module<Arith>, circuit: &Circuit<Rg>) -> Scr
 
 /// Whether the assignment `values`, one entry per value of `circuit` at its layout, satisfies it, with `seeds` the
 /// seed of each sampled value: a sampled value without one does not. `claimed` holds, per node, what a prover
-/// claims of its rounding: nothing, its accumulator, on the limbs of [`Circuit::accumulator`], or its carry. A sum
-/// that is not the sum of its node does not satisfy the circuit either, nor does a carry that is not the one of its
-/// rounding.
+/// claims of its rounding: nothing, its accumulator, on the limbs of [`Circuit::accumulator`], or its carry, whose
+/// remainder is on those of [`Circuit::remainder`]. A sum that is not the sum of its node does not satisfy the circuit
+/// either, nor does a carry that is not the one of its rounding.
 ///
 /// The nodes are evaluated in order and the evaluation stops at the first that does not hold, so a node reads a
 /// private or internal value only after its defining check. A sampled column must match the raw noise addition.
@@ -576,7 +558,6 @@ pub(crate) fn satisfies<Rg: OracleRing>(
     values: &[VecZnxOwned<i64, Rg>],
     seeds: &[Option<Seed>],
     claimed: &[Claimed<Rg>],
-    quotient: impl Fn(usize) -> Option<CircuitValueLayout>,
 ) -> bool {
     let input_holds = |((value, data), seed): ((&CircuitValue, &VecZnxOwned<i64, Rg>), &Option<Seed>)| match value.kind {
         CircuitValueKind::Private { k, bound } => {
@@ -596,7 +577,7 @@ pub(crate) fn satisfies<Rg: OracleRing>(
     let mut scratch: ScratchOwned<Arith> = scratch(module, circuit);
     (0..circuit.nodes().len())
         .zip(claimed)
-        .all(|(node, claimed)| node_holds(module, circuit, values, node, claimed, quotient(node), &mut scratch.borrow()))
+        .all(|(node, claimed)| node_holds(module, circuit, values, node, claimed, &mut scratch.borrow()))
 }
 
 #[cfg(test)]
@@ -700,7 +681,6 @@ mod tests {
             &assignment,
             &vec![None; assignment.len()],
             &[claimed],
-            |i| circuit.quotient(i),
         )
     }
 
@@ -733,11 +713,7 @@ mod tests {
         let large = circuit(Some(2 * N));
         assert_ne!(small.encoding(), large.encoding());
         let module = Module::<Arith>::new(2 * N as u64);
-        let holds = |c| {
-            satisfies(&module, c, &[value(&[constant(1)])], &[None], &[Claimed::Nothing], |i| {
-                c.quotient(i)
-            })
-        };
+        let holds = |c| satisfies(&module, c, &[value(&[constant(1)])], &[None], &[Claimed::Nothing]);
         assert!(holds(&small));
         assert!(!holds(&large));
     }
@@ -747,8 +723,9 @@ mod tests {
         let a = [constant(1)];
         let linear = |coeff, shift| term(coeff, shift, &[(0, 1)]);
         // 1/16 lies exactly halfway between 0 and 1/8. A term of arbitrarily small
-        // magnitude can break the tie, including after larger terms cancel.
-        for (coeff, expected) in [(1, 2), (-1, 0), (0, 0)] {
+        // magnitude can break the tie, including after larger terms cancel. A large
+        // coefficient still only breaks it: the empty limbs that remain hold every carry.
+        for (coeff, expected) in [(1, 2), (-1, 0), (0, 0), (i64::MAX, 2), (i64::MIN, 0)] {
             let terms = vec![linear(1, 0), linear(coeff, i64::MIN), linear(3, -1024), linear(-6, -1025)];
             assert!(holds::<Standard>(&[&a], terms, 3, constant(expected)));
         }
@@ -775,33 +752,31 @@ mod tests {
 
     #[test]
     fn test_convolution_across_chunks() {
-        fn check<Rg: OracleRing>() {
-            let x = (1i64 << 61) - 1;
-            let a = [x, 1 - x, x - 2];
-            let b = [3 - x, x - 4, x - 5];
-            // These magnitudes require splitting each coefficient and dividing the right operand
-            // into chunks. The two constant polynomials still multiply by ordinary convolution.
-            let mut words = vec![0i128; 5 * N];
-            for (i, &left) in a.iter().enumerate() {
-                for (j, &right) in b.iter().enumerate() {
-                    words[(i + j) * N] += i128::from(left) * i128::from(right);
-                }
-            }
+        fn check<Rg: OracleRing>(square: impl Fn(i128) -> i128) {
+            // Every coefficient is split in two, and a sum of the five products of the low parts that land on the
+            // middle limb exceeds half the transform modulus.
+            let x = (1i64 << 60) - 1;
+            let words = (0..9i128)
+                .flat_map(|j| (0..N as i128).map(move |i| (5 - (j - 4).abs(), i)))
+                .map(|(products, i)| products * square(i) * i128::from(x).pow(2))
+                .collect();
             let node = CircuitNode {
-                terms: vec![term(1, 62, &[(0, 1), (1, 1)])],
+                terms: vec![term(1, 62, &[(0, 1), (0, 1)])],
                 k: 0,
-                out: CircuitOutput::Value(2),
+                out: CircuitOutput::Value(1),
             };
             assert!(claimed::<Rg>(
                 62,
-                &[&a.map(constant), &b.map(constant)],
+                &[&[[x; N]; 5]],
                 node,
-                &[constant(0)],
+                &[[0; N]],
                 Claimed::Sum { words, shift: 0 }
             ));
         }
-        check::<Standard>();
-        check::<ConjugateInvariant>();
+        // Coefficient i of (1 + X + ... + X^7)^2 in Z[X]/(X^8 + 1), then of the square of the sum of X^i over |i| < 8,
+        // where X^8 + X^-8 is zero.
+        check::<Standard>(|i| 2 * i - 6);
+        check::<ConjugateInvariant>(|i| if i == 0 { 15 } else { 16 - 2 * i });
     }
 
     #[test]
@@ -837,7 +812,7 @@ mod tests {
                 let whole = (IBig::from(c) * (IBig::from(x) * x) * ((IBig::ONE << 61usize) + 3i32)) >> b;
                 centered_digits(whole, n_limbs, b, n_limbs * b, |j, v| quotient[j][i] = v);
             }
-            let holds = |values: &[_], claim| satisfies(&m, &circuit, values, &[None, None], &[claim], |i| circuit.quotient(i));
+            let holds = |values: &[_], claim| satisfies(&m, &circuit, values, &[None, None], &[claim]);
             assert!(holds(&values, Claimed::Nothing));
             let scaled = (i128::from(x).pow(2) >> 61) * ((1i128 << 61) + 3);
             let mut words = square.into_iter().map(|c| i128::from(c) * scaled).collect::<Vec<_>>();
@@ -943,15 +918,13 @@ mod tests {
         let inputs: [&[[i64; N]]; 2] = [&[monomial(1)], &[b]];
         assert!(holds(&inputs, product(), &[out], None));
         assert!(holds(&inputs, product(), &[out], Some(sum.to_vec())));
-        // Off by one word, by a multiple of the radix the rounding absorbs, and of another length.
+        // Off by one word, and by a multiple of the radix the rounding absorbs.
         let mut other = sum;
         other[5] = 1;
         assert!(!holds(&inputs, product(), &[out], Some(other.to_vec())));
         other = sum;
         other[2] += 16;
         assert!(!holds(&inputs, product(), &[out], Some(other.to_vec())));
-        assert!(!holds(&inputs, product(), &[out], Some(sum[..N - 1].to_vec())));
-        assert!(!holds(&inputs, product(), &[out], Some([sum, [0; N]].concat())));
     }
 
     #[test]
@@ -978,8 +951,6 @@ mod tests {
         assert!(carry(7, 7, 4, 1, &[0, 3], None));
         assert!(!carry(7, 7, 4, 1, &[0, 2], None));
         assert!(!carry(7, 7, 4, 1, &[1, 3], None));
-        assert!(!carry(7, 7, 4, 1, &[3], None));
-        assert!(!carry(7, 7, 4, 1, &[0, 3], Some([0, 0])));
         // 49/256 is three sixteenths and 1/256: the error is 1/256, and the remainder that error on the two limbs
         // of the sum from the one that holds the precision down, canonical. The sum is at most 2, and its quotient
         // on one limb.
@@ -987,7 +958,6 @@ mod tests {
         assert!(!carry(7, 7, 0, 3, &[0], Some([0, 2])));
         assert!(!carry(7, 7, 0, 3, &[0], Some([1, -15])));
         assert!(!carry(7, 7, 0, 3, &[1], Some([0, 1])));
-        assert!(!carry(7, 7, 0, 3, &[0], None));
         // A tie goes to the even side, and its remainder is half a sixteenth from the side it came from: 8/256
         // is half a sixteenth above 0, canonical as 1/16 - 8/256, and 24/256 half a sixteenth below 2/16.
         assert!(carry(2, 4, 0, 0, &[0], Some([1, -8])));
@@ -1034,6 +1004,14 @@ mod tests {
             4,
             constant(6)
         ));
+        // A precision past the limbs of the sum drops nothing and leaves the limbs below them zero.
+        for (out, expected) in [([constant(3), constant(0)], true), ([constant(0), constant(3)], false)] {
+            let terms = vec![term(1, 0, &[(0, 1)])];
+            assert_eq!(
+                holds_as::<Standard>(&[&[constant(3)]], terms, Some(2 * BASE2K), &out),
+                expected
+            );
+        }
         // 7/16 + 1/16 = 8/16 is -8/16 modulo 1, the canonical digit.
         assert!(holds::<Standard>(
             &[&[constant(7)], &[constant(1)]],
