@@ -70,7 +70,8 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
     /// Bootstraps `a` into `res`: ring or field bootstrapping, as the variant of `setup`, on its
     /// precision schedule ([`GBFVBootstrappingSetupPrepared::levels`]), the steps
     /// [`GBFVBootstrappingOps`] lists, each through the selected implementation of its operation:
-    /// the modulus switch of `a` to `leading_k` into the arena, the relabeling to `p`
+    /// the modulus switch of `a` to `leading_k` into the arena, the relabeling to `p` (`p^2` for
+    /// lifted field bootstrapping)
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
     /// the linear transformations of the leading SlotToCoeff stages (or, for a field setup without
     /// any, the product by its multiplier), the mod raise to `p^2` (ring) or `p` (field), the
@@ -116,8 +117,9 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingReference<BE> for Mod
 /// current ciphertext.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GBFVBootstrapPoint {
-    /// The input of the mod raise, under `p`: the input switched to the leading precision,
-    /// after the SlotToCoeff stages before the mod raise or the field multiplier.
+    /// The input of the mod raise, under `p` (`p^2` for lifted field bootstrapping): the input
+    /// switched to the leading precision, after the SlotToCoeff stages before the mod raise or
+    /// the field multiplier.
     ModRaiseInput,
     /// The output of the CoeffToSlot stage of this index, under the modulus of the mod raise.
     CoeffToSlot(usize),
@@ -304,7 +306,8 @@ where
 }
 
 /// Refuses, before any write, the operands of a bootstrapping, ring bootstrapping when `ring`:
-/// a ciphertext not recording the setup's `t`, a destination of another layout than the setup's
+/// a ciphertext not recording the setup's input modulus, `t`, or `t_sq` for lifted field
+/// bootstrapping, a destination of another layout than the setup's
 /// or a higher precision, mismatched shapes, a key that does not cover its step, a constant left
 /// unfolded without its multiplier, and an arena below `tmp_bytes`. The encapsulation keys are
 /// looked up as the mod raise looks them up, which refuses them again at its turn.
@@ -326,9 +329,10 @@ where
     A: GLWEInfos + GBFVInfos,
     K: GBFVBootstrappingKeySource<BE>,
 {
+    let input: GBFVBootstrappingModulus = setup.params().variant.input_modulus();
     ensure!(
-        a.ptxt_mod_id() == Some(setup.moduli().t().id()),
-        "{op}: the ciphertext does not record the plaintext modulus t of the setup"
+        a.ptxt_mod_id() == Some(setup.moduli().get(input).id()),
+        "{op}: the ciphertext does not record the input modulus of the setup, t (t_sq for lifted field bootstrapping)"
     );
     let levels: &GBFVBootstrappingLevels = setup.levels();
     let layout: &GLWELayout = setup.layout();
@@ -474,10 +478,12 @@ where
         }};
     }
 
-    // Switch down to the leading precision, then to the BFV domain.
+    // Switch down to the leading precision, then to the BFV domain: `p`, or `p^2` for lifted
+    // field bootstrapping.
     buf_a.set_k(levels.leading_k);
     module.gbfv_mod_switch(&mut buf_a, a, &mut rest)?;
-    assign!(|cur| moduli.switch_ptxt_mod(cur, GBFVBootstrappingModulus::P));
+    let slot_to_coeff: GBFVBootstrappingModulus = setup.params().variant.slot_to_coeff_modulus();
+    assign!(|cur| moduli.switch_ptxt_mod(cur, slot_to_coeff));
 
     // SlotToCoeff before the mod raise, or the field multiplier without any stage.
     let deferred: usize = setup.stc_deferred();

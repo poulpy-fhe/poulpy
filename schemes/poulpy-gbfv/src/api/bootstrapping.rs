@@ -58,6 +58,23 @@ use crate::{
 /// 6. the switch to `t`;
 /// 7. the evaluation of the lookup table polynomial, which removes `e` and maps `m` to `lut[m]`.
 ///
+/// ## Lifted field bootstrapping
+///
+/// With `lifting` (the field variant's flag), SlotToCoeff runs modulo `p^2`. The input is a
+/// ciphertext under `t_sq`, the generator of `(t^2)` of the setup's moduli, whose slots, modulo
+/// `p^2`, hold `m + aux v`, `m` in `[0, aux)` and `v` an overflow, such as a sum of field
+/// bootstrapping outputs carries; the output is still `lut[m]` under `t`. The steps change as
+/// follows:
+/// 1. the switch is to `p^2`;
+/// 2. SlotToCoeff runs modulo `p^2`, its multiplier scaling the slots by `round(p^2 / aux)`,
+///    multiplying by `beta_sq^-1` modulo `t_sq` and compensating the trace;
+/// 3. the mod raise to `p` divides by `p`: the result encrypts `round(p^2 / aux) m / p + e`
+///    under `p`, the overflow adding at most `|v| aux / (2 p)` to `e`.
+///
+/// The other steps are those of field bootstrapping. The lookup table polynomial reads the
+/// fractional scale `round(p^2 / aux) / p`, and the overflow counts against its noise bound `B`.
+/// An even table must satisfy `lut[m] = lut[aux - m]`.
+///
 /// # Precision schedule
 ///
 /// Every step runs at its precision of the schedule the setup was prepared on
@@ -83,7 +100,7 @@ use crate::{
 /// # Errors
 ///
 /// Before writing, so that `res` is left untouched, when the ciphertext does not record the
-/// setup's `t`; the setup is prepared for another degree, `base2k` or rank than `res` or a lower
+/// setup's `t` (`t_sq` for lifted field bootstrapping); the setup is prepared for another degree, `base2k` or rank than `res` or a lower
 /// precision; the ciphertext and `res` differ in degree, `base2k` or rank or exceed the module
 /// degree; the key of a Galois element of the setup is missing, does not cover the setup's
 /// precision `k` ([`GBFVBootstrappingSetupPrepared::layout`]) or has another degree, `base2k` or

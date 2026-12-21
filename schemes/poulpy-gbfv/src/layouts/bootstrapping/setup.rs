@@ -24,7 +24,10 @@ use crate::{
         GBFVRightOperandPreparedFactory, GBFVScaledTraceOps,
     },
     bootstrapping::{
-        constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
+        constants::{
+            beta, beta_square, field_lut_scale_lifted, field_multiplier, field_multiplier_lifted, field_scale,
+            ring_post_multiplier,
+        },
         eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors, precompute_stages},
         polynomial::{LutScale, LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
     },
@@ -55,12 +58,50 @@ pub enum GBFVBootstrappingVariant {
     /// noise removal polynomial, evaluated under `t`. The slots of the message lie in
     /// `[0, lut.len())`, `lut.len()` the auxiliary modulus, and the bootstrapping maps `m` to
     /// `lut[m]`; the identity table removes the noise only.
+    ///
+    /// With `lifting`, SlotToCoeff runs modulo `p^2` instead of `p`: the input is a ciphertext
+    /// under the generator `t_sq` of `(t^2)` of the moduli
+    /// ([`GBFVBootstrappingModuli::t_square`]), whose slots, modulo `p^2`, may hold
+    /// `m + aux v` for an overflow `v`, and the output is still `lut[m]` under `t`. The slots are
+    /// scaled by `round(p^2 / aux)`, so the overflow adds only about `|v| aux / (2 p)` to the
+    /// input of the polynomial once the mod raise divides by `p`, but the caller accounts for it
+    /// in the noise bound `B`. At this scale, near `p / aux`, an even table must satisfy
+    /// `lut[m] = lut[aux - m]`, as the table `[0, 1]` of a reduction modulo 2 does.
     Field {
         /// The lookup table, its length the auxiliary modulus.
         lut: Vec<UBig>,
         /// The symmetry of the table.
         symmetry: LutSymmetry,
+        /// Whether SlotToCoeff runs modulo `p^2`, on inputs under `t_sq`.
+        lifting: bool,
     },
+}
+
+impl GBFVBootstrappingVariant {
+    /// Whether this is field bootstrapping with `lifting`.
+    pub fn is_lifted(&self) -> bool {
+        matches!(self, Self::Field { lifting: true, .. })
+    }
+
+    /// The modulus the input of the bootstrapping records: `t_sq` for lifted field
+    /// bootstrapping, `t` otherwise.
+    pub fn input_modulus(&self) -> GBFVBootstrappingModulus {
+        if self.is_lifted() {
+            GBFVBootstrappingModulus::TSquare
+        } else {
+            GBFVBootstrappingModulus::T
+        }
+    }
+
+    /// The modulus the SlotToCoeff stages before the mod raise run under: `p^2` for lifted field
+    /// bootstrapping, `p` otherwise.
+    pub fn slot_to_coeff_modulus(&self) -> GBFVBootstrappingModulus {
+        if self.is_lifted() {
+            GBFVBootstrappingModulus::PSquare
+        } else {
+            GBFVBootstrappingModulus::P
+        }
+    }
 }
 
 /// At most 16 entries of the lookup table, and its length.
@@ -68,11 +109,12 @@ impl fmt::Debug for GBFVBootstrappingVariant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ring { stc_first } => f.debug_struct("Ring").field("stc_first", stc_first).finish(),
-            Self::Field { lut, symmetry } => f
+            Self::Field { lut, symmetry, lifting } => f
                 .debug_struct("Field")
                 .field("lut_len", &lut.len())
                 .field("lut", &&lut[..lut.len().min(16)])
                 .field("symmetry", symmetry)
+                .field("lifting", lifting)
                 .finish(),
         }
     }
@@ -205,10 +247,12 @@ impl GBFVBootstrappingPolynomial {
 ///   `GBFVEvalMapRoots::gbfv_factors` grouped by the decompositions, each precomputed by
 ///   [`gbfv_linear_transformation_encode_host`](crate::api::GBFVLinearTransformationHostOps::gbfv_linear_transformation_encode_host)
 ///   at degree `dim` and flattened modulo its defining modulus (`defining_moduli`):
-///   from `t` and `p`, and for the CoeffToSlot stages of ring bootstrapping, which run under
-///   `p^2`, from `t_sq` and `p^2`;
+///   from `t` and `p`, and for the stages that run under `p^2`, the CoeffToSlot stages of ring
+///   bootstrapping and the SlotToCoeff stages of lifted field bootstrapping, from `t_sq` and
+///   `p^2`;
 /// - the constants of `bootstrapping::constants` folded into
-///   the stages: field bootstrapping folds `field_multiplier` into the first SlotToCoeff stage
+///   the stages: field bootstrapping folds `field_multiplier` (`field_multiplier_lifted` when
+///   lifted) into the first SlotToCoeff stage
 ///   and `beta` into the last CoeffToSlot stage, ring bootstrapping `beta_sq = p^2 / t_sq`
 ///   (`beta_square`) into the
 ///   last CoeffToSlot stage. Without a stage to fold into (one slot, no factors), a constant is
@@ -216,7 +260,7 @@ impl GBFVBootstrappingPolynomial {
 /// - the polynomial of the digit extraction: for ring bootstrapping the lowest digit removal
 ///   polynomial of `lowest_digit_removal_polynomial` times `ring_post_multiplier`, evaluated
 ///   under `t_sq`; for field bootstrapping the lookup table polynomial of `lut_polynomial` at
-///   the scale `field_scale`, evaluated under `t`;
+///   the scale `field_scale` (`field_lut_scale_lifted` when lifted), evaluated under `t`;
 /// - for ring bootstrapping without `stc_first`, the number of leading SlotToCoeff stages that
 ///   run at the end, [`Self::stc_deferred`].
 ///
@@ -268,10 +312,11 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
     /// sizes that do not add up to the number of factors, `log2(nb_slots) +
     /// log2(min(nb_slots, dim / nb_slots))` for `nb_slots >= 2` and none for one slot; when the
     /// noise intervals overlap, `2B + 1 > p` for ring bootstrapping or `2B + 1 > floor(p /
-    /// lut.len())` for field bootstrapping, refused before any computation; when the lookup table has
-    /// fewer than two or more than `p` entries; for ring bootstrapping, when the generator `t_sq`
-    /// of `(t^2)` lives in a ring of degree above `dim`; and when `scratch` is below
-    /// [`Self::new_tmp_bytes`].
+    /// lut.len())` for field bootstrapping (`round(p^2 / lut.len()) / p` when lifted), refused
+    /// before any computation; when the lookup table has fewer than two or more than `p` entries,
+    /// or, under a symmetry, its interpolation points conflict; for ring and lifted field
+    /// bootstrapping, when the generator `t_sq` of `(t^2)` lives in a ring of degree above `dim`;
+    /// and when `scratch` is below [`Self::new_tmp_bytes`].
     pub fn new(
         module: &Module<BE>,
         moduli: Arc<GBFVBootstrappingModuli<BE>>,
@@ -318,9 +363,20 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
                 };
                 (None, Some(beta_square(t, t_square)?), polynomial)
             }
-            GBFVBootstrappingVariant::Field { lut, symmetry } => {
+            GBFVBootstrappingVariant::Field { lut, symmetry, lifting } => {
                 let auxiliary_modulus: UBig = UBig::from(lut.len());
-                let scale: LutScale = LutScale::integer(field_scale(t, &auxiliary_modulus)?);
+                let t_square: &GBFVPlaintextModulus = moduli.t_square();
+                if *lifting {
+                    ensure!(
+                        t_square.n() <= dim,
+                        "{OP}: the generator of (t^2) must live in the subring of degree dim"
+                    );
+                }
+                let scale: LutScale = if *lifting {
+                    field_lut_scale_lifted(t, &auxiliary_modulus)?
+                } else {
+                    LutScale::integer(field_scale(t, &auxiliary_modulus)?)
+                };
                 let f: Vec<UBig> = lut_polynomial(p, params.noise_bound, &scale, lut, *symmetry)?;
                 // The table's symmetry, which the interpolation imposes, is the polynomial's
                 // parity: the evaluation computes only the powers of that parity.
@@ -334,19 +390,31 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
                     },
                     modulus: GBFVBootstrappingModulus::T,
                 };
-                let multiplier: Vec<IBig> = field_multiplier(t, dim, nb_slots, &auxiliary_modulus)?;
+                let multiplier: Vec<IBig> = if *lifting {
+                    field_multiplier_lifted(t, t_square, dim, nb_slots, &auxiliary_modulus)?
+                } else {
+                    field_multiplier(t, dim, nb_slots, &auxiliary_modulus)?
+                };
                 (Some(multiplier), Some(beta(t)?), polynomial)
             }
         };
 
-        // The stages and their defining moduli; the CoeffToSlot stages of ring bootstrapping
-        // run under `p^2`, so theirs start from `t_sq` and end at `p^2`.
+        // The stages and their defining moduli; the CoeffToSlot stages of ring bootstrapping and
+        // the SlotToCoeff stages of lifted field bootstrapping run under `p^2`, so theirs start
+        // from `t_sq` and end at `p^2`.
         let roots: GBFVEvalMapRoots = GBFVEvalMapRoots::from_encoder(encoder);
         let stc_groups: Vec<GBFVSparseMatrix> =
             group_factors(&roots.gbfv_factors(dim, nb_slots, true)?, &params.stc_decomposition)?;
         let cts_groups: Vec<GBFVSparseMatrix> =
             group_factors(&roots.gbfv_factors(dim, nb_slots, false)?, &params.cts_decomposition)?;
-        let stc_moduli = defining_moduli(t, moduli.p(), dim, nb_slots, &params.stc_decomposition, true)?;
+        let stc_moduli = defining_moduli(
+            moduli.get(params.variant.input_modulus()),
+            moduli.get(params.variant.slot_to_coeff_modulus()),
+            dim,
+            nb_slots,
+            &params.stc_decomposition,
+            true,
+        )?;
         let (cts_base, cts_all_slots) = match params.variant {
             GBFVBootstrappingVariant::Ring { .. } => (moduli.t_square(), moduli.p_square()),
             GBFVBootstrappingVariant::Field { .. } => (moduli.t(), moduli.p()),
@@ -499,15 +567,16 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     }
 
     /// The constants left unfolded, each with the modulus of the ciphertexts it multiplies:
-    /// the SlotToCoeff multiplier under `p`, the CoeffToSlot one under `p^2` for ring
-    /// bootstrapping, whose CoeffToSlot runs under `p^2`, and under `p` for field bootstrapping.
+    /// the SlotToCoeff multiplier under `p`, or `p^2` for lifted field bootstrapping, the
+    /// CoeffToSlot one under `p^2` for ring bootstrapping, whose CoeffToSlot runs under `p^2`,
+    /// and under `p` for field bootstrapping.
     fn unfolded(&self) -> [(Option<&[IBig]>, GBFVBootstrappingModulus); 2] {
         let cts: GBFVBootstrappingModulus = match self.params.variant {
             GBFVBootstrappingVariant::Ring { .. } => GBFVBootstrappingModulus::PSquare,
             GBFVBootstrappingVariant::Field { .. } => GBFVBootstrappingModulus::P,
         };
         [
-            (self.stc_multiplier.as_deref(), GBFVBootstrappingModulus::P),
+            (self.stc_multiplier.as_deref(), self.params.variant.slot_to_coeff_modulus()),
             (self.cts_multiplier.as_deref(), cts),
         ]
     }
@@ -879,6 +948,7 @@ mod tests {
         let variant = GBFVBootstrappingVariant::Field {
             lut: (0..100u32).map(UBig::from).collect(),
             symmetry: LutSymmetry::None,
+            lifting: false,
         };
         let printed: String = format!("{variant:?}");
         assert!(

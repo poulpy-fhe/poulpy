@@ -197,6 +197,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_bootstrap_field_lifted() {
+                noise::bootstrapping::test_gbfv_bootstrap_field_lifted(&module());
+            }
+
+            #[test]
             fn gbfv_bootstrap_levels() {
                 noise::bootstrapping::test_gbfv_bootstrap_levels(&module());
             }

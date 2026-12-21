@@ -80,8 +80,6 @@ pub(crate) fn field_scale(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) ->
 /// # Errors
 ///
 /// As [`field_scale`].
-// Lifted field bootstrapping takes the lifted constants; until then only the tests read them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn field_scale_lifted(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<UBig> {
     field_scale(t, auxiliary_modulus)?;
     let p: &UBig = t.characteristic();
@@ -95,7 +93,6 @@ pub(crate) fn field_scale_lifted(t: &GBFVPlaintextModulus, auxiliary_modulus: &U
 /// # Errors
 ///
 /// As [`field_scale`].
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn field_lut_scale_lifted(t: &GBFVPlaintextModulus, auxiliary_modulus: &UBig) -> Result<LutScale> {
     LutScale::fraction(field_scale_lifted(t, auxiliary_modulus)?, t.characteristic().clone())
 }
@@ -136,7 +133,6 @@ pub(crate) fn field_multiplier(
 /// As [`field_scale`] and [`beta_square`], when `n` and `nb_slots` are not powers of two with
 /// `nb_slots <= n` or `t` or `t_square` does not live in the ring of degree `n`, and when
 /// `beta_sq` is not invertible modulo `t`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn field_multiplier_lifted(
     t: &GBFVPlaintextModulus,
     t_square: &GBFVPlaintextModulus,

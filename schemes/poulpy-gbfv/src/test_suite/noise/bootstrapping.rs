@@ -337,7 +337,7 @@ where
         &layout,
         &under_p,
         0,
-        "the ciphertext does not record the plaintext modulus t of the setup",
+        "the ciphertext does not record the input modulus of the setup, t (t_sq for lifted field bootstrapping)",
     );
     let other_radix: Base2K = Base2K(layout.base2k.as_u32() - 1);
     let setup_layout: &str = "the setup is prepared for another layout than the destination";
@@ -617,6 +617,59 @@ where
                 assert!(out.ptxt_mod_id() == Some(t.id()), "{context}: the result records t");
                 assert_eq!(boot.slots(module, &out), boot.expected(&vector), "{context}");
             }
+        }
+    }
+}
+
+/// Lifted field bootstrapping (`lifting`), at small parameters (4 slots in the subring of
+/// degree 64, and one slot), with the lookup table [`FIELD_LUT`], on the moduli of `t^2` and of
+/// `t^2 (1 + X + X^2)` in the subring of `t`: the input is encrypted under `t_sq` and the first
+/// switch goes to `p^2`, SlotToCoeff runs modulo `p^2`, and the result records `t` and decrypts
+/// to `lut[m]`. An input under `t` is refused.
+pub fn test_gbfv_bootstrap_field_lifted<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    for preset in SMALL {
+        let t: GBFVPlaintextModulus = preset.ptxt_mod();
+        for (index, t_square) in [t.square().unwrap(), square_times_unit(&t, t.n())].into_iter().enumerate() {
+            let moduli = std::sync::Arc::new(
+                crate::layouts::GBFVBootstrappingModuli::with_t_square(module, &t, &t_square, 2, preset.log_n()).unwrap(),
+            );
+            let variant: GBFVBootstrappingVariant = Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT);
+            let context: String = format!("{}, t_sq {index}", preset.name());
+            let mut boot: TestBootstrapping<BE> =
+                TestBootstrapping::without_keys_with_moduli(module, preset, variant, moduli.clone());
+            let seed: u8 = 0xA0 + 2 * index as u8;
+            let set = boot.key_set(module, seed);
+            boot.receive(module, &set);
+            assert_eq!(boot.input_modulus(), &t_square, "{context}");
+            for trial in 0..2u8 {
+                let vector: Vec<UBig> = boot.input((seed + trial) as u64);
+                let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, seed + trial);
+                assert!(ct.ptxt_mod_id() == Some(t_square.id()), "{context}: the input records t_sq");
+                let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
+                assert!(out.ptxt_mod_id() == Some(t.id()), "{context}: the result records t");
+                assert_eq!(boot.slots(module, &out), boot.expected(&vector), "{context}: {vector:?}");
+            }
+
+            // An input under `t` is not the setup's input.
+            let vector: Vec<UBig> = boot.input(seed as u64);
+            let mut under_t: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, seed);
+            under_t.set_ptxt_mod_id(t.id());
+            let layout: GLWELayout = boot.layout;
+            let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+            let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&layout, &under_t, &boot.prepared, &boot.keys_layout);
+            let err = with_scratch::<BE, _>(bytes, |s| {
+                module.gbfv_bootstrap(&mut dst, &under_t, &boot.prepared, boot.keys(), s)
+            })
+            .expect_err("refused");
+            assert_eq!(
+                err.to_string(),
+                "gbfv_bootstrap: the ciphertext does not record the input modulus of the setup, t (t_sq for lifted field bootstrapping)",
+                "{context}"
+            );
         }
     }
 }

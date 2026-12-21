@@ -451,6 +451,7 @@ mod tests {
                 GBFVBootstrappingVariant::Field {
                     lut: Vec::new(),
                     symmetry: LutSymmetry::None,
+                    lifting: false,
                 },
             ];
             for variant in &variants {

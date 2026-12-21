@@ -128,6 +128,7 @@ where
             GBFVBootstrappingVariant::Field {
                 lut: identity,
                 symmetry: LutSymmetry::None,
+                lifting: false,
             },
         ),
         (
@@ -135,6 +136,7 @@ where
             GBFVBootstrappingVariant::Field {
                 lut: odd,
                 symmetry: LutSymmetry::Odd,
+                lifting: false,
             },
         ),
     ];
@@ -220,7 +222,7 @@ where
                     assert_eq!(polynomial.parity(), Parity::Odd, "{context}");
                     assert_eq!(polynomial.modulus(), GBFVBootstrappingModulus::TSquare, "{context}");
                 }
-                GBFVBootstrappingVariant::Field { lut, symmetry } => {
+                GBFVBootstrappingVariant::Field { lut, symmetry, .. } => {
                     let scale: LutScale = LutScale::integer(&p / UBig::from(lut.len()));
                     let f: Vec<UBig> = lut_polynomial(&p, noise_bound, &scale, lut, *symmetry).unwrap();
                     assert_eq!(polynomial.coeffs(), Host::centered(&f, &p).as_slice(), "{context}");
@@ -307,6 +309,7 @@ where
         GBFVBootstrappingVariant::Field {
             lut: lut.clone(),
             symmetry: LutSymmetry::None,
+            lifting: false,
         },
     ] {
         let params = GBFVBootstrappingParams {
@@ -440,6 +443,7 @@ where
         variant: GBFVBootstrappingVariant::Field {
             lut,
             symmetry: LutSymmetry::None,
+            lifting: false,
         },
         ..params.clone()
     };

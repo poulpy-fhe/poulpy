@@ -123,8 +123,6 @@ impl LutScale {
     /// # Errors
     ///
     /// When `den` is zero.
-    // Only the tests build a fraction until lifted field bootstrapping takes one.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn fraction(num: UBig, den: UBig) -> Result<Self> {
         ensure!(
             den != UBig::ZERO,

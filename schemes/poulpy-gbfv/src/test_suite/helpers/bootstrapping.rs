@@ -245,6 +245,16 @@ impl Host {
         GBFVBootstrappingVariant::Field {
             lut: lut.iter().map(|&v| UBig::from(v)).collect(),
             symmetry,
+            lifting: false,
+        }
+    }
+
+    /// [`Self::field_variant`] with `lifting`: SlotToCoeff modulo `p^2`, on inputs under `t_sq`.
+    pub(crate) fn lifted_field_variant(symmetry: LutSymmetry, lut: &[u64]) -> GBFVBootstrappingVariant {
+        GBFVBootstrappingVariant::Field {
+            lut: lut.iter().map(|&v| UBig::from(v)).collect(),
+            symmetry,
+            lifting: true,
         }
     }
 
@@ -443,24 +453,35 @@ where
         Host::embedded(&poly, module.n())
     }
 
-    /// `t` prepared for the ciphertexts of the setup's layout and plaintexts of `pt_k` bits.
-    pub(crate) fn t_prepared(&self, module: &Module<BE>, pt_k: TorusPrecision) -> GBFVPlaintextModulusPrepared<BE> {
-        module.prepare_ptxt_mod(self.moduli.t(), &self.layout, pt_k)
+    /// The plaintext modulus the bootstrapping takes: `t`, or `t_sq` for lifted field
+    /// bootstrapping.
+    pub(crate) fn input_modulus(&self) -> &GBFVPlaintextModulus {
+        self.moduli.get(self.setup.params().variant.input_modulus())
     }
 
-    /// A fresh encryption under `t` of the slots `vector`, from the sources of `seed`.
+    /// The input modulus prepared for the ciphertexts of the setup's layout and plaintexts of
+    /// `pt_k` bits.
+    pub(crate) fn input_prepared(&self, module: &Module<BE>, pt_k: TorusPrecision) -> GBFVPlaintextModulusPrepared<BE> {
+        module.prepare_ptxt_mod(self.input_modulus(), &self.layout, pt_k)
+    }
+
+    /// A fresh encryption under the input modulus (`t`, or `t_sq` for lifted field
+    /// bootstrapping) of the slots `vector`, from the sources of `seed`.
     pub(crate) fn encrypt(&self, module: &Module<BE>, vector: &[UBig], seed: u8) -> GBFVCiphertextOwned<BE> {
-        let (pt, _) =
-            module.flattened_plaintext_at(self.moduli.t(), &self.message(module, vector), self.layout.base2k.as_usize());
+        let (pt, _) = module.flattened_plaintext_at(
+            self.input_modulus(),
+            &self.message(module, vector),
+            self.layout.base2k.as_usize(),
+        );
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&self.layout);
         module.encrypt(
             &mut ct,
             &pt,
-            &self.t_prepared(module, pt.encoded_k()),
+            &self.input_prepared(module, pt.encoded_k()),
             self.sk(),
             &mut EncryptionSources::new(module, seed),
         );
-        ct.set_ptxt_mod_id(self.moduli.t().id());
+        ct.set_ptxt_mod_id(self.input_modulus().id());
         ct
     }
 
@@ -532,7 +553,9 @@ where
     ) -> (Vec<ReplayedStep<BE>>, GBFVCiphertextOwned<BE>) {
         let levels: &GBFVBootstrappingLevels = self.prepared.levels();
         let mut cur: GBFVCiphertextOwned<BE> = self.switch(module, a, levels.leading_k);
-        self.moduli.switch_ptxt_mod(&mut cur, GBFVBootstrappingModulus::P).unwrap();
+        self.moduli
+            .switch_ptxt_mod(&mut cur, self.setup.params().variant.slot_to_coeff_modulus())
+            .unwrap();
         let mut replayed: Vec<ReplayedStep<BE>> = Vec::new();
         let mut previous: Option<GBFVBootstrappingStep> = None;
         for step in self.steps() {
