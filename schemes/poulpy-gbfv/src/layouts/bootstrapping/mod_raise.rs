@@ -20,7 +20,8 @@ use crate::layouts::{
 };
 
 /// The mod raise to an integer plaintext modulus `M`, such as the BFV modulus `p` or `p^2` of
-/// bootstrapping, for ciphertexts of one `base2k` rounded to a precision of at most `k`: the
+/// bootstrapping, of ciphertexts under the integer `sqrt(M)`, `M` or `M^2`, for ciphertexts of
+/// one `base2k` rounded to a precision of at most `k`: the
 /// constants `M` and `C = round(2^K / M)`, `K = k + 2 bits(M) + 2`, as integer plaintexts of
 /// degree 1 on the backend, each on the whole digits of the balanced width of its value,
 /// uploaded once.
@@ -33,8 +34,8 @@ use crate::layouts::{
 /// sparse-secret encapsulation.
 pub struct GBFVModRaisePrepared<BE: Backend> {
     modulus: GBFVPlaintextModulus,
-    /// The identifiers of the integer plaintext moduli `p` and `-p` whose first or second power
-    /// is `M`, of the ciphertexts the mod raise accepts.
+    /// The identifiers of the integer plaintext moduli `c` and `-c`, `c` one of `sqrt(M)` (when
+    /// an integer), `M` and `M^2`, of the ciphertexts the mod raise accepts.
     sources: Vec<GBFVPlaintextModulusId>,
     k: TorusPrecision,
     switch: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
@@ -88,8 +89,11 @@ impl<BE: Backend<ZnxWord = i64>> GBFVModRaisePrepared<BE> {
             );
             pt
         };
+        // The rounding to `(1 / M) Z` keeps the phase, whatever the modulus `c` it was read under:
+        // a message `x` under `c` becomes `(M / c) x` under `M`, `p x` from `p` to `p^2`, `x` from
+        // `M` and `x / p`, with its fractional part as noise, from `p^2` to `p`.
         let root: UBig = m.sqrt();
-        let sources: Vec<GBFVPlaintextModulusId> = [Some(m.clone()), (&root * &root == *m).then_some(root)]
+        let sources: Vec<GBFVPlaintextModulusId> = [(&root * &root == *m).then_some(root), Some(m.clone()), Some(m * m)]
             .into_iter()
             .flatten()
             .flat_map(|p| {
@@ -117,8 +121,8 @@ impl<BE: Backend> GBFVModRaisePrepared<BE> {
         &self.modulus
     }
 
-    /// Whether `id` identifies an integer plaintext modulus `p` whose first or second power is
-    /// `M`, of a ciphertext the mod raise accepts.
+    /// Whether `id` identifies an integer plaintext modulus `c`, `c^2 = M`, `c = M` or
+    /// `c = M^2` (up to sign), of a ciphertext the mod raise accepts.
     pub(crate) fn raises_from(&self, id: GBFVPlaintextModulusId) -> bool {
         self.sources.contains(&id)
     }

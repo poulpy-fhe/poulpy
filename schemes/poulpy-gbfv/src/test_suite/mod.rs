@@ -122,6 +122,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_mod_raise_from_p_square() {
+                noise::mod_raise::test_gbfv_mod_raise_from_p_square(&module());
+            }
+
+            #[test]
             fn gbfv_mod_raise_rejects_invalid_operands() {
                 noise::mod_raise::test_gbfv_mod_raise_rejects_invalid_operands(&module());
             }

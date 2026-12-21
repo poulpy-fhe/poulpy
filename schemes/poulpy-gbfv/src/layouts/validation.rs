@@ -699,8 +699,8 @@ where
 
 /// Refuses the operands of the mod raise of the ciphertext `a` into `res` by `mod_raise`: a
 /// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
-/// ciphertext without a plaintext modulus or with one that is not an integer `p` whose first or
-/// second power is the mod raise's modulus `M`, and a ciphertext and destination the mod raise
+/// ciphertext without a plaintext modulus or with one that is not an integer `c` with `c^2 = M`,
+/// `c = M` or `c = M^2`, `M` the mod raise's modulus, and a ciphertext and destination the mod raise
 /// does not round, as [`check_mod_up_operands`] refuses them. Returns the plaintext modulus of the
 /// ciphertext otherwise.
 pub(crate) fn check_mod_raise_operands<BE, D, A>(
@@ -722,7 +722,7 @@ where
         .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     ensure!(
         mod_raise.raises_from(recorded),
-        "{op}: the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
+        "{op}: the ciphertext's plaintext modulus must be the integer sqrt(M), M or M^2, M the mod raise's modulus"
     );
     check_mod_raise_fits(op, res, a, mod_raise)?;
     Ok(recorded)

@@ -144,6 +144,11 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl> {
     /// ([`GBFVBootstrappingSetupPrepared::mod_raise`]), with `e'` the small rounding error of a
     /// sparse secret.
     ///
+    /// The rounding keeps the phase, so a ciphertext of `x` under the integer modulus `c` becomes
+    /// one of `(M / c) x + e'` under `M`, for `c` any of `sqrt(M)`, `M` and `M^2`. In particular,
+    /// a ciphertext of `x` under `p^2` becomes, under `M = p`, one of `x / p + e'`: the message is
+    /// divided by `p` and its fractional part, below 1 in absolute value, joins the noise.
+    ///
     /// It runs three steps with the encapsulation keys of `keys`:
     /// 1. the switch of `a` with the dense-to-sparse key into a sparse ciphertext of the precision
     ///    `sparse_k` of the setup's schedule
@@ -161,7 +166,7 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl> {
     /// # Errors
     ///
     /// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext
-    /// modulus or one that is not an integer `p` with `M = p` or `M = p^2`, the destination and
+    /// modulus or one that is not an integer `c` with `c^2 = M`, `c = M` or `c = M^2`, the destination and
     /// the ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below
     /// the backend's minimum degree, the ciphertext's `base2k` is not the setup's, the destination
     /// is more precise than the setup, an encapsulation key does not cover its input (the
