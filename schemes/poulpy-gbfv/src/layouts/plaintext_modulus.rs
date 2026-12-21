@@ -245,6 +245,29 @@ impl GBFVPlaintextModulus {
         Self::from_coeffs(negacyclic_mul(&self.ptxt_mod, &self.ptxt_mod))
     }
 
+    /// Whether the ring element `a` lies in the ideal `(t)`: `a / t = a numerator /
+    /// characteristic` is a ring element, every coefficient of `a numerator` a multiple of the
+    /// characteristic.
+    ///
+    /// `a` is given in `Z[X]/(X^n + 1)`, `n = a.len()` a power of two, the operand of smaller
+    /// degree standing for its embedding, as in [`Self::flatten`].
+    pub(crate) fn ideal_contains(&self, a: &[IBig]) -> bool {
+        let characteristic: IBig = IBig::from(self.characteristic.clone());
+        negacyclic_mul(a, &self.numerator)
+            .iter()
+            .all(|c| (c % &characteristic) == IBig::ZERO)
+    }
+
+    /// Whether `self` and `other` generate the same ideal: each lies in the ideal of the other,
+    /// so that they differ by a unit. They then define the same plaintext ring and slots, and
+    /// either can stand for the other, for instance a short generator of `(t^2)` for the square
+    /// [`Self::square`].
+    pub fn generates_same_ideal(&self, other: &Self) -> bool {
+        self.characteristic == other.characteristic
+            && self.ideal_contains(&other.ptxt_mod)
+            && other.ideal_contains(&self.ptxt_mod)
+    }
+
     /// Coefficients of the numerator of `1/t`, in the subring of `t`, lowest degree first.
     pub fn numerator(&self) -> &[IBig] {
         &self.numerator
@@ -464,6 +487,46 @@ mod tests {
         let square: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[0, 3]).unwrap().square().unwrap();
         assert_eq!(square.ptxt_mod(), ints(&[-9]).as_slice());
         assert_eq!(*square.characteristic(), UBig::from(9u8));
+    }
+
+    /// `t^2 (1 + X + X^2)`, the square times the cyclotomic unit `(1 - X^3) / (1 - X)`, at degree
+    /// `n`, `t` of degree at most `n`.
+    fn square_times_unit(t: &GBFVPlaintextModulus, n: usize) -> GBFVPlaintextModulus {
+        let mut unit: Vec<IBig> = vec![IBig::ZERO; n];
+        unit[..3].fill(IBig::ONE);
+        GBFVPlaintextModulus::from_coeffs(negacyclic_mul(&unit, t.square().unwrap().ptxt_mod())).unwrap()
+    }
+
+    #[test]
+    fn generators_of_the_square() {
+        // `X - 2` at degree 16, of characteristic `2^16 + 1`, and a dense prime of norm 17.
+        for t in [binomial_modulus(), GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap()] {
+            let square: GBFVPlaintextModulus = t.square().unwrap();
+            assert!(square.generates_same_ideal(&square));
+            // Unit multiples, in the subring of `t` and in larger ones.
+            for n in [t.n(), 4 * t.n()] {
+                let generator: GBFVPlaintextModulus = square_times_unit(&t, n);
+                assert_eq!(generator.n(), n);
+                assert_ne!(generator, square);
+                assert_eq!(generator.characteristic(), square.characteristic());
+                assert!(generator.generates_same_ideal(&square), "n={n}");
+                assert!(square.generates_same_ideal(&generator), "n={n}");
+            }
+            // `t` and `t^3` generate other ideals.
+            let cube: GBFVPlaintextModulus =
+                GBFVPlaintextModulus::from_coeffs(negacyclic_mul(square.ptxt_mod(), t.ptxt_mod())).unwrap();
+            assert!(!square.generates_same_ideal(&t));
+            assert!(!t.generates_same_ideal(&square));
+            assert!(!square.generates_same_ideal(&cube));
+            assert!(!cube.generates_same_ideal(&square));
+            // `2 t^2` lies in `(t^2)`, but not conversely.
+            let double: GBFVPlaintextModulus =
+                GBFVPlaintextModulus::from_coeffs(square.ptxt_mod().iter().map(|c| c * IBig::from(2)).collect()).unwrap();
+            assert!(!square.generates_same_ideal(&double));
+        }
+        // `p^2` and `-p^2` generate the same ideal.
+        let p2: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537 * 65_537]).unwrap();
+        assert!(p2.generates_same_ideal(&GBFVPlaintextModulus::new(&[-(65_537 * 65_537)]).unwrap()));
     }
 
     #[test]

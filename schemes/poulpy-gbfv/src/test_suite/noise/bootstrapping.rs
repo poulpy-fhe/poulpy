@@ -28,7 +28,7 @@ use crate::{
         Host, HostCiphertext,
         bootstrapping::{
             BootstrappingTestOps, FIELD_LUT, GBFVBootstrappingStep, GBFVBootstrappingTestModule, TestBootstrapping,
-            WORST_CASE_FLOOR_BITS,
+            WORST_CASE_FLOOR_BITS, square_times_unit,
         },
         encoding::EncodingTestOps,
         encryption::{
@@ -557,6 +557,66 @@ where
                 boot.expected(&vector),
                 "{variant:?}: slot {vector:?}"
             );
+        }
+    }
+}
+
+/// Ring bootstrapping on moduli with a generator `t_sq` of `(t^2)` other than `t^2`
+/// (`GBFVBootstrappingModuli::with_t_square`), `t^2 (1 + X + X^2)` in the subring of `t`
+/// (degree 16) and in the subring of the slots (degree 64), at small parameters (4 slots in the
+/// subring of degree 64, and one slot), with deferred SlotToCoeff stages and with every stage
+/// first: the polynomial runs under `t_sq`, and the result records `t` and decrypts to the input
+/// slots. A generator beyond the subring of the slots, degree 64 for one slot (`dim = 16`), is
+/// refused by the setup. Field bootstrapping does not read `t_sq`.
+pub fn test_gbfv_bootstrap_ring_t_square_generator<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    for preset in SMALL {
+        let t: GBFVPlaintextModulus = preset.ptxt_mod();
+        let dim: usize = preset.params(GBFVBootstrappingVariant::Ring { stc_first: false }).dim;
+        for degree in [16, 64] {
+            let t_square: GBFVPlaintextModulus = square_times_unit(&t, degree);
+            let moduli = std::sync::Arc::new(
+                crate::layouts::GBFVBootstrappingModuli::with_t_square(module, &t, &t_square, 2, preset.log_n()).unwrap(),
+            );
+            for (index, variant) in [
+                GBFVBootstrappingVariant::Ring { stc_first: false },
+                GBFVBootstrappingVariant::Ring { stc_first: true },
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let context: String = format!("{}, t_sq of degree {degree}, {variant:?}", preset.name());
+                if degree > dim {
+                    let err = module
+                        .bootstrapping_setup(&moduli, preset.params(variant))
+                        .expect_err("refused");
+                    assert_eq!(
+                        err.to_string(),
+                        "gbfv bootstrapping setup: the generator of (t^2) must live in the subring of degree dim",
+                        "{context}"
+                    );
+                    continue;
+                }
+                let mut boot: TestBootstrapping<BE> =
+                    TestBootstrapping::without_keys_with_moduli(module, preset, variant, moduli.clone());
+                let seed: u8 = 0x90 + 4 * (degree == 64) as u8 + index as u8;
+                let set = boot.key_set(module, seed);
+                boot.receive(module, &set);
+                assert_eq!(boot.moduli.t_square(), &t_square, "{context}");
+                assert_eq!(
+                    boot.setup.polynomial().modulus(),
+                    GBFVBootstrappingModulus::TSquare,
+                    "{context}"
+                );
+                let vector: Vec<UBig> = boot.input(seed as u64);
+                let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, seed);
+                let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
+                assert!(out.ptxt_mod_id() == Some(t.id()), "{context}: the result records t");
+                assert_eq!(boot.slots(module, &out), boot.expected(&vector), "{context}");
+            }
         }
     }
 }

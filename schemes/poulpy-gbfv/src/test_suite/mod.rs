@@ -137,6 +137,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_bootstrapping_moduli_with_t_square() {
+                noise::bootstrapping_moduli::test_gbfv_bootstrapping_moduli_with_t_square(&module());
+            }
+
+            #[test]
             fn gbfv_switch_ptxt_mod() {
                 noise::bootstrapping_moduli::test_gbfv_switch_ptxt_mod(&module());
             }
@@ -179,6 +184,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrap_one_slot() {
                 noise::bootstrapping::test_gbfv_bootstrap_one_slot(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrap_ring_t_square_generator() {
+                noise::bootstrapping::test_gbfv_bootstrap_ring_t_square_generator(&module());
             }
 
             #[test]

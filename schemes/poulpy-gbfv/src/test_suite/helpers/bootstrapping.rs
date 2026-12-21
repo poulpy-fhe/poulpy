@@ -25,8 +25,9 @@ use crate::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels,
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams, GBFVBootstrappingSetup,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, SetGBFVInfos,
+        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, SetGBFVInfos,
     },
+    numerics::negacyclic_mul,
     oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
@@ -269,6 +270,16 @@ impl Host {
 /// pin is a floor.
 pub(crate) const WORST_CASE_FLOOR_BITS: f64 = 2.0;
 
+/// `t^2 (1 + X + X^2)` at degree `n`, `n >= 4` a power of two at least the degree of `t`: the
+/// square times the cyclotomic unit `(1 - X^3) / (1 - X)`, a generator of `(t^2)` other than
+/// `t^2`, in the subring of degree `n`.
+pub(crate) fn square_times_unit(t: &GBFVPlaintextModulus, n: usize) -> GBFVPlaintextModulus {
+    let mut unit: Vec<IBig> = vec![IBig::ZERO; n];
+    unit[..3].fill(IBig::ONE);
+    GBFVPlaintextModulus::from_coeffs(negacyclic_mul(&unit, t.square().expect("t^2").ptxt_mod()))
+        .expect("valid plaintext modulus")
+}
+
 /// A bootstrapping of the tests at a parameter set of [`crate::presets`]: its moduli, setup prepared
 /// for the ciphertexts of the set, keys and secret.
 pub(crate) struct TestBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> {
@@ -293,13 +304,24 @@ where
     /// The moduli, setup, layouts and setup prepared on the full schedule of `variant` on the
     /// parameter set `preset`, with neither keys nor secret.
     pub(crate) fn without_keys(module: &Module<BE>, preset: &GBFVBootstrappingPreset, variant: GBFVBootstrappingVariant) -> Self {
+        Self::without_keys_with_moduli(module, preset, variant, module.bootstrapping_moduli(preset))
+    }
+
+    /// [`Self::without_keys`] on the moduli `moduli` of the set's `t`, for instance with another
+    /// generator of `(t^2)`.
+    pub(crate) fn without_keys_with_moduli(
+        module: &Module<BE>,
+        preset: &GBFVBootstrappingPreset,
+        variant: GBFVBootstrappingVariant,
+        moduli: Arc<GBFVBootstrappingModuli<BE>>,
+    ) -> Self {
         assert_eq!(
             module.n(),
             1 << preset.log_n(),
             "{}: the module degree of the set",
             preset.name()
         );
-        let moduli: Arc<GBFVBootstrappingModuli<BE>> = module.bootstrapping_moduli(preset);
+        assert_eq!(*moduli.t(), preset.ptxt_mod(), "{}: the moduli of the set's t", preset.name());
         let setup: GBFVBootstrappingSetup<BE> = module.bootstrapping_setup(&moduli, preset.params(variant)).unwrap();
         let layout: GLWELayout = preset.layout();
         let levels: GBFVBootstrappingLevels = setup.full_levels(layout.k, preset.sparse_k());

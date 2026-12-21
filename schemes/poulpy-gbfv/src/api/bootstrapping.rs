@@ -33,9 +33,11 @@ use crate::{
 ///    `p m + e` under `p^2`, `e` the small rounding error of the sparse secret;
 /// 4. the scaled trace onto the subring of the slots ([`GBFVScaledTraceOps`](crate::api::GBFVScaledTraceOps)),
 ///    whose factor `n / nb_slots` the post-multiplier compensates;
-/// 5. the CoeffToSlot stages, `beta^2` folded into the last, or without any the product by `beta^2`
+/// 5. the CoeffToSlot stages, `beta_sq = p^2 / t_sq` folded into the last, or without any the
+///    product by `beta_sq`, `t_sq` the generator of `(t^2)` of the setup's moduli
+///    ([`GBFVBootstrappingModuli::t_square`](crate::layouts::GBFVBootstrappingModuli::t_square))
 ///    ([`cts_multiplier`](GBFVBootstrappingSetupPrepared::cts_multiplier));
-/// 6. the switch to `t^2`;
+/// 6. the switch to `t_sq`;
 /// 7. the evaluation of the lowest digit removal polynomial, times the post-multiplier, which
 ///    removes `e`;
 /// 8. the switch to `p`, the deferred SlotToCoeff stages and the switch to `t`.

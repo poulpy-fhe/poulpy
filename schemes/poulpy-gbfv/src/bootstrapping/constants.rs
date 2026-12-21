@@ -1,11 +1,13 @@
-//! The constants of ring and field bootstrapping, computed on the host: `beta`, its square and
-//! the multipliers folded into the maps and the polynomials.
+//! The constants of ring and field bootstrapping, computed on the host: `beta`, its analogue
+//! `beta_sq` for a generator of `(t^2)` and the multipliers folded into the maps and the
+//! polynomials.
 //!
 //! For a plaintext modulus `t` that is a prime of degree one of characteristic `p`, `beta = p / t`
-//! is a ring element. The constants live in the smallest subring holding `t`, of degree `n_t`,
-//! and stand for their embedding `X -> X^(N / n_t)`: the embedding commutes with the reduction
-//! modulo `X^n_t + 1` and with the inversion modulo `t` over `F_p[X]`, so they are the
-//! constants of the whole ring. Their use:
+//! is a ring element, and so is `beta_sq = p^2 / t_sq` for a generator `t_sq` of the ideal
+//! `(t^2)`. The constants live in the smallest subring holding the moduli they are built from, of
+//! degree `n_t` (or the larger of the degrees of `t` and `t_sq`), and stand for their embedding
+//! `X -> X^(N / n_t)`: the embedding commutes with the reduction modulo `X^n_t + 1` and with the
+//! inversion modulo `t` over `F_p[X]`, so they are the constants of the whole ring. Their use:
 //! - field bootstrapping folds [`field_multiplier`] into the first SlotToCoeff stage and
 //!   [`beta`] into the last CoeffToSlot stage, and evaluates the lookup table polynomial at the
 //!   scale [`field_scale`];
@@ -17,7 +19,7 @@ use dashu_int::{IBig, UBig};
 
 use crate::{
     layouts::GBFVPlaintextModulus,
-    numerics::{is_prime, negacyclic_mul, poly_inverse_mod, poly_reduced, poly_scaled},
+    numerics::{is_prime, poly_inverse_mod, poly_reduced, poly_scaled},
 };
 
 /// `beta = p / t`, `p` the characteristic of `t`, in the subring of `t`, of degree `t.n()`:
@@ -34,14 +36,22 @@ pub(crate) fn beta(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
     Ok(t.numerator().iter().map(|c| p.clone() * c / &characteristic).collect())
 }
 
-/// `beta^2` modulo `X^n_t + 1`, in the subring of `t`.
+/// `beta_sq = p^2 / t_sq`, `p` the characteristic of `t` and `t_sq` a generator of the ideal
+/// `(t^2)`, in the subring of `t_sq`: the numerator of `1 / t_sq = numerator / p^2`. For
+/// `t_sq = t^2` it is `beta^2`.
 ///
 /// # Errors
 ///
-/// As [`beta`].
-pub(crate) fn beta_square(t: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
-    let beta: Vec<IBig> = beta(t)?;
-    Ok(negacyclic_mul(&beta, &beta))
+/// As [`beta`], and when the characteristic of `t_sq` is not `p^2`. That `t_sq` generates `(t^2)`
+/// is the caller's to ensure, as
+/// [`GBFVBootstrappingModuli`](crate::layouts::GBFVBootstrappingModuli) does.
+pub(crate) fn beta_square(t: &GBFVPlaintextModulus, t_square: &GBFVPlaintextModulus) -> Result<Vec<IBig>> {
+    let p: &UBig = prime_characteristic(t)?;
+    ensure!(
+        *t_square.characteristic() == p * p,
+        "bootstrapping constants: t_square must have characteristic p^2"
+    );
+    Ok(t_square.numerator().to_vec())
 }
 
 /// The scale of the lookup table polynomial of field bootstrapping: `floor(p / aux)`, which maps
@@ -82,19 +92,30 @@ pub(crate) fn field_multiplier(
 }
 
 /// The post-multiplier of ring bootstrapping, the factor of every coefficient of its lowest
-/// digit removal polynomial: `(beta^2 mod t)^-1 (n / nb_slots)`, the inverse taken modulo `t`
-/// over `F_p[X]` with its coefficients in `[0, p)` (`1` for an integer `t`), `beta^2` as
-/// [`beta_square`] gives it, and `n / nb_slots` as for [`field_multiplier`]. In the subring of
-/// `t`.
+/// digit removal polynomial: `(beta_sq mod t)^-1 (n / nb_slots)`, the inverse taken modulo `t`
+/// over `F_p[X]` with its coefficients in `[0, p)` (`1` for an integer `t`), `beta_sq` as
+/// [`beta_square`] gives it for the generator `t_square` of `(t^2)`, and `n / nb_slots` as for
+/// [`field_multiplier`]. In the larger of the subrings of `t` and `t_square`.
 ///
 /// # Errors
 ///
-/// As [`beta`], when `n` and `nb_slots` are not powers of two with `nb_slots <= n` or `t` does
-/// not live in the ring of degree `n`, and when `beta^2` is not invertible modulo `t`.
-pub(crate) fn ring_post_multiplier(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize) -> Result<Vec<IBig>> {
+/// As [`beta_square`], when `n` and `nb_slots` are not powers of two with `nb_slots <= n` or `t`
+/// or `t_square` does not live in the ring of degree `n`, and when `beta_sq` is not invertible
+/// modulo `t`.
+pub(crate) fn ring_post_multiplier(
+    t: &GBFVPlaintextModulus,
+    t_square: &GBFVPlaintextModulus,
+    n: usize,
+    nb_slots: usize,
+) -> Result<Vec<IBig>> {
     let factor: UBig = trace_factor(t, n, nb_slots)?;
-    let inverse: Vec<UBig> = inverse_mod_t(t, &beta_square(t)?)?;
-    Ok(poly_scaled(&inverse, &factor, t.n()))
+    ensure!(
+        t_square.n() <= n,
+        "bootstrapping constants: t_square must live in the ring of degree n"
+    );
+    let beta_square: Vec<IBig> = beta_square(t, t_square)?;
+    let inverse: Vec<UBig> = inverse_mod_t(t, &beta_square)?;
+    Ok(poly_scaled(&inverse, &factor, beta_square.len().max(t.n())))
 }
 
 /// The prime characteristic `p` of `t`, refusing a `t` that is not a prime of degree one.
@@ -122,15 +143,38 @@ fn trace_factor(t: &GBFVPlaintextModulus, n: usize, nb_slots: usize) -> Result<U
 }
 
 /// The inverse of `a` modulo `t` over `F_p[X]`, `p` the characteristic of `t`, its coefficients
-/// in `[0, p)`; `[1]` for an integer `t`, whose multipliers are the factors alone.
+/// in `[0, p)`, at the larger `n` of the degrees of `a` and `t`, the one of smaller degree
+/// standing for its embedding.
+///
+/// For an integer `t = p` the plaintext ring is `F_p[X] / (X^n + 1)`, so the inverse is taken
+/// modulo `X^n + 1`: `[1]` for `a = 1`, the `beta` and `beta_sq` of `t^2`, whose multipliers are
+/// then the factors alone.
 fn inverse_mod_t(t: &GBFVPlaintextModulus, a: &[IBig]) -> Result<Vec<UBig>> {
-    if t.ptxt_mod()[1..].iter().all(|c| *c == IBig::ZERO) {
-        return Ok(vec![UBig::ONE]);
-    }
     let p: &UBig = t.characteristic();
-    let modulus: Vec<UBig> = poly_reduced(t.ptxt_mod(), p);
-    poly_inverse_mod(&poly_reduced(a, p), &modulus, p)
-        .ok_or_else(|| anyhow::anyhow!("bootstrapping constants: beta is not invertible modulo t"))
+    let n: usize = a.len().max(t.n());
+    let a: Vec<UBig> = poly_reduced(&embedded(a, n), p);
+    let modulus: Vec<UBig> = if t.ptxt_mod()[1..].iter().all(|c| *c == IBig::ZERO) {
+        if a == [UBig::ONE] {
+            return Ok(vec![UBig::ONE]);
+        }
+        let mut cyclotomic: Vec<UBig> = vec![UBig::ZERO; n + 1];
+        cyclotomic[0] = UBig::ONE;
+        cyclotomic[n] = UBig::ONE;
+        cyclotomic
+    } else {
+        poly_reduced(&embedded(t.ptxt_mod(), n), p)
+    };
+    poly_inverse_mod(&a, &modulus, p).ok_or_else(|| anyhow::anyhow!("bootstrapping constants: beta is not invertible modulo t"))
+}
+
+/// `a(X^(n / a.len()))`, `a` of a power-of-two degree dividing `n`: its embedding at degree `n`.
+fn embedded(a: &[IBig], n: usize) -> Vec<IBig> {
+    let stride: usize = n / a.len();
+    let mut res: Vec<IBig> = vec![IBig::ZERO; n];
+    for (i, c) in a.iter().enumerate() {
+        res[i * stride] = c.clone();
+    }
+    res
 }
 
 #[cfg(test)]
@@ -138,7 +182,7 @@ mod tests {
     use super::*;
     use dashu_int::ops::RemEuclid;
 
-    use crate::numerics::{inverse_mod_p, poly_div_rem, poly_mul};
+    use crate::numerics::{inverse_mod_p, negacyclic_mul, poly_div_rem, poly_mul};
 
     fn ints(coeffs: &[i64]) -> Vec<IBig> {
         coeffs.iter().map(|&c| IBig::from(c)).collect()
@@ -190,7 +234,7 @@ mod tests {
             assert_eq!(product[0], p, "t={:?}", t.ptxt_mod());
             assert!(product[1..].iter().all(|c| *c == IBig::ZERO), "t={:?}", t.ptxt_mod());
             let b: Vec<IBig> = beta(&t).unwrap();
-            assert_eq!(beta_square(&t).unwrap(), negacyclic_mul(&b, &b));
+            assert_eq!(beta_square(&t, &t.square().unwrap()).unwrap(), negacyclic_mul(&b, &b));
         }
         // BFV: `beta = p / p = 1`.
         assert_eq!(beta(&moduli()[2]).unwrap(), ints(&[1]));
@@ -218,8 +262,9 @@ mod tests {
                 congruent_in_ring(&t, &beta, &multiplier, &want),
                 "{context}: multiplier in the ring"
             );
-            let post: Vec<IBig> = ring_post_multiplier(&t, n, nb_slots).unwrap();
-            let beta_square: Vec<IBig> = beta_square(&t).unwrap();
+            let square: GBFVPlaintextModulus = t.square().unwrap();
+            let post: Vec<IBig> = ring_post_multiplier(&t, &square, n, nb_slots).unwrap();
+            let beta_square: Vec<IBig> = beta_square(&t, &square).unwrap();
             let want_mod_p: Vec<UBig> = poly_reduced(std::slice::from_ref(&factor), t.characteristic());
             assert_eq!(mul_mod_t(&t, &beta_square, &post), want_mod_p, "{context}: post-multiplier");
             assert!(
@@ -243,7 +288,7 @@ mod tests {
         };
         let beta_at_two: UBig = at_two(&beta(&t).unwrap());
         let inverse: UBig = inverse_mod_p(&beta_at_two, &p);
-        let post: Vec<IBig> = ring_post_multiplier(&t, 512, 32).unwrap();
+        let post: Vec<IBig> = ring_post_multiplier(&t, &t.square().unwrap(), 512, 32).unwrap();
         let mut want: Vec<IBig> = vec![IBig::ZERO; 16];
         want[0] = IBig::from(&inverse * &inverse % &p * UBig::from(16u8));
         assert_eq!(post, want);
@@ -253,11 +298,55 @@ mod tests {
     fn integer_modulus_takes_unit_inverses() {
         // BFV, `t = p`: the inverses are 1, so the multipliers are the factors alone.
         let t: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[65_537]).unwrap();
-        assert_eq!(ring_post_multiplier(&t, 64, 8).unwrap(), ints(&[8]));
+        assert_eq!(ring_post_multiplier(&t, &t.square().unwrap(), 64, 8).unwrap(), ints(&[8]));
         assert_eq!(
             field_multiplier(&t, 64, 8, &UBig::from(4u8)).unwrap(),
             vec![IBig::from(8 * (65_537 / 4))]
         );
+    }
+
+    /// `t^2 (1 + X + X^2)`, the square times the cyclotomic unit `(1 - X^3) / (1 - X)`, at degree
+    /// `n`: a generator of `(t^2)` other than `t^2`.
+    fn square_times_unit(t: &GBFVPlaintextModulus, n: usize) -> GBFVPlaintextModulus {
+        let mut unit: Vec<IBig> = vec![IBig::ZERO; n];
+        unit[..3].fill(IBig::ONE);
+        GBFVPlaintextModulus::from_coeffs(negacyclic_mul(&unit, t.square().unwrap().ptxt_mod())).unwrap()
+    }
+
+    #[test]
+    fn constants_of_other_generators_of_the_square() {
+        let n: usize = 512;
+        for t in moduli() {
+            // In the subring of `t` (degree 4 at least, which the unit needs) and in a larger one.
+            for degree in [t.n().max(4), 4 * t.n().max(4)] {
+                let t_square: GBFVPlaintextModulus = square_times_unit(&t, degree);
+                assert!(t_square.generates_same_ideal(&t.square().unwrap()));
+                let context: String = format!("t={:?}, degree={degree}", t.ptxt_mod());
+                let p: IBig = IBig::from(t.characteristic().clone());
+
+                // `beta_sq t_sq = p^2`, in the subring of `t_sq`.
+                let beta_square: Vec<IBig> = beta_square(&t, &t_square).unwrap();
+                assert_eq!(beta_square.len(), t_square.n(), "{context}: in the subring of t_sq");
+                let product: Vec<IBig> = negacyclic_mul(&beta_square, t_square.ptxt_mod());
+                assert_eq!(product[0], &p * &p, "{context}: beta_sq t_sq");
+                assert!(product[1..].iter().all(|c| *c == IBig::ZERO), "{context}: beta_sq t_sq");
+
+                // `beta_sq post_multiplier = n / nb_slots` in the plaintext ring of `t`, at the
+                // larger of the degrees.
+                let nb_slots: usize = 32;
+                let factor: IBig = IBig::from(n / nb_slots);
+                let post: Vec<IBig> = ring_post_multiplier(&t, &t_square, n, nb_slots).unwrap();
+                assert_eq!(
+                    post.len(),
+                    t_square.n().max(t.n()),
+                    "{context}: degree of the post-multiplier"
+                );
+                assert!(
+                    congruent_in_ring(&t, &beta_square, &post, &factor),
+                    "{context}: post-multiplier in the ring"
+                );
+            }
+        }
     }
 
     #[test]
@@ -267,18 +356,33 @@ mod tests {
         let product: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[3, -2, 0, -2]).unwrap();
         let prime: &str = "bootstrapping constants: the plaintext modulus must be a prime of degree one";
         assert_eq!(error(beta(&product)), prime);
-        assert_eq!(error(ring_post_multiplier(&product, 64, 8)), prime);
+        assert_eq!(
+            error(ring_post_multiplier(&product, &product.square().unwrap(), 64, 8)),
+            prime
+        );
+        assert_eq!(error(beta_square(&product, &product.square().unwrap())), prime);
         // `1649 = 17 * 97` is an integer of norm 1649 but not prime.
         assert_eq!(error(beta(&GBFVPlaintextModulus::new(&[1649]).unwrap())), prime);
 
         let t: GBFVPlaintextModulus = binomial_modulus();
         let shape: &str =
             "bootstrapping constants: the degree and the number of slots must be powers of two, the slots at most the degree";
-        assert_eq!(error(ring_post_multiplier(&t, 48, 8)), shape);
-        assert_eq!(error(ring_post_multiplier(&t, 64, 128)), shape);
+        let square: GBFVPlaintextModulus = t.square().unwrap();
+        assert_eq!(error(ring_post_multiplier(&t, &square, 48, 8)), shape);
+        assert_eq!(error(ring_post_multiplier(&t, &square, 64, 128)), shape);
         assert_eq!(
-            error(ring_post_multiplier(&t, 8, 4)),
+            error(ring_post_multiplier(&t, &square, 8, 4)),
             "bootstrapping constants: the plaintext modulus must live in the ring of degree n"
+        );
+        // A generator of `(t^2)` in the ring of degree 64, above `n = 32`.
+        assert_eq!(
+            error(ring_post_multiplier(&t, &square_times_unit(&t, 64), 32, 4)),
+            "bootstrapping constants: t_square must live in the ring of degree n"
+        );
+        // `t` itself has characteristic `p`, not `p^2`.
+        assert_eq!(
+            error(beta_square(&t, &t)),
+            "bootstrapping constants: t_square must have characteristic p^2"
         );
         let aux: &str = "bootstrapping constants: the auxiliary modulus must be in 2..=p";
         assert_eq!(error(field_multiplier(&t, 512, 32, &UBig::ONE)), aux);

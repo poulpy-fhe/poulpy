@@ -16,7 +16,8 @@ use crate::{
 pub enum GBFVBootstrappingModulus {
     /// The GBFV modulus `t`.
     T,
-    /// Its square `t^2`.
+    /// A generator of the square `(t^2)` of the ideal of `t`: `t^2` itself, or the generator
+    /// the user gave ([`GBFVBootstrappingModuli::with_t_square`]).
     TSquare,
     /// The BFV modulus `p`, the characteristic of `t`.
     P,
@@ -25,18 +26,24 @@ pub enum GBFVBootstrappingModulus {
 }
 
 impl GBFVBootstrappingModulus {
-    /// The four moduli, in the order `t`, `t^2`, `p`, `p^2`.
+    /// The four moduli, in the order `t`, `t_sq`, `p`, `p^2`.
     pub const ALL: [Self; 4] = [Self::T, Self::TSquare, Self::P, Self::PSquare];
 }
 
 /// The plaintext moduli bootstrapping switches between, with the one batch encoder they share:
-/// the GBFV modulus `t`, its square `t^2`, and the BFV moduli `p` and `p^2`, `p` the prime
-/// characteristic of `t`. Ring bootstrapping uses all four, field bootstrapping `t` and `p`.
+/// the GBFV modulus `t`, a generator `t_sq` of the ideal `(t^2)`, and the BFV moduli `p` and
+/// `p^2`, `p` the prime characteristic of `t`. Ring bootstrapping uses all four, field
+/// bootstrapping `t` and `p`.
+///
+/// `t_sq` is `t^2` ([`Self::new`]) or a generator the user gives ([`Self::with_t_square`]),
+/// typically a short one: any generator `u t^2`, `u` a unit, defines the same plaintext ring
+/// and slots, while the noise of the operations under it grows with its size. Everything
+/// built from the moduli reads `t_sq` from them.
 ///
 /// The encoder is built from `t`, so its root of unity is a root of `t`, and the other three
-/// moduli are derived from `t` and the encoder: each vanishes at that root modulo its
-/// characteristic (`p`, `p^2`, `p` and `p^2`), so their slots line up and all four encode with
-/// [`Self::encoder`] (see [`GBFVBatchEncoder::supports`]).
+/// moduli vanish at that root modulo their characteristic (`p`, `p^2`, `p` and `p^2`), so their
+/// slots line up and all four encode with [`Self::encoder`] (see
+/// [`GBFVBatchEncoder::supports`]).
 ///
 /// A ciphertext under one of them records its identifier, which [`Self::find`] maps back to it.
 pub struct GBFVBootstrappingModuli<BE: GBFVEncodingImpl> {
@@ -61,7 +68,7 @@ impl<BE: GBFVEncodingImpl> fmt::Debug for GBFVBootstrappingModuli<BE> {
 impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
     /// Builds the batch encoder of `ptxt_mod` with the maximum Hensel lifting exponent
     /// `max_hensel_exponent` and the maximum ring degree `n = 2^log_n`, as
-    /// [`GBFVBatchEncoder::new`] does, and derives `t^2`
+    /// [`GBFVBatchEncoder::new`] does, and derives `t_sq = t^2`
     /// ([`GBFVPlaintextModulus::square`]), `p` and `p^2`
     /// ([`GBFVBatchEncoder::characteristic_modulus`]).
     ///
@@ -70,6 +77,35 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
     /// When `max_hensel_exponent` is below `2`, which the moduli of characteristic `p^2` need,
     /// and when [`GBFVBatchEncoder::new`] refuses the parameters.
     pub fn new(module: &Module<BE>, ptxt_mod: &GBFVPlaintextModulus, max_hensel_exponent: usize, log_n: usize) -> Result<Self> {
+        Self::build(module, ptxt_mod, None, max_hensel_exponent, log_n)
+    }
+
+    /// [`Self::new`] with the generator `t_square` of the ideal `(t^2)` in place of `t^2`, for
+    /// instance a short one, found offline, which keeps the noise of the operations under it
+    /// smaller. It lives in any subring of degree at most `n`, not necessarily that of `t`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`], and when `t_square` does not generate the ideal `(t^2)`
+    /// ([`GBFVPlaintextModulus::generates_same_ideal`]) or lives in a ring of degree above `n`,
+    /// so that the encoder does not support it.
+    pub fn with_t_square(
+        module: &Module<BE>,
+        ptxt_mod: &GBFVPlaintextModulus,
+        t_square: &GBFVPlaintextModulus,
+        max_hensel_exponent: usize,
+        log_n: usize,
+    ) -> Result<Self> {
+        Self::build(module, ptxt_mod, Some(t_square), max_hensel_exponent, log_n)
+    }
+
+    fn build(
+        module: &Module<BE>,
+        ptxt_mod: &GBFVPlaintextModulus,
+        t_square: Option<&GBFVPlaintextModulus>,
+        max_hensel_exponent: usize,
+        log_n: usize,
+    ) -> Result<Self> {
         ensure!(
             max_hensel_exponent >= 2,
             "bootstrapping moduli: the hensel lifting exponent must be at least 2"
@@ -80,7 +116,21 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
         // guaranteed to pick the same root (one built from `p`, at which every root vanishes,
         // would take `w_0` itself instead of the root of `t`).
         let encoder: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, ptxt_mod, max_hensel_exponent, log_n)?;
-        let t_square: GBFVPlaintextModulus = ptxt_mod.square()?;
+        let square: GBFVPlaintextModulus = ptxt_mod.square()?;
+        let t_square: GBFVPlaintextModulus = match t_square {
+            None => square,
+            Some(t_square) => {
+                ensure!(
+                    t_square.generates_same_ideal(&square),
+                    "bootstrapping moduli: t_square must generate the ideal of t^2"
+                );
+                ensure!(
+                    encoder.supports(t_square),
+                    "bootstrapping moduli: t_square must live in the ring of the encoder"
+                );
+                t_square.clone()
+            }
+        };
         let p: GBFVPlaintextModulus = encoder.characteristic_modulus(1)?;
         let p_square: GBFVPlaintextModulus = encoder.characteristic_modulus(2)?;
         debug_assert!(
@@ -106,7 +156,8 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingModuli<BE> {
         &self.t
     }
 
-    /// The square `t^2`, of characteristic `p^2`.
+    /// The generator `t_sq` of the ideal `(t^2)`, of characteristic `p^2`: `t^2` or the one
+    /// given to [`Self::with_t_square`].
     pub fn t_square(&self) -> &GBFVPlaintextModulus {
         &self.t_square
     }

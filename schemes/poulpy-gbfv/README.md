@@ -11,8 +11,9 @@ The crate currently exposes:
   together with its inverse `numerator / characteristic` in lowest terms;
 - `GBFVBatchEncoder<BE>`: the root of unity modulo `p^e` shared by the plaintext
   moduli over one prime `p`, and the backend's plans for every degree;
-- `GBFVBootstrappingModuli<BE>`: the moduli `t`, `t^2`, `p` and `p^2` that bootstrapping
-  switches between, with the one batch encoder of `t` they share;
+- `GBFVBootstrappingModuli<BE>`: the moduli `t`, a generator `t_sq` of `(t^2)` (`t^2`
+  itself, or a short one the user gives), `p` and `p^2` that bootstrapping switches between,
+  with the one batch encoder of `t` they share;
 - `GBFVBootstrappingSetup<BE>`: the precomputed material of ring or field bootstrapping
   without the keys (the SlotToCoeff and CoeffToSlot stages with their constants folded in,
   the polynomial of the digit extraction, the Galois elements of the keys), and

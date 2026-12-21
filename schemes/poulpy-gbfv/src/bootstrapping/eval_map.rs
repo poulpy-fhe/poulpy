@@ -61,11 +61,12 @@ pub(crate) fn group_factors(factors: &[GBFVSparseMatrix], decomposition: &[usize
 /// can flatten the constants of the stage modulo it, which keeps their coefficients, and the
 /// noise they add, small.
 ///
-/// `base` is the modulus of the input of the first factor, `t`, or `t^2` for the lifted maps of
-/// ring bootstrapping, and `all_slots` the modulus once the information fills every slot, `p`,
-/// or `p^2` when lifting. With `F` factors, of which the first `log2(nb_slots)` (in SlotToCoeff
-/// order) keep the information in place and the other `nb_perm` are permutation factors that
-/// each spread it to twice as many slots, the modulus of the input of factor `i` is:
+/// `base` is the modulus of the input of the first factor, `t`, or a generator `t_sq` of
+/// `(t^2)` for the lifted maps of ring bootstrapping, and `all_slots` the modulus once the
+/// information fills every slot, `p`, or `p^2` when lifting. With `F` factors, of which the
+/// first `log2(nb_slots)` (in SlotToCoeff order) keep the information in place and the other
+/// `nb_perm` are permutation factors that each spread it to twice as many slots, the modulus of
+/// the input of factor `i` is:
 /// - `base` for `i <= log2(nb_slots)`;
 /// - `d_(log2(nb_slots) + j) = d sigma_r(d)`, `d` the previous entry, for `1 <= j < nb_perm`, `r`
 ///   the inverse of `5^(2^(nb_perm - 1 - j))` modulo `2 dim`, the rotation of the permutation,

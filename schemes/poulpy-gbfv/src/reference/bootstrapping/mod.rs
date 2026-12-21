@@ -74,8 +74,8 @@ pub trait GBFVBootstrappingReference<BE: GBFVEncodingImpl<ZnxWord = i64>> {
     /// ([`GBFVBootstrappingModuli::switch_ptxt_mod`](crate::layouts::GBFVBootstrappingModuli::switch_ptxt_mod)),
     /// the linear transformations of the leading SlotToCoeff stages (or, for a field setup without
     /// any, the product by its multiplier), the mod raise to `p^2` (ring) or `p` (field), the
-    /// scaled trace in place, the CoeffToSlot stages (or the product by `beta^2`, `beta` for a
-    /// field setup, without any), the switch to `t^2` (ring) or `t` (field), the modulus switch to
+    /// scaled trace in place, the CoeffToSlot stages (or the product by `beta_sq`, `beta` for a
+    /// field setup, without any), the switch to `t_sq` (ring) or `t` (field), the modulus switch to
     /// `poly_k` when the precision differs, the polynomial evaluation and, for a ring setup, the
     /// switch to `p`, the deferred SlotToCoeff stages and the switch to `t`, each step written at
     /// its precision of the schedule and the last one into `res`. The steps alternate between two
@@ -121,7 +121,7 @@ pub(crate) enum GBFVBootstrapPoint {
     ModRaiseInput,
     /// The output of the CoeffToSlot stage of this index, under the modulus of the mod raise.
     CoeffToSlot(usize),
-    /// The input of the polynomial, at its precision and under its modulus, `t^2` or `t`.
+    /// The input of the polynomial, at its precision and under its modulus, `t_sq` or `t`.
     PolynomialInput,
     /// The output of the deferred SlotToCoeff stage of this index, under `p`: for the last one,
     /// the destination before its switch to `t`.

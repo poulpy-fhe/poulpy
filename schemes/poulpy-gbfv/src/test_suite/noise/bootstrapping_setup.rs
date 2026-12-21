@@ -161,7 +161,11 @@ where
 
             let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
             let (stc_first, cts_last, cts_moduli) = match &variant {
-                GBFVBootstrappingVariant::Ring { .. } => (None, beta_square(t).unwrap(), (moduli.t_square(), moduli.p_square())),
+                GBFVBootstrappingVariant::Ring { .. } => (
+                    None,
+                    beta_square(t, moduli.t_square()).unwrap(),
+                    (moduli.t_square(), moduli.p_square()),
+                ),
                 GBFVBootstrappingVariant::Field { lut, .. } => (
                     Some(field_multiplier(t, dim, nb_slots, &UBig::from(lut.len())).unwrap()),
                     beta(t).unwrap(),
@@ -210,7 +214,7 @@ where
                     assert_eq!(polynomial.coeffs(), Host::centered(&f, &(&p * &p)).as_slice(), "{context}");
                     assert_eq!(
                         polynomial.el(),
-                        Some(ring_post_multiplier(t, dim, nb_slots).unwrap().as_slice()),
+                        Some(ring_post_multiplier(t, moduli.t_square(), dim, nb_slots).unwrap().as_slice()),
                         "{context}"
                     );
                     assert_eq!(polynomial.parity(), Parity::Odd, "{context}");
@@ -320,7 +324,10 @@ where
         match &variant {
             GBFVBootstrappingVariant::Ring { .. } => {
                 assert_eq!(setup.stc_multiplier(), None);
-                assert_eq!(setup.cts_multiplier(), Some(beta_square(t).unwrap().as_slice()));
+                assert_eq!(
+                    setup.cts_multiplier(),
+                    Some(beta_square(t, moduli.t_square()).unwrap().as_slice())
+                );
             }
             GBFVBootstrappingVariant::Field { .. } => {
                 let multiplier: Vec<IBig> = field_multiplier(t, dim, 1, &UBig::from(lut.len())).unwrap();
