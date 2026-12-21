@@ -728,24 +728,21 @@ pub unsafe trait LWEKeyEncryptionImpl: Backend {
         R: GGLWEToBackendMut<Self> + GGLWEInfos;
 }
 
-/// Selects the HAL-based encryption algorithms and the same-layer derived defaults.
-/// Inside a custom implementation, `(@other $be, $ring)` forwards every required method except
-/// `glwe_encrypt_sk`, `glwe_encrypt_zero_sk`, `glwe_encrypt_sk_with_mask` and their two scratch queries.
-///
-/// Implement `EncryptionImpl` directly to replace individual operations; unchanged
-/// primitive methods may call their corresponding `*Reference` helper.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_encryption_reference_full {
-    ($be:ty) => {
-        $crate::impl_encryption_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_encryption_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::EncryptionImpl<$ring> for $be {
-            $crate::impl_encryption_reference_full!(@other $be, $ring);
-            $crate::impl_encryption_reference_full!(@glwe_sk $be, $ring);
+crate::reference_family! {
+    /// Selects the HAL-based encryption algorithms and the same-layer derived defaults.
+    /// Inside a custom implementation, `(@other $be, $ring)` forwards every required method except
+    /// `glwe_encrypt_sk`, `glwe_encrypt_zero_sk`, `glwe_encrypt_sk_with_mask` and their two scratch queries.
+    ///
+    /// Implement `EncryptionImpl` directly to replace individual operations; unchanged
+    /// primitive methods may call their corresponding `*Reference` helper.
+    ///
+    /// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
+    crate::impl_encryption_reference_full<Rg>
+    [+ crate::oep::ReferenceProducts<Rg> + crate::oep::SecretImpl<Rg> + poulpy_hal::oep::HalSvpImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::EncryptionImpl<$ring> for $be {
+            $crate::oep::impl_encryption_reference_full!(@other $be, $ring);
+            $crate::oep::impl_encryption_reference_full!(@glwe_sk $be, $ring);
         }
     };
     (@other $be:ty, $ring:ty) => {
@@ -862,7 +859,7 @@ macro_rules! impl_encryption_reference_full {
             <::poulpy_hal::layouts::Module<$be> as $crate::reference::encryption::GLWEFillReference<$be, $ring>>::glwe_fill_from_source_reference::<R>(module, res, source)
         }
 
-    $crate::impl_encryption_reference_full!(@public_and_gadget $be, $ring);
+    $crate::oep::impl_encryption_reference_full!(@public_and_gadget $be, $ring);
     };
     (@glwe_sk $be:ty, $ring:ty) => {
     fn glwe_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
@@ -1101,11 +1098,15 @@ macro_rules! impl_encryption_reference_full {
     };
 }
 
-/// Selects the HAL-based encryption algorithms of the LWE keys.
-#[macro_export]
-macro_rules! impl_lwe_key_encryption_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::LWEKeyEncryptionImpl for $be {
+crate::reference_family! {
+    /// Selects the HAL-based encryption algorithms of the LWE keys.
+    impl_lwe_key_encryption_reference_full
+    [
+        <ZnxWord = i64> + poulpy_hal::oep::HalScalarZnxImpl + poulpy_hal::oep::HalSvpImpl + poulpy_hal::oep::HalVmpImpl
+        + poulpy_hal::oep::HalVecZnxImpl
+    ]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::LWEKeyEncryptionImpl for $be {
             fn glwe_to_lwe_key_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
             where
                 A: $crate::layouts::GGLWEInfos,

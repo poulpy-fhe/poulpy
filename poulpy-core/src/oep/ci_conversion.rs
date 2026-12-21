@@ -145,11 +145,15 @@ pub unsafe trait GLWECIConversionImpl: HalVecZnxImpl + EncryptionImpl + Preparat
     }
 }
 
-/// Selects the portable HAL algorithms for the conjugate-invariant maps.
-#[macro_export]
-macro_rules! impl_glwe_ci_conversion_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::GLWECIConversionImpl for $be {
+crate::reference_family! {
+    /// Selects the portable HAL algorithms for the conjugate-invariant maps.
+    impl_glwe_ci_conversion_reference_full
+    [
+        <ZnxWord = i64> + crate::oep::EncryptionImpl + crate::oep::PreparationImpl + poulpy_hal::oep::HalScalarZnxCIImpl
+        + poulpy_hal::oep::HalVecZnxImpl + poulpy_hal::oep::HalVecZnxImpl<poulpy_hal::layouts::ConjugateInvariant>
+    ]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWECIConversionImpl for $be {
             fn glwe_ci_embed<R, A>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, a: &A)
             where
                 R: $crate::layouts::GLWEToBackendMut<$be> + $crate::layouts::GLWEInfos,

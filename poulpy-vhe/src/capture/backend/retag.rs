@@ -1,4 +1,4 @@
-//! Views of [`Capturing<B>`] as views of `B` with the same storage and shape.
+//! Views between [`Capturing<B>`] and `B` with the same storage and shape.
 //! Each view can be rebuilt on any window of its vector.
 
 use super::Capturing;
@@ -46,14 +46,14 @@ pub(super) fn witness<B: Backend + 'static, Rg: Ring>(
 }
 
 /// The vector in the transform domain `a` of [`Capturing<B>`], as `B` reads it.
-pub(super) fn dft_ref<'a, B: Backend + 'static, Rg: Ring>(
+pub fn dft_ref<'a, B: Backend + 'static, Rg: Ring>(
     a: &'a VecZnxDftBackendRef<'_, Capturing<B>, Rg>,
 ) -> VecZnxDftBackendRef<'a, B, Rg> {
     VecZnxDft::from_shape(B::view_ref(a.data()), a.shape())
 }
 
 /// The vector in the transform domain `a` of [`Capturing<B>`], as `B` writes it.
-pub(super) fn dft_mut<'a, B: Backend + 'static, Rg: Ring>(
+pub fn dft_mut<'a, B: Backend + 'static, Rg: Ring>(
     a: &'a mut VecZnxDftBackendMut<'_, Capturing<B>, Rg>,
 ) -> VecZnxDftBackendMut<'a, B, Rg> {
     let shape = a.shape();
@@ -76,7 +76,7 @@ pub(super) fn svp_mut<'a, B: Backend + 'static, Rg: Ring>(
 }
 
 /// The prepared matrix `a` of [`Capturing<B>`], as `B` reads it.
-pub(super) fn vmp_ref<'a, B: Backend + 'static, Rg: Ring>(
+pub fn vmp_ref<'a, B: Backend + 'static, Rg: Ring>(
     a: &'a VmpPMatBackendRef<'_, Capturing<B>, Rg>,
 ) -> VmpPMatBackendRef<'a, B, Rg> {
     VmpPMat::from_data(
@@ -138,6 +138,30 @@ pub(super) fn cnv_terms<'a, 'b, B: Backend + 'static, Rg: Ring>(
     unsafe { std::slice::from_raw_parts(terms.as_ptr().cast(), terms.len()) }
 }
 
+/// The prepared scalar polynomials `a` of `B`, as [`Capturing<B>`] reads them: an operand prepared on `B` that a
+/// capturing run takes as it is.
+pub fn capturing_svp_ref<'a, B: Backend + 'static, Rg: Ring>(
+    a: &'a SvpPPolBackendRef<'_, B, Rg>,
+) -> SvpPPolBackendRef<'a, Capturing<B>, Rg> {
+    SvpPPol::from_data(B::view_ref(a.data()), a.n(), a.cols(), a.hint())
+}
+
+/// The prepared matrix `a` of `B`, as [`Capturing<B>`] reads it: an operand prepared on `B` that a capturing run
+/// takes as it is.
+pub fn capturing_vmp_ref<'a, B: Backend + 'static, Rg: Ring>(
+    a: &'a VmpPMatBackendRef<'_, B, Rg>,
+) -> VmpPMatBackendRef<'a, Capturing<B>, Rg> {
+    VmpPMat::from_data(
+        B::view_ref(a.data()),
+        a.n(),
+        a.rows(),
+        a.cols_in(),
+        a.cols_out(),
+        a.size(),
+        a.hint(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use poulpy_hal::layouts::{HostBytesBackend as H, PrepareHint, Standard};
@@ -166,11 +190,13 @@ mod tests {
         let transform = dft_mut(&mut captured);
         assert_eq!(transform.shape(), shape);
         assert_eq!(transform.data().as_ptr(), ptr);
-        let scalar = SvpPPolBackendRef::<Capturing<H>, Standard>::from_data(H::view(&data), 8, 2, PrepareHint::OneShot);
+        let scalar = SvpPPolBackendRef::<H, Standard>::from_data(H::view(&data), 8, 2, PrepareHint::OneShot);
+        let scalar = capturing_svp_ref(&scalar);
         let scalar = svp_ref(&scalar);
         assert_eq!((scalar.n(), scalar.cols(), scalar.hint()), (8, 2, PrepareHint::OneShot));
         assert_eq!(scalar.data().as_ptr(), ptr);
-        let matrix = VmpPMatBackendRef::<Capturing<H>, Standard>::from_data(H::view(&data), 8, 1, 2, 2, 1, PrepareHint::Reuse);
+        let matrix = VmpPMatBackendRef::<H, Standard>::from_data(H::view(&data), 8, 1, 2, 2, 1, PrepareHint::Reuse);
+        let matrix = capturing_vmp_ref(&matrix);
         let matrix = vmp_ref(&matrix);
         assert_eq!(
             (

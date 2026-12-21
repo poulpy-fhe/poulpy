@@ -13,6 +13,8 @@ documentation = "https://docs.rs/poulpy-gpu-portable"
 doctest = false
 
 [features]
+# Enable the tracing benchmarks independently of the capture test suite.
+enable-vhe-bench = ["enable-core", "poulpy-bench/vhe"]
 # One feature per CubeCL runtime; each exposes its backend type.
 enable-cuda = ["cubecl/cuda"]
 enable-hip = ["cubecl/hip"]
@@ -25,7 +27,7 @@ enable-ckks = ["enable-core", "dep:poulpy-ckks", "dep:anyhow", "poulpy-cpu-porta
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
 # Run the capture suite of poulpy-vhe on the GPU types.
-enable-capture-tests = ["dep:poulpy-vhe", "poulpy-vhe/test-utils"]
+enable-capture-tests = ["dep:poulpy-vhe", "poulpy-vhe/test-utils", "poulpy-core/vhe", "enable-core"]
 
 [dependencies]
 poulpy-hal = {workspace = true}
@@ -80,3 +82,8 @@ required-features = ["enable-ckks"]
 name = "gbfv_bootstrapping"
 harness = false
 required-features = ["enable-gbfv"]
+
+[[bench]]
+name = "captured"
+harness = false
+required-features = ["enable-vhe-bench"]

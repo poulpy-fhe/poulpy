@@ -29,3 +29,21 @@ fn test_vhe_session_derive_mixed_prngs() {
     let module = Module::<FFT64Portable>::with_prngs(64, PRNGId::ChaCha8, sampling);
     derive_mixed_prngs(&module);
 }
+
+poulpy_core::core_capture_test_suite! {
+    captured_core_fft64: crate::FFT64Portable, n = 64, base2k = 12;
+    captured_core_ntt4x30: crate::NTT4x30Portable, n = 64, base2k = 50;
+}
+
+#[test]
+fn traced_keyswitch() {
+    use poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced;
+    use poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
+
+    let fft = Module::<crate::FFT64Portable>::new(64);
+    let ntt = Module::<crate::NTT4x30Portable>::new(64);
+    test_glwe_keyswitch_traced::<_, Standard>(&fft, 12);
+    test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&fft, 12);
+    test_glwe_keyswitch_traced::<_, Standard>(&ntt, 50);
+    test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&ntt, 50);
+}

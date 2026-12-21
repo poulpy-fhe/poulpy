@@ -16,11 +16,20 @@ pub unsafe trait LookupTableFactoryImpl: Backend {
     fn lookup_table_rotate_assign(module: &Module<Self>, k: i64, res: &mut LookupTable<Self::OwnedBuf, Self::ZnxWord>);
 }
 
-/// Selects canonical LUT encoding and rotation through HAL operations.
-#[macro_export]
-macro_rules! impl_lookup_table_factory_reference_full {
-    ($backend:ty) => {
-        unsafe impl $crate::oep::LookupTableFactoryImpl for $backend {
+bin_family! {
+    /// Selects canonical LUT encoding and rotation through HAL operations.
+    impl_lookup_table_factory_reference_full
+    ($backend:ty $(, [$($bounds:tt)+])?) => {
+        unsafe impl $(<$($bounds)+>)? $crate::oep::LookupTableFactoryImpl for $backend
+        where
+            // The reference calls the selected rotation in this family. Requiring
+            // LookupTableFactoryReference here would depend on this very impl.
+            $backend: ::poulpy_hal::layouts::Backend<ZnxWord = i64>,
+            ::poulpy_hal::layouts::Module<$backend>: ::poulpy_hal::api::VecZnxNormalizeAssign<$backend>
+                + ::poulpy_hal::api::VecZnxNormalizeTmpBytes
+                + ::poulpy_hal::api::VecZnxRotateAssign<$backend>
+                + ::poulpy_hal::api::VecZnxRotateAssignTmpBytes,
+        {
             fn lookup_table_set(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 k: usize,

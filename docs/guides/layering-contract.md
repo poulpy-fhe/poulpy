@@ -38,6 +38,11 @@ The API contracts define the basis operations and each proof backend
 defines its own proof representation. The transparent `poulpy-vhe-oracle` evaluates the
 statements directly for use in correctness tests.
 
+The sealed `poulpy_core::oep::ReferenceCompositions` marker selects reference compositions
+on the capturing wrapper. Declare the prerequisites and the reference bodies once per family
+so that the explicit backend registration and the marker implementation use the same algorithms
+and scratch queries. The wrapper can still delegate individual kernels to the base backend.
+
 poulpy-hal has no reference layer. The contract blocks of `poulpy_hal::api`
 define its basis operations, poulpy-cpu-portable implements them and the
 independent poulpy-cpu-oracle checks them. Its derived bodies are

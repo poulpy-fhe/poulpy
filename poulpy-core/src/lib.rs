@@ -79,6 +79,8 @@
 //! | scratch | Arena-style scratch allocation for ciphertext temporaries |
 
 pub mod api;
+#[cfg(feature = "capture")]
+pub mod capture;
 mod component_noise;
 mod delegates;
 mod dist;
@@ -90,6 +92,8 @@ pub mod reference;
 mod scratch;
 pub mod security;
 mod utils;
+#[cfg(feature = "vhe")]
+pub mod vhe;
 
 pub mod layouts;
 pub use api::*;

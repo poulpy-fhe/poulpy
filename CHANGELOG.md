@@ -35,6 +35,7 @@
 
 ### CPU backends
 
+- The portable, AVX, AVX-512 and NEON crates run captured GLWE encryption and key switching on both rings under `enable-capture-tests`. Select the SIMD backend with `enable-avx`, `enable-avx512f` or `enable-neon` alongside the test feature. The portable crate also checks all three trace modes.
 - **Behaviour:** the `vec_znx_big_normalize` of every CPU backend type (portable FFT64 and NTT4x30, the Rayon types, AVX, AVX-512, IFMA and NEON) and of `poulpy-cpu-oracle` starts with `oep::check_big_normalize` of `poulpy-hal` without a witness as with one, so an invalid call without a witness is refused before any write with its messages: a destination of another degree with "normalize: operand degree differs from the result degree", where the portable kernels said "big normalize: degree mismatch", and, on 64-bit big words, a radix above 62, which the portable kernels, the Rayon FFT64 kernel and the oracle accepted. Valid calls write the same bits.
 - **Fix:** portable addition and subtraction accept a coefficient window of the result width beside a dense operand whose degree divides that width, including a non-power-of-two width. A narrower operand must be dense: every portable embedding slot, the in-place forms, `vec_znx_big_from_small` and the small-operand forms of `VecZnxBig` included, refuses a window of another width than the result with the message of `layouts::check_embedded_operand` of `poulpy-hal` before any write, where the in-place and from-small kernels embedded it as a dense operand. The Rayon, AVX, AVX-512 and NEON types reach the same kernels.
 - Each CPU crate has a feature `enable-capture-tests`, which registers `vhe_capture_test_suite!` of `poulpy-vhe` on every arithmetic backend type of the crate, Rayon variants included, through an optional dependency on `poulpy-vhe`. In `poulpy-cpu-portable` it replaces the unreleased `test-capture` feature and also runs the declaration checks for CKKS and binary FHE with both scheme features enabled. Its observer is compiled only in unit tests. With `enable-poseidon2` as well, `poulpy-cpu-portable` runs `test_vhe_session_derive_mixed_prngs` on a module that draws its noise under Poseidon2.
@@ -199,6 +200,7 @@
 
 ### `poulpy-vhe`
 
+- `capture::retag` exposes borrowed DFT and prepared operand views for adapters that run on `Capturing<B>`. The views share the original backend storage.
 - New crate `poulpy-vhe` at the root, for verifiable homomorphic encryption. Its only Poulpy dependency is `poulpy-hal`, with `capture` enabled. Verification and replay bindings return `VHEError`. Replay plan preparation returns `ReplayPlanError`. Other caller contract violations panic. The root README, `docs/README.md`, the getting-started guide and the layering contract list the crate.
 - The unreleased `VHEProofImpl` splits into `VHECommitImpl`, `VHESessionFeedImpl` and `VHEVerifyImpl`. Public handle calls stay the same. `ProverSession::record_feed` sequences recording and block completion. `oep::vhe_verify_preflight` performs the shared checks before payload verification.
 - `Circuit::product_slots` relates slots, nodes and optional outputs in statement order. `ReplayPlan::prepare` and `prepare_for_block` check a schedule before allocation. Each `CheckedReplayPlan` can allocate independent traces that refill with `Trace::replay`.
@@ -219,6 +221,7 @@
 
 ### `poulpy-gpu-portable`
 
+- The fused inverse transform and normalization can write the requested rounding witnesses into the trace. The capture tests compare the key switch output and device launch counts with an ordinary run.
 - **Behaviour:** `vec_znx_big_normalize` without a witness starts with `oep::check_big_normalize` of `poulpy-hal`, as with one, so it refuses a destination of another degree with "normalize: operand degree differs from the result degree" in place of "normalization between different degrees", before any write. Valid calls write the same bits.
 - **Fix:** `vec_znx_add`, `vec_znx_sub`, their in-place forms, the `VecZnxBig` add and sub families and `vec_znx_big_from_small` accept a dense operand in a result window whose width is any multiple of the operand degree, where they refused a quotient that is not a power of two.
 - **Behaviour:** `cnv_pvec_right_prepare` refuses an input degree that does not embed into the prepared degree with the message of `layouts::check_embedded_degree` of `poulpy-hal`, in place of its own.
@@ -234,6 +237,7 @@
 
 ### `poulpy-bench`
 
+- The `vhe` feature adds GLWE key switch benchmarks with and without tracing. Use `--bench captured --features enable-vhe-bench` on the portable, AVX-512 or GPU backend and select a runtime on GPU.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.
 
 - Add `bench_gbfv_bootstrapping_replayed_with_client::<BE, BC, S>(c, record)`: the ring and field bootstrappings of `bench_gbfv_bootstrapping_with_client`, without and on the set's schedule, timing replays of a bootstrapping `record` recorded once, in the group `<backend>/gbfv/gbfv_bootstrap_replayed`, the plain group's name with `_replayed` and its ids, through the body of the plain bootstrappings, its first replay checked on the client, as `bench_ckks_bootstrapping_replayed_with_client` does for CKKS.
@@ -247,6 +251,9 @@
 
 ### `poulpy-core`
 
+- **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
+- Enable `capture` to run reference compositions on `Capturing<B>`. The wrapper borrows the base backend's operands and preserves its interleaved product and eligible fused normalization steps.
+- Enable `vhe` for [circuits and proof operands](docs/guides/verifiable-encryption.md#core-operations) for GLWE encryption, key switching and evaluation key generation. This feature enables `capture`.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.
 - **Behaviour:** Ordinary and compressed GGSW encryption reuse a row transform across mask columns. Refresh both scratch queries for ranks above one.
 - `impl_encryption_reference_full!(@other BE, Rg)` selects the reference methods for a backend that supplies ordinary secret-key GLWE encryption, encryption with an existing mask, encryption of zero and their queries. `EncryptionImpl` no longer requires `GLWENormalizeImpl`.
@@ -280,6 +287,7 @@
 
 ### `poulpy-ckks`
 
+- `capture` adds adapters for CKKS operations on the capturing backend. The shared staged PaCo and SHIP coefficient encoders now live in `poulpy_ckks::encoding`.
 - **Breaking, behaviour:** Align the plaintext before GLWE encryption. Refresh the scratch size with `ckks_encrypt_sk_tmp_bytes`.
   Replicated encryption still applies its shaped rounding to the wider ciphertext.
 - **Fix:** CKKS encryption rejects unsupported mask parameters before staging the plaintext or changing metadata.
@@ -320,6 +328,7 @@
 
 ### `poulpy-bin-fhe`
 
+- `capture` selects reference compositions on the capturing backend and reports the numeric CGGI switch and its public unit column when needed.
 - **Breaking:** Add `oep::BlindRotationDeclare` for secret projections and monomials. `impl_blind_rotation_reference_full!` selects the no-op defaults. Backends selecting key families individually implement the trait themselves (`impl BlindRotationDeclare for B {}`).
   Both key-encryption reference implementations and the `test_blind_rotation_key_lifecycle` suite now require `Module<BE>: VecZnxSwitchRing<BE>`. Refresh ordinary, compressed and enclosing setup scratch queries. The projection uses a reusable backend scalar and the operation wipes its scratch budget on return or unwind.
 - **Breaking:** Generic callers of `FheUint::encrypt_sk`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` must pass the module directly or add `M: Borrow<Module<BE>>` to their module wrapper bounds.

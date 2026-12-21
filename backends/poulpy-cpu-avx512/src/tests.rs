@@ -27,6 +27,19 @@ mod vhe {
     poulpy_vhe::vhe_capture_test_suite!(mod ntt_rayon, backend = crate::NTT4x30Avx512Rayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
     #[cfg(all(feature = "enable-ifma", feature = "enable-rayon"))]
     poulpy_vhe::vhe_capture_test_suite!(mod ifma_rayon, backend = crate::NTT3x42IfmaRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+
+    poulpy_core::core_capture_test_suite! {
+        fft64: crate::FFT64Avx512, n = 64, base2k = 17;
+        ntt4x30: crate::NTT4x30Avx512, n = 64, base2k = 50;
+        #[cfg(feature = "enable-ifma")]
+        ntt3x42_ifma: crate::NTT3x42Ifma, n = 64, base2k = 50;
+        #[cfg(feature = "enable-rayon")]
+        fft64_rayon: crate::FFT64Avx512Rayon, n = 1 << 13, base2k = 17;
+        #[cfg(feature = "enable-rayon")]
+        ntt4x30_rayon: crate::NTT4x30Avx512Rayon, n = 1 << 13, base2k = 50;
+        #[cfg(all(feature = "enable-ifma", feature = "enable-rayon"))]
+        ntt3x42_ifma_rayon: crate::NTT3x42IfmaRayon, n = 1 << 13, base2k = 50;
+    }
 }
 
 #[test]

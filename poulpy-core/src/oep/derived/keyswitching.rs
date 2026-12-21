@@ -246,8 +246,14 @@ mod ggsw {
 pub(crate) use ggsw::*;
 
 mod gglwe_product {
-    use poulpy_hal::layouts::{
-        Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+    use poulpy_hal::{
+        api::{
+            VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes,
+            VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+        },
+        layouts::{
+            Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+        },
     };
 
     use crate::{
@@ -255,8 +261,78 @@ mod gglwe_product {
             GGLWEInfos, GGLWELayout, assert_gglwe_product_idft_normalize, assert_gglwe_products_sum,
             prepared::GGLWEPreparedBackendRef,
         },
-        oep::GGLWEProductDigitsStridedImpl,
+        oep::{GGLWEProductDigitsStridedImpl, GGLWEProductRoundings},
+        reference::keyswitching::glwe::{GGLWEProductReference, gglwe_product_idft_normalize_tmp_bytes_reference},
     };
+
+    /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] with a witness, from its reference: the
+    /// product into `res_dft`, the addends there, then `vec_znx_idft_normalize` column by column, each call run
+    /// through `witness` with what it takes of that rounding.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn gglwe_product_idft_normalize_witnessed_derived<BE, M, Rg: Ring>(
+        module: &M,
+        res: &mut VecZnxBackendMut<'_, BE, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_dft: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        a: &VecZnxDftBackendRef<'_, BE, Rg>,
+        key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
+        term_count: usize,
+        addends: &[Option<(&VecZnxDftBackendRef<'_, BE, Rg>, usize)>],
+        body: Option<(&VecZnxBackendRef<'_, BE, Rg>, usize)>,
+        a_base2k: usize,
+        witness: &mut dyn GGLWEProductRoundings<BE, Rg>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        BE: Backend,
+        M: GGLWEProductReference<BE, Rg>
+            + VecZnxDftAddAssign<BE, Rg>
+            + VecZnxDftAutomorphism<BE, Rg>
+            + VecZnxDftAutomorphismAddWithPlanTmpBytes
+            + VecZnxIdftNormalize<BE, Rg>
+            + VecZnxIdftNormalizeTmpBytes
+            + VecZnxDftApply<BE, Rg>
+            + VecZnxGadgetDecompose<BE, Rg>
+            + VecZnxGadgetDecomposeTmpBytes,
+    {
+        assert_gglwe_product_idft_normalize("gglwe_product_idft_normalize", res, res_dft, a, key, addends, body);
+        assert!(
+            scratch.available()
+                >= gglwe_product_idft_normalize_tmp_bytes_reference(module, res.size(), res_dft.size(), a.size(), key),
+            "gglwe_product_idft_normalize: scratch below its query"
+        );
+        module.gglwe_product_dft_reference(res_dft, a, key, term_count, &mut scratch.borrow());
+        for (col, addend) in addends.iter().enumerate() {
+            if let Some((addend, addend_col)) = addend {
+                module.vec_znx_dft_add_assign(res_dft, col, addend, *addend_col);
+            }
+        }
+        for col in 0..res_dft.cols() {
+            witness.round(res, col, &mut |res, taken, arena| {
+                let run = |scratch: &mut ScratchArena<'_, BE>| {
+                    module.vec_znx_idft_normalize(
+                        res,
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        col,
+                        res_dft,
+                        col,
+                        a_base2k,
+                        if col == 0 { body } else { None },
+                        taken,
+                        scratch,
+                    )
+                };
+                match arena {
+                    Some(mut arena) => run(&mut arena),
+                    None => run(&mut scratch.borrow()),
+                }
+            });
+        }
+    }
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] on the items in order,
     /// every item and the scratch checked before the first write.
@@ -322,6 +398,7 @@ mod gglwe_product {
                 addend(i),
                 body[i],
                 a_base2k,
+                None,
                 scratch,
             );
         }

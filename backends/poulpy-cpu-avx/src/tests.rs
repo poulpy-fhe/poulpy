@@ -18,6 +18,15 @@ mod vhe {
     poulpy_vhe::vhe_capture_test_suite!(mod fft_rayon, backend = crate::FFT64AvxRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
     #[cfg(feature = "enable-rayon")]
     poulpy_vhe::vhe_capture_test_suite!(mod ntt_rayon, backend = crate::NTT4x30AvxRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
+
+    poulpy_core::core_capture_test_suite! {
+        fft64: crate::FFT64Avx, n = 64, base2k = 17;
+        ntt4x30: crate::NTT4x30Avx, n = 64, base2k = 50;
+        #[cfg(feature = "enable-rayon")]
+        fft64_rayon: crate::FFT64AvxRayon, n = 1 << 13, base2k = 17;
+        #[cfg(feature = "enable-rayon")]
+        ntt4x30_rayon: crate::NTT4x30AvxRayon, n = 1 << 13, base2k = 50;
+    }
 }
 
 #[test]

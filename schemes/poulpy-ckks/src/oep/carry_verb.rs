@@ -60,15 +60,12 @@ macro_rules! ckks_carry_verb_oep {
                 }
             }
 
-            #[doc = concat!("Selects the reference implementation of the CKKS ", $doc_verb, " contract for `$be`.")]
-            #[macro_export]
-            macro_rules! [<impl_ckks_ $verb _reference_full>] {
-                ($d be:ty) => {
-                    $crate::[<impl_ckks_ $verb _reference_full>]!($d be, ::poulpy_hal::layouts::Standard);
-                    $crate::[<impl_ckks_ $verb _reference_full>]!($d be, ::poulpy_hal::layouts::ConjugateInvariant);
-                };
-                ($d be:ty, $d ring:ty) => {
-                    unsafe impl $crate::oep::$Impl<$d ring> for $d be {
+            poulpy_core::reference_family! {
+                #[doc = concat!("Selects the reference implementation of the CKKS ", $doc_verb, " contract for `$be`.")]
+                crate::[<impl_ckks_ $verb _reference_full>]<Rg>
+                [+ poulpy_core::oep::GLWECopyImpl<Rg> + poulpy_core::oep::GLWEShiftImpl<Rg> + poulpy_core::oep::ReferenceVectors<Rg>]
+                ($d be:ty, $d ring:ty $d(, [$d($d bounds:tt)*])?) => {
+                    unsafe impl $d(<$d($d bounds)*>)? $crate::oep::$Impl<$d ring> for $d be {
                         fn [<ckks_ $verb _tmp_bytes>](module: &::poulpy_hal::layouts::Module<Self>, res_size: usize) -> usize {
                             $crate::reference::$verb::$Reference::<$d be, $d ring>::[<ckks_ $verb _tmp_bytes_reference>](
                                 module, res_size,

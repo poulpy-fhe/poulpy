@@ -5,7 +5,7 @@
 //! Core key-switch operation.
 
 use poulpy_core::layouts::{GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, SetBSGSMeta, prepared::GGLWEPreparedBackendRef};
-use poulpy_hal::layouts::{Backend, Module, ScratchArena};
+use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, ScratchArena};
 
 use crate::{
     CKKSCtBounds, CKKSResult, SetCKKSInfos,
@@ -300,13 +300,25 @@ pub unsafe trait CKKSEncapsulatedModUpImpl: Backend {
         Src: GLWEToBackendMut<Self> + GLWEToBackendRef<Self> + CKKSCtBounds + SetCKKSInfos;
 }
 
-/// Opts a backend into the CKKS reference bootstrapping pipeline, on the standard ring. The
-/// backend also implements [`CKKSEncapsulatedModUpImpl`] and
-/// [`CKKSModUpFirstFactorImpl`], the two raises the pipeline runs.
-#[macro_export]
-macro_rules! impl_ckks_bootstrapping_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSBootstrappingImpl for $be {
+poulpy_core::reference_family! {
+    /// Opts a backend into the CKKS reference bootstrapping pipeline, on the standard ring. The
+    /// backend also implements [`CKKSEncapsulatedModUpImpl`] and
+    /// [`CKKSModUpFirstFactorImpl`], the two raises the pipeline runs.
+    impl_ckks_bootstrapping_reference_full
+    [
+        + CKKSDFTImpl + CKKSPow2Impl + CKKSEncapsulatedModUpImpl + CKKSModUpFirstFactorImpl
+        + crate::oep::CKKSEvalModImpl + crate::oep::CKKSEvalModImpl<ConjugateInvariant>
+        + crate::oep::CKKSPow2Impl<ConjugateInvariant> + crate::oep::CKKSSubImpl<ConjugateInvariant>
+        + crate::oep::CKKSPolynomialEvaluationImpl + crate::oep::CKKSLinearTransformationImpl
+        + crate::oep::CKKSNegImpl + crate::oep::CKKSRoundImpl
+        + poulpy_core::oep::GLWECIConversionImpl + poulpy_core::oep::GLWECopyImpl
+        + poulpy_core::oep::GLWEKeyswitchImpl + poulpy_core::oep::GLWERotateImpl + poulpy_core::oep::GLWEShiftImpl
+    ]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSBootstrappingImpl for $be
+        where
+            ::poulpy_hal::layouts::Module<$be>: $crate::api::CKKSAllOpsTmpBytes<$be>,
+        {
             fn ckks_mod_raise_tmp_bytes<R, A, P>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,
@@ -450,11 +462,15 @@ macro_rules! impl_ckks_bootstrapping_reference_full {
     };
 }
 
-/// Opts a backend into the CKKS reference encapsulated-ModUp pipeline.
-#[macro_export]
-macro_rules! impl_ckks_encapsulated_mod_up_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSEncapsulatedModUpImpl for $be {
+poulpy_core::reference_family! {
+    /// Opts a backend into the CKKS reference encapsulated-ModUp pipeline.
+    impl_ckks_encapsulated_mod_up_reference_full
+    [
+        + crate::oep::CKKSPow2Impl + poulpy_core::oep::GLWECopyImpl + poulpy_core::oep::GLWEKeyswitchImpl
+        + poulpy_core::oep::GLWEShiftImpl
+    ]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSEncapsulatedModUpImpl for $be {
             fn ckks_encapsulated_mod_up_tmp_bytes<Dst, Src, D2S, S2D>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 dst_infos: &Dst,
@@ -510,11 +526,15 @@ macro_rules! impl_ckks_encapsulated_mod_up_reference_full {
     };
 }
 
-/// Opts a backend into the reference raise with the first factor, on the standard ring.
-#[macro_export]
-macro_rules! impl_ckks_mod_up_first_factor_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSModUpFirstFactorImpl for $be {
+poulpy_core::reference_family! {
+    /// Opts a backend into the reference raise with the first factor, on the standard ring.
+    impl_ckks_mod_up_first_factor_reference_full
+    [
+        <ZnxWord = i64> + poulpy_core::oep::GLWECIConversionImpl + poulpy_core::oep::GLWEKeyswitchImpl
+        + poulpy_hal::oep::HalCnvImpl + poulpy_hal::oep::HalVecZnxImpl
+    ]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSModUpFirstFactorImpl for $be {
             fn ckks_mod_up_first_factor_tmp_bytes<Dst, Src, D2S, K>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 raise: &$crate::layouts::ModRaisePlan,
@@ -563,9 +583,3 @@ macro_rules! impl_ckks_mod_up_first_factor_reference_full {
         }
     };
 }
-
-pub use crate::impl_ckks_mod_up_first_factor_reference_full;
-
-pub use crate::impl_ckks_encapsulated_mod_up_reference_full;
-
-pub use crate::impl_ckks_bootstrapping_reference_full;

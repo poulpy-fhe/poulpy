@@ -142,17 +142,12 @@ where
     }
 }
 
-/// Forwards every method of [`GGLWECopyReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_gglwe_copy_reference_full {
-    ($be:ty) => {
-        $crate::impl_gglwe_copy_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_gglwe_copy_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GGLWECopyImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GGLWECopyReference`] to its HAL-based reference implementation.
+    crate::impl_gglwe_copy_reference_full<Rg>
+    [<ZnxWord = i64> + poulpy_hal::oep::HalMatZnxImpl + poulpy_hal::oep::HalMatZnxImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGLWECopyImpl<$ring> for $be {
             fn gglwe_copy_tmp_bytes<R: $crate::layouts::GGLWEInfos, A: $crate::layouts::GGLWEInfos>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,
@@ -176,17 +171,12 @@ macro_rules! impl_gglwe_copy_reference_full {
     };
 }
 
-/// Forwards every method of [`GGSWCopyReference`] to its HAL-based reference implementation.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_ggsw_copy_reference_full {
-    ($be:ty) => {
-        $crate::impl_ggsw_copy_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ggsw_copy_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GGSWCopyImpl<$ring> for $be {
+crate::reference_family! {
+    /// Forwards every method of [`GGSWCopyReference`] to its HAL-based reference implementation.
+    crate::impl_ggsw_copy_reference_full<Rg>
+    [<ZnxWord = i64> + poulpy_hal::oep::HalMatZnxImpl + poulpy_hal::oep::HalMatZnxImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGSWCopyImpl<$ring> for $be {
             fn ggsw_copy_tmp_bytes<R: $crate::layouts::GGSWInfos, A: $crate::layouts::GGSWInfos>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,

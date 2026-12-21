@@ -12,9 +12,9 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 ## Crates and features
 
-- **Dependency direction.** hal depends on no poulpy crate, core and vhe on hal, ckks, gbfv, bin-fhe and mhe on hal and core, blas on hal, core and ckks. Library crates never depend on a backend crate, even as a dev-dependency, and backends take scheme crates only behind `enable-<scheme>`.
+- **Dependency direction.** hal depends on no poulpy crate, core and vhe on hal, ckks, gbfv, bin-fhe and mhe on hal and core, blas on hal, core and ckks. Core and the schemes may depend on vhe only through opt-in capture or proof features. Library crates never depend on a backend crate, even as a dev-dependency, and backends take scheme crates only behind `enable-<scheme>`.
 - **No backend in library crates.** Library code, docs, tests and doc examples name no backend type, backend crate or instruction set. Registrations and runnable examples live in backend crates, or in an unpublished crate under `examples/` when an application selects its backend by feature.
-- **Library APIs need no features.** Library crates expose their whole API without features. A library feature gates only its exported test suite or an optional dependency that changes no API. A backend feature is `enable-<what it enables>` and implies the layers it needs. Every feature gates something in its own crate, or says in its `Cargo.toml` that it is kept only for compatibility.
+- **Library APIs need no features.** Library crates expose their whole API without features. A library feature may expose its shared test suite or integrations with optional dependencies. The ordinary arithmetic API stays available without those features. A backend feature is `enable-<what it enables>` and implies the layers it needs. Every feature gates something in its own crate, or says in its `Cargo.toml` that it is kept only for compatibility.
 
 ## Design rulings
 

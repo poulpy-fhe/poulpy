@@ -143,6 +143,7 @@ Verifiable homomorphic encryption built on `poulpy-hal`.
 A `Circuit` describes a computation as polynomial constraints. A `CircuitChain` connects circuits in the order a proof session processes them.
 The `Capturing<B>` wrapper records values and rounding witnesses from HAL operations as they run.
 The [guide to verifiable homomorphic encryption](verifiable-encryption.md) walks through capture, proving and verification.
+Use `poulpy-core/capture` for borrowed arithmetic operands and `poulpy-core/vhe` for [core circuits and proof operands](verifiable-encryption.md#core-operations). Enable `capture` on each scheme whose operations you run on the wrapper.
 Proof backends implement the [proof system contracts](../../poulpy-vhe/docs/vhe-contracts.md).
 For correctness tests, use [`poulpy-vhe-oracle`](../../backends/poulpy-vhe-oracle/README.md) with `Prover<VHEOracle>` and `Verifier<VHEOracle>`. Its proofs reveal private values.
 

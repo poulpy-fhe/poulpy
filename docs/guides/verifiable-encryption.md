@@ -611,6 +611,63 @@ Pass an anchored key's anchor in `anchors`, in the chain's anchor order. `Verifi
 The [`VHEVerifyImpl` safety contract](../../poulpy-vhe/src/oep.rs) defines the check order and the error returned for each proof failure.
 Verification never panics on proof contents. The verifier's own input panics before the proof is read: circuits, instances, keys or anchors that do not fit the chain, a module that does not serve the held columns or cannot open the mask source, and workspace sizes below the queries.
 
+## Core operations
+
+Enable `poulpy-core/capture` to run core operations on `Capturing<B>`. A [captured operand](../../poulpy-core/src/capture/mod.rs)
+borrows the original storage. Wrap ciphertexts and plaintexts with `Captured::new`, a prepared secret with
+`CapturedSecret`, and a prepared key view with `captured_key`. Query arithmetic scratch on the capturing
+module with the layouts used by the call. A captured run uses the reference composition of the operation.
+The underlying backend still runs the kernels, including the fused product when it can report the requested roundings.
+
+Enable `poulpy-core/vhe` to add the [circuit builders](../../poulpy-core/src/vhe/mod.rs) and
+[operand helpers](../../poulpy-core/src/vhe/operands.rs). This enables `capture` as well.
+Both parties build the same circuit from the agreed layouts and parameters. A proof backend supplies
+the prover and verifier. Use a backend whose disclosure policy permits the inputs of the chain.
+
+### Proof of encryption
+
+`glwe_encrypt_sk_circuit` describes secret-key encryption at the ciphertext degree and radix.
+Pass `None` for a public plaintext or a bound for a private plaintext. The plaintext fits within the
+ciphertext's limbs. The circuit uses an anchored secret key and a sampled error. Supply the PRNG
+of the error draw. The trace retains its seed and, when requested, the sum or carry of the final
+body normalization. The verifier receives the ciphertext through `GLWEInstance` and also needs the
+plaintext when it is public.
+
+### Proof of a key switch
+
+`glwe_keyswitch_circuit` takes the result, input and stored key layouts, the digit width read by the
+operation and whether the key is anchored. Keep the stored key layout even when the prepared view
+reads coarser digits. Use the view's layout when querying the scratch needed by the operation.
+
+For a key switch with one product rounding per output column, the schedule is the product indices
+in order. The [shared test](../../poulpy-core/src/test_suite/vhe.rs) shows the complete setup and compares
+the result on both backends. Its capture step has the following form, with scratch already allocated.
+
+```rust
+let rounds: Vec<_> = (0..circuit.products().len()).map(Some).collect();
+let mut trace = Trace::alloc(module, &circuit, kept);
+trace_run(module, &mut trace, &rounds, |captured| {
+    captured.glwe_keyswitch(
+        &mut Captured::new(&mut res),
+        &Captured::new(&a),
+        &captured_key(&view),
+        &mut scratch.borrow().into_backend::<Capturing<BE>>(),
+    );
+});
+```
+
+Derive the intermediate values from the completed trace. Use `GLWESessionFeed` to supply the
+remaining input and output columns. Supply a public evaluation key through `GGLWESessionFeed` and
+`GGLWEVerifierKey`, or use the opening and anchor of a committed key.
+
+### Proof of a well-formed key
+
+The [key generation builders](../../poulpy-core/src/vhe/key_generation.rs) cover switching,
+automorphism and tensor keys. They describe the generation of the stored rows under secret keys.
+A key switch describes the use of an evaluation key. Its generation is a separate statement.
+When a block uses [coins](#coins), keep the mask columns in generation order and use the
+same sampling parameters as the computation.
+
 ## Memory
 
 The caller supplies two kinds of working memory.

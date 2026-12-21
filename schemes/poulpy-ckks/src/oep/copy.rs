@@ -22,15 +22,11 @@ pub unsafe trait CKKSCopyImpl<Rg: Ring = Standard>: Backend {
         Src: GLWEToBackendRef<Self, Rg> + CKKSCtBounds;
 }
 
-/// Selects the reference implementation of `CKKSCopyImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_copy_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_copy_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_copy_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSCopyImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSCopyImpl` for `$be`.
+    crate::impl_ckks_copy_reference_full<Rg> [+ poulpy_core::oep::GLWEShiftImpl<Rg> + poulpy_core::oep::GLWECopyImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSCopyImpl<$ring> for $be {
             fn ckks_copy_tmp_bytes<Dst: $crate::CKKSCtBounds, Src: $crate::CKKSCtBounds>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dst: &Dst,
@@ -54,4 +50,3 @@ macro_rules! impl_ckks_copy_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_copy_reference_full;

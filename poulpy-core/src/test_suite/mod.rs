@@ -13,6 +13,8 @@
 //! accumulator one limb too narrow passes the key-switch noise sweep), and
 //! parity alone cannot tell you the reference is right.
 
+#[cfg(feature = "capture")]
+pub mod capture;
 pub mod copy;
 pub mod decryption;
 pub mod encryption;
@@ -22,6 +24,8 @@ pub mod parity;
 pub(crate) mod refusal;
 pub mod serialization;
 pub mod step_hooks;
+#[cfg(feature = "vhe")]
+pub mod vhe;
 
 /// Registers the core noise suites for `backend`, at every swept degree.
 ///

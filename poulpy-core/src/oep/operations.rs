@@ -1121,17 +1121,15 @@ pub unsafe trait GLWEPackImpl:
     }
 }
 
-/// Selects the reference implementation of `GLWETensoringImpl` for `$be`.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_tensoring_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_tensoring_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_tensoring_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWETensoringImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the reference implementation of `GLWETensoringImpl` for `$be`.
+    crate::impl_glwe_tensoring_reference_full<Rg>
+    [
+        + crate::oep::GGLWEProductDigitsStridedImpl<Rg> + poulpy_hal::oep::HalCnvImpl<Rg>
+        + crate::oep::ReferenceProducts<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWETensoringImpl<$ring> for $be {
             fn glwe_tensor_apply_prepared_right_tmp_bytes<R, A>(
                 module: &::poulpy_hal::layouts::Module<$be>, res: &R, a: &A, a_size: usize, b_size: usize,
             ) -> usize
@@ -1562,33 +1560,29 @@ macro_rules! impl_glwe_tensoring_reference_full {
     };
 }
 
-/// Selects the core-derived trace defaults.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_trace_derived_full {
-    ($be:ty) => {
-        $crate::impl_glwe_trace_derived_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_trace_derived_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWETraceImpl<$ring> for $be {}
+crate::reference_family! {
+    /// Selects the core-derived trace defaults.
+    crate::impl_glwe_trace_derived_full<Rg>
+    [+ crate::oep::GLWEShiftImpl<Rg> + crate::oep::AutomorphismImpl<Rg> + crate::oep::GLWENormalizeImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWETraceImpl<$ring> for $be {}
     };
 }
 
-/// Selects the core-derived packing defaults.
-#[macro_export]
-macro_rules! impl_glwe_pack_derived_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::GLWEPackImpl for $be {}
+crate::reference_family! {
+    /// Selects the core-derived packing defaults.
+    impl_glwe_pack_derived_full
+    [+ crate::oep::GLWETraceImpl + crate::oep::GLWERotateImpl + crate::oep::GLWESubImpl]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEPackImpl for $be {}
     };
 }
 
-/// Selects row-wise rotation through the backend's GLWE rotation methods.
-#[macro_export]
-macro_rules! impl_ggsw_rotate_derived_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::GGSWRotateImpl for $be {}
+crate::reference_family! {
+    /// Selects row-wise rotation through the backend's GLWE rotation methods.
+    impl_ggsw_rotate_derived_full [+ crate::oep::GLWERotateImpl]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GGSWRotateImpl for $be {}
     };
 }
 
@@ -1603,17 +1597,17 @@ macro_rules! impl_operations_reference_full {
         $crate::impl_operations_reference_full!($be, ::poulpy_hal::layouts::Standard);
         $crate::impl_operations_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
     };
-    ($be:ty, $ring:ty) => {
-        $crate::impl_glwe_mul_plain_reference_full!($be, $ring);
-        $crate::impl_glwe_mul_prepared_plain_sum_reference_full!($be, $ring);
-        $crate::impl_glwe_add_reference_full!($be, $ring);
-        $crate::impl_glwe_sub_reference_full!($be, $ring);
-        $crate::impl_glwe_negate_reference_full!($be, $ring);
-        $crate::impl_glwe_zero_reference_full!($be, $ring);
-        $crate::impl_glwe_copy_reference_full!($be, $ring);
-        $crate::impl_gglwe_copy_reference_full!($be, $ring);
-        $crate::impl_ggsw_copy_reference_full!($be, $ring);
-        $crate::impl_glwe_shift_reference_full!($be, $ring);
-        $crate::impl_glwe_normalize_reference_full!($be, $ring);
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        $crate::impl_glwe_mul_plain_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_mul_prepared_plain_sum_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_add_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_sub_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_negate_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_zero_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_copy_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_gglwe_copy_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_ggsw_copy_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_shift_reference_full!($be, $ring $(, [$($generics)+])?);
+        $crate::impl_glwe_normalize_reference_full!($be, $ring $(, [$($generics)+])?);
     };
 }

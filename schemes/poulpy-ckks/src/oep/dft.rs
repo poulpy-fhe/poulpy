@@ -255,11 +255,16 @@ pub unsafe trait CKKSDFTMatrixImpl<F: CKKSEncodingScalar>: Backend {
         Fmt: DftFormat;
 }
 
-/// Selects the reference DFT-matrix preparation and evaluation.
-#[macro_export]
-macro_rules! impl_ckks_dft_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSDFTImpl for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference DFT-matrix preparation and evaluation.
+    impl_ckks_dft_reference_full
+    [
+        + crate::oep::CKKSLinearTransformationImpl + crate::oep::CKKSAddImpl + crate::oep::CKKSConjugateImpl
+        + crate::oep::CKKSCopyImpl + crate::oep::CKKSImagImpl + crate::oep::CKKSRotateImpl + crate::oep::CKKSSubImpl
+        + poulpy_core::oep::GLWETraceImpl + poulpy_core::oep::GLWELinearTransformationImpl
+    ]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSDFTImpl for $be {
             fn ckks_dft_matrix_prepare_tmp_bytes<Dir, Fmt, P>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 dft: &$crate::layouts::DFTMatrix<Self, Dir, Fmt, ::poulpy_core::layouts::LinearTransformation<P>>,
@@ -320,11 +325,11 @@ macro_rules! impl_ckks_dft_reference_full {
     };
 }
 
-/// Selects the reference DFT-matrix generation for every encoding scalar of the backend.
-#[macro_export]
-macro_rules! impl_ckks_dft_matrix_reference_full {
-    ($be:ty) => {
-        unsafe impl<F: $crate::api::CKKSEncodingScalar + $crate::layouts::DftScalar> $crate::oep::CKKSDFTMatrixImpl<F> for $be
+poulpy_core::reference_family! {
+    /// Selects the reference DFT-matrix generation for every encoding scalar of the backend.
+    impl_ckks_dft_matrix_reference_full [+ crate::oep::CKKSLinearTransformationImpl]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl<$($($bounds)*,)? F: $crate::api::CKKSEncodingScalar + $crate::layouts::DftScalar> $crate::oep::CKKSDFTMatrixImpl<F> for $be
         where
             $be: $crate::oep::CKKSEncodingImpl<F>,
         {
@@ -358,5 +363,3 @@ macro_rules! impl_ckks_dft_matrix_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_dft_matrix_reference_full;
-pub use crate::impl_ckks_dft_reference_full;

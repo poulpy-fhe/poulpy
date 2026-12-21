@@ -41,6 +41,9 @@ Pass the same structured ciphertext and `shift != 0` to `module.ckks_paco_branch
 The module normalizes lazy inputs at their active precision before decoding. The low-level
 `ckks_paco_coeff_encodings_host` helper requires a canonical host ciphertext.
 
+CKKS families use the [sealed core reference selection](../../poulpy-core/README.md).
+Under capture, shaped rounding declares its polynomial once per ring and radix.
+
 ## Setup reproducibility and cost
 
 For the built-in `f32`, `f64` and `Quad` implementations, finite setup results are reproducible across supported targets for a fixed Poulpy version and resolved dependency set.

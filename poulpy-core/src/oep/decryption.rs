@@ -103,17 +103,15 @@ pub unsafe trait DecryptionImpl<Rg: Ring = Standard>: Backend {
         A: GLWEInfos;
 }
 
-/// Selects the portable HAL algorithms for this backend operation family.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_decryption_reference_full {
-    ($be:ty) => {
-        $crate::impl_decryption_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_decryption_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::DecryptionImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the portable HAL algorithms for this backend operation family.
+    crate::impl_decryption_reference_full<Rg>
+    [
+        + poulpy_hal::oep::HalScalarZnxImpl<Rg> + poulpy_hal::oep::HalSvpImpl<Rg> + poulpy_hal::oep::HalVecZnxDftImpl
+        + crate::oep::ReferenceVectors<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::DecryptionImpl<$ring> for $be {
             fn glwe_decrypt_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<$be>, infos: &A) -> usize
             where
                 A: $crate::layouts::GLWEInfos,
