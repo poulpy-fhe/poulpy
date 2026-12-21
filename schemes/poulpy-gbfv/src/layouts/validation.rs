@@ -1,5 +1,6 @@
 //! Refusal checks of the GBFV encoding, encryption, decryption, addition, multiplication,
-//! automorphism, modulus switch, mod up, mod raise and scaled trace operations.
+//! automorphism, modulus switch, mod up, mod raise, plaintext modulus raise and scaled trace
+//! operations.
 
 use std::ops::Range;
 
@@ -21,8 +22,8 @@ use poulpy_hal::layouts::{Backend, Module, Ring, Standard};
 use super::{
     GBFVBatchEncoder, GBFVInfos, GBFVLeftOperandPreparedInfos, GBFVLinearTransformation, GBFVLinearTransformationPrepared,
     GBFVModRaisePrepared, GBFVPlaintextModulus, GBFVPlaintextModulusId, GBFVPlaintextModulusPrepared,
-    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialCoefficient, GBFVPolynomialPrepared, GBFVResiduesInfos,
-    GBFVRightOperandPrepared, linear_transformation_prepared::constant_width,
+    GBFVPlaintextModulusPreparedInfos, GBFVPlaintextScaled, GBFVPolynomialCoefficient, GBFVPolynomialPrepared,
+    GBFVRaisePtxtModPrepared, GBFVResiduesInfos, GBFVRightOperandPrepared, linear_transformation_prepared::constant_width,
 };
 use crate::oep::GBFVEncodingImpl;
 
@@ -726,6 +727,41 @@ where
     );
     check_mod_raise_fits(op, res, a, mod_raise)?;
     Ok(recorded)
+}
+
+/// Refuses the operands of the raise of the plaintext modulus of the ciphertext `a` into `res`
+/// by `raise`: a ciphertext and destination that do not match, as [`check_add_operands`] refuses
+/// them, a destination below the backend's minimum degree or the degree of `t` and `t_sq`, a
+/// ciphertext that does not record `t` or is of another `base2k` than the raise's, and a
+/// destination more precise than the raise writes.
+pub(crate) fn check_raise_ptxt_mod_operands<BE, D, A>(
+    op: &'static str,
+    module_n: usize,
+    res: &D,
+    a: &A,
+    raise: &GBFVRaisePtxtModPrepared<BE>,
+) -> Result<()>
+where
+    BE: Backend,
+    D: GLWEInfos,
+    A: GLWEInfos + GBFVInfos,
+{
+    check_add_shape(op, "ciphertext", module_n, res, a)?;
+    check_transform_degree::<BE, _>(op, res)?;
+    ensure!(
+        raise.multiplier().n() <= res.n(),
+        "{op}: the destination degree is below the degree of t and t_sq"
+    );
+    ensure!(
+        a.ptxt_mod_id() == Some(raise.t()),
+        "{op}: the ciphertext's plaintext modulus is not the raise's t"
+    );
+    ensure!(
+        a.base2k() == raise.base2k(),
+        "{op}: the ciphertext's base2k is not the raise's"
+    );
+    ensure!(res.k() <= raise.k(), "{op}: the destination's precision exceeds the raise's");
+    Ok(())
 }
 
 /// The core trace levels of the scaled trace of a degree-`n` ciphertext onto the subring of

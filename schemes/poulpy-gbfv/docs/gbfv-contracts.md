@@ -18,6 +18,7 @@ trait's `# Safety`.
 | `GBFVMulImpl` | `reference/mul.rs` (`GBFVMulReference`) | `impl_gbfv_mul_reference_full!` |
 | `GBFVAutomorphismImpl` | `reference/automorphism.rs` (`GBFVAutomorphismReference`) | `impl_gbfv_automorphism_reference_full!` |
 | `GBFVModSwitchImpl` | `reference/mod_switch.rs` (`GBFVModSwitchReference`) | `impl_gbfv_mod_switch_reference_full!` |
+| `GBFVRaisePtxtModImpl` | `reference/raise_ptxt_mod.rs` (`GBFVRaisePtxtModReference`) | `impl_gbfv_raise_ptxt_mod_reference_full!` |
 | `GBFVScaledTraceImpl` | `reference/scaled_trace.rs` (`GBFVScaledTraceReference`) | `impl_gbfv_scaled_trace_reference_full!` |
 | `GBFVLinearTransformationImpl` | `reference/linear_transformation.rs` (`GBFVLinearTransformationReference`) | `impl_gbfv_linear_transformation_reference_full!` |
 | `GBFVPolynomialEvaluationImpl` | `reference/polynomial_evaluation.rs` (`GBFVPolynomialEvaluationReference`) | `impl_gbfv_polynomial_evaluation_reference_full!` |

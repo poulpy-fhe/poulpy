@@ -13,6 +13,7 @@ pub mod linear_transformation;
 pub mod mod_switch;
 pub mod mul;
 pub mod polynomial_evaluation;
+pub mod raise_ptxt_mod;
 pub mod scaled_trace;
 
 pub use add::GBFVAddReference;
@@ -23,4 +24,5 @@ pub use linear_transformation::GBFVLinearTransformationReference;
 pub use mod_switch::GBFVModSwitchReference;
 pub use mul::GBFVMulReference;
 pub use polynomial_evaluation::GBFVPolynomialEvaluationReference;
+pub use raise_ptxt_mod::GBFVRaisePtxtModReference;
 pub use scaled_trace::GBFVScaledTraceReference;

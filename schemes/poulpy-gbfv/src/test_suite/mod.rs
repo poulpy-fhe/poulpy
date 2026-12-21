@@ -126,6 +126,21 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_raise_ptxt_mod() {
+                noise::raise_ptxt_mod::test_gbfv_raise_ptxt_mod(&module());
+            }
+
+            #[test]
+            fn gbfv_raise_ptxt_mod_decrypts() {
+                noise::raise_ptxt_mod::test_gbfv_raise_ptxt_mod_decrypts(&module());
+            }
+
+            #[test]
+            fn gbfv_raise_ptxt_mod_rejects_invalid_operands() {
+                noise::raise_ptxt_mod::test_gbfv_raise_ptxt_mod_rejects_invalid_operands(&module());
+            }
+
+            #[test]
             fn gbfv_mod_raise() {
                 noise::mod_raise::test_gbfv_mod_raise(&module());
             }

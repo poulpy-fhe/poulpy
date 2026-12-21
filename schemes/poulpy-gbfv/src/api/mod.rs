@@ -10,6 +10,7 @@ mod mod_switch;
 mod mul;
 mod noise;
 mod polynomial_evaluation;
+mod raise_ptxt_mod;
 mod scaled_trace;
 
 pub use add::GBFVAddOps;
@@ -24,4 +25,5 @@ pub use mod_switch::GBFVModSwitchOps;
 pub use mul::{GBFVLeftOperandPreparedFactory, GBFVMulOps, GBFVRightOperandPreparedFactory};
 pub use noise::GBFVNoiseHostOps;
 pub use polynomial_evaluation::{GBFVPolynomialEvaluationOps, GBFVPolynomialPreparedFactory};
+pub use raise_ptxt_mod::GBFVRaisePtxtModOps;
 pub use scaled_trace::GBFVScaledTraceOps;

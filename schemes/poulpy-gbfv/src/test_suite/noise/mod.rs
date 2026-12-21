@@ -25,4 +25,5 @@ pub mod mul;
 )]
 pub mod noise;
 pub mod polynomial_evaluation;
+pub mod raise_ptxt_mod;
 pub mod scaled_trace;
