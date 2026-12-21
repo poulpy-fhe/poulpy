@@ -2440,7 +2440,7 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
     base2k: usize,
     params: &P::Params,
 ) where
-    Module<BE>: VHETestModule<BE, Rg>,
+    Module<BE>: VHETestModule<BE, Rg> + ModuleNew<BE>,
 {
     carry_holds::<BE, Rg>(module, base2k);
     quotient_holds_a_sum_at_its_bound::<BE, Rg>(module, base2k);
@@ -2590,6 +2590,24 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         assert_session_refusal(&mut session, WRONG_REMAINDER, |s| feed(s, node, &quotient, None));
         assert_session_refusal(&mut session, WRONG_QUOTIENT, |s| feed(s, node, &long_q, Some(&remainder)));
         assert_session_refusal(&mut session, WRONG_REMAINDER, |s| feed(s, node, &quotient, Some(&long_r)));
+        // The remainder is checked as the quotient is: its storage, then, on a smaller module, its degree before the
+        // storage of either, beside a quotient past its buffer at a degree that module serves.
+        let whole = vec_znx_backend_ref::<BE, Rg>(&quotient);
+        assert_session_refusal(&mut session, PAST, |s| {
+            prover.vhe_session_feed_carry(module, s, node, &whole, 0, Some((&past::<BE, Rg>(&remainder), 1)))
+        });
+        let small = Module::<BE>::new((module.n() / 2) as u64);
+        let half = whole.with_shape(VecZnxShape::new(quotient.n() / 2, 3, quotient.size()));
+        assert_session_refusal(&mut session, DEGREE, |s| {
+            prover.vhe_session_feed_carry(
+                &small,
+                s,
+                node,
+                &half,
+                2,
+                Some((&vec_znx_backend_ref::<BE, Rg>(&remainder), 0)),
+            )
+        });
         feed(&mut session, node, &quotient, Some(&remainder));
     }
     assert_session_refusal(&mut session, NOT_WAITED, |s| feed(s, node, &quotient, Some(&remainder)));
@@ -4075,6 +4093,7 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
 
 /// Refusal of a column whose storage the backend checks: column 1 of a view of two columns on the storage of one.
 const PAST: &str = "column exceeds the backing buffer";
+const DEGREE: &str = "column degree outside module";
 
 /// `a` seen as two columns: its column 1 lies past its buffer.
 fn past<BE: TestBackend<Rg>, Rg: Ring>(a: &Value<BE, Rg>) -> VecZnxBackendRef<'_, BE, Rg> {
@@ -4105,7 +4124,6 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
 ) where
     Module<BE>: VHETestModule<BE, Rg> + ModuleNew<BE>,
 {
-    const DEGREE: &str = "column degree outside module";
     assert!(module.n() > BE::MIN_DEGREE);
     let small = Module::<BE>::new((module.n() / 2) as u64);
     // Verifier key columns must be checked even when the instance holds nothing.
@@ -4210,19 +4228,10 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
             assert_session_refusal(&mut session, DEGREE, |s| {
                 prover.vhe_session_feed_carry(&small, s, 0, &q, 0, r.as_ref().map(|r| (r, 0)))
             });
-            let (quotient, remainder) = carry(module, &chain, 0, 0, &values);
+            let quotient = carry(module, &chain, 0, 0, &values).0;
             assert_session_refusal(&mut session, DEGREE, |s| {
                 prover.vhe_session_feed_carry(&small, s, 0, &past::<BE, Rg>(&quotient), 1, r.as_ref().map(|r| (r, 0)))
             });
-            // A quotient past its buffer at a degree the smaller module serves, beside a remainder it does not.
-            if let Some(remainder) = &remainder {
-                let half =
-                    vec_znx_backend_ref::<BE, Rg>(&quotient).with_shape(VecZnxShape::new(quotient.n() / 2, 3, quotient.size()));
-                let remainder = vec_znx_backend_ref::<BE, Rg>(remainder);
-                assert_session_refusal(&mut session, DEGREE, |s| {
-                    prover.vhe_session_feed_carry(&small, s, 0, &half, 2, Some((&remainder, 0)))
-                });
-            }
             assert_eq!(session.pending_carries(), [0]);
         }
         Rounding::Values => {}
@@ -4472,12 +4481,6 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
         assert_session_refusal(&mut session, PAST, |s| {
             prover.vhe_session_feed_carry(module, s, node, &past::<BE, Rg>(&quotient), 1, held.as_ref().map(|r| (r, 0)))
         });
-        if let Some(remainder) = &remainder {
-            let quotient = vec_znx_backend_ref::<BE, Rg>(&quotient);
-            assert_session_refusal(&mut session, PAST, |s| {
-                prover.vhe_session_feed_carry(module, s, node, &quotient, 0, Some((&past::<BE, Rg>(remainder), 1)))
-            });
-        }
     }
     feed_from(&mut session, pt, pt, 0);
     assert_session_refusal(&mut session, ALREADY_HELD, |s| feed_from(s, pt, pt, 0));

@@ -701,6 +701,15 @@ Arithmetic backends register `vhe_capture_test_suite!` for capture, replay and t
 The suite feeds sessions and fills instances with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.
 `vhe_backend_test_suite!` registers every test. A proof system that proves a part of what a chain may hold instead registers one by one the tests of `poulpy_vhe::test_suite::proof` within that part, and its documentation names what it refuses.
 
+## The oracle
+
+`poulpy-vhe-oracle` is the reference proof system, for tests only.
+It is transparent: its proofs hold in the clear every value the verifier does not have, and its verifier evaluates each circuit of the chain in the exact arithmetic of `poulpy-cpu-oracle`.
+What it accepts defines which statements hold, whatever proof system is tested.
+
+`VHEOracle` is fed the values alone, `VHEOracle<Sums>` accumulators as well and `VHEOracle<Carries>` carries, so an operation that feeds any of them can be tested without another proof system.
+The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what its verifier refuses.
+
 ## Limits
 
 - A session proves blocks in order, one at a time. The API has no operation to merge proofs of independent branches.

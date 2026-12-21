@@ -29,6 +29,7 @@ backends/
   poulpy-cpu-avx512        AVX-512 / IFMA backend
   poulpy-cpu-arm           NEON / ASIMD backend (AArch64)
   poulpy-gpu-portable      GPU backend (CUDA, HIP, Metal, Vulkan, WebGPU)
+  poulpy-vhe-oracle        transparent proof system for correctness tests
 tools/
   poulpy-bench             Criterion benchmark library
   poulpy-release-bench     release measurements for the published tables
@@ -201,6 +202,7 @@ Run them with the matching features.
 cargo test -p poulpy-core
 cargo test -p poulpy-vhe
 cargo run -p poulpy-cpu-portable --features enable-vhe --example vhe_capture
+cargo test -p poulpy-vhe-oracle
 cargo test -p poulpy-cpu-portable --features enable-capture-tests --lib tests::vhe
 cargo test -p poulpy-cpu-oracle --features enable-capture-tests --lib tests::vhe
 cargo test -p poulpy-cpu-rayon --features enable-capture-tests --lib tests::vhe
@@ -211,6 +213,7 @@ cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 ```
 
 The [capture example](verifiable-encryption.md#run-a-capture) uses the application API. The `tests::vhe` lines also enable `poulpy-vhe/test-utils` and run the shared capture suite.
+The `poulpy-vhe-oracle` tests exercise the shared proof and transfer suites.
 The AVX, AVX-512, NEON and GPU crates run it under the same `enable-capture-tests`, added to the feature that enables the backend.
 
 Each backend crate but the oracle builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
