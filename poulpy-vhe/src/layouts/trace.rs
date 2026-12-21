@@ -188,7 +188,10 @@ impl<BE: Backend> Carries<BE> {
     /// The quotient and the remainder of the `product`-th node, to read.
     #[allow(clippy::type_complexity)]
     fn columns<Rg: Ring>(&self, product: usize) -> (VecZnxBackendRef<'_, BE, Rg>, Option<VecZnxBackendRef<'_, BE, Rg>>) {
-        let place: &CarryPlace = self.places.get(product).expect("the trace has no such node with a product");
+        let place: &CarryPlace = self
+            .places
+            .get(product)
+            .expect("the trace has no such node that rounds a product");
         let column = |(offset, size): (usize, usize)| -> VecZnxBackendRef<'_, BE, Rg> {
             VecZnx::from_data(
                 BE::region(&self.buffer.data, offset, BE::vec_znx_bytes_of(place.n, 1, size)),
@@ -203,7 +206,10 @@ impl<BE: Backend> Carries<BE> {
     /// Disjoint mutable carry columns at the stored offset of this product.
     fn carry_mut<Rg: Ring>(&mut self, product: usize) -> RoundingCarry<'_, BE, Rg> {
         let bytes = |n: usize, size: usize| BE::vec_znx_bytes_of(n, 1, size);
-        let place = self.places.get(product).expect("the trace has no such node with a product");
+        let place = self
+            .places
+            .get(product)
+            .expect("the trace has no such node that rounds a product");
         let arena = self.buffer.arena().split_at(place.quotient.0).1;
         let (region, arena) = arena.take_region(bytes(place.n, place.quotient.1));
         let quotient: VecZnxBackendMut<'_, BE, Rg> = VecZnx::from_data(region, place.n, 1, place.quotient.1);
@@ -298,7 +304,7 @@ impl TraceLayout {
                 .map(|&node| {
                     let quotient = circuit
                         .quotient_with_widths(node, widths)
-                        .expect("a node with a product has a quotient");
+                        .expect("a node that rounds a product has a quotient");
                     CarryPlace {
                         n: quotient.n,
                         quotient: column(quotient),
@@ -695,7 +701,9 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         let spare = self.work.sum.first().expect("a sum was taken into the spare column");
         let sums = self.sums.as_mut().expect("a trace that keeps sums has them");
         // The identity automorphism writes a column from another whole, zero past its limbs.
-        let mut sum = sums.column_mut(product).expect("the trace has no such node with a product");
+        let mut sum = sums
+            .column_mut(product)
+            .expect("the trace has no such node that rounds a product");
         BE::vec_znx_big_automorphism(module, 1, &mut sum, 0, &spare.to_backend_ref(), 0);
     }
 
@@ -748,7 +756,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
             .expect("the trace keeps sums")
             .places
             .get(product)
-            .expect("the trace has no such node with a product")
+            .expect("the trace has no such node that rounds a product")
             .offset
     }
 
@@ -775,7 +783,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
             .as_ref()?
             .places
             .get(product)
-            .expect("the trace has no such node with a product");
+            .expect("the trace has no such node that rounds a product");
         Some((place.quotient.1, place.remainder.map_or(0, |(_, size)| size)))
     }
 
@@ -804,7 +812,11 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         if self.kept == Rounding::Sum {
             return None;
         }
-        match self.outputs.get(product).expect("the trace has no such node with a product") {
+        match self
+            .outputs
+            .get(product)
+            .expect("the trace has no such node that rounds a product")
+        {
             ProductOutput::Absent => None,
             ProductOutput::Owned(output) => Some(vec_znx_backend_ref::<BE, Rg>(output)),
             ProductOutput::Saved(value) => self.saved(*value),
@@ -823,7 +835,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         match self
             .outputs
             .get_mut(product)
-            .expect("the trace has no such node with a product")
+            .expect("the trace has no such node that rounds a product")
         {
             ProductOutput::Absent => None,
             ProductOutput::Owned(output) => Some(vec_znx_backend_mut::<BE, Rg>(output)),
@@ -1068,7 +1080,7 @@ mod tests {
     fn test_trace_index_refusals() {
         let c = circuit(true);
         let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Carry, None, &[]);
-        let message = "the trace has no such node with a product";
+        let message = "the trace has no such node that rounds a product";
         for i in [1, usize::MAX] {
             assert_refusal(message, || trace.carry(i));
             assert_refusal(message, || trace.carry_limbs(i));

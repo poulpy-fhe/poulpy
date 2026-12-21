@@ -2462,7 +2462,7 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         assert!(circuit.remainder(node).is_none() || carried.contains(&node));
     }
     let (quotient, remainder) = (circuit.quotient(carried[0]), circuit.remainder(carried[0]));
-    let sum: CircuitValueLayout = circuit.accumulator(carried[0]).expect("a node with a product");
+    let sum: CircuitValueLayout = circuit.accumulator(carried[0]).expect("a node that rounds a product");
     assert_eq!(
         remainder,
         Some(CircuitValueLayout {
@@ -3313,7 +3313,7 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
         let mut empty: Trace<BE, Rg> = Trace::alloc(module, &no_product, kept);
         assert!(empty.sum(0).is_none() && empty.sum_mut(0).is_none() && empty.products() == 0 && empty.seeds().is_empty());
         let message = if kept == Rounding::Sum {
-            "the trace has no such node with a product"
+            "the trace has no such node that rounds a product"
         } else {
             "the trace keeps sums"
         };

@@ -472,7 +472,9 @@ pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
             }
             // The carry of the rounding of the sum, as the carrying normalization writes it beside the output.
             let accumulator: CircuitValueLayout = circuit.accumulator(node).expect("a node with a carry has a product");
-            let quotient: CircuitValueLayout = chain.quotient(block, node).expect("a node with a product has a quotient");
+            let quotient: CircuitValueLayout = chain
+                .quotient(block, node)
+                .expect("a node that rounds a product has a quotient");
             let rounded: CircuitValueLayout = rounded_layout(circuit, node, quotient);
             let sum: VecZnxBigBackendRef<'_, BE, Rg> = trace.sum(product).expect("the trace keeps sums");
             let (mut res, rest) = arena.borrow().take_vec_znx_scratch::<Rg>(rounded.n, 1, rounded.size);

@@ -1041,7 +1041,7 @@ where
     assert!(trace.sum(1).is_some() && trace.sum_mut(1).is_some());
     assert_eq!(trace.sum_offset(1), 0);
     assert!(trace.sum(2).is_none() && trace.sum_mut(2).is_none());
-    assert_refusal("the trace has no such node with a product", || trace.sum_offset(2));
+    assert_refusal("the trace has no such node that rounds a product", || trace.sum_offset(2));
     let output = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
     // A valid plan still requires the live run to deliver its events, in order.
     assert_refusal("the run does not take the steps of the traced run", || {
