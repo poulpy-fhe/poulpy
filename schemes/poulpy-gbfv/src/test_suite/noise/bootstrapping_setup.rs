@@ -15,7 +15,7 @@ use crate::{
     api::{GBFVLinearTransformationHostOps, GBFVScaledTraceOps},
     bootstrapping::{
         GBFVBootstrappingCalibration, GBFVCalibratedLevels,
-        constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
+        constants::{beta, beta_square, field_lut_scale_lifted, field_multiplier, field_multiplier_lifted, ring_post_multiplier},
         eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors},
         polynomial::{LutScale, LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
     },
@@ -29,7 +29,7 @@ use crate::{
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
         Host, TestLayouts,
-        bootstrapping::{BootstrappingTestOps, FIELD_LUT, GBFVBootstrappingTestModule, TestBootstrapping},
+        bootstrapping::{BootstrappingTestOps, FIELD_LUT, GBFVBootstrappingTestModule, TestBootstrapping, square_times_unit},
         linear_transformation::LinearTransformationTestOps,
     },
 };
@@ -105,7 +105,10 @@ where
 /// (field), and nothing left unfolded; without `stc_first`, the leading SlotToCoeff stages of at
 /// most `log2(nb_slots)` factors are deferred; the polynomial is the centered digit removal
 /// polynomial times the post-multiplier under `t^2` (ring) or the centered lookup table
-/// polynomial under `t` (field). The preparation for degree-512 ciphertexts holds every stage,
+/// polynomial under `t` (field). Lifted field bootstrapping flattens its SlotToCoeff stages
+/// modulo the defining moduli of `t^2` and `p^2`, folds in the lifted field multiplier and
+/// evaluates the table at the fractional scale `round(p^2 / aux) / p`, its mod raise still to `p`.
+/// The preparation for degree-512 ciphertexts holds every stage,
 /// the polynomial under its modulus, the mod raise to `p^2` (ring) or `p` (field), and the Galois
 /// elements of the stages and of the scaled trace onto the subring of degree 4.
 pub fn test_gbfv_bootstrapping_setup<BE>(module: &Module<BE>)
@@ -120,7 +123,7 @@ where
     let identity: Vec<UBig> = (0..4u8).map(UBig::from).collect();
     // An odd table vanishes where a message interval meets its own negation, at 0 and p / 2.
     let odd: Vec<UBig> = vec![UBig::ZERO, UBig::from(5u8), UBig::ZERO, &p - UBig::from(5u8)];
-    let variants: [(&str, GBFVBootstrappingVariant); 4] = [
+    let variants: [(&str, GBFVBootstrappingVariant); 6] = [
         ("ring", GBFVBootstrappingVariant::Ring { stc_first: true }),
         ("ring, not stc_first", GBFVBootstrappingVariant::Ring { stc_first: false }),
         (
@@ -134,9 +137,25 @@ where
         (
             "field, odd table",
             GBFVBootstrappingVariant::Field {
-                lut: odd,
+                lut: odd.clone(),
                 symmetry: LutSymmetry::Odd,
                 lifting: false,
+            },
+        ),
+        (
+            "field, lifted",
+            GBFVBootstrappingVariant::Field {
+                lut: (0..4u8).map(UBig::from).collect(),
+                symmetry: LutSymmetry::None,
+                lifting: true,
+            },
+        ),
+        (
+            "field, lifted, odd table",
+            GBFVBootstrappingVariant::Field {
+                lut: odd,
+                symmetry: LutSymmetry::Odd,
+                lifting: true,
             },
         ),
     ];
@@ -162,6 +181,12 @@ where
             );
 
             let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
+            let lifted: bool = variant.is_lifted();
+            let stc_moduli = if lifted {
+                (moduli.t_square(), moduli.p_square())
+            } else {
+                (t, moduli.p())
+            };
             let (stc_first, cts_last, cts_moduli) = match &variant {
                 GBFVBootstrappingVariant::Ring { .. } => (
                     None,
@@ -169,7 +194,11 @@ where
                     (moduli.t_square(), moduli.p_square()),
                 ),
                 GBFVBootstrappingVariant::Field { lut, .. } => (
-                    Some(field_multiplier(t, dim, nb_slots, &UBig::from(lut.len())).unwrap()),
+                    Some(if lifted {
+                        field_multiplier_lifted(t, moduli.t_square(), dim, nb_slots, &UBig::from(lut.len())).unwrap()
+                    } else {
+                        field_multiplier(t, dim, nb_slots, &UBig::from(lut.len())).unwrap()
+                    }),
                     beta(t).unwrap(),
                     (moduli.t(), moduli.p()),
                 ),
@@ -181,7 +210,7 @@ where
                 nb_slots,
                 true,
                 &stc_decomposition,
-                (t, moduli.p()),
+                stc_moduli,
                 (stc_first.as_deref(), None),
             );
             let cts: Vec<GBFVLinearTransformation> = expected_stages(
@@ -223,7 +252,11 @@ where
                     assert_eq!(polynomial.modulus(), GBFVBootstrappingModulus::TSquare, "{context}");
                 }
                 GBFVBootstrappingVariant::Field { lut, symmetry, .. } => {
-                    let scale: LutScale = LutScale::integer(&p / UBig::from(lut.len()));
+                    let scale: LutScale = if lifted {
+                        field_lut_scale_lifted(t, &UBig::from(lut.len())).unwrap()
+                    } else {
+                        LutScale::integer(&p / UBig::from(lut.len()))
+                    };
                     let f: Vec<UBig> = lut_polynomial(&p, noise_bound, &scale, lut, *symmetry).unwrap();
                     assert_eq!(polynomial.coeffs(), Host::centered(&f, &p).as_slice(), "{context}");
                     assert_eq!(polynomial.el(), None, "{context}");
@@ -311,6 +344,11 @@ where
             symmetry: LutSymmetry::None,
             lifting: false,
         },
+        GBFVBootstrappingVariant::Field {
+            lut: lut.clone(),
+            symmetry: LutSymmetry::None,
+            lifting: true,
+        },
     ] {
         let params = GBFVBootstrappingParams {
             dim,
@@ -332,8 +370,13 @@ where
                     Some(beta_square(t, moduli.t_square()).unwrap().as_slice())
                 );
             }
-            GBFVBootstrappingVariant::Field { .. } => {
-                let multiplier: Vec<IBig> = field_multiplier(t, dim, 1, &UBig::from(lut.len())).unwrap();
+            GBFVBootstrappingVariant::Field { lifting, .. } => {
+                let aux: UBig = UBig::from(lut.len());
+                let multiplier: Vec<IBig> = if *lifting {
+                    field_multiplier_lifted(t, moduli.t_square(), dim, 1, &aux).unwrap()
+                } else {
+                    field_multiplier(t, dim, 1, &aux).unwrap()
+                };
                 assert_eq!(setup.stc_multiplier(), Some(multiplier.as_slice()));
                 assert_eq!(setup.cts_multiplier(), Some(beta(t).unwrap().as_slice()));
             }
@@ -343,13 +386,18 @@ where
             .unwrap();
         assert!(prepared.stc_maps().is_empty() && prepared.cts_maps().is_empty());
         // Each unfolded constant is prepared as the multiplier under its modulus: the
-        // SlotToCoeff one under `p`, the CoeffToSlot one under `p^2` (ring) or `p` (field).
+        // SlotToCoeff one under `p` (`p^2` lifted), the CoeffToSlot one under `p^2` (ring) or `p`
+        // (field).
         let cts_modulus = match &variant {
             GBFVBootstrappingVariant::Ring { .. } => moduli.p_square(),
             GBFVBootstrappingVariant::Field { .. } => moduli.p(),
         };
         for (got, constant, modulus) in [
-            (prepared.stc_multiplier(), setup.stc_multiplier(), moduli.p()),
+            (
+                prepared.stc_multiplier(),
+                setup.stc_multiplier(),
+                moduli.get(variant.slot_to_coeff_modulus()),
+            ),
             (prepared.cts_multiplier(), setup.cts_multiplier(), cts_modulus),
         ] {
             assert_eq!(
@@ -452,6 +500,44 @@ where
         error(field(four.clone(), 8_192)),
         "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
     );
+    // Lifted, the scale is `round(p^2 / 4) / p`, a little above `floor(p / 4) = 16_384`: the
+    // overlap starts at the same bound.
+    let lifted = |noise_bound: usize| GBFVBootstrappingParams {
+        noise_bound,
+        variant: GBFVBootstrappingVariant::Field {
+            lut: four.clone(),
+            symmetry: LutSymmetry::None,
+            lifting: true,
+        },
+        ..params.clone()
+    };
+    assert_eq!(
+        error(lifted(8_192)),
+        "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
+    );
+    // Lifted, a generator of `(t^2)` beyond the subring of degree `dim` is refused; unlifted
+    // field bootstrapping does not read it.
+    let t: &GBFVPlaintextModulus = moduli.t();
+    let wide = Arc::new(
+        GBFVBootstrappingModuli::with_t_square(
+            module,
+            t,
+            &square_times_unit(t, 128),
+            2,
+            GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS.log_n(),
+        )
+        .unwrap(),
+    );
+    let Err(err) = with_scratch::<BE, _>(0, |scratch| {
+        GBFVBootstrappingSetup::new(module, wide.clone(), lifted(2), scratch)
+    }) else {
+        panic!("the setup accepted a generator of (t^2) beyond the subring");
+    };
+    assert_eq!(
+        err.to_string(),
+        format!("{OP}: the generator of (t^2) must live in the subring of degree dim")
+    );
+    module.bootstrapping_setup(&wide, field(four.clone(), 2)).unwrap();
     assert_eq!(
         error(field(vec![UBig::ZERO], 2)),
         "bootstrapping constants: the auxiliary modulus must be in 2..=p"
@@ -740,6 +826,28 @@ where
     calibration_against_pin(module, params, Host::field_variant(LutSymmetry::None, &FIELD_LUT));
 }
 
+/// The calibration of lifted field bootstrapping on the parameter set of the `N = 2^14` tests
+/// ([`test_gbfv_bootstrap_field_lifted_n14`]), against its pinned schedule and worst case
+/// ([`test_gbfv_bootstrapping_calibration_n14_field_lifted_with`]).
+///
+/// [`test_gbfv_bootstrap_field_lifted_n14`]: super::bootstrapping::test_gbfv_bootstrap_field_lifted_n14
+pub fn test_gbfv_bootstrapping_calibration_n14_field_lifted<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    test_gbfv_bootstrapping_calibration_n14_field_lifted_with(module, &GBFVBootstrappingPreset::N14_BASE2K_17);
+}
+
+/// [`test_gbfv_bootstrapping_calibration_n14_ring_with`] for lifted field bootstrapping.
+pub fn test_gbfv_bootstrapping_calibration_n14_field_lifted_with<BE>(module: &Module<BE>, params: &GBFVBootstrappingPreset)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    calibration_against_pin(module, params, Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT));
+}
+
 /// The calibration of ring bootstrapping at the insecure test parameters (`N = 512`,
 /// `t = X^32 - 2`) with 4 slots in the subring of degree 64, against the pinned schedule and worst
 /// case of the small-parameter tests, as [`test_gbfv_bootstrapping_calibration_n14_ring_with`].
@@ -768,6 +876,19 @@ where
     );
 }
 
+/// [`test_gbfv_bootstrapping_calibration_four_slots_ring`] for lifted field bootstrapping.
+pub fn test_gbfv_bootstrapping_calibration_four_slots_field_lifted<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    calibration_against_pin(
+        module,
+        &GBFVBootstrappingPreset::INSECURE_N9_FOUR_SLOTS,
+        Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT),
+    );
+}
+
 /// [`test_gbfv_bootstrapping_calibration_four_slots_ring`] with one slot, in the subring of
 /// degree 16: no stage.
 pub fn test_gbfv_bootstrapping_calibration_one_slot_ring<BE>(module: &Module<BE>)
@@ -792,5 +913,18 @@ where
         module,
         &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
         Host::field_variant(LutSymmetry::None, &FIELD_LUT),
+    );
+}
+
+/// [`test_gbfv_bootstrapping_calibration_one_slot_ring`] for lifted field bootstrapping.
+pub fn test_gbfv_bootstrapping_calibration_one_slot_field_lifted<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    calibration_against_pin(
+        module,
+        &GBFVBootstrappingPreset::INSECURE_N9_ONE_SLOT,
+        Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT),
     );
 }

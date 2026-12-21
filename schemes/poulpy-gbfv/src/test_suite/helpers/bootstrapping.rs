@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use dashu_int::{IBig, UBig};
+use dashu_int::{IBig, UBig, ops::RemEuclid};
 use poulpy_core::{
     Distribution,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
@@ -418,23 +418,63 @@ where
     }
 
     /// Random slots the bootstrapping takes, from `seed`: in `[0, p)` for ring bootstrapping, in
-    /// `[0, aux)` for field bootstrapping.
+    /// `[0, aux)` for field bootstrapping, and `m + aux v` modulo `p^2` for lifted field
+    /// bootstrapping, `m` in `[0, aux)` and the overflow `v` in `[-LIFTED_OVERFLOW,
+    /// LIFTED_OVERFLOW]`.
     pub(crate) fn input(&self, seed: u64) -> Vec<UBig> {
-        let modulus: UBig = match &self.setup.params().variant {
-            GBFVBootstrappingVariant::Ring { .. } => self.p(),
-            GBFVBootstrappingVariant::Field { lut, .. } => UBig::from(lut.len()),
+        let nb_slots: usize = self.setup.nb_slots();
+        match &self.setup.params().variant {
+            GBFVBootstrappingVariant::Ring { .. } => Host::reduced(&Host::pseudo_random(nb_slots, seed, 20), &self.p()),
+            GBFVBootstrappingVariant::Field { lut, lifting, .. } => {
+                let aux: UBig = UBig::from(lut.len());
+                let messages: Vec<UBig> = Host::reduced(&Host::pseudo_random(nb_slots, seed, 20), &aux);
+                if !lifting {
+                    return messages;
+                }
+                let span: UBig = UBig::from(2 * LIFTED_OVERFLOW + 1);
+                let overflows: Vec<UBig> = Host::reduced(&Host::pseudo_random(nb_slots, seed ^ 0x0F10, 20), &span);
+                let p: UBig = self.p();
+                let p_square: IBig = IBig::from(&p * &p);
+                messages
+                    .into_iter()
+                    .zip(overflows)
+                    .map(|(m, v)| {
+                        let v: IBig = IBig::from(v) - IBig::from(LIFTED_OVERFLOW);
+                        (IBig::from(m) + IBig::from(aux.clone()) * v).rem_euclid(&p_square)
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// The message `m` in `[0, aux)` of a slot of [`Self::input`] of field bootstrapping, without
+    /// its overflow: lifted, the slot centered modulo `p^2`, taken modulo `aux`; else the slot.
+    pub(crate) fn message_of(&self, slot: &UBig) -> usize {
+        let GBFVBootstrappingVariant::Field { lut, lifting, .. } = &self.setup.params().variant else {
+            panic!("a message of field bootstrapping");
         };
-        Host::reduced(&Host::pseudo_random(self.setup.nb_slots(), seed, 20), &modulus)
+        if !lifting {
+            return usize::try_from(slot).unwrap();
+        }
+        let p: UBig = self.p();
+        let p_square: UBig = &p * &p;
+        let centered: IBig = if slot > &(&p_square >> 1) {
+            IBig::from(slot.clone()) - IBig::from(p_square)
+        } else {
+            IBig::from(slot.clone())
+        };
+        usize::try_from(&centered.rem_euclid(IBig::from(lut.len()))).unwrap()
     }
 
     /// The slots the bootstrapping of the slots `vector` decrypts to: `lut[m]` for field
-    /// bootstrapping, `vector` for ring bootstrapping.
+    /// bootstrapping, `m` the message of a slot without its overflow, `vector` for ring
+    /// bootstrapping.
     pub(crate) fn expected(&self, vector: &[UBig]) -> Vec<UBig> {
         match &self.setup.params().variant {
             GBFVBootstrappingVariant::Ring { .. } => vector.to_vec(),
             GBFVBootstrappingVariant::Field { lut, .. } => {
                 let p: UBig = self.p();
-                vector.iter().map(|m| lut[usize::try_from(m).unwrap()].clone() % &p).collect()
+                vector.iter().map(|slot| lut[self.message_of(slot)].clone() % &p).collect()
             }
         }
     }
@@ -789,6 +829,10 @@ impl GBFVBootstrappingStep {
 /// The lookup table of the field bootstrapping tests: the auxiliary modulus 4, so slots in
 /// `[0, 4)`, mapped by the cyclic shift `m -> m - 1 mod 4`.
 pub(crate) const FIELD_LUT: [u64; 4] = [3, 0, 1, 2];
+
+/// The largest overflow `|v|` of the slots `m + aux v` of the inputs of lifted field
+/// bootstrapping, as the Magma reference tests it.
+pub(crate) const LIFTED_OVERFLOW: u64 = 3;
 
 /// The ring or field bootstrapping of the `N = 2^14` tests
 /// ([`test_gbfv_bootstrap_ring`], [`test_gbfv_bootstrap_field`]), built once for a benchmark: the

@@ -29,8 +29,8 @@ pub use helpers::{
 /// `base2k_47`, for a backend taking the 47-bit digits of
 /// [`GBFVBootstrappingPreset::N14_BASE2K_47`](crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47)
 /// at degree `2^14`, the module also gets the ignored
-/// `gbfv_bootstrapping_calibration_n14_base2k_47_ring` and `_field`, the calibrations of that
-/// set's presets.
+/// `gbfv_bootstrapping_calibration_n14_base2k_47_ring`, `_field` and `_field_lifted`, the
+/// calibrations of that set's presets.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
     (mod $name:ident, backend = $backend:ty, base2k_47 $(,)?) => {
@@ -48,6 +48,15 @@ macro_rules! gbfv_backend_test_suite {
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_base2k_47_field() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field_with(
+                    &Module::<$backend>::new(1 << 14),
+                    &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
+                );
+            }
+
+            #[test]
+            #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14_base2k_47_field_lifted() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field_lifted_with(
                     &Module::<$backend>::new(1 << 14),
                     &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
                 );
@@ -259,6 +268,12 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            #[ignore = "the bootstrapping preset, a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrap_field_lifted_n14() {
+                noise::bootstrapping::test_gbfv_bootstrap_field_lifted_n14(&Module::<$backend>::new(1 << 14));
+            }
+
+            #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_ring() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_ring(&Module::<$backend>::new(1 << 14));
@@ -268,6 +283,12 @@ macro_rules! gbfv_backend_test_suite {
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_field() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field(&Module::<$backend>::new(1 << 14));
+            }
+
+            #[test]
+            #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
+            fn gbfv_bootstrapping_calibration_n14_field_lifted() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field_lifted(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
@@ -281,6 +302,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_bootstrapping_calibration_four_slots_field_lifted() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_field_lifted(&module());
+            }
+
+            #[test]
             fn gbfv_bootstrapping_calibration_one_slot_ring() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_ring(&module());
             }
@@ -288,6 +314,11 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             fn gbfv_bootstrapping_calibration_one_slot_field() {
                 noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_field(&module());
+            }
+
+            #[test]
+            fn gbfv_bootstrapping_calibration_one_slot_field_lifted() {
+                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_field_lifted(&module());
             }
 
             #[test]

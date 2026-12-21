@@ -4,7 +4,8 @@
 //! ([`GBFVBootstrappingPreset::keys_layout`]) and carries the precision schedules the library
 //! calibrated for it ([`GBFVBootstrappingPreset::levels`]): those of
 //! [`GBFVBootstrappingSetup::calibrate_levels`] with its defaults, two secrets at a tolerance of
-//! 1 bit, from the fixed source of the calibration tests, measured on 2026-12-09, with the lowest
+//! 1 bit, from the fixed source of the calibration tests, measured on 2026-12-09 (the lifted field
+//! schedules on 2026-12-21), with the lowest
 //! noise budget its secrets left without a schedule
 //! ([`GBFVBootstrappingPreset::worst_case_budget`]). The leading precision of each schedule is the
 //! floor of the calibration, the whole limbs covering the bits the mod raise reads.
@@ -80,6 +81,7 @@ pub struct GBFVBootstrappingPreset {
     sparse_aux: usize,
     ring: PresetSchedule,
     field: PresetSchedule,
+    field_lifted: PresetSchedule,
     secure: bool,
 }
 
@@ -126,6 +128,14 @@ impl GBFVBootstrappingPreset {
             deferred: &[],
             worst_case: 169.8,
         },
+        field_lifted: PresetSchedule {
+            leading: 4,
+            cts: &[18, 17, 17],
+            poly: 17,
+            drop: 12,
+            deferred: &[],
+            worst_case: 169.3,
+        },
         secure: true,
     };
 
@@ -158,6 +168,14 @@ impl GBFVBootstrappingPreset {
             drop: 12,
             deferred: &[],
             worst_case: 170.9,
+        },
+        field_lifted: PresetSchedule {
+            leading: 2,
+            cts: &[7, 7, 6],
+            poly: 6,
+            drop: 12,
+            deferred: &[],
+            worst_case: 172.0,
         },
         ..Self::N14_BASE2K_17
     };
@@ -205,6 +223,14 @@ impl GBFVBootstrappingPreset {
             deferred: &[],
             worst_case: 228.8,
         },
+        field_lifted: PresetSchedule {
+            leading: 5,
+            cts: &[18, 18, 18],
+            poly: 18,
+            drop: 6,
+            deferred: &[],
+            worst_case: 228.9,
+        },
         secure: false,
     };
 
@@ -230,6 +256,14 @@ impl GBFVBootstrappingPreset {
             drop: 6,
             deferred: &[],
             worst_case: 236.6,
+        },
+        field_lifted: PresetSchedule {
+            leading: 5,
+            cts: &[],
+            poly: 18,
+            drop: 6,
+            deferred: &[],
+            worst_case: 236.4,
         },
         ..Self::INSECURE_N9_FOUR_SLOTS
     };
@@ -391,7 +425,8 @@ impl GBFVBootstrappingPreset {
 
     /// The calibrated precision schedule of `variant` on this set (see the table of the
     /// [module](crate::presets::bootstrapping)). Ring bootstrapping is calibrated with its
-    /// deferred SlotToCoeff stages (`stc_first: false`), field bootstrapping whatever its table.
+    /// deferred SlotToCoeff stages (`stc_first: false`), field bootstrapping whatever its table,
+    /// lifted field bootstrapping (`lifting`) on a schedule of its own.
     pub fn levels(&self, variant: &GBFVBootstrappingVariant) -> GBFVBootstrappingLevels {
         let schedule: &PresetSchedule = self.schedule(variant);
         let limbs = |l: &usize| TorusPrecision((l * self.base2k) as u32);
@@ -415,7 +450,8 @@ impl GBFVBootstrappingPreset {
     fn schedule(&self, variant: &GBFVBootstrappingVariant) -> &PresetSchedule {
         match variant {
             GBFVBootstrappingVariant::Ring { .. } => &self.ring,
-            GBFVBootstrappingVariant::Field { .. } => &self.field,
+            GBFVBootstrappingVariant::Field { lifting: false, .. } => &self.field,
+            GBFVBootstrappingVariant::Field { lifting: true, .. } => &self.field_lifted,
         }
     }
 }
@@ -452,6 +488,11 @@ mod tests {
                     lut: Vec::new(),
                     symmetry: LutSymmetry::None,
                     lifting: false,
+                },
+                GBFVBootstrappingVariant::Field {
+                    lut: Vec::new(),
+                    symmetry: LutSymmetry::None,
+                    lifting: true,
                 },
             ];
             for variant in &variants {

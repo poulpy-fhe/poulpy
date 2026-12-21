@@ -47,12 +47,13 @@ const SMALL: [&GBFVBootstrappingPreset; 2] = [
 ];
 
 /// The variants of the small tests: ring bootstrapping with deferred SlotToCoeff stages, with every
-/// stage first, and field bootstrapping with the lookup table [`FIELD_LUT`].
-fn small_variants() -> [GBFVBootstrappingVariant; 3] {
+/// stage first, and field bootstrapping with the lookup table [`FIELD_LUT`], unlifted and lifted.
+fn small_variants() -> [GBFVBootstrappingVariant; 4] {
     [
         GBFVBootstrappingVariant::Ring { stc_first: false },
         GBFVBootstrappingVariant::Ring { stc_first: true },
         Host::field_variant(LutSymmetry::None, &FIELD_LUT),
+        Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT),
     ]
 }
 
@@ -76,6 +77,19 @@ where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     preset_bootstrap_run(module, Host::field_variant(LutSymmetry::None, &FIELD_LUT));
+}
+
+/// Lifted field bootstrapping at the parameters of the bootstrapping preset, the test of the
+/// Magma reference at its parameters, see `preset_bootstrap_run`: slots `m + 4 v` modulo `p^2`,
+/// `m` in `[0, 4)` and the overflow `v` in `[-3, 3]`, encrypted under `t_sq = t^2`, and the
+/// lookup table `[3, 0, 1, 2]`, the output decrypting to `lut[m]` under `t`. Its schedule is
+/// that of field bootstrapping.
+pub fn test_gbfv_bootstrap_field_lifted_n14<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    preset_bootstrap_run(module, Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT));
 }
 
 /// Bootstrapping at the parameters of [`GBFVBootstrappingPreset::N14_BASE2K_17`]: the whole ring
@@ -118,7 +132,11 @@ where
 {
     let preset: &GBFVBootstrappingPreset = &GBFVBootstrappingPreset::N14_BASE2K_17;
     let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
-    let name: &str = if ring { "ring bootstrapping" } else { "field bootstrapping" };
+    let name: &str = match (ring, variant.is_lifted()) {
+        (true, _) => "ring bootstrapping",
+        (false, false) => "field bootstrapping",
+        (false, true) => "lifted field bootstrapping",
+    };
     let n: usize = 1 << preset.log_n();
     let base2k: usize = preset.base2k();
     let start = std::time::Instant::now();
@@ -164,9 +182,11 @@ where
         start.elapsed()
     );
 
-    // Random slots, in `[0, p)` for ring bootstrapping and in `[0, 4)` for field bootstrapping,
-    // embedded in the slots of `t` and encrypted under `t`; the bootstrapping
-    // returns them, through the lookup table for field bootstrapping.
+    // Random slots, in `[0, p)` for ring bootstrapping and in `[0, 4)` for field bootstrapping
+    // (with an overflow modulo `p^2` lifted), embedded in the slots of `t` and encrypted under
+    // the input modulus, `t` (`t_sq` lifted); the bootstrapping returns them, through the lookup
+    // table for field bootstrapping.
+    let input_modulus: GBFVPlaintextModulus = boot.input_modulus().clone();
     let p: UBig = boot.p();
     let sparsity: usize = n / nb_slots;
     let vector: Vec<UBig> = boot.input(0xB0);
@@ -182,18 +202,19 @@ where
         .into_iter()
         .map(IBig::from)
         .collect();
-    let (pt, _) = module.flattened_plaintext(&t, &embedded);
+    let (pt, _) = module.flattened_plaintext(&input_modulus, &embedded);
     let t_prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&t, &layout, pt.encoded_k());
+    let input_prepared: GBFVPlaintextModulusPrepared<BE> = module.prepare_ptxt_mod(&input_modulus, &layout, pt.encoded_k());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.encrypt(
         &mut ct,
         &pt,
-        &t_prepared,
+        &input_prepared,
         boot.sk(),
         &mut EncryptionSources::new(module, 0xB1),
     );
-    ct.set_ptxt_mod_id(boot.moduli.t().id());
-    let before: f64 = noise_budget(module, &ct, boot.moduli.t(), boot.sk());
+    ct.set_ptxt_mod_id(input_modulus.id());
+    let before: f64 = noise_budget(module, &ct, &input_modulus, boot.sk());
 
     let input = CiphertextState::of::<BE>(&ct);
     let start = std::time::Instant::now();
@@ -270,8 +291,8 @@ where
         let mut noisy: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
         HostCiphertext::upload_digits::<BE>(&mut noisy, &digits);
         GLWEToBackendMut::<BE>::set_canonical(&mut noisy, false);
-        noisy.set_ptxt_mod_id(boot.moduli.t().id());
-        let budget: f64 = noise_budget(module, &noisy, boot.moduli.t(), boot.sk());
+        noisy.set_ptxt_mod_id(input_modulus.id());
+        let budget: f64 = noise_budget(module, &noisy, &input_modulus, boot.sk());
         let ok: bool = retrieve(&boot, &boot.bootstrap(module, &noisy), &t_prepared) == expected;
         eprintln!(
             "{name}: input noise 2^{level}, budget {budget:.1} bits: {}",
@@ -287,6 +308,8 @@ where
         "{name}: computational budget {:.1} bits ({after:.1} after bootstrapping, {threshold:.1} needed to bootstrap)",
         after - threshold
     );
+    // Lifted, the threshold is a budget under `t_sq`: the result, under `t`, takes a raise to
+    // `t_sq` before it bootstraps again.
     assert!(after > threshold, "a bootstrapped ciphertext bootstraps again");
 }
 
@@ -621,11 +644,12 @@ where
     }
 }
 
-/// Lifted field bootstrapping (`lifting`), at small parameters (4 slots in the subring of
-/// degree 64, and one slot), with the lookup table [`FIELD_LUT`], on the moduli of `t^2` and of
-/// `t^2 (1 + X + X^2)` in the subring of `t`: the input is encrypted under `t_sq` and the first
-/// switch goes to `p^2`, SlotToCoeff runs modulo `p^2`, and the result records `t` and decrypts
-/// to `lut[m]`. An input under `t` is refused.
+/// Lifted field bootstrapping (`lifting`), the test of the Magma reference at small parameters
+/// (4 slots in the subring of degree 64, and one slot), with the lookup table [`FIELD_LUT`], on
+/// the moduli of `t^2` and of `t^2 (1 + X + X^2)` in the subring of `t`: slots `m + aux v` modulo
+/// `p^2`, `m` in `[0, aux)` and the overflow `v` in `[-3, 3]`, are encrypted under `t_sq`; the
+/// first switch goes to `p^2`, SlotToCoeff runs modulo `p^2`, and the result records `t` and
+/// decrypts to `lut[m]`. An input under `t` is refused.
 pub fn test_gbfv_bootstrap_field_lifted<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -645,14 +669,17 @@ where
             let set = boot.key_set(module, seed);
             boot.receive(module, &set);
             assert_eq!(boot.input_modulus(), &t_square, "{context}");
-            for trial in 0..2u8 {
+            let mut overflowed: bool = false;
+            for trial in 0..3u8 {
                 let vector: Vec<UBig> = boot.input((seed + trial) as u64);
+                overflowed |= vector.iter().any(|slot| slot >= &UBig::from(FIELD_LUT.len()));
                 let ct: GBFVCiphertextOwned<BE> = boot.encrypt(module, &vector, seed + trial);
                 assert!(ct.ptxt_mod_id() == Some(t_square.id()), "{context}: the input records t_sq");
                 let out: GBFVCiphertextOwned<BE> = boot.bootstrap(module, &ct);
                 assert!(out.ptxt_mod_id() == Some(t.id()), "{context}: the result records t");
                 assert_eq!(boot.slots(module, &out), boot.expected(&vector), "{context}: {vector:?}");
             }
+            assert!(overflowed, "{context}: an input slot carries an overflow");
 
             // An input under `t` is not the setup's input.
             let vector: Vec<UBig> = boot.input(seed as u64);
