@@ -1,11 +1,13 @@
 # Layering contract
 
-Every library crate (poulpy-hal, poulpy-core, poulpy-ckks, poulpy-bin-fhe,
-poulpy-gbfv, poulpy-mhe, poulpy-blas) dispatches its operations through the same layers.
-This file states them once. Each crate's contracts doc lists its families and
+The arithmetic libraries (poulpy-hal, poulpy-core, poulpy-ckks, poulpy-bin-fhe,
+poulpy-gbfv, poulpy-mhe and poulpy-blas) and poulpy-vhe share a dispatch model.
+This file describes the shared model. Each crate's contracts doc lists its families and
 its own rules, and links here.
 
 ## Layers
+
+The table describes arithmetic operations. Proof operations use the handles described below.
 
 | Layer | What it is |
 |---|---|
@@ -13,10 +15,10 @@ its own rules, and links here.
 | Delegate | The blanket `impl Api<BE> for Module<BE>`. It forwards every call, unchanged, to the backend's OEP method and checks nothing. |
 | OEP family | An `unsafe` trait the backend implements (`GLWERotateImpl`); OEP means open extension point. Its methods take `module: &Module<Self>`, then the API method's parameters. |
 | Reference | A public `<ApiTrait>Reference<BE[, Rg]>` trait, blanket-implemented on `Module<BE>`, whose `<op>_reference` methods define the result by composing lower-layer operations through their public APIs. |
-| Derived default | The default body of an OEP method that composes operations of the same layer. It calls one `<op>_derived` function, which reaches its constituents through the backend's selected implementations: `#[doc(hidden)] pub` in poulpy-hal, crate-private above it, except a body a counting probe forwards to, `#[doc(hidden)] pub` with its `<op>_tmp_bytes_derived` query when it has one and re-exported from `oep`. |
+| Derived default | The default body of an OEP method that composes operations of the same layer. It calls one `<op>_derived` function, which reaches its constituents through the backend's selected implementations: `#[doc(hidden)] pub` in poulpy-hal and poulpy-vhe, so that an override can fall back to it, and crate-private elsewhere, except a body a counting probe forwards to, `#[doc(hidden)] pub` with its `<op>_tmp_bytes_derived` query when it has one and re-exported from `oep`. |
 
-A call runs `api -> delegate -> oep`. Only the reference and derived bodies
-define a result: an OEP method forwards to the reference, inherits its derived
+A call runs `api -> delegate -> oep`. For composed arithmetic operations, reference and derived bodies
+define the result. An OEP method forwards to the reference, inherits its derived
 default, or is an override that reproduces one of them.
 
 The API, delegate, OEP and layout modules name the `reference` module only in
@@ -24,6 +26,16 @@ opt-in macro bodies and rustdoc links. A helper that code outside `reference`
 also calls (a check, a size, a placement) lives outside it, refusal checks in
 `layouts/validation.rs` (`layouts/validate.rs` in poulpy-blas), and
 `reference` imports it.
+
+`poulpy-vhe` uses `Prover<P>` and `Verifier<P>` handles with `P: ProverBackend`.
+An OEP method takes the receiving handle followed by the API arguments. Only operations
+that use an arithmetic backend take `&Module<BE>` as the first argument after the handle.
+Constructors, arena allocation and opening transfer have no handle receiver.
+The [VHE operation map](../../poulpy-vhe/docs/vhe-contracts.md#operation-map) pairs the API
+with each OEP family. Commitment, session feeding and verification are independent
+families for each arithmetic backend and ring. Derivation defaults to the selected feeds.
+The API contracts define the basis operations and each proof backend
+defines its own proof representation.
 
 poulpy-hal has no reference layer. The contract blocks of `poulpy_hal::api`
 define its basis operations, poulpy-cpu-portable implements them and the
@@ -44,16 +56,16 @@ per family and ring:
   ```
 
   A family whose methods all have default bodies has
-  `impl_<family>_derived_full!`, an empty `unsafe impl`. Each crate has one
+  `impl_<family>_derived_full!`, an empty `unsafe impl`. Each crate with reference families has one
   umbrella, `impl_<crate>_reference_full!`, that expands to its family macros;
   those of poulpy-core and poulpy-ckks cover the families serving both rings
   that their docs list, the backend adding the rest (the scalar-generic CKKS
   families) and the standard-only and cross-ring ones; poulpy-gbfv's forwards
   every family to its reference, polynomial evaluation and bootstrapping
   included, but its encoding hooks, which the backend implements beside it.
-- **A hand-written `unsafe impl` of the family.** It implements the methods it
-  replaces, forwards the other required methods and their `_tmp_bytes` queries
-  to the reference, and keeps the derived defaults.
+- **A hand-written `unsafe impl` of the family.** It implements basis operations
+  directly and can keep or override derived defaults. In a family with a reference,
+  it forwards the remaining required methods and their queries to that reference.
 
 A macro and a hand-written implementation of the same family and ring exclude
 each other, so a backend that replaces one family lists the macros of the other
@@ -116,6 +128,7 @@ macro is named after its OEP family (`GLWEAddImpl`:
 | Crate | OEP methods | Reference | Derived bodies | Opt-in macros |
 |---|---|---|---|---|
 | poulpy-hal | the API name | none | `#[doc(hidden)] pub fn <op>_derived` in `oep::derived` | `hal_impl_*!` in poulpy-cpu-portable |
+| poulpy-vhe | the API name; `vhe_opening_transfer` behind `TransferInto` | none | `#[doc(hidden)] pub fn <op>_derived` re-exported by `oep` | proof backends implement the OEP families directly |
 | poulpy-core | the API name | `<Trait>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_core_reference_full!` |
 | poulpy-ckks | the API name; hooks: keyed `ckks_{rotate,conjugate}_with_key_*`, encoding `ckks_{quantize,dequantize}_coeffs_into`, `ckks_encoding_buffer_{slots_to_coeffs,coeffs_to_slots}_assign_with_plan`, `ckks_encoding_plan_cache` and `ckks_encoding_plans_create`, ModUp `ckks_encapsulated_mod_up` and `ckks_mod_up_first_factor`, PaCo `ckks_slot_product_assign`, SHIP `ckks_ship_mux_rotate` | `CKKS<Family>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_ckks_reference_full!` (both-ring families) |
 | poulpy-bin-fhe | the API name | `<Trait>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, group umbrellas `impl_<group>_reference_full!`, `impl_bin_fhe_reference_full!` |

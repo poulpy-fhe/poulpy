@@ -13,6 +13,7 @@ A crate depends only on the basis, on crates of its own folder or on crates of t
 poulpy-hal                 hardware abstraction: layouts and operation traits
 poulpy-core                scheme-agnostic (Module-)LWE arithmetic (LWE, GLWE, GGSW)
 poulpy-mhe                 multiparty homomorphic encryption
+poulpy-vhe                 circuits, capture and proof interfaces over the HAL
 schemes/
   poulpy-ckks              leveled CKKS evaluator
   poulpy-bin-fhe           binary and gate-level FHE
@@ -135,6 +136,14 @@ Multiparty homomorphic encryption built on core.
 Each party generates a share from its own secret, and the parties exchange the shares as public aggregatable transcripts whose sum is the collective object.
 The protocols cover the collective public key, the switching, automorphism and tensor keys, GGSW keys, collective key switching to a secret or a public key, and the conversions between encryptions and additive shares.
 
+### poulpy-vhe
+
+Verifiable homomorphic encryption built on `poulpy-hal`.
+A `Circuit` describes a computation as polynomial constraints. A `CircuitChain` connects circuits in the order a proof session processes them.
+The `Capturing<B>` wrapper records values and rounding witnesses from HAL operations as they run.
+The [guide to verifiable homomorphic encryption](verifiable-encryption.md) walks through capture, proving and verification.
+Proof backends implement the [proof system contracts](../../poulpy-vhe/docs/vhe-contracts.md).
+
 ### poulpy-blas
 
 Encrypted matrix arithmetic built on CKKS.
@@ -154,23 +163,28 @@ It is an internal crate and is not published.
 
 ## Inside a crate: api, oep, reference, delegates
 
-Every library crate (`poulpy-hal`, `poulpy-core`, `poulpy-ckks`, `poulpy-bin-fhe`, `poulpy-gbfv`, `poulpy-mhe`, `poulpy-blas`) follows the same internal four-folder shape, as the [layering contract](layering-contract.md) states.
+The [layering contract](layering-contract.md) separates the public API from backend dispatch.
+`poulpy-core`, `poulpy-ckks`, `poulpy-bin-fhe`, `poulpy-gbfv`, `poulpy-mhe` and `poulpy-blas` also provide reference algorithms.
+`poulpy-hal` and `poulpy-vhe` leave their basis operations to the backend.
 
-| Folder | Role |
+| Layer | Role |
 |--------|------|
 | `api` | Public traits user code calls |
 | `oep` | Open extension points, the unsafe backend dispatch traits |
-| `reference` | The implementation of every operation, the definition of what it computes; every backend runs it unless it overrides with a faster route to the same result |
-| `delegates` | Wires the `api` traits onto `Module<B>` through `oep` |
+| `reference` | In a crate that has one, the implementation of every operation, the definition of what it computes; every backend runs it unless it overrides with a faster route to the same result |
+| `delegates` | Routes `api` calls through `oep` on `Module<B>` or the proof handles |
 
 The reason for this split is that it decouples scheme code from the arithmetic backend.
 You write a scheme once against the `api` traits, name a backend as the `B` in `Module<B>`, and the same code runs on the portable backend, on AVX, on AVX-512, or on a future GPU or FPGA backend with no change.
-A new backend implements the `Backend` trait and the `oep` traits, and runs every algorithm from `reference`, which is the implementation, so it is correct from the first day.
+In a crate with a `reference` layer, a new backend can select the reference implementation for each operation.
 It then overrides only its hot paths by implementing the relevant `oep` trait directly instead of taking the `reference`; each override is independent per operation and per layer, and each is a faster route to the same result, validated by the parity test: the suite runs the override and an attested backend on the same inputs and requires the same result. Attestation is transitive: the root is `reference`, which `poulpy-cpu-oracle` runs directly, and a backend attested against an attested backend is attested itself, so a new backend need not test against the oracle when an attested one is at hand (a GPU backend against an attested AVX-512 backend, for example). An override is correct only when that test passes.
 This is what lets the oracle prove correctness once while the accelerated backends add speed incrementally without ever forking the scheme logic.
 `poulpy-hal` has no `reference` folder.
 A backend implements the basis operations of each `oep` family, and the derived operations (the shifts, the small-operand big products, `vmp_apply_dft`, the convolution composites, ...) are default bodies on the `oep` traits themselves, written only in terms of the backend's own basis and overridable one method at a time; `test_suite::derived` validates every default body, and every override of one, against the api on every backend.
 Every `api` trait of `poulpy-hal` carries a contract block (operation class, mutation class, domain, exact postcondition, pinning test) next to its prose; the `poulpy_hal::api` module docs define the vocabulary and the `poulpy_hal::oep` module docs give the order in which a new backend implements the families.
+
+In `poulpy-vhe` the public traits dispatch on `Prover<P>` and `Verifier<P>`.
+The proof system `P` supplies the implementation. Session derivation has an overridable default, `vhe_session_derive_derived`, that reads witnesses from the trace.
 
 ## Building, testing, and benchmarking
 
@@ -185,11 +199,19 @@ Run them with the matching features.
 
 ```sh
 cargo test -p poulpy-core
+cargo test -p poulpy-vhe
+cargo run -p poulpy-cpu-portable --features enable-vhe --example vhe_capture
+cargo test -p poulpy-cpu-portable --features enable-capture-tests --lib tests::vhe
+cargo test -p poulpy-cpu-oracle --features enable-capture-tests --lib tests::vhe
+cargo test -p poulpy-cpu-rayon --features enable-capture-tests --lib tests::vhe
 cargo test -p poulpy-ckks
 cargo test -p poulpy-cpu-portable --features enable-core
 cargo test -p poulpy-cpu-portable --features enable-ckks
 cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 ```
+
+The [capture example](verifiable-encryption.md#run-a-capture) uses the application API. The `tests::vhe` lines also enable `poulpy-vhe/test-utils` and run the shared capture suite.
+The AVX, AVX-512, NEON and GPU crates run it under the same `enable-capture-tests`, added to the feature that enables the backend.
 
 Each backend crate but the oracle builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
 The `full`, `standard` and `light` binaries take the features of every scheme they cover.

@@ -3,6 +3,7 @@ members = [
     "poulpy-hal",
     "poulpy-core",
     "poulpy-mhe",
+    "poulpy-vhe",
     "schemes/poulpy-ckks",
     "schemes/poulpy-gbfv",
     "schemes/poulpy-bin-fhe",
@@ -22,6 +23,7 @@ members = [
 ]
 # Release measurements, built by tools/release_bench.py and not part of the library.
 exclude = ["tools/poulpy-release-bench"]
+# Select poulpy-vhe explicitly so a default workspace build leaves HAL capture opt-in.
 default-members = [
     "poulpy-hal",
     "poulpy-core",
@@ -60,6 +62,7 @@ strip = false
 poulpy-hal = {path = "poulpy-hal", version = "0.11.0"}
 poulpy-core = {path = "poulpy-core", version = "0.11.0"}
 poulpy-mhe = {path = "poulpy-mhe", version = "0.11.0"}
+poulpy-vhe = {path = "poulpy-vhe", version = "0.11.0"}
 poulpy-ckks = {path = "schemes/poulpy-ckks", version = "0.11.0"}
 poulpy-gbfv = {path = "schemes/poulpy-gbfv", version = "0.11.0"}
 poulpy-bin-fhe = {path = "schemes/poulpy-bin-fhe", version = "0.11.0"}
@@ -74,6 +77,7 @@ poulpy-cpu-oracle = {path = "backends/poulpy-cpu-oracle"}
 poulpy-gpu-portable = {path = "backends/poulpy-gpu-portable", version = "0.11.0"}
 poulpy-bench = {path = "tools/poulpy-bench"}
 
+bumpalo = { version = "3.20.2", features = ["collections"] }
 dashu-float = "0.6.2"
 dashu-int = "0.6.2"
 # Reproducible setup requires the same resolved math dependencies on each target.

@@ -17,9 +17,7 @@ use super::operand::{
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
-    znx::{
-        Column, Term, check_normalize, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product,
-    },
+    znx::{Column, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product},
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
@@ -282,26 +280,22 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         witness: Option<RoundingWitness<'_, Self, R>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if witness.is_none() {
-            check_normalize(res.n(), res.size(), res_base2k, res_k, a.n(), a_base2k, true);
-        }
-        let taken = witness.map(|witness| {
-            check_big_normalize::<Self, R>(
-                module,
-                res,
-                res_base2k,
-                res_k,
-                res_offset,
-                res_col,
-                a,
-                a_base2k,
-                a_col,
-                &witness,
-                <Self as HalVecZnxBigImpl<R>>::vec_znx_big_normalize_carry_tmp_bytes,
-                scratch,
-            );
-            TakenColumns::of(&witness)
-        });
+        // One shared check, with or without a witness, so that every backend refuses an invalid call alike before any write.
+        check_big_normalize::<Self, R>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_base2k,
+            a_col,
+            witness.as_ref(),
+            <Self as HalVecZnxBigImpl<R>>::vec_znx_big_normalize_carry_tmp_bytes,
+            scratch,
+        );
+        let taken = witness.map(|witness| TakenColumns::of(&witness));
         let a_column = big_column_ref(a, a_col);
         let source = |like: &Column| {
             a_column.unwrap_or_else(|| {

@@ -10,8 +10,8 @@ group=${4:-}
 case "$stage" in build|filters|test) ;; *) echo "Invalid stage: $stage" >&2; exit 2 ;; esac
 case "$group" in ''|blas) ;; *) echo "Invalid test group: $group" >&2; exit 2 ;; esac
 case "$backend" in
-  avx) features=enable-avx,enable-rayon,enable-poseidon2 ;;
-  avx512) features=enable-ifma,enable-rayon,enable-poseidon2 ;;
+  avx) features=enable-avx,enable-rayon,enable-poseidon2,enable-capture-tests ;;
+  avx512) features=enable-ifma,enable-rayon,enable-poseidon2,enable-capture-tests ;;
   *) echo "Invalid backend: $backend" >&2; exit 2 ;;
 esac
 case "$mode" in
@@ -47,7 +47,7 @@ elif [[ "$backend" == avx512 || "$mode" == emulated ]]; then
   filters=(tests::prng_parity:: test_vec_znx test_mat_znx test_scalar_znx test_svp test_vmp test_convolution test_cnv test_word_compat
     test_transfer raw_transform_matches_contract core_parity core_encryption glwe_copy
     conjugate_invariant_embed_convolution test_znx_normalize test_b_to_znx128_ifma bound_extremes split_parity
-    test_gglwe_product_digits_strided gadget_product_rejects kernels_reject_out_of_bounds_shapes)
+    test_gglwe_product_digits_strided gadget_product_rejects kernels_reject_out_of_bounds_shapes tests::vhe::)
   if [[ "$mode" == native ]]; then
     filters+=(ckks_parity bin_fhe_parity gbfv_parity blas_tests prepared_tensor_tests finish_matches_composition_edges determinism
       idft_normalize_parity one_pass_parity relinearize_tests small_bootstrapping_presets)

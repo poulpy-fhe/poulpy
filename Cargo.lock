@@ -3538,6 +3538,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
 ]
@@ -3562,6 +3563,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "rand_distr",
@@ -3590,6 +3592,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "rand_distr",
@@ -3615,6 +3618,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-mhe",
+ "poulpy-vhe",
  "rand_chacha 0.10.0",
  "rand_distr",
 ]
@@ -3644,6 +3648,7 @@ dependencies = [
  "poulpy-hal",
  "poulpy-libm",
  "poulpy-mhe",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
  "rand_distr",
@@ -3667,6 +3672,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-mhe",
+ "poulpy-vhe",
  "rayon",
 ]
 
@@ -3719,6 +3725,7 @@ dependencies = [
  "poulpy-cpu-portable",
  "poulpy-gbfv",
  "poulpy-hal",
+ "poulpy-vhe",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
 ]
@@ -3791,6 +3798,17 @@ dependencies = [
  "poulpy-hal",
  "rand 0.10.3",
  "serde_json",
+]
+
+[[package]]
+name = "poulpy-vhe"
+version = "0.11.0"
+dependencies = [
+ "bumpalo",
+ "bytemuck",
+ "byteorder",
+ "dashu-int",
+ "poulpy-hal",
 ]
 
 [[package]]

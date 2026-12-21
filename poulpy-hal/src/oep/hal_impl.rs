@@ -157,6 +157,10 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// `vec_znx_rsh` itself needs. A backend that overrides some but not all
     /// bodies of the family must therefore either leave this on the default or
     /// return a value large enough for the ones it did not override.
+    /// A backend that fuses both `_add` and `_sub` still covers the aligned
+    /// temporary plus the scratch of its own [`Self::vec_znx_rsh`]: a backend
+    /// wrapping it to report the shifted column, which a fused body never
+    /// writes, runs that composition on this many bytes.
     fn vec_znx_rsh_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
         crate::oep::vec_znx_rsh_tmp_bytes_derived::<Self, Rg>(module, res_size)
     }
@@ -203,8 +207,12 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// `vec_znx_lsh` itself needs. A backend that overrides some but not all
     /// bodies of the family must therefore either leave this on the default or
     /// return a value large enough for the ones it did not override.
-    /// A backend may do exactly that: override `vec_znx_lsh_assign` and
-    /// leave this `_tmp_bytes` on the default.
+    /// For example, a backend can override `vec_znx_lsh_assign` and leave
+    /// this `_tmp_bytes` on the default.
+    /// A backend that fuses both `_add` and `_sub` still covers the aligned
+    /// temporary plus the scratch of its own [`Self::vec_znx_lsh`]: a backend
+    /// wrapping it to report the shifted column, which a fused body never
+    /// writes, runs that composition on this many bytes.
     fn vec_znx_lsh_tmp_bytes(module: &Module<Self>, res_size: usize) -> usize {
         crate::oep::vec_znx_lsh_tmp_bytes_derived::<Self, Rg>(module, res_size)
     }
@@ -810,7 +818,8 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
     /// The normalization, which hands over what `witness` takes of its rounding: the sum it rounds, a copy of
     /// the source, or the carry of the rounding. A backend without a kernel for a witness runs
     /// `vec_znx_big_normalize_witness_derived`, which composes the carry from normalizations. An implementation
-    /// refuses a witness [`crate::layouts::assert_normalize_witness`] refuses before any write.
+    /// starts with `crate::oep::check_big_normalize`, with its witness or none, so that every backend refuses an
+    /// invalid call with one message before any write.
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_big_normalize(
         module: &Module<Self>,

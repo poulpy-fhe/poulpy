@@ -12,7 +12,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 ## Crates and features
 
-- **Dependency direction.** hal depends on no poulpy crate, core on hal, ckks, gbfv, bin-fhe and mhe on hal and core, blas on hal, core and ckks. Library crates never depend on a backend crate, even as a dev-dependency, and backends take scheme crates only behind `enable-<scheme>`.
+- **Dependency direction.** hal depends on no poulpy crate, core and vhe on hal, ckks, gbfv, bin-fhe and mhe on hal and core, blas on hal, core and ckks. Library crates never depend on a backend crate, even as a dev-dependency, and backends take scheme crates only behind `enable-<scheme>`.
 - **No backend in library crates.** Library code, docs, tests and doc examples name no backend type, backend crate or instruction set. Registrations and runnable examples live in backend crates, or in an unpublished crate under `examples/` when an application selects its backend by feature.
 - **Library APIs need no features.** Library crates expose their whole API without features. A library feature gates only its exported test suite or an optional dependency that changes no API. A backend feature is `enable-<what it enables>` and implies the layers it needs. Every feature gates something in its own crate, or says in its `Cargo.toml` that it is kept only for compatibility.
 
@@ -35,7 +35,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 ## Layering
 
-- **One layering model.** Every crate follows `docs/guides/layering-contract.md`: an API trait, a delegate that forwards and checks nothing, an OEP family mirroring the API, a reference composing the layer below or a derived default composing its own layer through the selected implementations, and an opt-in macro. A crate-local variant of it is a defect.
+- **One layering model.** Every crate follows `docs/guides/layering-contract.md`: an API trait, a delegate that forwards and checks nothing, an OEP family mirroring the API and direct implementations of basis operations. A reference composes the layer below, a derived default composes selected implementations of its own layer, and opt-in macros select these reusable bodies where provided.
 - **Compositions use selected implementations.** A derived default, a reference nesting an operation of its own layer and an aggregate query reach their constituents through the public API or the selected implementation, sized by the selected queries, never through another operation's reference body or a kernel. An OEP trait's supertraits are exactly the families of its layer its default bodies dispatch through; a family only a reference composes is a bound of that reference.
 - **One family per layout.** An operation on a layout lives in that layout's API module and OEP family, which every caller uses.
 - **Schemes on core's seams.** A scheme layout wraps its core layout, a scheme reference reaches core only through core's API and hooks, code independent of the scheme's own metadata lives in core or hal, and a missing seam is added there, never reimplemented in the scheme.
@@ -52,7 +52,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Checked size arithmetic.** Sizes, counts and offsets computed from caller dimensions use checked arithmetic, and an overflow fails as its item fails: a panic, the item's error, or `InvalidData` in a reader.
 - **Static messages on secret paths.** On a path a secret reaches, a message formats no value read from a secret-carrying operand, its layout metadata included, and no scratch size. Public security parameters (law, degree, bound) are not secret and may be formatted, unless a code-scanning alert flags the message.
 - **Overrides refuse like the reference.** An override or fast path rejects exactly what its reference rejects, in the same order, before any write, with the same panic or error. A refusal several implementations make goes through one shared helper with one message.
-- **Per-crate error model.** A change keeps its crate's failure model and switches no operation between panic and `Result`: operations of hal, core, bin-fhe and mhe panic, ckks and blas return typed errors for conditions a caller can branch on, gbfv returns `anyhow::Result` from every operation taking caller input, serialization returns `std::io::Result`, and setup outside the API traits `anyhow::Result`. Allocators and queries returning a bare value panic in every crate. No crate gains an error type, and a variant lands with its first producer. An error from a lower layer or a key source reaches the caller intact.
+- **Per-crate error model.** A change keeps its crate's failure model and switches no operation between panic and `Result`: operations of hal, core, bin-fhe and mhe panic, ckks and blas return typed errors for conditions a caller can branch on, gbfv returns `anyhow::Result` from every operation taking caller input, vhe returns typed errors for verification, replay bindings and replay plan preparation and panics on other caller contract violations, serialization returns `std::io::Result`, and other fallible setup outside the API traits uses `anyhow::Result`. Allocators and queries returning a bare value panic in every crate. No other crate gains an error type, and a variant lands with its first producer. An error from a lower layer or a key source reaches the caller intact.
 
 ## Scratch and allocation
 
@@ -101,13 +101,13 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 ## Serialization
 
-- **Only ciphertexts and keys serialize.** Above hal only ciphertexts, unprepared and compressed keys and composites of them serialize, never plaintexts, plans, secrets or prepared objects.
+- **Only ciphertexts, keys, proofs and anchors serialize.** Above hal only ciphertexts, unprepared and compressed keys, proofs, anchors and composites of them serialize, never plaintexts, plans, secrets or prepared objects.
 - **Writers refuse, readers distrust.** A writer returns `InvalidInput` for a value unfit to write, such as a flag-clear ciphertext, checks its own invariants before its first byte and never normalizes. A reader never panics on stream content: it checks every header field against its receiver before the payload and returns `InvalidData`, trusting only the digits. A refused read may leave the payload partly overwritten, so it clears the noise estimate first and commits the other metadata last. A format change is breaking.
 
 ## Naming
 
-- **Operation grammar.** A `Module<BE>` operation is `<scheme>_[<object>_]<op>[_<qualifier>]` on a trait `<Scheme>[<Object>]<OpFamily>`, CamelCase with upper-case acronyms (`GLWE`, `CKKS`, `MHE`, `DFT`), as in `GLWESwitchingKeyCompressedEncryptSk::glwe_switching_key_compressed_encrypt_sk`. `<object>` is the layout acted on with its tier, omitted only for the scheme's ciphertext (`glwe_add`, `ckks_add_assign`).
-- **Scheme tokens.** Names lead with the layout family in hal (`vec_znx_`, `vec_znx_dft_`, `svp_`, `vmp_`, `cnv_`), with `glwe_`, `gglwe_`, `ggsw_` or `lwe_` in core, with `ckks_`, `gbfv_`, `blas_`, and with `mhe_<base scheme>_` for a scheme layered over another. bin-fhe has no scheme prefix and leads with the object acted on.
+- **Operation grammar.** A `Module<BE>` operation is `<scheme>_[<object>_]<op>[_<qualifier>]` on a trait `<Scheme>[<Object>]<OpFamily>`, CamelCase with upper-case acronyms (`GLWE`, `CKKS`, `MHE`, `VHE`, `DFT`), as in `GLWESwitchingKeyCompressedEncryptSk::glwe_switching_key_compressed_encrypt_sk`. `<object>` is the layout acted on with its tier, omitted only for the scheme's ciphertext (`glwe_add`, `ckks_add_assign`).
+- **Scheme tokens.** Names lead with the layout family in hal (`vec_znx_`, `vec_znx_dft_`, `svp_`, `vmp_`, `cnv_`), with `glwe_`, `gglwe_`, `ggsw_` or `lwe_` in core, with `ckks_`, `gbfv_`, `blas_`, `vhe_`, and with `mhe_<base scheme>_` for a scheme layered over another. bin-fhe has no scheme prefix and leads with the object acted on.
 - **One stem through the layers.** An operation keeps one stem across its API trait and method, OEP trait and method, reference, derived body, macro arm, query, files and tests. The layer names of each crate are those of `docs/guides/layering-contract.md`.
 - **Suffix order.** Suffixes stack as `<stem>[_qualifier][_add | _sub | _sub_negate | _into][_assign][_with_plan][_tmp_bytes][<layer>]`, `<layer>` being `_reference`, `_derived`, `_portable`, an instruction-set suffix or `_par`.
 - **In place is `_assign`.** In-place mutation ends in `_assign`, never `_inplace`, `_in_place` or `_consume`. `_add` and `_sub` accumulate into `res`. A new out-of-place operation writes `res` under its bare name: `_into` stays only in the older families that have it.
@@ -118,7 +118,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Receiver traits.** A trait implemented by a type other than `Module<BE>` is `<Scheme><Receiver><OpFamily>` with methods `<op>[_<qualifier>]` (`FheUintAdd::add`).
 - **Reference is never `default`.** The reproduced implementation is named `reference`, and a fallback composed in the OEP `derived`.
 - **Reserved names.** `n` is an operand degree, never a count, and `N` the module degree; `base2k` is the radix in bits per limb, `k` a precision in bits, `size` a limb count, `rank` the mask polynomial count, `dnum` the gadget digit count, `k_digit` a gadget digit's bits, `col` one polynomial. `res` is the destination and `a`, `b` the inputs; an operand's property is `<operand>_<property>` (`res_k`, `a_base2k`).
-- **Argument order.** After `module` come the op-wide scalars, `res` (the mutated operand always first), each input with its selectors, plans and contexts, keys, noise laws, sources in the order `source_xs`, `source_xu`, `source_xe`, `source_xa`, `source_xm`, `source_smudge` (a seed before the sources), then `scratch`.
+- **Argument order.** After `module` come the op-wide scalars, `res` (the mutated operand always first), each input with its selectors, plans and contexts, keys, noise laws, sources in the order `source_xs`, `source_xu`, `source_xe`, `source_xa`, `source_xm`, `source_smudge`, `source_xr` (a seed before the sources), then `scratch`.
 - **A rename is complete.** A rename moves every layer, macro arm, test, bench id, CI filter and doc mention together, and leaves no hit on the old stem outside the CHANGELOG. Harmonizing a family's names is a separate, complete rename.
 - **Words.** A ciphertext's precision is its `k`, not a width. A plaintext is "of degree `n` dividing `N`", never "compact", "sparse" or "full". Tests are `test_<op>[_<case>]` and suite macros `<crate>_<kind>_test_suite!`.
 
@@ -143,6 +143,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Coverage narrows, never switches off.** A narrower backend restricts a sweep through the suite's shapes argument or registers a documented subset, never dropping a suite.
 - **Golden fixtures change on purpose.** A golden value changes only with a stated intended change of sampler, draw order, circuit or format.
 - **Ignored tests.** `#[ignore]` serves only diagnostics, timings and full-size runs that keep an enabled small case. Performance comparisons are benches.
+- **Unsafe code runs under Miri.** New `unsafe` code in a library crate gets a Miri-sized unit test reaching it, which the CI Miri job runs.
 
 ## CI and process
 

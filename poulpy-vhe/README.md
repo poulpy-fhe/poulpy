@@ -1,0 +1,208 @@
+# poulpy-vhe
+
+This crate defines the arithmetic statements and proof interfaces for
+verifiable homomorphic encryption. A caller supplies the statement, an
+arithmetic backend and a proof system. The arithmetic runs through
+`poulpy-hal`. Capture records selected HAL operations for the prover.
+
+## Start with a captured run
+
+[Run the GLWE normalization example](../docs/guides/verifiable-encryption.md#run-a-capture)
+from the workspace root. It prepares one schedule, captures two inputs into the same trace
+and checks both saved columns against ordinary core dispatch. It needs no
+proof backend. To prove a run, supply an implementation of `ProverBackend`.
+
+See the [guide](../docs/guides/verifiable-encryption.md) for worked examples
+and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
+
+## Layouts
+
+- A [`Circuit`](src/layouts/circuit.rs) describes polynomial constraints.
+  Its values can be public, anchored, private, sampled or internal. Each
+  non-internal column belongs to an operand. The operand role determines
+  how the column is supplied and affects the bounds for public constants.
+- A [`CircuitChain`](src/layouts/chain.rs) is a proof statement on one
+  ring. Each block assigns a circuit and can take values from earlier
+  blocks through identity wires. A wire names the original source.
+  `CircuitChain::live` lists the wire sources needed after each block.
+  It leaves out shared public keys and constants, which the session
+  retains through their last reader. `vhe_session_arena_bytes` accounts
+  for both.
+- `Prover<P>` and `Verifier<P>` are handles for a proof system
+  `P: ProverBackend`. Prepare each circuit once for each side with
+  `vhe_prover_circuit_prepare` and `vhe_verifier_circuit_prepare`, which
+  return a `ProverCircuitPrepared` and a `VerifierCircuitPrepared`.
+- `ProofArena<P>` holds the proof system's working memory on the host or
+  device. The caller allocates it using the operation's `_arena_bytes`
+  query and supplies arithmetic scratch using its `_tmp_bytes` query.
+- `ProverSession<P>` holds a proof in progress. Feed it the values of one
+  block at a time, together with the rounding witnesses requested by
+  `P::ROUNDING`.
+- A [`Trace`](src/layouts/trace.rs) keeps sampled seeds, selected columns
+  and product witnesses. A `Sum` trace supports every rounding mode. A
+  `Carry` trace supports `Carry` and `Values`. A `Values` trace supports
+  `Values`. The latter two keep internal product outputs.
+- `Instance` holds the public values the verifier supplies for one block.
+  Forwarded inputs appear at their source. A computed output passed to
+  another block stays internal unless listed in `external_inputs`. For
+  partly wired operands, use `operand_columns`, `column` and `column_mut`
+  with original column numbers. `VerifierKeys` holds public evaluation keys
+  and constants shared across blocks.
+- An [`Anchor`](src/layouts/anchor.rs) commits to an operand under an
+  `AnchorLaw`. Its owner keeps the `Opening<P>`, including the columns,
+  and supplies it when opening the session. Check the backend's
+  `ANCHOR_DISCLOSURE` before committing to private material.
+- `ProverBackend::ZERO_KNOWLEDGE` declares whether proofs hide the
+  witness. If they do not, a session refuses a chain with a secret input.
+- A `Proof` contains one claim per anchor. A chain with a secret key
+  produces `Proof::Encryption`. Other chains produce `Proof::Circuit`.
+
+Proofs and anchors serialize. Circuits and chains provide canonical
+encodings for computing digests. Openings, sessions and traces stay local.
+
+## Proving
+
+Use a module that covers the degrees of the columns being committed or fed.
+Verification checks the degrees of all held instance and key columns.
+
+The following sketch shows a session for `ct1 = C0(ct0, evk)` followed by
+`ct2 = C1(ct1, evk)`. Both blocks share a public evaluation key.
+
+```rust
+let mut arena = ProofArena::<P>::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
+let mut session = prover.vhe_session_open(&circuits, &chain, &[], &[], &mut source_xr, &mut arena);
+
+// Feed the input, key, internal values, requested witnesses and output of C0.
+let c0 = chain.circuit(0);
+prover.vhe_session_feed(&module, &mut session, c0.column(CircuitOperandRole::Input, 0, 0), &ct0, 0);
+// ...
+session.pending(); // the values C0 still waits for
+
+// Once C0 is complete, the wire supplies ct1 and the session retains evk.
+// Feed C1's internal values and requested witnesses as well as its output.
+let c1 = chain.circuit(1);
+prover.vhe_session_feed(&module, &mut session, c1.column(CircuitOperandRole::Output, 0, 0), &ct2, 0);
+// ... complete any remaining feeds ...
+
+prover.vhe_session_finish(&mut proof, session);
+```
+
+A session proves blocks in order from the values supplied by the caller.
+Each feed queues the transfer and returns. Only `vhe_session_finish` waits
+for the proof. The verifier supplies one `Instance` per block and one `VerifierKeys`.
+For the chain above it holds `ct0`, `evk` and `ct2`. The proof connects
+the two uses of `ct1`.
+
+## Operations
+
+The [API traits](src/api.rs) dispatch through delegates to the
+[proof backend families](src/oep.rs).
+
+| Task | API traits |
+|---|---|
+| Create handles and allocate workspaces | `ProverNew`, `VerifierNew`, `ProofArenaAlloc` |
+| Prepare circuits | `VHEProverCircuitPrepare`, `VHEVerifierCircuitPrepare` |
+| Size and commit an operand | `VHECommitSize`, `VHECommit` |
+| Size and verify an anchor | `VHEAnchorVerify` |
+| Size, open, derive coins and finish a session | `VHESession` |
+| Feed values, seeds, accumulators and carries | `VHESessionFeed` |
+| Size and derive values from a trace | `VHESessionDerive` |
+| Size and verify a proof | `VHEVerify` |
+
+Commitment and anchor verification queries cover both rings and every
+admissible law for the supplied layouts. Verify the expected law with
+`verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena)`.
+Backend authors implement `VHECommitImpl`, `VHESessionFeedImpl` and
+`VHEVerifyImpl` independently per arithmetic backend and ring. Derivation
+defaults to the selected feeds. Use `ProverSession::record_feed` for block
+completion and [`oep::vhe_verify_preflight`](src/oep.rs) for the ordered
+checks before verifying the payload. Proof and anchor verification return
+typed errors. Invalid commitment or session arguments panic.
+
+## Capture
+
+Use [`Capturing<BE>`](src/capture.rs) for a computation expressed in
+HAL calls. The wrapper implements HAL families only. The caller supplies
+the circuit and schedule. Keep the reporting calls on the thread that
+installed the tap, away from work-stealing pools.
+
+For a generated `ReplayPlan`, check the schedule before allocating backend
+storage. Pass an empty slice when all intermediate values can be captured
+or derived.
+
+```rust
+let checked = plan.prepare(&circuit, Rounding::Carry, &[])?;
+let mut trace = checked.allocate(&module);
+trace.replay(&module, |captured| computation(captured, &mut res, &a));
+```
+
+Use `prepare_for_block(&chain, block, kept, manual)` for the carry widths
+of a chain. A `ReplayPlanError` gives a static message and optional event and
+value indices. Each `allocate` gives independent storage. A refill checks
+the current module and live events against the bound plan.
+
+For a computation that only needs a logical product schedule, use `trace_run`.
+
+```rust
+let mut trace = Trace::alloc(&module, &circuit, Rounding::Carry);
+trace_run(&module, &mut trace, &rounds, |captured| computation(captured, &mut res, &a));
+prover.vhe_session_derive(&module, &mut session, &trace, &read, &mut scratch);
+```
+
+`trace_run` installs `TraceTap` and takes one `rounds` entry for every
+wide normalization. Use `Some(i)` for product index `i` and `None` to skip
+the normalization. Assign product slots before executing the statement.
+`Circuit::product_slots` gives the `slot` for capture, `node` for session
+queries and optional `output` for saved columns. Even independent
+roundings report in statement order. Swapping distinct nodes changes the
+encoding. This schedule uses logical sums at offset zero. The caller supplies ordinary operation scratch. For `Rounding::Carry`, the tap
+supplies the carry columns and the backend's carrying normalization arena.
+
+A run that unwinds leaves a trace that `vhe_session_derive` refuses until
+a run into it finishes.
+
+Shifted sums require a replay plan. The lower-level `Trace::alloc_for_replay`
+and `replay_run` also accept a raw schedule and panic on mismatches. Derivation uses each raw sum at its signed offset and also
+feeds any pending private operand retained by the trace. Planned allocation
+reserves the largest requested carry arena for the module. Without a plan
+the trace may grow its workspace as raw shapes become known. Check
+`session.needs_value(block, value)` before feeding each remaining column.
+
+For an unsaved internal column without a derivation kernel, pass its value index to
+`Trace::alloc_for_replay_with_manual`. You can also mark a narrow normalization or digit
+output manual if its source can exceed the [kernel input bounds](src/api.rs). Feed it before derivation. If a
+kernel reads it, return its column from `read` as well. This works with shifted sums.
+Use `Trace::alloc_for_block_with_manual` for chain-specific carry widths.
+
+## Mixed-ring replay
+
+`MixedChain` supports replay and verifier setup across rings. Its wires
+can apply coefficient maps. It rejects blocks with coins. Generic proof
+operations require a single-ring `CircuitChain` with identity wires.
+
+Allocate a mixed replay with `ChainReplayPlan::allocate` and refill with
+`replay_chain` on the same schedule. For manual intermediates use
+`ChainReplayPlan::allocate_with_manual` with a slice of value indices per
+block. The module must use the PRNG of every sampled operand. Replay checks
+all blocks before starting the computation.
+
+Pass the traces in block order to `MixedChain::resolve_feeds` to borrow
+their columns or to `MixedChain::checkpoints` to keep them in a
+`ChainCheckpoints` after dropping the traces. Both methods refuse an interrupted
+run until replay finishes successfully. Drop the checkpoints before refilling those traces.
+
+Supply verifier-generated encodings and internal uniform masks in order
+to `bind_encodings`. Verifier setup can return `VHEError::Circuit` when
+the supplied declarations or columns disagree with the statement.
+`ChainBindings::write` leaves its destination unchanged on mismatch.
+Discard the bindings after a failed `bind_encodings` call because earlier
+declarations may already have been written.
+
+## Testing
+
+Enable `poulpy-vhe/test-utils` to export `test_suite` and its registration
+macros. The arithmetic backends' `enable-capture-tests` selects it.
+Arithmetic backends register capture and replay with `vhe_capture_test_suite!`.
+The [getting started guide](../docs/guides/getting-started.md#building-testing-and-benchmarking) lists the test commands.
+Proof backends register their own suites with `vhe_backend_test_suite!`
+and `vhe_backend_transfer_test_suite!` for opening transfers.

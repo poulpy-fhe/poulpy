@@ -274,22 +274,21 @@ macro_rules! hal_impl_vec_znx_big_normalize {
             witness: Option<poulpy_hal::layouts::RoundingWitness<'_, Self, $ring>>,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
-            if let Some(witness) = &witness {
-                poulpy_hal::oep::check_big_normalize::<Self, $ring>(
-                    module,
-                    res,
-                    res_base2k,
-                    res_k,
-                    res_offset,
-                    res_col,
-                    a,
-                    a_base2k,
-                    a_col,
-                    witness,
-                    <Self as poulpy_hal::oep::HalVecZnxBigImpl<$ring>>::vec_znx_big_normalize_carry_tmp_bytes,
-                    scratch,
-                );
-            }
+            // One shared check, with or without a witness, so that every backend refuses an invalid call alike before any write.
+            poulpy_hal::oep::check_big_normalize::<Self, $ring>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_base2k,
+                a_col,
+                witness.as_ref(),
+                <Self as poulpy_hal::oep::HalVecZnxBigImpl<$ring>>::vec_znx_big_normalize_carry_tmp_bytes,
+                scratch,
+            );
             let mut scratch = scratch.borrow();
             match witness {
                 Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {

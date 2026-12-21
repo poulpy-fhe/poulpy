@@ -19,9 +19,10 @@ Implementors must uphold all of the following for **every** call:
 
 * **Column validation**. A normalization with a witness checks the physical
   extent of each selected column before writing or consuming the transform.
-  `Backend::check_znx_column` checks coefficient and big-word storage without
-  reading it. Override the default extent check for alignment constraints,
-  device index limits or other storage formats. A zero-limb view addresses
+  `Backend::try_check_znx_column` checks coefficient and big-word storage without
+  reading it or issuing device work. Override it for alignment constraints,
+  device index limits or other storage formats. `Backend::check_znx_column` enforces the same
+  check by panicking on failure. A zero-limb view addresses
   no words. A single limb needs no stride to another limb.
 
 * **Rings**: One backend type serves both rings (`Standard` and

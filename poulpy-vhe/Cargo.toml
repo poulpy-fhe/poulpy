@@ -1,0 +1,21 @@
+[package]
+name = "poulpy-vhe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+readme = "README.md"
+description = "Backend-agnostic statements and proof-system interfaces for verifiable homomorphic encryption"
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/poulpy-vhe"
+
+[features]
+# Export the reusable backend test suites, fixtures and registration macros.
+test-utils = []
+
+[dependencies]
+bumpalo = {workspace = true}
+dashu-int = {workspace = true}
+poulpy-hal = {workspace = true, features = ["capture"]}
+byteorder = {workspace = true}
+bytemuck = {workspace = true}

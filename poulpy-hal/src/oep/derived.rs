@@ -42,10 +42,10 @@ use crate::{
         VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxBigToBackendRef, VecZnxDftBackendMut,
         VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxInfos, VecZnxToBackendMut, VecZnxToBackendRef,
         VmpPMatBackendRef, ZnxInfos, ZnxWord, assert_normalize_witness, assert_rounding_witness, check_cnv_dft_term,
-        check_cnv_dft_terms, check_degree, mat_znx_at_backend_mut_from_mut, mat_znx_at_backend_ref_from_ref,
-        rounding_remainder_size, scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref,
-        vec_znx_backend_ref_from_mut, vec_znx_big_backend_ref_from_mut, vec_znx_dft_backend_ref_from_mut,
-        vec_znx_reborrow_backend_mut,
+        check_cnv_dft_terms, check_degree, check_embedded_operand, mat_znx_at_backend_mut_from_mut,
+        mat_znx_at_backend_ref_from_ref, rounding_remainder_size, scalar_znx_as_vec_znx_backend_mut_from_mut,
+        scalar_znx_as_vec_znx_backend_ref_from_ref, vec_znx_backend_ref_from_mut, vec_znx_big_backend_ref_from_mut,
+        vec_znx_dft_backend_ref_from_mut, vec_znx_reborrow_backend_mut,
     },
     oep::{
         HalCnvImpl, HalScalarZnxCIImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl,
@@ -169,32 +169,42 @@ pub fn vmp_apply_dft_to_dft_add_derived<BE, Rg: Ring>(
     }
 }
 
-/// The normalization offset of a left shift by `k` of a source of `source_bits` bits. The shift is capped before
-/// converting to i64 so a very large shift cannot change direction: once the source width is reached, every term
-/// is an integer. Public for a backend above HAL that reports the normalization a shift runs.
+/// The bits a shift writes into `res_size` limbs, which are also the precision of its normalization.
+fn shift_res_k(base2k: usize, res_size: usize) -> usize {
+    res_size.checked_mul(base2k).expect("shift precision overflows usize")
+}
+
+/// The normalization a left shift by `k` of `a_size` limbs into `res_size` limbs runs: its precision and its offset.
+/// The shift is capped before converting to i64 so a very large shift cannot change direction: once the source width
+/// is reached, every term is an integer. Public for a backend above HAL that reports the normalization a shift runs.
 ///
 /// # Panics
 ///
-/// If the capped offset does not fit in `i64`.
+/// If the width of the destination or of the source overflows, or if the capped offset does not fit in `i64`.
 #[doc(hidden)]
 #[inline]
-pub fn lsh_offset(k: usize, source_bits: usize) -> i64 {
-    i64::try_from(k.min(source_bits)).expect("left shift offset exceeds i64")
+pub fn lsh_normalization(base2k: usize, k: usize, res_size: usize, a_size: usize) -> (usize, i64) {
+    let res_k = shift_res_k(base2k, res_size);
+    let source_bits = a_size.checked_mul(base2k).expect("shift width overflows usize");
+    let offset = i64::try_from(k.min(source_bits)).expect("left shift offset exceeds i64");
+    (res_k, offset)
 }
 
-/// The normalization offset of a right shift by `k` into a destination of `destination_bits` bits. A digit fits in a
+/// The normalization a right shift by `k` into `res_size` limbs runs: its precision and its offset. A digit fits in a
 /// word of `BE::ZnxWord`, so shifting by its width beyond the destination width leaves less than half a unit of the
 /// last limb. Public for a backend above HAL that reports the normalization a shift runs.
 ///
 /// # Panics
 ///
-/// If the signed offset after capping does not fit in `i64`.
+/// If the width of the destination overflows, or if the signed offset after capping does not fit in `i64`.
 #[doc(hidden)]
 #[inline]
-pub fn rsh_offset<BE: Backend>(k: usize, destination_bits: usize) -> i64 {
-    let bits = k.min(destination_bits.saturating_add(<BE::ZnxWord as ZnxWord>::BITS));
+pub fn rsh_normalization<BE: Backend>(base2k: usize, k: usize, res_size: usize) -> (usize, i64) {
+    let res_k = shift_res_k(base2k, res_size);
+    let bits = k.min(res_k.saturating_add(<BE::ZnxWord as ZnxWord>::BITS));
     // Negate before narrowing to keep i64::MIN representable.
-    i64::try_from(-(bits as i128)).expect("right shift offset exceeds i64")
+    let offset = i64::try_from(-(bits as i128)).expect("right shift offset exceeds i64");
+    (res_k, offset)
 }
 
 /// Scratch for the whole left-shift family (ruling R1): `vec_znx_lsh`,
@@ -224,8 +234,7 @@ pub fn vec_znx_lsh_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_k = res.size().checked_mul(base2k).expect("shift precision overflows usize");
-    let offset = lsh_offset(k, a.size().checked_mul(base2k).expect("shift width overflows usize"));
+    let (res_k, offset) = lsh_normalization(base2k, k, res.size(), a.size());
     BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
 }
 
@@ -253,8 +262,7 @@ pub fn vec_znx_rsh_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_k = res.size().checked_mul(base2k).expect("shift precision overflows usize");
-    let offset: i64 = rsh_offset::<BE>(k, res_k);
+    let (res_k, offset) = rsh_normalization::<BE>(base2k, k, res.size());
     BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
 }
 
@@ -272,6 +280,24 @@ pub fn vec_znx_shift_accumulate<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
     let (mut tmp, mut rest) = scratch.borrow().take_vec_znx_scratch::<Rg>(n, 1, size);
     shift(&mut tmp, &mut rest);
     accumulate(&tmp.to_backend_ref());
+}
+
+/// Checks the destination before the shift of `a` is reported or accumulated.
+/// The original view determines whether embedding is allowed, as the temporary is always dense.
+/// Equal-width coefficient windows need no embedding.
+///
+/// # Panics
+///
+/// If the shifted column cannot embed or the destination column is inaccessible.
+#[doc(hidden)]
+pub fn check_shift_accumulator<BE: Backend, Rg: Ring>(
+    res: &VecZnxBackendMut<'_, BE, Rg>,
+    res_col: usize,
+    a: &VecZnxBackendRef<'_, BE, Rg>,
+) {
+    check_embedded_operand(res.n(), a);
+    assert!(res_col < res.cols(), "column index out of bounds");
+    BE::check_znx_column::<BE::ZnxWord>(&BE::view_ref_mut(res.data()), res.shape(), res_col);
 }
 
 /// `res += a * 2^k`. Sized by [`vec_znx_lsh_tmp_bytes_derived`].
@@ -293,7 +319,10 @@ pub fn vec_znx_lsh_add_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_add_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_add_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 
@@ -316,7 +345,10 @@ pub fn vec_znx_lsh_sub_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_sub_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_sub_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 
@@ -339,7 +371,10 @@ pub fn vec_znx_rsh_add_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_add_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_add_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 
@@ -362,7 +397,10 @@ pub fn vec_znx_rsh_sub_derived<BE, Rg: Ring>(
         res.size(),
         scratch,
         |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| BE::vec_znx_sub_assign(module, res, res_col, tmp, 0),
+        |tmp| {
+            check_shift_accumulator::<BE, Rg>(res, res_col, a);
+            BE::vec_znx_sub_assign(module, res, res_col, tmp, 0);
+        },
     );
 }
 
@@ -405,8 +443,7 @@ pub fn vec_znx_rsh_assign_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let res_k = a.size().checked_mul(base2k).expect("shift precision overflows usize");
-    let offset: i64 = rsh_offset::<BE>(k, res_k);
+    let (res_k, offset) = rsh_normalization::<BE>(base2k, k, a.size());
     BE::vec_znx_normalize_assign(module, base2k, res_k, offset, a, a_col, scratch);
 }
 
@@ -703,6 +740,8 @@ pub fn vec_znx_big_add_small_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    // The in-place call would refuse `a` only after the promotion wrote `res`.
+    check_embedded_operand(res.n(), a);
     BE::vec_znx_big_from_small(res, res_col, b, b_col);
     BE::vec_znx_big_add_assign(module, res, res_col, a, a_col);
 }
@@ -731,6 +770,8 @@ pub fn vec_znx_big_sub_small_a_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    // The in-place call would refuse `b` only after the promotion wrote `res`.
+    check_embedded_operand(res.n(), b);
     BE::vec_znx_big_from_small(res, res_col, a, a_col);
     BE::vec_znx_big_sub_assign(module, res, res_col, b, b_col);
 }
@@ -759,6 +800,8 @@ pub fn vec_znx_big_sub_small_b_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    // The in-place call would refuse `a` only after the promotion wrote `res`.
+    check_embedded_operand(res.n(), a);
     BE::vec_znx_big_from_small(res, res_col, b, b_col);
     BE::vec_znx_big_sub_negate_assign(module, res, res_col, a, a_col);
 }
@@ -1024,8 +1067,9 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
     );
 }
 
-/// Checks a wide normalization with a witness before any write, against the plain query with a sum and
-/// `carry_query`, the selected body's, with a carry, and returns the limbs of the remainder the carry takes.
+/// Checks a wide normalization before any write, against the plain query with a sum and `carry_query`, the
+/// selected body's, with a carry, and returns the limbs of the remainder the carry takes. Without a witness it
+/// checks the degree, the operands and the rounding parameters only, and returns zero.
 ///
 /// # Panics
 ///
@@ -1042,7 +1086,7 @@ pub fn check_big_normalize<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
     a: &VecZnxBigBackendRef<'_, BE, Rg>,
     a_base2k: usize,
     a_col: usize,
-    witness: &RoundingWitness<'_, BE, Rg>,
+    witness: Option<&RoundingWitness<'_, BE, Rg>>,
     carry_query: fn(&Module<BE>, usize, usize, usize) -> usize,
     scratch: &ScratchArena<'_, BE>,
 ) -> usize {
@@ -1056,8 +1100,10 @@ pub fn check_big_normalize<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
         a,
         a_col,
         a_base2k,
-        matches!(witness, RoundingWitness::Carry(_)),
+        matches!(witness, Some(RoundingWitness::Carry(_))),
     );
+    // Plain kernels may scale the worker count down to the available arena, as in `check_idft_normalize`.
+    let Some(witness) = witness else { return 0 };
     assert_normalize_witness(witness, a.n(), a.size());
     let dropped = remainder_limbs(witness, res_k, res_offset, a.size(), a_base2k);
     let needed = match witness {
@@ -1099,7 +1145,7 @@ pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
         a,
         a_base2k,
         a_col,
-        &witness,
+        Some(&witness),
         vec_znx_big_normalize_carry_tmp_bytes_derived::<BE, Rg>,
         scratch,
     );
@@ -1602,4 +1648,68 @@ pub fn cnv_pairwise_apply_dft_derived<BE, Rg: Ring>(
     BE::cnv_apply_dft_add(module, cnv_offset, res, res_col, a, i, b, j, 1, scratch);
     BE::cnv_apply_dft_add(module, cnv_offset, res, res_col, a, j, b, i, 1, scratch);
     BE::cnv_apply_dft_add(module, cnv_offset, res, res_col, a, j, b, j, 1, scratch);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_shift_accumulator, lsh_normalization, rsh_normalization};
+    use crate::{
+        layouts::{HostBytesBackend, Standard, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref},
+        test_suite::assert_refused,
+    };
+
+    #[test]
+    fn test_check_shift_accumulator() {
+        type H = HostBytesBackend;
+        let check = check_shift_accumulator::<H, Standard>;
+        let mut res = vec_znx_alloc_zeroed::<H, Standard>(16, 2, 1);
+        let column = vec_znx_alloc_zeroed::<H, Standard>(16, 1, 1);
+        let small = vec_znx_alloc_zeroed::<H, Standard>(4, 1, 1);
+        let small = || vec_znx_backend_ref::<H, Standard>(&small);
+        let window = || vec_znx_backend_ref::<H, Standard>(&column).window_coeffs(1, 8);
+        check(&vec_znx_backend_mut::<H, Standard>(&mut res), 1, &small());
+        check(
+            &vec_znx_backend_mut::<H, Standard>(&mut res).window_coeffs(2, 8),
+            1,
+            &window(),
+        );
+        // In check order: the operand, the destination column, then its storage.
+        assert_refused("operand degree does not embed into the result degree", || {
+            check(&vec_znx_backend_mut::<H, Standard>(&mut res), 2, &window());
+        });
+        assert_refused("column index out of bounds", || {
+            check(&vec_znx_backend_mut::<H, Standard>(&mut res), 2, &small());
+        });
+        let mut short = vec_znx_alloc_zeroed::<H, Standard>(16, 2, 1).with_shape(VecZnxShape::new(16, 2, 2));
+        assert_refused("element view of block exceeds the backing buffer", || {
+            check(&vec_znx_backend_mut::<H, Standard>(&mut short), 1, &small());
+        });
+    }
+
+    #[test]
+    fn test_shift_normalization_caps_offsets_and_refuses_overflow() {
+        let rsh = rsh_normalization::<HostBytesBackend>;
+        assert_eq!(lsh_normalization(12, 5, 3, 2), (36, 5));
+        assert_eq!(lsh_normalization(12, usize::MAX, 3, 2), (36, 24));
+        assert_eq!(rsh(12, 5, 3), (36, -5));
+        assert_eq!(rsh(12, usize::MAX, 3), (36, -(36 + 64)));
+        assert_refused("shift precision overflows usize", || {
+            lsh_normalization(2, 1, usize::MAX, 1);
+        });
+        assert_refused("shift width overflows usize", || {
+            lsh_normalization(2, 1, 1, usize::MAX);
+        });
+        assert_refused("shift precision overflows usize", || {
+            rsh(2, 1, usize::MAX);
+        });
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_refused("left shift offset exceeds i64", || {
+                lsh_normalization(1, usize::MAX, 1, usize::MAX);
+            });
+            assert_refused("right shift offset exceeds i64", || {
+                rsh(1, usize::MAX, usize::MAX);
+            });
+        }
+    }
 }

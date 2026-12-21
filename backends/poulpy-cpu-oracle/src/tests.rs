@@ -16,6 +16,12 @@ mod conjugate_invariant;
 mod derived_scratch;
 mod dft_embedding;
 
+#[cfg(feature = "enable-capture-tests")]
+mod vhe {
+    poulpy_vhe::vhe_capture_test_suite!(mod fft, backend = crate::FFT64Oracle, prng = crate::ChaCha8, n = 64, base2k = 12);
+    poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30Oracle, prng = crate::ChaCha8, n = 64, base2k = 12);
+}
+
 mod prng_parity {
     crate::oracle_prng_test_suite! {
         #[cfg(feature = "enable-poseidon2")] samples crate::Poseidon2;

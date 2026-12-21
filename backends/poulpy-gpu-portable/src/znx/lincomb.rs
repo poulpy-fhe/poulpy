@@ -3,6 +3,7 @@
 //! `i64` operand into an `i128` destination.
 
 use cubecl::prelude::*;
+use poulpy_hal::layouts::check_embedded_degree;
 
 use super::Column;
 use crate::runtime::{GpuRuntime, Label, launch};
@@ -60,9 +61,8 @@ fn lincomb_kernel(
     a_stride: u32,
     a_size: u32,
     a_words: u32,
-    // Log of the embedding gap of a smaller operand: its coefficient `k`
-    // sits at `k << down`, the rest are zero.
-    a_down: u32,
+    // Coefficient k is at k * gap. A result window can give a non-power-of-two gap.
+    a_gap: u32,
     // Log of the decimation of a larger operand: coefficient `i` is its `i << up`.
     a_up: u32,
     a_sign: u32,
@@ -70,7 +70,7 @@ fn lincomb_kernel(
     b_stride: u32,
     b_size: u32,
     b_words: u32,
-    b_down: u32,
+    b_gap: u32,
     b_up: u32,
     b_sign: u32,
 ) {
@@ -82,8 +82,12 @@ fn lincomb_kernel(
         // Each operand as a 128-bit two's complement value.
         let mut x_lo = 0u64;
         let mut x_hi = 0u64;
-        if a_sign != 0u32 && limb < a_size && (i & ((1u32 << a_down) - 1u32)) == 0u32 {
-            let index = a_base + limb * a_stride + ((i >> a_down) << a_up) * a_words;
+        let mut a_index = i;
+        if a_gap != 1u32 {
+            a_index = i / a_gap;
+        }
+        if a_sign != 0u32 && limb < a_size && a_index * a_gap == i {
+            let index = a_base + limb * a_stride + (a_index << a_up) * a_words;
             x_lo = a[index as usize];
             if a_words == 2u32 {
                 x_hi = a[(index + 1u32) as usize];
@@ -100,8 +104,12 @@ fn lincomb_kernel(
         }
         let mut y_lo = 0u64;
         let mut y_hi = 0u64;
-        if b_sign != 0u32 && limb < b_size && (i & ((1u32 << b_down) - 1u32)) == 0u32 {
-            let index = b_base + limb * b_stride + ((i >> b_down) << b_up) * b_words;
+        let mut b_index = i;
+        if b_gap != 1u32 {
+            b_index = i / b_gap;
+        }
+        if b_sign != 0u32 && limb < b_size && b_index * b_gap == i {
+            let index = b_base + limb * b_stride + (b_index << b_up) * b_words;
             y_lo = b[index as usize];
             if b_words == 2u32 {
                 y_hi = b[(index + 1u32) as usize];
@@ -130,25 +138,25 @@ fn lincomb_kernel(
     }
 }
 
-/// Embedding gap of an operand of degree `n` in a destination of degree
-/// `res_n`, as `(down, up)` logs. A larger operand is only read when
-/// `decimate` is set (ring switching); the other operations reject it.
+/// Exact embedding gap and log of the decimation factor. Only ring switching
+/// reads a larger operand, and its degrees are powers of two.
 pub(crate) fn gaps(res_n: usize, n: usize, decimate: bool) -> (u32, u32) {
     if n == res_n {
-        return (0, 0);
+        return (1, 0);
     }
-    if n < res_n {
-        assert!(
-            res_n.is_multiple_of(n) && (res_n / n).is_power_of_two(),
-            "operand degree does not embed into the result degree"
+    if n < res_n || !decimate {
+        check_embedded_degree(res_n, n);
+        // Defensive: a served degree is at most `MAX_RING_DEGREE`, so the gap fits.
+        return (
+            u32::try_from(res_n / n).expect("embedding gap exceeds the 32-bit index range"),
+            0,
         );
-        return ((res_n / n).ilog2(), 0);
     }
     assert!(
-        decimate && n.is_multiple_of(res_n) && (n / res_n).is_power_of_two(),
+        n.is_multiple_of(res_n) && (n / res_n).is_power_of_two(),
         "operand degree does not embed into the result degree"
     );
-    (0, (n / res_n).ilog2())
+    (1, (n / res_n).ilog2())
 }
 
 /// Writes limbs `0..limbs` of `res` with `±a ± b`. An operand may be `res`
@@ -167,8 +175,8 @@ fn lincomb_with<RT: GpuRuntime>(res: &Column, limbs: usize, a: Term<'_>, b: Term
     if limbs == 0 || res.n == 0 {
         return;
     }
-    let (a_down, a_up) = gaps(res.n, a.column.n, decimate);
-    let (b_down, b_up) = gaps(res.n, b.column.n, decimate);
+    let (a_gap, a_up) = gaps(res.n, a.column.n, decimate);
+    let (b_gap, b_up) = gaps(res.n, b.column.n, decimate);
     let units = res.n * limbs;
     let label = match ((a.sign != Sign::Zero) as u32 + (b.sign != Sign::Zero) as u32, res.words) {
         (0, 1) => Label::ZnxZero,
@@ -201,17 +209,30 @@ fn lincomb_with<RT: GpuRuntime>(res: &Column, limbs: usize, a: Term<'_>, b: Term
             a.column.stride,
             a.column.size as u32,
             a.column.words,
-            a_down,
+            a_gap,
             a_up,
             a.sign as u32,
             b.column.base,
             b.column.stride,
             b.column.size as u32,
             b.column.words,
-            b_down,
+            b_gap,
             b_up,
             b.sign as u32,
         ];
         []
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gaps;
+
+    #[test]
+    fn test_embedding_gap_and_decimation() {
+        assert_eq!(gaps(5, 5, false), (1, 0));
+        assert_eq!(gaps(8, 4, false), (2, 0));
+        assert_eq!(gaps(12, 4, false), (3, 0));
+        assert_eq!(gaps(4, 16, true), (1, 2));
+    }
 }

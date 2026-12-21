@@ -3,7 +3,7 @@
 //! the oracle's bit for bit on the same keys and inputs.
 use super::OverrideBackend;
 use super::carry::{assert_query_takes_extra, with_marked_bytes};
-#[cfg(feature = "test-capture")]
+#[cfg(feature = "enable-capture-tests")]
 use crate::hal_impl::delegating_backend::take_declarations;
 use poulpy_ckks::{
     CKKSCompositionError, CKKSCtBounds,
@@ -971,7 +971,7 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             conjugation_key: big.atk_layout(),
             complex,
         };
-        #[cfg(feature = "test-capture")]
+        #[cfg(feature = "enable-capture-tests")]
         take_declarations();
         let key_set = ShipKeySet::generate::<OverrideBackend, f64>(
             &module_test,
@@ -987,7 +987,7 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
         )
         .unwrap();
 
-        #[cfg(feature = "test-capture")]
+        #[cfg(feature = "enable-capture-tests")]
         assert!(take_declarations().is_empty(), "private SHIP selectors were declared");
 
         // Real cleartexts in the first half of the coefficients, their imaginary parts in the second when complex.

@@ -26,18 +26,18 @@ use crate::{
     },
 };
 
-#[cfg(feature = "test-capture")]
+#[cfg(feature = "enable-capture-tests")]
 use poulpy_hal::layouts::EncodedRole;
-#[cfg(feature = "test-capture")]
+#[cfg(feature = "enable-capture-tests")]
 use std::cell::RefCell;
 
-#[cfg(feature = "test-capture")]
+#[cfg(feature = "enable-capture-tests")]
 thread_local! {
     pub(crate) static DECLARATIONS: RefCell<Option<Vec<EncodedRole>>> = const { RefCell::new(None) };
 }
 
 /// Start recording on this test thread and return the previous events, if any.
-#[cfg(feature = "test-capture")]
+#[cfg(feature = "enable-capture-tests")]
 pub(crate) fn take_declarations() -> Vec<EncodedRole> {
     DECLARATIONS.replace(Some(Vec::new())).unwrap_or_default()
 }

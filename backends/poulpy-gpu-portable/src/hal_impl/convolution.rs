@@ -2,7 +2,7 @@ use poulpy_hal::{
     layouts::{
         CnvDftAccTerm, CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, Module, Ring,
         ScratchArena, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxDftBackendMut, assert_dense, check_cnv_dft_term,
-        check_cnv_dft_terms, check_degree,
+        check_cnv_dft_terms, check_degree, check_embedded_degree,
     },
     oep::HalCnvImpl,
 };
@@ -161,7 +161,7 @@ pub(crate) fn cnv_pvec_self_prepare_left<RT: GpuRuntime, R: Ring>(
 /// The checks of `cnv_prepare_*` into a prepared vector of degree `res_n`,
 /// made before its view is taken: a view that overwrites a zeroed buffer
 /// drops the fill it owes. `embeds`, set by the right prepare, admits `a` of
-/// any power-of-two degree dividing `res_n`.
+/// any power-of-two degree dividing `res_n`, through [`check_embedded_degree`].
 fn check_prepare<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res_n: usize,
@@ -171,10 +171,7 @@ fn check_prepare<RT: GpuRuntime, R: Ring>(
     assert_dense(a, "cnv_prepare");
     check_degree::<NTT4x30Gpu<RT>>(module.n(), res_n);
     if embeds {
-        assert!(
-            a.n().is_power_of_two() && res_n.is_multiple_of(a.n()),
-            "cnv_pvec_right_prepare: a.n() does not divide res.n()"
-        );
+        check_embedded_degree(res_n, a.n());
     } else {
         assert!(a.n() == res_n, "cnv_prepare: a.n() != res.n()");
     }

@@ -1389,22 +1389,21 @@ where
         witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if let Some(witness) = &witness {
-            $crate::__private::poulpy_hal::oep::check_big_normalize::<Self, Rg>(
-                module,
-                res,
-                res_base2k,
-                res_k,
-                res_offset,
-                res_col,
-                a,
-                a_base2k,
-                a_col,
-                witness,
-                <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
-                scratch,
-            );
-        }
+        // One shared check, with or without a witness, so that every backend refuses an invalid call alike before any write.
+        $crate::__private::poulpy_hal::oep::check_big_normalize::<Self, Rg>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_base2k,
+            a_col,
+            witness.as_ref(),
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+            scratch,
+        );
         match witness {
             Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
                 return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
