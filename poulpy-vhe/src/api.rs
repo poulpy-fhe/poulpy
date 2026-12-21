@@ -539,7 +539,7 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     );
 }
 
-/// Verification of a proof. The safety contract of [`VHEProofImpl`](crate::oep::VHEProofImpl)
+/// Verification of a proof. The safety contract of [`VHEVerifyImpl`](crate::oep::VHEVerifyImpl)
 /// specifies the ordered checks every implementation runs.
 ///
 /// ```text

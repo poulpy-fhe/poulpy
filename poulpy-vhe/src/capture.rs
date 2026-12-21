@@ -39,9 +39,14 @@
 //! The caller supplies one schedule entry per wide normalization, in execution order. Each entry gives
 //! the index of the corresponding product or `None` if no product is tracked. The tracked entries name the
 //! products in the order of [`Circuit::products`](crate::layouts::Circuit::products), each once, so a circuit lists
-//! its nodes in the order the computation rounds them.
+//! its nodes in the order the computation rounds them. Node order is part of the encoded statement.
+//! Assign [`Circuit::product_slots`] before running the computation. A kernel may parallelize its work,
+//! but the installing thread must report even independent roundings in statement order. Preserve
+//! sampling order and data dependencies. Worker completion order cannot identify equal-shaped products.
 //! A replay plan also lists each narrow normalization, decomposition, declaration and map. The tap checks each
 //! against the plan as it is reported, and copies a column the plan retains before the run can reuse its scratch.
+
+use std::{ptr, sync::Arc};
 
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
@@ -60,12 +65,13 @@ pub use backend::*;
 
 use crate::{
     derived::draw_sample,
-    layouts::{Rounding, Trace},
+    layouts::{Circuit, CircuitChain, Rounding, Trace},
     oep::assert_column_storage,
 };
 pub use chain::{BlockTrace, replay_chain};
 pub(crate) use chain::{ReplayRoute, checked_route};
 pub use encoding::bind_encodings;
+pub use validate::ReplayPlanError;
 
 /// A reporting kernel boundary in execution order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,8 +86,8 @@ pub struct ReplayEvent {
     pub size: usize,
     /// The value supplied at this boundary, from a verifier encoding or captured storage.
     pub value: Option<usize>,
-    /// The wide sum or carry requested at this boundary. The events of a plan name the products in the order of
-    /// [`Circuit::products`](crate::layouts::Circuit::products), each once.
+    /// Slot from [`Circuit::product_slots`] of the requested wide sum or carry.
+    /// The events of a plan name each slot once, in order.
     pub product: Option<usize>,
 }
 
@@ -94,7 +100,7 @@ impl ReplayEvent {
 }
 
 /// The reporting boundaries of an agreed computation, with final circuit indices.
-/// Declare manual intermediates at [trace allocation](Trace::alloc_for_replay_with_manual).
+/// Check the schedule and declare manual intermediates with [`Self::prepare`] or [`Self::prepare_for_block`].
 /// Only boundaries reported by the live run belong in `events`. Its roundings that write a value, wide or narrow,
 /// follow the order of the nodes of the circuit, and its wide roundings name the products in that order.
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
@@ -103,6 +109,89 @@ pub struct ReplayPlan {
     pub events: Vec<ReplayEvent>,
     /// Exact public projections in `(destination, source)` order, both indexed by circuit value.
     pub copies: Vec<(usize, usize)>,
+}
+
+/// A validated schedule bound to one circuit, its carry widths, retention mode and manual inputs.
+/// The schedule can be reused across modules. Each trace owns its writable storage.
+#[derive(Debug)]
+pub struct CheckedReplayPlan<Rg: Ring = Standard> {
+    circuit: Circuit<Rg>,
+    widths: Arc<[usize]>,
+    kept: Rounding,
+    manual: Box<[usize]>,
+    plan: Arc<ReplayPlan>,
+}
+
+impl ReplayPlan {
+    /// Check a standalone schedule before allocating backend storage. `manual` lists the
+    /// caller-supplied values described by [`Trace::alloc_for_replay_with_manual`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the violated rule and the relevant public schedule indices for an invalid plan.
+    pub fn prepare<Rg: Ring>(
+        self,
+        circuit: &Circuit<Rg>,
+        kept: Rounding,
+        manual: &[usize],
+    ) -> Result<CheckedReplayPlan<Rg>, ReplayPlanError> {
+        self.prepare_with_widths(circuit, circuit.widths(), kept, manual)
+    }
+
+    /// Like [`Self::prepare`], using the carry widths inferred from the whole chain.
+    ///
+    /// # Errors
+    ///
+    /// Returns a setup error for an unknown block or an invalid plan for its circuit.
+    pub fn prepare_for_block<Rg: Ring>(
+        self,
+        chain: &CircuitChain<Rg>,
+        block: usize,
+        kept: Rounding,
+        manual: &[usize],
+    ) -> Result<CheckedReplayPlan<Rg>, ReplayPlanError> {
+        if block >= chain.blocks().len() {
+            return Err(ReplayPlanError::invalid_block());
+        }
+        self.prepare_with_widths(chain.circuit(block), chain.widths(block), kept, manual)
+    }
+
+    fn prepare_with_widths<Rg: Ring>(
+        self,
+        circuit: &Circuit<Rg>,
+        widths: &Arc<[usize]>,
+        kept: Rounding,
+        manual: &[usize],
+    ) -> Result<CheckedReplayPlan<Rg>, ReplayPlanError> {
+        self.check(circuit, kept, manual)?;
+        Ok(CheckedReplayPlan {
+            circuit: circuit.clone(),
+            widths: Arc::clone(widths),
+            kept,
+            manual: manual.into(),
+            plan: Arc::new(self),
+        })
+    }
+}
+
+impl<Rg: Ring> CheckedReplayPlan<Rg> {
+    /// The immutable schedule shared by traces allocated from this plan.
+    pub fn plan(&self) -> &ReplayPlan {
+        &self.plan
+    }
+
+    /// Allocate an independent trace with the checked schedule and the module's carry workspace.
+    /// Use [`Trace::replay`] to fill it. Module and live event checks still run on every refill.
+    pub fn allocate<BE: Backend + HalVecZnxDftImpl<Rg>>(&self, module: &Module<BE>) -> Trace<BE, Rg> {
+        Trace::allocate(
+            module,
+            &self.circuit,
+            &self.widths,
+            self.kept,
+            Some(Arc::clone(&self.plan)),
+            &self.manual,
+        )
+    }
 }
 
 /// A replay schedule for typed blocks interleaved within one numeric run.
@@ -182,7 +271,10 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
     fn check_replay(module: &Module<BE>, trace: &mut Trace<BE, Rg>, plan: &ReplayPlan) {
         trace.assert_capture_ready(module);
         assert!(
-            trace.replay.as_ref() == Some(plan),
+            trace
+                .replay
+                .as_deref()
+                .is_some_and(|bound| ptr::eq(bound, plan) || bound == plan),
             "replay plan differs from allocated trace"
         );
     }
@@ -473,6 +565,24 @@ where
     let res: R = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret::<Capturing<BE>>()));
     tap.finish();
     res
+}
+
+impl<BE, Rg: Ring> Trace<BE, Rg>
+where
+    BE: Backend + HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + 'static,
+    Module<BE>: VecZnxBigAlloc<BE>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    /// Run or refill this trace using the schedule bound at allocation.
+    /// Drop any checkpoints holding its feeds first.
+    ///
+    /// # Panics
+    ///
+    /// If allocated without a replay plan or if a check in [`replay_run`] fails.
+    pub fn replay<R>(&mut self, module: &Module<BE>, run: impl FnOnce(&Module<Capturing<BE>>) -> R) -> R {
+        let plan = Arc::clone(self.replay.as_ref().expect("trace has no replay plan"));
+        replay_run(module, self, &plan, run)
+    }
 }
 
 /// Runs the agreed computation and records the columns and rounding witnesses named by its replay plan.

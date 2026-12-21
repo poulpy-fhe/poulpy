@@ -28,12 +28,11 @@ use super::{
     assert_refusal,
     fixtures::{node, operand, term, value},
     poisoned_scratch, refusal,
+    retag::{capturing_big_mut, capturing_big_ref, capturing_dft_mut},
 };
 use crate::capture::{
     Capturing, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness, capture, capture_ring,
-    replay_run, report,
-    retag::{capturing_big_mut, capturing_big_ref, capturing_dft_mut},
-    trace_run,
+    replay_run, report, trace_run,
 };
 use crate::{Circuit, CircuitOperandRole, CircuitOutput, CircuitValueKind, Rounding, Trace};
 

@@ -14,18 +14,18 @@ Each proof system defines its own bytes and proves the same arithmetic for the s
 | `VHEProverCircuitPrepare`, `VHEVerifierCircuitPrepare` | each | `VHECircuitPrepareImpl<Rg>` |
 | `VHESession` | `Prover<P>` | `VHESessionImpl<Rg>` |
 | `VHECommitSize` | `Prover<P>` | `VHECommitSizeImpl<BE>` |
-| `VHECommit`, `VHESessionFeed`, `VHESessionDerive` | `Prover<P>` | `VHEProofImpl<BE, Rg>` |
-| `VHEVerify` | `Verifier<P>` | `VHEProofImpl<BE, Rg>` |
+| `VHECommit` | `Prover<P>` | `VHECommitImpl<BE, Rg>` |
+| `VHESessionFeed`, `VHESessionDerive` | `Prover<P>` | `VHESessionFeedImpl<BE, Rg>` |
+| `VHEVerify` | `Verifier<P>` | `VHEVerifyImpl<BE, Rg>` |
 | `TransferInto<Opening<Dst>>` of `poulpy-hal` | none | `VHEOpeningTransferImpl<Dst>` |
 
 `BE` is the arithmetic backend holding the values and `Rg` their ring. Commitment size queries
 take a module and column layouts. Their traits omit `Rg` so callers can size the buffers before
 they have a view of the columns. Commitment and anchor verification queries cover both rings and
 every admissible law on the supplied nonempty list of layouts. Session and proof verification
-queries take the prepared circuits of the chain in order. A proof backend implements
-`VHEProofImpl` for every arithmetic backend it serves, generically where it can. Both are on the host or on a
-device, and need not be the same one: a proof backend takes values where `BE` holds them, through backend views,
-and only proofs and anchors are host bytes.
+queries take the prepared circuits of the chain in order. Choose commitment, session feeding and verification independently for each
+arithmetic backend and ring. Derivation uses the selected feeds unless overridden. The proof backend
+takes values through views where `BE` holds them. The two backends can run on different devices.
 
 ## Statements
 
@@ -195,9 +195,12 @@ depend on the order the values of a block arrived in.
 
 The prover may run on another device than the arithmetic. Feeding moves a column there and returns once the move
 is queued, without a host copy where the two backends have a direct path, and `vhe_session_finish` alone waits.
-A successful `accept*` returning `true` has already advanced the session. Finalize the just-fed
-block and then use `drain_complete` to finalize any following blocks without pending feeds.
-Also drain such blocks at session opening. Safe callers can mutate session state or replace
+At opening use `session.drain_complete(|s| complete(s, s.block()))` for initial empty blocks.
+After degree and storage checks, use `session.record_feed(|s| s.accept(value, a, col), record, complete)`
+or the corresponding `accept*` method. Acceptance may advance the session. Both callbacks receive
+the original block index explicitly. The helper records the feed, finalizes the completed block and
+drains any consecutive empty blocks. Transfer and proof construction belong to the backend.
+Safe callers can mutate session state or replace
 the arena. A backend must independently establish storage validity before unsafe access.
 
 ## Traces
@@ -265,11 +268,21 @@ its query for the composition even if its fused kernels need less
 
 `trace_run` takes a caller-supplied schedule of product indices, or `None` for an untracked
 rounding. The tracked indices follow the order of `Circuit::products`, each once, and so do the product roundings of a
-replay plan. `Circuit::new` requires only that a node comes after those it reads, so list independent nodes in the order
-the computation rounds them. In every retention mode a tracked logical sum uses offset zero and already includes
+replay plan. Assign slots with `Circuit::product_slots` before execution. Node order contributes
+to the statement encoding, even for independent products. Parallel kernels and fused operations
+must preserve the reporting order on the installing thread, including draws in sampling order.
+
+`ReplayPlan::prepare` and `prepare_for_block` check the same rules as the raw allocators.
+They return `ReplayPlanError` with a static diagnostic and, where applicable, the public event
+and value indices. The checked plan binds the circuit, carry widths, retention mode and manual
+values. `CheckedReplayPlan::allocate` shares the immutable schedule across independent traces.
+`Trace::replay` uses the bound plan and checks the module, workspace, outstanding borrows and
+live events on each run.
+
+In every retention mode a tracked logical sum uses offset zero and already includes
 each term's residual bit shift. A nonzero raw offset must align with every term at the input radix
 and must preserve every contributing limb. For raw sums with signed offsets use
-`Trace::alloc_for_replay` and `replay_run`. Planned replay reserves buffers and checks
+a checked plan or the raw pair `Trace::alloc_for_replay` and `replay_run`. Planned replay reserves buffers and checks
 the current module's workspace before the numeric run. Each scheduled inverse transform must reach
 the backend's minimum degree. A coefficient window may be narrower. An unplanned run can grow reusable
 trace storage when it first sees a larger carry query or a new raw sum shape. Replacement
@@ -360,8 +373,10 @@ sum of products, plaintext and noise once.
 ## Refusals
 
 A verifier validates its own inputs and workspace before interpreting untrusted data.
-The [`VHEProofImpl` safety contract](../src/oep.rs) defines the ordered checks for
-`vhe_verify`, including the public mask comparison. Verification returns the first applicable
+The [`VHEVerifyImpl` safety contract](../src/oep.rs) defines the ordered checks for
+`vhe_verify`. Pass the backend's chain digest to `oep::vhe_verify_preflight`. It checks verifier
+inputs, both selected workspace queries, the header and the public masks. The backend must
+verify the entire returned payload and refuse trailing bytes. Verification returns the first applicable
 `VHEError` and never panics on proof contents. Its anchors are its own input, as at session opening: a list that is
 not one anchor of its system per anchor of the chain, each to the layouts and of the law of the operand it stands for,
 panics before the proof is read, whatever the proof. So does a module that cannot open the ChaCha8 mask source when a
@@ -418,6 +433,7 @@ with a secret input, so a caller checks the disclosure before committing to secr
 
 ## Tests
 
+Enable `poulpy-vhe/test-utils` for the registration macros and fixtures.
 `vhe_backend_test_suite!` registers one proof system, arithmetic backend and ring.
 `vhe_backend_transfer_test_suite!` exercises opening transfers between implementations.
 Both suites use secret inputs and require a zero-knowledge system or a transparent test system. Their modules draw

@@ -32,7 +32,9 @@ An OEP method takes the receiving handle followed by the API arguments. Only ope
 that use an arithmetic backend take `&Module<BE>` as the first argument after the handle.
 Constructors, arena allocation and opening transfer have no handle receiver.
 The [VHE operation map](../../poulpy-vhe/docs/vhe-contracts.md#operation-map) pairs the API
-with each OEP family. The API contracts define the basis operations and each proof backend
+with each OEP family. Commitment, session feeding and verification are independent
+families for each arithmetic backend and ring. Derivation defaults to the selected feeds.
+The API contracts define the basis operations and each proof backend
 defines its own proof representation.
 
 poulpy-hal has no reference layer. The contract blocks of `poulpy_hal::api`

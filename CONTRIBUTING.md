@@ -53,7 +53,7 @@ If you touch an accelerated backend, run its lane too, with `RUSTFLAGS="-C targe
 - Public API items carry doc comments. Prefer documenting the contract, in particular anything a backend override has to reproduce.
 - Follow the [layering contract](./docs/guides/layering-contract.md). `api` declares the user-facing trait, `oep` the override extension point and `delegates` the forwarding. In crates with a `reference` layer, each override reproduces the reference or derived body it replaces.
 - An `oep` override ships with its parity test passing against an attested backend (attestation is transitive back to `reference`: `poulpy-cpu-oracle` runs it directly, and any backend already attested serves as reference for the next); a passing parity test is what makes an override correct, not review.
-- Instantiate shared conformance suites from `poulpy-hal`, `poulpy-core` and `poulpy-vhe` in the backend crate. See [Testing a Backend](./README.md#testing-a-backend). A backend with a narrow envelope (for example not supporting rank > 1 for CKKS) restricts the sweep through `ParityShapes` rather than dropping the suite.
+- Instantiate shared conformance suites from `poulpy-hal`, `poulpy-core` and `poulpy-vhe` in the backend crate. Select `poulpy-vhe/test-utils` for the VHE fixtures and macros. See [Testing a Backend](./README.md#testing-a-backend). A backend with a narrow envelope (for example not supporting rank > 1 for CKKS) restricts the sweep through `ParityShapes` rather than dropping the suite.
 - Non-trivial logic must come with its own tests. 
 - Correctness against the noise model belongs in the `noise` suite, agreement with the oracle in the `parity` suite.
 

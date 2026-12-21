@@ -10,9 +10,9 @@ use poulpy_hal::{
         VecZnxSwitchRing,
     },
     layouts::{
-        Backend, DataView, Module, ReaderFrom, Ring, RoundingCarry, RoundingWitness, ScratchOwned, Standard, TransferInto,
-        VecZnx, VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxShape, WriterTo, ZnxView,
-        ZnxViewMut, rounding_remainder_size, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref,
+        Backend, DataView, Module, ReaderFrom, Ring, RoundingCarry, RoundingWitness, ScratchArena, ScratchOwned, Standard,
+        TransferInto, VecZnx, VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxShape,
+        WriterTo, ZnxView, ZnxViewMut, rounding_remainder_size, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref,
     },
     oep::HalVecZnxDftImpl,
     sampling::{Distribution, Noise},
@@ -35,8 +35,8 @@ use crate::{
         Verifier, VerifierCircuitPrepared, VerifierKeys,
     },
     oep::{
-        VHEHandleImpl, VHEOpeningTransferImpl, assert_instances, assert_mask_source, assert_module_degree,
-        assert_verifier_degrees, vhe_verify_masks_host, vhe_verify_masks_host_tmp_bytes,
+        VHEHandleImpl, VHEOpeningTransferImpl, VHEVerifyImpl, assert_instances, assert_mask_source, assert_module_degree,
+        assert_verifier_degrees, vhe_verify_masks_host, vhe_verify_masks_host_tmp_bytes, vhe_verify_preflight,
     },
     test_suite::{
         VHETestModule, VHETestProver, assert_refusal, assert_session_refusal,
@@ -600,7 +600,8 @@ pub fn test_vhe_verify_encryption<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>,
 
 /// Checks the public masks of [`vhe_verify_masks_host`] without a proof backend: those of a block with coins are the
 /// draws of its tag, in the order and at the precisions its circuit states. Use a module degree of at least 16 and a
-/// radix width in `8..=61`.
+/// radix width in `8..=61`. Also checks [`vhe_verify_preflight`] through a verifier that implements
+/// just the verification family.
 pub fn test_vhe_verify_masks_host<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, base2k: usize)
 where
     Module<BE>: VHETestModule<BE, Rg>,
@@ -680,6 +681,145 @@ where
     }
 }
 
+/// A verifier that implements no proving operations. Its handle holds the expected chain digest.
+struct VerifierOnly;
+
+impl ProverBackend for VerifierOnly {
+    const WIRE_TAG: u32 = 78;
+    const ZERO_KNOWLEDGE: bool = false;
+    const ROUNDING: Rounding = Rounding::Values;
+    type Params = ();
+    type ProverHandle = ();
+    type VerifierHandle = Digest;
+    type ProverCircuit = ();
+    type VerifierCircuit = ();
+    type Opening = ();
+    type Session = ();
+    type Arena = ();
+}
+
+// SAFETY: the queries cover the common checks. This test verifier accepts no proof.
+unsafe impl<BE: TestBackend<Rg>, Rg: Ring> VHEVerifyImpl<BE, Rg> for VerifierOnly {
+    fn vhe_verify_tmp_bytes(
+        _: &Verifier<Self>,
+        _: &Module<BE>,
+        _: &[&VerifierCircuitPrepared<Self, Rg>],
+        chain: &CircuitChain<Rg>,
+    ) -> usize {
+        vhe_verify_masks_host_tmp_bytes::<BE, Rg>(chain) + BE::scratch_aligned(1)
+    }
+
+    fn vhe_verify_arena_bytes(
+        _: &Verifier<Self>,
+        _: &Module<BE>,
+        _: &[&VerifierCircuitPrepared<Self, Rg>],
+        _: &CircuitChain<Rg>,
+    ) -> usize {
+        3
+    }
+
+    fn vhe_verify(
+        verifier: &Verifier<Self>,
+        module: &Module<BE>,
+        circuits: &[&VerifierCircuitPrepared<Self, Rg>],
+        chain: &CircuitChain<Rg>,
+        instances: &[&Instance<BE, Rg>],
+        keys: &VerifierKeys<BE, Rg>,
+        anchors: &[&Anchor],
+        proof: &Proof,
+        arena: &mut ProofArena<Self>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()> {
+        let payload = vhe_verify_preflight(
+            verifier,
+            module,
+            circuits,
+            chain,
+            instances,
+            keys,
+            anchors,
+            verifier.handle(),
+            proof,
+            arena,
+            scratch,
+        )?;
+        match payload {
+            [42] => Err(VHEError::Rejected),
+            _ => Err(VHEError::Malformed),
+        }
+    }
+}
+
+/// Check caller inputs before the proof, header before masks and masks before payload.
+fn verify_preflight<BE: TestBackend<Rg>, Rg: Ring>(
+    module: &Module<BE>,
+    chain: &CircuitChain<Rg>,
+    instances: &[&Instance<BE, Rg>],
+    tags: [PublicSeed; 2],
+) {
+    let digest = Digest::from([5; 32]);
+    let verifier = Verifier::<VerifierOnly>::from_handle(digest);
+    let circuit = chain.circuit(0);
+    let prepared = VerifierCircuitPrepared::from_data(circuit.clone(), Digest::default(), ());
+    let circuits = [&prepared];
+    let keys = VerifierKeys::alloc(chain);
+    let anchor = Anchor::new(
+        VerifierOnly::WIRE_TAG,
+        Digest::from([8; 32]),
+        AnchorLaw::Secret(secret_dist(module.n())),
+        vec![circuit.values()[0].layout],
+        vec![],
+    );
+    let anchors = [&anchor];
+    let tmp = verifier.vhe_verify_tmp_bytes(module, &circuits, chain);
+    let bytes = verifier.vhe_verify_arena_bytes(module, &circuits, chain);
+    let mut scratch = poisoned_scratch::<BE>(tmp);
+    let mut check = |instances: &[&Instance<BE, Rg>], anchors: &[&Anchor], tmp, bytes, proof: &Proof| {
+        verifier.vhe_verify(
+            module,
+            &circuits,
+            chain,
+            instances,
+            &keys,
+            anchors,
+            proof,
+            &mut ProofArena::from_data(bytes, ()),
+            &mut scratch.borrow().split_at(tmp).0,
+        )
+    };
+    let bad = Proof::default();
+    assert_refusal("a verification needs one instance per block of its chain", || {
+        check(&[], &[], 0, 0, &bad)
+    });
+    assert_refusal("a verification needs one anchor per anchor of its chain", || {
+        check(instances, &[], 0, 0, &bad)
+    });
+    assert_refusal("scratch.available() < vhe_verify_tmp_bytes", || {
+        check(instances, &anchors, tmp - 1, 0, &bad)
+    });
+    assert_refusal("the proof arena is smaller than the operation requires", || {
+        check(instances, &anchors, tmp, bytes - 1, &bad)
+    });
+    assert_eq!(check(instances, &anchors, tmp, bytes, &bad), Err(VHEError::System));
+    let mut verify = |digest, tags: &[PublicSeed], payload: &[u8]| {
+        let proof = Proof::Encryption(CircuitProof::new(
+            VerifierOnly::WIRE_TAG,
+            digest,
+            vec![Claim {
+                anchor: *anchor.digest(),
+            }],
+            tags.to_vec(),
+            payload.to_vec(),
+        ));
+        check(instances, &anchors, tmp, bytes, &proof)
+    };
+    assert_eq!(verify(Digest::default(), &[], &[]), Err(VHEError::Circuit));
+    assert_eq!(verify(digest, &tags[..1], &[42]), Err(VHEError::Malformed));
+    assert_eq!(verify(digest, &[tags[1], tags[0]], &[]), Err(VHEError::Rejected));
+    assert_eq!(verify(digest, &tags, &[]), Err(VHEError::Malformed));
+    assert_eq!(verify(digest, &tags, &[42]), Err(VHEError::Rejected));
+}
+
 /// [`vhe_verify_masks_host`] on a chain of three blocks of a circuit of three masks, the second block without coins:
 /// the masks of a block with coins are the draws of its tag, each of them, in the order the circuit states and at
 /// the precisions it states. [`assert_mask_source`] accepts the module, which opens ChaCha8 sources.
@@ -754,6 +894,7 @@ where
         .map(|(block, values)| instance(module, &chain, block, values))
         .collect::<Vec<_>>();
     let instances = instances.iter().collect::<Vec<_>>();
+    verify_preflight(module, &chain, &instances, tags);
     let refuse = |message: &str, count: usize, tags: &[PublicSeed], bytes| {
         let mut scratch = poisoned_scratch::<BE>(tmp_bytes);
         assert_refusal(message, || {

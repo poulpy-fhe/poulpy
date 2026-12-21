@@ -54,7 +54,7 @@ pub struct Trace<BE: Backend, Rg: Ring = Standard> {
     pub(crate) sample_values: Vec<usize>,
     pub(crate) derivation: DerivationPlan,
     pub(crate) widths: Arc<[usize]>,
-    pub(crate) replay: Option<ReplayPlan>,
+    pub(crate) replay: Option<Arc<ReplayPlan>>,
     /// Largest tracked operation, including events that retain no column.
     capture_degree: usize,
     /// Only inverse transforms require the backend floor. A coefficient window may be narrower.
@@ -393,7 +393,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         if let Some(plan) = plan {
             plan.validate(circuit, kept, &[]);
         }
-        Self::allocate(module, circuit, chain.widths(block), kept, plan, &[])
+        Self::allocate(module, circuit, chain.widths(block), kept, plan.cloned().map(Arc::new), &[])
     }
 
     /// Like [`Self::alloc_for_block`] with a replay plan and manual values as in
@@ -415,7 +415,14 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     {
         let circuit = chain.circuit(block);
         plan.validate(circuit, kept, manual);
-        Self::allocate(module, circuit, chain.widths(block), kept, Some(plan), manual)
+        Self::allocate(
+            module,
+            circuit,
+            chain.widths(block),
+            kept,
+            Some(Arc::new(plan.clone())),
+            manual,
+        )
     }
 
     pub(crate) fn allocate(
@@ -423,14 +430,14 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         circuit: &Circuit<Rg>,
         widths: &Arc<[usize]>,
         kept: Rounding,
-        plan: Option<&ReplayPlan>,
+        replay: Option<Arc<ReplayPlan>>,
         manual: &[usize],
     ) -> Self
     where
         BE: HalVecZnxDftImpl<Rg>,
     {
-        let mut trace = Self::allocate_storage(circuit, widths, kept, plan, manual);
-        if let Some(plan) = plan {
+        let mut trace = Self::allocate_storage(circuit, widths, kept, replay.clone(), manual);
+        if let Some(plan) = replay.as_deref() {
             trace.reserve_carries(module, plan);
         }
         trace
@@ -473,9 +480,10 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         circuit: &Circuit<Rg>,
         widths: &Arc<[usize]>,
         kept: Rounding,
-        plan: Option<&ReplayPlan>,
+        replay: Option<Arc<ReplayPlan>>,
         manual: &[usize],
     ) -> Self {
+        let plan = replay.as_deref();
         let layout = TraceLayout::new::<BE, Rg>(circuit, widths, kept, plan);
         let host_words = layout
             .saved
@@ -490,7 +498,6 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
             kept,
             circuit: circuit.clone(),
             widths: widths.clone(),
-            replay: plan.cloned(),
             capture_degree: match plan {
                 Some(plan) => plan.events.iter().map(|event| event.n).max(),
                 None => layout
@@ -549,6 +556,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
             seeds: (0..layout.sample_values.len())
                 .map(|_| PrivateSeed::from([0u8; 32]))
                 .collect(),
+            replay,
             product_nodes: layout.product_nodes,
             sample_values: layout.sample_values,
             work: Workspace {
@@ -600,7 +608,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         BE: HalVecZnxDftImpl<Rg>,
     {
         plan.validate(circuit, kept, manual);
-        Self::allocate(module, circuit, circuit.widths(), kept, Some(plan), manual)
+        Self::allocate(module, circuit, circuit.widths(), kept, Some(Arc::new(plan.clone())), manual)
     }
 
     /// The quotient layout of a product node, including incoming wire bounds for a chain block.
@@ -1134,7 +1142,7 @@ mod tests {
             copies: vec![(1, 0)],
         };
         plan.validate(&c, Rounding::Values, &[]);
-        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Values, Some(&plan), &[]);
+        let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Values, Some(Arc::new(plan)), &[]);
         let input = [3i64; N];
         trace.save_host_column(0, &|i| input[i]);
         assert_eq!(trace.work.host.0, bytemuck::cast_slice(&input));

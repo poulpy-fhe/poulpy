@@ -9,6 +9,7 @@ use super::{
     assert_refusal,
     fixtures::{node, operand, term, value},
     poisoned_scratch, refusal,
+    retag::capturing_big_ref,
 };
 use crate::{
     ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitOperandRole as Role,
@@ -16,7 +17,7 @@ use crate::{
     ProverSession, RingFeed, Rounding, Trace, VHEError,
     capture::{
         BlockTrace, Capturing, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness,
-        bind_encodings, replay_chain, replay_run, report, report_constant, retag::capturing_big_ref, trace_run,
+        bind_encodings, replay_chain, replay_run, report, report_constant, trace_run,
     },
     oep::assert_derive_operands,
 };
@@ -1026,7 +1027,17 @@ where
             Trace::alloc_for_replay(&m, &c, Rounding::Sum, &bad)
         });
     }
-    let mut trace = Trace::alloc_for_replay(&m, &c, Rounding::Sum, &plan);
+    let mut reversed = plan.clone();
+    reversed.events.swap(0, 1);
+    let error = reversed.prepare(&c, Rounding::Sum, &[]).unwrap_err();
+    assert_eq!(error.event(), Some(0));
+    assert_eq!(error.message(), "wrong replay product order");
+    let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::new(0, vec![])]);
+    let error = plan.clone().prepare_for_block(&chain, 1, Rounding::Sum, &[]).unwrap_err();
+    assert_eq!(error.message(), "unknown replay block");
+    let checked = plan.clone().prepare_for_block(&chain, 0, Rounding::Sum, &[]).unwrap();
+    assert_eq!(checked.plan(), &plan);
+    let mut trace = checked.allocate(&m);
     assert!(trace.sum(1).is_some() && trace.sum_mut(1).is_some());
     assert_eq!(trace.sum_offset(1), 0);
     assert!(trace.sum(2).is_none() && trace.sum_mut(2).is_none());
@@ -1034,7 +1045,7 @@ where
     let output = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
     // A valid plan still requires the live run to deliver its events, in order.
     assert_refusal("the run does not take the steps of the traced run", || {
-        replay_run(&m, &mut trace, &plan, |_| ())
+        trace.replay(&m, |_| ())
     });
     assert_refusal("misordered or mismatched replay event", || {
         replay_run(&m, &mut trace, &plan, |_| {
@@ -1044,20 +1055,31 @@ where
             .unwrap();
         })
     });
-    replay_run(&m, &mut trace, &plan, |_| {
-        for word in [3, 7] {
-            report::<B, Standard, _>(|tap| {
-                let Some(TapWitness::Sum(mut a, _)) = tap.witness(&m, &shape) else {
-                    panic!()
-                };
-                B::copy_host_to_view(a.data_mut(), &vec![word; B::vec_znx_big_bytes_of(n, 1, 2)]);
-                drop(a);
-                tap.column(&m, ColumnEvent::Round(shape), &vec_znx_backend_ref::<B, _>(&output), 0);
-            })
-            .unwrap();
-        }
-    });
+    let fill = |trace: &mut Trace<B>, words: [u8; 2]| {
+        trace.replay(&m, |_| {
+            for word in words {
+                report::<B, Standard, _>(|tap| {
+                    let Some(TapWitness::Sum(mut a, _)) = tap.witness(&m, &shape) else {
+                        panic!()
+                    };
+                    B::copy_host_to_view(a.data_mut(), &vec![word; B::vec_znx_big_bytes_of(n, 1, 2)]);
+                    drop(a);
+                    tap.column(&m, ColumnEvent::Round(shape), &vec_znx_backend_ref::<B, _>(&output), 0);
+                })
+                .unwrap();
+            }
+        })
+    };
+    let mut other = checked.allocate(&m);
+    drop(checked);
+    fill(&mut trace, [3, 7]);
+    fill(&mut other, [4, 8]);
+    fill(&mut other, [5, 9]);
+    let mut bytes = vec![0; B::vec_znx_big_bytes_of(n, 1, 2)];
+    B::copy_view_to_host(other.sum(1).unwrap().data(), &mut bytes);
+    assert!(bytes.iter().all(|&x| x == 9));
     let mut refuse = |bad: ReplayPlan, error: &str| {
+        assert_eq!(bad.clone().prepare(&c, Rounding::Sum, &[]).unwrap_err().message(), error);
         assert_refusal(error, || Trace::alloc_for_replay(&m, &c, Rounding::Sum, &bad));
         let mut ran = false;
         assert_refusal("replay plan differs from allocated trace", || {

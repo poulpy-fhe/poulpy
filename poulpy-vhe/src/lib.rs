@@ -17,14 +17,17 @@
 //! supports experimental mixed-ring replay and bindings. It has no generic proof operation
 //! and does not accept blocks with coins.
 //!
+//! For capture, build a [`capture::ReplayPlan`] using [`Circuit::product_slots`], check it
+//! with [`capture::ReplayPlan::prepare`] and use [`capture::CheckedReplayPlan::allocate`].
+//! Each [`Trace::replay`] refills the trace using its bound schedule.
+//!
 //! The crate root exports caller-facing types and operations. Backend implementors
 //! use [`oep`] for the extension traits and shared validators, and the layout methods its Safety texts name, such as
 //! [`ProverSession::from_data`] and [`ProofArena::assert_capacity`].
-//! [`test_suite`] holds the tests an arithmetic backend instantiates with
-//! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite), capture and replay, those a proof backend
-//! instantiates with [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite), and the opening transfer test two
-//! implementations of one proof system instantiate with
-//! [`vhe_backend_transfer_test_suite!`](crate::vhe_backend_transfer_test_suite).
+//! Enable `test-utils` for the `test_suite` module and registration macros.
+//! Arithmetic backends use `vhe_capture_test_suite!`. Proof backends use
+//! `vhe_backend_test_suite!` and two implementations of one proof system can
+//! check opening transfer with `vhe_backend_transfer_test_suite!`.
 pub mod api;
 pub mod capture;
 mod delegates;
@@ -32,6 +35,7 @@ mod derived;
 pub mod error;
 pub mod layouts;
 pub mod oep;
+#[cfg(any(test, feature = "test-utils"))]
 pub mod test_suite;
 
 pub use api::{
@@ -42,7 +46,7 @@ pub use error::{Result, VHEError};
 pub use layouts::{
     Anchor, AnchorDisclosure, AnchorLaw, ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChain, CircuitChainBlock,
     CircuitChainOperand, CircuitCoins, CircuitFactor, CircuitLimbs, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole,
-    CircuitOutput, CircuitProof, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire, Claim, Digest,
-    Instance, MixedChain, Opening, Proof, ProofArena, ProofKind, Prover, ProverBackend, ProverCircuitPrepared, ProverSession,
-    RingCircuit, RingColumn, RingFeed, Rounding, Trace, Verifier, VerifierCircuitPrepared, VerifierKeys, Wipe,
+    CircuitOutput, CircuitProduct, CircuitProof, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire,
+    Claim, Digest, Instance, MixedChain, Opening, Proof, ProofArena, ProofKind, Prover, ProverBackend, ProverCircuitPrepared,
+    ProverSession, RingCircuit, RingColumn, RingFeed, Rounding, Trace, Verifier, VerifierCircuitPrepared, VerifierKeys, Wipe,
 };

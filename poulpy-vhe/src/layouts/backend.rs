@@ -294,7 +294,15 @@ impl<P: ProverBackend, Rg: Ring> VerifierCircuitPrepared<P, Rg> {
     }
 }
 
-/// A proof in progress: a chain of circuits a [`Prover`] is fed the values of, block by block.
+/// A proof in progress over an ordered chain of circuits.
+///
+/// Applications use [`Self::block`], [`Self::needs_value`] and [`Self::needs_product`] to decide
+/// what to supply through [`VHESessionFeed`](crate::api::VHESessionFeed) after derivation.
+/// The `pending*` methods list outstanding feeds.
+///
+/// Backend authors construct the session with [`Self::from_data`], call [`Self::drain_complete`]
+/// at opening and use [`Self::record_feed`] to sequence acceptance, recording and completion.
+/// [`Self::parts_mut`] provides simultaneous access to backend state and the proof arena.
 ///
 /// The session proves the blocks of its chain in order, and waits only for what the block in progress lacks: its
 /// values, as the computation being proven produced them, those the nodes write included, less the ones a wire brings
@@ -346,7 +354,8 @@ pub struct ProverSession<'a, P: ProverBackend, Rg: Ring = Standard> {
 impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     /// A session on `chain`, whose circuits are prepared as `circuits`, working in `arena` and owning the backend state
     /// `data`. If the chain is refused, the constructor wipes `data` and leaves `arena` unchanged.
-    /// [`Self::pending`] lists the first block's values still required after applying anchors.
+    /// Call [`Self::drain_complete`] to finalize any leading blocks with no pending feeds.
+    /// Then [`Self::pending`] lists the values still required by the block in progress.
     ///
     /// # Panics
     ///
@@ -418,14 +427,45 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
         self.remaining = self.fed.iter().chain(&self.summed).filter(|held| !**held).count();
     }
 
-    /// Complete consecutive blocks with no pending feeds. The backend calls this at open and
-    /// after recording the last feed of a block. An `accept*` returning `true` has already
-    /// advanced the index. Finalize that just-fed block before draining any following empty blocks.
+    fn next_block(&mut self) {
+        self.block += 1;
+        self.begin();
+    }
+
+    /// Finalize consecutive blocks with no pending feeds. Call this after opening the session
+    /// with `|s| complete(s, s.block())`. Each callback runs before advancing past its block.
+    /// On subsequent feeds, [`Self::record_feed`] drains these blocks after finalizing the just-fed block.
     pub fn drain_complete(&mut self, mut complete: impl FnMut(&mut Self)) {
         while self.block < self.chain.blocks().len() && self.remaining == 0 {
             complete(self);
-            self.block += 1;
-            self.begin();
+            self.next_block();
+        }
+    }
+
+    /// Accept and record one feed, then finalize every block it completes in order.
+    ///
+    /// After the degree and storage checks of [`VHESessionFeedImpl`](crate::oep::VHESessionFeedImpl),
+    /// return the result of one `accept*` call from `accept`, for example `|s| s.accept(value, a, col)`.
+    /// Use the supplied block index in `record` and `complete` because [`Self::block`] may already have
+    /// advanced. Neither callback should feed or advance the session. When the feed completes its
+    /// block, `complete` runs for that block first, then for each following block with no pending feeds.
+    ///
+    /// # Panics
+    ///
+    /// A refused feed panics before either callback runs. A panic in either callback leaves
+    /// the feed accepted and may leave backend state incomplete. Discard the session in that case.
+    pub fn record_feed(
+        &mut self,
+        accept: impl FnOnce(&mut Self) -> bool,
+        record: impl FnOnce(&mut Self, usize),
+        mut complete: impl FnMut(&mut Self, usize),
+    ) {
+        let block = self.block;
+        let finished = accept(self);
+        record(self, block);
+        if finished {
+            complete(self, block);
+            self.drain_complete(|session| complete(session, session.block()));
         }
     }
 
@@ -647,8 +687,7 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
         if self.remaining != 0 {
             return false;
         }
-        self.block += 1;
-        self.begin();
+        self.next_block();
         true
     }
 
@@ -941,6 +980,62 @@ mod tests {
         assert!(!session.accept(0, &narrow, 0));
         assert!(session.accept(2, &narrow, 0));
         assert_eq!((session.block(), session.pending()), (1, vec![2]));
+    }
+
+    #[test]
+    fn test_session_record_feed_order() {
+        use std::cell::RefCell;
+
+        #[derive(Debug, PartialEq)]
+        enum Event {
+            Record(usize, usize),
+            Complete(usize),
+        }
+        use Event::{Complete, Record};
+
+        let definitions = [
+            Circuit::new(vec![], vec![], vec![]),
+            circuit_with(CircuitValueKind::Anchored { anchor: 0, col: 0 }),
+        ];
+        let prepared = definitions
+            .clone()
+            .map(|c| ProverCircuitPrepared::<Counting>::from_data(c, Digest::default(), ()));
+        let circuits = [&prepared[0], &prepared[1]];
+        let blocks = [0, 1, 0, 0, 1, 0]
+            .map(|i| CircuitChainBlock::in_order(i, &definitions[i], vec![]))
+            .to_vec();
+        let chain = CircuitChain::new(definitions.to_vec(), blocks);
+        let mut arena = ProofArena::from_data(0, ());
+        let mut session = ProverSession::from_data(&circuits, &chain, &mut arena, CountingSession);
+        let column: VecZnxOwned<i64> = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(8, 1, 1);
+        let column = vec_znx_backend_ref::<HostBytesBackend, Standard>(&column);
+        let events = RefCell::new(Vec::new());
+        let complete = |_: &mut ProverSession<'_, Counting>, block| events.borrow_mut().push(Complete(block));
+        let feed = |session: &mut ProverSession<'_, Counting>, value| {
+            session.record_feed(
+                |s| s.accept(value, &column, 0),
+                |s, block| {
+                    assert!(!s.needs_value(block, value));
+                    events.borrow_mut().push(Record(block, value));
+                },
+                complete,
+            )
+        };
+
+        session.drain_complete(|s| complete(s, s.block()));
+        assert_eq!(session.block(), 1);
+        feed(&mut session, 0);
+        assert_session_refusal(&mut session, HELD, |s| feed(s, 0));
+        assert_eq!(events.take(), [Complete(0), Record(1, 0)]);
+
+        feed(&mut session, 2);
+        assert_eq!(events.take(), [Record(1, 2), Complete(1), Complete(2), Complete(3)]);
+        assert_eq!(session.block(), 4);
+        feed(&mut session, 2);
+        feed(&mut session, 0);
+        session.assert_complete();
+        session.drain_complete(|s| complete(s, s.block()));
+        assert_eq!(events.take(), [Record(4, 2), Record(4, 0), Complete(4), Complete(5)]);
     }
 
     #[test]

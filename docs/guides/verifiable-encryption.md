@@ -7,6 +7,18 @@ A single API covers all three cases.
 The only Poulpy dependency is `poulpy-hal`.
 The caller supplies a circuit, an arithmetic backend for `Module<BE>` and a proof system for `Prover<P>` and `Verifier<P>`. The crate provides the interfaces, capture and replay tools, and generic tests. Concrete proof systems implement these interfaces separately.
 
+## Run a capture
+
+The [GLWE normalization example](../../backends/poulpy-cpu-portable/examples/vhe_capture.rs) runs from the workspace root with no proof backend.
+
+```sh
+cargo run -p poulpy-cpu-portable --features enable-vhe --example vhe_capture
+```
+
+It narrows the body and mask of a public GLWE from two limbs to one. The example checks the
+schedule once, runs it twice with different inputs and compares the output and each saved column
+with the result of `glwe_normalize` on the original module.
+
 The Rust snippets below illustrate individual calls with caller-provided operands and backends.
 The [operation contracts](../../poulpy-vhe/docs/vhe-contracts.md) hold the tables every operation shares, and the rustdoc of `poulpy_vhe::api` holds one contract block per operation.
 
@@ -328,19 +340,19 @@ Feed unsaved `Limbs` results and other internal values that no single kernel wri
 Check the [kernel input bounds](../../poulpy-vhe/src/api.rs) when choosing what to retain.
 For example, a full-width constant may be too large for digit decomposition. Retain the digits
 or name their output in the manual list and feed the result computed during the original run.
-For planned replay, declare its circuit index when allocating the trace. For example, if
+For planned replay, declare its circuit index when preparing the schedule. For example, if
 value 1 is an unsaved `Limbs` result and a later product uses a shifted sum, keep the
-product's rounding event and signed offset in `plan` and allocate the trace with
-`Trace::alloc_for_replay_with_manual(&module, &circuit, Rounding::Sum, &plan, &[1])`.
-Run `replay_run` with the same plan. Feed value 1 with `vhe_session_feed` and return
+product's rounding event and signed offset in `plan` and call
+`plan.prepare(&circuit, Rounding::Sum, &[1])?`.
+Allocate and replay as in [Capture](#capture). Feed value 1 with `vhe_session_feed` and return
 it from `read` if a derivation kernel needs it. A product computed from its recorded
 sum needs no additional read of its factors.
 
-Use `Trace::alloc_for_block_with_manual` for a block with chain-specific carry widths.
+Use `plan.prepare_for_block(&chain, block, kept, &[1])?` for a block with chain-specific carry widths.
 For mixed replay, `ChainReplayPlan::allocate_with_manual` takes one slice per block
 in chain order. Use an empty slice for a block without manual values.
 List each unsaved internal value with no derivation kernel exactly once. You may also list unsaved
-outputs of narrow normalization or digit decomposition. Allocation rejects duplicates, retained
+outputs of narrow normalization or digit decomposition. The plan check rejects duplicates, retained
 values, product results and values outside the internal set.
 
 A run that unwinds, or a replay refused after it started, leaves a trace that mixes two runs.
@@ -348,7 +360,7 @@ Until a run into that trace finishes, `vhe_session_derive` refuses it before fee
 `MixedChain::resolve_feeds` and `MixedChain::checkpoints` also refuse the interrupted traces.
 
 Derivation also feeds each pending private operand that the replay trace retained.
-The caller feeds the remaining operands. Check the block number before using `pending()` because derivation can advance the session.
+The caller feeds the remaining operands. Pass the original block to `needs_value` because derivation can advance the session.
 
 ```rust
 // Capture a computation with the chosen rounding mode.
@@ -358,7 +370,7 @@ let mut trace = Trace::alloc(&module, &circuit, kept);
 // Derive the remaining values from the trace and the caller's operands.
 let block = session.block();
 prover.vhe_session_derive(&module, &mut session, &trace, &|value| input_column(value), &mut scratch);
-if session.block() == block && session.pending().contains(&ct0) {
+if session.needs_value(block, ct0) {
     prover.vhe_session_feed(&module, &mut session, ct0, &ct0_data, 0);
 }
 ```
@@ -417,6 +429,42 @@ Run a computation expressed in HAL calls on `poulpy_vhe::capture::Capturing<BE>`
 The wrapper uses the storage, module handle and kernels of `BE`. Its dispatch covers the HAL families only.
 The caller supplies the circuit and schedule.
 
+The application or integration crate owns the composition with higher layers. In the
+[example](#run-a-capture), it calls `GLWENormalizeReference` on `Module<Capturing<BE>>`.
+This exposes each HAL normalization to the tap. Core owns the operation trait and VHE
+owns the wrapper. Rust's orphan rule prevents a third crate from registering the core
+implementation on a type alias for that wrapper. For a fused operation, its owner must
+expose the same reporting boundaries or select an explicit composition that does.
+
+#### Prepare a schedule
+
+Use `Circuit::product_slots()` to relate the indices. For example, if the first product
+is the third node and writes value 4, its three fields have the following uses.
+
+| Field | Example | Used by |
+|---|---|---|
+| `slot` | `0` | `ReplayEvent::product`, `Trace::sum`, `Trace::carry` |
+| `node` | `2` | `session.needs_product(block, node)` and explicit accumulator or carry feeds |
+| `output` | `Some(4)` | `ReplayEvent::value` and `Trace::saved(4)` when retained. Zero assertions have `None`. |
+
+Build a `ReplayPlan` from reporting events and any exact copies. Check it before requesting
+backend storage. Here every intermediate has a capture or derivation source, so the list of
+manual values is empty.
+
+```rust
+let checked = plan.prepare(&circuit, kept, &[])?;
+let mut trace = checked.allocate(&module);
+trace.replay(&module, |captured| computation(captured, &mut res, &a));
+```
+
+On failure, `ReplayPlanError::message()` gives the rule. Inspect `event()` and `value()`
+for the affected public indices when available. The check consumes the raw plan. Each call
+to `allocate` makes an independent trace sharing its immutable schedule. Run `trace.replay`
+again to refill it. The module, generator, workspace and actual reports are checked on each run.
+The lower-level `Trace::alloc_for_replay` and `replay_run` still accept raw schedules.
+
+#### Report the computation
+
 See the [capture module](../../poulpy-vhe/src/capture.rs) and [`ColumnEvent` and `Tap`](../../poulpy-vhe/src/capture/backend/mod.rs) for reporting boundaries.
 For example, a successful decomposition reports the input and then the digits.
 A shift accumulation reports the shifted column before accumulating it.
@@ -441,11 +489,13 @@ The trace reuses these buffers and wipes each replaced arena before release.
 
 Supply `rounds` alongside the circuit, with one entry per normalization of a wide sum in execution order.
 Use `Some(i)` for the product at index `i` in `Circuit::products` and `None` for an untracked rounding.
-The tracked entries name the products in the order of `Circuit::products`, each once, so list the nodes of the circuit in the order the computation rounds them.
-For example, the schedule `[Some(1), Some(0)]` is refused: build the circuit with the two nodes swapped and pass `[Some(0), Some(1)]`. The product roundings of a replay plan follow the same order.
+Choose the node order before execution. Both logical and planned replay expect each product slot once in that order.
+For example, two independent products must report `[Some(0), Some(1)]` even if the second kernel finishes first.
+A kernel can parallelize internally. Report on the installing thread and preserve sampling order and data dependencies.
+Swapping distinct nodes changes the encoded statement. Equal event shapes alone cannot identify the intended product.
 Only the current tracked rounding can request a witness. A rounding the backend refuses after the request leaves the trace as before it, so a run that catches the refusal can retry the call.
 In every retention mode the logical schedule takes sums at offset zero, including any residual bit shifts already applied to the terms.
-Use the layouts and input canonicality assumed by the circuit. For signed offsets, supply a `ReplayPlan` to `replay_run`.
+Use the layouts and input canonicality assumed by the circuit. Use a `ReplayPlan` for signed offsets.
 Replay refuses a run that leaves the schedule and records raw sums with their planned signed offsets.
 
 ### A session waits for what its block lacks
@@ -558,7 +608,7 @@ in original column order, including `None` for absent columns. Read or fill a si
 Pass an anchored key's anchor in `anchors`, in the chain's anchor order. `VerifierKeys` holds no columns for it.
 
 `vhe_verify` returns `Ok(())` on success or a `VHEError` on failure.
-The [`VHEProofImpl` safety contract](../../poulpy-vhe/src/oep.rs) defines the check order and the error returned for each proof failure.
+The [`VHEVerifyImpl` safety contract](../../poulpy-vhe/src/oep.rs) defines the check order and the error returned for each proof failure.
 Verification never panics on proof contents. The verifier's own input panics before the proof is read: circuits, instances, keys or anchors that do not fit the chain, a module that does not serve the held columns or cannot open the mask source, and workspace sizes below the queries.
 
 ## Memory
@@ -607,10 +657,35 @@ A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBacken
 | `VHECircuitPrepareImpl<Rg>` | circuit preparation |
 | `VHESessionImpl<Rg>` | session arena query, opening a session, deriving coins and finishing the proof |
 | `VHECommitSizeImpl<BE>` | commitment scratch and arena queries, independent of the ring |
-| `VHEProofImpl<BE, Rg>` | commitment, feeding (including raw sums with signed offsets), derivation, verification and the derivation and verification size queries |
+| `VHECommitImpl<BE, Rg>` | commitment |
+| `VHESessionFeedImpl<BE, Rg>` | feeds including signed-offset sums, default derivation and its scratch query |
+| `VHEVerifyImpl<BE, Rg>` | verification and its scratch and arena queries |
 | `VHEOpeningTransferImpl<Dst>` | moving an opening to another implementation of the system |
 
-An implementation calls the checks every proof system shares before its first write: the validators `poulpy_vhe::oep` exports and the layout methods its Safety texts name, `ProofArena::assert_capacity`, `ProverSession::from_data`, the `accept*` methods, `ProverSession::assert_coins` and `ProverSession::assert_complete`. It calls `ProverSession::drain_complete` where those texts require.
+Choose commitment, feeding and verification independently for each arithmetic backend and ring.
+Use the checks in `poulpy_vhe::oep` and the layout methods listed in each safety contract.
+
+At session opening, drain initial blocks with no pending inputs. For each feed, check the module and
+storage before accepting the input. Use the block number passed to each callback. Acceptance can
+advance the session before the backend records the final column.
+
+```rust
+// At opening
+session.drain_complete(|s| complete(s, s.block()));
+
+// In the feed implementation, after degree and storage checks
+session.record_feed(
+    |s| s.accept(value, a, col),
+    |s, block| record(s, block, value, a, col),
+    complete,
+);
+```
+
+The helper finalizes the completed block, then any immediately following blocks without pending feeds.
+For verification, pass the system's chain digest to `oep::vhe_verify_preflight`. It checks verifier
+inputs, workspace, proof header and public masks in order. Verify the returned payload using the
+proof system and reject trailing bytes.
+
 `ProverSession` tracks what it still needs and when each block is complete. A proof backend relies on that bookkeeping for the order of its work, never for memory safety: safe code can change it (see the Safety text of `VHESessionImpl`).
 
 `ProverBackend::ROUNDING` specifies whether sessions receive only the values, an accumulator as well, or a carry as well.
@@ -620,7 +695,7 @@ The default derivation feeds the values retained by the trace, computes the rema
 A proof system that derives on its own side overrides `vhe_session_derive` and its scratch query.
 The shared `oep` helpers check derivation operands, an unfinished trace included, scratch and callback columns. Use `Trace::quotient` for the effective quotient layout, including any chain bounds.
 
-A proof backend registers the shared suite with `vhe_backend_test_suite!` for each arithmetic backend and each ring.
+Enable `poulpy-vhe/test-utils` to use the shared fixtures and macros. A proof backend registers the shared suite with `vhe_backend_test_suite!` for each arithmetic backend and each ring.
 Use `vhe_backend_transfer_test_suite!` for opening transfers between implementations.
 Arithmetic backends register `vhe_capture_test_suite!` for capture, replay and the default derivation. [Getting started](getting-started.md#building-testing-and-benchmarking) lists the commands.
 The suite feeds sessions and fills instances with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.

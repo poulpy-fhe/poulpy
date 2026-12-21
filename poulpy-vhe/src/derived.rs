@@ -21,7 +21,7 @@ use crate::{
         Circuit, CircuitFactor, CircuitLimbs, CircuitNode, CircuitOutput, CircuitValueKind, CircuitValueLayout, Prover,
         ProverBackend, ProverSession, Rounding, Trace,
     },
-    oep::{VHEProofImpl, assert_column_storage},
+    oep::{VHESessionFeedImpl, assert_column_storage},
 };
 
 /// Writes the sampled operand independently of the column it was added to.
@@ -358,7 +358,7 @@ pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
     read: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'a, BE, Rg>, usize)>,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
-    P: VHEProofImpl<BE, Rg>,
+    P: VHESessionFeedImpl<BE, Rg>,
     BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
 {
     let work = assert_derive_operands(module, session, trace);

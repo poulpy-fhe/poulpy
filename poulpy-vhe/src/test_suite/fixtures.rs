@@ -1339,15 +1339,15 @@ pub(crate) fn fill_trace<BE: TestBackend<Rg>, Rg: Ring>(
 ) where
     Module<BE>: VHETestModule<BE, Rg>,
 {
-    for (col, node) in circuit.products().into_iter().enumerate() {
-        if let Some(mut dest) = res.sum_mut(col) {
-            let sum = accumulator(module, circuit, node, values);
+    for product in circuit.product_slots() {
+        if let Some(mut dest) = res.sum_mut(product.slot) {
+            let sum = accumulator(module, circuit, product.node, values);
             module.vec_znx_big_add_assign(&mut dest, 0, &sum.to_backend_ref(), 0);
         }
-        if let Some(carry) = res.carry_mut(col) {
-            write_carry(module, circuit, node, values, carry);
+        if let Some(carry) = res.carry_mut(product.slot) {
+            write_carry(module, circuit, product.node, values, carry);
         }
-        if let (Some(mut output), Some(out)) = (res.output_mut(col), circuit.nodes()[node].out.value()) {
+        if let (Some(mut output), Some(out)) = (res.output_mut(product.slot), product.output) {
             module.vec_znx_copy(&mut output, 0, &vec_znx_backend_ref::<BE, Rg>(&values[out]), 0);
         }
     }

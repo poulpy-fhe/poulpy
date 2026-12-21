@@ -16,7 +16,7 @@ use poulpy_hal::{
 };
 
 mod forward;
-pub(crate) mod retag;
+mod retag;
 mod tapped;
 
 /// The backend `B`, with the kernels the module documentation names reporting to the installed [`Tap`].
@@ -99,8 +99,8 @@ impl<B: Backend + 'static> Backend for Capturing<B> {
 }
 
 // SAFETY: `Capturing<B>` has the buffers, the words and every sizing of `B`, and its kernels are those of `B`: each
-// container of one is the container of the other, byte for byte, for every shape on both rings. The way back is
-// [`retag`]: the orphan rule keeps this crate from implementing these traits of `B`.
+// container of one is the container of the other, byte for byte, for every shape on both rings.
+// The orphan rule keeps this crate from implementing these traits in the other direction.
 unsafe impl<B: Backend + 'static> VecZnxDftLayoutCompatible<B> for Capturing<B> {}
 unsafe impl<B: Backend + 'static> VecZnxBigLayoutCompatible<B> for Capturing<B> {}
 unsafe impl<B: Backend + 'static> SvpPPolLayoutCompatible<B> for Capturing<B> {}

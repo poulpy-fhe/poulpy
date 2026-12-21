@@ -24,7 +24,7 @@ enable-gbfv = ["dep:poulpy-gbfv", "poulpy-cpu-portable/enable-gbfv", "poulpy-cpu
 # available when their corresponding SIMD feature is enabled as well.
 enable-rayon = ["enable-avx512f", "poulpy-cpu-avx/enable-rayon", "dep:rayon", "dep:poulpy-cpu-rayon", "dep:libc"]
 # Run the capture suite of poulpy-vhe on the AVX-512 types.
-enable-capture-tests = ["dep:poulpy-vhe"]
+enable-capture-tests = ["dep:poulpy-vhe", "poulpy-vhe/test-utils"]
 
 [dependencies]
 poulpy-gbfv = {workspace = true, optional = true}

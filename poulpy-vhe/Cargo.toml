@@ -9,6 +9,10 @@ repository.workspace = true
 homepage.workspace = true
 documentation = "https://docs.rs/poulpy-vhe"
 
+[features]
+# Export the reusable backend test suites, fixtures and registration macros.
+test-utils = []
+
 [dependencies]
 bumpalo = {workspace = true}
 dashu-int = {workspace = true}

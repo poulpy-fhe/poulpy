@@ -60,7 +60,7 @@ impl ChainReplayPlan {
         route: Arc<ReplayRoute>,
         manual: &[usize],
     ) -> BlockTrace<BE> {
-        let plan = &self.plans[i];
+        let plan = Arc::new(self.plans[i].clone());
         let mut trace = match chain.circuit(i) {
             ByRing::Standard(c) => ByRing::Standard(Trace::allocate(module, c, chain.widths(i), kept, Some(plan), manual)),
             ByRing::Invariant(c) => ByRing::Invariant(Trace::allocate(module, c, chain.widths(i), kept, Some(plan), manual)),

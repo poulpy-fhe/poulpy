@@ -172,6 +172,12 @@ jobs:
       - name: Clippy GPU backend
         run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv,enable-capture-tests -- -D warnings
 
+      - name: Run the GLWE capture example without the VHE test suites
+        run: cargo run --locked -p poulpy-cpu-portable --features enable-vhe --example vhe_capture
+
+      - name: Check VHE backend documentation with test suites
+        run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-vhe --no-deps --features test-utils
+
       - name: Check scheme documentation
         run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-vhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils
 

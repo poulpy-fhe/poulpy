@@ -1,10 +1,5 @@
-//! Views of [`Capturing<B>`] as views of `B`, and back: the same storage and shape, under the other backend, which
-//! the layout-compatibility markers of [`Capturing<B>`] state. A view is rebuilt on any window of its vector.
-//!
-//! A kernel of [`Capturing<B>`] that runs the kernel of `B` reads its operands through the first kind. The capture
-//! suite hands the vectors it computes on `B` to [`Capturing<B>`] through the second, [`capturing_big_ref`],
-//! [`capturing_big_mut`] and [`capturing_dft_mut`]: the orphan rule keeps this crate from stating the layout markers
-//! of `B` towards [`Capturing<B>`].
+//! Views of [`Capturing<B>`] as views of `B` with the same storage and shape.
+//! Each view can be rebuilt on any window of its vector.
 
 use super::Capturing;
 use poulpy_hal::layouts::{
@@ -143,34 +138,12 @@ pub(super) fn cnv_terms<'a, 'b, B: Backend + 'static, Rg: Ring>(
     unsafe { std::slice::from_raw_parts(terms.as_ptr().cast(), terms.len()) }
 }
 
-/// The wide vector `a` of `B`, as [`Capturing<B>`] reads it.
-pub(crate) fn capturing_big_ref<'a, B: Backend + 'static, Rg: Ring>(
-    a: &'a VecZnxBigBackendRef<'_, B, Rg>,
-) -> VecZnxBigBackendRef<'a, Capturing<B>, Rg> {
-    VecZnxBig::from_shape(B::view_ref(a.data()), a.shape())
-}
-
-/// The wide vector `a` of `B`, as [`Capturing<B>`] writes it.
-pub(crate) fn capturing_big_mut<'a, B: Backend + 'static, Rg: Ring>(
-    a: &'a mut VecZnxBigBackendMut<'_, B, Rg>,
-) -> VecZnxBigBackendMut<'a, Capturing<B>, Rg> {
-    let shape = a.shape();
-    VecZnxBig::from_shape(B::view_mut_ref(a.data_mut()), shape)
-}
-
-/// The vector in the transform domain `a` of `B`, as [`Capturing<B>`] writes it.
-pub(crate) fn capturing_dft_mut<'a, B: Backend + 'static, Rg: Ring>(
-    a: &'a mut VecZnxDftBackendMut<'_, B, Rg>,
-) -> VecZnxDftBackendMut<'a, Capturing<B>, Rg> {
-    let shape = a.shape();
-    VecZnxDft::from_shape(B::view_mut_ref(a.data_mut()), shape)
-}
-
 #[cfg(test)]
 mod tests {
     use poulpy_hal::layouts::{HostBytesBackend as H, PrepareHint, Standard};
 
     use super::*;
+    use crate::test_suite::retag::{capturing_big_mut, capturing_big_ref, capturing_dft_mut};
 
     #[test]
     fn test_retag_operands_both_ways() {

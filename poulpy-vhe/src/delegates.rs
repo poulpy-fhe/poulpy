@@ -17,7 +17,9 @@ use crate::{
         Anchor, AnchorLaw, Circuit, CircuitChain, CircuitValueLayout, Instance, Opening, Proof, ProofArena, Prover,
         ProverCircuitPrepared, ProverSession, Trace, Verifier, VerifierCircuitPrepared, VerifierKeys,
     },
-    oep::{VHECircuitPrepareImpl, VHECommitSizeImpl, VHEHandleImpl, VHEProofImpl, VHESessionImpl},
+    oep::{
+        VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHESessionFeedImpl, VHESessionImpl, VHEVerifyImpl,
+    },
 };
 
 impl<P: VHEHandleImpl> ProverNew<P> for Prover<P> {
@@ -76,7 +78,7 @@ impl<P: VHECommitSizeImpl<BE>, BE: Backend> VHECommitSize<P, BE> for Prover<P> {
     }
 }
 
-impl<P: VHEProofImpl<BE, Rg> + VHECommitSizeImpl<BE>, BE: Backend, Rg: Ring> VHECommit<P, BE, Rg> for Prover<P> {
+impl<P: VHECommitImpl<BE, Rg> + VHECommitSizeImpl<BE>, BE: Backend, Rg: Ring> VHECommit<P, BE, Rg> for Prover<P> {
     fn vhe_commit(
         &self,
         module: &Module<BE>,
@@ -119,7 +121,7 @@ impl<P: VHESessionImpl<Rg>, Rg: Ring> VHESession<P, Rg> for Prover<P> {
     }
 }
 
-impl<P: VHEProofImpl<BE, Rg>, BE: Backend, Rg: Ring> VHESessionFeed<P, BE, Rg> for Prover<P> {
+impl<P: VHESessionFeedImpl<BE, Rg>, BE: Backend, Rg: Ring> VHESessionFeed<P, BE, Rg> for Prover<P> {
     fn vhe_session_feed(
         &self,
         module: &Module<BE>,
@@ -181,7 +183,7 @@ impl<P: VHEProofImpl<BE, Rg>, BE: Backend, Rg: Ring> VHESessionFeed<P, BE, Rg> f
 
 impl<P, BE, Rg: Ring> VHESessionDerive<P, BE, Rg> for Prover<P>
 where
-    P: VHEProofImpl<BE, Rg>,
+    P: VHESessionFeedImpl<BE, Rg>,
     BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg>,
 {
     fn vhe_session_derive_tmp_bytes(&self, module: &Module<BE>, circuit: &Circuit<Rg>, trace: &Trace<BE, Rg>) -> usize {
@@ -200,7 +202,7 @@ where
     }
 }
 
-impl<P: VHEProofImpl<BE, Rg>, BE: Backend, Rg: Ring> VHEVerify<P, BE, Rg> for Verifier<P> {
+impl<P: VHEVerifyImpl<BE, Rg>, BE: Backend, Rg: Ring> VHEVerify<P, BE, Rg> for Verifier<P> {
     fn vhe_verify_tmp_bytes(
         &self,
         module: &Module<BE>,

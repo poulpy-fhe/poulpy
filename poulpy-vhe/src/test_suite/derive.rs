@@ -11,14 +11,14 @@ use std::cell::Cell;
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddNoise, VecZnxBigAlloc, VecZnxBigNormalize},
     layouts::{
-        Backend, DataView, HostBytesBackend, Module, Ring, RoundingCarry, RoundingWitness, ScratchArena, ScratchOwned, Standard,
-        VecZnx, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef, VecZnxBigToBackendMut, VecZnxBigToBackendRef, ZnxViewMut,
+        Backend, DataView, HostBytesBackend, Module, Ring, RoundingCarry, RoundingWitness, ScratchOwned, Standard, VecZnx,
+        VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef, VecZnxBigToBackendMut, VecZnxBigToBackendRef, ZnxViewMut,
         vec_znx_alloc_zeroed,
     },
     oep::{HalModuleImpl, HalSamplingImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
     prng::PRNG,
     sampling::Noise,
-    source::{PrivateSeed, Source},
+    source::PrivateSeed,
     test_suite::{TestBackend, TestParams, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref},
 };
 
@@ -28,12 +28,11 @@ use super::{
     poisoned_scratch, refusal,
 };
 use crate::{
-    Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperandRole as Role,
-    CircuitOutput, CircuitTerm, CircuitValueKind as Kind, CircuitValueLayout, CircuitWire, Digest, Instance, Opening, Proof,
-    ProofArena, Prover, ProverBackend, ProverCircuitPrepared, ProverSession, Result, Rounding, Trace, VHESessionDerive,
-    VHESessionFeed, Verifier, VerifierCircuitPrepared, VerifierKeys, Wipe,
+    Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperandRole as Role, CircuitOutput, CircuitTerm,
+    CircuitValueKind as Kind, CircuitWire, Digest, ProofArena, Prover, ProverBackend, ProverCircuitPrepared, ProverSession,
+    Rounding, Trace, VHESessionDerive, VHESessionFeed, Wipe,
     capture::{Capturing, ColumnEvent, ReplayEvent, ReplayPlan, RoundingShape, replay_run},
-    oep::{VHEProofImpl, assert_column_storage, assert_derive_operands, assert_module_degree},
+    oep::{VHESessionFeedImpl, assert_column_storage, assert_derive_operands, assert_module_degree},
 };
 
 /// What a [`Recording`] system was fed, in order, and whether its next value feed panics after writing.
@@ -55,7 +54,8 @@ impl Wipe for Observed {
 enum Feed {
     Value(usize, Vec<u8>),
     Sample(usize, Vec<u8>),
-    Sum(usize, i64, Vec<u8>),
+    // Only the raw sum feed carries an explicit offset, including when it is zero.
+    Sum(usize, Option<i64>, Vec<u8>),
     Carry(usize, Vec<u8>, Option<Vec<u8>>),
 }
 
@@ -83,11 +83,11 @@ impl<const R: usize> ProverBackend for Recording<R> {
 
 type Model = Recording<0>;
 
-/// The bytes of column `col` of `a`, on the host.
-fn column_bytes<B: Backend, Rg: Ring>(a: &VecZnx<B::BufRef<'_>, B::ZnxWord, Rg>, col: usize) -> Vec<u8> {
-    let mut bytes = vec![0u8; B::len_bytes_ref(a.data())];
-    B::copy_view_to_host(a.data(), &mut bytes);
-    let per_col = bytes.len() / a.cols();
+/// The storage of column `col` of a sum or carry, on the host.
+fn column_bytes<B: Backend>(data: &B::BufRef<'_>, cols: usize, col: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; B::len_bytes_ref(data)];
+    B::copy_view_to_host(data, &mut bytes);
+    let per_col = bytes.len() / cols;
     bytes[col * per_col..(col + 1) * per_col].to_vec()
 }
 
@@ -109,7 +109,9 @@ fn host_bytes<B: Backend, Rg: Ring>(a: &Value<B, Rg>) -> Vec<u8> {
 
 // SAFETY: every feed checks its degree and storage, then accepts, then records public indices and host copies.
 // This system commits, proves and verifies nothing.
-unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: Ring> VHEProofImpl<BE, Rg> for Recording<R> {
+unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: Ring> VHESessionFeedImpl<BE, Rg>
+    for Recording<R>
+{
     fn vhe_session_feed(
         _: &Prover<Self>,
         m: &Module<BE>,
@@ -120,26 +122,15 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     ) {
         assert_module_degree(m, a.n());
         assert_column_storage::<BE, i64>(a.data(), a.shape(), col);
-        session.accept(v, a, col);
-        let bytes = dense_bytes(m, a, col);
-        let state = session.data_mut();
-        state.feeds.push(Feed::Value(v, bytes));
-        assert!(!state.stop, "feed stopped after writing");
-    }
-
-    fn vhe_commit(
-        _: &Prover<Self>,
-        _: &Module<BE>,
-        _: AnchorLaw,
-        _: &mut Anchor,
-        _: &mut Opening<Self>,
-        _: &[VecZnxBackendRef<'_, BE, Rg>],
-        _: &[CircuitValueLayout],
-        _: &mut Source,
-        _: &mut ProofArena<Self>,
-        _: &mut ScratchArena<'_, BE>,
-    ) {
-        unreachable!("a recording system commits nothing")
+        session.record_feed(
+            |s| s.accept(v, a, col),
+            |s, _| {
+                let state = s.data_mut();
+                state.feeds.push(Feed::Value(v, dense_bytes(m, a, col)));
+                assert!(!state.stop, "feed stopped after writing");
+            },
+            |_, _| {},
+        );
     }
 
     fn vhe_session_feed_sampled(
@@ -153,20 +144,31 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     ) {
         assert_module_degree(m, a.n());
         assert_column_storage::<BE, i64>(a.data(), a.shape(), col);
-        s.accept_sampled(v, a, col);
-        let bytes = dense_bytes(m, a, col);
-        s.data_mut().feeds.push(Feed::Sample(v, bytes));
+        s.record_feed(
+            |s| s.accept_sampled(v, a, col),
+            |s, _| s.data_mut().feeds.push(Feed::Sample(v, dense_bytes(m, a, col))),
+            |_, _| {},
+        );
     }
 
     fn vhe_session_feed_accumulator(
         _: &Prover<Self>,
-        _: &Module<BE>,
-        _: &mut ProverSession<'_, Self, Rg>,
-        _: usize,
-        _: &VecZnxBigBackendRef<'_, BE, Rg>,
-        _: usize,
+        m: &Module<BE>,
+        s: &mut ProverSession<'_, Self, Rg>,
+        node: usize,
+        a: &VecZnxBigBackendRef<'_, BE, Rg>,
+        col: usize,
     ) {
-        unreachable!("the default feeds every sum with its offset")
+        assert_module_degree(m, a.n());
+        assert_column_storage::<BE, BE::BigWord>(a.data(), a.shape(), col);
+        s.record_feed(
+            |s| s.accept_accumulator(node, a, col),
+            |s, _| {
+                let column = column_bytes::<BE>(a.data(), a.cols(), col);
+                s.data_mut().feeds.push(Feed::Sum(node, None, column));
+            },
+            |_, _| {},
+        );
     }
 
     fn vhe_session_feed_accumulator_at(
@@ -180,12 +182,14 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     ) {
         assert_module_degree(m, a.n());
         assert_column_storage::<BE, BE::BigWord>(a.data(), a.shape(), col);
-        s.accept_padded_accumulator(node, a, col);
-        let mut bytes = vec![0u8; BE::len_bytes_ref(a.data())];
-        BE::copy_view_to_host(a.data(), &mut bytes);
-        let per_col = bytes.len() / a.cols();
-        let column = bytes[col * per_col..(col + 1) * per_col].to_vec();
-        s.data_mut().feeds.push(Feed::Sum(node, shift, column));
+        s.record_feed(
+            |s| s.accept_padded_accumulator(node, a, col),
+            |s, _| {
+                let column = column_bytes::<BE>(a.data(), a.cols(), col);
+                s.data_mut().feeds.push(Feed::Sum(node, Some(shift), column));
+            },
+            |_, _| {},
+        );
     }
 
     fn vhe_session_feed_carry(
@@ -205,45 +209,15 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
         if let Some((r, rc)) = rem {
             assert_column_storage::<BE, i64>(r.data(), r.shape(), rc);
         }
-        s.accept_carry(node, q, qc, rem);
-        let (quotient, remainder) = (
-            column_bytes::<BE, Rg>(q, qc),
-            rem.map(|(r, rc)| column_bytes::<BE, Rg>(r, rc)),
+        s.record_feed(
+            |s| s.accept_carry(node, q, qc, rem),
+            |s, _| {
+                let quotient = column_bytes::<BE>(q.data(), q.cols(), qc);
+                let remainder = rem.map(|(r, rc)| column_bytes::<BE>(r.data(), r.cols(), rc));
+                s.data_mut().feeds.push(Feed::Carry(node, quotient, remainder));
+            },
+            |_, _| {},
         );
-        s.data_mut().feeds.push(Feed::Carry(node, quotient, remainder));
-    }
-
-    fn vhe_verify_tmp_bytes(
-        _: &Verifier<Self>,
-        _: &Module<BE>,
-        _: &[&VerifierCircuitPrepared<Self, Rg>],
-        _: &CircuitChain<Rg>,
-    ) -> usize {
-        unreachable!("a recording system verifies nothing")
-    }
-
-    fn vhe_verify_arena_bytes(
-        _: &Verifier<Self>,
-        _: &Module<BE>,
-        _: &[&VerifierCircuitPrepared<Self, Rg>],
-        _: &CircuitChain<Rg>,
-    ) -> usize {
-        unreachable!("a recording system verifies nothing")
-    }
-
-    fn vhe_verify(
-        _: &Verifier<Self>,
-        _: &Module<BE>,
-        _: &[&VerifierCircuitPrepared<Self, Rg>],
-        _: &CircuitChain<Rg>,
-        _: &[&Instance<BE, Rg>],
-        _: &VerifierKeys<BE, Rg>,
-        _: &[&Anchor],
-        _: &Proof,
-        _: &mut ProofArena<Self>,
-        _: &mut ScratchArena<'_, BE>,
-    ) -> Result<()> {
-        unreachable!("a recording system verifies nothing")
     }
 }
 
@@ -473,7 +447,12 @@ where
     let plan = ReplayPlan::default();
     let automatic = Trace::alloc_for_replay(&m, &c, Rounding::Values, &plan);
     let manual = Trace::alloc_for_block_with_manual(&m, &chain, 0, Rounding::Values, &plan, &[3, 4]);
+    let checked = plan
+        .prepare_for_block(&chain, 0, Rounding::Values, &[3, 4])
+        .unwrap()
+        .allocate(&m);
     let query = |t| prover.vhe_session_derive_tmp_bytes(&m, &c, t);
+    assert_eq!(query(&manual), query(&checked));
     assert!(query(&manual) < query(&automatic));
     let input = host_bytes::<B, Rg>(&words::<B, Rg>(n, |j| low_byte(odd_word(j))));
     for word in [127, 1 << 61, -(1 << 61), i64::MAX, i64::MIN] {
@@ -643,12 +622,20 @@ where
         session.data().feeds,
         [
             Feed::Sample(0, host_bytes::<B, Rg>(&values[0])),
-            Feed::Sum(0, 0, sum),
+            Feed::Sum(0, Some(0), sum.clone()),
             Feed::Value(1, host_bytes::<B, Rg>(&values[1]))
         ]
     );
     assert!(B::to_host_bytes(&scratch.data)[..bytes].iter().all(|&b| b == 0));
     session.assert_complete();
+    drop(session);
+
+    // Supply the same complete accumulator explicitly using the trace slot and the statement node.
+    let product = c.product_slots().next().expect("the sampled square");
+    let column = trace.sum(product.slot).expect("a sum trace keeps the sum");
+    let mut session = ProverSession::from_data(&pcs, &chain, &mut sessions.arena, Observed::default());
+    prover.vhe_session_feed_accumulator(&m, &mut session, product.node, &column, 0);
+    assert_eq!(session.data().feeds, [Feed::Sum(0, None, sum)]);
 }
 
 /// The bytes of column 0 of a wide vector of `B`.
@@ -714,6 +701,31 @@ where
     assert_eq!(wide.carry_limbs(0), None);
     assert_eq!(narrow.sum(0).unwrap().shape(), wide.sum(0).unwrap().shape());
     assert!(chain.quotient(1, 0).unwrap().size > dst.quotient(0).unwrap().size);
+    let product = dst.product_slots().next().unwrap();
+    let plan = ReplayPlan {
+        events: vec![ReplayEvent {
+            kind: ColumnEvent::Round(RoundingShape {
+                n,
+                res_size: 1,
+                res_base2k: 8,
+                res_k: 8,
+                res_offset: 0,
+                a_base2k: 8,
+                a_size: 2,
+                idft: false,
+            }),
+            ring: Rg::WIRE_TAG,
+            n,
+            size: 1,
+            value: product.output,
+            product: Some(product.slot),
+        }],
+        copies: vec![],
+    };
+    let standalone = plan.clone().prepare(&dst, Rounding::Carry, &[]).unwrap();
+    let block = plan.prepare_for_block(&chain, 1, Rounding::Carry, &[]).unwrap();
+    assert_eq!(standalone.allocate(&m).quotient(product.node), dst.quotient(product.node));
+    assert_eq!(block.allocate(&m).quotient(product.node), chain.quotient(1, product.node));
     for (t, expected) in [(&narrow, false), (&wide, true)] {
         let need = p.vhe_session_derive_tmp_bytes(&m, &dst, t);
         let mut scratch = poisoned_scratch::<B>(need);
@@ -870,7 +882,7 @@ where
         let feeds = derive!(1);
         assert_eq!(
             (shift, feeds),
-            (shift, vec![Feed::Sum(0, shift, raw), output]),
+            (shift, vec![Feed::Sum(0, Some(shift), raw), output]),
             "a raw sum fed, then the output"
         );
         let feeds = derive!(2);

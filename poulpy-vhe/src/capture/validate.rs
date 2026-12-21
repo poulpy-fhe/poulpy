@@ -5,7 +5,66 @@ use crate::capture::{ColumnEvent, ColumnMap, RoundingShape};
 use crate::derived::can_derive;
 use crate::layouts::{ByRing, Circuit, CircuitOperandRole, CircuitOutput, CircuitValueKind, MixedChain, Rounding};
 use poulpy_hal::layouts::{EncodedRole, MAX_RING_DEGREE, Ring};
-use std::{collections::BTreeSet, mem::replace};
+use std::{collections::BTreeSet, fmt, mem::replace, panic::panic_any};
+
+/// A structural error in a replay schedule. The message is static. The optional
+/// indices refer only to public schedule and circuit metadata.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReplayPlanError {
+    event: Option<usize>,
+    value: Option<usize>,
+    message: &'static str,
+}
+
+impl ReplayPlanError {
+    pub(super) fn invalid_block() -> Self {
+        Self::for_value(None, "unknown replay block")
+    }
+
+    fn at_event(index: usize, event: &ReplayEvent, message: &'static str) -> Self {
+        Self {
+            event: Some(index),
+            value: event.value,
+            message,
+        }
+    }
+
+    fn for_value(value: Option<usize>, message: &'static str) -> Self {
+        Self {
+            event: None,
+            value,
+            message,
+        }
+    }
+
+    /// Zero-based index in [`ReplayPlan::events`] when one event failed a check.
+    pub fn event(&self) -> Option<usize> {
+        self.event
+    }
+
+    /// Circuit value named by the event, or the value implicated in a coverage,
+    /// manual input or copy error. An out-of-range index is returned as supplied.
+    pub fn value(&self) -> Option<usize> {
+        self.value
+    }
+
+    /// Static diagnostic suitable for reporting independently of the indices.
+    pub fn message(&self) -> &'static str {
+        self.message
+    }
+}
+
+impl fmt::Display for ReplayPlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message)
+    }
+}
+
+impl std::error::Error for ReplayPlanError {}
+
+fn require(valid: bool, message: &'static str) -> Result<(), &'static str> {
+    valid.then_some(()).ok_or(message)
+}
 
 impl ReplayEvent {
     pub(crate) fn declaration(&self) -> bool {
@@ -46,30 +105,45 @@ impl ReplayEvent {
 }
 
 pub(super) fn check_sample<Rg: Ring>(c: &Circuit<Rg>, i: usize, shape: (usize, usize), base2k: usize, k: usize, eta: usize) {
+    sample_layout(c, i, shape, base2k, k, eta).unwrap_or_else(|message| panic_any(message));
+}
+
+fn sample_layout<Rg: Ring>(
+    c: &Circuit<Rg>,
+    i: usize,
+    shape: (usize, usize),
+    base2k: usize,
+    k: usize,
+    eta: usize,
+) -> Result<(), &'static str> {
     let v = c.values()[i];
-    assert!(
+    require(
         (v.layout.n, v.layout.size) == shape
             && v.layout.base2k == base2k
             && matches!(v.kind, CircuitValueKind::Sampled { k: bits, eta: a, .. } if bits == k && a == eta),
-        "wrong sample"
-    );
+        "wrong sample",
+    )
 }
 
 pub(super) fn check_product<Rg: Ring>(c: &Circuit<Rg>, i: usize, kept: Rounding, s: &RoundingShape) {
+    product_layout(c, i, kept, s).unwrap_or_else(|message| panic_any(message));
+}
+
+fn product_layout<Rg: Ring>(c: &Circuit<Rg>, i: usize, kept: Rounding, s: &RoundingShape) -> Result<(), &'static str> {
     let node = &c.nodes()[i];
-    assert!(
+    require(
         c.node_degree(i) == s.n
             && node.k == s.res_k
             && node.out.value().is_none_or(|v| {
                 let l = c.values()[v].layout;
                 l.n == s.n && l.size == s.res_size && l.base2k == s.res_base2k
             }),
-        "wrong rounding target"
-    );
-    let (base2k, extent) = c.accumulator_extent(i).expect("missing product accumulator");
+        "wrong rounding target",
+    )?;
+    let (base2k, extent) = c.accumulator_extent(i).ok_or("missing product accumulator")?;
     let b = base2k as i64;
     let offset = i128::from(s.res_offset.div_euclid(b));
-    assert!(
+    require(
         base2k == s.a_base2k
             && (extent <= 0 || s.a_size as i128 >= extent + offset)
             // At offset zero the logical limbs already include each term's residual bit shift.
@@ -78,265 +152,347 @@ pub(super) fn check_product<Rg: Ring>(c: &Circuit<Rg>, i: usize, kept: Rounding,
                 let logical = t.factors.len() as i128 - 1 - i128::from(t.shift.div_euclid(b));
                 offset + logical.max(0) >= 0 && t.shift.rem_euclid(b) == s.res_offset.rem_euclid(b)
             })),
-        "wrong raw accumulator"
-    );
+        "wrong raw accumulator",
+    )?;
     if kept == Rounding::Carry {
-        let q = c.quotient(i).expect("missing product quotient");
-        assert!(q.n == s.n && q.base2k == s.res_base2k, "wrong quotient layout");
+        let q = c.quotient(i).ok_or("missing product quotient")?;
+        require(q.n == s.n && q.base2k == s.res_base2k, "wrong quotient layout")?;
     }
+    Ok(())
 }
 
-fn check_inclusion(input: &ReplayEvent, output: &ReplayEvent) {
+fn check_inclusion(input: &ReplayEvent, output: &ReplayEvent) -> Result<(), &'static str> {
     let map = if input.n == output.n {
         ColumnMap::Identity
     } else {
         ColumnMap::SwitchDegree
     };
-    assert!(
+    require(
         input.kind == ColumnEvent::MapInput(map)
             && output.kind == ColumnEvent::MapOutput(map)
             && input.value.is_none()
             && output.value.is_none()
             && map.applies((input.ring, input.n), (output.ring, output.n))
             && output.n.is_multiple_of(input.n),
-        "invalid local replay inclusion"
-    );
+        "invalid local replay inclusion",
+    )
 }
 
 impl ReplayPlan {
+    pub(super) fn check<Rg: Ring>(&self, c: &Circuit<Rg>, kept: Rounding, manual: &[usize]) -> Result<(), ReplayPlanError> {
+        self.check_events(c, kept, manual)?;
+        self.check_local_maps()
+    }
+
     pub(crate) fn validate<Rg: Ring>(&self, c: &Circuit<Rg>, kept: Rounding, manual: &[usize]) {
-        self.validate_events(c, kept, manual);
-        self.validate_local_maps();
+        self.check(c, kept, manual).unwrap_or_else(|e| panic_any(e.message));
     }
 
     pub(super) fn validate_local_maps(&self) {
-        let mut events = self.events.iter();
-        while let Some(event) = events.next() {
+        self.check_local_maps().unwrap_or_else(|e| panic_any(e.message));
+    }
+
+    fn check_local_maps(&self) -> Result<(), ReplayPlanError> {
+        let mut events = self.events.iter().enumerate();
+        while let Some((index, event)) = events.next() {
             match event.kind {
-                ColumnEvent::MapInput(_) => check_inclusion(event, events.next().expect("missing replay map destination")),
-                ColumnEvent::MapOutput(_) => panic!("unexpected replay map destination"),
+                ColumnEvent::MapInput(_) => {
+                    let (i, output) = events
+                        .next()
+                        .ok_or_else(|| ReplayPlanError::at_event(index, event, "missing replay map destination"))?;
+                    check_inclusion(event, output).map_err(|message| ReplayPlanError::at_event(i, output, message))?;
+                }
+                ColumnEvent::MapOutput(_) => {
+                    return Err(ReplayPlanError::at_event(index, event, "unexpected replay map destination"));
+                }
                 _ => {}
             }
         }
+        Ok(())
     }
 
     // A chain pairs map boundaries in global execution order, across block schedules.
-    fn validate_events<Rg: Ring>(&self, c: &Circuit<Rg>, kept: Rounding, manual: &[usize]) {
+    fn check_events<Rg: Ring>(&self, c: &Circuit<Rg>, kept: Rounding, manual: &[usize]) -> Result<(), ReplayPlanError> {
+        let mut checks = EventChecks::new(c, kept);
+        for (index, event) in self.events.iter().enumerate() {
+            checks
+                .check_event(event)
+                .map_err(|message| ReplayPlanError::at_event(index, event, message))?;
+        }
+        if let Some(input) = checks.decomposition {
+            return Err(ReplayPlanError::at_event(
+                self.events.len() - 1,
+                input,
+                "incomplete replay coverage",
+            ));
+        }
+        if let Some(&node) = checks.products.get(checks.next) {
+            return Err(ReplayPlanError::for_value(
+                c.nodes()[node].out.value(),
+                "incomplete replay coverage",
+            ));
+        }
+        if let Some(v) = checks.sample.next() {
+            return Err(ReplayPlanError::for_value(Some(v), "incomplete replay coverage"));
+        }
         let values = c.values();
-        let products = c.products();
-        let mut sample = c.sampled().into_iter();
-        let mut next = 0;
-        let mut declared = BTreeSet::new();
-        let mut saved = vec![false; values.len()];
-        let mut writers = vec![None; values.len()];
-        for (i, node) in c.nodes().iter().enumerate() {
-            if let Some(v) = node.out.value() {
-                writers[v] = Some(i);
-            }
-        }
-        let mut previous = None;
-        let mut decomposition: Option<&ReplayEvent> = None;
-        for e in &self.events {
-            assert!(
-                decomposition.is_none() || matches!(e.kind, ColumnEvent::Digits { .. }),
-                "invalid replay digit decomposition"
-            );
-            assert!(
-                e.ring == Rg::WIRE_TAG && e.n.is_power_of_two() && e.n <= MAX_RING_DEGREE as usize && e.size > 0,
-                "invalid replay event layout"
-            );
-            let target = e.value.map(|v| {
-                let value = values.get(v).expect("unknown replay value");
-                assert!(
-                    value.layout.n == e.n && value.layout.size == e.size,
-                    "wrong replay target layout"
-                );
-                if e.declaration() {
-                    assert!(declared.insert(v), "duplicate replay declaration");
-                } else {
-                    assert!(!replace(&mut saved[v], true), "duplicate retained column");
-                }
-                (v, value)
-            });
-            assert!(
-                e.product.is_none() || matches!(e.kind, ColumnEvent::Round(_)),
-                "only wide roundings supply products"
-            );
-            match e.kind {
-                ColumnEvent::Round(s) | ColumnEvent::Normalize(s) => {
-                    assert!(
-                        s.n == e.n
-                            && s.res_size == e.size
-                            && s.a_size > 0
-                            && (1..=62).contains(&s.a_base2k)
-                            && (1..=62).contains(&s.res_base2k)
-                            && s.res_size.checked_mul(s.res_base2k).is_some_and(|bits| s.res_k <= bits)
-                            && s.a_size.checked_mul(s.a_base2k).is_some(),
-                        "invalid replay rounding layout"
-                    );
-                    let index = if let Some(product) = e.product {
-                        assert!(product == next && next < products.len(), "wrong replay product order");
-                        next += 1;
-                        let i = products[product];
-                        check_product(c, i, kept, &s);
-                        Some(i)
-                    } else {
-                        e.value.and_then(|v| writers[v])
-                    };
-                    assert!(e.value.is_none() || index.is_some(), "rounding target has no writer");
-                    if let Some(i) = index {
-                        let node = &c.nodes()[i];
-                        // A linear term starts at raw limb j when its shift is offset - j * radix.
-                        // Windows reindex their first limb to zero. Leading and trailing padding are legal.
-                        let compatible = e.product.is_some()
-                            || node.terms.iter().all(|term| {
-                                let [f] = term.factors.as_slice() else { return false };
-                                let layout = values[f.value].layout;
-                                let radix = layout.base2k;
-                                let size = f.limbs.map_or(layout.size, |l| l.size);
-                                if radix != s.a_base2k {
-                                    // Only a narrow scalar view can change weight without changing storage.
-                                    return matches!(e.kind, ColumnEvent::Normalize(_))
-                                        && s.a_size == 1
-                                        && size == 1
-                                        && s.res_offset.checked_add(radix as i64 - s.a_base2k as i64) == Some(term.shift);
-                                }
-                                let gap = i128::from(s.res_offset) - i128::from(term.shift);
-                                gap >= 0 && gap % radix as i128 == 0 && gap / radix as i128 + size as i128 <= s.a_size as i128
-                            });
-                        assert!(
-                            node.has_product() == e.product.is_some()
-                                && node.k == s.res_k
-                                && e.value.is_none_or(|v| node.out.value() == Some(v))
-                                && matches!(node.out, CircuitOutput::Value(_) | CircuitOutput::Zero)
-                                && node.out.value().is_none_or(|v| {
-                                    let l = values[v].layout;
-                                    l.n == e.n && l.size == e.size && l.base2k == s.res_base2k
-                                })
-                                && compatible,
-                            "wrong rounding target"
-                        );
-                        assert!(previous.is_none_or(|j| j < i), "misordered replay roundings");
-                        previous = Some(i);
-                    }
-                }
-                ColumnEvent::Sample { base2k, k, eta } => {
-                    let i = sample.next().expect("unexpected replay sample");
-                    assert!(e.value.is_none_or(|j| i == j), "wrong sample");
-                    check_sample(c, i, (e.n, e.size), base2k, k, eta);
-                }
-                ColumnEvent::Uniform { .. } | ColumnEvent::Encoded { .. } => {
-                    assert!(e.valid_declaration(c), "invalid replay declaration");
-                }
-                ColumnEvent::Ternary => {
-                    let (_, v) = target.expect("missing private scalar");
-                    assert!(
-                        e.size == 1
-                            && v.layout.base2k >= 2
-                            && v.kind
-                                == CircuitValueKind::Private {
-                                    k: v.layout.base2k,
-                                    bound: Some(1)
-                                },
-                        "invalid ternary scalar"
-                    );
-                }
-                ColumnEvent::Private { base2k, k } => {
-                    let (_, v) = target.expect("missing private operand");
-                    assert!(
-                        v.layout.base2k == base2k && matches!(v.kind, CircuitValueKind::Private { k: bits, .. } if bits == k),
-                        "wrong private operand"
-                    );
-                }
-                ColumnEvent::Digits { base2k, k } => {
-                    let input = decomposition.take().expect("missing replay decomposition input");
-                    assert!(
-                        input.kind == ColumnEvent::DecomposeInput { base2k, k }
-                            && input.n == e.n
-                            && (1..=62).contains(&base2k)
-                            && k > 0
-                            && e.size.is_multiple_of(k.div_ceil(base2k)),
-                        "invalid replay digit decomposition"
-                    );
-                    if let Some((v, value)) = target {
-                        let node = &c.nodes()[writers[v].expect("missing replay column writer")];
-                        assert!(
-                            value.layout.base2k == base2k && node.out == CircuitOutput::Digits(v) && k == node.k,
-                            "wrong replay column kind"
-                        );
-                        // A digit node reads one column or window. A temporary may have trailing
-                        // zero padding. A named input retains the whole column that was read.
-                        let factor = &node.terms[0].factors[0];
-                        let size = factor.limbs.map_or(values[factor.value].layout.size, |l| l.size);
-                        assert!(
-                            input.size >= size && input.value.is_none_or(|i| i == factor.value && input.size == size),
-                            "wrong replay decomposition source"
-                        );
-                    }
-                }
-                ColumnEvent::Limbs { base2k } | ColumnEvent::DecomposeInput { base2k, .. } => {
-                    if matches!(e.kind, ColumnEvent::DecomposeInput { .. }) {
-                        decomposition = Some(e);
-                    }
-                    if let Some((v, value)) = target {
-                        let node = &c.nodes()[writers[v].expect("missing replay column writer")];
-                        assert!(
-                            value.layout.base2k == base2k
-                                && (node.out == CircuitOutput::Limbs(v)
-                                    || (matches!(e.kind, ColumnEvent::Limbs { .. })
-                                        && node.out == CircuitOutput::Value(v)
-                                        && !node.has_product()
-                                        && node.k == base2k
-                                        && e.size == 1)),
-                            "wrong replay column kind"
-                        );
-                    }
-                }
-                ColumnEvent::MapInput(_) | ColumnEvent::MapOutput(_) => {}
-            }
-        }
-        assert!(
-            decomposition.is_none() && next == products.len() && sample.next().is_none(),
-            "incomplete replay coverage"
-        );
         let mut supplied = BTreeSet::new();
         for &v in manual {
-            assert!(
+            require(
                 values.get(v).is_some_and(|value| value.kind == CircuitValueKind::Internal)
-                    && !saved[v]
+                    && !checks.saved[v]
                     && supplied.insert(v)
-                    && writers[v].is_some_and(|i| !c.nodes()[i].has_product()),
-                "invalid manual replay value"
-            );
+                    && checks.writers[v].is_some_and(|i| !c.nodes()[i].has_product()),
+                "invalid manual replay value",
+            )
+            .map_err(|message| ReplayPlanError::for_value(Some(v), message))?;
         }
         for (v, value) in values.iter().enumerate() {
-            if value.kind == CircuitValueKind::Internal && !saved[v] {
-                let i = writers[v].expect("internal value has no writer");
-                assert!(
-                    supplied.contains(&v) || can_derive(c, &products, i),
-                    "replay omits an internal witness"
-                );
+            if value.kind == CircuitValueKind::Internal && !checks.saved[v] {
+                let i = checks.writers[v].ok_or_else(|| ReplayPlanError::for_value(Some(v), "internal value has no writer"))?;
+                if !supplied.contains(&v) && !can_derive(c, &checks.products, i) {
+                    return Err(ReplayPlanError::for_value(Some(v), "replay omits an internal witness"));
+                }
             }
         }
         let mut copied = vec![false; values.len()];
         for &(to, from) in &self.copies {
-            assert!(to < values.len() && from < values.len(), "unknown replay copy endpoint");
-            let node = &c.nodes()[writers[to].expect("copy has no writer")];
+            for v in [to, from] {
+                if v >= values.len() {
+                    return Err(ReplayPlanError::for_value(Some(v), "unknown replay copy endpoint"));
+                }
+            }
+            let writer = checks.writers[to].ok_or_else(|| ReplayPlanError::for_value(Some(to), "copy has no writer"))?;
+            let node = &c.nodes()[writer];
             let reads_whole_source = matches!(
                 node.terms.as_slice(),
                 [t] if t.shift == 0 && t.column().is_some_and(|f| f.value == from && f.limbs.is_none())
             );
-            assert!(
+            require(
                 !replace(&mut copied[to], true)
                     && values[to].kind == CircuitValueKind::Public
                     && values[to].layout == values[from].layout
-                    && (saved[from] || matches!(values[from].kind, CircuitValueKind::Private { .. }))
-                    && !saved[to]
+                    && (checks.saved[from] || matches!(values[from].kind, CircuitValueKind::Private { .. }))
+                    && !checks.saved[to]
                     && node.out == CircuitOutput::Limbs(to)
                     && reads_whole_source,
-                "invalid replay copy source"
-            );
+                "invalid replay copy source",
+            )
+            .map_err(|message| ReplayPlanError::for_value(Some(to), message))?;
         }
+        Ok(())
+    }
+}
+
+// One pass over a block. Keep the event checks independent of local and routed map pairing.
+struct EventChecks<'a, Rg: Ring> {
+    circuit: &'a Circuit<Rg>,
+    kept: Rounding,
+    products: Vec<usize>,
+    next: usize,
+    sample: std::vec::IntoIter<usize>,
+    declared: BTreeSet<usize>,
+    saved: Vec<bool>,
+    writers: Vec<Option<usize>>,
+    previous: Option<usize>,
+    decomposition: Option<&'a ReplayEvent>,
+}
+
+impl<'a, Rg: Ring> EventChecks<'a, Rg> {
+    fn new(circuit: &'a Circuit<Rg>, kept: Rounding) -> Self {
+        let mut writers = vec![None; circuit.values().len()];
+        for (i, node) in circuit.nodes().iter().enumerate() {
+            if let Some(v) = node.out.value() {
+                writers[v] = Some(i);
+            }
+        }
+        Self {
+            circuit,
+            kept,
+            products: circuit.products(),
+            next: 0,
+            sample: circuit.sampled().into_iter(),
+            declared: BTreeSet::new(),
+            saved: vec![false; writers.len()],
+            writers,
+            previous: None,
+            decomposition: None,
+        }
+    }
+
+    fn check_event(&mut self, e: &'a ReplayEvent) -> Result<(), &'static str> {
+        let c = self.circuit;
+        let values = c.values();
+        require(
+            self.decomposition.is_none() || matches!(e.kind, ColumnEvent::Digits { .. }),
+            "invalid replay digit decomposition",
+        )?;
+        require(
+            e.ring == Rg::WIRE_TAG && e.n.is_power_of_two() && e.n <= MAX_RING_DEGREE as usize && e.size > 0,
+            "invalid replay event layout",
+        )?;
+        let target = if let Some(v) = e.value {
+            let value = values.get(v).ok_or("unknown replay value")?;
+            require(
+                value.layout.n == e.n && value.layout.size == e.size,
+                "wrong replay target layout",
+            )?;
+            if e.declaration() {
+                require(self.declared.insert(v), "duplicate replay declaration")?;
+            } else {
+                require(!replace(&mut self.saved[v], true), "duplicate retained column")?;
+            }
+            Some((v, value))
+        } else {
+            None
+        };
+        require(
+            e.product.is_none() || matches!(e.kind, ColumnEvent::Round(_)),
+            "only wide roundings supply products",
+        )?;
+        match e.kind {
+            ColumnEvent::Round(s) | ColumnEvent::Normalize(s) => {
+                self.check_rounding(e, &s)?;
+            }
+            ColumnEvent::Sample { base2k, k, eta } => {
+                let i = self.sample.next().ok_or("unexpected replay sample")?;
+                require(e.value.is_none_or(|j| i == j), "wrong sample")?;
+                sample_layout(c, i, (e.n, e.size), base2k, k, eta)?;
+            }
+            ColumnEvent::Uniform { .. } | ColumnEvent::Encoded { .. } => {
+                require(e.valid_declaration(c), "invalid replay declaration")?;
+            }
+            ColumnEvent::Ternary => {
+                let (_, v) = target.ok_or("missing private scalar")?;
+                require(
+                    e.size == 1
+                        && v.layout.base2k >= 2
+                        && v.kind
+                            == CircuitValueKind::Private {
+                                k: v.layout.base2k,
+                                bound: Some(1),
+                            },
+                    "invalid ternary scalar",
+                )?;
+            }
+            ColumnEvent::Private { base2k, k } => {
+                let (_, v) = target.ok_or("missing private operand")?;
+                require(
+                    v.layout.base2k == base2k && matches!(v.kind, CircuitValueKind::Private { k: bits, .. } if bits == k),
+                    "wrong private operand",
+                )?;
+            }
+            ColumnEvent::Digits { base2k, k } => {
+                let input = self.decomposition.take().ok_or("missing replay decomposition input")?;
+                require(
+                    input.kind == ColumnEvent::DecomposeInput { base2k, k }
+                        && input.n == e.n
+                        && (1..=62).contains(&base2k)
+                        && k > 0
+                        && e.size.is_multiple_of(k.div_ceil(base2k)),
+                    "invalid replay digit decomposition",
+                )?;
+                if let Some((v, value)) = target {
+                    let node = &c.nodes()[self.writers[v].ok_or("missing replay column writer")?];
+                    require(
+                        value.layout.base2k == base2k && node.out == CircuitOutput::Digits(v) && k == node.k,
+                        "wrong replay column kind",
+                    )?;
+                    // A digit node reads one column or window. A temporary may have trailing
+                    // zero padding. A named input retains the whole column that was read.
+                    let factor = &node.terms[0].factors[0];
+                    let size = factor.limbs.map_or(values[factor.value].layout.size, |l| l.size);
+                    require(
+                        input.size >= size && input.value.is_none_or(|i| i == factor.value && input.size == size),
+                        "wrong replay decomposition source",
+                    )?;
+                }
+            }
+            ColumnEvent::Limbs { base2k } | ColumnEvent::DecomposeInput { base2k, .. } => {
+                if matches!(e.kind, ColumnEvent::DecomposeInput { .. }) {
+                    self.decomposition = Some(e);
+                }
+                if let Some((v, value)) = target {
+                    let node = &c.nodes()[self.writers[v].ok_or("missing replay column writer")?];
+                    require(
+                        value.layout.base2k == base2k
+                            && (node.out == CircuitOutput::Limbs(v)
+                                || (matches!(e.kind, ColumnEvent::Limbs { .. })
+                                    && node.out == CircuitOutput::Value(v)
+                                    && !node.has_product()
+                                    && node.k == base2k
+                                    && e.size == 1)),
+                        "wrong replay column kind",
+                    )?;
+                }
+            }
+            ColumnEvent::MapInput(_) | ColumnEvent::MapOutput(_) => {}
+        }
+        Ok(())
+    }
+
+    fn check_rounding(&mut self, e: &ReplayEvent, s: &RoundingShape) -> Result<(), &'static str> {
+        let c = self.circuit;
+        let values = c.values();
+        require(
+            s.n == e.n
+                && s.res_size == e.size
+                && s.a_size > 0
+                && (1..=62).contains(&s.a_base2k)
+                && (1..=62).contains(&s.res_base2k)
+                && s.res_size.checked_mul(s.res_base2k).is_some_and(|bits| s.res_k <= bits)
+                && s.a_size.checked_mul(s.a_base2k).is_some(),
+            "invalid replay rounding layout",
+        )?;
+        let index = if let Some(product) = e.product {
+            require(
+                product == self.next && self.next < self.products.len(),
+                "wrong replay product order",
+            )?;
+            self.next += 1;
+            let i = self.products[product];
+            product_layout(c, i, self.kept, s)?;
+            Some(i)
+        } else {
+            e.value.and_then(|v| self.writers[v])
+        };
+        require(e.value.is_none() || index.is_some(), "rounding target has no writer")?;
+        if let Some(i) = index {
+            let node = &c.nodes()[i];
+            // A linear term starts at raw limb j when its shift is offset - j * radix.
+            // Windows reindex their first limb to zero. Leading and trailing padding are legal.
+            let compatible = e.product.is_some()
+                || node.terms.iter().all(|term| {
+                    let [f] = term.factors.as_slice() else { return false };
+                    let layout = values[f.value].layout;
+                    let radix = layout.base2k;
+                    let size = f.limbs.map_or(layout.size, |l| l.size);
+                    if radix != s.a_base2k {
+                        // Only a narrow scalar view can change weight without changing storage.
+                        return matches!(e.kind, ColumnEvent::Normalize(_))
+                            && s.a_size == 1
+                            && size == 1
+                            && s.res_offset.checked_add(radix as i64 - s.a_base2k as i64) == Some(term.shift);
+                    }
+                    let gap = i128::from(s.res_offset) - i128::from(term.shift);
+                    gap >= 0 && gap % radix as i128 == 0 && gap / radix as i128 + size as i128 <= s.a_size as i128
+                });
+            require(
+                node.has_product() == e.product.is_some()
+                    && node.k == s.res_k
+                    && e.value.is_none_or(|v| node.out.value() == Some(v))
+                    && matches!(node.out, CircuitOutput::Value(_) | CircuitOutput::Zero)
+                    && node.out.value().is_none_or(|v| {
+                        let l = values[v].layout;
+                        l.n == e.n && l.size == e.size && l.base2k == s.res_base2k
+                    })
+                    && compatible,
+                "wrong rounding target",
+            )?;
+            require(self.previous.is_none_or(|j| j < i), "misordered replay roundings")?;
+            self.previous = Some(i);
+        }
+        Ok(())
     }
 }
 
@@ -375,9 +531,10 @@ impl ChainReplayPlan {
         for (i, plan) in self.plans.iter().enumerate() {
             let values = manual.map_or(&[][..], |lists| lists[i]);
             match chain.circuit(i) {
-                ByRing::Standard(c) => plan.validate_events(c, kept, values),
-                ByRing::Invariant(c) => plan.validate_events(c, kept, values),
+                ByRing::Standard(c) => plan.check_events(c, kept, values),
+                ByRing::Invariant(c) => plan.check_events(c, kept, values),
             }
+            .unwrap_or_else(|e| panic_any(e.message));
         }
         let mut declared = Vec::new();
         let slots = chain.binding_slots(|_, _| declared.push(false));
@@ -394,7 +551,7 @@ impl ChainReplayPlan {
             *i += 1;
             if let Some((source, input)) = mapping.take() {
                 if source == block {
-                    check_inclusion(input, event);
+                    check_inclusion(input, event).unwrap_or_else(|message| panic_any(message));
                     continue;
                 }
                 let ColumnEvent::MapInput(map) = input.kind else {
@@ -437,6 +594,86 @@ impl ChainReplayPlan {
                     "missing mapped replay endpoint"
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use poulpy_hal::layouts::Standard;
+
+    #[test]
+    fn test_replay_plan_out_of_range_indices() {
+        let c = Circuit::<Standard>::new(vec![], vec![], vec![]);
+        let refuse = |events, copies, manual: &[usize]| {
+            ReplayPlan { events, copies }
+                .prepare(&c, Rounding::Values, manual)
+                .unwrap_err()
+        };
+        let invalid = usize::MAX;
+        let event = ReplayEvent {
+            kind: ColumnEvent::Limbs { base2k: 8 },
+            ring: Standard::WIRE_TAG,
+            n: 8,
+            size: 1,
+            value: None,
+            product: None,
+        };
+        let bad = ReplayEvent {
+            value: Some(invalid),
+            ..event
+        };
+        let error = refuse(vec![event, bad], vec![], &[]);
+        assert_eq!((error.event(), error.value()), (Some(1), Some(invalid)));
+        assert_eq!(error.to_string(), "unknown replay value");
+        for error in [refuse(vec![], vec![], &[invalid]), refuse(vec![], vec![(invalid, 0)], &[])] {
+            assert_eq!((error.event(), error.value()), (None, Some(invalid)));
+        }
+    }
+
+    #[test]
+    fn test_replay_plan_invalid_shapes() {
+        let c = Circuit::<Standard>::new(vec![], vec![], vec![]);
+        let event = |kind| ReplayEvent {
+            kind,
+            ring: Standard::WIRE_TAG,
+            n: 8,
+            size: 1,
+            value: None,
+            product: None,
+        };
+        let shape = RoundingShape {
+            n: 8,
+            res_size: 1,
+            res_k: 8,
+            res_offset: i64::MIN,
+            res_base2k: 8,
+            a_base2k: 8,
+            a_size: 2,
+            idft: false,
+        };
+        let input = event(ColumnEvent::DecomposeInput { base2k: 0, k: 8 });
+        let digits = event(ColumnEvent::Digits { base2k: 0, k: 8 });
+        let overflow = event(ColumnEvent::Round(RoundingShape {
+            a_size: usize::MAX,
+            ..shape
+        }));
+        let product = ReplayEvent {
+            product: Some(usize::MAX),
+            ..event(ColumnEvent::Round(shape))
+        };
+        let map = event(ColumnEvent::MapInput(ColumnMap::Identity));
+        for (events, index, message) in [
+            (vec![input, digits], 1, "invalid replay digit decomposition"),
+            (vec![input], 0, "incomplete replay coverage"),
+            (vec![overflow], 0, "invalid replay rounding layout"),
+            (vec![product], 0, "wrong replay product order"),
+            (vec![map], 0, "missing replay map destination"),
+        ] {
+            let plan = ReplayPlan { events, copies: vec![] };
+            let error = plan.prepare(&c, Rounding::Carry, &[]).unwrap_err();
+            assert_eq!((error.event(), error.value(), error.message()), (Some(index), None, message));
         }
     }
 }

@@ -21,7 +21,7 @@ enable-ckks = ["dep:poulpy-ckks", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 enable-gbfv = ["dep:poulpy-gbfv", "poulpy-cpu-portable/enable-gbfv"]
 # Run the capture suite of poulpy-vhe on the AVX types.
-enable-capture-tests = ["dep:poulpy-vhe"]
+enable-capture-tests = ["dep:poulpy-vhe", "poulpy-vhe/test-utils"]
 
 [dependencies]
 poulpy-bin-fhe = {workspace = true, optional = true}

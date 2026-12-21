@@ -26,7 +26,9 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{ProverBackend, ProverSession},
-    oep::{VHECircuitPrepareImpl, VHECommitSizeImpl, VHEHandleImpl, VHEProofImpl, VHESessionImpl},
+    oep::{
+        VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHESessionFeedImpl, VHESessionImpl, VHEVerifyImpl,
+    },
 };
 
 pub mod capture;
@@ -34,6 +36,7 @@ pub mod derive;
 pub(crate) mod fixtures;
 pub mod proof;
 pub mod replay;
+pub(crate) mod retag;
 
 pub(crate) fn poisoned_scratch<BE: Backend>(bytes: usize) -> ScratchOwned<BE> {
     ScratchOwned {
@@ -154,12 +157,24 @@ impl<M, BE: Backend, Rg: Ring> VHETestModule<BE, Rg> for M where
 
 /// A proof system implementing every family, for values of the backend `BE` on the ring `Rg`.
 pub trait VHETestProver<BE: Backend, Rg: Ring>:
-    VHEHandleImpl + VHECircuitPrepareImpl<Rg> + VHESessionImpl<Rg> + VHECommitSizeImpl<BE> + VHEProofImpl<BE, Rg>
+    VHEHandleImpl
+    + VHECircuitPrepareImpl<Rg>
+    + VHESessionImpl<Rg>
+    + VHECommitSizeImpl<BE>
+    + VHECommitImpl<BE, Rg>
+    + VHESessionFeedImpl<BE, Rg>
+    + VHEVerifyImpl<BE, Rg>
 {
 }
 
 impl<P, BE: Backend, Rg: Ring> VHETestProver<BE, Rg> for P where
-    P: VHEHandleImpl + VHECircuitPrepareImpl<Rg> + VHESessionImpl<Rg> + VHECommitSizeImpl<BE> + VHEProofImpl<BE, Rg>
+    P: VHEHandleImpl
+        + VHECircuitPrepareImpl<Rg>
+        + VHESessionImpl<Rg>
+        + VHECommitSizeImpl<BE>
+        + VHECommitImpl<BE, Rg>
+        + VHESessionFeedImpl<BE, Rg>
+        + VHEVerifyImpl<BE, Rg>
 {
 }
 

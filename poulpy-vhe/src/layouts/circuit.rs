@@ -198,6 +198,7 @@ pub struct CircuitTerm {
 
 impl CircuitTerm {
     /// Resolve the exponent of the term once its selected digits are known.
+    #[cfg(any(test, feature = "test-utils"))]
     pub(crate) fn rotation(&self, digit: impl Fn(usize, usize) -> i64) -> i64 {
         self.factors
             .iter()
@@ -256,6 +257,17 @@ impl CircuitNode {
     pub fn has_product(&self) -> bool {
         !matches!(self.out, CircuitOutput::Limbs(_)) && self.terms.iter().any(|t| t.factors.len() == 2)
     }
+}
+
+/// The three indices of one product, in the order of the statement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CircuitProduct {
+    /// Index in a replay schedule and the product storage of a trace.
+    pub slot: usize,
+    /// Node index used for session queries and explicit accumulator feeds.
+    pub node: usize,
+    /// Circuit value written by this node, or `None` for a zero assertion.
+    pub output: Option<usize>,
 }
 
 /// Kind of proof a circuit yields.
@@ -901,11 +913,24 @@ impl<Rg: Ring> Circuit<Rg> {
         Some((base2k, node.terms.iter().map(limbs).max()?))
     }
 
-    /// The nodes that have a product, in order: those [`accumulator`](Self::accumulator) gives a layout for.
+    /// Products in statement order, with the indices needed by capture and proving.
+    /// Assign these slots before execution. Even independent products report in this order.
+    pub fn product_slots(&self) -> impl Iterator<Item = CircuitProduct> + '_ {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.has_product())
+            .enumerate()
+            .map(|(slot, (node, constraint))| CircuitProduct {
+                slot,
+                node,
+                output: constraint.out.value(),
+            })
+    }
+
+    /// The node indices of [`Self::product_slots`], in order.
     pub fn products(&self) -> Vec<usize> {
-        (0..self.nodes.len())
-            .filter(|&node| self.accumulator(node).is_some())
-            .collect()
+        self.product_slots().map(|product| product.node).collect()
     }
 
     /// The layout of the quotient of node `node`, `None` for a node without a product: its degree, the radix width
@@ -1609,6 +1634,37 @@ mod tests {
         let mut window = digits(18, 4);
         window.2[1].terms[0].factors[0] = CircuitFactor::new(2).limbs(0, 2);
         build(window);
+    }
+
+    #[test]
+    fn test_product_slots_preserve_statement_order() {
+        let (values, operands, mut nodes) = evaluation_circuit();
+        nodes.push(CircuitNode {
+            out: CircuitOutput::Zero,
+            ..nodes[0].clone()
+        });
+        let circuit = build((values.clone(), operands.clone(), nodes.clone()));
+        // The assertion reads only inputs, so it could run first. Its position still identifies the statement.
+        nodes.rotate_right(1);
+        let reordered = build((values, operands, nodes));
+        assert_ne!(circuit.encoding(), reordered.encoding());
+        assert_eq!(reordered.product_slots().next().unwrap().output, None);
+        assert_eq!(circuit.products(), [0, 2]);
+        assert_eq!(
+            circuit.product_slots().collect::<Vec<_>>(),
+            [
+                CircuitProduct {
+                    slot: 0,
+                    node: 0,
+                    output: Some(2)
+                },
+                CircuitProduct {
+                    slot: 1,
+                    node: 2,
+                    output: None
+                },
+            ]
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ enable-mhe = ["enable-core", "dep:poulpy-mhe", "poulpy-cpu-portable/enable-mhe"]
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv", "poulpy-cpu-portable/enable-gbfv"]
 enable-blas = ["dep:poulpy-blas", "enable-ckks"]
 # Run the capture suite of poulpy-vhe on the Rayon variants.
-enable-capture-tests = ["dep:poulpy-vhe"]
+enable-capture-tests = ["dep:poulpy-vhe", "poulpy-vhe/test-utils"]
 
 [dependencies]
 bytemuck = {workspace = true}
