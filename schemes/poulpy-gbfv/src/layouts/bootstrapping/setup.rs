@@ -26,7 +26,7 @@ use crate::{
     bootstrapping::{
         constants::{beta, beta_square, field_multiplier, field_scale, ring_post_multiplier},
         eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors, precompute_stages},
-        polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
+        polynomial::{LutScale, LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
     },
     encoding::GBFVSparseMatrix,
     layouts::{
@@ -320,7 +320,7 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingSetup<BE> {
             }
             GBFVBootstrappingVariant::Field { lut, symmetry } => {
                 let auxiliary_modulus: UBig = UBig::from(lut.len());
-                let scale: UBig = field_scale(t, &auxiliary_modulus)?;
+                let scale: LutScale = LutScale::integer(field_scale(t, &auxiliary_modulus)?);
                 let f: Vec<UBig> = lut_polynomial(p, params.noise_bound, &scale, lut, *symmetry)?;
                 // The table's symmetry, which the interpolation imposes, is the polynomial's
                 // parity: the evaluation computes only the powers of that parity.

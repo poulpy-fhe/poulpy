@@ -17,7 +17,7 @@ use crate::{
         GBFVBootstrappingCalibration, GBFVCalibratedLevels,
         constants::{beta, beta_square, field_multiplier, ring_post_multiplier},
         eval_map::{GBFVEvalMapRoots, defining_moduli, group_factors},
-        polynomial::{LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
+        polynomial::{LutScale, LutSymmetry, lowest_digit_removal_polynomial, lut_polynomial},
     },
     encoding::GBFVSparseMatrix,
     layouts::{
@@ -221,7 +221,7 @@ where
                     assert_eq!(polynomial.modulus(), GBFVBootstrappingModulus::TSquare, "{context}");
                 }
                 GBFVBootstrappingVariant::Field { lut, symmetry } => {
-                    let scale: UBig = &p / UBig::from(lut.len());
+                    let scale: LutScale = LutScale::integer(&p / UBig::from(lut.len()));
                     let f: Vec<UBig> = lut_polynomial(&p, noise_bound, &scale, lut, *symmetry).unwrap();
                     assert_eq!(polynomial.coeffs(), Host::centered(&f, &p).as_slice(), "{context}");
                     assert_eq!(polynomial.el(), None, "{context}");
