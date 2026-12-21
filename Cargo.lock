@@ -3820,6 +3820,7 @@ name = "poulpy-vhe-oracle"
 version = "0.11.0"
 dependencies = [
  "dashu-int",
+ "poulpy-core",
  "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-hal",

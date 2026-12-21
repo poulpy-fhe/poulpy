@@ -197,6 +197,7 @@ Concrete backend crates instantiate the noise suite through
 `core_encryption_parity_test_suite!`. Both parity macros accept explicit
 `backend_ref` and `backend_test` types, and `core_parity_test_suite!` runs on
 the conjugate-invariant ring with `ring = ::poulpy_hal::layouts::ConjugateInvariant`.
+With `vhe`, a proof system registers `core_vhe_test_suite!` to prove and verify the operations that have a circuit.
 The [backend guide](docs/core-contracts.md) describes the implementation and
 testing requirements.
 

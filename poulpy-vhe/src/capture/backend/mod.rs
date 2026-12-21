@@ -19,6 +19,8 @@ mod forward;
 pub mod retag;
 mod tapped;
 
+pub use tapped::report_rounding;
+
 /// The backend `B`, with the kernels the module documentation names reporting to the installed [`Tap`].
 ///
 /// HAL calls receive a module that retains the base backend's handle. A thread-local slot lets nested

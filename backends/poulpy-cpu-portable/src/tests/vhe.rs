@@ -47,3 +47,12 @@ fn traced_keyswitch() {
     test_glwe_keyswitch_traced::<_, Standard>(&ntt, 50);
     test_glwe_keyswitch_traced::<_, ConjugateInvariant>(&ntt, 50);
 }
+
+#[test]
+fn captured_blind_rotation_mod_switch() {
+    use poulpy_bin_fhe::test_suite::capture::test_blind_rotation_mod_switch_captured;
+    use poulpy_hal::layouts::Module;
+
+    test_blind_rotation_mod_switch_captured(&Module::<crate::FFT64Portable>::new(32));
+    test_blind_rotation_mod_switch_captured(&Module::<crate::NTT4x30Portable>::new(32));
+}

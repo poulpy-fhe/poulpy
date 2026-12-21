@@ -68,6 +68,6 @@ Reassemble a verified two-bit plaintext with `FheUint::decode_plaintext_host`.
 
 **Capturing a blind rotation.**
 Enable `poulpy-bin-fhe/capture` to run the reference compositions on `Capturing<B>`.
-The CGGI switch observer reports the centered body and mask digits for a single polynomial.
+The CGGI switch observer reports the centered body and mask digits for a single polynomial, the mask over one column per `N` coefficients.
 It declares a public unit column for extended switches and when the input precision exceeds the number of rotation bits.
 When replaying the public encodings, call `capture::blind_rotation_switch_unit` once for each such switch, in execution order.

@@ -226,9 +226,9 @@ fn generated_key_circuit<Rg: Ring, A: GGLWEInfos>(key_infos: &A, generated: Gene
         factors,
     };
     let read = |value: usize| vec![CircuitFactor::new(value)];
-    // A factor names its automorphism modulo twice the degree.
+    // A factor names its automorphism modulo the cyclotomic order of the ring.
     let galois: i64 = match generated {
-        Generated::Automorphism(p) => galois_inverse(p).rem_euclid(2 * n as i64),
+        Generated::Automorphism(p) => galois_inverse(p).rem_euclid(Rg::CYCLOTOMIC_ORDER_FACTOR * n as i64),
         Generated::Switching | Generated::Tensor => 1,
     };
     // The radix width of the polynomials the key encrypts, each of one limb.

@@ -43,7 +43,7 @@ The basis crates sit at the root of the repository, and the other crates are gro
 
 - **`poulpy-cpu-portable`**: the portable CPU implementation of **`poulpy-hal`** in plain scalar Rust, which runs on any target and whose scalar kernels back the SIMD backends.
 - **`poulpy-cpu-oracle`**: an unpublished, independent scalar backend that the other backends are compared against in the cross-backend and parity suites.
-- **`poulpy-vhe-oracle`**: an unpublished, transparent proof system for **`poulpy-vhe`**, whose verifier evaluates each circuit in the arithmetic of **`poulpy-cpu-oracle`**. It runs the shared proof suite and checks the verdict on each of its statements by direct evaluation.
+- **`poulpy-vhe-oracle`**: an unpublished, transparent proof system for **`poulpy-vhe`**, whose verifier evaluates each circuit in the arithmetic of **`poulpy-cpu-oracle`**. It runs the shared proof suites of **`poulpy-vhe`** and **`poulpy-core`** and checks the verdict on each of their statements by direct evaluation.
 - **`poulpy-cpu-rayon`**: the shared Rayon task executor and parallel kernels used by the optional multithreaded CPU backend variants.
 - **`poulpy-cpu-avx`**: an AVX2/FMA accelerated CPU implementation of **`poulpy-hal`**, exposing `FFT64Avx`, `NTT4x30Avx`, and their optional Rayon-scheduled variants (`enable-rayon`).
 - **`poulpy-cpu-avx512`**: an AVX-512 accelerated CPU implementation of **`poulpy-hal`**, exposing `FFT64Avx512`, `NTT4x30Avx512`, and `NTT3x42Ifma` (`enable-ifma`), plus `FFT64Avx512Rayon` and `NTT4x30Avx512Rayon` (`enable-rayon`) and `NTT3x42IfmaRayon` (`enable-rayon` with `enable-ifma`).
@@ -157,7 +157,7 @@ checks reference forwarding and dispatch through custom core methods; the
 * `core_parity_test_suite!` compares integer outputs and metadata from caller-selected `backend_ref` and `backend_test` implementations on identical inputs.
 * `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair on the same seeds: by the sampling laws of `poulpy-hal`, modules of the same PRNG draw the same values from a seed.
 
-The `test-utils` feature of [`poulpy-vhe`](poulpy-vhe) exports the shared suites, including `vhe_capture_test_suite!` for capture and replay on an arithmetic backend. Every CPU backend crate and `poulpy-gpu-portable` run it with `enable-capture-tests`. Proof systems use `vhe_backend_test_suite!` for proving and verification and `vhe_backend_transfer_test_suite!` to test transfers between two implementations of one proof system. The transparent `poulpy-vhe-oracle` runs both proof suites on `FFT64Portable` and `NTT4x30Portable` on both rings.
+The `test-utils` feature of [`poulpy-vhe`](poulpy-vhe) exports the shared suites, including `vhe_capture_test_suite!` for capture and replay on an arithmetic backend. Every CPU backend crate and `poulpy-gpu-portable` run it with `enable-capture-tests`. Proof systems use `vhe_backend_test_suite!` for proving and verification and `vhe_backend_transfer_test_suite!` to test transfers between two implementations of one proof system. The transparent `poulpy-vhe-oracle` runs both proof suites on `FFT64Portable` and `NTT4x30Portable` on both rings. It also runs `core_vhe_test_suite!` of `poulpy-core`, which proves and verifies each core operation that has a circuit.
 
 A validated backend can bootstrap another for the same operations and parameter ranges. The accelerated Rayon suites exercise this transitivity by comparing with their serial siblings.
 

@@ -641,7 +641,8 @@ reads coarser digits. Use the view's layout when querying the scratch needed by 
 
 For a key switch with one product rounding per output column, the schedule is the product indices
 in order. The [shared test](../../poulpy-core/src/test_suite/vhe.rs) shows the complete setup and compares
-the result on both backends. Its capture step has the following form, with scratch already allocated.
+the result on both backends. The [proof suite](../../poulpy-core/src/test_suite/vhe/proof.rs) carries each core operation
+to the verdict of a verifier. The capture step has the following form, with scratch already allocated.
 
 ```rust
 let rounds: Vec<_> = (0..circuit.products().len()).map(Some).collect();
@@ -763,7 +764,7 @@ The suite feeds sessions and fills instances with values an arithmetic backend c
 
 `poulpy-vhe-oracle` is the reference proof system, for tests only.
 Its proofs reveal every value the verifier does not have. Its verifier evaluates each circuit of the chain in the exact arithmetic of `poulpy-cpu-oracle`.
-The shared suite fixes the verdict on each of its statements, and the oracle checks those verdicts by direct evaluation.
+The shared suites of `poulpy-vhe` and `poulpy-core` fix the verdict on each of their statements, and the oracle checks those verdicts by direct evaluation.
 
 `VHEOracle` is fed the values alone, `VHEOracle<Sums>` accumulators as well and `VHEOracle<Carries>` carries, so an operation that feeds any of them can be tested without another proof system.
 The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what its verifier refuses.

@@ -216,7 +216,7 @@ cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 
 The [capture example](verifiable-encryption.md#run-a-capture) uses the application API. The `tests::vhe` lines also enable `poulpy-vhe/test-utils` and run the shared capture suite.
 The AVX, AVX-512, NEON and GPU crates run it under the same `enable-capture-tests`, added to the feature that enables the backend.
-The `poulpy-vhe-oracle` tests exercise the shared proof and transfer suites.
+The `poulpy-vhe-oracle` tests exercise the shared proof and transfer suites, and prove and verify the operations of `poulpy-core`.
 
 Each arithmetic backend except `poulpy-cpu-oracle` builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
 The `full`, `standard` and `light` binaries take the features of every scheme they cover.

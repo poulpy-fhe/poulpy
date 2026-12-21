@@ -81,7 +81,7 @@ pub fn glwe_encrypt_sk_circuit<Rg: Ring, A: GLWEInfos, B: LWEInfos>(
     let (n, base2k, size): (usize, usize, usize) = (ct_infos.n().into(), ct_infos.base2k().into(), ct_infos.size());
     let rank: usize = ct_infos.rank().into();
     assert!(
-        usize::from(pt_infos.n()) == n && usize::from(pt_infos.base2k()) == base2k && pt_infos.size() <= size,
+        usize::from(pt_infos.n()) == n && usize::from(pt_infos.base2k()) == base2k && pt_infos.max_size() <= ct_infos.max_size(),
         "the plaintext does not have the degree, the base2k and at most the limbs of the ciphertext"
     );
     let Noise::CenteredBinomial { eta } = Noise::ENCRYPTION else {
@@ -107,8 +107,8 @@ pub fn glwe_encrypt_sk_circuit<Rg: Ring, A: GLWEInfos, B: LWEInfos>(
     };
     let secret = (0..rank).map(|col| value(1, CircuitValueKind::Anchored { anchor: 0, col }));
     let circuit_values: Vec<CircuitValue> = secret
-        .chain([value(size, noise), value(pt_infos.size(), plaintext)])
-        .chain((0..=rank).map(|_| value(size, CircuitValueKind::Public)))
+        .chain([value(size, noise), value(pt_infos.max_size(), plaintext)])
+        .chain((0..=rank).map(|_| value(ct_infos.max_size(), CircuitValueKind::Public)))
         .collect();
 
     let operand = |role: CircuitOperandRole, start: usize, cols: usize| CircuitOperand { role, start, cols };
@@ -154,7 +154,7 @@ pub(super) fn encryption_body(
         coeff: -1,
         shift: base2k as i64,
         rotate: 0,
-        factors: vec![CircuitFactor::new(mask), secret],
+        factors: vec![CircuitFactor::new(mask).limbs(0, k.div_ceil(base2k)), secret],
     });
     CircuitNode {
         terms: addends.chain(products).collect(),

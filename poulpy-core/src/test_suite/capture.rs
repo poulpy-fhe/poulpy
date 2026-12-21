@@ -1,16 +1,17 @@
 //! Tests of the operations of the crate on the capturing backend.
 
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
+    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc, VecZnxDftAlloc},
     layouts::{
-        Backend, Module, Ring, RoundingCarry, ScratchOwned, VecZnx, VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendMut,
-        VecZnxBigToBackendRef, vec_znx_alloc_zeroed, vec_znx_backend_mut,
+        Backend, DataView, Module, Ring, RoundingCarry, ScratchArena, ScratchOwned, VecZnx, VecZnxBackendMut, VecZnxBackendRef,
+        VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
+        VecZnxDftToBackendRef, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref,
     },
-    oep::HalVecZnxBigImpl,
+    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl},
     sampling::Noise,
     source::{PrivateSeed, Source},
 };
-use poulpy_vhe::capture::{Capturing, RoundingShape, Tap, TapWitness, capture_ring};
+use poulpy_vhe::capture::{Capturing, RoundingShape, Tap, TapWitness, capture_ring, retag};
 
 use crate::{
     GLWEEncryptSk, GLWEFill, GLWEKeyswitch,
@@ -19,13 +20,20 @@ use crate::{
     layouts::{
         GGLWE, GGLWEAlloc, GGLWEInfos, GGLWELayout, GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret,
         GLWESecretAlloc, GLWESwitchingKeyLayout, LWEInfos, TorusPrecision,
-        prepared::{GGLWEPrepared, GLWESecretPrepared, GLWESecretPreparedToBackendRef},
+        prepared::{GGLWEPrepared, GGLWEPreparedToBackendRef, GLWESecretPrepared, GLWESecretPreparedToBackendRef},
     },
-    test_suite::keys::fill_by_digit,
+    oep::{GGLWEProductDigitsStridedImpl, GGLWEProductRound, GGLWEProductRoundings},
+    test_suite::{assert_refuses_before_scratch, keys::fill_by_digit, refusal::assert_refusal, with_scratch},
 };
 
 pub(crate) type Column<BE, Rg> = VecZnx<<BE as Backend>::OwnedBuf, i64, Rg>;
 pub(crate) type Ct<BE, Rg> = GLWE<<BE as Backend>::OwnedBuf, i64, Rg>;
+/// The input of a key switch, then its key as it is stored and prepared.
+pub(crate) type SwitchOperands<BE, Rg> = (
+    Ct<BE, Rg>,
+    GGLWE<<BE as Backend>::OwnedBuf, i64, Rg>,
+    GGLWEPrepared<<BE as Backend>::OwnedBuf, BE, Rg>,
+);
 
 /// Limbs of the quotient a [`Probe`] takes of a rounding.
 const QUOTIENT: usize = 2;
@@ -308,14 +316,10 @@ pub(crate) fn layouts(
     (a_infos, res_infos, key_infos.gglwe_layout(), read.into())
 }
 
-/// An input of layout `a_infos` and a prepared key of layout `key_infos`, each filled through the backend, uniform
-/// at its radix: a key switch does not depend on what its operands hold, and a backend needs no sampling kernel
-/// for them. The input is canonical.
-pub(crate) fn operands<BE, Rg: Ring>(
-    module: &Module<BE>,
-    a_infos: &GLWELayout,
-    key_infos: &GGLWELayout,
-) -> (Ct<BE, Rg>, GGLWEPrepared<BE::OwnedBuf, BE, Rg>)
+/// An input of layout `a_infos` and a key of layout `key_infos`, as it is stored and prepared, each filled through
+/// the backend, uniform at its radix: a key switch does not depend on what its operands hold, and a backend needs
+/// no sampling kernel for them. The input is canonical.
+pub(crate) fn operands<BE, Rg: Ring>(module: &Module<BE>, a_infos: &GLWELayout, key_infos: &GGLWELayout) -> SwitchOperands<BE, Rg>
 where
     BE: Backend<ZnxWord = i64>,
     Module<BE>: GGLWEPreparedFactory<BE, Rg> + GLWEFill<BE, Rg>,
@@ -329,7 +333,7 @@ where
     let mut key_prepared: GGLWEPrepared<BE::OwnedBuf, BE, Rg> = module.gglwe_prepared_alloc_from_infos(key_infos);
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.gglwe_prepare_tmp_bytes(key_infos));
     module.gglwe_prepare(&mut key_prepared, &key, &mut scratch.borrow());
-    (a, key_prepared)
+    (a, key, key_prepared)
 }
 
 /// A key switch on the capturing backend of `BE`: at several ranks, with digits of whole limbs and not, a key read
@@ -355,7 +359,7 @@ where
     for case in cases(base2k) {
         let (a_infos, res_infos, key_infos, read) = layouts(module.n(), module.log_n(), base2k, &case);
         let view_infos: GGLWELayout = key_infos.at_k_digit(read).unwrap();
-        let (a, key_prepared) = operands::<BE, Rg>(module, &a_infos, &key_infos);
+        let (a, _, key_prepared) = operands::<BE, Rg>(module, &a_infos, &key_infos);
         let view = key_prepared.with_k_digit(read).unwrap();
 
         let mut plain: Ct<BE, Rg> = module.glwe_alloc_from_infos(&res_infos);
@@ -470,7 +474,215 @@ where
     }
 }
 
-/// Registers captured encryption and key switching on both rings at the given degree and radix.
+/// A tap that takes the sum of each rounding, over a limb it lacks for the first `short` requests, and announces it
+/// or not. It counts what it is asked and told.
+struct Faulty<'a, BE: Backend<ZnxWord = i64>, Rg: Ring> {
+    module: &'a Module<BE>,
+    announces: bool,
+    short: usize,
+    sum: Option<VecZnxBigOwned<BE, Rg>>,
+    /// Requests, refusals and columns reported.
+    told: [usize; 3],
+}
+
+impl<BE: Backend<ZnxWord = i64>, Rg: Ring> Tap<BE, Rg> for Faulty<'_, BE, Rg> {
+    fn witnesses(&self) -> bool {
+        self.announces
+    }
+
+    fn witness(&mut self, _module: &Module<BE>, rounding: &RoundingShape) -> Option<TapWitness<'_, BE, Rg>> {
+        let size: usize = rounding.a_size - usize::from(self.told[0] < self.short);
+        self.told[0] += 1;
+        let sum = self.sum.insert(self.module.vec_znx_big_alloc::<Rg>(rounding.n, 1, size));
+        Some(TapWitness::Sum(sum.to_backend_mut(), 0))
+    }
+
+    fn refused(&mut self, _module: &Module<BE>, _rounding: &RoundingShape) {
+        self.told[1] += 1;
+    }
+
+    fn rounded(&mut self, _module: &Module<BE>, _res: &VecZnxBackendRef<'_, BE, Rg>, _res_col: usize) {
+        self.told[2] += 1;
+    }
+}
+
+/// The witness of a caller that must not be asked.
+struct Unasked;
+
+impl<BE: Backend, Rg: Ring> GGLWEProductRoundings<BE, Rg> for Unasked {
+    fn round(&mut self, _res: &mut VecZnxBackendMut<'_, BE, Rg>, _col: usize, _round: &mut GGLWEProductRound<'_, BE, Rg>) {
+        panic!("a refused product step asked its witness");
+    }
+}
+
+/// The refusals of the product step fused with its normalization, on the capturing backend of `BE` and, with a
+/// witness of its caller, on both backends.
+///
+/// - A precision past the destination is refused with the message of `BE`, before the scratch check, before the tap
+///   or the caller's witness is asked and before the output or the transform is written.
+/// - A witness of the tap at another limb count than the sum is refused, the tap is told once, and the same step run
+///   again under that tap asks for each column and writes the output of `BE`.
+/// - A witness the tap does not announce is refused and the tap is told.
+pub fn test_gglwe_product_idft_normalize_captured_refusals<BE, Rg: Ring>(module: &Module<BE>, base2k: usize)
+where
+    BE: CaptureBase<Rg>,
+    Module<BE>: GGLWEPreparedFactory<BE, Rg> + GLWEFill<BE, Rg>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    type C<BE> = Capturing<BE>;
+    let captured: &Module<C<BE>> = module.reinterpret::<C<BE>>();
+    let n: usize = module.n();
+    let (a_infos, _, key_infos, _) = layouts(n, module.log_n(), base2k, &cases(base2k)[0]);
+    let (a, _, key) = operands::<BE, Rg>(module, &a_infos, &key_infos);
+    let (cols, size): (usize, usize) = (key_infos.rank_out().as_usize() + 1, 3);
+    let mut a_dft: VecZnxDftOwned<C<BE>, Rg> = captured.vec_znx_dft_alloc(n, 1, a_infos.size());
+    <C<BE> as HalVecZnxDftImpl<Rg>>::vec_znx_dft_apply(
+        captured,
+        1,
+        0,
+        &mut a_dft.to_backend_mut(),
+        0,
+        &vec_znx_backend_ref::<C<BE>, Rg>(a.data()),
+        1,
+    );
+    let view = GGLWEPreparedToBackendRef::<BE, Rg>::to_backend_ref(&key);
+    let bytes: usize = <C<BE> as GGLWEProductDigitsStridedImpl<Rg>>::gglwe_product_idft_normalize_tmp_bytes(
+        captured,
+        size,
+        key_infos.size(),
+        a_infos.size(),
+        &key_infos,
+    );
+
+    type State<BE, Rg> = (Column<BE, Rg>, VecZnxDftOwned<Capturing<BE>, Rg>);
+    let fresh = || -> State<BE, Rg> {
+        (
+            vec_znx_alloc_zeroed::<BE, Rg>(n, cols, size),
+            captured.vec_znx_dft_alloc(n, cols, key_infos.size()),
+        )
+    };
+    let step = |(res, res_dft): &mut State<BE, Rg>,
+                res_k: usize,
+                witness: Option<&mut dyn GGLWEProductRoundings<C<BE>, Rg>>,
+                scratch: &mut ScratchArena<'_, BE>| {
+        <C<BE> as GGLWEProductDigitsStridedImpl<Rg>>::gglwe_product_idft_normalize(
+            captured,
+            &mut vec_znx_backend_mut::<C<BE>, Rg>(res),
+            base2k,
+            res_k,
+            0,
+            &mut res_dft.to_backend_mut(),
+            &a_dft.to_backend_ref(),
+            &captured_key(&view),
+            1,
+            &[],
+            None,
+            base2k,
+            witness,
+            &mut scratch.borrow().into_backend::<C<BE>>(),
+        );
+    };
+    let base_step = |(res, res_dft): &mut State<BE, Rg>,
+                     res_k: usize,
+                     witness: Option<&mut dyn GGLWEProductRoundings<BE, Rg>>,
+                     scratch: &mut ScratchArena<'_, BE>| {
+        BE::gglwe_product_idft_normalize(
+            module,
+            &mut vec_znx_backend_mut::<BE, Rg>(res),
+            base2k,
+            res_k,
+            0,
+            &mut retag::dft_mut(&mut res_dft.to_backend_mut()),
+            &retag::dft_ref(&a_dft.to_backend_ref()),
+            &view,
+            1,
+            &[],
+            None,
+            base2k,
+            witness,
+            scratch,
+        );
+    };
+    let snapshot = |(res, res_dft): &State<BE, Rg>| (BE::to_host_bytes(res.data()), BE::to_host_bytes(res_dft.data()));
+    let tap = |announces: bool, short: usize| Faulty::<BE, Rg> {
+        module,
+        announces,
+        short,
+        sum: None,
+        told: [0; 3],
+    };
+    let (exact, past): (usize, usize) = (size * base2k, size * base2k + 1);
+    let mut expected: State<BE, Rg> = fresh();
+    with_scratch::<BE, _>(bytes, |scratch| base_step(&mut expected, exact, None, scratch));
+
+    // The precision, on the steps of both backends, with and without a witness of the caller.
+    const PRECISION: &str = "normalize: precision exceeds the destination";
+    let mut state: State<BE, Rg> = fresh();
+    let mut asked = tap(true, 0);
+    assert_refusal(PRECISION, &mut state, snapshot, |state| {
+        capture_ring::<BE, Rg, _>(&mut asked, || {
+            with_scratch::<BE, _>(0, |scratch| step(state, past, None, scratch))
+        })
+    });
+    assert_eq!(
+        asked.told, [0; 3],
+        "a refused product step asked the tap or told it of a rounding"
+    );
+    assert_refusal(PRECISION, &mut state, snapshot, |state| {
+        with_scratch::<BE, _>(0, |scratch| step(state, past, Some(&mut Unasked), scratch))
+    });
+    for unasked in [false, true] {
+        assert_refusal(PRECISION, &mut state, snapshot, |state| {
+            with_scratch::<BE, _>(0, |scratch| {
+                let mut witness = Unasked;
+                let witness: Option<&mut dyn GGLWEProductRoundings<BE, Rg>> = if unasked { Some(&mut witness) } else { None };
+                base_step(state, past, witness, scratch)
+            })
+        });
+    }
+    // One byte below its query, a valid call asks nothing either.
+    if bytes > 0 {
+        let mut asked = tap(true, 0);
+        assert_refuses_before_scratch::<BE>(
+            bytes - 1,
+            "gglwe_product_idft_normalize: scratch below its query",
+            |scratch| capture_ring::<BE, Rg, _>(&mut asked, || step(&mut state, exact, None, scratch)),
+        );
+        assert_eq!(asked.told, [0; 3]);
+    }
+
+    // The witness of the tap: the product is computed by then, and the output is not written.
+    let output = |(res, _): &State<BE, Rg>| BE::to_host_bytes(res.data());
+    for (announces, short, message) in [
+        (
+            true,
+            1,
+            "vec_znx_idft_normalize: the witness has another limb count than the source",
+        ),
+        (false, 0, "a tap takes the witness of a rounding it does not announce"),
+    ] {
+        let mut state: State<BE, Rg> = fresh();
+        let mut tap = tap(announces, short);
+        assert_refusal(message, &mut state, output, |state| {
+            capture_ring::<BE, Rg, _>(&mut tap, || {
+                with_scratch::<BE, _>(bytes, |scratch| step(state, exact, None, scratch))
+            })
+        });
+        assert_eq!(tap.told, [1, 1, 0], "a tap is told once that its rounding was refused");
+        tap.announces = true;
+        capture_ring::<BE, Rg, _>(&mut tap, || {
+            with_scratch::<BE, _>(bytes, |scratch| step(&mut state, exact, None, scratch))
+        });
+        assert_eq!(tap.told, [1 + cols, 1, cols]);
+        assert!(
+            output(&state) == output(&expected),
+            "a product step retried under its tap is not the step"
+        );
+    }
+}
+
+/// Registers captured encryption, key switching and the refusals of its product step on both rings at the given
+/// degree and radix.
 #[macro_export]
 macro_rules! core_capture_test_suite {
     ($($(#[$attr:meta])* $name:ident: $be:ty, n = $n:expr, base2k = $base2k:expr;)+) => {$(
@@ -481,8 +693,12 @@ macro_rules! core_capture_test_suite {
             let module = Module::<$be>::new($n as u64);
             $crate::test_suite::capture::test_glwe_keyswitch_captured::<$be, Standard>(&module, $base2k);
             $crate::test_suite::capture::test_glwe_encrypt_sk_captured::<$be, Standard>(&module, $base2k);
+            $crate::test_suite::capture::test_gglwe_product_idft_normalize_captured_refusals::<$be, Standard>(&module, $base2k);
             $crate::test_suite::capture::test_glwe_keyswitch_captured::<$be, ConjugateInvariant>(&module, $base2k);
             $crate::test_suite::capture::test_glwe_encrypt_sk_captured::<$be, ConjugateInvariant>(&module, $base2k);
+            $crate::test_suite::capture::test_gglwe_product_idft_normalize_captured_refusals::<$be, ConjugateInvariant>(
+                &module, $base2k,
+            );
         }
     )+};
 }

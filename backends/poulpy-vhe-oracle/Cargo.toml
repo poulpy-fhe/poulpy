@@ -17,7 +17,8 @@ poulpy-vhe = {workspace = true}
 
 [dev-dependencies]
 poulpy-vhe = {workspace = true, features = ["test-utils"]}
-poulpy-cpu-portable = {workspace = true, features = ["enable-poseidon2"]}
+poulpy-core = {workspace = true, features = ["vhe"]}
+poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-poseidon2"]}
 
 [lib]
 doctest = false

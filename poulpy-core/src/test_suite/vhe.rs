@@ -1,4 +1,4 @@
-//! Tests of the traces a run of an operation of the crate leaves for its proof.
+//! Tests of the traces a run of an operation of the crate leaves for its proof, and of those proofs ([`proof`]).
 
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
@@ -23,6 +23,8 @@ use crate::{
     vhe::glwe_keyswitch_circuit,
 };
 
+pub mod proof;
+
 /// The bytes of column `col` of `a`, on the host.
 fn column<BE: CaptureBase<Rg>, Rg: Ring>(module: &Module<BE>, a: &VecZnxBackendRef<'_, BE, Rg>, col: usize) -> Vec<u8> {
     let mut res: Column<BE, Rg> = vec_znx_alloc_zeroed::<BE, Rg>(a.n(), 1, a.size());
@@ -38,7 +40,8 @@ fn column<BE: CaptureBase<Rg>, Rg: Ring>(module: &Module<BE>, a: &VecZnxBackendR
 /// writes the ciphertext the key switch of `BE` writes. A trace of sums holds, per column of the output, a sum
 /// that normalizes to it. A trace of carries holds the carry `vec_znx_big_normalize` writes of that sum, at
 /// the layouts the circuit gives, on a backend whose normalization writes it and on one that derives it. A trace
-/// of values keeps nothing of a key switch, whose products write its output.
+/// of values keeps nothing of a key switch, whose products write its output. A trace of the last column alone, the
+/// other roundings of the run outside its circuit, keeps of that column what the full trace keeps.
 ///
 /// The operands are filled through the backend, so a device backend runs the suite.
 pub fn test_glwe_keyswitch_traced<BE, Rg: Ring>(module: &Module<BE>, base2k: usize)
@@ -51,7 +54,7 @@ where
     for case in cases(base2k) {
         let (a_infos, res_infos, key_infos, read) = layouts(module.n(), module.log_n(), base2k, &case);
         let view_infos: GGLWELayout = key_infos.at_k_digit(read).unwrap();
-        let (a, key_prepared) = operands::<BE, Rg>(module, &a_infos, &key_infos);
+        let (a, _, key_prepared) = operands::<BE, Rg>(module, &a_infos, &key_infos);
         let view = key_prepared.with_k_digit(read).unwrap();
         let cols: usize = case.ranks[1] + 1;
 
@@ -65,10 +68,10 @@ where
         let products: Vec<usize> = circuit.products();
         assert_eq!(products.len(), cols);
         let rounds: Vec<Option<usize>> = (0..cols).map(Some).collect();
-        let traces: [Trace<BE, Rg>; 3] = [Rounding::Sum, Rounding::Carry, Rounding::Values].map(|kept| {
-            let mut trace: Trace<BE, Rg> = Trace::alloc(module, &circuit, kept);
+        let traced = |circuit: &Circuit<Rg>, rounds: &[Option<usize>], kept: Rounding| {
+            let mut trace: Trace<BE, Rg> = Trace::alloc(module, circuit, kept);
             let mut res: Ct<BE, Rg> = module.glwe_alloc_from_infos(&res_infos);
-            trace_run(module, &mut trace, &rounds, |captured| {
+            trace_run(module, &mut trace, rounds, |captured| {
                 let mut scratch: ScratchOwned<BE> =
                     ScratchOwned::alloc(captured.glwe_keyswitch_tmp_bytes(&res_infos, &a_infos, &view_infos));
                 captured.glwe_keyswitch(
@@ -83,9 +86,34 @@ where
                 "a traced key switch is not the key switch, in a trace that keeps {kept:?}"
             );
             trace
-        });
-        let [summed, carried, valued] = &traces;
+        };
+        let kept = [Rounding::Sum, Rounding::Carry, Rounding::Values];
+        let [summed, carried, valued] = &kept.map(|kept| traced(&circuit, &rounds, kept));
         assert!(summed.carry(0).is_none() && carried.sum(0).is_none());
+        // The circuit without the products of the other columns, whose roundings the run still makes.
+        let last: usize = cols - 1;
+        let nodes = circuit.nodes().iter().enumerate();
+        let alone: Circuit<Rg> = Circuit::new(
+            circuit.values().to_vec(),
+            circuit.operands().to_vec(),
+            nodes
+                .filter(|(node, _)| !products[..last].contains(node))
+                .map(|(_, node)| node.clone())
+                .collect(),
+        );
+        let rounds_alone: Vec<Option<usize>> = (0..cols).map(|col| (col == last).then_some(0)).collect();
+        let [summed_alone, carried_alone, _] = &kept.map(|kept| traced(&alone, &rounds_alone, kept));
+        let [full, partial] = [(carried, last), (carried_alone, 0)].map(|(trace, product)| {
+            let (quotient, remainder) = trace.carry(product).expect("a trace that keeps carries has them");
+            (
+                column(module, &quotient, 0),
+                remainder.map(|remainder| column(module, &remainder, 0)),
+            )
+        });
+        assert!(
+            full == partial,
+            "the carry of a column depends on the columns a trace leaves out"
+        );
         assert!(valued.sum(0).is_none() && (0..cols).all(|col| valued.carry(col).is_none() && valued.output(col).is_none()));
 
         let output = vec_znx_backend_ref::<BE, Rg>(plain.data());
@@ -107,25 +135,28 @@ where
                     ),
                 ));
 
-            // The sum of the column normalizes to it.
-            let mut rounded: Column<BE, Rg> = vec_znx_alloc_zeroed::<BE, Rg>(n, 1, plain.data().size());
-            BE::vec_znx_big_normalize(
-                module,
-                &mut vec_znx_backend_mut::<BE, Rg>(&mut rounded),
-                res_base2k,
-                res_k,
-                0,
-                0,
-                &sums,
-                sum_base2k,
-                0,
-                None,
-                &mut scratch.borrow(),
-            );
-            assert!(
-                bytes::<BE, Rg>(&rounded) == column(module, &output, col),
-                "column {col}: the sum a trace keeps is not the one the key switch rounds"
-            );
+            // The sum of the column normalizes to it, in the trace of that column alone too.
+            let sum_alone = (col == last).then(|| summed_alone.sum(0).expect("a trace that keeps sums has them"));
+            for sums in [Some(&sums), sum_alone.as_ref()].into_iter().flatten() {
+                let mut rounded: Column<BE, Rg> = vec_znx_alloc_zeroed::<BE, Rg>(n, 1, plain.data().size());
+                BE::vec_znx_big_normalize(
+                    module,
+                    &mut vec_znx_backend_mut::<BE, Rg>(&mut rounded),
+                    res_base2k,
+                    res_k,
+                    0,
+                    0,
+                    sums,
+                    sum_base2k,
+                    0,
+                    None,
+                    &mut scratch.borrow(),
+                );
+                assert!(
+                    bytes::<BE, Rg>(&rounded) == column(module, &output, col),
+                    "column {col}: the sum a trace keeps is not the one the key switch rounds"
+                );
+            }
 
             // The carry of the column is the one of that sum.
             let mut res: Column<BE, Rg> = vec_znx_alloc_zeroed::<BE, Rg>(n, 1, plain.data().size());

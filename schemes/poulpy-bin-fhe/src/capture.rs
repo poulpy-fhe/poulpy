@@ -33,16 +33,14 @@ impl<B: BlindRotationDeclare + 'static> BlindRotationDeclare for Capturing<B> {
     }
 }
 
+/// Reports the switch the base accepted, whatever the dimension of its input: the mask of an LWE sample wider than the
+/// module takes one column per `n` coefficients.
 impl<B: Backend<ZnxWord = i64> + 'static> SwitchObserver for Capturing<B> {
     fn observe_switch<L: LWEToBackendRef<Self> + LWEInfos>(module: &Module<Self>, modulus: usize, res: &[i64], lwe: &L) {
         let n = module.n();
         let radix = lwe.base2k().as_usize();
-        assert!(
-            lwe.n().as_usize() <= n && (1..=62).contains(&radix),
-            "unsupported switch layout"
-        );
         let bits = modulus.ilog2() as usize;
-        let precision = radix.checked_mul(lwe.size()).expect("switch precision overflow");
+        let precision = radix * lwe.size();
         let extended = modulus > 2 * n;
         if precision > bits || extended {
             blind_rotation_switch_unit(module, radix);
@@ -52,7 +50,7 @@ impl<B: Backend<ZnxWord = i64> + 'static> SwitchObserver for Capturing<B> {
         }
         report::<B, Standard, _>(|tap| {
             let event = ColumnEvent::Limbs { base2k: bits };
-            for digits in [&res[..1], &res[1..]] {
+            for digits in std::iter::once(&res[..1]).chain(res[1..].chunks(n)) {
                 tap.host_column(module.reinterpret(), event, n, &|i| {
                     let digit = digits.get(i).copied().unwrap_or(0);
                     if digit >= (modulus / 2) as i64 {

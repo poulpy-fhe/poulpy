@@ -9,8 +9,8 @@
 //! - the gadget product is its reference too, but for two steps, which are those of `BE`: the interleaved-digit
 //!   product, which stays in the transform domain and reports nothing, and the product fused with its inverse
 //!   transform and normalization, `gglwe_product_idft_normalize` without addends in the transform domain, which
-//!   is reported as the normalizations it replaces. When the tap takes a witness of them, the step of `BE` is
-//!   handed a witness that asks the tap for each of its roundings. A fused kernel of `BE` for that step, on a
+//!   is reported as the normalizations it replaces: under a tap, the step of `BE` is handed a witness that asks the
+//!   tap for each of its roundings, whatever it takes of the others. A fused kernel of `BE` for that step, on a
 //!   device or not, is the one a captured run takes.
 //!
 //! The run writes the bits `BE` writes, since every family of `BE` reproduces its reference bit for bit.
@@ -22,12 +22,15 @@ use std::{
 
 use poulpy_hal::{
     layouts::{
-        Backend, Module, Ring, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut,
-        VecZnxDftBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_mut,
+        Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+        VmpPMatBackendRef,
     },
-    oep::{HalCnvImpl, HalMatZnxImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalSvpImpl, HalVecZnxCIImpl, HalVecZnxMonomialImpl},
+    oep::{
+        HalCnvImpl, HalMatZnxImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalSvpImpl, HalVecZnxCIImpl, HalVecZnxMonomialImpl,
+        check_rounding_parameters,
+    },
 };
-use poulpy_vhe::capture::{Capturing, ColumnEvent, RoundingShape, TapWitness, report, retag};
+use poulpy_vhe::capture::{Capturing, RoundingShape, report, report_rounding, retag};
 
 use crate::{
     ComponentNoise,
@@ -55,22 +58,7 @@ struct TappedRoundings<'a, B: Backend> {
 
 impl<B: Backend + 'static, Rg: Ring> GGLWEProductRoundings<B, Rg> for TappedRoundings<'_, B> {
     fn round(&mut self, res: &mut VecZnxBackendMut<'_, B, Rg>, col: usize, round: &mut GGLWEProductRound<'_, B, Rg>) {
-        let reported: Option<()> = report::<B, Rg, _>(|tap| {
-            match tap.witness(self.module, &self.rounding) {
-                Some(TapWitness::Sum(sum, sum_col)) => round(res, Some(RoundingWitness::Sum(sum, sum_col)), None),
-                Some(TapWitness::Carry(carry, arena)) => round(res, Some(RoundingWitness::Carry(carry)), Some(arena)),
-                None => round(res, None, None),
-            }
-            tap.column(
-                self.module,
-                ColumnEvent::Round(self.rounding),
-                &vec_znx_backend_ref_from_mut::<B, Rg>(res),
-                col,
-            );
-        });
-        if reported.is_none() {
-            round(res, None, None);
-        }
+        report_rounding(self.module, &self.rounding, res, col, round);
     }
 }
 
@@ -282,13 +270,14 @@ unsafe impl<B: CaptureBase<Rg>, Rg: Ring> GGLWEProductDigitsStridedImpl<Rg> for 
         ))
     }
 
-    /// The step of `B`, then reported as the normalizations of its columns in order: what the reference of the
-    /// step reports, one `vec_znx_idft_normalize` per column.
+    /// The step of `B`, reported as the normalizations of its columns in order: what the reference of the step
+    /// reports, one `vec_znx_idft_normalize` per column.
     ///
-    /// Under a tap that takes a witness of a rounding to come, the step of `B` is handed a witness that asks the
-    /// tap for each column as it is rounded, and reports it. A step with addends in the transform domain is the
-    /// reference, which rounds through the kernel of this backend, each column asked for its own. A caller that
-    /// takes the witnesses itself has the reference of the step too, each rounding run through its witness.
+    /// Under a tap, the step of `B` is handed a witness that asks the tap for each column as it is rounded, and
+    /// reports it: a tap may take the witness of one column and not of the next. A step with addends in the
+    /// transform domain is the reference, which rounds through the kernel of this backend, each column asked for
+    /// its own. A caller that takes the witnesses itself has the reference of the step too, each rounding run
+    /// through its witness.
     fn gglwe_product_idft_normalize(
         module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -306,6 +295,7 @@ unsafe impl<B: CaptureBase<Rg>, Rg: Ring> GGLWEProductDigitsStridedImpl<Rg> for 
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         assert_gglwe_product_idft_normalize("gglwe_product_idft_normalize", res, res_dft, a, key, addends, body);
+        check_rounding_parameters::<B>(res.size(), res_base2k, res_k, a_base2k, false);
         assert!(
             scratch.available()
                 >= <Self as GGLWEProductDigitsStridedImpl<Rg>>::gglwe_product_idft_normalize_tmp_bytes(
@@ -339,9 +329,8 @@ unsafe impl<B: CaptureBase<Rg>, Rg: Ring> GGLWEProductDigitsStridedImpl<Rg> for 
             idft: true,
         };
         let module: &Module<B> = module.reinterpret::<B>();
-        let cols: usize = res_dft.cols();
-        let mut roundings =
-            (report::<B, Rg, _>(|tap| tap.witnesses()) == Some(true)).then_some(TappedRoundings { module, rounding });
+        // The tap announces what it takes rounding by rounding, so any installed tap is asked.
+        let mut roundings = report::<B, Rg, _>(|_| TappedRoundings { module, rounding });
         B::gglwe_product_idft_normalize(
             module,
             res,
@@ -358,18 +347,6 @@ unsafe impl<B: CaptureBase<Rg>, Rg: Ring> GGLWEProductDigitsStridedImpl<Rg> for 
             roundings.as_mut().map(|w| w as &mut dyn GGLWEProductRoundings<B, Rg>),
             &mut scratch.borrow().into_backend::<B>(),
         );
-        if roundings.is_none() {
-            for col in 0..cols {
-                report::<B, Rg, _>(|tap| {
-                    tap.column(
-                        module,
-                        ColumnEvent::Round(rounding),
-                        &vec_znx_backend_ref_from_mut::<B, Rg>(res),
-                        col,
-                    )
-                });
-            }
-        }
     }
 }
 

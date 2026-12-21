@@ -173,6 +173,19 @@ mod vhe {
         }
     }
 
+    /// The refusals of the product step, at the degrees of
+    /// [`glwe_keyswitch_captured_and_traced`]: by its reference and by the fused step of the device.
+    #[test]
+    fn gglwe_product_idft_normalize_captured_refusals() {
+        use poulpy_core::test_suite::capture::test_gglwe_product_idft_normalize_captured_refusals as refusals;
+
+        for log_n in [8, 14] {
+            let module = Module::<Gpu>::new(1 << log_n);
+            refusals::<Gpu, Standard>(&module, 50);
+            refusals::<Gpu, ConjugateInvariant>(&module, 50);
+        }
+    }
+
     /// The launches and the device allocations of a key switch of rank 1 at degree `2^14`: plain, then under a trace
     /// that keeps values, carries and sums.
     fn traced_launches<BE>() -> [(u64, u64); 4]

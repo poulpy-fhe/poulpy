@@ -200,7 +200,7 @@
 
 ### `poulpy-vhe`
 
-- `capture::retag` exposes borrowed DFT and prepared operand views for adapters that run on `Capturing<B>`. The views share the original backend storage.
+- `capture::retag` exposes borrowed DFT and prepared operand views for adapters that run on `Capturing<B>`. The views share the original backend storage. `capture::report_rounding` runs one rounding of a fused step under the installed tap, as the kernels of `Capturing<B>` run theirs.
 - New crate `poulpy-vhe` at the root, for verifiable homomorphic encryption. Its only Poulpy dependency is `poulpy-hal`, with `capture` enabled. Verification and replay bindings return `VHEError`. Replay plan preparation returns `ReplayPlanError`. Other caller contract violations panic. The root README, `docs/README.md`, the getting-started guide and the layering contract list the crate.
 - The unreleased `VHEProofImpl` splits into `VHECommitImpl`, `VHESessionFeedImpl` and `VHEVerifyImpl`. Public handle calls stay the same. `ProverSession::record_feed` sequences recording and block completion. `oep::vhe_verify_preflight` performs the shared checks before payload verification.
 - `Circuit::product_slots` relates slots, nodes and optional outputs in statement order. `ReplayPlan::prepare` and `prepare_for_block` check a schedule before allocation. Each `CheckedReplayPlan` can allocate independent traces that refill with `Trace::replay`.
@@ -212,7 +212,7 @@
 - Logical product capture uses offset zero in all three retention modes and accepts shifts already applied to the limbs. Raw replay checks the signed offset against every term.
 - Derivation requires the HAL numeric bounds on automatic reads. The manual replay list can also name narrow normalization and digit outputs so callers can supply them when their inputs exceed those bounds.
 - `Proof` and `Anchor` implement `WriterTo` and `ReaderFrom` of `poulpy-hal`. Every header field, the claims and the tags of a proof included, precedes the payload, and a refused read leaves the receiver unchanged.
-- The unpublished `poulpy-vhe-oracle` crate provides three transparent proof systems for tests. `VHEOracle`, `VHEOracle<Sums>` and `VHEOracle<Carries>` reveal private values and verify circuits using `poulpy-cpu-oracle`. The crate runs `vhe_backend_test_suite!` and `vhe_backend_transfer_test_suite!` on `FFT64Portable` and `NTT4x30Portable` on both rings, and repeats noise tests under Poseidon2.
+- The unpublished `poulpy-vhe-oracle` crate provides three transparent proof systems for tests. `VHEOracle`, `VHEOracle<Sums>` and `VHEOracle<Carries>` reveal private values and verify circuits using `poulpy-cpu-oracle`. The crate runs `vhe_backend_test_suite!` and `vhe_backend_transfer_test_suite!` on `FFT64Portable` and `NTT4x30Portable` on both rings, repeats noise tests under Poseidon2, and runs `core_vhe_test_suite!` of `poulpy-core`.
 - `CircuitChain::last_taken` and `MixedChain::last_taken` give the last reader of each wired column of a block. The proof oracle uses this to release columns as it verifies the chain.
 - `CircuitTerm::rotation` resolves a term's monomial exponent from its selected digits, for proof systems and test fixtures.
 - Every proof system checks the masks of the blocks with coins through `oep::vhe_verify_masks_host`, sized by `oep::vhe_verify_masks_host_tmp_bytes`, before it reads the payload of a proof. A block with coins needs a ChaCha8 mask source only when it has masks.
@@ -253,7 +253,7 @@
 
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Enable `capture` to run reference compositions on `Capturing<B>`. The wrapper borrows the base backend's operands and preserves its interleaved product and eligible fused normalization steps.
-- Enable `vhe` for [circuits and proof operands](docs/guides/verifiable-encryption.md#core-operations) for GLWE encryption, key switching and evaluation key generation. This feature enables `capture`.
+- Enable `vhe` for [circuits and proof operands](docs/guides/verifiable-encryption.md#core-operations) for GLWE encryption, key switching and evaluation key generation. This feature enables `capture`. `core_vhe_test_suite!` registers the proof and the verification of each of them for a proof system.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.
 - **Behaviour:** Ordinary and compressed GGSW encryption reuse a row transform across mask columns. Refresh both scratch queries for ranks above one.
 - `impl_encryption_reference_full!(@other BE, Rg)` selects the reference methods for a backend that supplies ordinary secret-key GLWE encryption, encryption with an existing mask, encryption of zero and their queries. `EncryptionImpl` no longer requires `GLWENormalizeImpl`.
@@ -328,7 +328,7 @@
 
 ### `poulpy-bin-fhe`
 
-- `capture` selects reference compositions on the capturing backend and reports the numeric CGGI switch and its public unit column when needed.
+- `capture` selects reference compositions on the capturing backend and reports the numeric CGGI switch and its public unit column when needed. The mask of an LWE sample of more coefficients than the module takes one column per `N` of them.
 - **Breaking:** Add `oep::BlindRotationDeclare` for secret projections and monomials. `impl_blind_rotation_reference_full!` selects the no-op defaults. Backends selecting key families individually implement the trait themselves (`impl BlindRotationDeclare for B {}`).
   Both key-encryption reference implementations and the `test_blind_rotation_key_lifecycle` suite now require `Module<BE>: VecZnxSwitchRing<BE>`. Refresh ordinary, compressed and enclosing setup scratch queries. The projection uses a reusable backend scalar and the operation wipes its scratch budget on return or unwind.
 - **Breaking:** Generic callers of `FheUint::encrypt_sk`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` must pass the module directly or add `M: Borrow<Module<BE>>` to their module wrapper bounds.
