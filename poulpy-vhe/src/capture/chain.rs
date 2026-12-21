@@ -185,7 +185,7 @@ macro_rules! route {
                 };
                 TraceTap::resume(self.module, t, &self.plan.plans[i]).into_witness(shape)
             }
-            // Called while a refusal unwinds: a step or ring off the plan was refused before any request.
+            // Called while a refusal unwinds, so it must not panic: a step or ring off the plan left no request to forget.
             fn refused(&mut self, m: &Module<BE>, shape: &RoundingShape) {
                 if let Some(&i) = self.plan.order.get(self.position)
                     && let ByRing::$variant(t) = &mut self.traces[i]

@@ -51,7 +51,7 @@ pub(super) fn check_sample<Rg: Ring>(c: &Circuit<Rg>, i: usize, shape: (usize, u
         (v.layout.n, v.layout.size) == shape
             && v.layout.base2k == base2k
             && matches!(v.kind, CircuitValueKind::Sampled { k: bits, eta: a, .. } if bits == k && a == eta),
-        "wrong replay sample"
+        "wrong sample"
     );
 }
 
@@ -64,7 +64,7 @@ pub(super) fn check_product<Rg: Ring>(c: &Circuit<Rg>, i: usize, kept: Rounding,
                 let l = c.values()[v].layout;
                 l.n == s.n && l.size == s.res_size && l.base2k == s.res_base2k
             }),
-        "wrong replay rounding target"
+        "wrong rounding target"
     );
     let (base2k, extent) = c.accumulator_extent(i).expect("missing product accumulator");
     let b = base2k as i64;
@@ -78,11 +78,11 @@ pub(super) fn check_product<Rg: Ring>(c: &Circuit<Rg>, i: usize, kept: Rounding,
                 let logical = t.factors.len() as i128 - 1 - i128::from(t.shift.div_euclid(b));
                 offset + logical.max(0) >= 0 && t.shift.rem_euclid(b) == s.res_offset.rem_euclid(b)
             })),
-        "wrong raw replay accumulator"
+        "wrong raw accumulator"
     );
     if kept == Rounding::Carry {
-        let q = c.quotient(i).expect("missing replay quotient");
-        assert!(q.n == s.n && q.base2k == s.res_base2k, "wrong replay quotient layout");
+        let q = c.quotient(i).expect("missing product quotient");
+        assert!(q.n == s.n && q.base2k == s.res_base2k, "wrong quotient layout");
     }
 }
 
@@ -214,7 +214,7 @@ impl ReplayPlan {
                                     l.n == e.n && l.size == e.size && l.base2k == s.res_base2k
                                 })
                                 && compatible,
-                            "wrong replay rounding target"
+                            "wrong rounding target"
                         );
                         assert!(previous.is_none_or(|j| j < i), "misordered replay roundings");
                         previous = Some(i);
@@ -222,7 +222,7 @@ impl ReplayPlan {
                 }
                 ColumnEvent::Sample { base2k, k, eta } => {
                     let i = sample.next().expect("unexpected replay sample");
-                    assert!(e.value.is_none_or(|j| i == j), "wrong replay sample");
+                    assert!(e.value.is_none_or(|j| i == j), "wrong sample");
                     check_sample(c, i, (e.n, e.size), base2k, k, eta);
                 }
                 ColumnEvent::Uniform { .. } | ColumnEvent::Encoded { .. } => {

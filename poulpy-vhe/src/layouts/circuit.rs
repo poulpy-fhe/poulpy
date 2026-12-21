@@ -131,6 +131,7 @@ pub struct CircuitLimbs {
 /// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitFactor {
+    /// The value read, by its index among the values of the circuit.
     pub value: usize,
     /// Galois element of the automorphism the value is read through, `1` for the value itself.
     pub galois: i64,
@@ -145,7 +146,7 @@ pub struct CircuitFactor {
 
 impl CircuitFactor {
     /// Whether this factor reads a constant polynomial at the given source layout.
-    pub fn is_scalar(&self, source: &CircuitValueLayout) -> bool {
+    pub(crate) fn is_scalar(&self, source: &CircuitValueLayout) -> bool {
         self.coeff.is_some() || source.n == 1
     }
 
@@ -437,6 +438,8 @@ impl<Rg: Ring> Circuit<Rg> {
     /// - only an exact limb output can have no terms. Each term has one or two factors with an odd Galois element.
     /// - a factor reads limbs its value has, at least one, and a coefficient below the degree, through no
     ///   automorphism;
+    /// - a factor's `rotate_by`, in the standard ring only, names an internal value of one limb that an earlier node
+    ///   writes with `Value` at `k = base2k`, and a coefficient below its degree;
     /// - a term has a monomial only in the standard ring;
     /// - source degrees divide the evaluation degree and the values a node reads share one radix;
     /// - a node reads only inputs and outputs of earlier nodes, and writes a value no other node writes;
@@ -853,6 +856,7 @@ impl<Rg: Ring> Circuit<Rg> {
         shared
     }
 
+    /// The nodes, in the order they are evaluated.
     pub fn nodes(&self) -> &[CircuitNode] {
         &self.nodes
     }

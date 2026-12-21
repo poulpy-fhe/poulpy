@@ -389,6 +389,7 @@ pub trait Tap<B: Backend, Rg: Ring> {
 
     /// What the tap takes of the normalization of a sum on wide words that is about to run, beside its output:
     /// the sum or the carry of its rounding, into columns of its own that the kernel of `B` writes, or nothing.
+    /// A capturing rounding asks only once the call passes the shared normalization check of HAL.
     /// A successful rounding reports [`ColumnEvent::Round`] through [`Self::column`], which by default calls
     /// [`Self::rounded`]. A refusal reports [`Self::refused`] instead.
     ///

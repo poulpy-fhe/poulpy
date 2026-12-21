@@ -216,6 +216,39 @@ impl VecZnxShape {
     }
 }
 
+// A shape describes a view without its storage, so checks on view geometry accept either.
+impl ZnxInfos for VecZnxShape {
+    fn n(&self) -> usize {
+        self.n
+    }
+
+    fn size(&self) -> usize {
+        self.size
+    }
+
+    fn poly_count(&self) -> usize {
+        crate::layouts::checked_product(&[self.cols, self.size], "polynomial count")
+    }
+}
+
+impl VecZnxInfos for VecZnxShape {
+    fn cols(&self) -> usize {
+        self.cols
+    }
+    fn n_full(&self) -> usize {
+        self.n_full
+    }
+    fn coeff_offset(&self) -> usize {
+        self.coeff_offset
+    }
+    fn limb_offset(&self) -> usize {
+        self.limb_offset
+    }
+    fn limb_step(&self) -> usize {
+        self.limb_step
+    }
+}
+
 /// A vector of polynomials of the ring `Rg` with limb-decomposed
 /// (base-2^k) representation.
 ///

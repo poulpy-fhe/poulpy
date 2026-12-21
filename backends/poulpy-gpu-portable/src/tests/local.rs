@@ -2650,6 +2650,41 @@ fn right_prepare_embeds_across_two_launches() {
     test_convolution_embed_right_prepare::<_, ConjugateInvariant>(&params, &module);
 }
 
+/// The right prepare refuses an input degree that does not embed with the shared message of `poulpy-hal`, before
+/// it writes its destination.
+#[test]
+fn test_cnv_pvec_right_prepare_refuses_non_embedding_degree() {
+    let module = &*MODULE;
+    let mut seed = 11;
+    let mut res = module.cnv_pvec_right_alloc(N, 1, 2, PrepareHint::Reuse);
+    module.cnv_pvec_right_prepare(
+        &mut poulpy_hal::layouts::CnvPVecRToBackendMut::to_backend_mut(&mut res),
+        &vec_znx_backend_ref::<Gpu, Standard>(&vector::<Standard>(N, 1, 2, &mut seed)),
+        &mut ScratchOwned::<Gpu>::alloc(<Module<Gpu> as CnvOps<Gpu>>::cnv_pvec_right_prepare_tmp_bytes(module, 2, 2)).arena(),
+    );
+    let before = Gpu::to_host_bytes(res.data());
+    for a_n in [2 * N, 3 * N / 4] {
+        let a = vector::<Standard>(a_n, 1, 2, &mut seed);
+        let refusal = catch_unwind(AssertUnwindSafe(|| {
+            module.cnv_pvec_right_prepare(
+                &mut poulpy_hal::layouts::CnvPVecRToBackendMut::to_backend_mut(&mut res),
+                &vec_znx_backend_ref::<Gpu, Standard>(&a),
+                &mut ScratchOwned::<Gpu>::alloc(<Module<Gpu> as CnvOps<Gpu>>::cnv_pvec_right_prepare_tmp_bytes(module, 2, 2))
+                    .arena(),
+            )
+        }))
+        .expect_err("cnv_pvec_right_prepare accepted a degree that does not embed");
+        assert_eq!(
+            (a_n, refusal_message(refusal).as_str()),
+            (a_n, "operand degree does not embed into the result degree")
+        );
+        assert!(
+            Gpu::to_host_bytes(res.data()) == before,
+            "a refused right prepare wrote its destination"
+        );
+    }
+}
+
 /// An empty result still refuses an operand column out of range, with storage and no limbs or with no storage.
 #[test]
 fn empty_results_refuse_operand_columns_out_of_range() {

@@ -25,6 +25,9 @@ use crate::{
 
 /// Instantiates a [`Prover`](crate::layouts::Prover).
 ///
+/// The method is `prover_new` rather than `new` because one family, [`VHEHandleImpl`](crate::oep::VHEHandleImpl),
+/// holds the constructors of both handles and of the arena, and each keeps one stem through the layers.
+///
 /// ```text
 /// op         Prover::<P>::new(params)
 /// class      support
@@ -38,7 +41,7 @@ pub trait ProverNew<P: ProverBackend> {
     fn prover_new(params: &P::Params) -> Self;
 }
 
-/// Instantiates a [`Verifier`](crate::layouts::Verifier).
+/// Instantiates a [`Verifier`](crate::layouts::Verifier). Its method is named as [`ProverNew`] states.
 ///
 /// ```text
 /// op         Verifier::<P>::new(params)
@@ -53,7 +56,7 @@ pub trait VerifierNew<P: ProverBackend> {
     fn verifier_new(params: &P::Params) -> Self;
 }
 
-/// Allocation of a [`ProofArena`].
+/// Allocation of a [`ProofArena`]. Its method is named as [`ProverNew`] states.
 ///
 /// ```text
 /// op         ProofArena::<P>::alloc(bytes)
@@ -70,6 +73,9 @@ pub trait ProofArenaAlloc<P: ProverBackend> {
 
 /// Preparation of a circuit for proving.
 ///
+/// It returns the prepared circuit by value, with no destination and no factory: what a proof system precomputes
+/// from a circuit has no size a caller can query before preparing it, and a circuit is prepared once.
+///
 /// ```text
 /// op         vhe_prover_circuit_prepare(circuit)
 /// class      support
@@ -83,7 +89,7 @@ pub trait VHEProverCircuitPrepare<P: ProverBackend, Rg: Ring = Standard> {
     fn vhe_prover_circuit_prepare(&self, circuit: &Circuit<Rg>) -> ProverCircuitPrepared<P, Rg>;
 }
 
-/// Preparation of a circuit for verifying.
+/// Preparation of a circuit for verifying, by value as [`VHEProverCircuitPrepare`] states.
 ///
 /// ```text
 /// op         vhe_verifier_circuit_prepare(circuit)
@@ -147,9 +153,10 @@ pub trait VHECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: VHEComm
     ///
     /// # Panics
     ///
-    /// Before any write, on operands [`assert_commit_operands`](crate::oep::assert_commit_operands) refuses, on a
-    /// column [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or when a committed column exceeds
-    /// the module degree or the scratch or the arena does not suffice.
+    /// Before any write, in this order: on operands [`assert_commit_operands`](crate::oep::assert_commit_operands)
+    /// refuses, when a committed column exceeds the module degree, on a column
+    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or when the scratch or the arena does not
+    /// suffice.
     #[allow(clippy::too_many_arguments)]
     fn vhe_commit(
         &self,
@@ -183,7 +190,7 @@ pub trait VHECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: VHEComm
 /// definition Ok(()) when a is an anchor of the proof system to columns of layouts `layouts`, each of law, as AnchorLaw states it: in the support of a distribution and at its Hamming weight when it fixes one, or canonical
 /// domain     a: any anchor, trusted or not; law, layouts: the law and the nonempty list of layouts the verifier expects, those of the operand the anchor stands for; a distribution has a law at the degree of the layouts, which then have one limb
 /// requires   arena.bytes() >= vhe_anchor_verify_arena_bytes(layouts)
-/// ensures    never panics on the content of a; errors in the order of anchor_header_check, Err(System) for an anchor of another proof system then Err(Anchor) for one of another law or of other layouts, then, as the proof system reads the payload, Err(Malformed) for bytes it cannot read or Err(Rejected) for bytes that do not show the law, whichever it meets first; it does not state whose columns a commits to
+/// ensures    never panics on the content of a; errors in the order of anchor_header_check, Err(System) for an anchor of another proof system then Err(Anchor) for one of another law or of other layouts, then, as the proof system reads the payload, Err(Malformed) for bytes it cannot read or Err(Rejected) for bytes that do not show the law, whichever it meets first; an anchor whose digest is not the one the proof system computes from its other fields (Anchor::digest), or whose payload has bytes past those the proof system reads, is refused with Err(Malformed) or Err(Rejected); it does not state whose columns a commits to
 /// test       test_vhe_verify_encryption, test_vhe_verify_anchored_keys, test_vhe_verify_refusals, test_vhe_session_operand_refusals
 /// ```
 pub trait VHEAnchorVerify<P: ProverBackend> {
@@ -203,8 +210,8 @@ pub trait VHEAnchorVerify<P: ProverBackend> {
     ///
     /// # Panics
     ///
-    /// On a law and layouts [`assert_anchor_law`](crate::oep::assert_anchor_law) refuses, or when the arena
-    /// does not suffice for `layouts`: they are the verifier's own input.
+    /// In this order, on a law and layouts [`assert_anchor_law`](crate::oep::assert_anchor_law) refuses, or when the
+    /// arena does not suffice for `layouts`: they are the verifier's own input.
     fn vhe_anchor_verify(
         &self,
         law: AnchorLaw,
@@ -267,8 +274,8 @@ pub trait VHESession<P: ProverBackend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write, on operands [`assert_session_operands`](crate::oep::assert_session_operands) refuses, a
-    /// chain with a secret input on a proof system that is not zero-knowledge
+    /// Before any write, in this order, on operands [`assert_session_operands`](crate::oep::assert_session_operands)
+    /// refuses, a chain with a secret input on a proof system that is not zero-knowledge
     /// ([`ProverBackend::ZERO_KNOWLEDGE`]) included, or when the arena does not suffice.
     fn vhe_session_open<'a>(
         &self,
@@ -454,8 +461,8 @@ pub trait VHESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// # Panics
     ///
     /// Before any write, if the module cannot serve the supplied column degrees, on a column
-    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, or on a node or a column
-    /// [`ProverSession::accept_carry`] refuses, in this order.
+    /// [`assert_column_storage`](crate::oep::assert_column_storage) refuses, the quotient before the remainder, or on
+    /// a node or a column [`ProverSession::accept_carry`] refuses, in this order.
     fn vhe_session_feed_carry(
         &self,
         module: &Module<BE>,
@@ -517,9 +524,10 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// Before any write if the session has no block in progress, the last run into `trace` did not finish, a
-    /// manual result is pending, a required kernel or retained column is missing, or the module, trace, reader
-    /// layouts or scratch do not fit. Numeric input bounds are unchecked.
+    /// Before any write, in this order, if the session has no block in progress, `trace` is of another circuit or the
+    /// last run into it did not finish, the trace or the module does not fit the pending feeds, an internal value
+    /// with no kernel or declared manual is pending, the scratch does not suffice, or a value `read` gives is
+    /// missing or not at its layout. Numeric input bounds are unchecked.
     #[allow(clippy::type_complexity)]
     fn vhe_session_derive<'a>(
         &self,
@@ -557,9 +565,9 @@ pub trait VHESessionDerive<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 /// class      basis
 /// mutation   none
 /// definition Ok(()) when proof proves that instances and keys extend to an assignment of every block of chain that satisfies its circuit, agrees on the two ends of every wire, whose anchored values are the columns anchors open to, each of the law of its anchor, and, of every block with coins, that proof.tags() holds its tag and its sampled values are the draws of the seeds of its coins, as vhe_session_coins defines them on those columns, on the sequence number chain states and on the private values of the assignment, and when the masks of every block with coins are the draws of its tag: mask j of its circuit, of precision k on a value of radix width base2k, what the j-th vec_znx_fill_uniform_source(base2k, k) of module writes from one module.public_mask_source(tag)
-/// domain     module: serves every held instance and key column and supports ChaCha8 when a block with coins has masks; circuits: the circuits of chain, in order, as the verifier prepared them; instances: one per block of chain, each holding the public inputs and exposed outputs of its block at their layouts, including forwarded external sources and excluding wire destinations, intermediate outputs, keys and constants; keys: exactly the evaluation keys and the constants of chain that are not anchored, at their layouts; anchors: one per anchor of chain, which the verifier trusts; proof: any proof, trusted or not
+/// domain     module: serves every held instance and key column and supports ChaCha8 when a block with coins has masks; circuits: the circuits of chain, in order, as the verifier prepared them; instances: one per block of chain, each holding the public inputs and exposed outputs of its block at their layouts, including forwarded external sources and excluding wire destinations, intermediate outputs, keys and constants; keys: exactly the evaluation keys and the constants of chain that are not anchored, at their layouts; anchors: one per anchor of chain, which the verifier trusts, each of the proof system, to the layouts of the operand it stands for and of the law of its role; proof: any proof, trusted or not
 /// requires   scratch >= vhe_verify_tmp_bytes(module, circuits, chain); arena.bytes() >= vhe_verify_arena_bytes(module, circuits, chain)
-/// ensures    never panics on the content of proof; errors in the order System, Kind, Circuit, Anchor of proof_header_check, then Malformed for tags that are not one per block with coins, then Rejected for a mask of a block with coins that is not the draw of its tag, then, as the proof system reads the payload, Malformed for bytes it cannot read or Rejected for bytes that do not prove the statement, whichever it meets first; a proof of the same blocks under other sequence numbers is of another chain; the masks of a block without coins are of any content
+/// ensures    never panics on the content of proof, and panics on its other inputs before it reads proof; errors in the order of proof_header_check, System, Kind, Circuit, then Anchor for claims that do not name anchors, then Malformed for tags that are not one per block with coins, then Rejected for a mask of a block with coins that is not the draw of its tag, then, as the proof system reads the payload, Malformed for bytes it cannot read or Rejected for bytes that do not prove the statement, whichever it meets first, and a payload with bytes past those the proof system reads is refused with Malformed or Rejected; a proof of the same blocks under other sequence numbers is of another chain; the masks of a block without coins are of any content
 /// test       test_vhe_verify_encryption, test_vhe_verify_circuit, test_vhe_verify_forwarded_input, test_vhe_verify_anchored_keys, test_vhe_session_feed_block_keys, test_vhe_session_feed_wired_blocks, test_vhe_session_feed_graph, test_vhe_session_coins, test_vhe_verify_public_binding, test_vhe_verify_refusals, test_vhe_session_operand_refusals, test_vhe_session_feed_degree_refusals, test_vhe_verify_embedded_degrees, test_vhe_verify_digits, test_vhe_verify_signed_permutations
 /// ```
 pub trait VHEVerify<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
@@ -591,9 +599,12 @@ pub trait VHEVerify<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// On circuits, instances or keys [`assert_instances`](crate::oep::assert_instances) refuses,
-    /// if a held column exceeds the module degree, if a block with coins has masks and the module cannot open
-    /// their ChaCha8 source, or if the scratch or arena is too small.
+    /// Before any byte of `proof` is read, in this order: on circuits, instances or keys
+    /// [`assert_instances`](crate::oep::assert_instances) refuses, on anchors
+    /// [`assert_verifier_anchors`](crate::oep::assert_verifier_anchors) refuses, if a held column exceeds the module
+    /// degree, if a block with coins has masks and the module cannot open their ChaCha8 source
+    /// ([`assert_mask_source`](crate::oep::assert_mask_source)), or if the scratch or arena is too small. The panic
+    /// does not depend on the proof.
     #[allow(clippy::too_many_arguments)]
     fn vhe_verify(
         &self,

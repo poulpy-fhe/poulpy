@@ -3,7 +3,7 @@ use crate::layouts::VecZnxBackendMut;
 use std::{marker::PhantomData, ptr::NonNull};
 
 use crate::layouts::{
-    Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
+    Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxInfos, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
 };
 use crate::prng::{PRNG, PRNGId, SamplingPrngs};
 use crate::source::{PublicSeed, Source};
@@ -282,7 +282,7 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize;
     /// Returns the number of bytes spanned by a mutable borrowed view.
     fn len_bytes_mut(buf: &Self::BufMut<'_>) -> usize;
-    /// Checks a coefficient or big-word column without reading or binding it.
+    /// Checks a coefficient or big-word column without reading it or issuing device work.
     /// `W` is the corresponding `ZnxWord` or `BigWord`. The caller checks the logical
     /// column index. Override this method for alignment, address limits or custom
     /// layouts so both fallible and panicking checks use the same storage rules.
@@ -787,7 +787,7 @@ pub fn check_degree<BE: Backend>(module_n: usize, n: usize) {
 /// Asserts that an operand of degree `n` in an embedding slot embeds into a result of degree `res_n`: `n` is a power
 /// of two dividing `res_n`.
 ///
-/// A kernel with an embedding slot calls this once at entry, so that every backend refuses with one message.
+/// A kernel with an embedding slot calls this once at entry, so that the kernels calling it refuse with one message.
 #[inline]
 pub fn check_embedded_degree(res_n: usize, n: usize) {
     assert!(
@@ -796,11 +796,11 @@ pub fn check_embedded_degree(res_n: usize, n: usize) {
     );
 }
 
-/// As [`check_embedded_degree`], for an operand given by its shape: one of another degree than `res_n` must also be
-/// dense, since a window of coefficients is not a polynomial of its own degree. At equal degrees nothing embeds and
-/// every shape is accepted.
+/// As [`check_embedded_degree`], for an operand given by its view or its [`VecZnxShape`]: one of another degree than
+/// `res_n` must also be dense, since a window of coefficients is not a polynomial of its own degree. At equal degrees
+/// nothing embeds and every shape is accepted.
 #[inline]
-pub fn check_embedded_operand(res_n: usize, a: VecZnxShape) {
+pub fn check_embedded_operand(res_n: usize, a: &(impl VecZnxInfos + ?Sized)) {
     if a.n() != res_n {
         assert!(a.is_dense(), "operand degree does not embed into the result degree");
         check_embedded_degree(res_n, a.n());
@@ -917,7 +917,7 @@ mod degree_tests {
     };
 
     #[test]
-    fn check_embedded_degree_accepts_power_of_two_divisors() {
+    fn test_check_embedded_degree_accepts_power_of_two_divisors() {
         check_embedded_degree(256, 256);
         check_embedded_degree(256, 1);
         check_embedded_degree(256, 64);
@@ -925,31 +925,31 @@ mod degree_tests {
 
     #[test]
     #[should_panic(expected = "operand degree does not embed into the result degree")]
-    fn check_embedded_degree_rejects_larger_operand() {
+    fn test_check_embedded_degree_rejects_larger_operand() {
         check_embedded_degree(256, 512);
     }
 
     #[test]
     #[should_panic(expected = "operand degree does not embed into the result degree")]
-    fn check_embedded_degree_rejects_non_power_of_two() {
+    fn test_check_embedded_degree_rejects_non_power_of_two() {
         check_embedded_degree(256, 24);
     }
 
     #[test]
     #[should_panic(expected = "operand degree does not embed into the result degree")]
-    fn check_embedded_degree_rejects_non_divisor() {
+    fn test_check_embedded_degree_rejects_non_divisor() {
         check_embedded_degree(24, 16);
     }
 
     #[test]
     fn test_check_embedded_operand_refuses_windows_of_another_degree() {
         let dense = VecZnxShape::new(8, 2, 3);
-        check_embedded_operand(16, dense);
-        check_embedded_operand(8, dense);
-        check_embedded_operand(3, dense.window_coeffs(1, 3));
+        check_embedded_operand(16, &dense);
+        check_embedded_operand(8, &dense);
+        check_embedded_operand(3, &dense.window_coeffs(1, 3));
         for (res_n, a) in [(16, dense.window_coeffs(0, 4)), (4, dense), (12, dense)] {
             assert_refused("operand degree does not embed into the result degree", || {
-                check_embedded_operand(res_n, a);
+                check_embedded_operand(res_n, &a);
             });
         }
     }

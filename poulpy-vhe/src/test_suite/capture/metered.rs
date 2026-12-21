@@ -436,9 +436,9 @@ impl<B: HalVecZnxBigImpl<Rg> + Backend<ZnxWord = i64>, Rg: Ring> Tap<B, Rg> for 
 }
 
 /// The plain budget of its caller that a capturing wide normalization checks when its tap takes the carry, on a
-/// backend whose plain query is not zero: accepted at the query, refused one byte below before any write, with the
-/// tap told of the refusal. Into a column out of range as well, the call is refused as the base refuses it with that
-/// carry, on its operands.
+/// backend whose plain query is not zero: accepted at the query, refused one byte below before any write with the
+/// budget message of the base, with the tap told of the refusal. A call that is invalid as given, into a column out
+/// of range one byte below as well, is refused on its operands, as the base refuses it, before the tap is asked.
 pub(super) fn check_plain_budget<BE, Rg: Ring>(module: &Module<BE>, n: usize, base2k: usize)
 where
     BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + 'static,
@@ -466,14 +466,14 @@ where
     let plain: usize = <M<BE> as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_tmp_bytes(metered);
     assert!(plain > 0, "the metered plain query is zero");
 
-    // The output and the carry of the base, and its refusal of a column out of range with that carry.
+    // The output and the carry of the base.
     let carry_bytes = <M<BE> as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(
         metered,
         size,
         QUOTIENT_SIZE,
         shape.remainder_size(),
     );
-    let on_base = |res_col: usize| {
+    let (accepted, want, want_carry) = {
         let mut out = dirty_last_column::<BE, Rg>(n, 1, size);
         let mut carry = [QUOTIENT_SIZE, shape.remainder_size().max(1)].map(|len| dirty_last_column::<BE, Rg>(n, 2, len));
         let [quotient, remainder] = &mut carry;
@@ -485,7 +485,7 @@ where
                 res_base2k,
                 res_k,
                 0,
-                res_col,
+                0,
                 &VecZnxBig::from_shape(BE::view_ref(a.data()), a.shape()),
                 base2k,
                 0,
@@ -502,15 +502,12 @@ where
             carry.map(|v| BE::to_host_bytes(v.data())),
         )
     };
-    let (accepted, want, want_carry) = on_base(0);
     assert!(accepted.is_none());
-    let (out_of_range, _, _) = on_base(1);
-    assert!(out_of_range.is_some(), "the base accepts a column out of range");
 
     for (res_col, available, expected) in [
         (0, plain, None),
-        (0, plain - 1, Some("insufficient scratch arena capacity".to_owned())),
-        (1, plain - 1, out_of_range),
+        (0, plain - 1, Some("vec_znx_big_normalize: insufficient scratch")),
+        (1, plain - 1, Some("operand column out of range")),
     ] {
         let mut out = dirty_last_column::<BE, Rg>(n, 1, size);
         let before = BE::to_host_bytes(out.data());
@@ -533,12 +530,18 @@ where
                 )
             })
         });
-        assert_eq!((res_col, available, refused.clone()), (res_col, available, expected));
+        assert_eq!((res_col, available, refused.as_deref()), (res_col, available, expected));
         let carry = carrier
             .carry
             .as_ref()
             .map(|carry| carry.each_ref().map(|v| BE::to_host_bytes(v.data())));
-        if refused.is_some() {
+        if res_col != 0 {
+            assert_eq!(BE::to_host_bytes(out.data()), before, "a refused rounding wrote its output");
+            assert!(
+                carrier.asked.is_none() && carrier.refused.is_empty() && carry.is_none() && carrier.rounded == 0,
+                "the tap was asked about a call invalid as given"
+            );
+        } else if refused.is_some() {
             assert_eq!(BE::to_host_bytes(out.data()), before, "a refused rounding wrote its output");
             assert_eq!(carrier.refused, [shape], "the tap was not told of the refusal");
             assert_eq!(carrier.rounded, 0);

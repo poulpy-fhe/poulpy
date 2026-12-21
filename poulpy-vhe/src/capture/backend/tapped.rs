@@ -312,6 +312,21 @@ pub(super) fn vec_znx_big_normalize<B: HalVecZnxBigImpl<Rg> + 'static, Rg: Ring>
     let request: Request<'_, B, Rg> = Request::new(module, &rounding);
     let reported: Option<()> = report::<B, Rg, _>(|tap| {
         {
+            // The call as its caller gives it, checked as `B` checks it, before the tap is asked.
+            check_big_normalize::<B, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &a,
+                a_base2k,
+                a_col,
+                witness.as_ref(),
+                B::vec_znx_big_normalize_carry_tmp_bytes,
+                &scratch,
+            );
             request.pending.set(true);
             let (witness, mut arena) = taken(tap, module, &rounding, witness.as_mut().map(RoundingWitness::reborrow));
             if let (Some(witness), Some(arena)) = (&witness, &arena) {
@@ -326,11 +341,14 @@ pub(super) fn vec_znx_big_normalize<B: HalVecZnxBigImpl<Rg> + 'static, Rg: Ring>
                     &a,
                     a_base2k,
                     a_col,
-                    witness,
+                    Some(witness),
                     B::vec_znx_big_normalize_carry_tmp_bytes,
                     arena,
                 );
-                scratch.borrow().split_at(B::vec_znx_big_normalize_tmp_bytes(module));
+                assert!(
+                    scratch.available() >= B::vec_znx_big_normalize_tmp_bytes(module),
+                    "vec_znx_big_normalize: insufficient scratch"
+                );
             }
             B::vec_znx_big_normalize(
                 module,
@@ -441,9 +459,10 @@ pub(super) fn vec_znx_idft_normalize<B: HalVecZnxDftImpl<Rg> + 'static, Rg: Ring
                     B::vec_znx_idft_normalize_carry_tmp_bytes,
                     arena,
                 );
-                scratch
-                    .borrow()
-                    .split_at(B::vec_znx_idft_normalize_tmp_bytes(module, res.size(), a.size()));
+                assert!(
+                    scratch.available() >= B::vec_znx_idft_normalize_tmp_bytes(module, res.size(), a.size()),
+                    "vec_znx_idft_normalize: insufficient scratch"
+                );
             }
             B::vec_znx_idft_normalize(
                 module,

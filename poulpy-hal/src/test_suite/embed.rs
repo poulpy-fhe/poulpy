@@ -4,6 +4,8 @@
 //! gives, bit for bit in the coefficient domain and after normalization in the
 //! big domain.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::test_suite::{PoisonedArena, poisoned_arena};
 use crate::{
     api::{
@@ -14,7 +16,7 @@ use crate::{
         VecZnxSub, VecZnxSubAssign, VecZnxSubNegateAssign, VecZnxSwitchRing,
     },
     layouts::{
-        Module, Ring, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxBigBackendRef,
+        DataView, Module, Ring, VecZnx, VecZnxBackendMut, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendMut, VecZnxBigBackendRef,
         VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxOwned, ZnxViewMut,
     },
     source::Source,
@@ -29,6 +31,26 @@ fn embedded_degrees(n: usize, floor: usize) -> Vec<usize> {
 
 /// The (a_size, b_size, res_size) triples: overlap, longer operand, shorter destination.
 const SIZES: [(usize, usize, usize); 3] = [(2, 3, 4), (3, 2, 2), (1, 4, 3)];
+
+/// Asserts that `call` refuses a window of another width than the result in an embedding slot, through
+/// [`check_embedded_operand`](crate::layouts::check_embedded_operand), or through
+/// [`assert_dense`](crate::layouts::assert_dense) on a backend that embeds a dense copy of the operand.
+#[track_caller]
+fn assert_window_refused(what: &str, call: impl FnOnce()) {
+    let Err(panic) = catch_unwind(AssertUnwindSafe(call)) else {
+        panic!("{what} accepted a window of another width than the result");
+    };
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message == "operand degree does not embed into the result degree"
+            || message.ends_with(": windowed views are not supported here"),
+        "{what} refused a window of another width with {message:?}"
+    );
+}
 
 /// `switch_ring_{a.n() -> n}(a)` on the backend; a copy when `a` is dense.
 fn embed<BE: TestBackend<Rg>, Rg: Ring>(
@@ -144,7 +166,8 @@ fn check_assign<BE: TestBackend<Rg>, Rg: Ring>(
 
 /// `vec_znx_add`, `sub`, their in-place forms and the shift-add family with a
 /// degree-`n` operand in each embedding slot equal the same operation on
-/// the embedded operand.
+/// the embedded operand, also into a result window whose width is a multiple of `n` but not a power of two. Each
+/// slot refuses a window of another width than the result before any write.
 pub fn test_vec_znx_embed_add_sub<BE: TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
     Module<BE>: ModuleN
@@ -318,7 +341,79 @@ where
             assert_eq!(download_vec_znx::<BE, Rg>(&have), want);
         }
         assert_eq!(download_vec_znx::<BE, Rg>(&window), aligned);
+
+        // The in-place forms take the same dense operand into a result window.
+        type Assign<'m, BE, Rg> = &'m dyn Fn(&mut VecZnxBackendMut<'_, BE, Rg>, &VecZnxBackendRef<'_, BE, Rg>);
+        let assigns: [(&str, Assign<'_, BE, Rg>, i64, i64); 3] = [
+            ("vec_znx_add_assign", &|r, x| module.vec_znx_add_assign(r, 0, x, 0), 17, 1),
+            ("vec_znx_sub_assign", &|r, x| module.vec_znx_sub_assign(r, 0, x, 0), 17, -1),
+            (
+                "vec_znx_sub_negate_assign",
+                &|r, x| module.vec_znx_sub_negate_assign(r, 0, x, 0),
+                -17,
+                1,
+            ),
+        ];
+        for gap in [2, 3] {
+            for (what, op, background, delta) in assigns {
+                let mut want = VecZnxOwned::<i64, Rg>::alloc(16, 1, 1);
+                want.at_mut(0, 0).fill(17);
+                let mut have = upload_vec_znx::<BE, Rg>(&want);
+                op(&mut vec_znx_backend_mut::<BE, Rg>(&mut have).window_coeffs(2, 4 * gap), &a);
+                want.at_mut(0, 0)[2..2 + 4 * gap].fill(background);
+                want.at_mut(0, 0)[2 + gap] += delta;
+                assert_eq!(
+                    download_vec_znx::<BE, Rg>(&have),
+                    want,
+                    "{what} into a window, embedding gap {gap}"
+                );
+            }
+        }
         assert_eq!(download_vec_znx::<BE, Rg>(&operands), input);
+    }
+
+    // A window of another width than the result is no polynomial of its own degree: every embedding slot
+    // refuses it before any write.
+    let mut column = module.vec_znx_alloc(n, cols, 1);
+    module.vec_znx_fill_uniform_source_all(base2k, base2k, &mut column, &mut source);
+    let dense = vec_znx_backend_ref::<BE, Rg>(&column);
+    let narrow = vec_znx_backend_ref::<BE, Rg>(&column).window_coeffs(0, n / 2);
+    let rsh_arena = || poisoned_arena::<BE>(module.vec_znx_rsh_tmp_bytes(1));
+    let lsh_arena = || poisoned_arena::<BE>(module.vec_znx_lsh_tmp_bytes(1));
+    type Slot<'m, BE, Rg> = &'m dyn Fn(&mut VecZnxBackendMut<'_, BE, Rg>);
+    let slots: [(&str, Slot<'_, BE, Rg>); 11] = [
+        ("vec_znx_add a", &|r| module.vec_znx_add(r, 0, &narrow, 0, &dense, 0)),
+        ("vec_znx_add b", &|r| module.vec_znx_add(r, 0, &dense, 0, &narrow, 0)),
+        ("vec_znx_sub a", &|r| module.vec_znx_sub(r, 0, &narrow, 0, &dense, 0)),
+        ("vec_znx_sub b", &|r| module.vec_znx_sub(r, 0, &dense, 0, &narrow, 0)),
+        ("vec_znx_add_assign", &|r| module.vec_znx_add_assign(r, 0, &narrow, 0)),
+        ("vec_znx_sub_assign", &|r| module.vec_znx_sub_assign(r, 0, &narrow, 0)),
+        ("vec_znx_sub_negate_assign", &|r| {
+            module.vec_znx_sub_negate_assign(r, 0, &narrow, 0)
+        }),
+        ("vec_znx_rsh_add", &|r| {
+            module.vec_znx_rsh_add(base2k, 1, r, 0, &narrow, 0, &mut rsh_arena().arena())
+        }),
+        ("vec_znx_lsh_add", &|r| {
+            module.vec_znx_lsh_add(base2k, 1, r, 0, &narrow, 0, &mut lsh_arena().arena())
+        }),
+        ("vec_znx_rsh_sub", &|r| {
+            module.vec_znx_rsh_sub(base2k, 1, r, 0, &narrow, 0, &mut rsh_arena().arena())
+        }),
+        ("vec_znx_lsh_sub", &|r| {
+            module.vec_znx_lsh_sub(base2k, 1, r, 0, &narrow, 0, &mut lsh_arena().arena())
+        }),
+    ];
+    for (what, op) in slots {
+        let mut res = module.vec_znx_alloc(n, cols, 1);
+        module.vec_znx_fill_uniform_source_all(base2k, base2k, &mut res, &mut source);
+        let before = download_vec_znx::<BE, Rg>(&res);
+        assert_window_refused(what, || op(&mut vec_znx_backend_mut::<BE, Rg>(&mut res)));
+        assert_eq!(
+            download_vec_znx::<BE, Rg>(&res),
+            before,
+            "{what} wrote before refusing a window"
+        );
     }
 
     // A degree above the destination's is not an embedding and is rejected.
@@ -413,7 +508,8 @@ type SmallBin<'m, BE, Rg> =
 
 /// The `VecZnxBig` add and sub families with a degree-`n` operand in each
 /// embedding slot, Big or small, equal the same operation on the embedded
-/// operand after normalization.
+/// operand after normalization, also into a result window whose width is a multiple of `n` but not a power of two.
+/// Each slot refuses a window of another width than the result before any write.
 pub fn test_vec_znx_big_embed_add_sub<BE: TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
     Module<BE>: ModuleN
@@ -472,6 +568,138 @@ where
         }
         assert_eq!(normalized(module, 8, &a, &mut scratch), impulse);
         assert_eq!(normalized(module, 8, &b, &mut scratch), aligned);
+
+        // The in-place forms take the same dense operand, Big or small, into a result window.
+        let small = upload_vec_znx::<BE, Rg>(&impulse);
+        let small = vec_znx_backend_ref::<BE, Rg>(&small);
+        type Assign<'m, BE, Rg> = &'m dyn Fn(&mut VecZnxBigBackendMut<'_, BE, Rg>);
+        let assigns: [(&str, Assign<'_, BE, Rg>, i64, i64); 7] = [
+            (
+                "vec_znx_big_add_assign",
+                &|r| module.vec_znx_big_add_assign(r, 0, &dense, 0),
+                17,
+                1,
+            ),
+            (
+                "vec_znx_big_sub_assign",
+                &|r| module.vec_znx_big_sub_assign(r, 0, &dense, 0),
+                17,
+                -1,
+            ),
+            (
+                "vec_znx_big_sub_negate_assign",
+                &|r| module.vec_znx_big_sub_negate_assign(r, 0, &dense, 0),
+                -17,
+                1,
+            ),
+            (
+                "vec_znx_big_add_small_assign",
+                &|r| module.vec_znx_big_add_small_assign(r, 0, &small, 0),
+                17,
+                1,
+            ),
+            (
+                "vec_znx_big_sub_small_assign",
+                &|r| module.vec_znx_big_sub_small_assign(r, 0, &small, 0),
+                17,
+                -1,
+            ),
+            (
+                "vec_znx_big_sub_small_negate_assign",
+                &|r| module.vec_znx_big_sub_small_negate_assign(r, 0, &small, 0),
+                -17,
+                1,
+            ),
+            (
+                "vec_znx_big_from_small",
+                &|r| module.vec_znx_big_from_small(r, 0, &small, 0),
+                0,
+                1,
+            ),
+        ];
+        for (what, op, background, delta) in assigns {
+            let mut want = VecZnxOwned::<i64, Rg>::alloc(4 * d, 1, 1);
+            want.at_mut(0, 0).fill(17);
+            let mut have = big_at_own_degree(module, &upload_vec_znx::<BE, Rg>(&want));
+            op(&mut have.to_backend_mut().window_coeffs(2, 3 * d));
+            want.at_mut(0, 0)[2..2 + 3 * d].fill(background);
+            want.at_mut(0, 0)[5] += delta;
+            assert_eq!(normalized(module, 8, &have, &mut scratch), want, "{what} into a window");
+        }
+    }
+
+    // A window of another width than the result is no polynomial of its own degree: every embedding slot,
+    // Big or small, refuses it before any write.
+    if n / 2 >= BE::MIN_DEGREE {
+        let mut column = module.vec_znx_alloc(n, cols, 1);
+        module.vec_znx_fill_uniform_source_all(base2k, base2k, &mut column, &mut source);
+        let column_big = big_at_own_degree(module, &column);
+        let (dense, dense_big) = (vec_znx_backend_ref::<BE, Rg>(&column), column_big.to_backend_ref());
+        let narrow = vec_znx_backend_ref::<BE, Rg>(&column).window_coeffs(0, n / 2);
+        let narrow_big = column_big.to_backend_ref().window_coeffs(0, n / 2);
+        type Slot<'m, BE, Rg> = &'m dyn Fn(&mut VecZnxBigBackendMut<'_, BE, Rg>);
+        let slots: [(&str, Slot<'_, BE, Rg>); 17] = [
+            ("vec_znx_big_add a", &|r| {
+                module.vec_znx_big_add(r, 0, &narrow_big, 0, &dense_big, 0)
+            }),
+            ("vec_znx_big_add b", &|r| {
+                module.vec_znx_big_add(r, 0, &dense_big, 0, &narrow_big, 0)
+            }),
+            ("vec_znx_big_sub a", &|r| {
+                module.vec_znx_big_sub(r, 0, &narrow_big, 0, &dense_big, 0)
+            }),
+            ("vec_znx_big_sub b", &|r| {
+                module.vec_znx_big_sub(r, 0, &dense_big, 0, &narrow_big, 0)
+            }),
+            ("vec_znx_big_add_assign", &|r| {
+                module.vec_znx_big_add_assign(r, 0, &narrow_big, 0)
+            }),
+            ("vec_znx_big_sub_assign", &|r| {
+                module.vec_znx_big_sub_assign(r, 0, &narrow_big, 0)
+            }),
+            ("vec_znx_big_sub_negate_assign", &|r| {
+                module.vec_znx_big_sub_negate_assign(r, 0, &narrow_big, 0)
+            }),
+            ("vec_znx_big_add_small a", &|r| {
+                module.vec_znx_big_add_small(r, 0, &narrow_big, 0, &dense, 0)
+            }),
+            ("vec_znx_big_add_small b", &|r| {
+                module.vec_znx_big_add_small(r, 0, &dense_big, 0, &narrow, 0)
+            }),
+            ("vec_znx_big_sub_small_a a", &|r| {
+                module.vec_znx_big_sub_small_a(r, 0, &narrow, 0, &dense_big, 0)
+            }),
+            ("vec_znx_big_sub_small_a b", &|r| {
+                module.vec_znx_big_sub_small_a(r, 0, &dense, 0, &narrow_big, 0)
+            }),
+            ("vec_znx_big_sub_small_b a", &|r| {
+                module.vec_znx_big_sub_small_b(r, 0, &narrow_big, 0, &dense, 0)
+            }),
+            ("vec_znx_big_sub_small_b b", &|r| {
+                module.vec_znx_big_sub_small_b(r, 0, &dense_big, 0, &narrow, 0)
+            }),
+            ("vec_znx_big_add_small_assign", &|r| {
+                module.vec_znx_big_add_small_assign(r, 0, &narrow, 0)
+            }),
+            ("vec_znx_big_sub_small_assign", &|r| {
+                module.vec_znx_big_sub_small_assign(r, 0, &narrow, 0)
+            }),
+            ("vec_znx_big_sub_small_negate_assign", &|r| {
+                module.vec_znx_big_sub_small_negate_assign(r, 0, &narrow, 0)
+            }),
+            ("vec_znx_big_from_small", &|r| module.vec_znx_big_from_small(r, 0, &narrow, 0)),
+        ];
+        for (what, op) in slots {
+            let mut digits = module.vec_znx_alloc(n, cols, 1);
+            module.vec_znx_fill_uniform_source_all(base2k, base2k, &mut digits, &mut source);
+            let mut res = big_at_own_degree(module, &digits);
+            let before = BE::to_host_bytes(DataView::data(&res));
+            assert_window_refused(what, || op(&mut res.to_backend_mut()));
+            assert!(
+                BE::to_host_bytes(DataView::data(&res)) == before,
+                "{what} wrote before refusing a window"
+            );
+        }
     }
     let big_assign: [(&str, BigAssign<'_, BE, Rg>); 3] = [
         ("vec_znx_big_add_assign", &|r, rc, x, xc| {

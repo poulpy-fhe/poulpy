@@ -115,7 +115,8 @@ Wire order participates in the statement encoding, even for independent wires.
 The verifier supplies a forwarded public input once, at its source block. The chain records that
 source automatically, so declaring it with `CircuitChainBlock::external_inputs` gives the same
 encoding. A computed output passed along a wire stays internal unless explicitly exposed with
-`external_inputs`, which refuses a value no wire exports. The verifier never supplies the destination of a wire.
+`external_inputs`. Chain construction refuses a declared value no wire exports. The verifier never supplies the
+destination of a wire.
 
 The generic proof operations take `CircuitChain`. The experimental `MixedChain` supports replay
 and verifier bindings across rings, including coefficient maps. A map produces a new value
@@ -185,9 +186,10 @@ from the openings. The session arena query covers any per-session copies of thes
 for, and `ProverSession::pending_accumulators` and `ProverSession::pending_carries` the nodes whose accumulator or
 carry it waits for. A column supplied through a window contributes only its visible coefficients and limbs,
 in logical order. A refused feed leaves the block and its pending columns unchanged.
-Before its first write each feed runs, in this order, `assert_module_degree` and `assert_column_storage` on every column
-it borrows, then its `accept*`, which records the feed. The column index is part of the storage check, so an index out of
-range gives the message of the storage check on every proof system.
+Before its first write each feed runs, in this order, `assert_module_degree` on every column it borrows,
+`assert_column_storage` on each, the quotient of a carry before its remainder, then its `accept*`, which records the feed.
+The column index is part of the storage check, so an index out of range gives the message of the storage check on every
+proof system.
 `vhe_session_finish` closes it once the last block is complete and writes the proof of the chain, which does not
 depend on the order the values of a block arrived in.
 
@@ -247,9 +249,12 @@ generic computation runs on the HAL wrapper when its bounds require only HAL fam
 [`TraceTap`](../src/capture.rs) supplies the requested sum or carry destinations to the kernel.
 For a carry it also lends the trace's own scratch arena. The caller must still supply the
 ordinary operation's scratch. A trace announces a witness only for the current tracked rounding.
-When the tap takes a carry, the call is checked as the base checks it on the arena of the tap, then against the plain
-budget of the caller. In every other case the base decides and refuses with its own message. A rounding refused after the
-request leaves the trace as before it. A sum destination must match the operand limb count for IDFT
+Every base starts a normalization with the shared check of HAL (`check_big_normalize` or `check_idft_normalize`),
+with or without a witness. Before the tap is asked, the call as its caller gives it goes through that check, so a call
+the base refuses is refused as the base refuses it, before the tap is asked and before any write. When the tap takes a
+carry, the call is then checked as the base checks it on the arena of the tap, then against the plain budget of the
+caller, with the budget message of that check. In every other case the base decides and refuses with its own message.
+A rounding refused after the request leaves the trace as before it. A sum destination must match the operand limb count for IDFT
 and hold at least that many limbs for big normalization, as [`Tap::witness`](../src/capture/backend/mod.rs) specifies.
 
 Under capture a shift accumulation runs the selected plain shift of `B` into an aligned temporary, reports that column
@@ -357,8 +362,11 @@ sum of products, plaintext and noise once.
 A verifier validates its own inputs and workspace before interpreting untrusted data.
 The [`VHEProofImpl` safety contract](../src/oep.rs) defines the ordered checks for
 `vhe_verify`, including the public mask comparison. Verification returns the first applicable
-`VHEError` and never panics on proof contents. `VHEHandleImpl` specifies the corresponding
-anchor checks. The law and layouts the verifier expects are caller inputs.
+`VHEError` and never panics on proof contents. Its anchors are its own input, as at session opening: a list that is
+not one anchor of its system per anchor of the chain, each to the layouts and of the law of the operand it stands for,
+panics before the proof is read, whatever the proof. So does a module that cannot open the ChaCha8 mask source when a
+block with coins has masks. `VHEHandleImpl` specifies the corresponding anchor checks. The law and layouts the verifier
+expects are caller inputs.
 
 Commitments and session operations check caller preconditions before their first write.
 An inaccessible column fails the selected arithmetic backend's storage check.
@@ -396,21 +404,28 @@ remain on their original backend.
 Implementations sharing a `ProverBackend::WIRE_TAG` are implementations of one proof system: from the same
 circuit, operands and prover randomness they write the same proof and the same anchor, and they agree on
 `ProverBackend::ROUNDING`, `ProverBackend::ZERO_KNOWLEDGE` and `ProverBackend::ANCHOR_DISCLOSURE`. Across proof
-systems only acceptance is contract: every proof system accepts its own proofs of true statements and refuses every proof of a false one.
+systems only acceptance is contract: every proof system accepts its own proofs of true statements and refuses every proof
+of a false one, a payload with bytes past those it reads, and an anchor whose digest is not the one it computes from the
+other fields of the anchor.
 
 A circuit with a secret input needs a proof system with zero knowledge, and so does one with an anchored key or
 constant its owner keeps secret. `ProverBackend::ZERO_KNOWLEDGE`, which has no default, declares it, and a session
-refuses a chain with a secret key, a private value or a sampled value on a system without it. An anchored key or constant
-is not refused: whether it is secret is known to its owner alone. A proof system that discloses the witness or the
-columns of an anchor is suitable only for testing such statements, and a transparent one built for tests sets the hidden
-`TRANSPARENT_TEST_SYSTEM` to prove them.
+refuses a chain with a secret key, a private value or a sampled value on a system without it, unless the system is a
+transparent one built for tests, which sets the hidden `TRANSPARENT_TEST_SYSTEM`. An anchored key or constant is not
+refused: whether it is secret is known to its owner alone. The refusal does not read
+`ProverBackend::ANCHOR_DISCLOSURE`: a zero-knowledge system whose anchors disclose their columns still proves a chain
+with a secret input, so a caller checks the disclosure before committing to secret material.
 
 ## Tests
 
 `vhe_backend_test_suite!` registers one proof system, arithmetic backend and ring.
 `vhe_backend_transfer_test_suite!` exercises opening transfers between implementations.
-Both suites use secret inputs and require a zero-knowledge system or a transparent test system.
+Both suites use secret inputs and require a zero-knowledge system or a transparent test system. Their modules draw
+under ChaCha8.
 `vhe_capture_test_suite!` covers capture, the plain forwarders of `Capturing<B>`, replay, the default derivation and the
-mask and carry arithmetic on an arithmetic backend, without a proof backend.
+mask, carry and accumulator arithmetic on an arithmetic backend, without a proof backend, every module drawing under the
+PRNG of the registration. Its derivation tests compare each column the default feeds with the one the statement gives,
+on both rings. Its forwarding tests run each forwarder
+against `B`, and `tools/capture_forwarding_check.py` checks that each passes its parameters to the item of `B` in order.
 The shared fixtures compute witnesses with HAL operations and exercise each backend's own
 workspace queries and refusals.

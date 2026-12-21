@@ -171,7 +171,7 @@ The [layering contract](layering-contract.md) separates the public API from back
 |--------|------|
 | `api` | Public traits user code calls |
 | `oep` | Open extension points, the unsafe backend dispatch traits |
-| `reference` | The implementation of every operation, the definition of what it computes; every backend runs it unless it overrides with a faster route to the same result |
+| `reference` | In a crate that has one, the implementation of every operation, the definition of what it computes; every backend runs it unless it overrides with a faster route to the same result |
 | `delegates` | Routes `api` calls through `oep` on `Module<B>` or the proof handles |
 
 The reason for this split is that it decouples scheme code from the arithmetic backend.

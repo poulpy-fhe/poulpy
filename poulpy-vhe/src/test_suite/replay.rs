@@ -1,7 +1,7 @@
 //! Replay schedules and trace reuse on a numeric backend.
 //!
-//! The larger module has degree `params.size` and the smaller module half that degree.
-//! Use a power of two at least twice the backend minimum and a radix width in `8..=62`.
+//! The larger module has degree `params.size` and the smaller module half that degree, and both draw under the PRNG
+//! `P`. Use a power of two at least twice the backend minimum and a radix width in `8..=62`.
 
 use std::mem::swap;
 
@@ -26,8 +26,8 @@ use poulpy_hal::{
         VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendRef, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_mut,
         vec_znx_backend_ref,
     },
-    oep::{HalModuleImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
-    prng::PRNGId,
+    oep::{HalModuleImpl, HalSamplingImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
+    prng::{PRNG, PRNGId},
     sampling::Noise,
     test_suite::TestParams,
 };
@@ -43,9 +43,14 @@ fn events_at(n: usize) -> impl Fn(ColumnEvent, Option<usize>, Option<usize>) -> 
     }
 }
 
-/// Replay replaces live columns on refill and reports a repeated constant once per run.
-/// Checkpoints preserve the same feeds after dropping traces and prevent refill while they hold the saved columns.
-pub fn test_replay_refill<B>(params: &TestParams)
+/// Replay of a chain on modules drawing under `P`: a refill replaces the live columns, a repeated constant is
+/// reported once per run, and checkpoints keep the feeds after the traces drop and prevent a refill while they hold
+/// the saved columns, a product named by value and by index included. A rounding refused or completed by a fused
+/// producer consumes its event once. The chain plan refuses, before the first write and leaving the cursors and
+/// retained columns as they were: shared or incomplete declarations, a view past its buffer or short of a limb, a
+/// block position or allocation of another chain, incomplete manual lists, a degree outside the module, a sampled
+/// value of another PRNG, and map endpoints, routes and destinations of another chain.
+pub fn test_replay_refill<B, P: PRNG>(params: &TestParams)
 where
     B: Backend<ZnxWord = i64>
         + HalModuleImpl
@@ -53,11 +58,12 @@ where
         + HalVecZnxDftImpl
         + HalVecZnxImpl<ConjugateInvariant>
         + HalVecZnxDftImpl<ConjugateInvariant>
+        + HalSamplingImpl<P>
         + 'static,
 {
     let (n, base2k) = (params.size / 2, params.base2k);
     let event = events_at(n);
-    let module = Module::<B>::new(n as u64);
+    let module = Module::<B>::with_prng::<P>(n as u64);
     let kind = ColumnEvent::Private { base2k, k: base2k };
     let private = value(n, base2k, 1, Kind::Private { k: base2k, bound: None });
     let public = value(n, base2k, 1, Kind::Public);
@@ -514,7 +520,7 @@ where
     assert!(second.saved(1).is_none());
 
     // A late block can require a larger module even when only a temporary column has that degree.
-    let large = Module::<B>::new((2 * n) as u64);
+    let large = Module::<B>::with_prng::<P>((2 * n) as u64);
     let temporary = ReplayPlan {
         events: vec![
             event(ColumnEvent::MapInput(ColumnMap::SwitchDegree), None, None),
@@ -642,12 +648,16 @@ where
     assert_eq!(bytes.as_slice(), initial);
 
     // A different generator is a schedule error even when the draw has the expected shape.
+    let other = match P::ID {
+        PRNGId::ChaCha8 => PRNGId::Poseidon2,
+        PRNGId::Poseidon2 => PRNGId::ChaCha8,
+    };
     let sample = value(
         n,
         base2k,
         1,
         Kind::Sampled {
-            prng: PRNGId::Poseidon2,
+            prng: other,
             eta: 3,
             k: base2k,
         },
@@ -780,13 +790,19 @@ where
 }
 
 /// Reject incomplete, mismatched and aliased schedules before the first write.
-pub fn test_replay_coverage<B>(params: &TestParams)
+pub fn test_replay_coverage<B, P: PRNG>(params: &TestParams)
 where
-    B: Backend + HalModuleImpl + HalVecZnxImpl + HalVecZnxDftImpl + HalVecZnxDftImpl<ConjugateInvariant> + 'static,
+    B: Backend
+        + HalModuleImpl
+        + HalVecZnxImpl
+        + HalVecZnxDftImpl
+        + HalVecZnxDftImpl<ConjugateInvariant>
+        + HalSamplingImpl<P>
+        + 'static,
 {
     let (n, base2k) = (params.size / 2, params.base2k);
     let event = events_at(n);
-    let m = Module::<B>::new(n as u64);
+    let m = Module::<B>::with_prng::<P>(n as u64);
     let c = Circuit::<Standard>::new(
         vec![value(n, base2k, 1, Kind::Public); 3],
         vec![operand(Role::Input, 0, 1), operand(Role::Output, 1, 2)],
@@ -806,7 +822,7 @@ where
     };
     for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
         let mut scheduled = Trace::alloc(&m, &c, kept);
-        assert_refusal("the trace sum offset differs from the numeric rounding offset", || {
+        assert_refusal("a logical rounding has a nonzero offset", || {
             trace_run(&m, &mut scheduled, &[Some(0), Some(1)], |_| {
                 report::<B, Standard, _>(|tap| {
                     tap.witness(&m, &RoundingShape { res_offset: 1, ..shape });
@@ -831,9 +847,9 @@ where
             },
         ] {
             let error = if bad.a_base2k != shape.a_base2k {
-                "wrong raw replay accumulator"
+                "wrong raw accumulator"
             } else {
-                "wrong replay rounding target"
+                "wrong rounding target"
             };
             assert_refusal(error, || {
                 trace_run(&m, &mut scheduled, &[Some(0), Some(1)], |_| {
@@ -875,13 +891,11 @@ where
             (base2k, 2, -(base2k as i64)),
             (base2k - 1, 1, 0),
         ] {
-            assert_refusal("wrong replay rounding target", || normalize(kind, radix, size, offset));
+            assert_refusal("wrong rounding target", || normalize(kind, radix, size, offset));
         }
     }
     normalize(ColumnEvent::Normalize, base2k - 1, 1, -1);
-    assert_refusal("wrong replay rounding target", || {
-        normalize(ColumnEvent::Round, base2k - 1, 1, -1)
-    });
+    assert_refusal("wrong rounding target", || normalize(ColumnEvent::Round, base2k - 1, 1, -1));
 
     // The low limb can break a tie. A direct window may omit limbs outside the
     // window, and a temporary can have extra zero limbs after the window.
@@ -930,7 +944,7 @@ where
         events: vec![event(ColumnEvent::Round(shape), Some(0), None)],
         copies: vec![],
     };
-    assert_refusal("wrong replay rounding target", || {
+    assert_refusal("wrong rounding target", || {
         Trace::alloc_for_replay(&m, &empty, Rounding::Values, &bad)
     });
 
@@ -946,7 +960,7 @@ where
     );
     let draw = Circuit::<Standard>::new(vec![sample], vec![operand(Role::Noise, 0, 1)], vec![]);
     let mut scheduled = Trace::alloc(&m, &draw, Rounding::Values);
-    let big = Module::<B>::new((2 * n) as u64);
+    let big = Module::<B>::with_prng::<P>((2 * n) as u64);
     let mut second = sample;
     second.layout.n = 2 * n;
     let draws = Circuit::<Standard>::new(
@@ -977,7 +991,7 @@ where
         ((n / 2, 1), base2k, base2k, 3),
         ((n, 2), base2k, base2k, 3),
     ] {
-        assert_refusal("wrong replay sample", || sample(&mut scheduled, shape, radix, k, eta, &next));
+        assert_refusal("wrong sample", || sample(&mut scheduled, shape, radix, k, eta, &next));
         assert!(scheduled.seeds()[0].as_bytes() == first.as_bytes());
     }
     for (noise, error) in [
@@ -1063,13 +1077,13 @@ where
         (|p, _| p.copies = vec![(0, 1)], "copy has no writer"),
         (
             |p, shape| p.events[0].kind = ColumnEvent::Round(RoundingShape { a_size: 1, ..shape }),
-            "wrong raw replay accumulator",
+            "wrong raw accumulator",
         ),
         (
             |p, shape| p.events[0].kind = ColumnEvent::Normalize(shape),
             "only wide roundings supply products",
         ),
-        (|p, _| p.events[0].value = Some(2), "wrong replay rounding target"),
+        (|p, _| p.events[0].value = Some(2), "wrong rounding target"),
         (|p, _| p.events[0].size = 2, "invalid replay rounding layout"),
     ];
     for (change, error) in invalid {
@@ -1283,7 +1297,7 @@ where
         }],
         copies: vec![],
     };
-    assert_refusal("wrong replay quotient layout", || {
+    assert_refusal("wrong quotient layout", || {
         Trace::alloc_for_replay(&m, &zero, Rounding::Carry, &radix)
     });
 
@@ -1304,7 +1318,7 @@ where
 /// A schedule, block or route mismatch fails before reset. A wrong first event leaves the
 /// saved columns unchanged. A failure at a later event can leave earlier writes in place, and derivation refuses
 /// the trace until a run into it finishes.
-pub fn test_replay_refusals<B>(params: &TestParams)
+pub fn test_replay_refusals<B, P: PRNG>(params: &TestParams)
 where
     B: Backend<ZnxWord = i64>
         + HalModuleImpl
@@ -1312,11 +1326,12 @@ where
         + HalVecZnxDftImpl
         + HalVecZnxImpl<ConjugateInvariant>
         + HalVecZnxDftImpl<ConjugateInvariant>
+        + HalSamplingImpl<P>
         + 'static,
 {
     let (n, base2k) = (params.size / 2, params.base2k);
     let event = events_at(n);
-    let m = Module::<B>::new(n as u64);
+    let m = Module::<B>::with_prng::<P>(n as u64);
     let c = Circuit::<Standard>::new(
         vec![value(n, base2k, 1, Kind::Public); 3],
         vec![operand(Role::Input, 0, 1), operand(Role::Output, 1, 2)],
@@ -1365,7 +1380,7 @@ where
             trace_run(&m, &mut scheduled, bad, |_| ran = true)
         });
     }
-    assert_refusal("invalid rounding schedule", || {
+    assert_refusal("a trace allocated for replay is filled by replay_run", || {
         trace_run(&m, &mut replayed, &rounds, |_| ran = true)
     });
     assert_eq!((scheduled.progress.remaining, replayed.progress.remaining), (5, 5));
@@ -1440,7 +1455,7 @@ where
         tap.witness(&m, &shape);
         tap.column(&m, ColumnEvent::Round(RoundingShape { a_size: 3, ..shape }), &output, 0);
     });
-    let offset = "the trace sum offset differs from the numeric rounding offset";
+    let offset = "a logical rounding has a nonzero offset";
     refused(&mut scheduled, None, offset, &|tap| {
         tap.witness(&m, &shifted);
     });
@@ -1576,12 +1591,12 @@ where
 
 /// A verifier binding refuses a source its backend's storage check refuses, here a column past the buffer of the
 /// vector, with [`VHEError::Circuit`] and before it copies anything.
-pub fn test_replay_binding_storage<B>(params: &TestParams)
+pub fn test_replay_binding_storage<B, P: PRNG>(params: &TestParams)
 where
-    B: Backend<ZnxWord = i64> + HalModuleImpl + HalVecZnxImpl + HalVecZnxImpl<ConjugateInvariant> + 'static,
+    B: Backend<ZnxWord = i64> + HalModuleImpl + HalVecZnxImpl + HalVecZnxImpl<ConjugateInvariant> + HalSamplingImpl<P> + 'static,
 {
     let (n, base2k) = (params.size / 2, params.base2k);
-    let m = Module::<B>::new(n as u64);
+    let m = Module::<B>::with_prng::<P>(n as u64);
     let circuit = Circuit::<Standard>::new(
         vec![value(n, base2k, 1, Kind::Public)],
         vec![operand(Role::Plaintext, 0, 1)],
@@ -1610,7 +1625,7 @@ where
 /// exported as an output and drawn on the module itself, outside capture, from the same source. The exported draw
 /// made under capture instead fails the bindings. A uniform event of no precision, of a precision past its limbs, or
 /// of a radix past 62, and a declaration of another role or another layout, are refused at allocation and at binding.
-pub fn test_replay_uniform_declarations<B>(params: &TestParams)
+pub fn test_replay_uniform_declarations<B, P: PRNG>(params: &TestParams)
 where
     B: Backend<ZnxWord = i64>
         + HalModuleImpl
@@ -1618,10 +1633,11 @@ where
         + HalVecZnxDftImpl
         + HalVecZnxImpl<ConjugateInvariant>
         + HalVecZnxDftImpl<ConjugateInvariant>
+        + HalSamplingImpl<P>
         + 'static,
 {
     let (n, base2k) = (params.size / 2, params.base2k);
-    let module = Module::<B>::new(n as u64);
+    let module = Module::<B>::with_prng::<P>(n as u64);
     let k = base2k - 1;
     let public = value(n, base2k, 1, Kind::Public);
     let circuit = Circuit::<Standard>::new(

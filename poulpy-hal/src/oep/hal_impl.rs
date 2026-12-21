@@ -818,7 +818,8 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
     /// The normalization, which hands over what `witness` takes of its rounding: the sum it rounds, a copy of
     /// the source, or the carry of the rounding. A backend without a kernel for a witness runs
     /// `vec_znx_big_normalize_witness_derived`, which composes the carry from normalizations. An implementation
-    /// refuses a witness [`crate::layouts::assert_normalize_witness`] refuses before any write.
+    /// starts with `crate::oep::check_big_normalize`, with its witness or none, so that every backend refuses an
+    /// invalid call with one message before any write.
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_big_normalize(
         module: &Module<Self>,

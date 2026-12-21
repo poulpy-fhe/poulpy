@@ -250,9 +250,7 @@ impl<T, L: SlotPermutation> Diagonals<T, L> {
     pub fn set(&mut self, galois: i64, values: Vec<T>) {
         assert!(
             !values.is_empty() && self.slots().is_multiple_of(values.len()),
-            "diagonal length ({}) must divide slots ({})",
-            values.len(),
-            self.slots(),
+            "diagonal length must divide slots"
         );
         let key = self.key(galois);
         self.map.insert(key, values);
@@ -378,7 +376,7 @@ impl<T: Clone, L: SlotPermutation> Diagonals<T, L> {
         let (ta, tb) = (self.slots(), rhs.slots());
         assert!(
             ta.is_multiple_of(tb) || tb.is_multiple_of(ta),
-            "compose requires nested tiles, got {ta} and {tb}"
+            "compose requires nested tiles"
         );
         let mut out = Self::with_layout(if ta >= tb { self.layout.clone() } else { rhs.layout.clone() });
         let mut sources: Vec<usize> = vec![0; out.slots()];
@@ -586,6 +584,7 @@ mod tests {
     use super::*;
     use dashu_int::IBig;
     use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqMul, ZqSub};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
 
     use crate::layouts::{PlainRing, ZqRing};
 
@@ -931,10 +930,26 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "compose requires nested tiles")]
     fn compose_refuses_tiles_that_do_not_nest() {
         let a = Diagonals::<i64, TwoRows>::with_layout(TwoRows { rotations: 4 });
-        a.compose(&Diagonals::with_layout(TwoRows { rotations: 3 }), &PlainRing);
+        let refusal = catch_unwind(|| {
+            a.compose(&Diagonals::with_layout(TwoRows { rotations: 3 }), &PlainRing);
+        })
+        .expect_err("compose accepted tiles that do not nest");
+        // A static message formats no slot count.
+        assert_eq!(refusal.downcast_ref::<&str>(), Some(&"compose requires nested tiles"));
+    }
+
+    #[test]
+    fn test_diagonals_set_refuses_a_length_that_does_not_divide_the_slots() {
+        for len in [0, 3] {
+            let mut d = Diagonals::<i64>::new(8);
+            let refusal = catch_unwind(AssertUnwindSafe(|| d.set(1, vec![1; len])))
+                .expect_err("set accepted a length that does not divide the slots");
+            // A static message formats no slot count.
+            assert_eq!(refusal.downcast_ref::<&str>(), Some(&"diagonal length must divide slots"));
+            assert!(d.get(1).is_none(), "a refused set stored its diagonal");
+        }
     }
 
     #[test]

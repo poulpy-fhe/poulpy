@@ -2,7 +2,7 @@
 
 ## Statements and proof systems
 
-- **Handle grammar.** A prover or verifier handle is to a proof system what a module is to the arithmetic. An operation is a trait on a handle, takes the arithmetic module first when it reads one, and is generic over the proof backend, the arithmetic backend and the ring, the ring last. One that needs proof memory takes a proof arena just before `scratch`, sized by its `<op>_arena_bytes` query.
+- **Handle grammar.** A prover or verifier handle is to a proof system what a module is to the arithmetic: an operation is a trait on a handle, generic over the proof backend, the arithmetic backend and the ring in this order, that takes the arithmetic module first when it reads one. One that needs proof memory takes a proof arena sized by its `<op>_arena_bytes` query, just before `scratch`.
 - **One arithmetic definition.** State computations in HAL terms so a proof system can serve multiple schemes. Keep proof construction independent of the arithmetic backend that produced the values.
 - **One carry definition.** The carry of a rounding is the one hal's normalization writes under a witness that takes it. A proof system, an oracle or a test that needs a carry runs that normalization or checks against it, and lays out no quotient or remainder of its own.
 - **Statement identity.** Prover and verifier construct the same statement without exchanging private values.
@@ -15,11 +15,11 @@
 
 ## Capture and lifetime
 
-- **Faithful observation.** Preserve arithmetic results, dispatch, sampling and refusals under observation. A fused implementation must expose the same witness information in the agreed order.
+- **Faithful observation.** Preserve arithmetic results, dispatch, sampling and refusals under observation. A fused implementation reports the events of the composition it replaces, in the order that composition reports them.
 - **Isolated observers.** Keep reports scoped to the intended run, including across nested calls, parallel work and unwinding.
 - **Single execution.** A proof consumes values and evidence from the original run. Each intermediate needs a defined derivation or an explicit source.
 - **Reusable storage.** Witness storage is reserved before a planned replay. A trace owns its storage, the workspace it lends a kernel included, grows it for a larger requirement and reuses it on later matching runs: the exception to the workspace rule "Caller owns modules and scratch".
-- **Secret lifetime.** Wipe secret material through its owning backend on replacement, release and unwind, whoever holds its last copy. State a handle moves by value keeps its secret bytes behind an owned allocation, since a move leaves a copy no wipe reaches.
+- **Secret lifetime.** Wipe secret material through its owning backend on replacement, release and unwind, whoever holds its last copy. A backend state that a handle moves by value keeps its secret bytes behind an owned allocation, since a move leaves a copy no wipe reaches.
 - **Static messages.** Every vhe path is secret-carrying, so a panic message is a literal that formats nothing.
 
 ## Verification and coverage

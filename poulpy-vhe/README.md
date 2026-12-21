@@ -23,7 +23,8 @@ and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
   for both.
 - `Prover<P>` and `Verifier<P>` are handles for a proof system
   `P: ProverBackend`. Prepare each circuit once for each side with
-  `ProverCircuitPrepared` and `VerifierCircuitPrepared`.
+  `vhe_prover_circuit_prepare` and `vhe_verifier_circuit_prepare`, which
+  return a `ProverCircuitPrepared` and a `VerifierCircuitPrepared`.
 - `ProofArena<P>` holds the proof system's working memory on the host or
   device. The caller allocates it using the operation's `_arena_bytes`
   query and supplies arithmetic scratch using its `_tmp_bytes` query.

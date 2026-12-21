@@ -102,8 +102,7 @@ impl fmt::Debug for CircuitProof {
 ///
 /// A stream holds a format marker, the kind (`0` for a circuit proof, `1` for an encryption proof), the system's
 /// wire tag, the chain digest, the claim count and each claim's anchor digest, the tag count and each tag, then the
-/// payload's byte count and bytes, integers little-endian: a reader sees the whole header before the payload. These
-/// are the bytes a ciphertext stores as its statement.
+/// payload's byte count and bytes, integers little-endian: a reader sees the whole header before the payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proof {
     /// The chain has no secret key.

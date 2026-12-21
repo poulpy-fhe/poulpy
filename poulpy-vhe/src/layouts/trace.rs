@@ -142,8 +142,8 @@ struct Workspace<BE: Backend, Rg: Ring> {
     arena: Option<CarryArena<BE>>,
 }
 
-/// Staging storage for columns generated on the host. It holds the words of a private column until the next one
-/// overwrites them, so erase it when it is released.
+/// Staging storage for columns generated on the host. It holds the words of a private column until a later column
+/// overwrites them, which a shorter one does only on its prefix, so erase it when it is released.
 struct HostStaging(Vec<u8>);
 
 impl HostStaging {
@@ -879,6 +879,7 @@ mod tests {
     use crate::{
         capture::{ReplayEvent, Tap},
         layouts::{CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitTerm, CircuitValue},
+        test_suite::assert_refusal,
     };
 
     thread_local! {
@@ -1061,10 +1062,10 @@ mod tests {
         let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Carry, None, &[]);
         let message = "the trace has no such node with a product";
         for i in [1, usize::MAX] {
-            crate::test_suite::assert_refusal(message, || trace.carry(i));
-            crate::test_suite::assert_refusal(message, || trace.carry_limbs(i));
-            crate::test_suite::assert_refusal(message, || trace.output(i));
-            crate::test_suite::assert_refusal(message, || {
+            assert_refusal(message, || trace.carry(i));
+            assert_refusal(message, || trace.carry_limbs(i));
+            assert_refusal(message, || trace.output(i));
+            assert_refusal(message, || {
                 let _ = trace.output_mut(i);
             });
         }

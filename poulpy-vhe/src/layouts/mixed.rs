@@ -236,6 +236,8 @@ impl MixedChain {
     /// Resolve shared operands and identity wires from retained checkpoints.
     /// A mapped destination has its own saved value. The returned function takes a block
     /// and value index in this chain and resolves a saved column or calls `read` at its source.
+    /// Resolution assumes that one run filled every routed trace: a block refilled alone by
+    /// [`replay_run`](crate::capture::replay_run) passes the checks below with the columns of its own run.
     ///
     /// # Panics
     ///
@@ -260,7 +262,7 @@ impl MixedChain {
     /// ```text
     /// op         checkpoints(traces)
     /// definition shares ownership of the saved feeds of each block trace
-    /// domain     traces: one trace of this run per block, in block order
+    /// domain     traces: one trace of this run per block, in block order, filled by one run, which is not checked
     /// ensures    feeds remain readable after dropping the traces, and capture into a retained trace requires dropping its checkpoints first
     /// test       test_replay_refill
     /// ```

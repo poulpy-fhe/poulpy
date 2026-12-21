@@ -242,14 +242,16 @@ impl<BE: Backend> Drop for DerivationScratch<'_, BE> {
     }
 }
 
-/// Checks the active block, trace, pending kernels, sampler, module degrees and carry widths.
+/// Checks the active block, trace, carry widths, sampler, module degrees and pending kernels.
 /// Returns whether any pending feed can be supplied by derivation.
+/// Validate scratch and external columns separately before performing any feed.
 ///
 /// # Panics
 ///
-/// If there is no active block, the trace is of another circuit or of a run that did not finish, or the trace or
-/// module cannot serve the pending feeds.
-/// Validate scratch and external columns separately before performing any feed.
+/// In this order, if there is no active block, the trace is of another circuit or of a run that did not finish, the
+/// trace does not keep the witnesses the pending products need at the carry layout of the chain, the module does not
+/// draw under the PRNG of the sampled values, a pending column exceeds the module degree, or an internal value with
+/// no kernel or declared manual is pending.
 pub fn assert_derive_operands<P: ProverBackend, BE: Backend, Rg: Ring>(
     module: &Module<BE>,
     session: &ProverSession<'_, P, Rg>,

@@ -90,8 +90,7 @@ pub struct Anchor {
     /// Wire tag of the proof system that made the anchor, its `ProverBackend::WIRE_TAG`: a handle of another
     /// system refuses the anchor.
     system: u32,
-    /// The name of the anchor, which the proof system computes from the other fields: the claims of a proof and
-    /// the transcript of its system name the anchor by it.
+    /// The name of the anchor ([`Anchor::digest`]).
     digest: Digest,
     /// What the anchor states of each committed column.
     law: AnchorLaw,
@@ -121,7 +120,9 @@ impl Anchor {
         self.system
     }
 
-    /// Digest that identifies the commitment in a proof claim.
+    /// The name of the anchor, which its proof system computes from the other fields: the claims of a proof and the
+    /// transcript of its system name the anchor by it. An anchor whose digest is not the one its system computes is
+    /// refused by [`vhe_anchor_verify`](crate::api::VHEAnchorVerify::vhe_anchor_verify).
     pub fn digest(&self) -> &Digest {
         &self.digest
     }

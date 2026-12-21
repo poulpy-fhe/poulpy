@@ -374,7 +374,7 @@ pub(crate) fn empty_dft_like(like: &DftColumn) -> DftColumn {
 /// A window cannot be embedded. The degree is validated on the layouts, before any column is bound, which an empty
 /// operand never is.
 pub(super) fn check_embedding(res: VecZnxShape, a: VecZnxShape) {
-    check_embedded_operand(res.n(), a);
+    check_embedded_operand(res.n(), &a);
     gaps(res.n(), a.n(), false);
 }
 
@@ -419,13 +419,25 @@ pub(crate) fn permute_assign<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, re
 
 #[cfg(test)]
 mod tests {
-    use super::{VecZnxShape, column_layout};
+    use super::{VecZnxShape, check_embedding, column_layout};
+    use std::panic::catch_unwind;
 
     #[test]
-    #[cfg(target_pointer_width = "64")]
-    #[should_panic(expected = "embedding gap exceeds the 32-bit index range")]
-    fn test_empty_operand_checks_embedding_gap_before_binding() {
-        super::check_embedding(VecZnxShape::new(1usize << 32, 1, 0), VecZnxShape::new(1, 1, 0));
+    fn test_check_embedding_validates_empty_layouts() {
+        let res = VecZnxShape::new(64, 1, 0);
+        check_embedding(res, VecZnxShape::new(16, 1, 0));
+        check_embedding(res.window_coeffs(8, 48), VecZnxShape::new(16, 1, 0));
+        for a in [
+            VecZnxShape::new(48, 1, 0),
+            VecZnxShape::new(128, 1, 0),
+            res.window_coeffs(0, 32),
+        ] {
+            let refusal = catch_unwind(|| check_embedding(res, a)).expect_err("accepted a non-embedding layout");
+            assert_eq!(
+                refusal.downcast_ref::<&str>(),
+                Some(&"operand degree does not embed into the result degree")
+            );
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@ use poulpy_hal::{
         VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes,
         VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftAlloc, VecZnxFillUniformSource, VecZnxGadgetDecompose,
         VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxNormalize, VecZnxNormalizeTmpBytes,
-        VecZnxRotate, VecZnxSubAssign,
+        VecZnxRotate, VecZnxSubAssign, VecZnxSwitchRing,
     },
     layouts::{
         Backend, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchArena, ScratchOwned, Standard, SvpPPolOwned,
@@ -204,12 +204,14 @@ where
     res
 }
 
-/// What `factor` reads of `value`, times `multiplier * X^rotate`: the value or a window of its limbs through the
-/// automorphism of the factor, or the constant polynomial of one of its coefficients.
+/// What `factor` reads of `value` in the ring of degree `n`, times `multiplier * X^rotate`: the value or a window of
+/// its limbs through the automorphism of the factor, or the constant polynomial of one of its coefficients, at the
+/// degree of the value, then included at degree `n`, where the monomial applies.
 fn read<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     value: &Value<BE, Rg>,
     factor: &CircuitFactor,
+    n: usize,
     rotate: i64,
     multiplier: i64,
 ) -> Value<BE, Rg>
@@ -240,6 +242,16 @@ where
             0,
         );
         read = image;
+    }
+    if read.n() < n {
+        let mut included: Value<BE, Rg> = alloc::<BE, Rg>(n, size);
+        module.vec_znx_switch_ring(
+            &mut vec_znx_backend_mut::<BE, Rg>(&mut included),
+            0,
+            &vec_znx_backend_ref::<BE, Rg>(&read),
+            0,
+        );
+        read = included;
     }
     rotate_by(module, rotate, &read)
 }
@@ -277,11 +289,15 @@ where
 
     for term in &circuit.nodes()[node].terms {
         let first: i128 = -(term.shift.div_euclid(base2k as i64) as i128);
-        let multiplier: i64 = term.coeff << term.shift.rem_euclid(base2k as i64);
+        let multiplier: i64 = term
+            .coeff
+            .checked_mul(1 << term.shift.rem_euclid(base2k as i64))
+            .expect("a scaled term of a fixture fits a word");
         let a: Value<BE, Rg> = read(
             module,
             &values[term.factors[0].value],
             &term.factors[0],
+            n,
             term.rotation(|v, i| download_vec_znx::<BE, Rg>(&values[v]).at(0, 0)[i]),
             multiplier,
         );
@@ -296,7 +312,7 @@ where
             }
             continue;
         };
-        let b: Value<BE, Rg> = read(module, &values[factor.value], factor, 0, 1);
+        let b: Value<BE, Rg> = read(module, &values[factor.value], factor, n, 0, 1);
         let mut b_prepared: SvpPPolOwned<BE, Rg> = module.svp_ppol_alloc(n, 1, PrepareHint::Reuse);
         let mut product_dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, 1, a.size());
         let mut product: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, a.size());
@@ -1177,7 +1193,7 @@ where
         k,
         -((base2k / 2) as i64),
         0,
-        &vec_znx_backend_ref::<BE, Rg>(&read(module, &a, &derivation_input(), 0, coeff)),
+        &vec_znx_backend_ref::<BE, Rg>(&read(module, &a, &derivation_input(), module.n(), 0, coeff)),
         base2k - 1,
         0,
         scratch,

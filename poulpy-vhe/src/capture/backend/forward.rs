@@ -76,8 +76,8 @@ macro_rules! shift {
     };
 }
 
-// A fused accumulation hides the shifted column. When observing, run the derived accumulation of `B`, step by step,
-// so that it refuses what `B` refuses, in its order, and report the shifted column before accumulating it.
+// A fused accumulation hides the shifted column. When observing, run hal's derived accumulation on the plain shift and
+// the accumulation of `B`, step by step, and report the shifted column before accumulating it.
 macro_rules! shift_accumulate {
     ($name:ident, $shift:ident, $accumulate:ident, $normalization:expr) => {
         fn $name(

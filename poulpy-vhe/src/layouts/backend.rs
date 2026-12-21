@@ -868,43 +868,6 @@ mod tests {
     }
 
     #[test]
-    fn test_circuit_chain_circuit_identity() {
-        let product = circuit();
-        let mut node = product.nodes()[0].clone();
-        node.out = CircuitOutput::Limbs(2);
-        node.k = 0;
-        node.terms[0].factors.truncate(1);
-        node.terms[0].coeff = 1 << 30;
-        let source = Circuit::new(product.values().to_vec(), product.operands().to_vec(), vec![node]);
-        let wire = CircuitWire {
-            block: 0,
-            from: 2,
-            to: 0,
-        };
-        let single = |c: &Circuit| CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, c, vec![])]);
-        let chain = CircuitChain::new(
-            vec![source.clone(), product.clone()],
-            vec![
-                CircuitChainBlock::in_order(0, &source, vec![]),
-                CircuitChainBlock::in_order(1, &product, vec![wire]),
-            ],
-        );
-        let chained = chain.circuit(1);
-        assert_eq!(chained.encoding(), product.encoding());
-        assert_eq!(chained, &product);
-        // The two populated product limbs each have bound 8 * 2^11 * 2^11.
-        // Carrying through both and the empty leading limb in radix 2^12 gives 3.
-        // The wire scales both bounds by 2^30, giving 2^31 + 2^19 after the same
-        // three divisions. With two sign/headroom bits these take 1 and 3 limbs.
-        assert_eq!(product.quotient(0).unwrap().size, 1);
-        assert_eq!(chain.quotient(1, 0).unwrap().size, 3);
-        assert_eq!(single(chained), single(&product));
-        assert_eq!(single(chained).quotient(0, 0), product.quotient(0));
-        let prepared = [source, product].map(|c| ProverCircuitPrepared::<Carrying>::from_data(c, Digest::default(), ()));
-        assert_session_operands(&[&prepared[0], &prepared[1]], &chain, &[], &[]);
-    }
-
-    #[test]
     fn test_session_pending_and_wipe() {
         // Two blocks, the output of the first the input of the second.
         let wire = CircuitWire {

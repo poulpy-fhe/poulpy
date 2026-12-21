@@ -29,7 +29,8 @@ pub fn assert_module_degree<BE: Backend>(module: &Module<BE>, n: usize) {
     assert!(n.is_power_of_two() && n <= module.n(), "column degree outside module");
 }
 
-/// Checks the backing storage of a feed before its session records the column.
+/// Checks the backing storage of a feed before its session records the column, `W` being the word of the column's
+/// layout: `BE::ZnxWord` for a `VecZnx` and `BE::BigWord` for a `VecZnxBig`.
 /// The last visible limb includes the stride and coefficient offset of a window.
 ///
 /// # Panics
@@ -60,20 +61,45 @@ fn anchor_fits(anchor: &Anchor, operand: &CircuitChainOperand) -> bool {
     anchor.layouts() == operand.layouts && matches!(anchor.law(), AnchorLaw::Secret(_)) == secret
 }
 
-/// Refuses a proof whose header does not match what it is verified against, in this order: another system
-/// ([`VHEError::System`]), another kind ([`VHEError::Kind`]), another chain ([`VHEError::Circuit`]), anchors that
-/// are not the chain's or not the ones the claims name ([`VHEError::Anchor`]), then tags that are not one per
-/// block of the chain with coins ([`VHEError::Malformed`]).
+/// Panics unless each anchor of `anchors` is of the proof system `P` and stands for the anchored operand of `chain`
+/// at its place, in this order.
+fn assert_anchors_fit<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>, anchors: &[&Anchor]) {
+    for (anchor, operand) in anchors.iter().zip(chain.anchors()) {
+        assert!(anchor.system() == P::WIRE_TAG, "an anchor is of another proof system");
+        assert!(
+            anchor_fits(anchor, operand),
+            "an anchor does not commit to the operand its chain anchors"
+        );
+    }
+}
+
+/// Panics unless `anchors` are one per anchor of `chain`, in its order, each of the proof system `P`, to the layouts
+/// of the operand it stands for and of the law of its role, in this order.
 ///
-/// `digest` is the digest the proof system gives `chain`. Every implementation of `vhe_verify` calls it before it
-/// reads the payload.
+/// Every implementation of `vhe_verify` calls it after [`assert_instances`]: the anchors are the verifier's own
+/// input, refused before any byte of the proof is read, whatever the proof.
+pub fn assert_verifier_anchors<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>, anchors: &[&Anchor]) {
+    assert!(
+        anchors.len() == chain.anchors().len(),
+        "a verification needs one anchor per anchor of its chain"
+    );
+    assert_anchors_fit::<P, Rg>(chain, anchors);
+}
+
+/// Refuses a proof whose header does not match what it is verified against, in this order: another system
+/// ([`VHEError::System`]), another kind ([`VHEError::Kind`]), another chain ([`VHEError::Circuit`]), claims that
+/// do not name `anchors`, one per anchor in order ([`VHEError::Anchor`]), then tags that are not one per block of
+/// the chain with coins ([`VHEError::Malformed`]).
+///
+/// `digest` is the digest the proof system gives `chain`, and `anchors` are the ones [`assert_verifier_anchors`]
+/// accepts. Every implementation of `vhe_verify` calls it before it reads the payload.
 pub fn proof_header_check<P: ProverBackend, Rg: Ring>(
     chain: &CircuitChain<Rg>,
     digest: &Digest,
     anchors: &[&Anchor],
     proof: &Proof,
 ) -> Result<()> {
-    if proof.proof().system() != P::WIRE_TAG || anchors.iter().any(|anchor| anchor.system() != P::WIRE_TAG) {
+    if proof.proof().system() != P::WIRE_TAG {
         return Err(VHEError::System);
     }
     if proof.kind() != chain.kind() {
@@ -82,13 +108,8 @@ pub fn proof_header_check<P: ProverBackend, Rg: Ring>(
     if proof.proof().circuit() != digest {
         return Err(VHEError::Circuit);
     }
-    let fits = |(anchor, operand): (&&Anchor, &CircuitChainOperand)| anchor_fits(anchor, operand);
     let named = |(claim, anchor): (&Claim, &&Anchor)| claim.anchor == *anchor.digest();
-    if anchors.len() != chain.anchors().len()
-        || proof.claims().len() != anchors.len()
-        || !anchors.iter().zip(chain.anchors()).all(fits)
-        || !proof.claims().iter().zip(anchors).all(named)
-    {
+    if proof.claims().len() != anchors.len() || !proof.claims().iter().zip(anchors).all(named) {
         return Err(VHEError::Anchor);
     }
     if proof.tags().len() != chain.coined().count() {
@@ -181,7 +202,7 @@ pub fn assert_commit_operands<D: Data, W: ZnxWord, Rg: Ring>(
 /// Panics unless a session can be opened on `chain` with these circuits and anchors: the proof system is
 /// zero-knowledge when the chain has a secret input ([`ProverBackend::ZERO_KNOWLEDGE`]), `circuits` are the circuits
 /// of the chain, in order, and there is one anchor and one opening per anchor of the chain, the anchors of the
-/// prover's system, to the layouts of the operands they stand for and of the law of their role.
+/// prover's system, to the layouts of the operands they stand for and of the law of their role, in this order.
 ///
 /// Every implementation of `vhe_session_open` calls it before its first write.
 pub fn assert_session_operands<P: ProverBackend, Rg: Ring>(
@@ -199,13 +220,7 @@ pub fn assert_session_operands<P: ProverBackend, Rg: Ring>(
         anchors.len() == chain.anchors().len() && openings.len() == anchors.len(),
         "a proof needs one anchor and one opening per anchor of its chain"
     );
-    for (anchor, operand) in anchors.iter().zip(chain.anchors()) {
-        assert!(anchor.system() == P::WIRE_TAG, "an anchor is of another proof system");
-        assert!(
-            anchor_fits(anchor, operand),
-            "an anchor does not commit to the operand its chain anchors"
-        );
-    }
+    assert_anchors_fit::<P, Rg>(chain, anchors);
 }
 
 /// Checks the arithmetic columns held by the verifier, after [`assert_instances`].
@@ -224,6 +239,21 @@ pub fn assert_verifier_degrees<BE: Backend, Rg: Ring>(
     }
 }
 
+/// Opens one [`Module::public_mask_source`] when a block of `chain` with coins has masks, so that a module that
+/// cannot open the ChaCha8 source the mask check draws from is refused before the proof is read.
+///
+/// Every implementation of `vhe_verify` calls it after [`assert_verifier_degrees`]: the module is the verifier's own
+/// input, refused whatever the proof.
+///
+/// # Panics
+///
+/// With the message of the backend, if a block with coins has masks and the backend cannot open a ChaCha8 source.
+pub fn assert_mask_source<BE: Backend, Rg: Ring>(module: &Module<BE>, chain: &CircuitChain<Rg>) {
+    if mask_layouts(chain).next().is_some() {
+        module.public_mask_source(PublicSeed::from([0; 32]));
+    }
+}
+
 /// Checks the exact `vhe_commit_tmp_bytes` requirement before any commitment write.
 ///
 /// # Panics
@@ -235,7 +265,7 @@ pub fn assert_commit_scratch<BE: Backend>(scratch: &ScratchArena<'_, BE>, bytes:
 
 /// Checks the scratch of a verification, `bytes` being its `vhe_verify_tmp_bytes`.
 ///
-/// Every implementation of `vhe_verify` calls it after [`assert_verifier_degrees`] and before
+/// Every implementation of `vhe_verify` calls it after [`assert_mask_source`] and before
 /// [`proof_header_check`]: the scratch is the verifier's own input, refused whatever the proof.
 ///
 /// # Panics
@@ -307,9 +337,10 @@ where
 ///
 /// # Panics
 ///
-/// If a mask exceeds the module degree, `tags` are not one per block with coins, `instances` not one per block,
-/// `scratch.available() < vhe_verify_masks_host_tmp_bytes`, or a block with coins has masks and the backend cannot open the ChaCha8 source of
-/// [`Module::public_mask_source`].
+/// In this order, if `tags` are not one per block with coins, `instances` not one per block,
+/// `scratch.available() < vhe_verify_masks_host_tmp_bytes` or a mask exceeds the module degree, then if a block with
+/// coins has masks and the backend cannot open the ChaCha8 source of [`Module::public_mask_source`]
+/// ([`assert_mask_source`] refuses that module before the proof is read).
 pub fn vhe_verify_masks_host<BE, Rg: Ring>(
     module: &Module<BE>,
     chain: &CircuitChain<Rg>,
@@ -387,11 +418,13 @@ mod tests {
     use super::*;
     use crate::{
         CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOutput, CircuitProof, CircuitTerm,
-        CircuitValue, CircuitValueKind, Rounding, test_suite::assert_refusal,
+        CircuitValue, CircuitValueKind, Rounding,
+        test_suite::{assert_refusal, fixtures::masks_circuit},
     };
     use poulpy_hal::{
         api::ScratchOwnedBorrow,
         layouts::{HostBytesBackend, MAX_RING_DEGREE, Standard, vec_znx_alloc_zeroed},
+        prng::PRNGId,
     };
 
     use crate::test_suite::poisoned_scratch;
@@ -443,8 +476,9 @@ mod tests {
         type Session = ();
     }
 
-    #[test]
-    fn test_proof_header_check_order() {
+    /// A chain of one block with coins, `out = in * s` with `s` anchored and a mask `in`, and the layout of its
+    /// values.
+    fn coined_chain() -> (CircuitChain, CircuitValueLayout) {
         use CircuitOperandRole::{Input, Output, Secret};
         let layout = CircuitValueLayout {
             n: 16,
@@ -476,7 +510,12 @@ mod tests {
         )
         .with_masks(vec![CircuitMask { value: 0, k: 8 }]);
         let block = CircuitChainBlock::in_order(0, &circuit, vec![]).with_coins(0, 7);
-        let chain = CircuitChain::new(vec![circuit], vec![block]);
+        (CircuitChain::new(vec![circuit], vec![block]), layout)
+    }
+
+    #[test]
+    fn test_proof_header_check_order() {
+        let (chain, layout) = coined_chain();
         let digest = Digest::from([7; 32]);
         let other = Digest::default();
         let law = AnchorLaw::Secret(Distribution::BinaryFixed(3));
@@ -485,12 +524,7 @@ mod tests {
         let proof = |system, digest, claims, tags| CircuitProof::new(system, digest, claims, tags, vec![]);
         let check = |proof| proof_header_check::<Model, _>(&chain, &digest, &[&anchor], &proof);
         assert_eq!(check(Proof::Circuit(proof(76, other, vec![], vec![]))), Err(VHEError::System));
-        let wrong_kind = Proof::Circuit(proof(77, other, vec![], vec![]));
-        assert_eq!(
-            proof_header_check::<Model, _>(&chain, &digest, &[&foreign], &wrong_kind),
-            Err(VHEError::System)
-        );
-        assert_eq!(check(wrong_kind), Err(VHEError::Kind));
+        assert_eq!(check(Proof::Circuit(proof(77, other, vec![], vec![]))), Err(VHEError::Kind));
         assert_eq!(
             check(Proof::Encryption(proof(77, other, vec![], vec![]))),
             Err(VHEError::Circuit)
@@ -516,6 +550,66 @@ mod tests {
             Err(VHEError::Anchor)
         );
         assert_eq!(anchor_header_check::<Model>(&anchor, law, &[layout]), Ok(()));
+    }
+
+    #[test]
+    fn test_assert_verifier_anchors_refusals() {
+        let (chain, layout) = coined_chain();
+        let digest = Digest::from([7; 32]);
+        let law = AnchorLaw::Secret(Distribution::BinaryFixed(3));
+        let anchor = |system, law, layouts| Anchor::new(system, digest, law, layouts, vec![]);
+        let fits = anchor(77, law, vec![layout]);
+        assert_verifier_anchors::<Model, _>(&chain, &[&fits]);
+        // The verifier's anchors are refused whatever the proof: the check reads none of it.
+        let count = "a verification needs one anchor per anchor of its chain";
+        assert_refusal(count, || assert_verifier_anchors::<Model, _>(&chain, &[]));
+        assert_refusal(count, || assert_verifier_anchors::<Model, _>(&chain, &[&fits, &fits]));
+        assert_refusal("an anchor is of another proof system", || {
+            assert_verifier_anchors::<Model, _>(&chain, &[&anchor(76, AnchorLaw::Canonical, vec![])])
+        });
+        let off = "an anchor does not commit to the operand its chain anchors";
+        for other in [
+            anchor(77, AnchorLaw::Canonical, vec![layout]),
+            anchor(77, law, vec![layout; 2]),
+            anchor(77, law, vec![CircuitValueLayout { base2k: 9, ..layout }]),
+        ] {
+            assert_refusal(off, || assert_verifier_anchors::<Model, _>(&chain, &[&other]));
+        }
+
+        // The header reads the verifier's anchors only for the digests the claims name.
+        let proof = Proof::Encryption(CircuitProof::new(
+            77,
+            digest,
+            vec![Claim { anchor: digest }],
+            vec![PublicSeed::from([2; 32])],
+            vec![],
+        ));
+        let other = anchor(77, AnchorLaw::Canonical, vec![]);
+        assert_eq!(proof_header_check::<Model, _>(&chain, &digest, &[&other], &proof), Ok(()));
+        let renamed = Anchor::new(77, Digest::default(), law, vec![layout], vec![]);
+        assert_eq!(
+            proof_header_check::<Model, _>(&chain, &digest, &[&renamed], &proof),
+            Err(VHEError::Anchor)
+        );
+    }
+
+    #[test]
+    fn test_assert_mask_source_refusal() {
+        // A storage-only backend opens no source, ChaCha8 included.
+        let module = Module::<HostBytesBackend>::new(16);
+        let masked: Circuit = masks_circuit(PRNGId::ChaCha8, 16, 8);
+        let sampled: Circuit = masked.clone().with_masks(vec![]);
+        let chain = |circuit: &Circuit, coins: bool| {
+            let block = CircuitChainBlock::in_order(0, circuit, vec![]);
+            let block = if coins { block.with_coins(0, 5) } else { block };
+            CircuitChain::new(vec![circuit.clone()], vec![block])
+        };
+        assert_refusal("the backend does not sample under ChaCha8", || {
+            assert_mask_source(&module, &chain(&masked, true))
+        });
+        // A block with coins and no masks, and the masks of a block without coins, need no mask source.
+        assert_mask_source(&module, &chain(&sampled, true));
+        assert_mask_source(&module, &chain(&masked, false));
     }
 
     #[test]

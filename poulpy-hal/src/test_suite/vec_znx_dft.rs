@@ -955,7 +955,7 @@ fn contract_check_one_backend<BE, Rg: Ring>(
             }
             let res_dft_normalized = idft_to_host(module, base2k, &res_dft, scratch);
 
-            // Negating the lowest signed digit produces a positive half-radix and can carry into the next limb.
+            // Negating the minimum signed digit produces a positive half-radix, which can carry into the next limb.
             let mut res_coeff_backend = module.vec_znx_alloc(n, cols, size);
             for j in 0..cols {
                 module.vec_znx_automorphism(

@@ -18,7 +18,8 @@
 //! and does not accept blocks with coins.
 //!
 //! The crate root exports caller-facing types and operations. Backend implementors
-//! use [`oep`] for the extension traits and shared validators.
+//! use [`oep`] for the extension traits and shared validators, and the layout methods its Safety texts name, such as
+//! [`ProverSession::from_data`] and [`ProofArena::assert_capacity`].
 //! [`test_suite`] holds the tests an arithmetic backend instantiates with
 //! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite), capture and replay, those a proof backend
 //! instantiates with [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite), and the opening transfer test two

@@ -14,7 +14,9 @@ use crate::layouts::{
 /// A ring-tagged object retaining its static ring type in each branch.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ByRing<S, I> {
+    /// The object of the standard ring.
     Standard(S),
+    /// The object of the conjugate-invariant ring.
     Invariant(I),
 }
 
@@ -131,12 +133,17 @@ pub struct CircuitCoins {
 /// `constants` and `secrets`: a block names one per operand of that role, each once.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CircuitChainBlock {
+    /// The index of the circuit of the block among the circuits of the chain.
     pub circuit: usize,
     wires: Vec<(CircuitWire, ColumnMap)>,
     external: Vec<usize>,
+    /// The evaluation keys of the chain the block names, one per evaluation key of its circuit, in operand order.
     pub keys: Vec<usize>,
+    /// The constants of the chain the block names, one per constant of its circuit, in operand order.
     pub constants: Vec<usize>,
+    /// The secret keys of the chain the block names, one per secret key of its circuit, in operand order.
     pub secrets: Vec<usize>,
+    /// The coins of the block, when it has some.
     pub coins: Option<CircuitCoins>,
 }
 
@@ -418,7 +425,7 @@ impl<C: ChainCircuit> BlockChain<C> {
                 );
                 assert!(
                     !identities[wire.block].contains(&wire.from),
-                    "a wire starts at the destination of an identity wire"
+                    "a wire of a circuit chain starts at the destination of an identity wire"
                 );
                 assert!(
                     !written[wire.to] && !wired[wire.to],
@@ -452,7 +459,7 @@ impl<C: ChainCircuit> BlockChain<C> {
                         .external
                         .iter()
                         .all(|&v| public(circuit, v).is_some() && source[v] && !wired[v]),
-                    "external binding must name a verifier-held source"
+                    "an external input is not an unwired public input, plaintext or output column of its block"
                 );
             }
         }
@@ -528,8 +535,8 @@ impl<C: ChainCircuit> BlockChain<C> {
                 anchors.push(operand.clone());
             }
         }
-        // Preserve the wire order in the statement. Store only exceptions to public visibility,
-        // so a long chain does not need a full value table per occurrence of a circuit.
+        // Store only exceptions to public visibility, so a long chain does not need a full value table per
+        // occurrence of a circuit.
         let hidden = blocks
             .iter()
             .zip(&last)
@@ -588,7 +595,8 @@ impl<C: ChainCircuit> BlockChain<C> {
         &self.circuits
     }
 
-    /// The blocks, in the order they are proven.
+    /// The blocks, in the order they are proven. Each lists among its external inputs
+    /// ([`CircuitChainBlock::is_external`]) the forwarded public columns the chain exposes itself.
     pub fn blocks(&self) -> &[CircuitChainBlock] {
         &self.blocks
     }
@@ -830,6 +838,10 @@ impl<C: ChainCircuit> BlockChain<C> {
 impl<Rg: Ring> CircuitChain<Rg> {
     /// Quotient layout for this block, including bounds propagated over incoming wires.
     /// All blocks using the same circuit in this chain use the same widths.
+    ///
+    /// # Panics
+    ///
+    /// If `block` is not a block of the chain or `node` is not a node of its circuit.
     pub fn quotient(&self, block: usize, node: usize) -> Option<CircuitValueLayout> {
         self.circuit(block).quotient_with_widths(node, self.widths(block))
     }
@@ -970,6 +982,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_circuit_chain_circuit_identity() {
+        let product = circuit(1);
+        let mut node = product.nodes()[0].clone();
+        node.out = CircuitOutput::Limbs(2);
+        node.k = 0;
+        node.terms[0].factors.truncate(1);
+        node.terms[0].coeff = 1 << 30;
+        let source = Circuit::new(product.values().to_vec(), product.operands().to_vec(), vec![node]);
+        let wire = CircuitWire {
+            block: 0,
+            from: 2,
+            to: 0,
+        };
+        let single = |c: &Circuit| CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, c, vec![])]);
+        let chain = CircuitChain::new(
+            vec![source.clone(), product.clone()],
+            vec![
+                CircuitChainBlock::in_order(0, &source, vec![]),
+                CircuitChainBlock::in_order(1, &product, vec![wire]),
+            ],
+        );
+        let chained = chain.circuit(1);
+        assert_eq!(chained.encoding(), product.encoding());
+        assert_eq!(chained, &product);
+        // The two populated product limbs each have bound 8 * 2^11 * 2^11.
+        // Carrying through both and the empty leading limb in radix 2^12 gives 3.
+        // The wire scales both bounds by 2^30, giving 2^31 + 2^19 after the same
+        // three divisions. With two sign/headroom bits these take 1 and 3 limbs.
+        assert_eq!(product.quotient(0).unwrap().size, 1);
+        assert_eq!(chain.quotient(1, 0).unwrap().size, 3);
+        assert_eq!(single(chained), single(&product));
+        assert_eq!(single(chained).quotient(0, 0), product.quotient(0));
+        // The chain keeps the circuits it was given, which a session is opened with.
+        assert_eq!(chain.circuits(), [source, product]);
+    }
+
     /// A block exposes to the verifier a source a wire of a later block exports, and nothing else: a value the
     /// verifier already holds, or one no wire takes, would change the encoding and not the statement.
     #[test]
@@ -980,8 +1029,16 @@ mod tests {
         for (first, second, message) in [
             (vec![0], vec![], "an external input is not a value a wire exports"),
             (vec![], vec![2], "an external input is not a value a wire exports"),
-            (vec![1], vec![], "external binding must name a verifier-held source"),
-            (vec![], vec![0], "external binding must name a verifier-held source"),
+            (
+                vec![1],
+                vec![],
+                "an external input is not an unwired public input, plaintext or output column of its block",
+            ),
+            (
+                vec![],
+                vec![0],
+                "an external input is not an unwired public input, plaintext or output column of its block",
+            ),
         ] {
             assert_refusal(message, || {
                 two(block(&[]).external_inputs(first), block(&[(0, 2, 0)]).external_inputs(second))
@@ -1377,9 +1434,10 @@ mod tests {
             CircuitChain::new(circuits.clone(), route(0))
         });
         let mixed = || circuits.iter().cloned().map(ByRing::Standard).collect();
-        assert_refusal("a wire starts at the destination of an identity wire", || {
-            MixedChain::new(mixed(), route(1))
-        });
+        assert_refusal(
+            "a wire of a circuit chain starts at the destination of an identity wire",
+            || MixedChain::new(mixed(), route(1)),
+        );
         // A degree switch joins two degrees, never one degree to itself.
         assert_refusal(
             "a wire of a circuit chain does not join two public values of one layout",
@@ -1428,7 +1486,11 @@ mod tests {
         refused(layout, 1, vec![block(&[]), block(&[(0, 3, 0)])]);
         refused(layout, 2, vec![block(&[]), block(&[(0, 2, 0)])]);
         let relayed = vec![block(&[]), block(&[(0, 2, 0)]), block(&[(1, 0, 0)])];
-        refused("a wire starts at the destination of an identity wire", 1, relayed);
+        refused(
+            "a wire of a circuit chain starts at the destination of an identity wire",
+            1,
+            relayed,
+        );
         let direct = vec![block(&[]), block(&[(0, 2, 0)]), block(&[(0, 2, 0)])];
         CircuitChain::new(vec![circuit(1)], direct);
     }

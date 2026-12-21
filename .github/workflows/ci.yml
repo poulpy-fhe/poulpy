@@ -157,7 +157,9 @@ jobs:
         run: cargo check -p poulpy-cpu-portable -p poulpy-cpu-oracle --tests
 
       - name: Check capture forwarding
-        run: python3 tools/capture_forwarding_check.py
+        run: |
+          python3 tools/capture_forwarding_check.py --self-test
+          python3 tools/capture_forwarding_check.py
 
       - name: Check all non-AVX features
         run: cargo check --workspace --all-targets --features "$PORTABLE_FEATURES"

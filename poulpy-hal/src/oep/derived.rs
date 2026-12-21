@@ -295,7 +295,7 @@ pub fn check_shift_accumulator<BE: Backend, Rg: Ring>(
     res_col: usize,
     a: &VecZnxBackendRef<'_, BE, Rg>,
 ) {
-    check_embedded_operand(res.n(), a.shape());
+    check_embedded_operand(res.n(), a);
     assert!(res_col < res.cols(), "column index out of bounds");
     BE::check_znx_column::<BE::ZnxWord>(&BE::view_ref_mut(res.data()), res.shape(), res_col);
 }
@@ -740,6 +740,8 @@ pub fn vec_znx_big_add_small_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    // The in-place call would refuse `a` only after the promotion wrote `res`.
+    check_embedded_operand(res.n(), a);
     BE::vec_znx_big_from_small(res, res_col, b, b_col);
     BE::vec_znx_big_add_assign(module, res, res_col, a, a_col);
 }
@@ -768,6 +770,8 @@ pub fn vec_znx_big_sub_small_a_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    // The in-place call would refuse `b` only after the promotion wrote `res`.
+    check_embedded_operand(res.n(), b);
     BE::vec_znx_big_from_small(res, res_col, a, a_col);
     BE::vec_znx_big_sub_assign(module, res, res_col, b, b_col);
 }
@@ -796,6 +800,8 @@ pub fn vec_znx_big_sub_small_b_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    // The in-place call would refuse `a` only after the promotion wrote `res`.
+    check_embedded_operand(res.n(), a);
     BE::vec_znx_big_from_small(res, res_col, b, b_col);
     BE::vec_znx_big_sub_negate_assign(module, res, res_col, a, a_col);
 }
@@ -1061,8 +1067,9 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
     );
 }
 
-/// Checks a wide normalization with a witness before any write, against the plain query with a sum and
-/// `carry_query`, the selected body's, with a carry, and returns the limbs of the remainder the carry takes.
+/// Checks a wide normalization before any write, against the plain query with a sum and `carry_query`, the
+/// selected body's, with a carry, and returns the limbs of the remainder the carry takes. Without a witness it
+/// checks the degree, the operands and the rounding parameters only, and returns zero.
 ///
 /// # Panics
 ///
@@ -1079,7 +1086,7 @@ pub fn check_big_normalize<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
     a: &VecZnxBigBackendRef<'_, BE, Rg>,
     a_base2k: usize,
     a_col: usize,
-    witness: &RoundingWitness<'_, BE, Rg>,
+    witness: Option<&RoundingWitness<'_, BE, Rg>>,
     carry_query: fn(&Module<BE>, usize, usize, usize) -> usize,
     scratch: &ScratchArena<'_, BE>,
 ) -> usize {
@@ -1093,8 +1100,10 @@ pub fn check_big_normalize<BE: HalVecZnxBigImpl<Rg>, Rg: Ring>(
         a,
         a_col,
         a_base2k,
-        matches!(witness, RoundingWitness::Carry(_)),
+        matches!(witness, Some(RoundingWitness::Carry(_))),
     );
+    // Plain kernels may scale the worker count down to the available arena, as in `check_idft_normalize`.
+    let Some(witness) = witness else { return 0 };
     assert_normalize_witness(witness, a.n(), a.size());
     let dropped = remainder_limbs(witness, res_k, res_offset, a.size(), a_base2k);
     let needed = match witness {
@@ -1136,7 +1145,7 @@ pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
         a,
         a_base2k,
         a_col,
-        &witness,
+        Some(&witness),
         vec_znx_big_normalize_carry_tmp_bytes_derived::<BE, Rg>,
         scratch,
     );
@@ -1643,8 +1652,39 @@ pub fn cnv_pairwise_apply_dft_derived<BE, Rg: Ring>(
 
 #[cfg(test)]
 mod tests {
-    use super::{lsh_normalization, rsh_normalization};
-    use crate::{layouts::HostBytesBackend, test_suite::assert_refused};
+    use super::{check_shift_accumulator, lsh_normalization, rsh_normalization};
+    use crate::{
+        layouts::{HostBytesBackend, Standard, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref},
+        test_suite::assert_refused,
+    };
+
+    #[test]
+    fn test_check_shift_accumulator() {
+        type H = HostBytesBackend;
+        let check = check_shift_accumulator::<H, Standard>;
+        let mut res = vec_znx_alloc_zeroed::<H, Standard>(16, 2, 1);
+        let column = vec_znx_alloc_zeroed::<H, Standard>(16, 1, 1);
+        let small = vec_znx_alloc_zeroed::<H, Standard>(4, 1, 1);
+        let small = || vec_znx_backend_ref::<H, Standard>(&small);
+        let window = || vec_znx_backend_ref::<H, Standard>(&column).window_coeffs(1, 8);
+        check(&vec_znx_backend_mut::<H, Standard>(&mut res), 1, &small());
+        check(
+            &vec_znx_backend_mut::<H, Standard>(&mut res).window_coeffs(2, 8),
+            1,
+            &window(),
+        );
+        // In check order: the operand, the destination column, then its storage.
+        assert_refused("operand degree does not embed into the result degree", || {
+            check(&vec_znx_backend_mut::<H, Standard>(&mut res), 2, &window());
+        });
+        assert_refused("column index out of bounds", || {
+            check(&vec_znx_backend_mut::<H, Standard>(&mut res), 2, &small());
+        });
+        let mut short = vec_znx_alloc_zeroed::<H, Standard>(16, 2, 1).with_shape(VecZnxShape::new(16, 2, 2));
+        assert_refused("element view of block exceeds the backing buffer", || {
+            check(&vec_znx_backend_mut::<H, Standard>(&mut short), 1, &small());
+        });
+    }
 
     #[test]
     fn test_shift_normalization_caps_offsets_and_refuses_overflow() {

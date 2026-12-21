@@ -14,7 +14,7 @@ use poulpy_hal::{
     },
     oep::{
         HalCnvImpl, HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalSvpImpl, HalVecZnxBigImpl,
-        HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl, HalVmpImpl,
+        HalVecZnxCIImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl, HalVmpImpl, check_big_normalize,
         vec_znx_big_normalize_carry_tmp_bytes_derived, vec_znx_big_normalize_witness_derived,
     },
     prng::{PRNG, PRNGId},
@@ -577,6 +577,21 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
                 module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
             );
         }
+        // The shared check a witness call runs too, so that every backend refuses an invalid call alike before any write.
+        check_big_normalize::<Self, Rg>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_base2k,
+            a_col,
+            None,
+            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+            scratch,
+        );
         normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col);
     }
 

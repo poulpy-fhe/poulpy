@@ -146,6 +146,7 @@ pub(crate) fn gaps(res_n: usize, n: usize, decimate: bool) -> (u32, u32) {
     }
     if n < res_n || !decimate {
         check_embedded_degree(res_n, n);
+        // Defensive: a served degree is at most `MAX_RING_DEGREE`, so the gap fits.
         return (
             u32::try_from(res_n / n).expect("embedding gap exceeds the 32-bit index range"),
             0,

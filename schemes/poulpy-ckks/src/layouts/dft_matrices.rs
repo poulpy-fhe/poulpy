@@ -1030,12 +1030,7 @@ mod tests {
                     for j in 0..slots {
                         assert!(
                             (rr[j] - re[j]).abs() < 1e-9 && (ri[j] - im[j]).abs() < 1e-9,
-                            "ls={log_slots} br={bit_reversed} levels={levels:?} slot {j}: \
-                             got ({:.3e},{:.3e}) want ({:.3e},{:.3e})",
-                            rr[j],
-                            ri[j],
-                            re[j],
-                            im[j]
+                            "decoding the encoding does not return the input"
                         );
                     }
                 }
@@ -1116,11 +1111,7 @@ mod tests {
         for j in 0..tile {
             assert!(
                 (rr[j] - re[j]).abs() < 1e-9 && (ri[j] - im[j]).abs() < 1e-9,
-                "slot {j}: got ({:.3e},{:.3e}) want ({:.3e},{:.3e})",
-                rr[j],
-                ri[j],
-                re[j],
-                im[j]
+                "the blockwise encoding does not invert the decoding of each block"
             );
         }
     }

@@ -1040,7 +1040,9 @@ fn dirty_sum<B: HalVecZnxBigImpl<Rg> + Backend<ZnxWord = i64>, Rg: Ring>(n: usiz
 
 // One coefficient of the product 71 * 73, with the shift already applied to the logical limbs, rounded wide or
 // from the transform domain. Untracked rounds before a product must not announce that product's witness. A rounding
-// refused into a column out of range writes nothing, and its retry is captured as a first call.
+// refused into a column out of range writes nothing, and its retry is captured as a first call. A rounding `B`
+// refuses, whose shape departs from the circuit too, is refused as `B` refuses it in every retention mode, before the
+// trace sees it.
 fn check_logical_products<B: TestBackend<Rg> + HalVecZnxDftImpl<Rg> + 'static, Rg: Ring>(module: &Module<B>, n: usize) {
     let input = value(n, 8, 1, CircuitValueKind::Public);
     for (shift, size, word, expected) in [(-9, 4, 5183 << 7, [0, 10, 32]), (9, 1, 5183 << 1, [126, 0, 0])] {
@@ -1069,9 +1071,12 @@ fn check_logical_products<B: TestBackend<Rg> + HalVecZnxDftImpl<Rg> + 'static, R
             } else {
                 <B as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_tmp_bytes(module)
             };
-            let round = |marker: &Module<Capturing<B>>, out: &mut VecZnx<B::OwnedBuf, i64, Rg>, res_col: usize| {
+            // On the capturing module, or on `B` with none.
+            let round = |marker: Option<&Module<Capturing<B>>>,
+                         out: &mut VecZnx<B::OwnedBuf, i64, Rg>,
+                         res_k: usize,
+                         res_col: usize| {
                 let mut arena = poisoned_arena::<B>(budget);
-                let scratch = &mut arena.arena().into_backend::<Capturing<B>>();
                 let res = &mut vec_znx_backend_mut::<B, Rg>(out);
                 if idft {
                     let mut a_dft = VecZnxDftOwned::<B, Rg>::alloc(n, 1, size);
@@ -1085,24 +1090,63 @@ fn check_logical_products<B: TestBackend<Rg> + HalVecZnxDftImpl<Rg> + 'static, R
                         0,
                     );
                     let mut a = a_dft.to_backend_mut();
-                    let a = &mut capturing_dft_mut(&mut a);
-                    Capturing::<B>::vec_znx_idft_normalize(marker, res, 8, 19, 0, res_col, a, 0, 8, None, None, scratch);
+                    match marker {
+                        Some(marker) => {
+                            let a = &mut capturing_dft_mut(&mut a);
+                            let scratch = &mut arena.arena().into_backend::<Capturing<B>>();
+                            Capturing::<B>::vec_znx_idft_normalize(
+                                marker, res, 8, res_k, 0, res_col, a, 0, 8, None, None, scratch,
+                            );
+                        }
+                        None => B::vec_znx_idft_normalize(
+                            module,
+                            res,
+                            8,
+                            res_k,
+                            0,
+                            res_col,
+                            &mut a,
+                            0,
+                            8,
+                            None,
+                            None,
+                            &mut arena.arena(),
+                        ),
+                    }
                 } else {
                     let a = sum.to_backend_ref();
-                    let a = &capturing_big_ref(&a);
-                    Capturing::<B>::vec_znx_big_normalize(marker, res, 8, 19, 0, res_col, a, 8, 0, None, scratch);
+                    match marker {
+                        Some(marker) => {
+                            let a = &capturing_big_ref(&a);
+                            let scratch = &mut arena.arena().into_backend::<Capturing<B>>();
+                            Capturing::<B>::vec_znx_big_normalize(marker, res, 8, res_k, 0, res_col, a, 8, 0, None, scratch);
+                        }
+                        None => B::vec_znx_big_normalize(module, res, 8, res_k, 0, res_col, &a, 8, 0, None, &mut arena.arena()),
+                    }
                 }
             };
+            // Past the precision of the output, which the node's does not reach either: refused by `B`.
+            let past = refusal(|| round(None, &mut dirty_last_column::<B, Rg>(n, 1, 3), 25, 0));
+            assert!(past.is_some(), "the base accepts a precision past the output");
             trace_run(module, &mut trace, &[None, Some(0)], |marker| {
                 for tracked in [false, true] {
                     report::<B, Rg, _>(|tap| {
                         assert_eq!(tap.witnesses(), tracked && kept != Rounding::Values);
                     })
                     .unwrap();
+                    // Refused as `B` refuses it, before the tap is asked and before any write, so the trace is as
+                    // before.
+                    let mut out = dirty_last_column::<B, Rg>(n, 1, 3);
+                    let before = B::to_host_bytes(out.data());
+                    assert_eq!(
+                        (idft, kept, tracked, refusal(|| round(Some(marker), &mut out, 25, 0))),
+                        (idft, kept, tracked, past.clone())
+                    );
+                    assert_eq!(B::to_host_bytes(out.data()), before);
                     for res_col in [1, 0] {
                         let mut out = dirty_last_column::<B, Rg>(n, 1, 3);
                         let before = B::to_host_bytes(out.data());
-                        let refused = refusal(|| round(marker, &mut out, res_col));
+                        let refused = refusal(|| round(Some(marker), &mut out, 19, res_col));
                         assert_eq!(refused.is_some(), res_col == 1, "a rounding into a column out of range");
                         let written = if res_col == 1 { before } else { B::to_host_bytes(want.data()) };
                         assert_eq!(B::to_host_bytes(out.data()), written);
@@ -1319,8 +1363,9 @@ fn check_signed_offsets<B: TestBackend<Rg> + HalVecZnxDftImpl<Rg> + 'static, Rg:
 /// Checks the output bytes, event order, reported columns and seeds, and both endpoints of scalar and vector
 /// embedding with and without a ring filter. Also checks the following properties.
 ///
-/// - a rounding asks the tap first what it takes of it, and writes the sum it rounds or the carry of its rounding
-///   where the tap says, as the kernels of `BE` define them, on the scratch of the kernel of `BE` that writes it;
+/// - a rounding refuses a call `BE` refuses with the message of `BE`, before it asks the tap what it takes of it and
+///   before any write, and writes the sum it rounds or the carry of its rounding where the tap says, as the kernels
+///   of `BE` define them, on the scratch of the kernel of `BE` that writes it;
 /// - a rounding hands over one witness: the one of its caller is written as `BE` writes it when the tap takes
 ///   none, and refused before any write when the tap takes one;
 /// - a tap takes a witness only when it announces one, or the rounding is refused before any write;
@@ -1623,16 +1668,20 @@ where
     // A normalization of a wide vector on the plain budget of its caller: the tap takes its operand, or its carry
     // on an arena of its own of exactly the carry query. One byte short, that arena is refused before any write.
     // One byte below the plain budget, `BE` refuses a sum the tap takes, the rounding refuses a carry the tap takes
-    // before any write, and the call is accepted or refused as on `BE` under a tap that takes nothing. A rounding
-    // refused after the tap was asked tells it so.
-    for (take, short, short_caller) in [
-        (Take::Nothing, false, false),
-        (Take::Sum, false, false),
-        (Take::Carry, false, false),
-        (Take::Carry, true, false),
-        (Take::Nothing, false, true),
-        (Take::Sum, false, true),
-        (Take::Carry, false, true),
+    // before any write with the budget message of `BE`, and the call is accepted or refused as on `BE` under a tap that
+    // takes nothing. The witness of its caller is written as `BE` writes it when the tap takes none, and refused
+    // before any write when the tap takes one. A rounding refused after the tap was asked tells it so.
+    for (take, given, short, short_caller) in [
+        (Take::Nothing, Take::Nothing, false, false),
+        (Take::Sum, Take::Nothing, false, false),
+        (Take::Carry, Take::Nothing, false, false),
+        (Take::Carry, Take::Nothing, true, false),
+        (Take::Nothing, Take::Nothing, false, true),
+        (Take::Sum, Take::Nothing, false, true),
+        (Take::Carry, Take::Nothing, false, true),
+        (Take::Nothing, Take::Sum, false, false),
+        (Take::Nothing, Take::Carry, false, false),
+        (Take::Carry, Take::Sum, false, false),
     ] {
         if short_caller && big_normalize_bytes == 0 {
             continue;
@@ -1641,14 +1690,22 @@ where
         if short && big_asked.carry_tmp_bytes::<BE, Rg>(module, QUOTIENT_SIZE, true) == 0 {
             continue;
         }
-        let scratch_bytes: usize = big_normalize_bytes - usize::from(short_caller);
+        // A carry the caller takes runs on its scratch, one the tap takes on the arena of the tap.
+        let scratch_bytes: usize = if given == Take::Carry {
+            carry_bytes
+        } else {
+            big_normalize_bytes - usize::from(short_caller)
+        };
         let mut have = dirty_output(1, size);
         let before = BE::to_host_bytes(have.data());
+        let mut witness = dirty_sum::<BE, Rg>(n, size);
+        let (mut quotient, mut remainder) = (dirty_output(2, QUOTIENT_SIZE), dirty_output(2, dropped.max(1)));
         let mut recorder = Recorder::<BE, Rg>::new(take);
         if short {
             recorder = recorder.short();
         }
         let mut call = || {
+            let mut witness_view = witness.to_backend_mut();
             capture_ring::<BE, Rg, _>(&mut recorder, || {
                 Capturing::<BE>::vec_znx_big_normalize(
                     marker,
@@ -1660,14 +1717,22 @@ where
                     &capturing_big_ref(&sum.to_backend_ref()),
                     base2k,
                     1,
-                    None,
+                    match given {
+                        Take::Nothing => None,
+                        Take::Sum => Some(RoundingWitness::Sum(capturing_big_mut(&mut witness_view), 1)),
+                        Take::Carry => Some(RoundingWitness::Carry(RoundingCarry {
+                            quotient: (vec_znx_backend_mut::<BE, Rg>(&mut quotient), 1),
+                            remainder: Some((vec_znx_backend_mut::<BE, Rg>(&mut remainder), 1)),
+                        })),
+                    },
                     &mut poisoned_arena::<BE>(scratch_bytes).arena().into_backend::<Capturing<BE>>(),
                 )
             })
         };
+        let refused = short_caller || short || (take != Take::Nothing && given != Take::Nothing);
         if short_caller && take == Take::Nothing {
             let mut want = dirty_output(1, size);
-            let refused = refusal(|| {
+            let base = refusal(|| {
                 BE::vec_znx_big_normalize(
                     module,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut want),
@@ -1682,17 +1747,15 @@ where
                     &mut poisoned_arena::<BE>(scratch_bytes).arena(),
                 )
             });
-            assert_eq!(refusal(call), refused, "a short plain normalization refused unlike the base");
+            assert_eq!(refusal(call), base, "a short plain normalization refused unlike the base");
             assert_eq!(BE::to_host_bytes(have.data()), BE::to_host_bytes(want.data()));
-            let reported: Vec<Report> = refused.map_or_else(|| vec![rounded_report(take, big_asked)], |_| Vec::new());
+            let reported: Vec<Report> = base.map_or_else(|| vec![rounded_report(take, big_asked)], |_| Vec::new());
             assert_eq!(recorder.reports, reported);
-            continue;
-        }
-        if short_caller || short {
-            let message = if take == Take::Carry && !short {
-                "insufficient scratch arena capacity"
-            } else {
+        } else if refused {
+            let message = if short_caller || short {
                 "vec_znx_big_normalize: insufficient scratch"
+            } else {
+                "a rounding hands over one witness: its caller takes one, and so does the tap of the capture"
             };
             assert_refusal(message, call);
             assert_eq!(BE::to_host_bytes(have.data()), before);
@@ -1704,19 +1767,28 @@ where
             if let Some(carry) = &recorder.carry {
                 assert_eq!(carry.each_ref().map(|v| BE::to_host_bytes(v.data())), initial_carry);
             }
-            continue;
+        } else {
+            call();
+            assert_eq!(
+                (take, given, BE::to_host_bytes(have.data())),
+                (take, given, rounded.clone()),
+                "a normalization of a wide vector"
+            );
+            assert_eq!(
+                (take, given, &recorder.reports[..]),
+                (take, given, &[rounded_report(take, big_asked)][..]),
+                "the report of a normalization of a wide vector"
+            );
         }
-        call();
-        assert_eq!(
-            (take, BE::to_host_bytes(have.data())),
-            (take, rounded.clone()),
-            "a normalization of a wide vector"
-        );
-        assert_eq!(
-            (take, &recorder.reports[..]),
-            (take, &[rounded_report(take, big_asked)][..]),
-            "the report of a normalization of a wide vector"
-        );
+        let written = if refused { Take::Nothing } else { given };
+        let expected_sum = if written == Take::Sum { &sum_bytes } else { &initial_sum };
+        let expected_carry = if written == Take::Carry {
+            &carry_bytes_of
+        } else {
+            &initial_carry
+        };
+        assert_eq!(&BE::to_host_bytes(witness.data()), expected_sum);
+        assert_eq!(&[quotient.data(), remainder.data()].map(BE::to_host_bytes), expected_carry);
     }
 
     // A tap that takes a witness it does not announce is refused before the rounding writes.
@@ -1853,9 +1925,7 @@ where
                 assert_eq!(recorder.reports, [rounded_report(take, idft_asked)]);
             }
         } else if refused {
-            let message = if short_caller && take == Take::Carry {
-                "insufficient scratch arena capacity"
-            } else if short_caller || short {
+            let message = if short_caller || short {
                 "vec_znx_idft_normalize: insufficient scratch"
             } else {
                 "a rounding hands over one witness: its caller takes one, and so does the tap of the capture"
@@ -1945,6 +2015,72 @@ where
         assert!(recorder.asked.is_none() && recorder.refused.is_empty() && recorder.reports.is_empty());
     }
 
+    // The same for the normalization of a wide vector: into a column out of range one byte below the plain budget,
+    // when there is one, then past the precision of the output at a source radix that the carry of the caller narrows,
+    // under a tap that takes the carry and under one that takes nothing.
+    for (take, res_k, res_col, a_base2k, carry, scratch_bytes) in [
+        (Take::Carry, res_k, 1, base2k, false, big_normalize_bytes.saturating_sub(1)),
+        (Take::Carry, size * res_base2k + 1, 0, 63, true, carry_bytes),
+        (Take::Nothing, res_k, 1, base2k, false, big_normalize_bytes.saturating_sub(1)),
+        (Take::Nothing, size * res_base2k + 1, 0, 63, true, carry_bytes),
+    ] {
+        let wide = |have: &mut VecZnx<BE::OwnedBuf, i64, Rg>, capturing: bool| {
+            let mut arena = poisoned_arena::<BE>(scratch_bytes);
+            let (mut quotient, mut remainder) = (dirty_output(2, QUOTIENT_SIZE), dirty_output(2, dropped.max(1)));
+            let quotient = (vec_znx_backend_mut::<BE, Rg>(&mut quotient), 1);
+            let remainder = Some((vec_znx_backend_mut::<BE, Rg>(&mut remainder), 1));
+            let a = sum.to_backend_ref();
+            if capturing {
+                Capturing::<BE>::vec_znx_big_normalize(
+                    marker,
+                    &mut vec_znx_backend_mut::<BE, Rg>(have),
+                    res_base2k,
+                    res_k,
+                    0,
+                    res_col,
+                    &capturing_big_ref(&a),
+                    a_base2k,
+                    1,
+                    carry.then_some(RoundingWitness::Carry(RoundingCarry { quotient, remainder })),
+                    &mut arena.arena().into_backend::<Capturing<BE>>(),
+                )
+            } else {
+                BE::vec_znx_big_normalize(
+                    module,
+                    &mut vec_znx_backend_mut::<BE, Rg>(have),
+                    res_base2k,
+                    res_k,
+                    0,
+                    res_col,
+                    &a,
+                    a_base2k,
+                    1,
+                    carry.then_some(RoundingWitness::Carry(RoundingCarry { quotient, remainder })),
+                    &mut arena.arena(),
+                )
+            }
+        };
+        let mut have = dirty_output(1, size);
+        let before = BE::to_host_bytes(have.data());
+        let base = refusal(|| wide(&mut dirty_output(1, size), false));
+        assert!(
+            base.is_some(),
+            "the base accepts a doubly invalid normalization of a wide vector"
+        );
+        let mut recorder = Recorder::<BE, Rg>::new(take);
+        assert_eq!(
+            (
+                take,
+                carry,
+                refusal(|| capture_ring::<BE, Rg, _>(&mut recorder, || wide(&mut have, true)))
+            ),
+            (take, carry, base),
+            "a doubly invalid normalization of a wide vector refused unlike the base"
+        );
+        assert_eq!(BE::to_host_bytes(have.data()), before);
+        assert!(recorder.asked.is_none() && recorder.refused.is_empty() && recorder.reports.is_empty());
+    }
+
     // With no tap the fused kernel is the one of the base.
     let mut a_dft = transform();
     let mut have = dirty_output(1, size);
@@ -1966,7 +2102,8 @@ where
 }
 
 /// The plain forwarders of [`Capturing<BE>`] against `BE`, with no tap: the parity tests of `poulpy-hal`, with `BE` as
-/// the reference and a capturing view of its module as the backend under test, at `params.n`.
+/// the reference and a capturing view of its module as the backend under test, at `params.n`, and its derived tests of
+/// the forwarders those reach only through another item, on the capturing module.
 pub fn test_capture_forwarding<BE, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
     BE: TestBackend<Rg>
@@ -2053,11 +2190,12 @@ where
         vmp::test_vmp_extract_selected_rows,
         vmp::test_vmp_zero,
     );
+    poulpy_hal::test_suite::derived::test_vec_znx_dft_automorphism_derived::<Capturing<BE>, Rg>(params, marker);
 }
 
 /// The forwarders of the monomial and convolution families of [`Capturing<BE>`], on the standard ring, as
-/// [`test_capture_forwarding`] checks the others; the convolutions run on the capturing module against their own
-/// reference.
+/// [`test_capture_forwarding`] checks the others; the convolutions and the joint preparation of both operands run on
+/// the capturing module against their own reference.
 pub fn test_capture_forwarding_ring_free<BE>(params: &TestParams, module: &Module<BE>)
 where
     BE: TestBackend + HalVecZnxMonomialImpl + HalCnvImpl + 'static,
@@ -2075,6 +2213,7 @@ where
     convolution::test_convolution_pairwise::<_, Capturing<BE>, Standard>(marker, n, base2k);
     convolution::test_convolution_by_const::<_, Capturing<BE>, Standard>(marker, n, base2k);
     convolution::test_convolution_by_const_add::<_, Capturing<BE>, Standard>(marker, n, base2k);
+    poulpy_hal::test_suite::derived::test_cnv_pvec_self_prepare_derived::<Capturing<BE>, Standard>(params, marker);
 }
 
 /// The containers of [`Capturing<BE>`] are those of `BE`, byte for byte: transform vectors and prepared operands it

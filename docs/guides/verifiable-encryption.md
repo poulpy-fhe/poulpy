@@ -100,7 +100,7 @@ The circuit specifies the claim about each secret input.
 
 | Secret input | What is proven |
 |---|---|
-| A secret key | Its coefficients belong to `{-1, 0, 1}` or `{0, 1}`. Under a fixed-weight law, exactly `h` are nonzero. |
+| A secret key | Its coefficients are in the support of its distribution, as [`AnchorLaw`](../../poulpy-vhe/src/layouts/anchor.rs) lists: `{-1, 0, 1}`, `{0, 1}`, `{0, 1}` with at most one nonzero coefficient per block for `BinaryBlock(b)`, or zero. Under a fixed-weight law, exactly `h` are nonzero. |
 | A noise sample | Its limbs match those `vec_znx_add_noise` writes from a seed the prover holds, under the PRNG and law the circuit names. |
 | A hidden plaintext | Each coefficient lies in `[-bound, bound]` in units of its precision when a bound is specified. |
 
@@ -443,8 +443,8 @@ Supply `rounds` alongside the circuit, with one entry per normalization of a wid
 Use `Some(i)` for the product at index `i` in `Circuit::products` and `None` for an untracked rounding.
 The tracked entries name the products in the order of `Circuit::products`, each once, so list the nodes of the circuit in the order the computation rounds them.
 For example, the schedule `[Some(1), Some(0)]` is refused: build the circuit with the two nodes swapped and pass `[Some(0), Some(1)]`. The product roundings of a replay plan follow the same order.
-Only the current tracked rounding can request a witness. A rounding the backend refuses after the request leaves the trace as before it, so a run that catches the refusal can retry the call. In every retention mode the logical schedule
-takes sums at offset zero, including any residual bit shifts already applied to the terms.
+Only the current tracked rounding can request a witness. A rounding the backend refuses after the request leaves the trace as before it, so a run that catches the refusal can retry the call.
+In every retention mode the logical schedule takes sums at offset zero, including any residual bit shifts already applied to the terms.
 Use the layouts and input canonicality assumed by the circuit. For signed offsets, supply a `ReplayPlan` to `replay_run`.
 Replay refuses a run that leaves the schedule and records raw sums with their planned signed offsets.
 
@@ -559,7 +559,7 @@ Pass an anchored key's anchor in `anchors`, in the chain's anchor order. `Verifi
 
 `vhe_verify` returns `Ok(())` on success or a `VHEError` on failure.
 The [`VHEProofImpl` safety contract](../../poulpy-vhe/src/oep.rs) defines the check order and the error returned for each proof failure.
-Verification never panics on proof contents. Invalid caller-provided layouts or workspace sizes can panic.
+Verification never panics on proof contents. The verifier's own input panics before the proof is read: circuits, instances, keys or anchors that do not fit the chain, a module that does not serve the held columns or cannot open the mask source, and workspace sizes below the queries.
 
 ## Memory
 
@@ -599,7 +599,7 @@ Each implementation prepares its own circuits.
 
 ## Writing a proof backend
 
-A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBackend` type and implements the families of `poulpy_vhe::oep` for it.
+A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBackend` type per implementation, such as a host and a device implementation of one system, and implements the families of `poulpy_vhe::oep` for each.
 
 | Family | Implements |
 |---|---|
@@ -610,7 +610,7 @@ A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBacken
 | `VHEProofImpl<BE, Rg>` | commitment, feeding (including raw sums with signed offsets), derivation, verification and the derivation and verification size queries |
 | `VHEOpeningTransferImpl<Dst>` | moving an opening to another implementation of the system |
 
-The checks every proof system shares are exported by `poulpy_vhe::oep`, and an implementation calls them before its first write.
+An implementation calls the checks every proof system shares before its first write: the validators `poulpy_vhe::oep` exports and the layout methods its Safety texts name, `ProofArena::assert_capacity`, `ProverSession::from_data`, the `accept*` methods, `ProverSession::assert_coins` and `ProverSession::assert_complete`. It calls `ProverSession::drain_complete` where those texts require.
 `ProverSession` tracks what it still needs and when each block is complete. A proof backend relies on that bookkeeping for the order of its work, never for memory safety: safe code can change it (see the Safety text of `VHESessionImpl`).
 
 `ProverBackend::ROUNDING` specifies whether sessions receive only the values, an accumulator as well, or a carry as well.
@@ -646,5 +646,5 @@ The suite feeds sessions and fills instances with values an arithmetic backend c
 - A sampled value uses the centered binomial law. Without coins, the prover chooses the seed and the proof binds the draw to that seed.
 - The coins of a block derive from one secret key it reads. Its masks must be held by the verifier, so no wire can carry one. The verifier must track the sequence numbers it expects.
 - A private value's bound must be below `2^63` in units of its precision.
-- The probability of a `TernaryProb` or `BinaryProb` key is not proven, only its support.
+- The probability of a `TernaryProb`, `BinaryProb` or `BinaryBlock` key is not proven, only its support.
 - The API specifies one proof per chain. The proof backend decides how to combine blocks internally.

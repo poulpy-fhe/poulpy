@@ -9,9 +9,11 @@
 //! Capture covers HAL operations. It does not implement core or scheme families. A computation that fuses
 //! several HAL operations can call [`report`] to expose their boundaries and [`Tap::witness`] to obtain
 //! destinations for requested witnesses. Reports must run on the installing thread, in execution order.
-//! A fused rounding follows the protocol of the capturing ones. It asks [`Tap::witness`] once, and refuses a
-//! witness of its caller when the tap takes one. When the tap takes a carry, it checks the call against the arena of
-//! the tap, then the plain budget of its caller, before it writes. When it is refused after asking, it calls
+//! A fused rounding follows the protocol of the capturing ones. It first checks the call as its caller gives it, as
+//! the kernels it fuses check it, and asks nothing of the tap for a call they refuse. It then reads
+//! [`Tap::witnesses`] and asks [`Tap::witness`] once, and it refuses a witness the tap takes unannounced, and one the
+//! tap takes when its caller gives one. When the tap takes a carry, it checks the call against the arena of the tap,
+//! then the plain budget of its caller, before it writes. When it is refused after asking, it calls
 //! [`Tap::refused`] in a later report, which leaves the tap as before the request. On success it reports
 //! [`ColumnEvent::Round`] through [`Tap::column`]. A trace tap also accepts [`Tap::rounded`] after the
 //! request and uses the requested shape to check and record that same event.
@@ -38,7 +40,8 @@
 //! the index of the corresponding product or `None` if no product is tracked. The tracked entries name the
 //! products in the order of [`Circuit::products`](crate::layouts::Circuit::products), each once, so a circuit lists
 //! its nodes in the order the computation rounds them.
-//! A replay plan also checks each narrow normalization, decomposition, declaration and map before scratch reuse.
+//! A replay plan also lists each narrow normalization, decomposition, declaration and map. The tap checks each
+//! against the plan as it is reported, and copies a column the plan retains before the run can reuse its scratch.
 
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
@@ -148,11 +151,13 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
     ///
     /// # Panics
     ///
-    /// If the schedule does not name each product once in the order of the circuit, the module cannot serve a
-    /// tracked degree or the sampling PRNG, or checkpoints still hold the feeds of `trace`.
+    /// In this order: if `trace` was allocated for replay, the schedule does not name each product once in the order
+    /// of the circuit, the module cannot serve the sampling PRNG or a tracked degree, or checkpoints still hold the
+    /// feeds of `trace`.
     pub fn new(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, rounds: &'a [Option<usize>]) -> Self {
+        assert!(trace.replay.is_none(), "a trace allocated for replay is filled by replay_run");
         assert!(
-            trace.replay.is_none() && rounds.iter().flatten().copied().eq(0..trace.products()),
+            rounds.iter().flatten().copied().eq(0..trace.products()),
             "invalid rounding schedule"
         );
         trace.assert_capture_ready(module);
@@ -235,10 +240,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
 
     fn check_rounding(&self, product: usize, rounding: &RoundingShape) {
         if self.replay.is_none() {
-            assert!(
-                rounding.res_offset == 0,
-                "the trace sum offset differs from the numeric rounding offset"
-            );
+            assert!(rounding.res_offset == 0, "a logical rounding has a nonzero offset");
             validate::check_product(
                 &self.trace.circuit,
                 self.trace.product_nodes[product],
@@ -455,7 +457,7 @@ where
 ///
 /// # Panics
 ///
-/// As [`TraceTap::new`] and [`TraceTap::finish`], and as [`TraceTap`] states for a trace that keeps sums.
+/// As [`TraceTap::new`] and [`TraceTap::finish`], and as [`TraceTap`] states for the roundings and samples of the run.
 pub fn trace_run<BE, Rg: Ring, R>(
     module: &Module<BE>,
     trace: &mut Trace<BE, Rg>,

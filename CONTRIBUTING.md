@@ -39,6 +39,7 @@ The toolchain is pinned in [`rust-toolchain.toml`](./rust-toolchain.toml), so `c
 PORTABLE_FEATURES="poulpy-core/enable-core poulpy-cpu-oracle/enable-blas poulpy-cpu-portable/enable-core poulpy-cpu-portable/enable-ckks poulpy-cpu-portable/enable-blas poulpy-bin-fhe/enable-bin-fhe poulpy-cpu-portable/enable-capture-tests poulpy-cpu-oracle/enable-capture-tests poulpy-cpu-rayon/enable-capture-tests"
 
 cargo fmt --all --check
+python3 tools/capture_forwarding_check.py --self-test
 python3 tools/capture_forwarding_check.py
 cargo clippy --workspace --all-targets --features "$PORTABLE_FEATURES" -- -D warnings
 cargo test --workspace --features "$PORTABLE_FEATURES"
