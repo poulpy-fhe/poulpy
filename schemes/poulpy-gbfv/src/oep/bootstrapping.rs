@@ -4,7 +4,7 @@ use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
 use crate::{
     layouts::{
-        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
+        GBFVBootstrappingContextPrepared, GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVCiphertextToBackendMut,
         GBFVCiphertextToBackendRef, GBFVModRaisePrepared,
     },
     oep::GBFVEncodingImpl,
@@ -18,7 +18,7 @@ use crate::{
 /// up of [`GBFVModUpImpl`].
 /// [`impl_gbfv_bootstrapping_reference_full!`](crate::impl_gbfv_bootstrapping_reference_full)
 /// selects them. The encoding hooks are a supertrait because every method takes the prepared
-/// setup, which holds an encoder and so names the hooks' plans.
+/// context, which holds an encoder and so names the hooks' plans.
 ///
 /// # Safety
 /// Implementations reproduce the bodies their methods document bit for bit, report for each
@@ -32,7 +32,7 @@ pub unsafe trait GBFVBootstrappingImpl: GBFVEncodingImpl<ZnxWord = i64> {
         module: &Module<Self>,
         res_infos: &R,
         a_infos: &A,
-        setup: &GBFVBootstrappingSetupPrepared<Self>,
+        context: &GBFVBootstrappingContextPrepared<Self>,
         keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize
     where
@@ -46,7 +46,7 @@ pub unsafe trait GBFVBootstrappingImpl: GBFVEncodingImpl<ZnxWord = i64> {
         module: &Module<Self>,
         res: &mut D,
         a: &A,
-        setup: &GBFVBootstrappingSetupPrepared<Self>,
+        context: &GBFVBootstrappingContextPrepared<Self>,
         keys: &K,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
@@ -61,7 +61,7 @@ pub unsafe trait GBFVBootstrappingImpl: GBFVEncodingImpl<ZnxWord = i64> {
         module: &Module<Self>,
         res_infos: &R,
         a_infos: &A,
-        setup: &GBFVBootstrappingSetupPrepared<Self>,
+        context: &GBFVBootstrappingContextPrepared<Self>,
         keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize
     where
@@ -75,7 +75,7 @@ pub unsafe trait GBFVBootstrappingImpl: GBFVEncodingImpl<ZnxWord = i64> {
         module: &Module<Self>,
         res: &mut D,
         a: &A,
-        setup: &GBFVBootstrappingSetupPrepared<Self>,
+        context: &GBFVBootstrappingContextPrepared<Self>,
         keys: &K,
         scratch: &mut ScratchArena<'_, Self>,
     ) -> Result<()>
@@ -95,7 +95,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
                 a_infos: &A,
-                setup: &$crate::layouts::GBFVBootstrappingSetupPrepared<Self>,
+                context: &$crate::layouts::GBFVBootstrappingContextPrepared<Self>,
                 keys_layout: &$crate::layouts::GBFVBootstrappingKeysLayout,
             ) -> usize
             where
@@ -106,7 +106,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                     module,
                     res_infos,
                     a_infos,
-                    setup,
+                    context,
                     keys_layout,
                 )
             }
@@ -115,7 +115,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut D,
                 a: &A,
-                setup: &$crate::layouts::GBFVBootstrappingSetupPrepared<Self>,
+                context: &$crate::layouts::GBFVBootstrappingContextPrepared<Self>,
                 keys: &K,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
@@ -125,7 +125,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                 K: $crate::layouts::GBFVBootstrappingKeySource<Self>,
             {
                 $crate::reference::bootstrapping::GBFVBootstrappingReference::gbfv_bootstrap_reference(
-                    module, res, a, setup, keys, scratch,
+                    module, res, a, context, keys, scratch,
                 )
             }
 
@@ -133,7 +133,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res_infos: &R,
                 a_infos: &A,
-                setup: &$crate::layouts::GBFVBootstrappingSetupPrepared<Self>,
+                context: &$crate::layouts::GBFVBootstrappingContextPrepared<Self>,
                 keys_layout: &$crate::layouts::GBFVBootstrappingKeysLayout,
             ) -> usize
             where
@@ -144,7 +144,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                     module,
                     res_infos,
                     a_infos,
-                    setup,
+                    context,
                     keys_layout,
                 )
             }
@@ -153,7 +153,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut D,
                 a: &A,
-                setup: &$crate::layouts::GBFVBootstrappingSetupPrepared<Self>,
+                context: &$crate::layouts::GBFVBootstrappingContextPrepared<Self>,
                 keys: &K,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) -> $crate::__private::anyhow::Result<()>
@@ -163,7 +163,7 @@ macro_rules! impl_gbfv_bootstrapping_reference_full {
                 K: $crate::layouts::GBFVBootstrappingKeySource<Self>,
             {
                 $crate::reference::bootstrapping::GBFVModRaiseReference::gbfv_mod_raise_reference(
-                    module, res, a, setup, keys, scratch,
+                    module, res, a, context, keys, scratch,
                 )
             }
         }

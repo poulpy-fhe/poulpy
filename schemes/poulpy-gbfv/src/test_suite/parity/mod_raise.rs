@@ -16,10 +16,10 @@ use crate::{
     },
 };
 
-/// The mod raise gives the same ciphertexts on both backends, to `p^2` on a ring setup and to `p`
-/// on a field setup of one slot, `p = 2^16 + 1`, for an input at the setup's precision and one at
-/// the sparse precision. The keys are generated and the inputs encrypted once, on the reference,
-/// and transferred to the tested backend, which prepares its own setup and keys.
+/// The mod raise gives the same ciphertexts on both backends, to `p^2` on a ring context and to `p`
+/// on a field context of one slot, `p = 2^16 + 1`, for an input at the context's precision and one
+/// at the sparse precision. The keys are generated and the inputs encrypted once, on the reference,
+/// and transferred to the tested backend, which prepares its own context and keys.
 pub fn test_gbfv_mod_raise_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -29,7 +29,7 @@ where
     Module<BR>: GBFVBootstrappingTestModule<BR>,
     Module<BT>: GBFVBootstrappingTestModule<BT>,
 {
-    /// The mod raise of `ct` into a destination of the setup's layout dirtied with `fill`.
+    /// The mod raise of `ct` into a destination of the context's layout dirtied with `fill`.
     fn raised<BE>(
         module: &Module<BE>,
         boot: &TestBootstrapping<BE>,
@@ -57,11 +57,11 @@ where
         let mut boot_test: TestBootstrapping<BT> = TestBootstrapping::without_keys(module_test, preset, variant.clone());
         boot_test.receive(module_test, &module_test.transfer_bootstrapping_keys::<BR>(&set_ref));
         let layout: GLWELayout = boot_ref.layout;
-        let p: &GBFVPlaintextModulus = boot_ref.moduli.p();
+        let p: &GBFVPlaintextModulus = boot_ref.moduli().p();
         let message: Vec<IBig> = Host::pseudo_random(module_ref.n(), 83, 52);
         let (pt, _) = module_ref.flattened_plaintext_at(p, &message, layout.base2k.as_usize());
-        for a_layout in [layout, layout_at(&layout, boot_ref.prepared.levels().sparse_k)] {
-            let context: String = format!("{variant:?}, k={}", a_layout.k.as_usize());
+        for a_layout in [layout, layout_at(&layout, boot_ref.context.plan().sparse_k)] {
+            let case: String = format!("{variant:?}, k={}", a_layout.k.as_usize());
             let mut ct_ref: GBFVCiphertextOwned<BR> = module_ref.gbfv_ciphertext_alloc_from_infos(&a_layout);
             module_ref.encrypt(
                 &mut ct_ref,
@@ -75,11 +75,11 @@ where
             let got_test: GBFVCiphertextOwned<BT> = raised(module_test, &boot_test, &ct_test, 0x77);
             assert!(
                 got_ref.noise().is_none(),
-                "{context}: the reference output carries a noise estimate"
+                "{case}: the reference output carries a noise estimate"
             );
             assert!(
                 CiphertextState::of::<BR>(&got_ref) == CiphertextState::of::<BT>(&got_test),
-                "{context}: the backends differ"
+                "{case}: the backends differ"
             );
         }
     }

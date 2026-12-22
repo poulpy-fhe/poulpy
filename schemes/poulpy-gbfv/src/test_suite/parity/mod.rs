@@ -10,7 +10,7 @@
 mod add;
 mod automorphism;
 mod bootstrapping;
-mod bootstrapping_setup;
+mod bootstrapping_context;
 mod encoding;
 mod encryption;
 mod linear_transformation;
@@ -24,7 +24,7 @@ mod scaled_trace;
 pub use add::*;
 pub use automorphism::*;
 pub use bootstrapping::*;
-pub use bootstrapping_setup::*;
+pub use bootstrapping_context::*;
 pub use encoding::*;
 pub use encryption::*;
 pub use linear_transformation::*;
@@ -159,8 +159,8 @@ macro_rules! gbfv_encryption_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_bootstrapping_setup_generate_keys() {
-                $crate::test_suite::parity::test_gbfv_bootstrapping_setup_generate_keys_parity(
+            fn gbfv_bootstrapping_context_generate_keys() {
+                $crate::test_suite::parity::test_gbfv_bootstrapping_context_generate_keys_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

@@ -6,7 +6,7 @@ use std::fmt;
 use anyhow::{Result, ensure};
 use dashu_int::{
     IBig, UBig,
-    ops::{BitTest, PowerOfTwo, SquareRoot},
+    ops::{BitTest, PowerOfTwo},
 };
 use poulpy_core::layouts::{
     Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, LWEInfos,
@@ -15,7 +15,7 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::layouts::{
-    GBFVPlaintextModulus, GBFVPlaintextModulusId,
+    GBFVPlaintextModulus,
     coeffs::{balanced_width, upload_coeffs_host},
 };
 
@@ -33,9 +33,6 @@ use crate::layouts::{
 /// sparse-secret encapsulation.
 pub struct GBFVModRaisePrepared<BE: Backend> {
     modulus: GBFVPlaintextModulus,
-    /// The identifiers of the integer plaintext moduli `p` and `-p` whose first or second power
-    /// is `M`, of the ciphertexts the mod raise accepts.
-    sources: Vec<GBFVPlaintextModulusId>,
     k: TorusPrecision,
     switch: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
     scale: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
@@ -60,7 +57,12 @@ impl<BE: Backend<ZnxWord = i64>> GBFVModRaisePrepared<BE> {
     /// Errors when `modulus` is not an integer, its characteristic `M` is even but not a power
     /// of two, for which `round(2^K / M)` may tie and the rounding to the grid `(1 / M) Z` is
     /// not exact, or `base2k` or `k` is zero.
-    pub fn new_host(module: &Module<BE>, modulus: &GBFVPlaintextModulus, base2k: Base2K, k: TorusPrecision) -> Result<Self> {
+    pub(crate) fn new_host(
+        module: &Module<BE>,
+        modulus: &GBFVPlaintextModulus,
+        base2k: Base2K,
+        k: TorusPrecision,
+    ) -> Result<Self> {
         ensure!(modulus.n() == 1, "mod raise: the modulus must be an integer");
         let m: &UBig = modulus.characteristic();
         ensure!(
@@ -88,21 +90,8 @@ impl<BE: Backend<ZnxWord = i64>> GBFVModRaisePrepared<BE> {
             );
             pt
         };
-        let root: UBig = m.sqrt();
-        let sources: Vec<GBFVPlaintextModulusId> = [Some(m.clone()), (&root * &root == *m).then_some(root)]
-            .into_iter()
-            .flatten()
-            .flat_map(|p| {
-                let p: IBig = IBig::from(p);
-                [
-                    GBFVPlaintextModulusId::of(std::slice::from_ref(&p)),
-                    GBFVPlaintextModulusId::of(&[-p]),
-                ]
-            })
-            .collect();
         Ok(Self {
             modulus: modulus.clone(),
-            sources,
             k,
             switch: constant(m),
             scale: constant(&c),
@@ -115,12 +104,6 @@ impl<BE: Backend> GBFVModRaisePrepared<BE> {
     /// The plaintext modulus `M`.
     pub fn modulus(&self) -> &GBFVPlaintextModulus {
         &self.modulus
-    }
-
-    /// Whether `id` identifies an integer plaintext modulus `p` whose first or second power is
-    /// `M`, of a ciphertext the mod raise accepts.
-    pub(crate) fn raises_from(&self, id: GBFVPlaintextModulusId) -> bool {
-        self.sources.contains(&id)
     }
 
     /// The `base2k` of the ciphertexts the mod raise rounds.

@@ -697,19 +697,19 @@ where
     Ok(())
 }
 
-/// Refuses the operands of the mod raise of the ciphertext `a` into `res` by `mod_raise`: a
-/// ciphertext and destination that do not match, as [`check_add_operands`] refuses them, a
-/// ciphertext without a plaintext modulus or with one that is not an integer `p` whose first or
-/// second power is the mod raise's modulus `M`, and a ciphertext and destination the mod raise
-/// does not round, as [`check_mod_up_operands`] refuses them. Returns the plaintext modulus of the
-/// ciphertext otherwise.
+/// Refuses the operands of the mod raise of the ciphertext `a` into `res` by `mod_raise`, from the
+/// plaintext modulus `source`: a ciphertext and destination that do not match, as
+/// [`check_add_operands`] refuses them, a ciphertext that does not record `source`, and a
+/// ciphertext and destination the mod raise does not round, as [`check_mod_up_operands`] refuses
+/// them.
 pub(crate) fn check_mod_raise_operands<BE, D, A>(
     op: &'static str,
     module_n: usize,
     res: &D,
     a: &A,
+    source: GBFVPlaintextModulusId,
     mod_raise: &GBFVModRaisePrepared<BE>,
-) -> Result<GBFVPlaintextModulusId>
+) -> Result<()>
 where
     BE: Backend,
     D: GLWEInfos,
@@ -717,15 +717,11 @@ where
 {
     check_add_shape(op, "ciphertext", module_n, res, a)?;
     check_transform_degree::<BE, _>(op, res)?;
-    let recorded = a
-        .ptxt_mod_id()
-        .ok_or_else(|| anyhow!("{op}: the ciphertext records no plaintext modulus"))?;
     ensure!(
-        mod_raise.raises_from(recorded),
-        "{op}: the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext"
+        a.ptxt_mod_id() == Some(source),
+        "{op}: the ciphertext does not record the modulus the context raises from, p (p^2 for lifted field bootstrapping)"
     );
-    check_mod_raise_fits(op, res, a, mod_raise)?;
-    Ok(recorded)
+    check_mod_raise_fits(op, res, a, mod_raise)
 }
 
 /// The core trace levels of the scaled trace of a degree-`n` ciphertext onto the subring of

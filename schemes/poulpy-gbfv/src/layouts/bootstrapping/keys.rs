@@ -3,20 +3,20 @@
 //! A bootstrapping consumes three kinds of key material, all of the dense secret:
 //!
 //! - **automorphism keys**, one per Galois element of
-//!   [`GBFVBootstrappingSetup::galois_elements`]: those of the SlotToCoeff and CoeffToSlot
+//!   [`GBFVBootstrappingContext::galois_elements`]: those of the SlotToCoeff and CoeffToSlot
 //!   stages and those of the scaled trace;
 //! - a **tensor (relinearization) key** for the products of the polynomial evaluation;
 //! - the **sparse-secret encapsulation** key-switching keys `(denseToSparse, sparseToDense)` of
 //!   the mod raise (<https://eprint.iacr.org/2022/024>), whose sparse ephemeral secret is
-//!   sampled inside [`GBFVBootstrappingSetup::generate_keys`] and never leaves it.
+//!   sampled inside [`GBFVBootstrappingContext::generate_keys`] and never leaves it.
 //!
 //! ## Layout, unprepared and prepared
 //!
 //! [`GBFVBootstrappingKeysLayout`] gives the physical layout of every key.
-//! [`GBFVBootstrappingSetup::generate_keys`] returns the **unprepared**
+//! [`GBFVBootstrappingContext::generate_keys`] returns the **unprepared**
 //! [`GBFVBootstrappingKeys`], the encrypted keys before preprocessing, the form to serialize or
 //! keep in device memory: it implements [`WriterTo`], and [`ReaderFrom`] into the keys
-//! [`GBFVBootstrappingSetup::alloc_keys`] allocates. [`GBFVBootstrappingKeys::prepare`]
+//! [`GBFVBootstrappingContext::alloc_keys`] allocates. [`GBFVBootstrappingKeys::prepare`]
 //! preprocesses all of them into a
 //! [`GBFVBootstrappingKeysPrepared`], which implements [`GBFVBootstrappingKeySource`], the key
 //! source the bootstrapping reads its keys through; a key manager that prepares keys lazily can
@@ -65,7 +65,7 @@ use poulpy_hal::{
     source::Source,
 };
 
-use crate::{api::GBFVScaledTraceOps, layouts::GBFVBootstrappingSetup, oep::GBFVEncodingImpl};
+use crate::{api::GBFVScaledTraceOps, layouts::GBFVBootstrappingContext, oep::GBFVEncodingImpl};
 
 /// The key source of a GBFV bootstrapping: pipeline-facing access to its **prepared** keys.
 ///
@@ -107,13 +107,13 @@ pub trait GBFVBootstrappingKeySource<BE: Backend>: GetAutomorphismKey<BE> + GetT
     fn keys_layout(&self) -> &GBFVBootstrappingKeysLayout;
 }
 
-/// The layouts of the keys [`GBFVBootstrappingSetup::generate_keys`] generates.
+/// The layouts of the keys [`GBFVBootstrappingContext::generate_keys`] generates.
 ///
 /// Key generation uses [`poulpy_core::Noise::ENCRYPTION`] at each key's precision.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GBFVBootstrappingKeysLayout {
     /// The layouts of the automorphism keys, by Galois element: exactly the elements of
-    /// [`GBFVBootstrappingSetup::galois_elements`] at the degree of the secret. Each must cover
+    /// [`GBFVBootstrappingContext::galois_elements`] at the degree of the secret. Each must cover
     /// the widest ciphertext its key switches.
     pub automorphism_keys: BTreeMap<i64, GLWEAutomorphismKeyLayout>,
     /// The layout of the tensor key of the polynomial evaluation, which must cover the widest
@@ -130,7 +130,7 @@ pub struct GBFVBootstrappingKeysLayout {
 /// The secrets the bootstrapping keys are encrypted under, as [`GBFVBootstrappingKeysLayout`]
 /// validates them: the dense application secret and the ephemeral sparse secret of the
 /// encapsulation, of Hamming weight
-/// [`sparse_hamming_weight`](crate::layouts::GBFVBootstrappingParams::sparse_hamming_weight).
+/// [`sparse_hamming_weight`](crate::layouts::GBFVBootstrappingPlan::sparse_hamming_weight).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GBFVBootstrappingSecrets {
     /// The secret of the ciphertexts and of every key but the dense-to-sparse one.
@@ -210,7 +210,7 @@ impl GBFVBootstrappingKeysLayout {
 
 /// The **unprepared** keys of a GBFV bootstrapping: encrypted, not yet preprocessed.
 ///
-/// The form [`GBFVBootstrappingSetup::generate_keys`] produces and the form to serialize or
+/// The form [`GBFVBootstrappingContext::generate_keys`] produces and the form to serialize or
 /// store. [`Self::prepare`] gives the prepared [`GBFVBootstrappingKeysPrepared`], or a caller
 /// prepares individual keys on the fly from the parts. Every automorphism key is stored under
 /// its Galois element, and every key has the degree and output rank of the others, which
@@ -225,7 +225,7 @@ impl GBFVBootstrappingKeysLayout {
 /// the keys before it.
 ///
 /// [`ReaderFrom`] reads that format into keys of the same layouts, which
-/// [`GBFVBootstrappingSetup::alloc_keys`] allocates. A stream of other automorphism keys than
+/// [`GBFVBootstrappingContext::alloc_keys`] allocates. A stream of other automorphism keys than
 /// the receiver's, by count or by Galois element, is [`std::io::ErrorKind::InvalidData`], as is
 /// an automorphism key whose own Galois element differs from its entry's, before that key is
 /// read; each key's reader refuses a key of another layout. A refusal leaves the keys read
@@ -482,9 +482,9 @@ impl<D: HostDataMut, W: ZnxWord> ReaderFrom for GBFVBootstrappingKeys<D, W> {
     }
 }
 
-impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
+impl<BE: GBFVEncodingImpl> GBFVBootstrappingContext<BE> {
     /// Refuses key layouts `layout` that are not those of the keys of degree `n` and rank `rank`
-    /// of this setup: a degree that is not a power of two between the dimension and the module
+    /// of this context: a degree that is not a power of two between the dimension and the module
     /// degree, automorphism key layouts other than those of [`Self::galois_elements`] at `n`,
     /// and a key layout of another degree or rank. `of` names the operand giving `n` and `rank`.
     fn check_keys_layout(
@@ -501,13 +501,13 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     {
         let degree: usize = n.as_usize();
         ensure!(
-            degree.is_power_of_two() && self.params().dim <= degree && degree <= module.n(),
+            degree.is_power_of_two() && self.plan().dim <= degree && degree <= module.n(),
             "{op}: {of} degree must be a power of two between the dimension and the module degree"
         );
         let galois: BTreeSet<i64> = self.galois_elements(module, n).into_iter().collect();
         ensure!(
             layout.automorphism_keys.keys().eq(&galois),
-            "{op}: the automorphism key layouts must be exactly those of the Galois elements of the setup"
+            "{op}: the automorphism key layouts must be exactly those of the Galois elements of the context"
         );
         let matches = |key: &dyn GGLWEInfos| key.n() == n && key.rank_out() == rank;
         ensure!(
@@ -582,7 +582,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
     ///   [`Self::galois_elements`] at the degree of `sk`;
     /// - the tensor key;
     /// - the encapsulation keys, `denseToSparse` then `sparseToDense`, after a fresh sparse
-    ///   ternary secret of the Hamming weight `params.sparse_hamming_weight` over the whole ring
+    ///   ternary secret of the Hamming weight `plan.sparse_hamming_weight` over the whole ring
     ///   is sampled from `source_xs`: each is one core
     ///   `glwe_switching_key_encrypt_sk`.
     ///
@@ -625,7 +625,7 @@ impl<BE: GBFVEncodingImpl> GBFVBootstrappingSetup<BE> {
         ensure!(*sk.dist() != Distribution::NONE, "{OP}: the secret is not set");
         let n: usize = sk.n().as_usize();
         self.check_keys_layout(OP, "the secret's", module, layout, sk.n(), sk.rank())?;
-        let hamming_weight: usize = self.params().sparse_hamming_weight;
+        let hamming_weight: usize = self.plan().sparse_hamming_weight;
         ensure!(
             (1..=n).contains(&hamming_weight),
             "{OP}: the sparse secret's Hamming weight must be in 1..=n"
