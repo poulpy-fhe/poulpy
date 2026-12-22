@@ -13,7 +13,7 @@ use crate::{
     api::{GLWEAutomorphismKeyPreparedFactory, TransferInto},
     layouts::{
         BackendGLWEAutomorphismKey, Base2K, Degree, Dnum, GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
-        GLWELayout, Rank, TorusPrecision,
+        GLWELayout, GLWEToBackendMut, Rank, SetK, TorusPrecision,
     },
     test_suite::{
         keys::fill_by_digit,
@@ -141,6 +141,28 @@ pub fn test_glwe_automorphism_parity<BR, BT, Rg: Ring>(
                             check!(@call module_test, res_test, wide_a, key_test, scratch_test, $method, $assign);
                             res_test.transfer_into(&mut have);
                             assert_glwe_eq!(res_ref, have, "{}, wide operand: rank={rank} k_digit={k_digit} p={p}", stringify!($method));
+                        } else {
+                            let wide_infos = GLWELayout { k: TorusPrecision((k + k_digit + 2 * base2k) as u32), ..res_infos };
+                            // A destination wider than its precision: canonical with zeros past it, then narrowed, flag clear, with digits there.
+                            for narrowed in [false, true] {
+                                let mut wide_ref = module_ref.glwe_alloc_from_infos(&wide_infos);
+                                if narrowed {
+                                    module_ref.glwe_fill_from_source(&mut wide_ref, &mut source);
+                                }
+                                wide_twin::<BR, BR, Rg>(&initial, &mut wide_ref);
+                                GLWEToBackendMut::<BR, Rg>::set_canonical(&mut wide_ref, !narrowed);
+                                let mut wide_test = module_test.glwe_alloc_from_infos(&wide_infos);
+                                wide_test.set_k(res_infos.k);
+                                wide_ref.transfer_into(&mut wide_test);
+                                let mut scratch_ref = poisoned_scratch::<BR>(module_ref.glwe_automorphism_tmp_bytes(&wide_ref, &wide_ref, &key_infos));
+                                let mut scratch_test = poisoned_scratch::<BT>(module_test.glwe_automorphism_tmp_bytes(&wide_test, &wide_test, &key_infos));
+                                check!(@call module_ref, wide_ref, a_ref, key_ref, scratch_ref, $method, $assign);
+                                check!(@call module_test, wide_test, a_test, key_test, scratch_test, $method, $assign);
+                                let mut have = module_ref.glwe_alloc_from_infos(&wide_infos);
+                                have.set_k(res_infos.k);
+                                wide_test.transfer_into(&mut have);
+                                assert_glwe_eq!(wide_ref, have, "{}, wide operand, narrowed={narrowed}: rank={rank} k_digit={k_digit} p={p}", stringify!($method));
+                            }
                         }
 
                         // Digits no normalization gives, under the canonical flag.

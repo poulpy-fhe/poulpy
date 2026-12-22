@@ -345,6 +345,7 @@ pub fn glwe_automorphism_sub_reference<BE, M, R, A, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -387,6 +388,9 @@ pub fn glwe_automorphism_sub_reference<BE, M, R, A, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
             if let Some(live) = &live {
@@ -429,6 +433,7 @@ pub fn glwe_automorphism_sub_negate_reference<BE, M, R, A, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallNegateAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -471,6 +476,9 @@ pub fn glwe_automorphism_sub_negate_reference<BE, M, R, A, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
             if let Some(live) = &live {
@@ -512,6 +520,7 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -552,6 +561,9 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
             if let Some(live) = &live {
@@ -595,6 +607,7 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallNegateAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -635,6 +648,9 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
             if let Some(live) = &live {
