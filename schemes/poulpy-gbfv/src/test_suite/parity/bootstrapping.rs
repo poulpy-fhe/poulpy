@@ -16,13 +16,14 @@ use crate::{
     },
 };
 
-/// Ring and field bootstrapping give the same bits on two backends, at small parameters (4
+/// Ring and field bootstrapping, field bootstrapping also lifted, give the same bits on two
+/// backends, at small parameters (4
 /// slots in the subring of degree 64, ring bootstrapping with deferred SlotToCoeff stages and
 /// with every stage first), without a precision schedule and on the schedule of the
 /// small-parameter tests (the polynomial with its precision drop included), and the reference's
 /// results, untagged, decrypt to the expected slots. The keys are generated and the input
 /// encrypted once, on the reference, the client, and moved to the tested backend, which prepares
-/// its own keys and setup and never holds the secret; its results, moved back, decrypt on the
+/// its own keys and context and never holds the secret; its results, moved back, decrypt on the
 /// client to the expected slots: the transfers both ways between two backends.
 pub fn test_gbfv_bootstrap_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
@@ -47,7 +48,7 @@ where
         Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
         let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, ct, boot.layout.k, fill);
-        boot.schedule(module, levels);
+        boot.schedule(module, Some(levels.clone()));
         let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
         let leveled: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, ct, out_k, fill);
         [out, leveled]
@@ -58,6 +59,7 @@ where
         GBFVBootstrappingVariant::Ring { stc_first: false },
         GBFVBootstrappingVariant::Ring { stc_first: true },
         Host::field_variant(LutSymmetry::None, &FIELD_LUT),
+        Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT),
     ] {
         let mut boot_ref: TestBootstrapping<BR> = TestBootstrapping::without_keys(module_ref, preset, variant.clone());
         let set_ref = boot_ref.key_set(module_ref, 0x2B);

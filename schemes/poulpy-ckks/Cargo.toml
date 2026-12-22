@@ -10,7 +10,7 @@ homepage.workspace = true
 documentation = "https://docs.rs/poulpy-ckks"
 
 [features]
-capture = ["poulpy-core/capture"]
+capture = ["poulpy-core/capture", "dep:poulpy-vhe"]
 # Compile the exported backend-conformance test suite (`poulpy_ckks::test_suite`).
 # Backend crates enable this from their dev-dependencies; production builds of
 # dependents skip the ~17k lines of test code entirely.
@@ -24,6 +24,7 @@ libquadmath = ["dep:f128"]
 arrayvec = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
+poulpy-vhe = {workspace = true, optional = true}
 num-traits = {workspace = true}
 anyhow = {workspace = true}
 bytemuck = {workspace = true}

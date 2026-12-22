@@ -87,7 +87,8 @@ pub trait CKKSShipOps<BE: Backend, F: CKKSShipScalar> {
     ///
     /// An untyped error, before anything is built, when the plan's degree exceeds the module's, `ciphertext` is not of
     /// the plan's degree,
-    /// `ciphertext` is not of rank 1 or not one limb of `base2k`, or `base2k` is outside `1..63` or reaches
+    /// `ciphertext` is not of rank 1 or not one limb of `base2k`, `scratch` is below
+    /// [`Self::ckks_ship_coeff_encodings_tmp_bytes`], or `base2k` is outside `1..63` or reaches
     /// [`CKKSShipScalar::MANTISSA_BITS`]; then an untyped error for a phase the scalar cannot represent.
     fn ckks_ship_coeff_encodings<Src>(
         &self,

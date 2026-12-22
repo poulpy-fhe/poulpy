@@ -1,9 +1,15 @@
 //! Backend contracts selected by the public CKKS API through delegates.
 //!
+//! # Reference selection
+//!
+//! Each family follows [core reference selection](poulpy_core::oep::ReferenceCompositions)
+//! with matching execution and scratch bounds.
+//! Working ring and scalar bounds stay with each family.
+//!
 //! Outputs follow the core [noise metadata rule](poulpy_core::oep#noise-metadata).
 //! Delegates only forward.
 //!
-//! A backend explicitly implements each `*Impl` family. The
+//! An unmarked backend explicitly implements each `*Impl` family. The
 //! `impl_<family>_reference_full!` macros wire lower-layer algorithms from
 //! [`crate::reference`]; a custom implementation can call those algorithms for
 //! unchanged methods and replace other methods independently.
@@ -129,7 +135,7 @@ pub use sub::impl_ckks_sub_reference_full;
 /// (`CKKSCIRingMapImpl`) and the fold of inputs of either ring into standard ciphertexts (`CKKSFoldLayoutImpl`,
 /// `CKKSFoldImpl<R>`). Also left out: the scalar-generic families (`CKKSEncodingImpl<F, Rg>`, which each backend
 /// implements for each scalar and each ring, and `CKKSDFTMatrixImpl<F>`, selected by its own macro) and the PaCo and
-/// SHIP coefficient encodings, which have no reference opt-in.
+/// SHIP coefficient encodings, selected separately through their staged host macros.
 ///
 /// The replicated conversions it selects (`CKKSReplicatedImpl`) take the rounding of the ring as a supertrait, which the
 /// backend registers beside this macro (`CKKSRoundImpl`, with its `CKKSShapedRoundingImpl`).

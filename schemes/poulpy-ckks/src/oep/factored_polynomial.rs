@@ -41,20 +41,22 @@ pub unsafe trait CKKSFactoredPolynomialEvaluationImpl<Rg: Ring = Standard>: Back
         H: GetTensorKey<Self, Rg>;
 }
 
-/// Selects the reference factored polynomial evaluator on one or both rings.
-#[macro_export]
-macro_rules! impl_ckks_factored_polynomial_evaluation_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_factored_polynomial_evaluation_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_factored_polynomial_evaluation_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
+poulpy_core::reference_family! {
+    /// Selects the reference factored polynomial evaluator on one or both rings.
+    crate::impl_ckks_factored_polynomial_evaluation_reference_full<Rg>
+    [
+        <ZnxWord = i64> + crate::oep::CKKSPow2Impl<Rg> + crate::oep::CKKSCopyImpl<Rg>
+        + poulpy_core::oep::GLWENormalizeImpl<Rg> + poulpy_core::oep::GLWEZeroImpl<Rg> + crate::oep::CKKSSubImpl<Rg>
+        + crate::oep::CKKSAddImpl<Rg> + crate::oep::CKKSMulImpl<Rg> + crate::oep::CKKSRoundImpl<Rg>
+        + poulpy_core::oep::GLWEMulPlainImpl<Rg> + poulpy_hal::oep::HalCnvImpl<Rg> + crate::oep::CKKSDotProductImpl<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
         const _: () = {
             use $crate::{CKKSCtBounds, CKKSResult, SetCKKSInfos, polynomial::EncodedFactoredPolynomial};
             use ::poulpy_core::layouts::{GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetTensorKey, IntPolyInfos};
             use ::poulpy_hal::layouts::{Module, ScratchArena};
 
-            unsafe impl $crate::oep::CKKSFactoredPolynomialEvaluationImpl<$ring> for $be {
+            unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSFactoredPolynomialEvaluationImpl<$ring> for $be {
                 fn ckks_eval_poly_factored_tmp_bytes<R, A, P, T>(
                     module: &Module<Self>,
                     res: &R,
@@ -91,5 +93,3 @@ macro_rules! impl_ckks_factored_polynomial_evaluation_reference_full {
         };
     };
 }
-
-pub use crate::impl_ckks_factored_polynomial_evaluation_reference_full;

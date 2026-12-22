@@ -2,12 +2,13 @@
 //!
 //! Every set validates its key layouts against core's security table
 //! ([`GBFVBootstrappingPreset::keys_layout`]) and carries the precision schedules the library
-//! calibrated for it ([`GBFVBootstrappingPreset::levels`]): those of
-//! [`GBFVBootstrappingSetup::calibrate_levels`] with its defaults, two secrets at a tolerance of
-//! 1 bit, from the fixed source of the calibration tests, measured on 2026-12-09, with the lowest
-//! noise budget its secrets left without a schedule
-//! ([`GBFVBootstrappingPreset::worst_case_budget`]). The leading precision of each schedule is the
-//! floor of the calibration, the whole limbs covering the bits the mod raise reads.
+//! calibrated for it, which its plans hold ([`GBFVBootstrappingPreset::plan`]): those of
+//! [`calibrate_levels`](crate::layouts::GBFVBootstrappingContext::calibrate_levels) with its
+//! defaults, two secrets at a tolerance of 1 bit, from the fixed source of the calibration tests,
+//! measured on 2026-12-09 (the lifted field schedules on 2026-12-21), with the lowest noise budget
+//! its secrets left without a schedule ([`GBFVBootstrappingPreset::worst_case_budget`]). The
+//! leading precision of each schedule is the floor of the calibration, the whole limbs covering the
+//! bits the mod raise reads.
 
 use anyhow::{Context, Result};
 use poulpy_core::{
@@ -18,14 +19,11 @@ use poulpy_core::{
     },
     security::{SecretDescription, ValidateSecurity},
 };
-use poulpy_hal::layouts::Module;
 
 use crate::{
-    api::GBFVScaledTraceOps,
     layouts::{
-        GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingParams, GBFVBootstrappingSecrets,
-        GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVPlaintextModulus,
-        GBFVPlaintextModulusPreparedInfos,
+        GBFVBootstrappingContextPrepared, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingPlan,
+        GBFVBootstrappingSecrets, GBFVBootstrappingVariant, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos,
     },
     oep::GBFVEncodingImpl,
 };
@@ -48,13 +46,13 @@ struct PresetSchedule {
     worst_case: f64,
 }
 
-/// A parameter set of GBFV bootstrapping: the ring, `t` and the secrets, the subring and stages
-/// of the setup, the digit width, the precision of the ciphertexts and the gadgets of the keys,
-/// each key with a guard of one of its digits or of the width `*_aux`, and its calibrated
-/// precision schedules ([`Self::levels`]).
+/// A parameter set of GBFV bootstrapping: the ring, the plan of each variant ([`Self::plan`]), on
+/// its calibrated precision schedule, the secrets, the layout of the ciphertexts and the gadgets of
+/// the keys, each key with a guard of one of its digits or of the width `*_aux`.
 ///
 /// The `N = 2^14` sets differ by their digit width: [`Self::N14_BASE2K_17`] serves every backend,
-/// [`Self::N14_BASE2K_47`] a backend whose [`Module::max_base2k`] at that degree reaches 47 bits.
+/// [`Self::N14_BASE2K_47`] a backend whose
+/// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k) at that degree reaches 47 bits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GBFVBootstrappingPreset {
     name: &'static str,
@@ -80,6 +78,7 @@ pub struct GBFVBootstrappingPreset {
     sparse_aux: usize,
     ring: PresetSchedule,
     field: PresetSchedule,
+    field_lifted: PresetSchedule,
     secure: bool,
 }
 
@@ -126,14 +125,23 @@ impl GBFVBootstrappingPreset {
             deferred: &[],
             worst_case: 169.8,
         },
+        field_lifted: PresetSchedule {
+            leading: 4,
+            cts: &[18, 17, 17],
+            poly: 17,
+            drop: 12,
+            deferred: &[],
+            worst_case: 169.3,
+        },
         secure: true,
     };
 
     /// [`Self::N14_BASE2K_17`] on 47-bit digits, which a backend takes at this degree when its
-    /// [`Module::max_base2k`] reaches them: ciphertexts of 7 limbs instead of 19, keys of 7 digits
-    /// of one limb and a tensor key of digits of one limb, the sparse ciphertext and its key
-    /// unchanged, the widest the bound of the sparse secret allows. A bootstrapping leaves about
-    /// the noise budget of [`Self::N14_BASE2K_17`], which tracks the precision `k`.
+    /// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k) reaches them: ciphertexts of
+    /// 7 limbs instead of 19, keys of 7 digits of one limb and a tensor key of digits of one limb,
+    /// the sparse ciphertext and its key unchanged, the widest the bound of the sparse secret
+    /// allows. A bootstrapping leaves about the noise budget of [`Self::N14_BASE2K_17`], which
+    /// tracks the precision `k`.
     pub const N14_BASE2K_47: Self = Self {
         name: "n14_base2k_47",
         base2k: 47,
@@ -158,6 +166,14 @@ impl GBFVBootstrappingPreset {
             drop: 12,
             deferred: &[],
             worst_case: 170.9,
+        },
+        field_lifted: PresetSchedule {
+            leading: 2,
+            cts: &[7, 7, 6],
+            poly: 6,
+            drop: 12,
+            deferred: &[],
+            worst_case: 172.0,
         },
         ..Self::N14_BASE2K_17
     };
@@ -205,6 +221,14 @@ impl GBFVBootstrappingPreset {
             deferred: &[],
             worst_case: 228.8,
         },
+        field_lifted: PresetSchedule {
+            leading: 5,
+            cts: &[18, 18, 18],
+            poly: 18,
+            drop: 6,
+            deferred: &[],
+            worst_case: 228.9,
+        },
         secure: false,
     };
 
@@ -231,6 +255,14 @@ impl GBFVBootstrappingPreset {
             deferred: &[],
             worst_case: 236.6,
         },
+        field_lifted: PresetSchedule {
+            leading: 5,
+            cts: &[],
+            poly: 18,
+            drop: 6,
+            deferred: &[],
+            worst_case: 236.4,
+        },
         ..Self::INSECURE_N9_FOUR_SLOTS
     };
 
@@ -244,29 +276,14 @@ impl GBFVBootstrappingPreset {
         self.log_n
     }
 
-    /// The noise bound `K` of the digit extraction.
-    pub fn noise_bound(&self) -> usize {
-        self.noise_bound
-    }
-
     /// The Hamming weight of the dense secret.
     pub fn dense_hamming_weight(&self) -> usize {
         self.dense_hamming_weight
     }
 
-    /// The Hamming weight of the ephemeral sparse secret.
-    pub fn sparse_hamming_weight(&self) -> usize {
-        self.sparse_hamming_weight
-    }
-
     /// The digit width of the ciphertexts and keys.
     pub fn base2k(&self) -> usize {
         self.base2k
-    }
-
-    /// The precision of the sparse ciphertext of the mod raise.
-    pub fn sparse_k(&self) -> TorusPrecision {
-        TorusPrecision(self.sparse_k as u32)
     }
 
     /// The plaintext modulus `t = X^e - c` of the set, in the ring of degree `2^log_n`.
@@ -277,15 +294,30 @@ impl GBFVBootstrappingPreset {
         GBFVPlaintextModulus::new(&coeffs).expect("valid plaintext modulus")
     }
 
-    /// The parameters of the setup for `variant`: the set's subring, stages, noise bound and
-    /// sparse Hamming weight.
-    pub fn params(&self, variant: GBFVBootstrappingVariant) -> GBFVBootstrappingParams {
-        GBFVBootstrappingParams {
+    /// The plan of `variant` on this set, under `t^2`, on the precision schedule calibrated for it
+    /// (see the [module](crate::presets::bootstrapping)): one for ring bootstrapping with its
+    /// deferred SlotToCoeff stages, one for field bootstrapping and one for lifted field
+    /// bootstrapping, whatever their table. Ring bootstrapping with `stc_first` has none.
+    pub fn plan(&self, variant: GBFVBootstrappingVariant) -> GBFVBootstrappingPlan {
+        let limbs = |l: &usize| TorusPrecision((l * self.base2k) as u32);
+        let schedule: &PresetSchedule = self.schedule(&variant);
+        let scheduled: bool = !matches!(variant, GBFVBootstrappingVariant::Ring { stc_first: true });
+        GBFVBootstrappingPlan {
+            t: self.ptxt_mod(),
+            t_square: None,
             dim: self.dim,
             stc_decomposition: self.stc_decomposition.to_vec(),
             cts_decomposition: self.cts_decomposition.to_vec(),
             noise_bound: self.noise_bound,
             sparse_hamming_weight: self.sparse_hamming_weight,
+            sparse_k: TorusPrecision(self.sparse_k as u32),
+            levels: scheduled.then(|| GBFVBootstrappingLevels {
+                leading_k: limbs(&schedule.leading),
+                cts_k: schedule.cts.iter().map(limbs).collect(),
+                poly_k: limbs(&schedule.poly),
+                poly_level_drop: TorusPrecision(schedule.drop),
+                deferred_k: schedule.deferred.iter().map(limbs).collect(),
+            }),
             variant,
         }
     }
@@ -310,8 +342,8 @@ impl GBFVBootstrappingPreset {
         }
     }
 
-    /// The layouts of the keys of `setup`, prepared as `prepared` for [`Self::layout`]: the
-    /// automorphism keys of the setup's Galois elements and the sparse-to-dense key of `dnum`
+    /// The layouts of the keys of `context`, prepared for [`Self::layout`]: the
+    /// automorphism keys of its Galois elements and the sparse-to-dense key of `dnum`
     /// digits of `key_digit` bits and a guard digit under the dense secret, the tensor key of as
     /// many digits as the products need, and the dense-to-sparse key of the digits of
     /// `sparse_digit` bits covering `sparse_k` and a guard of `sparse_aux` bits.
@@ -319,18 +351,11 @@ impl GBFVBootstrappingPreset {
     /// # Errors
     ///
     /// When the ciphertexts or a key fall below 128 bits of security against core's table.
-    pub fn keys_layout<BE>(
+    pub fn keys_layout<BE: GBFVEncodingImpl>(
         &self,
-        module: &Module<BE>,
-        setup: &GBFVBootstrappingSetup<BE>,
-        prepared: &GBFVBootstrappingSetupPrepared<BE>,
-    ) -> Result<GBFVBootstrappingKeysLayout>
-    where
-        BE: GBFVEncodingImpl,
-        Module<BE>: GBFVScaledTraceOps<BE>,
-    {
-        let galois: Vec<i64> = setup.galois_elements(module, self.layout().n);
-        self.keys_layout_for(&galois, prepared.polynomial_ptxt_mod().t_k())
+        context: &GBFVBootstrappingContextPrepared<BE>,
+    ) -> Result<GBFVBootstrappingKeysLayout> {
+        self.keys_layout_for(context.galois_elements(), context.polynomial_ptxt_mod().t_k())
     }
 
     /// [`Self::keys_layout`] for the Galois elements `galois` and a plaintext modulus of the
@@ -389,24 +414,8 @@ impl GBFVBootstrappingPreset {
         Ok(keys_layout)
     }
 
-    /// The calibrated precision schedule of `variant` on this set (see the table of the
-    /// [module](crate::presets::bootstrapping)). Ring bootstrapping is calibrated with its
-    /// deferred SlotToCoeff stages (`stc_first: false`), field bootstrapping whatever its table.
-    pub fn levels(&self, variant: &GBFVBootstrappingVariant) -> GBFVBootstrappingLevels {
-        let schedule: &PresetSchedule = self.schedule(variant);
-        let limbs = |l: &usize| TorusPrecision((l * self.base2k) as u32);
-        GBFVBootstrappingLevels {
-            sparse_k: self.sparse_k(),
-            leading_k: limbs(&schedule.leading),
-            cts_k: schedule.cts.iter().map(limbs).collect(),
-            poly_k: limbs(&schedule.poly),
-            poly_level_drop: TorusPrecision(schedule.drop),
-            deferred_k: schedule.deferred.iter().map(limbs).collect(),
-        }
-    }
-
-    /// The worst-case noise budget, in bits, the calibration of [`Self::levels`] measured for
-    /// `variant` without a schedule: the lower of its two secrets.
+    /// The worst-case noise budget, in bits, the calibration of the schedule of `variant` measured
+    /// without one: the lower of its two secrets.
     pub fn worst_case_budget(&self, variant: &GBFVBootstrappingVariant) -> f64 {
         self.schedule(variant).worst_case
     }
@@ -415,7 +424,8 @@ impl GBFVBootstrappingPreset {
     fn schedule(&self, variant: &GBFVBootstrappingVariant) -> &PresetSchedule {
         match variant {
             GBFVBootstrappingVariant::Ring { .. } => &self.ring,
-            GBFVBootstrappingVariant::Field { .. } => &self.field,
+            GBFVBootstrappingVariant::Field { lifting: false, .. } => &self.field,
+            GBFVBootstrappingVariant::Field { lifting: true, .. } => &self.field_lifted,
         }
     }
 }
@@ -451,12 +461,19 @@ mod tests {
                 GBFVBootstrappingVariant::Field {
                     lut: Vec::new(),
                     symmetry: LutSymmetry::None,
+                    lifting: false,
+                },
+                GBFVBootstrappingVariant::Field {
+                    lut: Vec::new(),
+                    symmetry: LutSymmetry::None,
+                    lifting: true,
                 },
             ];
             for variant in &variants {
                 let ring: bool = matches!(variant, GBFVBootstrappingVariant::Ring { .. });
-                let levels = preset.levels(variant);
-                assert_eq!(levels.sparse_k.as_usize(), preset.sparse_k);
+                let plan = preset.plan(variant.clone());
+                assert_eq!(plan.sparse_k.as_usize(), preset.sparse_k);
+                let levels = plan.levels.expect("a calibrated schedule");
                 let stages: usize = preset.cts_decomposition.len();
                 let deferred: usize = if ring { preset.ring.deferred.len() } else { 0 };
                 assert_eq!((levels.cts_k.len(), levels.deferred_k.len()), (stages, deferred));

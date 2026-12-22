@@ -136,18 +136,15 @@ pub unsafe trait LWEKeyDecompressionImpl: Backend + DecompressionImpl {
     }
 }
 
-/// Selects the reference bodies of the required decompression methods for this backend; the others keep
-/// their derived defaults.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_decompression_reference_full {
-    ($be:ty) => {
-        $crate::impl_decompression_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_decompression_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::DecompressionImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the reference bodies of the required decompression methods for this backend; the others keep
+    /// their derived defaults.
+    crate::impl_decompression_reference_full<Rg>
+    [
+        + poulpy_hal::oep::HalScalarZnxImpl<Rg> + poulpy_hal::oep::HalSvpImpl<Rg> + crate::oep::ReferenceProducts<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::DecompressionImpl<$ring> for $be {
             fn glwe_decompress<R, O>(module: &::poulpy_hal::layouts::Module<$be>, res: &mut R, other: &O)
             where
                 R: $crate::layouts::GLWEToBackendMut<$be, $ring>
@@ -169,10 +166,10 @@ macro_rules! impl_decompression_reference_full {
     };
 }
 
-/// Selects the derived defaults of the LWE key decompressions for this backend.
-#[macro_export]
-macro_rules! impl_lwe_key_decompression_derived_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::LWEKeyDecompressionImpl for $be {}
+crate::reference_family! {
+    /// Selects the derived defaults of the LWE key decompressions for this backend.
+    impl_lwe_key_decompression_derived_full [+ crate::oep::DecompressionImpl]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::LWEKeyDecompressionImpl for $be {}
     };
 }

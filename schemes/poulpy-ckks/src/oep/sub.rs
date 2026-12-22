@@ -11,5 +11,3 @@ ckks_carry_verb_oep! {
     reference_trait: CKKSSubReference,
     dollar: $,
 }
-
-pub use impl_ckks_sub_reference_full;

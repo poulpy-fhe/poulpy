@@ -204,6 +204,7 @@ where
                     &[],
                     body_col.map(|col| (&body, col)),
                     base2k,
+                    None,
                     &mut poisoned_scratch::<BE>(scratch).borrow(),
                 )
             },

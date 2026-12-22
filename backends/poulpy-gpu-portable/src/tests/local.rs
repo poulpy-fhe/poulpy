@@ -372,6 +372,8 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                         col,
                         52,
                         body,
+                        None,
+                        &mut scratch.arena(),
                     );
                 }
                 assert!(
@@ -495,6 +497,8 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                         col,
                         52,
                         (col == 0).then_some((&body, 0)),
+                        None,
+                        &mut scratch.arena(),
                     );
                 }
                 assert!(
@@ -910,10 +914,7 @@ fn residue_launches_bind<R: Ring>(module: &Module<Gpu>, table: u64) {
 /// other. Each buffer a launch binds costs.
 #[test]
 fn residue_launches_bind_the_basis_change_where_it_is_read() {
-    // The module first: a test that builds it launches, and would wait for the access taken below.
     let module = &*MODULE;
-    // The counters are those of the process: no other test launches meanwhile.
-    let _exclusive = crate::runtime::access::exclusive();
     residue_launches_bind::<Standard>(module, 0);
     residue_launches_bind::<ConjugateInvariant>(module, 1);
 }

@@ -10,15 +10,19 @@ homepage.workspace = true
 documentation = "https://docs.rs/poulpy-core"
 
 [features]
-capture = ["poulpy-hal/capture"]
 default = []
 enable-core = []
+# The families of the crate on the capturing backend of `poulpy-vhe`, which reports what a run wrote.
+capture = ["poulpy-hal/capture", "dep:poulpy-vhe"]
+# What a proof of an operation of the crate needs of its operands, with `poulpy-vhe`.
+vhe = ["capture"]
 
 [dependencies]
 arrayvec = {workspace = true}
 dashu-float = {workspace = true}
 dashu-int = {workspace = true}
 poulpy-hal = {workspace = true}
+poulpy-vhe = {workspace = true, optional = true}
 itertools = {workspace = true}
 byteorder = {workspace = true}
 bytemuck = {workspace = true}

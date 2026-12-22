@@ -50,6 +50,7 @@ the same underlying `*_ops` tables.
 | [`schemes`](src/schemes) | `poulpy-ckks` (CKKS), `poulpy-bin-fhe` (blind rotation, circuit bootstrapping) and `poulpy-gbfv` (bootstrapping) |
 | [`blas`](src/blas) | `poulpy-blas` encrypted matrix operations on one `d x d` block: `blas_matmul` by a dense and by a replicated right factor, `blas_matmul_pt_right` and `blas_matmul_pt_left` under `Diagonal` and `Jkls`, `blas_transpose`, `blas_sum_rows`, `blas_sum_cols` and `blas_rotate_rows` of a replicated grid, `blas_matvec_pt` of a vector, resident and streamed, `blas_matvec_diagonal`, resident and streamed, and `blas_append_row_diagonal` of a diagonal ciphertext, `blas_grid_to_vector` of a grid's row, resident |
 | [`libm`](src/libm) | `poulpy-libm` function plans on one ciphertext: `ckks_exp`, `ckks_log`, `ckks_pow` |
+| [`vhe`](src/vhe.rs) | the cost of a trace of `poulpy-vhe`, behind the `vhe` feature: `glwe_keyswitch` on a backend, and on its capturing backend into a trace that keeps values, carries or sums |
 | [`heap`](src/heap.rs) | a counting global allocator: the bytes held and their high-water mark |
 
 Each of `hal`, `core`, `schemes`, `blas` and `libm` has its own `params` submodule (e.g.
@@ -255,6 +256,18 @@ The tier binaries register `bench_libm::<Ntt>` in their main group.
 # The light tier of the libm layer only
 cargo bench -p poulpy-cpu-portable --bench light --features enable-ckks,enable-bin-fhe -- libm
 ```
+
+### Trace benchmarks
+
+`vhe` benchmarks what a proof costs the computation it proves: the key switch of `poulpy-core` with no trace, then on the capturing backend of `poulpy-vhe`, into a trace of each kind.
+The key switches are of rank 1 under digits of whole limbs, at six limbs of 17 bits (`bench_glwe_keyswitch_traced_narrow`), a radix every backend has, and at limbs of 52 bits up to degree `2^16` (`bench_glwe_keyswitch_traced_wide`), where a sum is a wide word on every limb.
+A backend crate registers them in its `captured` binary.
+
+```sh
+cargo bench -p poulpy-cpu-portable --bench captured --features enable-vhe-bench
+```
+
+Compare all four groups at the same parameters in a single run. The backend can use its fused product step to write requested rounding witnesses.
 
 ### BLAS benchmarks
 

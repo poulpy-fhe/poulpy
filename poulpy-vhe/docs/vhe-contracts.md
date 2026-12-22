@@ -245,9 +245,11 @@ Derivation also feeds each pending private operand for which `Trace::saved` retu
 The caller feeds the remaining operands. Check `ProverSession::block` and `pending` after derivation,
 which may have completed the block.
 
-`poulpy_vhe::capture` observes HAL operations only: no workspace library crate implements core or
-scheme families for `Capturing<B>`, so capturing core or scheme operations is not supported. A
-generic computation runs on the HAL wrapper when its bounds require only HAL families.
+`poulpy_vhe::capture` observes HAL operations. A crate that owns higher families implements them for
+`Capturing<B>` under its own `capture` feature: `poulpy-core`, `poulpy-ckks` and `poulpy-bin-fhe` run
+the reference compositions of their operations on the wrapper, and the HAL calls of those report. No
+other library crate implements its families for it. A generic computation runs on the wrapper when its
+bounds require only HAL families and those.
 [`TraceTap`](../src/capture.rs) supplies the requested sum or carry destinations to the kernel.
 For a carry it also lends the trace's own scratch arena. The caller must still supply the
 ordinary operation's scratch. A trace announces a witness only for the current tracked rounding.

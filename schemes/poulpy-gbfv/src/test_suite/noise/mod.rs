@@ -9,9 +9,9 @@
 pub mod add;
 pub mod automorphism;
 pub mod bootstrapping;
+pub mod bootstrapping_context;
 pub mod bootstrapping_keys;
 pub mod bootstrapping_moduli;
-pub mod bootstrapping_setup;
 pub mod encoding;
 pub mod encryption;
 pub mod linear_transformation;

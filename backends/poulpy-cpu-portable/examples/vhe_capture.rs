@@ -1,5 +1,5 @@
-//! Record both columns of a GLWE normalization. The application owns the
-//! composition of core and VHE. The two libraries depend only on HAL.
+//! Record both columns of a GLWE normalization. The example leaves the `capture`
+//! feature of core off and names core's reference composition itself.
 
 use poulpy_core::{
     GLWENormalize,

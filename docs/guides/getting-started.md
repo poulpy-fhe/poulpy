@@ -143,6 +143,7 @@ Verifiable homomorphic encryption built on `poulpy-hal`.
 A `Circuit` describes a computation as polynomial constraints. A `CircuitChain` connects circuits in the order a proof session processes them.
 The `Capturing<B>` wrapper records values and rounding witnesses from HAL operations as they run.
 The [guide to verifiable homomorphic encryption](verifiable-encryption.md) walks through capture, proving and verification.
+Use `poulpy-core/capture` for borrowed arithmetic operands and `poulpy-core/vhe` for [core circuits and proof operands](verifiable-encryption.md#core-operations). Enable `capture` on each scheme whose operations you run on the wrapper.
 Proof backends implement the [proof system contracts](../../poulpy-vhe/docs/vhe-contracts.md).
 For correctness tests, use [`poulpy-vhe-oracle`](../../backends/poulpy-vhe-oracle/README.md) with `Prover<VHEOracle>` and `Verifier<VHEOracle>`. Its proofs reveal private values.
 
@@ -213,9 +214,9 @@ cargo test -p poulpy-cpu-portable --features enable-ckks
 cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 ```
 
-The [capture example](verifiable-encryption.md#run-a-capture) uses the application API. The `tests::vhe` lines also enable `poulpy-vhe/test-utils` and run the shared capture suite.
-The AVX, AVX-512, NEON and GPU crates run it under the same `enable-capture-tests`, added to the feature that enables the backend.
-The `poulpy-vhe-oracle` tests exercise the shared proof and transfer suites.
+The [capture example](verifiable-encryption.md#run-a-capture) uses the application API. The `tests::vhe` lines also enable `poulpy-vhe/test-utils` and run the shared capture suites of `poulpy-vhe` and `poulpy-core`, and those of `poulpy-ckks` with `enable-ckks` as well.
+The AVX, AVX-512, NEON and GPU crates run them under the same `enable-capture-tests`, added to the feature that enables the backend.
+The `poulpy-vhe-oracle` tests exercise the shared proof and transfer suites, and prove and verify the operations of `poulpy-core`.
 
 Each arithmetic backend except `poulpy-cpu-oracle` builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
 The `full`, `standard` and `light` binaries take the features of every scheme they cover.

@@ -35,6 +35,12 @@
 - **No legacy reader.** Core keeps no legacy reader: a wire-format change bumps the format marker, and readers reject every other.
 - **Transfers are explicit.** A layout moves between backends only by `TransferInto` into a caller-allocated destination, after asserting equal layouts, and carries every metadata field.
 
+## Capture and proof operands
+
+- **Keep arithmetic independent.** Capture uses the same reference compositions and scratch queries as explicit registration. A fused override reports the same rounding witnesses in the same order as the steps it replaces.
+- **Borrow prepared operands.** A captured operation uses the same stored columns and prepared layouts as an ordinary run. Check bit equality and draw order on both rings.
+- **Keep circuit and operation together.** A change to an operation with a hand-written circuit updates its circuit and tests in the same diff. Distinguish the key's stored layout from the digit width read by the operation.
+
 ## Tests
 
 - **Noise against the model.** A noise test bounds the measured noise by the analytic model on its own layouts plus at most one bit. A wider slack is a documented named constant, and a bound that cannot fail is a finding.

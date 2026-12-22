@@ -26,24 +26,18 @@ pub use bdd_key_encrypt_sk::*;
 mod bdd_key_prepared_factory;
 pub use bdd_key_prepared_factory::*;
 
-/// Selects the reference implementation of [`BDDCircuitExecuteImpl`].
-#[macro_export]
-macro_rules! impl_bdd_circuit_execute_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`BDDCircuitExecuteImpl`].
+    impl_bdd_circuit_execute_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::BDDCircuitExecuteImpl for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::BDDCircuitExecuteImpl for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::BDDCircuitExecuteReference<$be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn bdd_circuit_execute_tmp_bytes<R, G>(
                     module: &Module<$be>,
@@ -81,24 +75,17 @@ macro_rules! impl_bdd_circuit_execute_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`GLWECswapImpl`].
-#[macro_export]
-macro_rules! impl_glwe_cswap_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`GLWECswapImpl`].
+    impl_glwe_cswap_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::GLWECswapImpl for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::GLWECswapImpl for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::GLWECswapReference<$be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn glwe_cswap_assign_tmp_bytes<R, A, S>(
                     module: &Module<$be>,
@@ -136,24 +123,17 @@ macro_rules! impl_glwe_cswap_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`GLWECmuxImpl`].
-#[macro_export]
-macro_rules! impl_glwe_cmux_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`GLWECmuxImpl`].
+    impl_glwe_cmux_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::GLWECmuxImpl for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::GLWECmuxImpl for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::GLWECmuxReference<$be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn glwe_cmux_tmp_bytes<R, A, B>(module: &Module<$be>, res_infos: &R, a_infos: &A, selector_infos: &B) -> usize
                 where
@@ -214,24 +194,19 @@ macro_rules! impl_glwe_cmux_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`GGSWBlindRotationImpl`].
-#[macro_export]
-macro_rules! impl_ggsw_blind_rotation_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`GGSWBlindRotationImpl`].
+    impl_ggsw_blind_rotation_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl<T: UnsignedInteger> $crate::oep::GGSWBlindRotationImpl<T> for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl<$($($bounds)+,)? T: UnsignedInteger> $crate::oep::GGSWBlindRotationImpl<T> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::GGSWBlindRotationReference<T, $be>,
+                $be: $crate::oep::GLWEBlindRotationImpl
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn ggsw_blind_rotation_from_scalar_tmp_bytes<R, K>(module: &Module<$be>, res_infos: &R, k_infos: &K) -> usize
                 where
@@ -276,24 +251,18 @@ macro_rules! impl_ggsw_blind_rotation_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`GLWEBlindRotationImpl`].
-#[macro_export]
-macro_rules! impl_glwe_blind_rotation_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`GLWEBlindRotationImpl`].
+    impl_glwe_blind_rotation_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::GLWEBlindRotationImpl for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::GLWEBlindRotationImpl for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::GLWEBlindRotationReference<$be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn glwe_blind_rotation_tmp_bytes<R, A, K>(module: &Module<$be>, res_infos: &R, a_infos: &A, k_infos: &K) -> usize
                 where
@@ -350,24 +319,18 @@ macro_rules! impl_glwe_blind_rotation_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`GLWEBlindSelectionImpl`].
-#[macro_export]
-macro_rules! impl_glwe_blind_selection_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`GLWEBlindSelectionImpl`].
+    impl_glwe_blind_selection_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl<T: UnsignedInteger> $crate::oep::GLWEBlindSelectionImpl<T> for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl<$($($bounds)+,)? T: UnsignedInteger> $crate::oep::GLWEBlindSelectionImpl<T> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::GLWEBlindSelectionReference<T, $be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn glwe_blind_selection_tmp_bytes<R, A, K>(
                     module: &Module<$be>,
@@ -393,7 +356,7 @@ macro_rules! impl_glwe_blind_selection_reference_full {
                     bit_rsh: usize,
                     bit_mask: usize,
                     res: &mut R,
-                    a: HashMap<usize, &mut A>,
+                    a: ::std::collections::HashMap<usize, &mut A>,
                     fhe_uint: &K,
                     scratch: &mut ScratchArena<'_, $be>,
                 ) where
@@ -410,32 +373,29 @@ macro_rules! impl_glwe_blind_selection_reference_full {
     };
 }
 
-/// Selects the same-layer derived defaults for [`GLWEBlindRetrievalImpl`].
-#[macro_export]
-macro_rules! impl_glwe_blind_retrieval_derived_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::GLWEBlindRetrievalImpl for $be {}
+bin_family! {
+    /// Selects the same-layer derived defaults for [`GLWEBlindRetrievalImpl`].
+    impl_glwe_blind_retrieval_derived_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
+        unsafe impl $(<$($bounds)+>)? $crate::oep::GLWEBlindRetrievalImpl for $be
+            where
+                $be: $crate::oep::GLWECswapImpl
+            {}
     };
 }
 
-/// Selects the reference implementation of [`BDDCircuitExecute1WTo1WImpl`].
-#[macro_export]
-macro_rules! impl_bdd_circuit_execute_1w_to_1w_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`BDDCircuitExecute1WTo1WImpl`].
+    impl_bdd_circuit_execute_1w_to_1w_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::BDDCircuitExecute1WTo1WImpl for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::BDDCircuitExecute1WTo1WImpl for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::BDDCircuitExecute1WTo1WReference<$be>
+            {
                 fn bdd_circuit_execute_1w_to_1w_multi_thread_tmp_bytes<C, T, R, G, H>(
                     module: &Module<$be>,
                     threads: usize,
@@ -479,24 +439,18 @@ macro_rules! impl_bdd_circuit_execute_1w_to_1w_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`BDDCircuitExecute2WTo1WImpl`].
-#[macro_export]
-macro_rules! impl_bdd_circuit_execute_2w_to_1w_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`BDDCircuitExecute2WTo1WImpl`].
+    impl_bdd_circuit_execute_2w_to_1w_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::BDDCircuitExecute2WTo1WImpl for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::BDDCircuitExecute2WTo1WImpl for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::BDDCircuitExecute2WTo1WReference<$be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, G, H>(
                     module: &Module<$be>,
@@ -542,24 +496,19 @@ macro_rules! impl_bdd_circuit_execute_2w_to_1w_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`FheUintPreparedEncryptSkImpl`].
-#[macro_export]
-macro_rules! impl_fhe_uint_prepared_encrypt_sk_reference_full {
-    ($be:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`FheUintPreparedEncryptSkImpl`].
+    impl_fhe_uint_prepared_encrypt_sk_reference_full
+    ($be:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl<T: UnsignedInteger + ToBits> $crate::oep::FheUintPreparedEncryptSkImpl<T> for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_hal::source::Source;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl<$($($bounds)+,)? T: UnsignedInteger + ToBits> $crate::oep::FheUintPreparedEncryptSkImpl<T> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::FheUintPreparedEncryptSkReference<T, $be>
+            {
                 fn fhe_uint_prepared_encrypt_sk_tmp_bytes<A: GGSWInfos>(module: &Module<$be>, infos: &A) -> usize {
                     <::poulpy_hal::layouts::Module<$be> as $crate::reference::bdd::FheUintPreparedEncryptSkReference<T, $be>>::fhe_uint_prepared_encrypt_sk_tmp_bytes_reference(module, infos)
                 }
@@ -584,24 +533,18 @@ macro_rules! impl_fhe_uint_prepared_encrypt_sk_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`FheUintPrepareImpl`].
-#[macro_export]
-macro_rules! impl_fhe_uint_prepare_reference_full {
-    ($be:ty, $algo:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`FheUintPrepareImpl`].
+    impl_fhe_uint_prepare_reference_full [crate::blind_rotation::CGGI]
+    ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::FheUintPrepareImpl<$algo> for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_core::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::FheUintPrepareImpl<$algo> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::FheUintPrepareReference<$algo, $be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn fhe_uint_prepare_tmp_bytes<R, A, B>(
                     module: &Module<$be>,
@@ -647,24 +590,20 @@ macro_rules! impl_fhe_uint_prepare_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`BDDKeyEncryptSkImpl`].
-#[macro_export]
-macro_rules! impl_bdd_key_encrypt_sk_reference_full {
-    ($be:ty, $algo:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`BDDKeyEncryptSkImpl`].
+    impl_bdd_key_encrypt_sk_reference_full [crate::blind_rotation::CGGI]
+    ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::BDDKeyEncryptSkImpl<$algo> for $be {
+            use ::poulpy_hal::layouts::*;
+            use ::poulpy_hal::source::Source;
+            use ::poulpy_core::layouts::*;
+            use ::poulpy_core::GetDistribution;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::BDDKeyEncryptSkImpl<$algo> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::BDDKeyEncryptSkReference<$algo, $be>
+            {
                 #[allow(clippy::too_many_arguments)]
                 fn bdd_key_encrypt_sk_tmp_bytes<A>(module: &Module<$be>, infos: &A) -> usize
                 where
@@ -694,24 +633,17 @@ macro_rules! impl_bdd_key_encrypt_sk_reference_full {
     };
 }
 
-/// Selects the reference implementation of [`BDDKeyPreparedFactoryImpl`].
-#[macro_export]
-macro_rules! impl_bdd_key_prepared_factory_reference_full {
-    ($be:ty, $algo:ty) => {
+bin_family! {
+    /// Selects the reference implementation of [`BDDKeyPreparedFactoryImpl`].
+    impl_bdd_key_prepared_factory_reference_full [crate::blind_rotation::CGGI]
+    ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
         const _: () = {
-            use ::poulpy_core::{
-                layouts::{prepared::*, *},
-                *,
-            };
-            use ::poulpy_hal::{api::*, layouts::*, source::Source};
-            #[allow(unused_imports)]
-            use ::std::{collections::HashMap, marker::PhantomData};
-            use $crate::{
-                bdd_arithmetic::*,
-                blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-                circuit_bootstrapping::*,
-            };
-            unsafe impl $crate::oep::BDDKeyPreparedFactoryImpl<$algo> for $be {
+            use ::poulpy_hal::layouts::*;
+            use $crate::bdd_arithmetic::*;
+            unsafe impl $(<$($bounds)+>)? $crate::oep::BDDKeyPreparedFactoryImpl<$algo> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::BDDKeyPreparedFactoryReference<$algo, $be>
+            {
                 fn bdd_key_prepare_tmp_bytes<A>(module: &Module<$be>, infos: &A) -> usize
                 where
                     A: BDDKeyInfos,

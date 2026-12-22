@@ -1,6 +1,6 @@
-//! The proof suite of `poulpy-vhe` on each oracle, fed the values the portable backends compute.
+//! The proof suites of `poulpy-vhe` and `poulpy-core` on each oracle, fed the values the portable backends compute.
 
-/// The suite and the opening transfer of the oracle fed `$rounding`, on both rings of `$backend`.
+/// The suites and the opening transfer of the oracle fed `$rounding`, on both rings of `$backend`.
 macro_rules! oracle_test_suite {
     (mod $modname:ident, rounding = $rounding:ty, backend = $backend:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {
         mod $modname {
@@ -15,6 +15,26 @@ macro_rules! oracle_test_suite {
 
             poulpy_vhe::vhe_backend_test_suite!(
                 mod invariant,
+                prover = crate::VHEOracle<$rounding>,
+                params = (),
+                backend = $backend,
+                ring = ::poulpy_hal::layouts::ConjugateInvariant,
+                n = $n,
+                base2k = $base2k,
+            );
+
+            poulpy_core::core_vhe_test_suite!(
+                mod core_standard,
+                prover = crate::VHEOracle<$rounding>,
+                params = (),
+                backend = $backend,
+                ring = ::poulpy_hal::layouts::Standard,
+                n = $n,
+                base2k = $base2k,
+            );
+
+            poulpy_core::core_vhe_test_suite!(
+                mod core_invariant,
                 prover = crate::VHEOracle<$rounding>,
                 params = (),
                 backend = $backend,

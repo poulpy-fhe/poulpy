@@ -42,15 +42,17 @@ pub unsafe trait CKKSEvalModImpl<Rg: Ring = Standard>: Backend {
         H: GetTensorKey<Self, Rg>;
 }
 
-/// Selects the reference implementation of `CKKSEvalModImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_eval_mod_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_eval_mod_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_eval_mod_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSEvalModImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSEvalModImpl` for `$be`.
+    crate::impl_ckks_eval_mod_reference_full<Rg>
+    [
+        <ZnxWord = i64> + crate::oep::CKKSPolynomialEvaluationImpl<Rg> + crate::oep::CKKSAddImpl<Rg>
+        + crate::oep::CKKSRoundImpl<Rg> + poulpy_core::oep::GLWECopyImpl<Rg> + poulpy_core::oep::GLWEMulPlainImpl<Rg>
+        + poulpy_core::oep::GLWETensoringImpl<Rg> + poulpy_hal::oep::HalCnvImpl<Rg>
+        + poulpy_hal::oep::HalVecZnxDftImpl + poulpy_hal::oep::HalVecZnxImpl
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSEvalModImpl<$ring> for $be {
             fn ckks_eval_mod_tmp_bytes<R, C, P, F, T>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &R,
@@ -98,4 +100,3 @@ macro_rules! impl_ckks_eval_mod_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_eval_mod_reference_full;
