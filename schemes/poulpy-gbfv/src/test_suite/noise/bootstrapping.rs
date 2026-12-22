@@ -645,7 +645,7 @@ where
 }
 
 /// Lifted field bootstrapping (`lifting`), the test of the Magma reference at small parameters
-/// (4 slots in the subring of degree 64, and one slot), with the lookup table [`FIELD_LUT`], on
+/// (4 slots in the subring of degree 64, and one slot), with the lookup table `FIELD_LUT`, on
 /// the moduli of `t^2` and of `t^2 (1 + X + X^2)` in the subring of `t`: slots `m + aux v` modulo
 /// `p^2`, `m` in `[0, aux)` and the overflow `v` in `[-3, 3]`, are encrypted under `t_sq`; the
 /// first switch goes to `p^2`, SlotToCoeff runs modulo `p^2`, and the result records `t` and
