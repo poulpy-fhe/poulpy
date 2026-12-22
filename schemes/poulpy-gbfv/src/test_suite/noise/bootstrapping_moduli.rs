@@ -9,6 +9,7 @@ use crate::{
         GBFVBatchEncoder, GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVInfos,
         GBFVPlaintextModulus, SetGBFVInfos,
     },
+    numerics::negacyclic_mul,
     oep::{GBFVEncodingImpl, GBFVEncryptionImpl},
     test_suite::helpers::{
         Host, HostCiphertext, TestLayouts,
@@ -23,20 +24,15 @@ use crate::{
 
 /// The bootstrapping moduli `t`, `t^2`, `p` and `p^2` share the encoder of `t`: its root is
 /// that of the encoder built from `t` alone, and each modulus has the expected characteristic
-/// and is supported by it. Exponents below `2`, and the parameters the encoder refuses, are
-/// refused.
+/// and is supported by it. A dimension that is not a power of two between the degree of `t` and that
+/// of the module, and a `t` the encoder refuses, are refused.
 pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>) {
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
     let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");
-    for (t, e, log_n) in [
-        (binomial_modulus(), 2, 9),
-        (binomial_modulus(), 3, 9),
-        (wide, 3, 6),
-        (dense, 2, 3),
-    ] {
-        let context: String = format!("t={:?}, e={e}, log_n={log_n}", t.ptxt_mod());
-        let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, e, log_n).unwrap();
-        let alone: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &t, e, log_n).unwrap();
+    for (t, log_n) in [(binomial_modulus(), 9), (binomial_modulus(), 6), (wide, 6), (dense, 3)] {
+        let context: String = format!("t={:?}, log_n={log_n}", t.ptxt_mod());
+        let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, None, 1 << log_n).unwrap();
+        let alone: GBFVBatchEncoder<BE> = GBFVBatchEncoder::new(module, &t, 2, log_n).unwrap();
         let encoder: &GBFVBatchEncoder<BE> = moduli.encoder();
         assert_eq!(encoder.root_of_unity(), alone.root_of_unity(), "{context}: root");
         assert_eq!(encoder.modulus(), alone.modulus(), "{context}: p^e");
@@ -59,41 +55,42 @@ pub fn test_gbfv_bootstrapping_moduli<BE: GBFVEncodingImpl>(module: &Module<BE>)
         assert_eq!(moduli.p_square().ptxt_mod(), &[IBig::from(p.pow(2))], "{context}: p^2");
     }
 
-    let refused = |t: &GBFVPlaintextModulus, e: usize, log_n: usize| -> String {
-        GBFVBootstrappingModuli::<BE>::new(module, t, e, log_n)
+    let refused = |t: &GBFVPlaintextModulus, dim: usize| -> String {
+        GBFVBootstrappingModuli::<BE>::new(module, t, None, dim)
             .expect_err("refused")
             .to_string()
     };
-    assert_eq!(
-        refused(&binomial_modulus(), 1, 9),
-        "bootstrapping moduli: the hensel lifting exponent must be at least 2"
-    );
+    for dim in [0, 8, 48, 2 * module.n()] {
+        assert_eq!(
+            refused(&binomial_modulus(), dim),
+            "bootstrapping moduli: the dimension must be a power of two between the degree of t and the module degree",
+            "dim={dim}"
+        );
+    }
     // `7` is not 1 modulo 4.
     assert_eq!(
-        refused(&GBFVPlaintextModulus::new(&[7]).unwrap(), 2, 1),
+        refused(&GBFVPlaintextModulus::new(&[7]).unwrap(), 2),
         "batch encoder: characteristic must be 1 modulo 2n"
     );
     // `3 - 2X - 2X^3` has characteristic 17 but norm `17^2`: not a prime of degree one.
     assert_eq!(
-        refused(&GBFVPlaintextModulus::new(&[3, -2, 0, -2]).unwrap(), 2, 2),
+        refused(&GBFVPlaintextModulus::new(&[3, -2, 0, -2]).unwrap(), 4),
         "batch encoder: norm of the plaintext modulus must equal its characteristic"
     );
-    assert!(GBFVBootstrappingModuli::<BE>::new(module, &binomial_modulus(), 2, module.log_n() + 1).is_err());
 }
 
-/// `GBFVBootstrappingModuli::with_t_square` keeps the given generator of `(t^2)` as `t_sq`, in
-/// the subring of `t` or in a larger one up to the encoder's degree, with the encoder, `t`, `p`
-/// and `p^2` of `new`; it refuses a modulus that generates another ideal, `t` or `t^3`, and a
-/// generator of `(t^2)` beyond the encoder's degree.
+/// The bootstrapping moduli keep a given generator of `(t^2)` as `t_sq`, in the subring of `t` or in
+/// a larger one up to the degree of the encoder, with the encoder, `t`, `p` and `p^2` they have
+/// without one; they refuse a modulus that generates another ideal, `t` or `t^3`, and a generator of
+/// `(t^2)` beyond the encoder's degree.
 pub fn test_gbfv_bootstrapping_moduli_with_t_square<BE: GBFVEncodingImpl>(module: &Module<BE>) {
     let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");
-    for (t, e, log_n) in [(binomial_modulus(), 2, 9), (dense, 2, 3)] {
-        let plain: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, e, log_n).unwrap();
-        for degree in [t.n(), 1 << log_n] {
+    for (t, dim) in [(binomial_modulus(), 512), (dense, 8)] {
+        let plain: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, None, dim).unwrap();
+        for degree in [t.n(), dim] {
             let context: String = format!("t={:?}, degree={degree}", t.ptxt_mod());
             let t_square: GBFVPlaintextModulus = square_times_unit(&t, degree);
-            let moduli: GBFVBootstrappingModuli<BE> =
-                GBFVBootstrappingModuli::with_t_square(module, &t, &t_square, e, log_n).unwrap();
+            let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, Some(&t_square), dim).unwrap();
             assert_eq!(*moduli.t_square(), t_square, "{context}: t_sq");
             assert_ne!(*moduli.t_square(), *plain.t_square(), "{context}: not t^2");
             assert_eq!(moduli.get(GBFVBootstrappingModulus::TSquare), &t_square, "{context}: get");
@@ -115,27 +112,27 @@ pub fn test_gbfv_bootstrapping_moduli_with_t_square<BE: GBFVEncodingImpl>(module
             );
             assert!(moduli.encoder().supports(moduli.t_square()), "{context}: supported");
         }
-        // `t^2` itself is accepted, as `new` builds it.
+        // `t^2` itself is accepted, as it is built without one.
         let square: GBFVPlaintextModulus = t.square().unwrap();
-        let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::with_t_square(module, &t, &square, e, log_n).unwrap();
+        let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, Some(&square), dim).unwrap();
         assert_eq!(moduli.t_square(), plain.t_square());
     }
 
     let t: GBFVPlaintextModulus = binomial_modulus();
-    let refused = |t_square: &GBFVPlaintextModulus, log_n: usize| -> String {
-        GBFVBootstrappingModuli::<BE>::with_t_square(module, &t, t_square, 2, log_n)
+    let refused = |t_square: &GBFVPlaintextModulus| -> String {
+        GBFVBootstrappingModuli::<BE>::new(module, &t, Some(t_square), 512)
             .expect_err("refused")
             .to_string()
     };
     let ideal: &str = "bootstrapping moduli: t_square must generate the ideal of t^2";
     let cube: GBFVPlaintextModulus =
-        GBFVPlaintextModulus::from_coeffs(crate::numerics::negacyclic_mul(t.square().unwrap().ptxt_mod(), t.ptxt_mod())).unwrap();
-    assert_eq!(refused(&t, 9), ideal);
-    assert_eq!(refused(&cube, 9), ideal);
+        GBFVPlaintextModulus::from_coeffs(negacyclic_mul(t.square().unwrap().ptxt_mod(), t.ptxt_mod())).unwrap();
+    assert_eq!(refused(&t), ideal);
+    assert_eq!(refused(&cube), ideal);
     // A generator of `(t^2)` at degree 1024, above the encoder's 512.
     assert_eq!(
-        refused(&square_times_unit(&t, 1024), 9),
-        "bootstrapping moduli: t_square must live in the ring of the encoder"
+        refused(&square_times_unit(&t, 1024)),
+        "bootstrapping moduli: t_square must live in the subring of degree dim"
     );
 }
 
@@ -158,22 +155,18 @@ where
     let wide: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[4_179_340_454_199_820_289]).expect("valid plaintext modulus");
     let dense: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).expect("valid plaintext modulus");
     let cases = [
-        (binomial_modulus(), None, 2, 9, CT_K),
+        (binomial_modulus(), None, 512, CT_K),
         (
             binomial_modulus(),
             Some(square_times_unit(&binomial_modulus(), 64)),
-            2,
-            9,
+            512,
             CT_K,
         ),
-        (dense, None, 2, 3, CT_K),
-        (wide, None, 3, 6, 12 * CT_BASE2K),
+        (dense, None, 8, CT_K),
+        (wide, None, 64, 12 * CT_BASE2K),
     ];
-    for (index, (t, t_square, e, log_n, k)) in cases.into_iter().enumerate() {
-        let moduli: GBFVBootstrappingModuli<BE> = match &t_square {
-            None => GBFVBootstrappingModuli::new(module, &t, e, log_n).unwrap(),
-            Some(t_square) => GBFVBootstrappingModuli::with_t_square(module, &t, t_square, e, log_n).unwrap(),
-        };
+    for (index, (t, t_square, dim, k)) in cases.into_iter().enumerate() {
+        let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &t, t_square.as_ref(), dim).unwrap();
         let layout: GLWELayout = TestLayouts::ct_at(n, 1, k);
         let sk = module.secret(&layout, 1);
         let (pt, flat) = module.flattened_plaintext(&t, &Host::pseudo_random(n, index as u64, 52));
@@ -187,7 +180,7 @@ where
         let p: IBig = IBig::from(t.characteristic().clone());
         let beta: Vec<IBig> = t.numerator().to_vec();
         // `t_sq / t = t_sq numerator / p`, exact.
-        let t_sq_over_t: Vec<IBig> = crate::numerics::negacyclic_mul(moduli.t_square().ptxt_mod(), &beta)
+        let t_sq_over_t: Vec<IBig> = negacyclic_mul(moduli.t_square().ptxt_mod(), &beta)
             .into_iter()
             .map(|c| {
                 assert_eq!(&c % &p, IBig::ZERO, "t divides t_sq");
@@ -245,7 +238,7 @@ where
 {
     const OP: &str = "plaintext modulus switch";
     let n: usize = module.n();
-    let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &binomial_modulus(), 2, 9).unwrap();
+    let moduli: GBFVBootstrappingModuli<BE> = GBFVBootstrappingModuli::new(module, &binomial_modulus(), None, 512).unwrap();
     let refused = |ct: &mut GBFVCiphertextOwned<BE>, message: &str| {
         let before = CiphertextState::of::<BE>(ct);
         let err = moduli.switch_ptxt_mod(ct, GBFVBootstrappingModulus::P).unwrap_err();
@@ -261,7 +254,7 @@ where
     HostCiphertext::dirty::<BE>(&mut ct, 0x3C);
     refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
     let other: GBFVBootstrappingModuli<BE> =
-        GBFVBootstrappingModuli::new(module, &GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap(), 2, 3).unwrap();
+        GBFVBootstrappingModuli::new(module, &GBFVPlaintextModulus::new(&[-2, -1, -1, 1]).unwrap(), None, 8).unwrap();
     ct.set_ptxt_mod_id(other.t().id());
     refused(&mut ct, "the ciphertext records none of the bootstrapping moduli");
 }

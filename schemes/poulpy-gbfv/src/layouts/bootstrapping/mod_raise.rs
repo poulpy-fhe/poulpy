@@ -6,7 +6,7 @@ use std::fmt;
 use anyhow::{Result, ensure};
 use dashu_int::{
     IBig, UBig,
-    ops::{BitTest, PowerOfTwo, SquareRoot},
+    ops::{BitTest, PowerOfTwo},
 };
 use poulpy_core::layouts::{
     Base2K, Degree, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut, LWEInfos,
@@ -15,13 +15,12 @@ use poulpy_core::layouts::{
 use poulpy_hal::layouts::{Backend, Module};
 
 use crate::layouts::{
-    GBFVPlaintextModulus, GBFVPlaintextModulusId,
+    GBFVPlaintextModulus,
     coeffs::{balanced_width, upload_coeffs_host},
 };
 
 /// The mod raise to an integer plaintext modulus `M`, such as the BFV modulus `p` or `p^2` of
-/// bootstrapping, of ciphertexts under the integer `sqrt(M)`, `M` or `M^2`, for ciphertexts of
-/// one `base2k` rounded to a precision of at most `k`: the
+/// bootstrapping, for ciphertexts of one `base2k` rounded to a precision of at most `k`: the
 /// constants `M` and `C = round(2^K / M)`, `K = k + 2 bits(M) + 2`, as integer plaintexts of
 /// degree 1 on the backend, each on the whole digits of the balanced width of its value,
 /// uploaded once.
@@ -34,9 +33,6 @@ use crate::layouts::{
 /// sparse-secret encapsulation.
 pub struct GBFVModRaisePrepared<BE: Backend> {
     modulus: GBFVPlaintextModulus,
-    /// The identifiers of the integer plaintext moduli `c` and `-c`, `c` one of `sqrt(M)` (when
-    /// an integer), `M` and `M^2`, of the ciphertexts the mod raise accepts.
-    sources: Vec<GBFVPlaintextModulusId>,
     k: TorusPrecision,
     switch: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
     scale: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>,
@@ -61,7 +57,12 @@ impl<BE: Backend<ZnxWord = i64>> GBFVModRaisePrepared<BE> {
     /// Errors when `modulus` is not an integer, its characteristic `M` is even but not a power
     /// of two, for which `round(2^K / M)` may tie and the rounding to the grid `(1 / M) Z` is
     /// not exact, or `base2k` or `k` is zero.
-    pub fn new_host(module: &Module<BE>, modulus: &GBFVPlaintextModulus, base2k: Base2K, k: TorusPrecision) -> Result<Self> {
+    pub(crate) fn new_host(
+        module: &Module<BE>,
+        modulus: &GBFVPlaintextModulus,
+        base2k: Base2K,
+        k: TorusPrecision,
+    ) -> Result<Self> {
         ensure!(modulus.n() == 1, "mod raise: the modulus must be an integer");
         let m: &UBig = modulus.characteristic();
         ensure!(
@@ -89,24 +90,8 @@ impl<BE: Backend<ZnxWord = i64>> GBFVModRaisePrepared<BE> {
             );
             pt
         };
-        // The rounding to `(1 / M) Z` keeps the phase, whatever the modulus `c` it was read under:
-        // a message `x` under `c` becomes `(M / c) x` under `M`, `p x` from `p` to `p^2`, `x` from
-        // `M` and `x / p`, with its fractional part as noise, from `p^2` to `p`.
-        let root: UBig = m.sqrt();
-        let sources: Vec<GBFVPlaintextModulusId> = [(&root * &root == *m).then_some(root), Some(m.clone()), Some(m * m)]
-            .into_iter()
-            .flatten()
-            .flat_map(|p| {
-                let p: IBig = IBig::from(p);
-                [
-                    GBFVPlaintextModulusId::of(std::slice::from_ref(&p)),
-                    GBFVPlaintextModulusId::of(&[-p]),
-                ]
-            })
-            .collect();
         Ok(Self {
             modulus: modulus.clone(),
-            sources,
             k,
             switch: constant(m),
             scale: constant(&c),
@@ -119,12 +104,6 @@ impl<BE: Backend> GBFVModRaisePrepared<BE> {
     /// The plaintext modulus `M`.
     pub fn modulus(&self) -> &GBFVPlaintextModulus {
         &self.modulus
-    }
-
-    /// Whether `id` identifies an integer plaintext modulus `c`, `c^2 = M`, `c = M` or
-    /// `c = M^2` (up to sign), of a ciphertext the mod raise accepts.
-    pub(crate) fn raises_from(&self, id: GBFVPlaintextModulusId) -> bool {
-        self.sources.contains(&id)
     }
 
     /// The `base2k` of the ciphertexts the mod raise rounds.

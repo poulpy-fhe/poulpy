@@ -12,7 +12,6 @@ mod plaintext_modulus;
 mod plaintext_modulus_prepared;
 mod plaintext_scaled;
 pub(crate) mod polynomial_prepared;
-mod raise_ptxt_mod;
 mod residues;
 mod right_operand_prepared;
 pub(crate) mod validation;
@@ -37,7 +36,6 @@ pub use plaintext_scaled::{
     GBFVPlaintextScaledToBackendRef, GBFVPlaintextScaledViewMut, ScratchArenaTakeGBFVPlaintextScaled,
 };
 pub use polynomial_prepared::{GBFVPolynomialCoefficient, GBFVPolynomialPrepared};
-pub use raise_ptxt_mod::GBFVRaisePtxtModPrepared;
 pub use residues::*;
 pub use right_operand_prepared::GBFVRightOperandPrepared;
 

@@ -46,8 +46,7 @@ mod chacha8_parity {
     }
 }
 
-/// Serializes the full-size tests: each takes gigabytes of device memory, and the launch
-/// counters the replay tests assert are global to the process.
+/// Serializes the full-size tests: each takes gigabytes of device memory.
 #[cfg(any(feature = "enable-ckks", feature = "enable-gbfv"))]
 pub(crate) static FULL_SIZE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

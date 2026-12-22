@@ -38,7 +38,7 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_base2k_47_ring() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_ring_with(
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_n14_ring_with(
                     &Module::<$backend>::new(1 << 14),
                     &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
                 );
@@ -47,7 +47,7 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_base2k_47_field() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field_with(
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_n14_field_with(
                     &Module::<$backend>::new(1 << 14),
                     &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
                 );
@@ -56,7 +56,7 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_base2k_47_field_lifted() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field_lifted_with(
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_n14_field_lifted_with(
                     &Module::<$backend>::new(1 << 14),
                     &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
                 );
@@ -126,28 +126,13 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_raise_ptxt_mod() {
-                noise::raise_ptxt_mod::test_gbfv_raise_ptxt_mod(&module());
-            }
-
-            #[test]
-            fn gbfv_raise_ptxt_mod_decrypts() {
-                noise::raise_ptxt_mod::test_gbfv_raise_ptxt_mod_decrypts(&module());
-            }
-
-            #[test]
-            fn gbfv_raise_ptxt_mod_rejects_invalid_operands() {
-                noise::raise_ptxt_mod::test_gbfv_raise_ptxt_mod_rejects_invalid_operands(&module());
-            }
-
-            #[test]
             fn gbfv_mod_raise() {
                 noise::mod_raise::test_gbfv_mod_raise(&module());
             }
 
             #[test]
-            fn gbfv_mod_raise_from_p_square() {
-                noise::mod_raise::test_gbfv_mod_raise_from_p_square(&module());
+            fn gbfv_mod_raise_lifted() {
+                noise::mod_raise::test_gbfv_mod_raise_lifted(&module());
             }
 
             #[test]
@@ -181,18 +166,18 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
-            fn gbfv_bootstrapping_setup() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_setup(&module());
+            fn gbfv_bootstrapping_context() {
+                noise::bootstrapping_context::test_gbfv_bootstrapping_context(&module());
             }
 
             #[test]
-            fn gbfv_bootstrapping_setup_one_slot() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_setup_one_slot(&module());
+            fn gbfv_bootstrapping_context_one_slot() {
+                noise::bootstrapping_context::test_gbfv_bootstrapping_context_one_slot(&module());
             }
 
             #[test]
-            fn gbfv_bootstrapping_setup_rejects_invalid_parameters() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_setup_rejects_invalid_parameters(&module());
+            fn gbfv_bootstrapping_context_rejects_invalid_parameters() {
+                noise::bootstrapping_context::test_gbfv_bootstrapping_context_rejects_invalid_parameters(&module());
             }
 
             #[test]
@@ -231,13 +216,18 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_bootstrap_carved_width() {
+                noise::bootstrapping::test_gbfv_bootstrap_carved_width(&module());
+            }
+
+            #[test]
             fn gbfv_bootstrap_steps() {
                 noise::bootstrapping::test_gbfv_bootstrap_steps(&module());
             }
 
             #[test]
             fn gbfv_bootstrapping_calibration_one_seed() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_seed(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_one_seed(&module());
             }
 
             #[test]
@@ -247,7 +237,7 @@ macro_rules! gbfv_backend_test_suite {
 
             #[test]
             fn gbfv_bootstrapping_calibration_rejects_invalid_parameters() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_rejects_invalid_parameters(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_rejects_invalid_parameters(&module());
             }
 
             #[test]
@@ -291,49 +281,49 @@ macro_rules! gbfv_backend_test_suite {
             #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_ring() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_ring(&Module::<$backend>::new(1 << 14));
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_n14_ring(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_field() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field(&Module::<$backend>::new(1 << 14));
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_n14_field(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_field_lifted() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_n14_field_lifted(&Module::<$backend>::new(1 << 14));
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_n14_field_lifted(&Module::<$backend>::new(1 << 14));
             }
 
             #[test]
             fn gbfv_bootstrapping_calibration_four_slots_ring() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_ring(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_four_slots_ring(&module());
             }
 
             #[test]
             fn gbfv_bootstrapping_calibration_four_slots_field() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_field(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_four_slots_field(&module());
             }
 
             #[test]
             fn gbfv_bootstrapping_calibration_four_slots_field_lifted() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_four_slots_field_lifted(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_four_slots_field_lifted(&module());
             }
 
             #[test]
             fn gbfv_bootstrapping_calibration_one_slot_ring() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_ring(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_one_slot_ring(&module());
             }
 
             #[test]
             fn gbfv_bootstrapping_calibration_one_slot_field() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_field(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_one_slot_field(&module());
             }
 
             #[test]
             fn gbfv_bootstrapping_calibration_one_slot_field_lifted() {
-                noise::bootstrapping_setup::test_gbfv_bootstrapping_calibration_one_slot_field_lifted(&module());
+                noise::bootstrapping_context::test_gbfv_bootstrapping_calibration_one_slot_field_lifted(&module());
             }
 
             #[test]

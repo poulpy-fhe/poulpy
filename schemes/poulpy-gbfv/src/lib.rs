@@ -17,9 +17,9 @@
 //! | Module | Role |
 //! |--------|------|
 //! | [`api`] | The operations on `Module`: encoding, encryption, decryption, addition, multiplication, automorphism, modulus switch, mod up, mod raise, scaled trace, linear transformation, polynomial evaluation and bootstrapping, and the factories of the prepared operands |
-//! | [`bootstrapping`] | The calibration of the precision schedule of bootstrapping, and its host setup: the constants, the factorized SlotToCoeff and CoeffToSlot maps and the digit removal and lookup table polynomials the setup builds |
+//! | [`bootstrapping`] | The calibration of the precision schedule of bootstrapping, and the host generators of its context: the constants, the factorized SlotToCoeff and CoeffToSlot maps and the digit removal and lookup table polynomials the context holds |
 //! | [`encoding`] | Host encodings of plaintext operands: sparse slot matrices and the linear transformations precomputed from them |
-//! | [`layouts`] | The plaintext modulus and its prepared form, the batch encoder, the plaintext with its scaled and prepared forms, the slot residues, the ciphertext and its prepared form, the mod raise to an integer modulus, the linear transformation and the polynomial with their prepared forms, and the bootstrapping moduli, setup and keys |
+//! | [`layouts`] | The plaintext modulus and its prepared form, the batch encoder, the plaintext with its scaled and prepared forms, the slot residues, the ciphertext and its prepared form, the mod raise to an integer modulus, the linear transformation and the polynomial with their prepared forms, and the bootstrapping plan, context and keys |
 //! | [`oep`] | The backend extension points |
 //! | [`prelude`] | One-stop imports for the encode, encrypt, evaluate, decrypt, decode loop |
 //! | [`presets`] | Ready-to-use parameter sets of bootstrapping |

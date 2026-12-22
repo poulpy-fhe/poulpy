@@ -18,7 +18,7 @@ impl<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> TestBootstra
 where
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    /// Runs the mod raise of `a` into `dst` on the prepared setup and its keys, in an arena of
+    /// Runs the mod raise of `a` into `dst` on the prepared context and its keys, in an arena of
     /// `bytes`, or of exactly its query; `a` must be left unchanged.
     pub(crate) fn mod_raise(
         &self,
