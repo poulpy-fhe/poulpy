@@ -1,25 +1,31 @@
 //! CKKS reference compositions on symbolic columns.
 
+use std::marker::PhantomData;
+
 use poulpy_ckks::{
     CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
     SetCKKSInfos,
     api::{CKKSEncodingScalar, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{paco_beta_plaintext, paco_coeff_encodings_staged_tmp_bytes, with_paco_coefficients},
     layouts::{
-        CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferToBackendMut,
+        CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferToBackendMut,
         CKKSEncodingBufferToBackendRef, CKKSPlaintextOwned, PaCoContext, ShipCoeffEncodings, ShipPlan,
     },
     oep::{
         CKKSEncodingImpl, CKKSEncryptionImpl, CKKSPaCoCoeffEncodingImpl, CKKSShapedRoundingImpl, CKKSShipCoeffEncodingImpl,
         validate_coefficients, validate_paco_input, validate_slots, with_paco_branch,
     },
-    reference::{encoding::CKKSSlotEmbedding, encryption::CKKSEncryptionReference},
+    reference::{
+        encoding::{CKKSSlotEmbedding, ckks_quantize_coeffs_into_reference},
+        encryption::CKKSEncryptionReference,
+    },
     shaping::ShapingProfile,
 };
 use poulpy_core::{
     layouts::{Base2K, GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos},
     oep::{DecryptionImpl, GLWECopyImpl},
 };
+use poulpy_cpu_portable::ckks_encoding::{EncodingFFTTable, OwnedEncodingPlanSet};
 use poulpy_hal::{
     layouts::{
         Backend, ConjugateInvariant, EncodedRole, Module, ModulePlanCache, Ring, ScratchArena, Standard, VecZnxBackendMut,
@@ -74,6 +80,7 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
                 Some(g),
                 None,
             );
+            state.constants.push((g, profile.polynomial().to_vec()));
             state.shaping.insert((Rg::WIRE_TAG, lambda, profile.polynomial().to_vec()), g);
             g
         };
@@ -176,6 +183,35 @@ where
     }
 }
 
+/// The encoding plans of a tracer module at precision `F`.
+struct ConstantEncoder<F>(PhantomData<F>);
+
+/// Writes in `pt` the digits of `coeffs`, or of the coefficients of `slots`, which [`Tracer::declare_encoded`] keeps.
+/// Every backend encodes the same digits.
+fn encode_constant<F, Rg, P>(module: &Module<Tracer>, pt: &mut P, values: &[F], slots: bool) -> CKKSResult<()>
+where
+    F: CKKSEncodingScalar,
+    Rg: CKKSSlotEmbedding,
+    P: CKKSPlaintextToBackendMut<Tracer, Rg> + IntPolyInfos + SetCKKSInfos,
+{
+    let mut values = CKKSEncodingBuffer::from_host::<Tracer>(values);
+    if slots {
+        type Plans<F> = OwnedEncodingPlanSet<F, EncodingFFTTable<F>>;
+        let half = values.as_slice().len() / 2;
+        handle(module).plans.with_or_create::<ConstantEncoder<F>, _, _>(
+            || Plans::<F>::new(module.n()),
+            |plans| {
+                let (map, fft) = plans.for_slots(half)?;
+                Rg::slots_to_coeffs_assign(map, fft, values.as_mut_slice())
+            },
+        )??;
+        let count = pt.n().as_usize();
+        values = CKKSEncodingBuffer::from_host::<Tracer>(&values.as_slice()[..count]);
+    }
+    let values = CKKSEncodingBufferToBackendRef::<Tracer, F>::to_backend_ref(&values);
+    Ok(ckks_quantize_coeffs_into_reference::<Tracer, F, P, Rg>(pt, &values)?)
+}
+
 // SAFETY: the encoder declares its result as a public operand. No transform data enters a circuit.
 unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg> for Tracer {
     type Plans = ();
@@ -195,6 +231,9 @@ unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg
     {
         validate_slots::<_, Rg>(module, pt, slots.len())?;
         pt.set_slots(pt.slots().meet(Rg::SLOTS));
+        if role == EncodedRole::Constant {
+            encode_constant::<F, Rg, P>(module, pt, slots.to_backend_ref().as_slice(), true)?;
+        }
         Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
         Ok(())
     }
@@ -206,6 +245,9 @@ unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg
     {
         validate_coefficients("ckks_encode_coeffs_into", module.n(), pt, coeffs.len())?;
         pt.set_slots(pt.slots().meet(Rg::SLOTS));
+        if role == EncodedRole::Constant {
+            encode_constant::<F, Rg, P>(module, pt, coeffs.to_backend_ref().as_slice(), false)?;
+        }
         Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
         Ok(())
     }

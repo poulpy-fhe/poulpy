@@ -48,6 +48,28 @@ The third argument to `prepare` lists manually supplied intermediate values. The
 
 For a run with logical accumulators at offset zero, `end` returns the circuit and a simpler `Traced::rounds` schedule. Each wide normalization names the product slot it writes, or `None` when it writes no product. Pass this schedule to `poulpy_vhe::capture::trace_run`. Shifted accumulators require a replay plan.
 
+## Verifier bindings
+
+`end_chain` returns a `TracedChain`, whose methods write what the verifier holds into the `ChainBindings` of the chain. A bootstrap needs four calls:
+
+```rust
+let keys = tracer.declare_bootstrapping_keys(Holder::Public, &plan, &layout)?;
+// ... the bootstrap, on `tracer`, with these keys ...
+let traced = tracer.end_chain(&[Output::glwe(&output)]);
+
+let mut bindings = ChainBindings::alloc(&traced.chain);
+traced.bind_constants(&module, &mut bindings)?;
+traced.bind_glwe(&module, &mut bindings, CircuitOperandRole::Input, 0, &numeric_input)?;
+traced.bind_bootstrapping_keys(&module, &mut bindings, 0, &numeric_keys)?;
+traced.bind_glwe(&module, &mut bindings, CircuitOperandRole::Output, 0, &numeric_output)?;
+```
+
+- The index counts the operands of a role in the order the run declared them. `bind_gglwe` binds a single key.
+- `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace.
+- For a run with encoded plaintexts or internal masks, use `bind_encodings`, which regenerates these columns and the constants. A constant declared with `Tracing` is bound by the caller.
+
+## Core operations
+
 The `enable-core` feature registers the reference implementations of `poulpy-core` so you can trace core operations directly.
 The [key switch example](examples/trace_key_switch.rs) derives a circuit and replays it on two ciphertexts:
 
@@ -84,12 +106,14 @@ The `enable-ckks` feature registers deterministic CKKS evaluation on both rings.
 Use `end_chain` for switches to a smaller degree, invariant embeddings and relative traces.
 It returns checked blocks, the ordered replay schedule and the block-local address of each declared operand.
 Its circuits list no masks: the verifier binds each uniform column it regenerates with `bind_encodings`.
+`CKKSTracing::declare_bootstrapping_keys` returns the symbolic key set of a bootstrap, and `bind_bootstrapping_keys` binds the generated one, as [above](#verifier-bindings).
 See the [mixed-ring replay instructions](../../poulpy-vhe/README.md#mixed-ring-replay) for allocation, refill and verifier bindings. The transparent oracle exercises mixed chains in tests.
 The [bootstrap tests](src/tests/proven/ckks/bootstrap.rs) trace whole bootstraps at a small degree, one of them across both rings.
 
 Encoded plaintexts use the integer columns of the public encoder.
 CKKS setup explicitly declares fixed diagonals and other program constants, and ordinary encoders declare plaintexts.
-The verifier calls `bind_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
+The tracer keeps the digits of the constants for `bind_constants`, and refuses to decode or quantize a plaintext.
+To regenerate the encodings, the verifier calls `bind_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
 For direct PaCo the verifier uses its original input, the context's branch shifts and `paco_branch_encodings` at the agreed scalar precision, with scratch from `paco_branch_encodings_tmp_bytes`.
 The tracer rejects both SHIP coefficient methods, including calls with a public source, and accepts PaCo encodings only from the original verifier input.
 Fresh CKKS encryption and key generation require randomness relations beyond deterministic evaluation.

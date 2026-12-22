@@ -211,6 +211,7 @@
 
 - Add an unpublished symbolic HAL backend. The trait `Tracing` holds the methods of a run on its module. `end_with_replay` returns the circuit and capture schedule for a numeric run. `end_chain` separates blocks at coefficient maps. The [key switch example](backends/poulpy-vhe-tracer/examples/trace_key_switch.rs) derives a circuit and replays it.
 - Enable core, CKKS and binary FHE operations with `enable-core`, `enable-ckks` and `enable-bin-fhe`. The traits `CoreTracing` and `BinFheTracing` declare the operands of core and binary FHE.
+- Declare and bind the operands of a chain in single calls. `CKKSTracing::declare_bootstrapping_keys` declares the key set of a bootstrap. The `TracedChain` methods `bind_bootstrapping_keys`, `bind_glwe` and `bind_gglwe` bind keys and ciphertexts, and `bind_constants` the constants the run encoded.
 - A copy takes a window of coefficients when the symbols keep it exact. The tracer refuses the others, so LWE conversions follow the [limits](backends/poulpy-vhe-tracer/README.md#limits) of its README.
 
 ### `poulpy-vhe`

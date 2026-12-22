@@ -240,6 +240,31 @@ fn bind_column<B: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInv
     bindings.write(m, block, value, base2k, src).unwrap();
 }
 
+/// The constants the tracer kept are those of the encoders that wrote `bindings`.
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
+fn check_constants(m: &Module<BE>, traced: &TracedChain, bindings: &ChainBindings<BE>) {
+    let mut kept = ChainBindings::alloc(&traced.chain);
+    traced.bind_constants(m, &mut kept).unwrap();
+    for (block, plan) in traced.replay.plans.iter().enumerate() {
+        for event in &plan.events {
+            let ColumnEvent::Encoded {
+                role: EncodedRole::Constant,
+                ..
+            } = event.kind
+            else {
+                continue;
+            };
+            let value = event.value.unwrap();
+            let same = match (kept.get(block, value).unwrap(), bindings.get(block, value).unwrap()) {
+                (ByRing::Standard(a), ByRing::Standard(b)) => a.raw() == b.raw(),
+                (ByRing::Invariant(a), ByRing::Invariant(b)) => a.raw() == b.raw(),
+                _ => false,
+            };
+            assert!(same, "block {block}, value {value}");
+        }
+    }
+}
+
 #[cfg(feature = "enable-ckks")]
 fn same_cipher<R: Ring, C>(a: &C, b: &C)
 where
@@ -2112,6 +2137,7 @@ mod ckks_fixtures;
 #[cfg(feature = "enable-ckks")]
 mod ckks;
 
+mod bindings;
 mod maps;
 mod programs;
 

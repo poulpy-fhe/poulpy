@@ -3831,6 +3831,7 @@ dependencies = [
 name = "poulpy-vhe-tracer"
 version = "0.11.0"
 dependencies = [
+ "bytemuck",
  "poulpy-bin-fhe",
  "poulpy-ckks",
  "poulpy-core",

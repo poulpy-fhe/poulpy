@@ -16,6 +16,8 @@ mod tfhe;
 mod trace;
 
 #[cfg(feature = "enable-ckks")]
+mod bootstrapping;
+#[cfg(feature = "enable-ckks")]
 mod ckks_impl;
 #[cfg(any(test, feature = "enable-core"))]
 mod core_impl;
@@ -23,6 +25,8 @@ mod core_impl;
 mod tests;
 
 pub use backend::{Handle, Tracer};
+#[cfg(feature = "enable-ckks")]
+pub use bootstrapping::CKKSTracing;
 #[cfg(any(test, feature = "enable-core"))]
 pub use core_impl::CoreTracing;
 pub use state::Holder;

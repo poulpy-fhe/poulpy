@@ -151,6 +151,7 @@ pub(crate) struct RunGraph {
     pub(crate) events: Vec<BlockId>,
     pub(crate) available: Vec<Option<usize>>,
     pub(crate) replay: ReplayPlan,
+    pub(crate) constants: Vec<(usize, Vec<i64>)>,
     /// The uniform columns the run wrote, in the order it wrote them, with their precision.
     pub(crate) masks: Vec<CircuitMask>,
 }
@@ -167,6 +168,8 @@ pub(crate) struct State {
     nodes: Vec<CircuitNode>,
     assertion_degrees: BTreeMap<usize, usize>,
     operands: Vec<Operand>,
+    /// The digits of the constants the run encoded, limb after limb.
+    pub(crate) constants: Vec<(usize, Vec<i64>)>,
     /// The values the verifier pads with zeros, with the coefficients before the padding.
     pub(crate) padded: Vec<(usize, usize)>,
     // Scalar sampling has no radix argument. Its first arithmetic use supplies the radix.
@@ -240,6 +243,7 @@ impl State {
                 Some(v),
                 None,
             );
+            self.constants.push((v, vec![1; n]));
             v
         });
         let mut digits = [0; 2];
@@ -1314,6 +1318,7 @@ impl State {
             events: self.event_blocks,
             available: self.available.into_iter().map(|v| v.map(|v| index[v])).collect(),
             replay: self.replay,
+            constants: self.constants.into_iter().map(|(v, words)| (index[v], words)).collect(),
             masks: self
                 .values
                 .iter()

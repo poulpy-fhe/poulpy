@@ -2,23 +2,30 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    iter,
+    iter, ptr,
 };
 
 use crate::state::{BlockId, RunGraph};
-use poulpy_hal::layouts::{Ring, Standard};
+use poulpy_hal::{
+    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnx, vec_znx_backend_ref},
+    oep::HalVecZnxImpl,
+};
 use poulpy_vhe::{
+    ChainBindings,
     capture::{ChainReplayPlan, ColumnEvent, ColumnMap, ReplayPlan},
+    error::{Result, VHEError},
     layouts::{
         ByRing, Circuit, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole as Role,
-        CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind, CircuitWire, MixedChain, RingCircuit,
+        CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind, CircuitValueLayout, CircuitWire, MixedChain,
+        RingCircuit,
     },
 };
 
 /// A mixed-ring statement, its replay schedule, and the block-local indices of the operands.
 pub struct TracedChain {
     /// The statement: a block per ring and level of coefficient maps. Its circuits list no masks, so the verifier
-    /// binds the uniform columns it regenerates with [`bind_encodings`](poulpy_vhe::capture::bind_encodings).
+    /// binds the uniform columns it regenerates with [`bind_encodings`](poulpy_vhe::capture::bind_encodings), which also
+    /// binds the public encodings from their encoder. [`Self::bind_constants`] binds the constants without one.
     pub chain: MixedChain,
     /// What a numeric run reports, in order, and where each block keeps it.
     pub replay: ChainReplayPlan,
@@ -28,6 +35,50 @@ pub struct TracedChain {
     /// Per value of the run, the block that owns it and its index there. Another block that reads a key, a constant
     /// or a secret key names the operand in its descriptor.
     pub locations: Vec<(usize, usize)>,
+    /// The digits of the constants the run encoded, by value of the run.
+    constants: Vec<(usize, Vec<i64>)>,
+}
+
+impl TracedChain {
+    /// Writes into `bindings` the constants the run encoded: the diagonals, coefficients and units of its setup and of
+    /// its operations. A verifier that traced the computation itself needs no other source for them.
+    ///
+    /// A plaintext of the run is not a constant, and a constant declared with [`Tracing`](crate::Tracing) has no digits
+    /// here: the caller binds both.
+    ///
+    /// # Errors
+    ///
+    /// [`VHEError::Circuit`] for bindings of another chain or a module below the degree of a constant. Discard the
+    /// bindings on error.
+    pub fn bind_constants<BE>(&self, module: &Module<BE>, bindings: &mut ChainBindings<'_, BE>) -> Result<()>
+    where
+        BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
+    {
+        self.check(bindings)?;
+        for (constant, words) in &self.constants {
+            let (block, value) = self.locations[*constant];
+            let circuit = self.chain.circuit(block);
+            let CircuitValueLayout { n, base2k, size } = circuit.values()[value].layout;
+            let data = BE::from_host_bytes(bytemuck::cast_slice(words));
+            macro_rules! write {
+                ($ring:ident, $variant:ident) => {{
+                    let column = VecZnx::<_, i64, $ring>::from_data(data, n, 1, size);
+                    let feed = ByRing::$variant((vec_znx_backend_ref::<BE, $ring>(&column), 0));
+                    bindings.write(module, block, value, base2k, feed)?
+                }};
+            }
+            match circuit {
+                ByRing::Standard(_) => write!(Standard, Standard),
+                ByRing::Invariant(_) => write!(ConjugateInvariant, Invariant),
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check<BE: Backend>(&self, bindings: &ChainBindings<'_, BE>) -> Result<()> {
+        let same = ptr::eq(&self.chain, bindings.chain()) || &self.chain == bindings.chain();
+        same.then_some(()).ok_or(VHEError::Circuit)
+    }
 }
 
 #[derive(Default)]
@@ -260,5 +311,6 @@ pub(crate) fn partition(graph: RunGraph) -> TracedChain {
         replay: ChainReplayPlan { plans, order },
         operands: graph.operands,
         locations,
+        constants: graph.constants,
     }
 }

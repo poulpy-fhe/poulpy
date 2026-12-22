@@ -483,6 +483,7 @@ macro_rules! check_program {
         poulpy_vhe::capture::bind_encodings(&module, &traced.replay, &mut bindings, |_m, _next| {
             $(($setup)(_m, &inputs[1], _next);)?
         }).unwrap();
+        check_constants(&module, &traced, &bindings);
         let secret = bind_program(&module, base2k,
             &traced, &mut bindings,
             inputs.iter().map(|ct| tagged!($ring, ct.data())),

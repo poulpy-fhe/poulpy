@@ -322,6 +322,7 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
         }
     })
     .unwrap();
+    check_constants(&m, &traced, &bindings);
     let numeric = m.reinterpret::<Capturing<BE>>();
     let prepared = prepare(numeric, &raw);
     let run = |module: &Module<Capturing<BE>>| {
@@ -566,6 +567,7 @@ mod circuit {
             );
         })
         .unwrap();
+        check_constants(&m, &traced, &bindings);
         let out = evaluate(numeric, &key, &input);
         for _ in 0..3 {
             next(Role::Constant);

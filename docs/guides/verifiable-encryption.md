@@ -780,6 +780,8 @@ cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
 Enable `enable-core` for core operations, `enable-ckks` for deterministic CKKS evaluation, or `enable-bin-fhe` for blind rotation.
 Both scheme features include `enable-core`. Use `end_chain` for computations with coefficient maps between rings.
 It returns a `MixedChain`, a `ChainReplayPlan` and the operand locations in each block.
+Its methods write the ciphertexts, the keys and the encoded constants of the verifier into the `ChainBindings`: see [verifier bindings](../../backends/poulpy-vhe-tracer/README.md#verifier-bindings).
+For a CKKS bootstrap, `declare_bootstrapping_keys` declares the whole key set and `bind_bootstrapping_keys` binds it.
 The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
 See [tracer limits](../../backends/poulpy-vhe-tracer/README.md#limits) before choosing a computation.
 

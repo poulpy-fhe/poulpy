@@ -1,22 +1,20 @@
 //! Whole bootstraps at a degree of sixteen, proven from the input ciphertext to the refreshed one.
 //!
-//! Each plan keeps every stage of a bootstrap and shrinks it to a few bits. The input and the keys are random, since a
-//! proof states what the operations compute and not what the result decrypts to.
-
-use std::iter;
+//! Each plan keeps every stage of a bootstrap and shrinks it to a few bits. The input is random, since a proof states
+//! what the operations compute and not what the result decrypts to.
 
 use poulpy_ckks::{
     api::CKKSBootstrappingOps,
     layouts::{
         BootstrappingContextPrepared, BootstrappingPipeline as Pipeline, BootstrappingPlan, BootstrappingTechniques,
         CIConversion, DFTType, EncapsulationKeysLayout, EvalModRing, EvalRoundPlus, SparseSecretEncapsulation,
-        ckks_plaintext_one,
     },
     presets::first_factor::first_factor_work,
 };
 use poulpy_core::layouts::{GLWEAutomorphismKeyLayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout};
 
 use super::*;
+use crate::CKKSTracing;
 
 const LOG_N: usize = 4;
 const N: usize = 1 << LOG_N;
@@ -27,8 +25,7 @@ const MESSAGE_RATIO: usize = 2;
 /// Width of the raised ciphertext.
 const RAISED: usize = 80;
 
-type KeyRow<'a, 'b> =
-    ByRing<&'a mut VecZnxBackendMut<'b, Tracer, Standard>, &'a mut VecZnxBackendMut<'b, Tracer, ConjugateInvariant>>;
+type KeySet = BootstrappingKeySet<AlignedBuf, i64>;
 
 /// A transform on all slots, whose factors merge `levels` butterfly levels each.
 fn transform(kind: DFTType, levels: &[usize]) -> DFTPlan {
@@ -134,104 +131,36 @@ fn keys_layout(plan: &BootstrappingPlan) -> BootstrappingKeysLayout {
     }
 }
 
-struct BootstrapKeys {
-    plan: BootstrappingPlan,
-    layout: BootstrappingKeysLayout,
-    raw: BootstrappingKeySet<AlignedBuf, i64>,
-}
-
-impl BootstrapKeys {
-    fn new(m: &Module<Tracer>, plan: BootstrappingPlan) -> Self {
-        let layout = keys_layout(&plan);
-        let mut raw = plan.alloc_keys(m, &layout).unwrap();
-        for (p, key) in &mut raw.rotation_keys {
-            key.set_p(*p);
-        }
-        let set_degrees = |key: &mut dyn GLWESwitchingKeyDegreesMut, n: usize| {
-            *key.input_degree() = n.into();
-            *key.output_degree() = n.into();
-        };
-        if let Some(keys) = &mut raw.encapsulation_keys {
-            for key in [Some(&mut keys.dense_to_sparse), keys.sparse_to_dense.as_mut()]
-                .into_iter()
-                .flatten()
-            {
-                set_degrees(key, N);
-            }
-        }
-        for key in raw.first_factor_keys.values_mut() {
-            set_degrees(key, N);
-        }
-        if let Some((trace, embed)) = &mut raw.conversion_keys {
-            set_degrees(trace, 2 * N);
-            set_degrees(embed, 2 * N);
-        }
-        Self { plan, layout, raw }
-    }
-
-    /// Hands every row to `visit`, in the same order at each call.
-    fn rows(&mut self, visit: &mut dyn FnMut(KeyRow<'_, '_>)) {
-        fn each<R: Ring, K: GGLWEToBackendMut<Tracer, R>>(
-            key: &mut K,
-            visit: &mut dyn FnMut(&mut VecZnxBackendMut<'_, Tracer, R>),
-        ) {
-            visit_matrix(key.to_backend_mut().data_mut(), &mut |_, _, row| visit(row));
-        }
-        let raw = &mut self.raw;
-        if let Some(key) = &mut raw.ci_tensor_key {
-            each::<ConjugateInvariant, _>(key, &mut |row| visit(ByRing::Invariant(row)));
-        }
-        let mut standard = |row: &mut VecZnxBackendMut<'_, Tracer>| visit(ByRing::Standard(row));
-        let mut rotations: Vec<_> = raw.rotation_keys.iter_mut().collect();
-        rotations.sort_by_key(|(p, _)| **p);
-        for (_, key) in rotations {
-            each::<Standard, _>(key, &mut standard);
-        }
-        if let Some(key) = &mut raw.tensor_key {
-            each::<Standard, _>(key, &mut standard);
-        }
-        if let Some(keys) = &mut raw.encapsulation_keys {
-            each::<Standard, _>(&mut keys.dense_to_sparse, &mut standard);
-            if let Some(key) = &mut keys.sparse_to_dense {
-                each::<Standard, _>(key, &mut standard);
-            }
-        }
-        let mut factors: Vec<_> = raw.first_factor_keys.iter_mut().collect();
-        factors.sort_by_key(|(p, _)| **p);
-        for (_, key) in factors {
-            each::<Standard, _>(key, &mut standard);
-        }
-        if let Some((trace, embed)) = &mut raw.conversion_keys {
-            each::<Standard, _>(trace, &mut standard);
-            each::<Standard, _>(embed, &mut standard);
-        }
-    }
-}
-
-macro_rules! compile {
-    ($be:ty, $m:expr, $plan:expr) => {{
-        type Context = BootstrappingContextPrepared<$be, f64>;
-        let bytes = Context::compile_unprepared_tmp_bytes($m, $plan).unwrap();
-        let mut scratch = ScratchOwned::<$be>::alloc(bytes);
-        let context = Context::compile_unprepared($m, RADIX.into(), $plan, &mut scratch.borrow()).unwrap();
-        let mut scratch = ScratchOwned::<$be>::alloc(context.prepare_tmp_bytes($m));
-        context.prepare($m, &mut scratch.borrow()).unwrap()
-    }};
+fn generate_keys(m: &Module<BE>, plan: &BootstrappingPlan, layout: &BootstrappingKeysLayout) -> KeySet {
+    let [mut secrets, mut noise, mut masks] = [1, 2, 3].map(|seed| m.source([seed; 32]));
+    let mut secret: GLWESecret<AlignedBuf, i64> = m.glwe_secret_alloc_from_infos(&GLWESecretLayout {
+        n: N.into(),
+        rank: 1usize.into(),
+    });
+    m.glwe_secret_fill_ternary_hw(&mut secret, N / 2, &mut secrets);
+    let mut scratch = ScratchOwned::<BE>::alloc(layout.generate_tmp_bytes(m));
+    let scratch = &mut scratch.borrow();
+    plan.generate_keys(m, &secret, layout, &mut secrets, &mut noise, &mut masks, scratch)
+        .unwrap()
 }
 
 macro_rules! bootstrap {
-    ($be:ty, $m:expr, $input:expr, $keys:expr) => {{
-        let (m, keys): (&Module<$be>, &BootstrapKeys) = ($m, $keys);
-        let context = compile!($be, m, &keys.plan);
+    ($be:ty, $m:expr, $plan:expr, $layout:expr, $input:expr, $keys:expr) => {{
+        type Context = BootstrappingContextPrepared<$be, f64>;
+        let (m, plan, layout): (&Module<$be>, &BootstrappingPlan, &BootstrappingKeysLayout) = ($m, $plan, $layout);
+        let mut scratch = ScratchOwned::<$be>::alloc(Context::compile_unprepared_tmp_bytes(m, plan).unwrap());
+        let context = Context::compile_unprepared(m, RADIX.into(), plan, &mut scratch.borrow()).unwrap();
+        let mut scratch = ScratchOwned::<$be>::alloc(context.prepare_tmp_bytes(m));
+        let context = context.prepare(m, &mut scratch.borrow()).unwrap();
+        let mut scratch = ScratchOwned::<$be>::alloc(layout.prepare_tmp_bytes(m));
+        let keys = $keys.prepare(m, &mut scratch.borrow()).unwrap();
         let mut input = $input.clone();
-        input.set_k(keys.plan.input_k(SCALE + MESSAGE_RATIO).into());
+        input.set_k(plan.input_k(SCALE + MESSAGE_RATIO).into());
         input.set_scale(Scale::Log(SCALE));
         let mut output = m.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&$input.glwe_layout());
-        let mut scratch = ScratchOwned::<$be>::alloc(keys.layout.prepare_tmp_bytes(m));
-        let prepared = keys.raw.prepare(m, &mut scratch.borrow()).unwrap();
-        let bytes = m.ckks_bootstrap_tmp_bytes(&output, &input, &context, &keys.layout);
+        let bytes = m.ckks_bootstrap_tmp_bytes(&output, &input, &context, layout);
         let mut scratch = ScratchOwned::<$be>::alloc(bytes);
-        m.ckks_bootstrap(&mut output, &input, &context, &prepared, &mut scratch.borrow())
+        m.ckks_bootstrap(&mut output, &input, &context, &keys, &mut scratch.borrow())
             .unwrap();
         output
     }};
@@ -242,59 +171,26 @@ fn check(plan: BootstrappingPlan) {
     let one_ring = plan.eval_mod_ring() == EvalModRing::Standard;
     let degree = if one_ring { N } else { 2 * N };
     let (t, m) = (Module::<Tracer>::new(degree as u64), Module::<BE>::new(degree as u64));
+    let layout = keys_layout(&plan);
     let mut input = traced_input::<Standard>(&t, N, RADIX, RAISED);
-    let mut keys = BootstrapKeys::new(&t, plan);
-    keys.rows(&mut |row| {
-        let (role, holder) = (CircuitOperandRole::Key, Holder::Public);
-        match row {
-            ByRing::Standard(row) => t.declare_vec_znx(role, holder, RADIX, row, 0..2),
-            ByRing::Invariant(row) => t.declare_vec_znx(role, holder, RADIX, row, 0..2),
-        }
-    });
-    let output = bootstrap!(Tracer, &t, &input, &keys);
+    let keys = t.declare_bootstrapping_keys(Holder::Public, &plan, &layout).unwrap();
+    let output = bootstrap!(Tracer, &t, &plan, &layout, &input, &keys);
     let traced = t.end_chain(&[Output::glwe(&output)]);
     assert_eq!(traced.chain.blocks().len() == 1, one_ring);
 
-    let mut source = t.source([12; 32]);
-    fill_input(&mut input, RADIX, RAISED, &mut source);
-    let mut rows = Vec::new();
-    keys.rows(&mut |row| {
-        rows.push(match row {
-            ByRing::Standard(row) => {
-                fill_key(CircuitOperandRole::Key, row, RADIX, &mut source);
-                ByRing::Standard(row.to_owned_deep())
-            }
-            ByRing::Invariant(row) => {
-                fill_key(CircuitOperandRole::Key, row, RADIX, &mut source);
-                ByRing::Invariant(row.to_owned_deep())
-            }
-        });
-    });
-    let output = bootstrap!(BE, &m, &input, &keys);
+    fill_input(&mut input, RADIX, RAISED, &mut t.source([12; 32]));
+    let keys = generate_keys(&m, &plan, &layout);
+    let output = bootstrap!(BE, &m, &plan, &layout, &input, &keys);
     let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
-    poulpy_vhe::capture::bind_encodings(&m, &traced.replay, &mut bindings, |m, next| {
-        compile!(Capturing<BE>, m, &keys.plan);
-        // The double angle adds a one on the ring EvalMod runs on.
-        match next().expect("a bootstrap adds a one").ring {
-            Standard::WIRE_TAG => units::<_, Standard>(m, &input, next),
-            _ => drop(ckks_plaintext_one::<_, ConjugateInvariant>(m, RADIX.into(), SlotLayout::Full, 0).unwrap()),
-        }
-    })
-    .unwrap();
-    let secret = bind_program(
-        &m,
-        RADIX,
-        &traced,
-        &mut bindings,
-        iter::once(ByRing::Standard(input.data())),
-        iter::once(ByRing::Standard(output.data())),
-        rows.iter().map(|row| match row {
-            ByRing::Standard(row) => ByRing::Standard(row),
-            ByRing::Invariant(row) => ByRing::Invariant(row),
-        }),
-    );
-    assert!(secret.is_none());
-    let run = |m: &Module<Capturing<BE>>| same_cipher(&output, &bootstrap!(Capturing<BE>, m, &input, &keys));
+    traced.bind_constants(&m, &mut bindings).unwrap();
+    traced
+        .bind_glwe(&m, &mut bindings, CircuitOperandRole::Input, 0, &input)
+        .unwrap();
+    traced.bind_bootstrapping_keys(&m, &mut bindings, 0, &keys).unwrap();
+    traced
+        .bind_glwe(&m, &mut bindings, CircuitOperandRole::Output, 0, &output)
+        .unwrap();
+    let run = |m: &Module<Capturing<BE>>| same_cipher(&output, &bootstrap!(Capturing<BE>, m, &plan, &layout, &input, &keys));
     let traces = check_chain_as::<Values>(&m, &traced, &bindings, None, &[], run);
     check_chain_as::<Sums>(&m, &traced, &bindings, None, &[], run);
     check_chain_as::<Carries>(&m, &traced, &bindings, None, &[], run);
@@ -310,6 +206,28 @@ fn check(plan: BootstrappingPlan) {
         assert_eq!(replay_verdict(&m, &traces, &bindings), Err(VHEError::Rejected));
         change_binding(&m, &mut bindings, traced.locations[col], flip);
     }
+}
+
+#[test]
+fn test_keys_that_do_not_fit_the_plan_are_refused() {
+    let (t, m) = (Module::<Tracer>::new(N as u64), Module::<BE>::new(N as u64));
+    let plan = plan(Pipeline::C2SFirst, plain(), transform(DFTType::Encode, &[3]));
+    let layout = keys_layout(&plan);
+    let mut short = keys_layout(&plan);
+    short.rotation_keys.pop_first();
+    assert!(t.declare_bootstrapping_keys(Holder::Public, &plan, &short).is_err());
+    t.declare_bootstrapping_keys(Holder::Public, &plan, &layout).unwrap();
+    let traced = t.end_chain(&[]);
+    // The refused set left no operand.
+    assert_eq!(traced.operands.len(), layout.rotation_keys.len() + 1);
+
+    let keys = generate_keys(&m, &plan, &layout);
+    let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
+    traced.bind_bootstrapping_keys(&m, &mut bindings, 0, &keys).unwrap();
+    assert_eq!(
+        traced.bind_bootstrapping_keys(&m, &mut bindings, 1, &keys),
+        Err(VHEError::Circuit)
+    );
 }
 
 #[test]

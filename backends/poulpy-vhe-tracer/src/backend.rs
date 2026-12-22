@@ -9,7 +9,7 @@ use std::{
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
     execution::{ScratchWorkers, SerialTaskExecutor},
-    layouts::{Backend, EncodedRole, Host, Module, Ring, VecZnxBackendMut, VecZnxShape},
+    layouts::{Backend, EncodedRole, Host, Module, Ring, VecZnxBackendMut, VecZnxShape, ZnxView},
     oep::HalModuleImpl,
     prng::PRNGId,
     source::Source,
@@ -122,6 +122,11 @@ impl Backend for Tracer {
         };
         let mut state = state(module);
         let value = state.operand::<Rg>(operand, Holder::Public, layout, 1)[0];
+        // The column holds its digits until the symbols replace them. A plaintext changes from run to run.
+        if role == EncodedRole::Constant {
+            let words = (0..a.size()).flat_map(|j| a.at(col, j).iter().copied()).collect();
+            state.constants.push((value, words));
+        }
         limbs::write(&mut state, a, col, Some(value));
         state.report::<Rg>(ColumnEvent::Encoded { role, base2k }, layout, Some(value), None);
     }
