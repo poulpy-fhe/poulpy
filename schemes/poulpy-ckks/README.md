@@ -28,7 +28,7 @@ CKKS setup uses `CKKSFloat` and always selects portable math, including when tha
 Its storage and arithmetic interfaces stay the same.
 See [`Cargo.toml`](Cargo.toml) for the target conditions.
 
-Enable `poulpy-ckks/capture` to have public encoders declare each fixed constant or verifier plaintext once, in execution order, after successful encoding.
+Enable `poulpy-ckks/capture` to have public encoders declare each fixed constant or public plaintext once, in execution order, after successful encoding.
 SHIP key generation uses the same backend transforms for private selector masks without a public declaration.
 
 PaCo replay uses the ciphertext under the structured PaCo secret. In direct mode this is the original input.
@@ -40,6 +40,9 @@ Call `module.ckks_paco_branch_coeff_encodings` for each shift from `PaCoContext:
 Pass the same structured ciphertext and `shift != 0` to `module.ckks_paco_branch_coeff_encodings_tmp_bytes`.
 The module normalizes lazy inputs at their active precision before decoding. The low-level
 `ckks_paco_coeff_encodings_host` helper requires a canonical host ciphertext.
+
+CKKS families use the [core reference selection](../../poulpy-core/README.md).
+Backends can observe shaped rounding through `oep::CKKSShapedRoundingObserveImpl`.
 
 ## Setup reproducibility and cost
 

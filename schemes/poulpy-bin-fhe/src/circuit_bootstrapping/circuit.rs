@@ -55,7 +55,7 @@ pub struct CircuitBootstrappingPlan<D: Data> {
 impl<D: Data> CircuitBootstrappingPlan<D> {
     #[cfg(feature = "capture")]
     /// Declare the final table of a precomputed plan before execution.
-    /// Rebuild with the identical output mode, gaps, layout and domain on the verifier.
+    /// Use the same output mode, gaps, layout and domain when replaying the declaration.
     ///
     /// # Panics
     ///

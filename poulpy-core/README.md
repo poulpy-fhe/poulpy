@@ -176,6 +176,12 @@ module.ggsw_automorphism(...);
 * Noise analysis for `GLWE`, `GGLWE`, `GGSW`
 * Basic operations over `GLWE` ciphertexts and plaintexts
 
+### Reference implementations
+
+Implement `oep::ReferenceCompositions` on a backend to select each reference composition and
+its matching scratch query when the kernel prerequisites hold. For selective overrides, use
+the individual family macros on an unmarked backend.
+
 ---
 
 ## Tests

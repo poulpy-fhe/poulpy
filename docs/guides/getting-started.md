@@ -51,10 +51,10 @@ Every layout takes its ring as a type parameter, `Standard` for `Z[X]/(X^N + 1)`
 A `Module<B>` pairs a ring degree `N` with a backend handle that carries any precomputed state such as DFT twiddle tables, for both rings, and it is the entry point for every operation.
 The operation traits are grouped by the type they act on: `vec_znx` for coefficient-domain arithmetic, `vec_znx_dft` for transform-domain arithmetic, `vec_znx_big` for the accumulator, `svp` for scalar-vector products, `vmp` for vector-matrix products, plus convolution and scratch management.
 
-### The backends
+### Arithmetic backends
 
-A backend supplies the actual low-level arithmetic behind the HAL: the Fourier or number-theoretic transform, the vector-matrix and scalar-vector products, and the coefficient-domain operations.
-Each backend crate exposes one or more zero-sized marker types that you pass as the `B` in `Module<B>`.
+An arithmetic backend implements the HAL transforms, vector-matrix and scalar-vector products, and coefficient-domain operations.
+Pass its marker type as the `B` in `Module<B>`.
 
 `poulpy-cpu-portable` is the portable backend.
 It implements the full HAL operation set in plain scalar Rust with no intrinsics and runs on any target.
@@ -62,7 +62,7 @@ It provides `FFT64Portable` and `NTT4x30Portable`.
 
 `poulpy-cpu-oracle` is the correctness oracle the other backends, the portable one included, are checked against.
 It implements only the required HAL operations, directly and with plain loops, inherits every optional one, and has no fast paths.
-It is a test dependency only and is not published.
+It serves tests only and is not published.
 
 `poulpy-cpu-avx`, `poulpy-cpu-avx512` and `poulpy-cpu-arm` do not reimplement the whole HAL.
 They hand-vectorize only the hot paths, the transform butterflies and the matrix-vector products, and delegate every other operation to the portable backend through shared macros.
@@ -154,18 +154,20 @@ It is an internal crate and is not published.
 
 ## Inside a crate: api, oep, reference, delegates
 
-Every library crate (`poulpy-hal`, `poulpy-core`, `poulpy-ckks`, `poulpy-bin-fhe`, `poulpy-gbfv`, `poulpy-mhe`, `poulpy-blas`) follows the same internal four-folder shape, as the [layering contract](layering-contract.md) states.
+The [layering contract](layering-contract.md) separates the public API from backend dispatch.
+`poulpy-core`, `poulpy-ckks`, `poulpy-bin-fhe`, `poulpy-gbfv`, `poulpy-mhe` and `poulpy-blas` also provide reference algorithms.
+`poulpy-hal` leaves its basis operations to the backend.
 
-| Folder | Role |
+| Layer | Role |
 |--------|------|
 | `api` | Public traits user code calls |
 | `oep` | Open extension points, the unsafe backend dispatch traits |
-| `reference` | The implementation of every operation, the definition of what it computes; every backend runs it unless it overrides with a faster route to the same result |
-| `delegates` | Wires the `api` traits onto `Module<B>` through `oep` |
+| `reference` | In a crate that has one, the implementation of every operation, the definition of what it computes; every backend runs it unless it overrides with a faster route to the same result |
+| `delegates` | Routes `api` calls through `oep` on `Module<B>` |
 
 The reason for this split is that it decouples scheme code from the arithmetic backend.
 You write a scheme once against the `api` traits, name a backend as the `B` in `Module<B>`, and the same code runs on the portable backend, on AVX, on AVX-512, or on a future GPU or FPGA backend with no change.
-A new backend implements the `Backend` trait and the `oep` traits, and runs every algorithm from `reference`, which is the implementation, so it is correct from the first day.
+In a crate with a `reference` layer, a new backend can select the reference implementation for each operation.
 It then overrides only its hot paths by implementing the relevant `oep` trait directly instead of taking the `reference`; each override is independent per operation and per layer, and each is a faster route to the same result, validated by the parity test: the suite runs the override and an attested backend on the same inputs and requires the same result. Attestation is transitive: the root is `reference`, which `poulpy-cpu-oracle` runs directly, and a backend attested against an attested backend is attested itself, so a new backend need not test against the oracle when an attested one is at hand (a GPU backend against an attested AVX-512 backend, for example). An override is correct only when that test passes.
 This is what lets the oracle prove correctness once while the accelerated backends add speed incrementally without ever forking the scheme logic.
 `poulpy-hal` has no `reference` folder.
@@ -191,7 +193,7 @@ cargo test -p poulpy-cpu-portable --features enable-ckks
 cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 ```
 
-Each backend crate but the oracle builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
+Each arithmetic backend except `poulpy-cpu-oracle` builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
 The `full`, `standard` and `light` binaries take the features of every scheme they cover.
 
 ```sh

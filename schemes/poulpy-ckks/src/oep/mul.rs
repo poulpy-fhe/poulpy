@@ -218,15 +218,16 @@ pub unsafe trait CKKSMulImpl<Rg: Ring = Standard>: Backend {
         P: GLWEToBackendRef<Self, Rg> + LWEInfos + IntPolyInfos + CKKSCtBounds;
 }
 
-/// Selects the reference implementation of `CKKSMulImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_mul_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_mul_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_mul_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSMulImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSMulImpl` for `$be`.
+    crate::impl_ckks_mul_reference_full<Rg>
+    [
+        <ZnxWord = i64> + crate::oep::CKKSRoundImpl<Rg> + poulpy_core::oep::GLWECopyImpl<Rg>
+        + poulpy_core::oep::GLWEMulPlainImpl<Rg> + poulpy_core::oep::GLWENormalizeImpl<Rg>
+        + poulpy_core::oep::GLWETensoringImpl<Rg> + poulpy_hal::oep::HalCnvImpl<Rg> + poulpy_hal::oep::HalVecZnxImpl<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSMulImpl<$ring> for $be {
             fn ckks_mul_tmp_bytes<
                 R: $crate::CKKSCtBounds,
                 A: $crate::CKKSCtBounds,
@@ -440,4 +441,3 @@ macro_rules! impl_ckks_mul_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_mul_reference_full;

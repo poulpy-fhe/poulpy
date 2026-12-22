@@ -13,8 +13,8 @@
 //!   raise ([`DFTPlan::with_first_factor_on_raise`](crate::layouts::DFTPlan::with_first_factor_on_raise));
 //! - optionally, the **sparse-secret encapsulation** key-switching keys
 //!   (`denseToSparse`, `sparseToDense`; <https://eprint.iacr.org/2022/024>),
-//!   whose sparse ephemeral secret is sampled inside
-//!   [`BootstrappingContextPrepared::generate_keys`] and never escapes it;
+//!   whose sparse ephemeral secret is sampled by
+//!   [`BootstrappingContextPrepared::generate_keys`] and may be retained by capture.
 //! - with EvalMod on the conjugate-invariant ring, the **trace** and **embedding**
 //!   keys there and back.
 //!
@@ -773,10 +773,6 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// key-switching keys are derived from `sk_dense`. On a replicated layout the rotation keys are those of its
     /// traces, maps and packed rotation ([`BootstrappingPlan::galois_elements`]).
     ///
-    /// The ephemeral secret never leaves this call and is tagged
-    /// [`Distribution::ENCAPSULATED`], so it can neither back a public key nor
-    /// be serialized.
-    ///
     /// With EvalMod on the conjugate-invariant ring, a conjugate-invariant secret of the
     /// dense secret's Hamming weight and degree `N`, sampled after the raise keys, has the
     /// tensor key; the trace and embedding keys switch between it and the dense secret
@@ -786,7 +782,12 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
     /// [`BootstrappingKeysLayout::generate_tmp_bytes`] sizes `scratch`, which holds the
     /// ephemeral sparse secret with encapsulation, the rotated raise secret with
     /// first-factor keys and the conjugate-invariant secret, and which is wiped before
-    /// returning.
+    /// returning. The sparse and conjugate-invariant secrets stay out of the returned
+    /// key set. Their [`Distribution::ENCAPSULATED`] tag precludes use for a public
+    /// key or serialization.
+    ///
+    /// A capture tap can retain sampled columns before the working copies receive
+    /// that tag. The tap must protect any copies as secrets and erase them after use.
     ///
     /// # Errors
     ///

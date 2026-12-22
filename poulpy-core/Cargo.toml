@@ -10,7 +10,6 @@ homepage.workspace = true
 documentation = "https://docs.rs/poulpy-core"
 
 [features]
-capture = ["poulpy-hal/capture"]
 default = []
 enable-core = []
 

@@ -80,7 +80,7 @@ poulpy-cpu-arm              ← NEON/ASIMD-accelerated backend (AArch64)
 poulpy-gpu-portable         ← GPU backend (CUDA, HIP, Metal, Vulkan through CubeCL)
 ```
 
-Backend crates (`poulpy-cpu-portable`, `poulpy-cpu-avx`, `poulpy-cpu-avx512`, `poulpy-cpu-arm`, …) implement the open extension points defined in `poulpy_hal::oep`. Core, CKKS, BLAS, binary-FHE and GBFV keep concrete backend wiring in backend crates. Each layer provides explicit operation contracts, reusable reference algorithms and caller-selected parity suites.
+Arithmetic backend crates (`poulpy-cpu-portable`, `poulpy-cpu-avx`, `poulpy-cpu-avx512`, `poulpy-cpu-arm`, …) implement the open extension points defined in `poulpy_hal::oep`. Core, CKKS, BLAS, binary-FHE and GBFV keep concrete backend wiring in backend crates. Each layer provides explicit operation contracts, reusable reference algorithms and caller-selected parity suites.
 
 ### Layer Anatomy
 
@@ -143,7 +143,7 @@ checks reference forwarding and dispatch through custom core methods; the
 
 ### Testing a Backend
 
-A new backend does not re-implement the tests. `poulpy-hal` and `poulpy-core` ship theirs as functions generic over the backend type; a backend instantiates them with a macro and a parameter set, and inherits the conformance checks.
+`poulpy-hal` and `poulpy-core` provide conformance tests as functions generic over the backend type. A backend instantiates them with a macro and a parameter set.
 
 `poulpy-hal` covers the arithmetic primitives (`vec_znx`, `vec_znx_dft`, `vec_znx_big`, `svp`, `vmp`, convolution, sampling, serialization, word compatibility) through two macros. `backend_test_suite!` validates one backend against the specification; `cross_backend_test_suite!` runs the same operation on a reference backend and on the backend under test and compares.
 
@@ -152,6 +152,7 @@ A new backend does not re-implement the tests. `poulpy-hal` and `poulpy-core` sh
 * `core_backend_test_suite!` checks scheme correctness by encrypting, operating, decrypting and comparing residual noise against the analytic bound. Verification reads coefficients, so it is host-only.
 * `core_parity_test_suite!` compares integer outputs and metadata from caller-selected `backend_ref` and `backend_test` implementations on identical inputs.
 * `core_encryption_parity_test_suite!` compares encryption and decryption for the selected pair on the same seeds: by the sampling laws of `poulpy-hal`, modules of the same PRNG draw the same values from a seed.
+
 
 A validated backend can bootstrap another for the same operations and parameter ranges. The accelerated Rayon suites exercise this transitivity by comparing with their serial siblings.
 

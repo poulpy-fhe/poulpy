@@ -10,13 +10,15 @@ use crate::{
     layouts::{Base2K, Degree, GLWEInfos, LWEInfos, Rank},
 };
 
-/// Number of distinct unordered secret-key products for a rank-`r` tensor key.
-/// Depends only on the rank: neither the storage nor the coefficient word.
-pub(crate) fn pairs(rank: usize) -> usize {
+/// Number of tensor columns for a secret of the given rank. Each unordered pair of
+/// secret columns contributes one product. A rank-zero layout reserves one column.
+pub fn tensor_pair_count(rank: usize) -> usize {
     (((rank + 1) * rank) >> 1).max(1)
 }
 
-/// Index of the product `s_i * s_j` among the [`pairs`] of a rank-`rank` tensor, `i` and `j` in either order.
+pub(crate) use tensor_pair_count as pairs;
+
+/// Index of the product `s_i * s_j` among the [`tensor_pair_count`] products of a rank-`rank` tensor, `i` and `j` in either order.
 pub(crate) fn pair_index(rank: usize, i: usize, j: usize) -> usize {
     let (lo, hi) = if i <= j { (i, j) } else { (j, i) };
     lo * rank + hi - lo * (lo + 1) / 2

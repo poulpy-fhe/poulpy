@@ -6,7 +6,7 @@ The Poulpy team encourages contributions. We welcome bug fixes, documentation, t
 
 We are open to all external contributions, but please talk to us **before** writing a substantial patch.
 
-Poulpy is a layered library: the basis at the root, `poulpy-hal` (arithmetic and layouts), `poulpy-core` (RLWE machinery) and `poulpy-mhe` (multiparty HE), then the scheme crates in `schemes/`, the libraries built on them in `libs/`, and the backend crates in `backends/`. A change often has a natural home in a different layer than the one where the problem surfaced, and a new operation usually has to be introduced through the override extension points (`oep`) so that backends can specialize it. A short exchange up front is much cheaper than a redesign in review.
+The three basis crates at the root are `poulpy-hal` (arithmetic and layouts), `poulpy-core` (RLWE machinery) and `poulpy-mhe` (multiparty HE). Scheme crates live in `schemes/`, libraries built on them in `libs/` and backend crates in `backends/`. A change often has a natural home in a different layer than the one where the problem surfaced, and a new operation usually has to be introduced through the override extension points (`oep`) so that backends can specialize it. A short exchange up front is much cheaper than a redesign in review.
 
 Small, self-evident changes (typos, documentation, an obvious bug with an obvious fix) can go straight to a pull request.
 
@@ -49,9 +49,9 @@ If you touch an accelerated backend, run its lane too, with `RUSTFLAGS="-C targe
 
 - Format with `cargo fmt --all`; the settings live in [`rustfmt.toml`](./rustfmt.toml). Clippy must be clean under `-D warnings`.
 - Public API items carry doc comments. Prefer documenting the contract, in particular anything a backend override has to reproduce.
-- Respect the four-layer split. `api` declares the user-facing trait, `oep` the override extension point, `delegates` the forwarding, and `reference` the implementation itself, the portable composition every override must reproduce. A new operation family that a backend might want to specialize goes through `oep`, not straight into `reference`.
+- Follow the [layering contract](./docs/guides/layering-contract.md). `api` declares the user-facing trait, `oep` the override extension point and `delegates` the forwarding. In crates with a `reference` layer, each override reproduces the reference or derived body it replaces.
 - An `oep` override ships with its parity test passing against an attested backend (attestation is transitive back to `reference`: `poulpy-cpu-oracle` runs it directly, and any backend already attested serves as reference for the next); a passing parity test is what makes an override correct, not review.
-- A backend does not re-implement the test suites: `poulpy-hal` and `poulpy-core` ship theirs as generic functions, instantiated through `backend_test_suite!`, `cross_backend_test_suite!`, `core_backend_test_suite!` and `core_parity_test_suite!`. See [Testing a Backend](./README.md#testing-a-backend). A backend with a narrow envelope (for example not supporting rank > 1 for CKKS) restricts the sweep through `ParityShapes` rather than dropping the suite.
+- Instantiate shared conformance suites from `poulpy-hal` and `poulpy-core` in the backend crate. See [Testing a Backend](./README.md#testing-a-backend). A backend with a narrow envelope (for example not supporting rank > 1 for CKKS) restricts the sweep through `ParityShapes` rather than dropping the suite.
 - Non-trivial logic must come with its own tests. 
 - Correctness against the noise model belongs in the `noise` suite, agreement with the oracle in the `parity` suite.
 

@@ -488,9 +488,9 @@ pub trait VecZnxBigNormalize<B: Backend, Rg: Ring = Standard> {
     ///
     /// # Panics
     ///
-    /// With a witness, the operation rejects invalid degrees, columns, radices,
-    /// precision, witness shapes, inaccessible columns and insufficient scratch
-    /// before changing any operand.
+    /// The operation rejects invalid degrees, columns, radices and precision, and
+    /// with a witness invalid witness shapes, inaccessible columns and insufficient
+    /// scratch, before changing any operand.
     fn vec_znx_big_normalize(
         &self,
         res: &mut VecZnxBackendMut<'_, B, Rg>,

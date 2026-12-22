@@ -194,20 +194,18 @@ pub unsafe trait GLWELinearTransformationImpl<Rg: Ring = Standard>: Backend {
     );
 }
 
-/// Implements the linear-transformation backend hooks with HAL-based algorithms.
-///
-/// Each method can instead be implemented directly by the backend. The reference
-/// functions remain callable independently for methods whose algorithms are reused.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_glwe_linear_transformation_reference_full {
-    ($be:ty) => {
-        $crate::impl_glwe_linear_transformation_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_glwe_linear_transformation_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::GLWELinearTransformationImpl<$ring> for $be {
+crate::reference_family! {
+    /// Implements the linear-transformation backend hooks with HAL-based algorithms.
+    ///
+    /// Each method can instead be implemented directly by the backend. The reference
+    /// functions remain callable independently for methods whose algorithms are reused.
+    crate::impl_glwe_linear_transformation_reference_full<Rg>
+    [
+        + crate::oep::GGLWEProductDigitsStridedImpl<Rg> + poulpy_hal::oep::HalCnvImpl<Rg>
+        + crate::oep::ReferenceProducts<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWELinearTransformationImpl<$ring> for $be {
             fn glwe_linear_transformation_eval_tmp_bytes<R, A, B, K, T>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,

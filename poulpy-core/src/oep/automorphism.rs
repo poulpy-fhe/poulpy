@@ -246,17 +246,12 @@ pub unsafe trait AutomorphismImpl<Rg: Ring = Standard>: Backend + crate::oep::GG
         R: GGLWEToBackendMut<Self, Rg> + SetGaloisElement + GetGaloisElement + GGLWEInfos;
 }
 
-/// Selects the HAL automorphism algorithms and the derived GGSW defaults.
-///
-/// `($be)` implements both rings and `($be, $ring)` one ring, as `docs/guides/layering-contract.md` describes.
-#[macro_export]
-macro_rules! impl_automorphism_reference_full {
-    ($be:ty) => {
-        $crate::impl_automorphism_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_automorphism_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::AutomorphismImpl<$ring> for $be {
+crate::reference_family! {
+    /// Selects the HAL automorphism algorithms and the derived GGSW defaults.
+    crate::impl_automorphism_reference_full<Rg>
+    [+ crate::oep::GGLWEProductDigitsStridedImpl<Rg> + crate::oep::ReferenceProducts<Rg>]
+    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::AutomorphismImpl<$ring> for $be {
             fn glwe_automorphism_tmp_bytes<R, A, K>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res_infos: &R,

@@ -10,8 +10,6 @@ homepage.workspace = true
 documentation = "https://docs.rs/poulpy-cpu-portable"
 
 [features]
-# Exercise declaration observers in the portable test fixtures.
-test-capture = ["enable-ckks", "enable-bin-fhe", "poulpy-ckks/capture", "poulpy-bin-fhe/capture"]
 enable-poseidon2 = ["dep:p3-field", "dep:p3-goldilocks", "dep:p3-poseidon2", "dep:p3-symmetric", "poulpy-cpu-oracle/enable-poseidon2"]
 enable-bin-fhe = ["dep:poulpy-bin-fhe", "enable-core"]
 enable-core = []
@@ -110,11 +108,11 @@ dashu-float = {workspace = true}
 once_cell = {workspace = true}
 poulpy-cpu-oracle = {workspace = true, features = ["enable-ckks", "enable-bin-fhe", "enable-mhe", "enable-blas", "enable-gbfv"]}
 paste = {workspace = true}
-poulpy-ckks = {workspace = true, features = ["test-utils"]}
+poulpy-ckks = {workspace = true, features = ["test-utils", "capture"]}
 poulpy-gbfv = {workspace = true, features = ["test-utils"]}
 poulpy-blas = {workspace = true, features = ["test-utils"]}
 poulpy-libm = {workspace = true, features = ["test-utils"]}
-poulpy-bin-fhe = {workspace = true}
+poulpy-bin-fhe = {workspace = true, features = ["capture"]}
 criterion = {workspace = true}
 # TODO: poulpy-bench's lib is currently #![cfg]-gated on its bench features
 poulpy-bench = {workspace = true} #  features = ["hal-bench", "bin-fhe-bench", "ckks-bench", "core-bench"]

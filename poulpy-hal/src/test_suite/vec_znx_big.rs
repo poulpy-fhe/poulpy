@@ -3,6 +3,7 @@ use super::{
     vec_znx_backend_ref,
 };
 use dashu_int::IBig;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::layouts::VecZnxBigToBackendMut;
 use crate::layouts::VecZnxBigToBackendRef;
@@ -633,6 +634,9 @@ pub fn test_vec_znx_big_negate_assign<BR: crate::test_suite::TestBackend<Rg>, BT
     }
 }
 
+/// Checks `vec_znx_big_normalize` without a witness against the reference backend at every offset and at precisions
+/// between limb boundaries, and that it refuses an invalid call with the messages of `check_big_normalize` before any
+/// write.
 pub fn test_vec_znx_big_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_suite::TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module_ref: &Module<BR>,
@@ -649,6 +653,7 @@ pub fn test_vec_znx_big_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: cr
     let base2k = params.base2k;
     assert_eq!(module_ref.n(), module_test.n());
 
+    check_plain_refusals::<BT, Rg>(module_test, params.n);
     let mut source: Source = module_ref.source([0u8; 32]);
     let cols: usize = 2;
 
@@ -801,6 +806,74 @@ fn dirty<BE: Backend<ZnxWord = i64>, Rg: Ring>(n: usize, cols: usize, size: usiz
     let mut host = VecZnxOwned::alloc(n, cols, size);
     host.raw_mut().fill(7);
     upload_vec_znx::<BE, Rg>(&host)
+}
+
+/// A plain normalization refuses an invalid call with the message of the shared check `check_big_normalize`, as one
+/// with a witness does, before any write: a radix out of range, a precision past the destination, a column out of
+/// range and a destination of another degree.
+fn check_plain_refusals<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize)
+where
+    Module<BE>: VecZnxBigAlloc<BE> + VecZnxBigFromSmall<BE, Rg> + VecZnxBigNormalize<BE, Rg> + VecZnxBigNormalizeTmpBytes,
+{
+    let (size, base2k): (usize, usize) = (2, 8);
+    let mut input = VecZnxOwned::<i64, Rg>::alloc(n, 1, size);
+    for (i, x) in input.raw_mut().iter_mut().enumerate() {
+        *x = (i % 7) as i64 - 3;
+    }
+    let a = big_from_small(module, &upload_vec_znx::<BE, Rg>(&input));
+    let wide: bool = BE::size_of_big_word() == size_of::<i128>();
+    let (source_max, destination_max): (usize, usize) = if wide { (127, 64) } else { (62, 62) };
+    let (k, bytes): (usize, usize) = (size * base2k, module.vec_znx_big_normalize_tmp_bytes());
+    let source_radix = "normalize: source radix out of range";
+    let destination_radix = "normalize: destination radix out of range";
+    let column = "operand column out of range";
+    // (res degree, res_base2k, res_k, res_col, a_base2k, a_col, message)
+    for (res_n, res_base2k, res_k, res_col, a_base2k, a_col, message) in [
+        (n, base2k, k, 0, 0, 0, source_radix),
+        (n, base2k, k, 0, source_max + 1, 0, source_radix),
+        (n, 0, 0, 0, base2k, 0, destination_radix),
+        (n, destination_max + 1, k, 0, base2k, 0, destination_radix),
+        (n, base2k, k + 1, 0, base2k, 0, "normalize: precision exceeds the destination"),
+        (n, base2k, k, 1, base2k, 0, column),
+        (n, base2k, k, 0, base2k, 1, column),
+        (
+            2 * n,
+            base2k,
+            k,
+            0,
+            base2k,
+            0,
+            "normalize: operand degree differs from the result degree",
+        ),
+    ] {
+        let mut res = dirty::<BE, Rg>(res_n, 1, size);
+        let before = BE::to_host_bytes(res.data());
+        let refused = catch_unwind(AssertUnwindSafe(|| {
+            module.vec_znx_big_normalize(
+                &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+                res_base2k,
+                res_k,
+                0,
+                res_col,
+                &a.to_backend_ref(),
+                a_base2k,
+                a_col,
+                None,
+                &mut poisoned_arena::<BE>(bytes).arena(),
+            )
+        }))
+        .expect_err(message);
+        let refused = refused
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| refused.downcast_ref::<&str>().copied());
+        assert_eq!(refused, Some(message), "a plain normalization refused with another message");
+        assert_eq!(
+            BE::to_host_bytes(res.data()),
+            before,
+            "{message}: the destination was written"
+        );
+    }
 }
 
 // An empty source represents zero even when the shift puts the rounding boundary
@@ -1051,7 +1124,8 @@ fn model_coefficients(n: usize) -> impl Iterator<Item = usize> {
 
 /// Checks `vec_znx_big_normalize` with a carry against the reference backend and an exact model. Covers one- and
 /// two-limb quotients and exact, short, extended and omitted remainders. A sum witness receives the whole source
-/// with zero extension. A shorter witness is refused before any write. Both witnesses preserve the ordinary result
+/// with zero extension. A shorter witness is refused before any write, and so is an invalid call without a witness,
+/// with the messages of `check_big_normalize`. Both witnesses preserve the ordinary result
 /// across radices, precisions on and between limb boundaries, zero precision and offsets of both signs.
 pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg> + HalVecZnxBigImpl<Rg>, Rg: Ring>(
     params: &TestParams,
@@ -1074,6 +1148,7 @@ pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg>
     assert_eq!(module_ref.n(), module_test.n());
 
     check_carry::<BT, Rg>(module_test, params.n);
+    check_plain_refusals::<BT, Rg>(module_test, params.n);
     let mut source: Source = module_ref.source([7u8; 32]);
     let cols: usize = 2;
     let mut scratch_plain: PoisonedArena<BT> = poisoned_arena(module_test.vec_znx_big_normalize_tmp_bytes());

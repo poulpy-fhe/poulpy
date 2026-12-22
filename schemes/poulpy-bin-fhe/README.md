@@ -65,3 +65,6 @@ For a table or plan built outside the run, this feature provides `declare`. Call
 
 Regenerate the public word with `encode_word_host` for packed encryption or `reference::bdd::for_each_word_bit` for prepared encryption.
 Reassemble a verified two-bit plaintext with `FheUint::decode_plaintext_host`.
+
+Backends opting into core reference compositions implement `oep::SwitchObserver` to receive
+the body and mask digits after a successful CGGI modulus switch.

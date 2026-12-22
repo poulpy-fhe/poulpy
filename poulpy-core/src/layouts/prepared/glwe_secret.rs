@@ -1,6 +1,6 @@
 use poulpy_hal::layouts::SvpPPolToBackendMut;
 use poulpy_hal::layouts::SvpPPolToBackendRef;
-use poulpy_hal::layouts::{Backend, Data, Ring, Standard, SvpPPol, ZnxInfos};
+use poulpy_hal::layouts::{Backend, Data, DataView, Ring, Standard, SvpPPol, SvpPPolLayoutCompatible, ZnxInfos};
 
 use crate::{
     GetDistribution, GetDistributionMut,
@@ -66,6 +66,22 @@ impl<D: Data, B: Backend, Rg: Ring> GLWESecretPrepared<D, B, Rg> {
 
     pub fn rank(&self) -> Rank {
         Rank(self.data.cols() as u32)
+    }
+}
+
+impl<'a, B: Backend + 'a, Rg: Ring> GLWESecretPreparedBackendRef<'a, B, Rg> {
+    /// Borrow another backend's prepared secret without copying or preparing it again.
+    /// The receiving backend declares scalar polynomial layout compatibility with the source.
+    pub fn from_backend_ref<Other>(secret: &'a GLWESecretPreparedBackendRef<'_, Other, Rg>) -> Self
+    where
+        B: SvpPPolLayoutCompatible<Other> + Backend<DftWord = Other::DftWord, BufRef<'a> = Other::BufRef<'a>>,
+        Other: Backend + 'a,
+    {
+        let data = &secret.data;
+        Self {
+            data: SvpPPol::from_data(Other::view_ref(data.data()), data.n(), data.cols(), data.hint()),
+            dist: secret.dist,
+        }
     }
 }
 

@@ -3,7 +3,6 @@
 //! the oracle's bit for bit on the same keys and inputs.
 use super::OverrideBackend;
 use super::carry::{assert_query_takes_extra, with_marked_bytes};
-#[cfg(feature = "test-capture")]
 use crate::hal_impl::delegating_backend::take_declarations;
 use poulpy_ckks::{
     CKKSCompositionError, CKKSCtBounds,
@@ -122,7 +121,7 @@ unsafe impl poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for OverrideBackend {
         Self: CKKSEncodingImpl<F>,
         A: GLWEInfos,
     {
-        Ok(PACO_ENCODING_EXTRA.load(Relaxed) + crate::ckks_paco::paco_coeff_encodings_staged_tmp_bytes(module, input))
+        Ok(PACO_ENCODING_EXTRA.load(Relaxed) + poulpy_ckks::encoding::paco_coeff_encodings_staged_tmp_bytes(module, input))
     }
 
     fn ckks_paco_coeff_encodings<F, Src>(
@@ -138,14 +137,13 @@ unsafe impl poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for OverrideBackend {
     {
         PACO_ENCODING_CALLS.fetch_add(1, Relaxed);
         with_marked_bytes(PACO_ENCODING_EXTRA.load(Relaxed), scratch, |scratch| {
-            crate::ckks_paco::paco_coeff_encodings_staged::<Self, F, Src>(
+            poulpy_ckks::encoding::paco_coeff_encodings_staged_host::<Self, F, Src>(
                 module,
                 context.base2k(),
                 ciphertext,
                 context.plan(),
                 scratch,
             )
-            .map_err(poulpy_ckks::CKKSError::from)
         })
     }
 }
@@ -971,7 +969,6 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             conjugation_key: big.atk_layout(),
             complex,
         };
-        #[cfg(feature = "test-capture")]
         take_declarations();
         let key_set = ShipKeySet::generate::<OverrideBackend, f64>(
             &module_test,
@@ -987,7 +984,6 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
         )
         .unwrap();
 
-        #[cfg(feature = "test-capture")]
         assert!(take_declarations().is_empty(), "private SHIP selectors were declared");
 
         // Real cleartexts in the first half of the coefficients, their imaginary parts in the second when complex.

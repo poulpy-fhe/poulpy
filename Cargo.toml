@@ -74,6 +74,7 @@ poulpy-cpu-oracle = {path = "backends/poulpy-cpu-oracle"}
 poulpy-gpu-portable = {path = "backends/poulpy-gpu-portable", version = "0.11.0"}
 poulpy-bench = {path = "tools/poulpy-bench"}
 
+bumpalo = { version = "3.20.2", features = ["collections"] }
 dashu-float = "0.6.2"
 dashu-int = "0.6.2"
 # Reproducible setup requires the same resolved math dependencies on each target.

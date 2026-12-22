@@ -23,6 +23,8 @@ pub(crate) mod refusal;
 pub mod serialization;
 pub mod step_hooks;
 
+pub use refusal::assert_refusal;
+
 /// Registers the core noise suites for `backend`, at every swept degree.
 ///
 /// A test generic over the ring is called as `<test>::<backend, ring>(&TestParams, &Module<backend>)`, `ring` being

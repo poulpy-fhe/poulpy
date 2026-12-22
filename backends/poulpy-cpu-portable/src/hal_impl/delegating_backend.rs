@@ -26,18 +26,18 @@ use crate::{
     },
 };
 
-#[cfg(feature = "test-capture")]
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 use poulpy_hal::layouts::EncodedRole;
-#[cfg(feature = "test-capture")]
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 use std::cell::RefCell;
 
-#[cfg(feature = "test-capture")]
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 thread_local! {
     pub(crate) static DECLARATIONS: RefCell<Option<Vec<EncodedRole>>> = const { RefCell::new(None) };
 }
 
 /// Start recording on this test thread and return the previous events, if any.
-#[cfg(feature = "test-capture")]
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 pub(crate) fn take_declarations() -> Vec<EncodedRole> {
     DECLARATIONS.replace(Some(Vec::new())).unwrap_or_default()
 }

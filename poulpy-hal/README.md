@@ -83,7 +83,7 @@ This module provides a link between the open extension points and public API, fo
 
 ### **Rounding witnesses**
 
-Pass `None` before scratch to normalize without requesting a witness. A witnessed call checks operand and witness shapes, rounding parameters, scratch and the storage of the selected columns before writing or consuming the transform. Backends can override `Backend::check_znx_column` for alignment and address limits. Host backends with ordinary word layouts can use `VecZnxShape::check_host_column`.
+Pass `None` before scratch to normalize without requesting a witness. A witnessed call checks operand and witness shapes, rounding parameters, scratch and the storage of the selected columns before writing or consuming the transform. Backends put custom alignment and address checks in `Backend::try_check_znx_column`. `Backend::check_znx_column` panics with the same diagnostic. A storage adapter can forward both methods to its base backend. Host backends with ordinary word layouts can use `VecZnxShape::try_check_host_column`.
 
 - `RoundingWitness::Sum` uses the ordinary scratch query. Wide normalization requires at least `a.size()` limbs, copies the full logical input column and zeroes any extra limbs. IDFT normalization writes the inverse plus the optional addend into a dense column of the input limb count.
 - `RoundingWitness::Carry` takes a quotient and an optional remainder. Use `vec_znx_big_normalize_carry_tmp_bytes` with the result and quotient sizes and the full `rounding_remainder_size`, or zero if omitting the remainder. For a fused IDFT, use `vec_znx_idft_normalize_carry_tmp_bytes`, which also takes the source limb count. The carry source radix must be in `1..=62`.
@@ -92,7 +92,7 @@ Pass `None` before scratch to normalize without requesting a witness. A witnesse
 
 ### **Public encoder declarations**
 
-Enable `capture` on `poulpy-ckks` or `poulpy-bin-fhe` to have that scheme report each public column after encoding and before its first use. Both features enable `poulpy-core/capture` and `poulpy-hal/capture`. Enabling only the HAL feature exposes the hook without enabling calls in either scheme.
+Enable `capture` on `poulpy-ckks` or `poulpy-bin-fhe` to have that scheme report each public column after encoding and before its first use. Both features enable `poulpy-hal/capture`. Enabling only the HAL feature exposes the hook without enabling calls in either scheme.
 
 A tracing backend can implement `Backend::declare_encoded` to distinguish a fixed `EncodedRole::Constant` from a per-input `EncodedRole::Plaintext`. The default method does nothing. `impl_backend_from!` forwards declarations to the underlying backend.
 

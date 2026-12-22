@@ -295,8 +295,8 @@ impl<D: Data, W: ZnxWord> LookupTable<D, W> {
 
     #[cfg(feature = "capture")]
     /// Import a table built before the run, in its final rotated order.
-    /// The verifier rebuilds it with the agreed layout, samples, direction and drift
-    /// before making the same declaration. Do not redeclare an in-run factory result.
+    /// To replay the declaration, rebuild the table with the same layout, samples,
+    /// direction and drift. Do not redeclare an in-run factory result.
     ///
     /// # Panics
     ///

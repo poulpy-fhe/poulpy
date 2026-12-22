@@ -40,16 +40,13 @@ crate::impl_sampling_host!(OverrideBackend, fft64);
 #[test]
 fn slot_encoding_commits_only_on_success() {
     use poulpy_ckks::{api::CKKSEncodingOps, layouts::CKKSEncodingBuffer};
-    #[cfg(feature = "test-capture")]
     use {crate::hal_impl::delegating_backend::take_declarations, poulpy_hal::layouts::EncodedRole};
 
     let module = Module::<OverrideBackend>::new(64);
     let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 8usize.into(), 8usize.into());
     let mut values = CKKSEncodingBuffer::from_host::<OverrideBackend>(&[0.0f64; 64]);
-    #[cfg(feature = "test-capture")]
     take_declarations();
     module.ckks_encode_slots_into(&mut pt, &mut values).unwrap();
-    #[cfg(feature = "test-capture")]
     module
         .ckks_encode_coeffs_with_role(&mut pt, &values, EncodedRole::Constant)
         .unwrap();
@@ -66,15 +63,12 @@ fn slot_encoding_commits_only_on_success() {
     };
     check("ckks_encode_slots_into", module.ckks_encode_slots_into(&mut pt, &mut values));
     assert_eq!(values.as_slice(), original);
-    #[cfg(feature = "test-capture")]
-    {
-        check(
-            "ckks_encode_slots_with_role",
-            module.ckks_encode_slots_with_role(&mut pt, &mut values, EncodedRole::Constant),
-        );
-        assert_eq!(values.as_slice(), original);
-        assert_eq!(take_declarations(), [EncodedRole::Plaintext, EncodedRole::Constant]);
-    }
+    check(
+        "ckks_encode_slots_with_role",
+        module.ckks_encode_slots_with_role(&mut pt, &mut values, EncodedRole::Constant),
+    );
+    assert_eq!(values.as_slice(), original);
+    assert_eq!(take_declarations(), [EncodedRole::Plaintext, EncodedRole::Constant]);
     assert_eq!(snapshot::<OverrideBackend, _, Standard>(&pt), before);
 }
 

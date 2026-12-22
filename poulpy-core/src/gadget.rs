@@ -322,7 +322,7 @@ pub fn gglwe_gadget_row_plaintext<BE, Rg: Ring>(
 }
 
 /// Bit position of gadget row `row`, refused unless it lies within the precision `k`.
-pub(crate) fn gglwe_gadget_row_position(k: usize, row: usize, k_digit: usize, k_offset: usize) -> usize {
+pub fn gglwe_gadget_row_position(k: usize, row: usize, k_digit: usize, k_offset: usize) -> usize {
     let position: usize = k_offset + (row + 1) * k_digit;
     assert!(position <= k, "gadget row {row} at bit {position} is below the precision {k}");
     position

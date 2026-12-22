@@ -1,8 +1,8 @@
 use crate::{error::Result, layouts::GGLWELayout};
-use poulpy_hal::layouts::VmpPMatToBackendMut;
-use poulpy_hal::layouts::VmpPMatToBackendRef;
-use poulpy_hal::layouts::vmp_pmat_backend_ref_from_ref;
-use poulpy_hal::layouts::{Backend, Data, Ring, Standard, VmpPMat};
+use poulpy_hal::layouts::{
+    Backend, Data, DataView, Ring, Standard, VmpPMat, VmpPMatBackendRef, VmpPMatLayoutCompatible, VmpPMatToBackendMut,
+    VmpPMatToBackendRef, vmp_pmat_backend_ref_from_ref,
+};
 
 use crate::layouts::{Base2K, Degree, Dnum, GGLWEInfos, GLWEInfos, LWEInfos, Rank, TorusPrecision};
 
@@ -117,37 +117,69 @@ impl<D: Data, B: Backend, Rg: Ring> GGLWEPrepared<D, B, Rg> {
     }
 }
 
+impl<D: Data, B: Backend, Rg: Ring> GGLWEPrepared<D, B, Rg> {
+    /// Preserve the digit view, including its stride, when borrowing the same matrix.
+    fn with_matrix_ref<'a, Other: Backend>(
+        &self,
+        data: VmpPMatBackendRef<'a, Other, Rg>,
+    ) -> GGLWEPreparedBackendRef<'a, Other, Rg> {
+        GGLWEPrepared {
+            noise: self.noise(),
+            base2k: self.base2k,
+            k_aux: self.k_aux,
+            k_digit: self.k_digit,
+            k_offset: self.k_offset,
+            dnum: self.dnum,
+            stride: self.stride,
+            data,
+        }
+    }
+}
+
+impl<'a, B: Backend + 'a, Rg: Ring> GGLWEPreparedBackendRef<'a, B, Rg> {
+    /// Borrow another backend's prepared key without copying or preparing it again.
+    /// The receiving backend declares matrix layout compatibility with the source.
+    pub fn from_backend_ref<Other>(key: &'a GGLWEPreparedBackendRef<'_, Other, Rg>) -> Self
+    where
+        B: VmpPMatLayoutCompatible<Other> + Backend<DftWord = Other::DftWord, BufRef<'a> = Other::BufRef<'a>>,
+        Other: Backend + 'a,
+    {
+        let data = key.data();
+        key.with_matrix_ref(VmpPMat::from_data(
+            Other::view_ref(data.data()),
+            data.n(),
+            data.rows(),
+            data.cols_in(),
+            data.cols_out(),
+            data.size(),
+            data.hint(),
+        ))
+    }
+
+    /// Borrow this key on a backend with which `B` declares matrix layout compatibility.
+    /// This is the reverse direction of [`Self::from_backend_ref`] on the same pair.
+    pub fn as_backend_ref<'b, Other>(&'b self) -> GGLWEPreparedBackendRef<'b, Other, Rg>
+    where
+        B: VmpPMatLayoutCompatible<Other>,
+        Other: Backend<DftWord = B::DftWord, BufRef<'b> = B::BufRef<'b>> + 'b,
+    {
+        self.with_matrix_ref(vmp_pmat_backend_ref_from_ref::<B, Rg>(&self.data).into_backend::<Other>())
+    }
+}
+
 pub trait GGLWEPreparedToBackendRef<B: Backend, Rg: Ring = Standard> {
     fn to_backend_ref(&self) -> GGLWEPreparedBackendRef<'_, B, Rg>;
 }
 
 impl<B: Backend, Rg: Ring> GGLWEPreparedToBackendRef<B, Rg> for GGLWEPrepared<B::OwnedBuf, B, Rg> {
     fn to_backend_ref(&self) -> GGLWEPreparedBackendRef<'_, B, Rg> {
-        GGLWEPrepared {
-            noise: crate::layouts::LWEInfos::noise(&self),
-            base2k: self.base2k,
-            k_aux: self.k_aux,
-            k_digit: self.k_digit,
-            k_offset: self.k_offset,
-            dnum: self.dnum,
-            stride: self.stride,
-            data: self.data.to_backend_ref(),
-        }
+        self.with_matrix_ref(self.data.to_backend_ref())
     }
 }
 
 impl<B: Backend, Rg: Ring> GGLWEPreparedToBackendRef<B, Rg> for &GGLWEPrepared<B::BufRef<'_>, B, Rg> {
     fn to_backend_ref(&self) -> GGLWEPreparedBackendRef<'_, B, Rg> {
-        GGLWEPrepared {
-            noise: crate::layouts::LWEInfos::noise(&self),
-            base2k: self.base2k,
-            k_aux: self.k_aux,
-            k_digit: self.k_digit,
-            k_offset: self.k_offset,
-            dnum: self.dnum,
-            stride: self.stride,
-            data: vmp_pmat_backend_ref_from_ref::<B, Rg>(&self.data),
-        }
+        self.with_matrix_ref(vmp_pmat_backend_ref_from_ref::<B, Rg>(&self.data))
     }
 }
 

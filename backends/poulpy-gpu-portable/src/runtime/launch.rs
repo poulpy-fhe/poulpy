@@ -60,13 +60,15 @@ impl Binding {
 
     /// Index of the view's first element in [`Self::arg`].
     pub(crate) fn base<T>(&self) -> u32 {
-        Self::base_at::<T>(self.offset)
+        Self::base_at::<T>(self.offset).unwrap_or_else(|message| panic!("{message}"))
     }
 
     /// The same index before a view has been bound.
-    pub(crate) fn base_at<T>(offset: usize) -> u32 {
-        assert!(offset.is_multiple_of(size_of::<T>()), "misaligned coefficient storage");
-        u32::try_from(offset / size_of::<T>()).expect("device view starts beyond the 32-bit element range")
+    pub(crate) fn base_at<T>(offset: usize) -> Result<u32, &'static str> {
+        if !offset.is_multiple_of(size_of::<T>()) {
+            return Err("misaligned coefficient storage");
+        }
+        u32::try_from(offset / size_of::<T>()).map_err(|_| "device view starts beyond the 32-bit element range")
     }
 }
 
@@ -239,7 +241,7 @@ static REPLAYS: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 static BUFFERS: [AtomicU64; LABELS.len()] = [const { AtomicU64::new(0) }; LABELS.len()];
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 #[allow(dead_code, reason = "read by the tests of an enabled runtime")]
 /// Kernel launches, the bytes they were sized to read plus write, the
 /// device allocations requested from CubeCL, and the graph replays.
@@ -267,7 +269,7 @@ pub struct KernelCounters {
     pub buffers: u64,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 #[allow(dead_code, reason = "read by the tests of an enabled runtime")]
 /// Launches issued by every backend type of this crate since the last reset.
 pub fn launch_counters() -> LaunchCounters {

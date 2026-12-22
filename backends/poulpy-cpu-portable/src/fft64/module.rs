@@ -14,7 +14,7 @@
 
 use std::ptr::NonNull;
 
-#[cfg(all(test, feature = "test-capture"))]
+#[cfg(all(test, any(feature = "enable-ckks", feature = "enable-bin-fhe")))]
 use poulpy_hal::layouts::{EncodedRole, Module, VecZnxBackendMut};
 
 use poulpy_hal::{
@@ -62,7 +62,7 @@ impl Backend for FFT64Portable {
     type Handle = FFT64PortableHandle;
     type Location = Host;
 
-    #[cfg(all(test, feature = "test-capture"))]
+    #[cfg(all(test, any(feature = "enable-ckks", feature = "enable-bin-fhe")))]
     fn declare_encoded<Rg: Ring>(
         _: &Module<Self>,
         role: EncodedRole,
@@ -125,8 +125,8 @@ impl Backend for FFT64Portable {
         buf.len()
     }
 
-    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
-        shape.check_host_column::<W>(view, col);
+    fn try_check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) -> Result<(), &'static str> {
+        shape.try_check_host_column::<W>(view, col)
     }
 
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize {

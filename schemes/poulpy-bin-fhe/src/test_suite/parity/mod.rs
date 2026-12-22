@@ -84,7 +84,7 @@ pub(crate) fn snapshot_ggsw<BE: Backend<ZnxWord = i64>, A: GGSWToBackendRef<BE>>
 }
 
 /// Uniform digits in `[-2^(base2k-1), 2^(base2k-1))`, as the backend mask sampler draws them.
-pub(crate) fn fill_digits(digits: &mut [i64], base2k: usize, source: &mut Source) {
+pub fn fill_digits(digits: &mut [i64], base2k: usize, source: &mut Source) {
     let pow2k: u64 = 1 << base2k;
     for digit in digits {
         *digit = source.next_u64n(pow2k, pow2k - 1) as i64 - (pow2k >> 1) as i64;

@@ -230,11 +230,14 @@ pub unsafe trait CircuitBootstrappingKeyPreparedFactoryImpl<BRA: BlindRotationAl
         scratch: &mut ScratchArena<'_, Self>,
     );
 }
-/// Selects the reference implementation of `CircuitBootstrappingExecuteImpl<$algo>` for `$be`.
-#[macro_export]
-macro_rules! impl_circuit_bootstrapping_execute_reference_full {
-    ($be:ty, $algo:ty) => {
-        unsafe impl $crate::oep::CircuitBootstrappingExecuteImpl<$algo> for $be {
+bin_family! {
+    /// Selects the reference implementation of `CircuitBootstrappingExecuteImpl<$algo>` for `$be`.
+    impl_circuit_bootstrapping_execute_reference_full [crate::blind_rotation::CGGI]
+    ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
+        unsafe impl $(<$($bounds)+>)? $crate::oep::CircuitBootstrappingExecuteImpl<$algo> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::circuit_bootstrapping::CircuitBootstrappingExecuteReference<$algo, $be>
+            {
             fn circuit_bootstrapping_prepare_to_constant<R: ::poulpy_core::layouts::GGSWInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 log_domain: usize,
@@ -297,11 +300,14 @@ macro_rules! impl_circuit_bootstrapping_execute_reference_full {
         }
     };
 }
-/// Selects the reference implementation of `CircuitBootstrappingKeyEncryptSkImpl<$algo>` for `$be`.
-#[macro_export]
-macro_rules! impl_circuit_bootstrapping_key_encrypt_sk_reference_full {
-    ($be:ty, $algo:ty) => {
-        unsafe impl $crate::oep::CircuitBootstrappingKeyEncryptSkImpl<$algo> for $be {
+bin_family! {
+    /// Selects the reference implementation of `CircuitBootstrappingKeyEncryptSkImpl<$algo>` for `$be`.
+    impl_circuit_bootstrapping_key_encrypt_sk_reference_full [crate::blind_rotation::CGGI]
+    ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
+        unsafe impl $(<$($bounds)+>)? $crate::oep::CircuitBootstrappingKeyEncryptSkImpl<$algo> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::circuit_bootstrapping::CircuitBootstrappingKeyEncryptSkReference<$algo, $be>
+            {
             fn circuit_bootstrapping_key_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
             where
                 A: $crate::circuit_bootstrapping::CircuitBootstrappingKeyInfos,
@@ -331,11 +337,14 @@ macro_rules! impl_circuit_bootstrapping_key_encrypt_sk_reference_full {
         }
     };
 }
-/// Selects the reference implementation of `CircuitBootstrappingKeyPreparedFactoryImpl<$algo>` for `$be`.
-#[macro_export]
-macro_rules! impl_circuit_bootstrapping_key_prepared_factory_reference_full {
-    ($be:ty, $algo:ty) => {
-        unsafe impl $crate::oep::CircuitBootstrappingKeyPreparedFactoryImpl<$algo> for $be {
+bin_family! {
+    /// Selects the reference implementation of `CircuitBootstrappingKeyPreparedFactoryImpl<$algo>` for `$be`.
+    impl_circuit_bootstrapping_key_prepared_factory_reference_full [crate::blind_rotation::CGGI]
+    ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
+        unsafe impl $(<$($bounds)+>)? $crate::oep::CircuitBootstrappingKeyPreparedFactoryImpl<$algo> for $be
+            where
+                ::poulpy_hal::layouts::Module<$be>: $crate::reference::circuit_bootstrapping::CircuitBootstrappingKeyPreparedFactoryReference<$algo, $be>
+            {
             fn circuit_bootstrapping_key_prepare_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
             where
                 A: $crate::circuit_bootstrapping::CircuitBootstrappingKeyInfos,

@@ -1,7 +1,16 @@
 //! Open extension points for `poulpy-core`.
 //!
+//! # Reference selection
+//!
+//! Each composition selects its implementation and query together for
+//! backends implementing [`crate::oep::ReferenceCompositions`]. The safety
+//! argument for these implementations is the same as for explicit selection.
+//! They forward unchanged views to the canonical body under its lower kernel
+//! contracts and use its matching scratch query. The marker supplies no layout
+//! guarantees. Unmarked backends may select individual families and override others.
+//!
 //! Public [`crate::api`] operations dispatch through backend `*Impl` traits.
-//! Each backend implements these traits explicitly, either with its own methods
+//! Unmarked backends implement these traits explicitly, either with their own methods
 //! or with the forwarding macros provided here.
 //!
 //! Core follows the same layer distinction as HAL:
@@ -91,6 +100,68 @@
 //! budget. Encryption parity uses matching seeds, source streams and sampling
 //! PRNGs. Stored public mask seeds expand under ChaCha8 on every module.
 
+use poulpy_hal::layouts::Backend;
+
+/// Selects supplied reference compositions wherever their own prerequisites hold.
+///
+/// This marker promises no kernels or storage layout. A marked type uses the
+/// supplied composition and query together. For selective overrides use an
+/// unmarked backend and the individual family macros.
+pub trait ReferenceCompositions: Backend {}
+
+/// Vector operations on the working ring with standard-ring scratch queries.
+#[doc(hidden)]
+pub trait ReferenceVectors<R: poulpy_hal::layouts::Ring>:
+    Backend<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxImpl<R> + poulpy_hal::oep::HalVecZnxImpl
+{
+}
+impl<B, R: poulpy_hal::layouts::Ring> ReferenceVectors<R> for B where
+    B: Backend<ZnxWord = i64> + poulpy_hal::oep::HalVecZnxImpl<R> + poulpy_hal::oep::HalVecZnxImpl
+{
+}
+
+/// Matrix products and vector operations, including their standard-ring queries.
+#[doc(hidden)]
+pub trait ReferenceProducts<R: poulpy_hal::layouts::Ring>:
+    ReferenceVectors<R> + poulpy_hal::oep::HalVmpImpl<R> + poulpy_hal::oep::HalVmpImpl
+{
+}
+impl<B, R: poulpy_hal::layouts::Ring> ReferenceProducts<R> for B where
+    B: ReferenceVectors<R> + poulpy_hal::oep::HalVmpImpl<R> + poulpy_hal::oep::HalVmpImpl
+{
+}
+
+/// Defines the explicit backend macro and selects the same body for marked backends.
+/// The brackets extend the marker bound. A ring family also gets the two-ring shorthand.
+/// Capture the declaring crate and the first dollar of the matcher so that the shorthand
+/// resolves the exported macro in its own crate, including when a scheme declares it.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! reference_family {
+    ($(#[$doc:meta])* $owner:ident::$name:ident<$rg:ident> [$($requires:tt)*]
+        ($d:tt $($args:tt)*) => $body:tt; $($extra:tt)*) => {
+        $(#[$doc])*
+        #[macro_export]
+        macro_rules! $name {
+            ($be:ty) => {
+                $d $owner::$name!($be, ::poulpy_hal::layouts::Standard);
+                $d $owner::$name!($be, ::poulpy_hal::layouts::ConjugateInvariant);
+            };
+            ($d $($args)*) => $body;
+            $($extra)*
+        }
+        pub use $name;
+        $name!(__RefBE, $rg, [__RefBE: $crate::oep::ReferenceCompositions $($requires)*, $rg: ::poulpy_hal::layouts::Ring]);
+    };
+    ($(#[$doc:meta])* $name:ident $(($($prefix:tt)*))? [$($requires:tt)*] $($arms:tt)+) => {
+        $(#[$doc])*
+        #[macro_export]
+        macro_rules! $name { $($arms)+ }
+        pub use $name;
+        $name!($($($prefix)*)? __RefBE, [__RefBE: $crate::oep::ReferenceCompositions $($requires)*]);
+    };
+}
+
 mod automorphism;
 mod ci_conversion;
 mod conversion;
@@ -114,7 +185,9 @@ pub use decryption::*;
 #[doc(hidden)]
 pub use derived::factored_evaluation::glwe_eval_factored_derived;
 #[doc(hidden)]
-pub use derived::keyswitching::{gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived};
+pub use derived::keyswitching::{
+    gglwe_product_idft_normalize_witnessed_derived, gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived,
+};
 pub use encryption::*;
 pub use external_product::*;
 pub use factored_evaluation::*;
@@ -161,19 +234,13 @@ macro_rules! impl_core_reference_full {
 }
 
 pub use crate::{
-    impl_automorphism_reference_full, impl_conversion_reference_full, impl_core_reference_full,
-    impl_decompression_reference_full, impl_decryption_reference_full, impl_encryption_reference_full,
-    impl_gglwe_copy_reference_full, impl_gglwe_external_product_derived_full, impl_gglwe_keyswitch_derived_full,
-    impl_gglwe_product_digits_strided_reference, impl_gglwe_product_digits_strided_reference_full,
-    impl_ggsw_conversion_reference_full, impl_ggsw_copy_reference_full, impl_ggsw_external_product_derived_full,
-    impl_ggsw_keyswitch_derived_full, impl_ggsw_rotate_derived_full, impl_glwe_add_reference_full,
-    impl_glwe_ci_conversion_reference_full, impl_glwe_copy_reference_full, impl_glwe_external_product_reference_full,
-    impl_glwe_factored_evaluation_derived_full, impl_glwe_keyswitch_reference_full,
-    impl_glwe_linear_transformation_reference_full, impl_glwe_mul_plain_reference_full,
-    impl_glwe_mul_prepared_plain_sum_reference_full, impl_glwe_mul_xp_minus_one_reference_full, impl_glwe_negate_reference_full,
-    impl_glwe_normalize_reference_full, impl_glwe_pack_derived_full, impl_glwe_rotate_reference_full,
-    impl_glwe_shift_reference_full, impl_glwe_sub_reference_full, impl_glwe_tensoring_reference_full,
-    impl_glwe_trace_derived_full, impl_glwe_zero_reference_full, impl_lwe_key_decompression_derived_full,
-    impl_lwe_key_encryption_reference_full, impl_lwe_key_preparation_derived_full, impl_lwe_keyswitch_reference_full,
-    impl_operations_reference_full, impl_preparation_reference_full, impl_secret_reference_full,
+    impl_core_reference_full, impl_gglwe_product_digits_strided_reference, impl_gglwe_product_digits_strided_reference_full,
+    impl_operations_reference_full,
+    reference::operations::{
+        impl_gglwe_copy_reference_full, impl_ggsw_copy_reference_full, impl_glwe_add_reference_full,
+        impl_glwe_copy_reference_full, impl_glwe_mul_plain_reference_full, impl_glwe_mul_prepared_plain_sum_reference_full,
+        impl_glwe_mul_xp_minus_one_reference_full, impl_glwe_negate_reference_full, impl_glwe_normalize_reference_full,
+        impl_glwe_rotate_reference_full, impl_glwe_shift_reference_full, impl_glwe_sub_reference_full,
+        impl_glwe_zero_reference_full,
+    },
 };

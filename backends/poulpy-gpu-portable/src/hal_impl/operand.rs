@@ -3,7 +3,7 @@
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::layouts::{
     Backend, CnvPVecL, CnvPVecR, CrtWord, Data, DataView, MatZnx, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx,
-    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat,
+    SvpPPol, VecZnx, VecZnxBig, VecZnxDft, VecZnxShape, VmpPMat, check_embedded_operand,
 };
 
 use crate::{
@@ -40,31 +40,44 @@ fn elems(dims: &[usize]) -> usize {
 
 /// The start and stride of a nonempty column in 64-bit words. A single limb never uses the step
 /// to the next one, which can exceed even the host address range.
-pub(crate) fn column_layout(offset: usize, len: usize, shape: VecZnxShape, col: usize, words: usize) -> (u32, u32) {
+pub(crate) fn column_layout(
+    offset: usize,
+    len: usize,
+    shape: VecZnxShape,
+    col: usize,
+    words: usize,
+) -> Result<(u32, u32), &'static str> {
     let overflow = "operand size overflows usize";
-    let origin = Binding::base_at::<u64>(offset) as usize;
-    let base = elems(&[shape.scalar_offset(col, 0), words])
-        .checked_add(origin)
-        .expect(overflow);
-    let width = elems(&[shape.n(), words]);
+    let origin = Binding::base_at::<u64>(offset)? as usize;
+    let base = shape
+        .checked_scalar_offset(col, 0)
+        .and_then(|index| index.checked_mul(words))
+        .and_then(|start| start.checked_add(origin))
+        .ok_or(overflow)?;
+    let width = shape.n().checked_mul(words).ok_or(overflow)?;
     let stride = if shape.size() == 1 {
         width
     } else {
-        elems(&[shape.limb_step(), shape.cols(), shape.n_full(), words])
+        shape
+            .limb_step()
+            .checked_mul(shape.cols())
+            .and_then(|step| step.checked_mul(shape.n_full()))
+            .and_then(|step| step.checked_mul(words))
+            .ok_or(overflow)?
     };
-    let end = elems(&[stride, shape.size() - 1])
-        .checked_add(width)
+    let end = stride
+        .checked_mul(shape.size() - 1)
+        .and_then(|span| span.checked_add(width))
         .and_then(|span| span.checked_add(base))
-        .expect(overflow);
-    assert!(u32::try_from(end).is_ok(), "device column ends beyond the 32-bit word range");
-    assert!(
-        end - origin <= len / size_of::<u64>(),
-        "element view of block exceeds the backing buffer"
-    );
-    (
-        u32::try_from(base).expect("device view starts beyond the 32-bit word range"),
-        u32::try_from(stride).expect("limb stride beyond the 32-bit word range"),
-    )
+        .ok_or(overflow)?;
+    if u32::try_from(end).is_err() {
+        return Err("device column ends beyond the 32-bit word range");
+    }
+    if end - origin > len / size_of::<u64>() {
+        return Err("element view of block exceeds the backing buffer");
+    }
+    // Neither exceeds `end`.
+    Ok((base as u32, stride as u32))
 }
 
 fn column(view: &impl Bind, shape: VecZnxShape, col: usize, words: u32) -> Option<Column> {
@@ -74,7 +87,8 @@ fn column(view: &impl Bind, shape: VecZnxShape, col: usize, words: u32) -> Optio
         return None;
     }
     let binding = view.bind().expect("element view of block exceeds the backing buffer");
-    let (base, stride) = column_layout(binding.offset, binding.len, shape, col, words as usize);
+    let (base, stride) =
+        column_layout(binding.offset, binding.len, shape, col, words as usize).unwrap_or_else(|message| panic!("{message}"));
     Some(Column {
         base,
         stride,
@@ -357,18 +371,11 @@ pub(crate) fn empty_dft_like(like: &DftColumn) -> DftColumn {
     like.limbs(0, 1, 0)
 }
 
-/// A window cannot be embedded. An empty operand has no column for the
-/// linear combination to check, so validate its degree on the layout.
+/// A window cannot be embedded. The degree is validated on the layouts, before any column is bound, which an empty
+/// operand never is.
 pub(super) fn check_embedding(res: VecZnxShape, a: VecZnxShape) {
-    if a.n() != res.n() {
-        assert!(
-            a.is_dense() && a.n().is_power_of_two(),
-            "operand degree does not embed into the result degree"
-        );
-        if res.size() == 0 || a.size() == 0 {
-            gaps(res.n(), a.n(), false);
-        }
-    }
+    check_embedded_operand(res.n(), &a);
+    gaps(res.n(), a.n(), false);
 }
 
 /// An operand with no limbs, bound to `like`'s storage so the launch has a buffer.
@@ -408,4 +415,54 @@ pub(crate) fn permute_assign<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, re
         permute::<RT>(&tmp, res, map);
         move_from_temp::<RT>(res, &tmp.binding);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VecZnxShape, check_embedding, column_layout};
+    use std::panic::catch_unwind;
+
+    #[test]
+    fn test_check_embedding_validates_empty_layouts() {
+        let res = VecZnxShape::new(64, 1, 0);
+        check_embedding(res, VecZnxShape::new(16, 1, 0));
+        check_embedding(res.window_coeffs(8, 48), VecZnxShape::new(16, 1, 0));
+        for a in [
+            VecZnxShape::new(48, 1, 0),
+            VecZnxShape::new(128, 1, 0),
+            res.window_coeffs(0, 32),
+        ] {
+            let refusal = catch_unwind(|| check_embedding(res, a)).expect_err("accepted a non-embedding layout");
+            assert_eq!(
+                refusal.downcast_ref::<&str>(),
+                Some(&"operand degree does not embed into the result degree")
+            );
+        }
+    }
+
+    #[test]
+    fn test_column_layout_checks_physical_bounds_without_a_device_binding() {
+        let shape = VecZnxShape::new(8, 2, 4).window_coeffs(2, 4);
+        let window = shape.window_limbs(0, 2, 2);
+        // From byte offset 16, column 1 starts at word 12. Its second limb ends at word 48.
+        assert_eq!(column_layout(16, 46 * 8, window, 1, 1), Ok((12, 32)));
+        assert_eq!(
+            column_layout(16, 46 * 8 - 1, window, 1, 1),
+            Err("element view of block exceeds the backing buffer")
+        );
+        assert_eq!(column_layout(17, 46 * 8, window, 1, 1), Err("misaligned coefficient storage"));
+        assert_eq!(
+            column_layout(16, 14 * 8, shape.window_limbs(0, usize::MAX, 1), 1, 1),
+            Ok((12, 4))
+        );
+        assert_eq!(
+            column_layout(16, usize::MAX, window, 1, usize::MAX),
+            Err("operand size overflows usize")
+        );
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            column_layout(u32::MAX as usize * 8, 46 * 8, window, 1, 1),
+            Err("device column ends beyond the 32-bit word range")
+        );
+    }
 }

@@ -11,6 +11,7 @@
 //! - `enable-hip`: [`NTT4x30Hip`], on CubeCL's HIP runtime.
 //! - `enable-metal`, `enable-vulkan`, `enable-wgpu`: [`NTT4x30Wgpu`], on CubeCL's wgpu runtime with
 //!   the Metal, Vulkan or WebGPU shader compiler.
+//! - `test-utils` exposes per-thread counters for launch and allocation checks.
 //! - `enable-core`, `enable-ckks`: the `poulpy-core` and `poulpy-ckks` families on every backend type.
 //! - `enable-blas`: the `poulpy-blas` reference compositions on every backend type, on both rings.
 //! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type, the encoding computed by
@@ -69,9 +70,11 @@ pub use runtime::Hip;
 #[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
 pub use runtime::Wgpu;
 pub use runtime::{GpuRuntime, HostEvents};
+#[cfg(any(test, feature = "test-utils"))]
+pub use runtime::{LaunchCounters, launch_counters};
 #[cfg(test)]
 #[allow(unused_imports, reason = "read by the tests of an enabled runtime")]
-pub(crate) use runtime::{launch_breakdown, launch_counters, reset_launch_counters};
+pub(crate) use runtime::{launch_breakdown, reset_launch_counters};
 
 /// NTT4x30 on CubeCL's CUDA runtime.
 #[cfg(feature = "enable-cuda")]

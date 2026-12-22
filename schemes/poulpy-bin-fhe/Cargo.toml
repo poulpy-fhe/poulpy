@@ -10,10 +10,11 @@ homepage.workspace = true
 documentation = "https://docs.rs/poulpy-bin-fhe"
 
 [features]
-capture = ["poulpy-core/capture"]
 # Kept as the historical opt-in switch used by the CI feature sets and by
 # downstream crates; the gate-level API itself is unconditional.
 enable-bin-fhe = []
+# Declare encoded constants and plaintexts to the arithmetic backend.
+capture = ["poulpy-hal/capture"]
 
 [dependencies]
 poulpy-hal = {workspace = true}

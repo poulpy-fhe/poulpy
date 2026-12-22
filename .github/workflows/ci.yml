@@ -45,7 +45,6 @@ env:
     poulpy-cpu-rayon/enable-gbfv
     poulpy-cpu-rayon/enable-poseidon2
     poulpy-bin-fhe/enable-bin-fhe
-    poulpy-cpu-portable/test-capture
   AVX_FEATURES: >-
     poulpy-core/enable-core
     poulpy-cpu-portable/enable-core
@@ -256,7 +255,7 @@ jobs:
         # Per-backend split of PORTABLE_FEATURES.
         include:
           - backend: portable
-            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2 test-capture
+            features: enable-core enable-ckks enable-bin-fhe enable-mhe enable-blas enable-gbfv enable-poseidon2
           - backend: oracle
             features: enable-ckks enable-bin-fhe enable-blas enable-gbfv enable-poseidon2
           - backend: rayon
@@ -825,7 +824,7 @@ jobs:
 
       - name: Test NEON HAL, core and CKKS operations
         shell: bash
-        # Exercise optional HAL, core and CKKS contract coverage and include constant-convolution kernel tests.
+        # Exercise optional HAL, core and CKKS coverage and include constant-convolution kernel tests.
         run: |
           command=(cargo test -p poulpy-cpu-arm --lib --profile ci --features enable-neon,enable-rayon,enable-poseidon2,enable-ckks)
           filters=(tests::prng_parity:: test_vec_znx test_svp test_vmp test_convolution test_cnv
@@ -837,7 +836,8 @@ jobs:
   miri:
     name: Miri (poulpy-hal unit tests)
     needs: changes
-    if: contains(fromJSON(needs.changes.outputs.crates), 'poulpy-hal')
+    if: >-
+      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-hal')
     runs-on: ubuntu-latest
 
     steps:

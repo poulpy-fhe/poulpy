@@ -35,15 +35,11 @@ pub unsafe trait CKKSNegImpl<Rg: Ring = Standard>: Backend {
         Dst: GLWEToBackendMut<Self, Rg> + CKKSCtBounds + SetCKKSInfos;
 }
 
-/// Selects the reference implementation of `CKKSNegImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_neg_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_neg_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_neg_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSNegImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSNegImpl` for `$be`.
+    crate::impl_ckks_neg_reference_full<Rg> [+ poulpy_core::oep::GLWENegateImpl<Rg> + poulpy_core::oep::GLWEShiftImpl<Rg>]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSNegImpl<$ring> for $be {
             fn ckks_neg_tmp_bytes(module: &::poulpy_hal::layouts::Module<Self>, res_size: usize) -> usize {
                 $crate::reference::neg::CKKSNegReference::<Self, $ring>::ckks_neg_tmp_bytes_reference(module, res_size)
             }
@@ -72,4 +68,3 @@ macro_rules! impl_ckks_neg_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_neg_reference_full;

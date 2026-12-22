@@ -14,7 +14,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 - **Dependency direction.** hal depends on no poulpy crate, core on hal, ckks, gbfv, bin-fhe and mhe on hal and core, blas on hal, core and ckks. Library crates never depend on a backend crate, even as a dev-dependency, and backends take scheme crates only behind `enable-<scheme>`.
 - **No backend in library crates.** Library code, docs, tests and doc examples name no backend type, backend crate or instruction set. Registrations and runnable examples live in backend crates, or in an unpublished crate under `examples/` when an application selects its backend by feature.
-- **Library APIs need no features.** Library crates expose their whole API without features. A library feature gates only its exported test suite or an optional dependency that changes no API. A backend feature is `enable-<what it enables>` and implies the layers it needs. Every feature gates something in its own crate, or says in its `Cargo.toml` that it is kept only for compatibility.
+- **Library APIs need no features.** Library crates expose their whole API without features. A library feature may expose its shared test suite or integrations with optional dependencies. The ordinary arithmetic API stays available without those features. A backend feature is `enable-<what it enables>` and implies the layers it needs. Every feature gates something in its own crate, or says in its `Cargo.toml` that it is kept only for compatibility.
 
 ## Design rulings
 
@@ -35,7 +35,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 
 ## Layering
 
-- **One layering model.** Every crate follows `docs/guides/layering-contract.md`: an API trait, a delegate that forwards and checks nothing, an OEP family mirroring the API, a reference composing the layer below or a derived default composing its own layer through the selected implementations, and an opt-in macro. A crate-local variant of it is a defect.
+- **One layering model.** Every crate follows `docs/guides/layering-contract.md`: an API trait, a delegate that forwards and checks nothing, an OEP family mirroring the API and direct implementations of basis operations. A reference composes the layer below, a derived default composes selected implementations of its own layer, and opt-in macros select these reusable bodies where provided.
 - **Compositions use selected implementations.** A derived default, a reference nesting an operation of its own layer and an aggregate query reach their constituents through the public API or the selected implementation, sized by the selected queries, never through another operation's reference body or a kernel. An OEP trait's supertraits are exactly the families of its layer its default bodies dispatch through; a family only a reference composes is a bound of that reference.
 - **One family per layout.** An operation on a layout lives in that layout's API module and OEP family, which every caller uses.
 - **Schemes on core's seams.** A scheme layout wraps its core layout, a scheme reference reaches core only through core's API and hooks, code independent of the scheme's own metadata lives in core or hal, and a missing seam is added there, never reimplemented in the scheme.
@@ -118,7 +118,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Receiver traits.** A trait implemented by a type other than `Module<BE>` is `<Scheme><Receiver><OpFamily>` with methods `<op>[_<qualifier>]` (`FheUintAdd::add`).
 - **Reference is never `default`.** The reproduced implementation is named `reference`, and a fallback composed in the OEP `derived`.
 - **Reserved names.** `n` is an operand degree, never a count, and `N` the module degree; `base2k` is the radix in bits per limb, `k` a precision in bits, `size` a limb count, `rank` the mask polynomial count, `dnum` the gadget digit count, `k_digit` a gadget digit's bits, `col` one polynomial. `res` is the destination and `a`, `b` the inputs; an operand's property is `<operand>_<property>` (`res_k`, `a_base2k`).
-- **Argument order.** After `module` come the op-wide scalars, `res` (the mutated operand always first), each input with its selectors, plans and contexts, keys, noise laws, sources in the order `source_xs`, `source_xu`, `source_xe`, `source_xa`, `source_xm`, `source_smudge` (a seed before the sources), then `scratch`.
+- **Argument order.** After `module` come the op-wide scalars, `res` (the mutated operand always first), each input with its selectors, plans and contexts, keys, noise laws, sources in the order `source_xs`, `source_xu`, `source_xe`, `source_xa`, `source_xm`, `source_smudge`, `source_xr` (a seed before the sources), then `scratch`.
 - **A rename is complete.** A rename moves every layer, macro arm, test, bench id, CI filter and doc mention together, and leaves no hit on the old stem outside the CHANGELOG. Harmonizing a family's names is a separate, complete rename.
 - **Words.** A ciphertext's precision is its `k`, not a width. A plaintext is "of degree `n` dividing `N`", never "compact", "sparse" or "full". Tests are `test_<op>[_<case>]` and suite macros `<crate>_<kind>_test_suite!`.
 
@@ -141,6 +141,7 @@ Rules shared by every crate; the crate files add only what is specific to them. 
 - **Invariant checks in shared helpers.** A check every output must pass lives in the decrypt or verify helper ending each test, never in a dedicated sweep, and no test bypasses that helper.
 - **No accidental passes.** Compared outputs start dirty (a fixture or poison), from content other than the expected result, read-only inputs are compared with a snapshot, seeds are fixed, one per random role, and the terms of a sum are independent encryptions.
 - **Coverage narrows, never switches off.** A narrower backend restricts a sweep through the suite's shapes argument or registers a documented subset, never dropping a suite.
+- **Unsafe code runs under Miri.** New `unsafe` code in a library crate gets a Miri-sized unit test reaching it, which the CI Miri job runs.
 - **Golden fixtures change on purpose.** A golden value changes only with a stated intended change of sampler, draw order, circuit or format.
 - **Ignored tests.** `#[ignore]` serves only diagnostics, timings and full-size runs that keep an enabled small case. Performance comparisons are benches.
 

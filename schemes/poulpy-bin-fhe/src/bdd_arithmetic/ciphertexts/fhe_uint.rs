@@ -116,7 +116,7 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> GLWEInfos for FheUint<D, T, W> {
 }
 
 /// Encode the public word used by packed encryption, with two bits of precision.
-/// A verifier can run this on its own input to bind the interleaved polynomial.
+/// Use this encoding to reconstruct the interleaved polynomial from a public input.
 /// The module degree must be a multiple of the word width.
 pub fn encode_word_host<BE, T>(module: &Module<BE>, base2k: Base2K, word: T) -> GLWEPlaintext<BE::OwnedBuf, i64>
 where
@@ -296,8 +296,7 @@ impl<D: HostDataRef, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
     }
 
     /// Reassembles the interleaved bits of [`encode_word_host`] from a checked plaintext.
-    /// The caller must ensure the selected coefficients encode bits, as a verifier
-    /// would do before returning its verified decryption output.
+    /// The caller must ensure the selected coefficients encode bits.
     ///
     /// # Panics
     ///

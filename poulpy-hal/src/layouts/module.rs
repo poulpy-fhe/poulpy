@@ -3,7 +3,7 @@ use crate::layouts::VecZnxBackendMut;
 use std::{marker::PhantomData, ptr::NonNull};
 
 use crate::layouts::{
-    Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
+    Data, Location, MatZnx, PrepareHint, ScalarZnx, VecZnx, VecZnxInfos, VecZnxShape, checked_product, vec_znx_alloc_zeroed,
 };
 use crate::prng::{PRNG, PRNGId, SamplingPrngs};
 use crate::source::{PublicSeed, Source};
@@ -115,7 +115,7 @@ impl Ring for ConjugateInvariant {
 pub enum EncodedRole {
     /// Fixed by the evaluation program across inputs and keys.
     Constant,
-    /// Supplied or recomputed by the verifier for one input.
+    /// Supplied or recomputed for each input.
     Plaintext,
 }
 
@@ -282,18 +282,26 @@ pub trait Backend: Sized + Sync + Send + PartialEq + Eq {
     fn len_bytes_ref(buf: &Self::BufRef<'_>) -> usize;
     /// Returns the number of bytes spanned by a mutable borrowed view.
     fn len_bytes_mut(buf: &Self::BufMut<'_>) -> usize;
-    /// Checks the physical storage of a selected coefficient or big-word column
-    /// without accessing its contents. The caller has checked the logical shape
-    /// and column. `W` is the corresponding `ZnxWord` or `BigWord`.
+    /// Checks a coefficient or big-word column without reading it or issuing device work.
+    /// `W` is the corresponding `ZnxWord` or `BigWord`. The caller checks the logical
+    /// column index. Override this method for alignment, address limits or custom
+    /// layouts so both fallible and panicking checks use the same storage rules.
     ///
-    /// The default checks the extent of a word-addressed view. Backends with
-    /// alignment, address limits or a different layout check those here too.
+    /// # Errors
+    ///
+    /// Returns the storage diagnostic for an inaccessible column, including overflow.
+    fn try_check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) -> Result<(), &'static str> {
+        shape.try_check_column_bytes::<W>(col, Self::len_bytes_ref(view))
+    }
+
+    /// Enforces [`Self::try_check_znx_column`] after the caller checked the logical shape. Put custom checks
+    /// in the fallible method. A storage adapter may forward both methods to its base backend.
     ///
     /// # Panics
     ///
     /// If the column cannot be accessed through this view.
     fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
-        shape.check_column_bytes::<W>(col, Self::len_bytes_ref(view));
+        Self::try_check_znx_column::<W>(view, shape, col).unwrap_or_else(|message| panic!("{message}"));
     }
 
     /// Borrows a shared backend-native view over an owned buffer.
@@ -776,6 +784,29 @@ pub fn check_degree<BE: Backend>(module_n: usize, n: usize) {
     );
 }
 
+/// Asserts that an operand of degree `n` in an embedding slot embeds into a result of degree `res_n`: `n` is a power
+/// of two dividing `res_n`.
+///
+/// A kernel with an embedding slot calls this once at entry, so that the kernels calling it refuse with one message.
+#[inline]
+pub fn check_embedded_degree(res_n: usize, n: usize) {
+    assert!(
+        n.is_power_of_two() && n <= res_n && res_n.is_multiple_of(n),
+        "operand degree does not embed into the result degree"
+    );
+}
+
+/// As [`check_embedded_degree`], for an operand given by its view or its [`VecZnxShape`]: one of another degree than
+/// `res_n` must also be dense, since a window of coefficients is not a polynomial of its own degree. At equal degrees
+/// nothing embeds and every shape is accepted.
+#[inline]
+pub fn check_embedded_operand(res_n: usize, a: &(impl VecZnxInfos + ?Sized)) {
+    if a.n() != res_n {
+        assert!(a.is_dense(), "operand degree does not embed into the result degree");
+        check_embedded_degree(res_n, a.n());
+    }
+}
+
 /// Computes [`GALOIS_GENERATOR_ROTATION`]`^|generator| * sign(generator) mod cyclotomic_order`.
 ///
 /// Returns `1` when `generator == 0`.
@@ -878,9 +909,50 @@ pub fn mod_exp_u64(x: u64, e: usize) -> u64 {
 
 #[cfg(test)]
 mod degree_tests {
-    use super::check_degree;
+    use super::{check_degree, check_embedded_degree, check_embedded_operand};
 
-    use crate::layouts::HostBytesBackend;
+    use crate::{
+        layouts::{HostBytesBackend, VecZnxShape},
+        test_suite::assert_refused,
+    };
+
+    #[test]
+    fn test_check_embedded_degree_accepts_power_of_two_divisors() {
+        check_embedded_degree(256, 256);
+        check_embedded_degree(256, 1);
+        check_embedded_degree(256, 64);
+    }
+
+    #[test]
+    #[should_panic(expected = "operand degree does not embed into the result degree")]
+    fn test_check_embedded_degree_rejects_larger_operand() {
+        check_embedded_degree(256, 512);
+    }
+
+    #[test]
+    #[should_panic(expected = "operand degree does not embed into the result degree")]
+    fn test_check_embedded_degree_rejects_non_power_of_two() {
+        check_embedded_degree(256, 24);
+    }
+
+    #[test]
+    #[should_panic(expected = "operand degree does not embed into the result degree")]
+    fn test_check_embedded_degree_rejects_non_divisor() {
+        check_embedded_degree(24, 16);
+    }
+
+    #[test]
+    fn test_check_embedded_operand_refuses_windows_of_another_degree() {
+        let dense = VecZnxShape::new(8, 2, 3);
+        check_embedded_operand(16, &dense);
+        check_embedded_operand(8, &dense);
+        check_embedded_operand(3, &dense.window_coeffs(1, 3));
+        for (res_n, a) in [(16, dense.window_coeffs(0, 4)), (4, dense), (12, dense)] {
+            assert_refused("operand degree does not embed into the result degree", || {
+                check_embedded_operand(res_n, &a);
+            });
+        }
+    }
 
     #[test]
     fn check_degree_accepts_powers_of_two_between_floor_and_module() {

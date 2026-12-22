@@ -98,11 +98,12 @@ impl<RT: GpuRuntime> Backend for NTT4x30Gpu<RT> {
         buf.len()
     }
 
-    fn check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) {
+    fn try_check_znx_column<W>(view: &Self::BufRef<'_>, shape: VecZnxShape, col: usize) -> Result<(), &'static str> {
         // Binding can launch a deferred zero fill. Check the same address range without binding.
         if shape.size() != 0 {
-            column_layout(view.offset(), view.len(), shape, col, size_of::<W>() / size_of::<u64>());
+            column_layout(view.offset(), view.len(), shape, col, size_of::<W>() / size_of::<u64>())?;
         }
+        Ok(())
     }
 
     fn view(buf: &Self::OwnedBuf) -> Self::BufRef<'_> {

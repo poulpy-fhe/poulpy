@@ -15,7 +15,7 @@ use crate::{
         VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes, VecZnxDftAutomorphismPlan,
         VecZnxDftCopy, VecZnxDftSub, VecZnxDftSubAssign, VecZnxDftSubNegateAssign, VecZnxDftZero, VecZnxFillUniformSourceAll,
         VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes,
-        VecZnxIdftNormalizeTmpBytes,
+        VecZnxIdftNormalizeTmpBytes, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes,
     },
     layouts::{
         Module, Ring, RoundingCarry, RoundingWitness, VecZnx, VecZnxOwned, VecZnxShape, VecZnxToBackendMut, VecZnxToBackendRef,
@@ -919,9 +919,7 @@ pub fn test_vec_znx_dft_sub_negate_assign<
     }
 }
 
-/// Runs the contract check `IDFT(DFT_aut(DFT(a))) == coeff_aut(a)` on a
-/// single backend, for a list of automorphism exponents. Used by
-/// [`test_vec_znx_dft_automorphism`] which exercises both backends.
+/// Compares the DFT and coefficient automorphisms after normalizing both results at full precision.
 fn contract_check_one_backend<BE, Rg: Ring>(
     base2k: usize,
     n: usize,
@@ -942,26 +940,23 @@ fn contract_check_one_backend<BE, Rg: Ring>(
         + VecZnxAutomorphism<BE, Rg>,
 {
     let mut source = module.source([0u8; 32]);
+    let mut scratch_coeff = poisoned_arena(module.vec_znx_normalize_tmp_bytes());
 
     for size in [1, 2, 3, 4] {
         let mut a = module.vec_znx_alloc(n, cols, size);
         module.vec_znx_fill_uniform_source_all(base2k, size * base2k, &mut a, &mut source);
+        let a_dft = dft_of_uploaded_vec_znx(module, &a, 1, 0);
 
         for &p in p_values {
-            // Pipeline A: DFT → automorphism with plan → IDFT → normalize.
-            let a_dft = dft_of_uploaded_vec_znx(module, &a, 1, 0);
             let mut res_dft = module.vec_znx_dft_alloc(n, cols, size);
             let plan = module.vec_znx_dft_automorphism_plan(n, p);
             for j in 0..cols {
                 module.vec_znx_dft_automorphism_with_plan(&plan, &mut res_dft.to_backend_mut(), j, &a_dft.to_backend_ref(), j);
             }
             let res_dft_normalized = idft_to_host(module, base2k, &res_dft, scratch);
-            // a_dft is consumed by the pipeline; discard it.
-            let _ = idft_to_host(module, base2k, &a_dft, scratch);
 
-            // Pipeline B: coefficient-domain automorphism on the same backend.
-            let res_coeff_backend_host = VecZnxOwned::<i64, Rg>::alloc(n, cols, size);
-            let mut res_coeff_backend = upload_vec_znx::<BE, Rg>(&res_coeff_backend_host);
+            // Negating the minimum signed digit produces a positive half-radix, which can carry into the next limb.
+            let mut res_coeff_backend = module.vec_znx_alloc(n, cols, size);
             for j in 0..cols {
                 module.vec_znx_automorphism(
                     p,
@@ -969,6 +964,14 @@ fn contract_check_one_backend<BE, Rg: Ring>(
                     j,
                     &vec_znx_backend_ref::<BE, Rg>(&a),
                     j,
+                );
+                module.vec_znx_normalize_assign(
+                    base2k,
+                    size * base2k,
+                    0,
+                    &mut vec_znx_backend_mut::<BE, Rg>(&mut res_coeff_backend),
+                    j,
+                    &mut scratch_coeff.arena(),
                 );
             }
             let res_coeff = download_vec_znx::<BE, Rg>(&res_coeff_backend);

@@ -1,9 +1,7 @@
 //! Independent bin-FHE overrides and host staging with opaque storage.
 use crate::hal_impl::delegating_backend::BinFheOverrideFFT64 as OverrideBackend;
-#[cfg(feature = "test-capture")]
 use crate::hal_impl::delegating_backend::take_declarations;
 use poulpy_bin_fhe::{api::*, blind_rotation::*, oep::*};
-#[cfg(feature = "test-capture")]
 use poulpy_bin_fhe::{
     bdd_arithmetic::{FheUint, encode_word_host},
     circuit_bootstrapping::CircuitBootstrappingKeyInfos,
@@ -13,10 +11,8 @@ use poulpy_bin_fhe::{
         test_fhe_uint_prepared_encrypt_sk_rejects_degree,
     },
 };
-#[cfg(feature = "test-capture")]
 use poulpy_core::test_suite::assert_refuses_before_scratch;
 use poulpy_core::{layouts::*, reference::keyswitching::GLWEKeyswitchReference};
-#[cfg(feature = "test-capture")]
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::{api::*, layouts::*, oep::HalModuleImpl};
 use std::{cell::Cell, marker::PhantomData, ptr::NonNull};
@@ -818,7 +814,6 @@ fn prepared_circuit_override_propagates_to_direct_scratch_queries() {
     assert!(PREPARED_CIRCUIT_CALLS.get() > 0);
 }
 
-#[cfg(feature = "test-capture")]
 #[test]
 fn word_and_plan_declarations_follow_successful_materialization() {
     let ctx = TestContext::<CGGI, OverrideBackend>::new();

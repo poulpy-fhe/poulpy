@@ -134,29 +134,33 @@ impl VecZnxShape {
     }
 
     // A window's offsets increase with the limb. Only the last block sets the bound.
-    pub(crate) fn check_column_bytes<W>(self, col: usize, len: usize) {
+    pub(crate) fn try_check_column_bytes<W>(self, col: usize, len: usize) -> Result<(), &'static str> {
         if self.size != 0 {
             let end = self
-                .scalar_offset(col, self.size - 1)
+                .checked_scalar_offset(col, self.size - 1)
+                .ok_or("VecZnxShape::scalar_offset: scalar offset overflows usize")?
                 .checked_add(self.n)
                 .and_then(|end| end.checked_mul(size_of::<W>()))
-                .expect("element view byte size overflows usize");
-            assert!(end <= len, "element view of block exceeds the backing buffer");
+                .ok_or("element view byte size overflows usize")?;
+            if end > len {
+                return Err("element view of block exceeds the backing buffer");
+            }
         }
+        Ok(())
     }
 
-    /// Host implementation of [`Backend::check_znx_column`] for word-addressed views.
+    /// Host implementation of [`Backend::try_check_znx_column`] for word-addressed views.
     /// The caller checks the logical column index separately.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// If a nonempty column is misaligned or extends beyond the backing bytes.
-    pub fn check_host_column<W>(self, view: &[u8], col: usize) {
-        self.check_column_bytes::<W>(col, view.len());
-        assert!(
-            self.size == 0 || view.as_ptr().cast::<W>().is_aligned(),
-            "misaligned coefficient storage"
-        );
+    /// Returns the diagnostic for a nonempty misaligned or out-of-bounds column.
+    pub fn try_check_host_column<W>(self, view: &[u8], col: usize) -> Result<(), &'static str> {
+        self.try_check_column_bytes::<W>(col, view.len())?;
+        if self.size != 0 && !view.as_ptr().cast::<W>().is_aligned() {
+            return Err("misaligned coefficient storage");
+        }
+        Ok(())
     }
 
     /// Restricts the view to coefficients `offset..offset + len` of every visible limb.
@@ -209,6 +213,39 @@ impl VecZnxShape {
     pub(crate) const fn with_size(self, size: usize) -> Self {
         assert!(size <= self.size);
         Self { size, ..self }
+    }
+}
+
+// A shape describes a view without its storage, so checks on view geometry accept either.
+impl ZnxInfos for VecZnxShape {
+    fn n(&self) -> usize {
+        self.n
+    }
+
+    fn size(&self) -> usize {
+        self.size
+    }
+
+    fn poly_count(&self) -> usize {
+        crate::layouts::checked_product(&[self.cols, self.size], "polynomial count")
+    }
+}
+
+impl VecZnxInfos for VecZnxShape {
+    fn cols(&self) -> usize {
+        self.cols
+    }
+    fn n_full(&self) -> usize {
+        self.n_full
+    }
+    fn coeff_offset(&self) -> usize {
+        self.coeff_offset
+    }
+    fn limb_offset(&self) -> usize {
+        self.limb_offset
+    }
+    fn limb_step(&self) -> usize {
+        self.limb_step
     }
 }
 
@@ -952,13 +989,14 @@ mod window_shape_tests {
     }
 
     #[test]
-    fn test_check_host_column_alignment() {
+    fn test_try_check_host_column_alignment() {
         let bytes = crate::alloc_aligned::<u8>(128);
         let shape = VecZnxShape::new(8, 1, 1);
-        shape.check_host_column::<i64>(&bytes, 0);
-        crate::test_suite::assert_refused("misaligned coefficient storage", || {
-            shape.check_host_column::<i64>(&bytes[1..], 0);
-        });
+        assert_eq!(shape.try_check_host_column::<i64>(&bytes, 0), Ok(()));
+        assert_eq!(
+            shape.try_check_host_column::<i64>(&bytes[1..], 0),
+            Err("misaligned coefficient storage")
+        );
     }
 
     #[test]

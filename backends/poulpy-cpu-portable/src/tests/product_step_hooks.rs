@@ -284,8 +284,10 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for Probed
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, Standard>, usize)>],
         body: Option<(&VecZnxBackendRef<'_, Self, Standard>, usize)>,
         a_base2k: usize,
+        witness: Option<&mut dyn poulpy_core::oep::GGLWEProductRoundings<Self, Standard>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
+        assert!(witness.is_none(), "the probe takes no witness");
         probed(&PRODUCT_IDFT_NORMALIZE, EXTRA, scratch, |rest| {
             module.gglwe_product_idft_normalize_reference(
                 res, res_base2k, res_k, res_offset, res_dft, a, key, term_count, addends, body, a_base2k, rest,

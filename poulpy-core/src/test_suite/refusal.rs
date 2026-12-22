@@ -12,12 +12,7 @@ use crate::{
 };
 
 /// Runs `call` on `state` and asserts it panics with exactly `message` and leaves `snapshot(state)` as it was.
-pub(crate) fn assert_refusal<S, V: PartialEq>(
-    message: &str,
-    state: &mut S,
-    snapshot: impl Fn(&S) -> V,
-    call: impl FnOnce(&mut S),
-) {
+pub fn assert_refusal<S, V: PartialEq>(message: &str, state: &mut S, snapshot: impl Fn(&S) -> V, call: impl FnOnce(&mut S)) {
     let before = snapshot(state);
     let err = catch_unwind(AssertUnwindSafe(|| call(state))).expect_err("the call was accepted");
     assert_eq!(panic_message(&*err), message);

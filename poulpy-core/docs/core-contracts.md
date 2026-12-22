@@ -40,6 +40,12 @@ Preparation, decompression and the secret operations dispatch through
 required or derived body of each method; see the
 [OEP documentation](../src/oep/mod.rs) for the available hooks and macros.
 
+A wrapper backend can implement `oep::ReferenceCompositions` to select the
+reference compositions and their scratch queries wherever it satisfies the
+kernel bounds. This leaves the gadget product steps under the wrapper's
+control through `GGLWEProductDigitsStridedImpl`. Use the individual macros
+on an unmarked backend if you need to override a selected composition.
+
 Prepared-right tensor multiplication is a `GLWETensoring` operation. Its
 `glwe_tensor_apply_prepared_right_tmp_bytes` query sizes the selected implementation;
 `glwe_tensor_apply_prepared_right` preserves the left operand and prepared right
@@ -138,6 +144,14 @@ backends. Prepare each backend's objects independently and compare the integer
 outputs of operations that use them. Host-only inspection and noise diagnostics
 have additional host-access requirements; generic backend code must respect
 opaque buffers.
+
+A wrapper that shares another backend's prepared layout can borrow its keys.
+`GLWESecretPreparedBackendRef::from_backend_ref` requires `SvpPPolLayoutCompatible`.
+`GGLWEPreparedBackendRef::from_backend_ref` requires `VmpPMatLayoutCompatible`
+and preserves the digit width, stride and row offset of the view.
+`GGLWEPreparedBackendRef::as_backend_ref` lends that view back to the original
+backend. Both backends must use the same transform word and shared buffer type.
+These views keep the ring and never outlive the borrowed operand.
 
 The shared gadget-product and GLWE external-product algorithms need partial
 views of DFT limbs. They require `Backend::DFT_LIMBS_CONTIGUOUS = true`. A backend

@@ -13,6 +13,8 @@ documentation = "https://docs.rs/poulpy-gpu-portable"
 doctest = false
 
 [features]
+# Expose per-thread launch statistics for external tests.
+test-utils = []
 # One feature per CubeCL runtime; each exposes its backend type.
 enable-cuda = ["cubecl/cuda"]
 enable-hip = ["cubecl/hip"]

@@ -85,11 +85,14 @@ pub unsafe trait CKKSFoldImpl<R: Ring>: Backend {
         H: GetAutomorphismKey<Self, Standard>;
 }
 
-/// Selects the reference fold layout and fold scratch query, which serve inputs of either ring.
-#[macro_export]
-macro_rules! impl_ckks_fold_layout_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSFoldLayoutImpl for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference fold layout and fold scratch query, which serve inputs of either ring.
+    impl_ckks_fold_layout_reference_full []
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSFoldLayoutImpl for $be
+        where
+            ::poulpy_hal::layouts::Module<$be>: $crate::reference::fold::CKKSFoldLayoutReference<$be>,
+        {
             fn ckks_fold_layout<C>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 degree: ::poulpy_core::layouts::Degree,
@@ -121,16 +124,15 @@ macro_rules! impl_ckks_fold_layout_reference_full {
     };
 }
 
-/// Selects the reference fold into standard ciphertexts and unfold back: `($be)` for both input rings,
-/// `($be, $ring)` for one, beside a hand-written fold of the other.
-#[macro_export]
-macro_rules! impl_ckks_fold_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_fold_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_fold_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSFoldImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference fold into standard ciphertexts and unfold back: `($be)` for both input rings,
+    /// `($be, $ring)` for one, beside a hand-written fold of the other.
+    crate::impl_ckks_fold_reference_full<Rg> []
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSFoldImpl<$ring> for $be
+        where
+            ::poulpy_hal::layouts::Module<$be>: $crate::reference::fold::CKKSFoldReference<$be, $ring>,
+        {
             fn ckks_fold_count(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 degree: ::poulpy_core::layouts::Degree,
@@ -185,6 +187,3 @@ macro_rules! impl_ckks_fold_reference_full {
         }
     };
 }
-
-pub use crate::impl_ckks_fold_layout_reference_full;
-pub use crate::impl_ckks_fold_reference_full;
