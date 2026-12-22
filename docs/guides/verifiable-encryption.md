@@ -770,6 +770,11 @@ Declare the inputs and their roles after `begin`, run the computation on a `Modu
 Call `end` for the circuit or `end_with_replay` for the circuit and a `ReplayPlan`.
 Prepare the plan against that circuit, allocate a trace on the numeric module and replay the same computation.
 The symbolic run determines which columns to capture. Only the numeric run supplies their values.
+The [key switch example](../../backends/poulpy-vhe-tracer/examples/trace_key_switch.rs) follows these steps:
+
+```sh
+cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
+```
 
 Enable `enable-core` for core operations, `enable-ckks` for deterministic CKKS evaluation, or `enable-bin-fhe` for blind rotation.
 Both scheme features include `enable-core`. Use `end_chain` for computations with coefficient maps between rings.

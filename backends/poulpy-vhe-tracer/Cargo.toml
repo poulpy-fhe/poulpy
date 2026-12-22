@@ -33,3 +33,9 @@ poulpy-vhe-oracle = {workspace = true}
 
 [lib]
 doctest = false
+
+[[example]]
+name = "trace_key_switch"
+required-features = ["enable-core"]
+# Runs the example under `cargo test`.
+test = true

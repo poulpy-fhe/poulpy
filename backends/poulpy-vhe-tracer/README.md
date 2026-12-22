@@ -48,6 +48,11 @@ The third argument to `prepare` lists manually supplied intermediate values. The
 For a run with logical accumulators at offset zero, `end` returns the circuit and a simpler `Traced::rounds` schedule. Each wide normalization names the product slot it writes, or `None` when it writes no product. Pass this schedule to `poulpy_vhe::capture::trace_run`. Shifted accumulators require a replay plan.
 
 The `enable-core` feature registers the reference implementations of `poulpy-core` so you can trace core operations directly.
+The [key switch example](examples/trace_key_switch.rs) derives a circuit and replays it on two ciphertexts:
+
+```sh
+cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
+```
 
 ## Limits
 
@@ -79,6 +84,7 @@ Use `end_chain` for switches to a smaller degree, invariant embeddings and relat
 It returns checked blocks, the ordered replay schedule and the block-local address of each declared operand.
 Its circuits list no masks: the verifier binds each uniform column it regenerates with `bind_encodings`.
 See the [mixed-ring replay instructions](../../poulpy-vhe/README.md#mixed-ring-replay) for allocation, refill and verifier bindings. The transparent oracle exercises mixed chains in tests.
+The [bootstrap tests](src/tests/proven/ckks/bootstrap.rs) trace whole bootstraps at a small degree, one of them across both rings.
 
 Encoded plaintexts use the integer columns of the public encoder.
 CKKS setup explicitly declares fixed diagonals and other program constants, and ordinary encoders declare plaintexts.

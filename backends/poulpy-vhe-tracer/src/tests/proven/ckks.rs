@@ -48,6 +48,8 @@ use poulpy_vhe::{
 
 use super::*;
 
+mod bootstrap;
+
 fn arithmetic<B, R>(module: &Module<B>, a: &Cipher<R>, b: &Cipher<R>) -> Vec<Cipher<R>>
 where
     B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,

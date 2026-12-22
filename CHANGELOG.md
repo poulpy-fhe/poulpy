@@ -209,7 +209,7 @@
 
 ### `poulpy-vhe-tracer`
 
-- Add an unpublished symbolic HAL backend. `end_with_replay` returns the circuit and capture schedule for a numeric run. `end_chain` separates blocks at coefficient maps.
+- Add an unpublished symbolic HAL backend. `end_with_replay` returns the circuit and capture schedule for a numeric run. `end_chain` separates blocks at coefficient maps. The [key switch example](backends/poulpy-vhe-tracer/examples/trace_key_switch.rs) derives a circuit and replays it.
 - Enable core, CKKS and binary FHE operations with `enable-core`, `enable-ckks` and `enable-bin-fhe`.
 - A copy takes a window of coefficients when the symbols keep it exact. The tracer refuses the others, so LWE conversions follow the [limits](backends/poulpy-vhe-tracer/README.md#limits) of its README.
 
