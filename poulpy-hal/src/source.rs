@@ -3,6 +3,7 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use rand_core::{Infallible, Rng, TryRng};
 
 use crate::{
+    api::ModuleSource,
     prng::{PRNG, PRNGId},
     wipe_bytes,
 };
@@ -11,6 +12,29 @@ use crate::{
 /// of an IEEE-754 `f64`. Used as the denominator when converting a random
 /// `u64` to a uniformly distributed floating-point value in `[0, 1)`.
 const MAXF64: f64 = 9007199254740992.0;
+
+#[inline]
+fn unit_f64(word: u64) -> f64 {
+    ((word << 11 >> 11) as f64) / MAXF64
+}
+
+/// Reproducible, public dithering thresholds in `[0, 1)` for host rounding.
+/// Row `r` is ChaCha8 stream zero, whatever the PRNGs of `module`, of the seed holding `r` in its first eight bytes,
+/// little-endian, and zeros in the rest.
+/// Each threshold takes the low 53 bits of the next little-endian 64-bit word divided by `2^53`.
+///
+/// These rows are fixed numerical constants generated on demand. They provide no entropy and must never
+/// be used for keys, masks, noise or any other operation requiring a fresh sample.
+///
+/// # Panics
+///
+/// If the backend of `module` cannot open a ChaCha8 source.
+pub fn rounding_thresholds_host<M: ModuleSource + ?Sized>(module: &M, row: u64) -> impl FnMut() -> f64 + use<M> {
+    let mut seed = [0; 32];
+    seed[..8].copy_from_slice(&row.to_le_bytes());
+    let mut stream = module.source_under(PRNGId::ChaCha8, seed);
+    move || unit_f64(stream.next_u64())
+}
 
 /// The 32-byte seed of a private value: a secret key, encryption randomness or noise.
 ///
@@ -159,7 +183,7 @@ impl Source {
     #[inline(always)]
     pub fn next_f64(&mut self, min: f64, max: f64) -> f64 {
         assert!(min <= max, "next_f64: min ({min}) > max ({max})");
-        min + ((self.next_u64() << 11 >> 11) as f64) / MAXF64 * (max - min)
+        min + unit_f64(self.next_u64()) * (max - min)
     }
 
     /// Returns a uniformly distributed `i32` (bit-reinterpretation of a random `u32`).
@@ -216,6 +240,30 @@ mod tests {
     use std::mem::ManuallyDrop;
 
     use super::*;
+
+    #[test]
+    fn public_rounding_thresholds_follow_the_specified_words() {
+        struct Sources;
+        impl ModuleSource for Sources {
+            fn source(&self, _: [u8; 32]) -> Source {
+                panic!("the thresholds do not depend on the default PRNG")
+            }
+            fn source_under(&self, prng: PRNGId, seed: [u8; 32]) -> Source {
+                assert_eq!(prng, PRNGId::ChaCha8);
+                crate::prng::testing::source(seed)
+            }
+        }
+        for row in [1u64, 64, 1 << 40] {
+            let mut seed = [0; 32];
+            seed[..8].copy_from_slice(&row.to_le_bytes());
+            let mut reference = crate::prng::testing::source(seed);
+            let mut next = rounding_thresholds_host(&Sources, row);
+            for _ in 0..257 {
+                let fraction = reference.next_u64() & ((1 << 53) - 1);
+                assert_eq!(next(), fraction as f64 / (1u64 << 53) as f64);
+            }
+        }
+    }
 
     #[test]
     fn a_dropped_private_seed_holds_zeroes() {
