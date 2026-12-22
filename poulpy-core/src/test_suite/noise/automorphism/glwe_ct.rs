@@ -1,6 +1,9 @@
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphismAssign, VecZnxFillUniformSource},
-    layouts::{Module, Ring, ScratchOwned},
+    api::{
+        ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphismAssign, VecZnxAutomorphismAssignTmpBytes,
+        VecZnxFillUniformSource,
+    },
+    layouts::{Module, Ring, ScratchOwned, ZnxView, ZnxViewMut},
     source::Source,
     test_suite::TestParams,
     test_suite::vec_znx_backend_mut,
@@ -11,12 +14,12 @@ use crate::layouts::prepared::GLWEAutomorphismKeyPreparedToBackendRef;
 use crate::test_suite::noise::{assert_refuses_uncovered_input, glwe_noise_checked};
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENoise, GLWENormalize,
+    GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENegate, GLWENoise, GLWENormalize,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
         GGLWEInfos, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout,
-        GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, LWEInfos, TorusPrecision,
+        GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, GLWEToBackendMut, LWEInfos, TorusPrecision,
         prepared::{GLWEAutomorphismKeyPrepared, GLWESecretPrepared},
     },
     noise::GGLWENoiseModel,
@@ -171,6 +174,179 @@ where
             assert_refuses_uncovered_input("glwe_automorphism took an input one bit past its key", || {
                 module.glwe_automorphism(&mut ct_out, &wide, &autokey_prepared.to_backend_ref(), &mut scratch.borrow())
             });
+        }
+    }
+}
+
+/// The six accumulating automorphisms decrypt to `phi(m) + m`, `phi(m) - m` or `m - phi(m)`, for `m` the phase of the
+/// operand, within the noise of one key switch: at the radix of the key and at another, on a fresh ciphertext and on its
+/// negation, whose digits include `+2^(base2k - 1)`.
+pub fn test_glwe_automorphism_accumulate<BE: crate::test_suite::noise::TestBackend<Rg>, Rg: Ring>(
+    params: &TestParams,
+    module: &Module<BE>,
+) where
+    BE::OwnedBuf: poulpy_hal::layouts::HostDataMut,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    Module<BE>: GLWEEncryptSk<BE, Rg>
+        + GLWESecretPreparedFactory<BE, Rg>
+        + VecZnxFillUniformSource<BE, Rg>
+        + GLWEDecrypt<BE, Rg>
+        + GLWEAutomorphism<BE, Rg>
+        + GLWEAutomorphismKeyEncryptSk<BE, Rg>
+        + GLWEAutomorphismKeyPreparedFactory<BE, Rg>
+        + GLWENoise<BE, Rg>
+        + GLWENegate<BE, Rg>
+        + VecZnxAutomorphismAssign<BE, Rg>
+        + GLWENormalize<BE, Rg>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let key_base2k: usize = params.base2k;
+    let n: usize = module.n();
+    for (rank, dsize, in_base2k, p) in itertools::iproduct!(1_usize..3, 1_usize..3, [key_base2k, key_base2k - 1], [-5i64, 5]) {
+        let k_in: usize = 3 * in_base2k + 1;
+        let in_infos = GLWELayout {
+            n: n.into(),
+            base2k: in_base2k.into(),
+            k: k_in.into(),
+            rank: rank.into(),
+        };
+        let out_infos = GLWELayout {
+            k: (k_in + key_base2k * dsize).into(),
+            ..in_infos
+        };
+        let key_infos = GLWEAutomorphismKeyLayout {
+            n: n.into(),
+            base2k: key_base2k.into(),
+            dnum: k_in.div_ceil(key_base2k * dsize).into(),
+            k_aux: (dsize * key_base2k + module.log_n()).into(),
+            rank: rank.into(),
+            k_digit: crate::layouts::k_digit_of(key_base2k, dsize),
+        };
+
+        let mut source_xs: Source = module.source([1u8; 32]);
+        let mut source_xe: Source = module.source([2u8; 32]);
+        let mut source_xa: Source = module.source([3u8; 32]);
+        let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
+            module
+                .glwe_automorphism_key_encrypt_sk_tmp_bytes(&key_infos)
+                .max(module.glwe_automorphism_key_prepare_tmp_bytes(&key_infos))
+                .max(module.glwe_encrypt_sk_tmp_bytes(&in_infos))
+                .max(module.glwe_decrypt_tmp_bytes(&in_infos))
+                .max(module.vec_znx_automorphism_assign_tmp_bytes())
+                .max(module.glwe_normalize_tmp_bytes())
+                .max(module.glwe_noise_tmp_bytes(&out_infos)),
+        );
+
+        let mut sk: GLWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_secret_alloc_from_infos(&in_infos);
+        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source_xs);
+        let mut sk_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc_from_infos(&sk);
+        module.glwe_secret_prepare(&mut sk_prepared, &sk);
+
+        let mut key: GLWEAutomorphismKey<BE::OwnedBuf, BE::ZnxWord, Rg> =
+            module.glwe_automorphism_key_alloc_from_infos(&key_infos);
+        module.glwe_automorphism_key_encrypt_sk(
+            &mut key,
+            p,
+            &sk,
+            &mut source_xe,
+            &mut source_xa,
+            &mut crate::test_suite::noise::scratch_host_arena(&mut scratch),
+        );
+        let mut key_prepared: GLWEAutomorphismKeyPrepared<BE::OwnedBuf, BE, Rg> =
+            module.glwe_automorphism_key_prepared_alloc_from_infos(&key_infos);
+        module.glwe_automorphism_key_prepare(&mut key_prepared, &key, &mut scratch.borrow());
+        let key_ref = &key_prepared.to_backend_ref();
+
+        let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&in_infos);
+        module.vec_znx_fill_uniform_source(
+            in_base2k,
+            k_in,
+            &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
+            0,
+            &mut source_xa,
+        );
+        let mut fresh: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&in_infos);
+        module.glwe_encrypt_sk(
+            &mut fresh,
+            &pt,
+            &sk_prepared,
+            &mut source_xe,
+            &mut source_xa,
+            &mut scratch.borrow(),
+        );
+        let mut negated: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&in_infos);
+        module.glwe_negate(&mut negated, &fresh);
+        let half = 1i64 << (in_base2k - 1);
+        assert!(
+            negated.is_canonical() && (0..negated.data.size()).any(|limb| negated.data.at(1, limb).contains(&half)),
+            "the negation holds no digit 2^(base2k - 1)"
+        );
+
+        for (input, a) in [("fresh", &fresh), ("negated", &negated)] {
+            // The phase of `a`, exact at its precision, and its automorphism.
+            module.glwe_decrypt(a, &mut pt, &sk_prepared, &mut scratch.borrow());
+            let mut pt_phi: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&in_infos);
+            for limb in 0..pt.data.size() {
+                pt_phi.data.at_mut(0, limb).copy_from_slice(pt.data.at(0, limb));
+            }
+            module.vec_znx_automorphism_assign(
+                p,
+                &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_phi.data),
+                0,
+                &mut scratch.borrow(),
+            );
+
+            // The result decrypts to `sign_a * m + sign_phi * phi(m)`.
+            macro_rules! check {
+                ($method:ident, $assign:tt, $sign_a:expr, $sign_phi:expr) => {{
+                    let res_infos = if $assign { in_infos } else { out_infos };
+                    let mut res: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&res_infos);
+                    let bytes = module.glwe_automorphism_tmp_bytes(&res_infos, &in_infos, &key_infos);
+                    check!(@call $method, $assign, res, bytes);
+
+                    let mut sum: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&in_infos);
+                    for limb in 0..sum.data.size() {
+                        let terms = pt.data.at(0, limb).iter().zip(pt_phi.data.at(0, limb));
+                        let digits = sum.data.at_mut(0, limb).iter_mut().zip(terms);
+                        digits.for_each(|(x, (m, phi))| *x = $sign_a * m + $sign_phi * phi);
+                    }
+                    let mut want: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&res_infos);
+                    module.glwe_normalize(&mut want, &sum, &mut scratch.borrow());
+
+                    let var_key = DEFAULT_SIGMA_XE * DEFAULT_SIGMA_XE;
+                    let var_switch = key_infos.var_noise_keyswitch(&res_infos, &in_infos, 0.5, 0.5, 0.0, var_key, var_key);
+                    // The final rounding of each column, that of the mask folded by the secret.
+                    let var_round = (1.0 + (rank * n) as f64 * 0.5) / 12.0 * (-2.0 * res_infos.k.as_usize() as f64).exp2();
+                    let noise_max = 0.5 * (var_switch + var_round).log2() + 1.0;
+                    let noise_have = glwe_noise_checked(module, &res, &want, &sk_prepared, &mut scratch.borrow())
+                        .std()
+                        .log2();
+                    assert!(
+                        noise_have <= noise_max,
+                        "{} of a {input} ciphertext: rank={rank} dsize={dsize} in_base2k={in_base2k} p={p}: noise_have {noise_have} > noise_max {noise_max}",
+                        stringify!($method)
+                    );
+                }};
+                (@call $method:ident, false, $res:ident, $bytes:ident) => {
+                    module.$method(&mut $res, a, key_ref, &mut poisoned_scratch::<BE>($bytes).borrow())
+                };
+                (@call $method:ident, true, $res:ident, $bytes:ident) => {
+                    for col in 0..rank + 1 {
+                        for limb in 0..a.data.size() {
+                            $res.data.at_mut(col, limb).copy_from_slice(a.data.at(col, limb));
+                        }
+                    }
+                    GLWEToBackendMut::<BE, Rg>::set_canonical(&mut $res, a.is_canonical());
+                    module.$method(&mut $res, key_ref, &mut poisoned_scratch::<BE>($bytes).borrow())
+                };
+            }
+            check!(glwe_automorphism_add, false, 1, 1);
+            check!(glwe_automorphism_sub, false, -1, 1);
+            check!(glwe_automorphism_sub_negate, false, 1, -1);
+            check!(glwe_automorphism_add_assign, true, 1, 1);
+            check!(glwe_automorphism_sub_assign, true, -1, 1);
+            check!(glwe_automorphism_sub_negate_assign, true, 1, -1);
         }
     }
 }
