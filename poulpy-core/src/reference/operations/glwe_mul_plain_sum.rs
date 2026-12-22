@@ -3,9 +3,9 @@
 use poulpy_hal::{
     api::{
         CnvOps, ModuleN, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft, VecZnxAddAssign,
-        VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftAddAssign, VecZnxDftBytesOf, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VecZnxNormalize, VecZnxNormalizeTmpBytes,
-        VecZnxRsh, VecZnxRshTmpBytes,
+        VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxCopy, VecZnxDftAddAssign, VecZnxDftBytesOf,
+        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VecZnxNormalize,
+        VecZnxNormalizeTmpBytes, VecZnxRsh, VecZnxRshTmpBytes,
     },
     layouts::{
         Backend, CnvDftAccTerm, CnvPVecLToBackendRef, CnvPVecRToBackendRef, Module, Ring, ScratchArena, Standard,
@@ -116,6 +116,7 @@ where
         + VecZnxNormalize<BE, Rg>
         + VecZnxNormalizeTmpBytes
         + VecZnxAddAssign<BE, Rg>
+        + VecZnxCopy<BE, Rg>
         + VecZnxRsh<BE, Rg>
         + VecZnxRshTmpBytes,
 {
@@ -242,6 +243,7 @@ where
         let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, base2k);
         // Limbs past the product are zero, and the fused inverse transform reads only as many limbs of its addend.
         let res_dft_size = (a_size + b_size - cnv_offset_hi).max(res.size() + 1);
+        let canonical = res.is_canonical();
         let mut terms = Vec::with_capacity(a.len());
         for col in 0..cols {
             column_terms(&mut terms, col, a, b, galois);
@@ -255,15 +257,20 @@ where
                     let res_backend = res.to_backend_mut();
                     let res_data = vec_znx_backend_ref_from_mut::<BE, Rg>(&res_backend.data);
                     let bits = cnv_offset_lo as usize;
-                    self.vec_znx_rsh(
-                        base2k,
-                        bits,
-                        &mut addend.to_backend_mut(),
-                        0,
-                        &res_data,
-                        col,
-                        &mut scratch_2.borrow(),
-                    );
+                    // No bit to shift out, and no digit past the addend: `res` as it is.
+                    if bits == 0 && (canonical || res_data.size() <= addend.size()) {
+                        self.vec_znx_copy(&mut addend.to_backend_mut(), 0, &res_data, col);
+                    } else {
+                        self.vec_znx_rsh(
+                            base2k,
+                            bits,
+                            &mut addend.to_backend_mut(),
+                            0,
+                            &res_data,
+                            col,
+                            &mut scratch_2.borrow(),
+                        );
+                    }
                 }
                 let mut res_backend = res.to_backend_mut();
                 self.vec_znx_idft_normalize(

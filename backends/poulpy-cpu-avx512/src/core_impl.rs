@@ -44,9 +44,8 @@ use poulpy_hal::layouts::{VecZnxDftBackendRef, VmpPMatBackendRef};
 use poulpy_hal::{
     api::{
         CnvOps, CnvPVecBytesOf, ModuleN, ScratchArenaTakeCnvPVecL, ScratchArenaTakeCnvPVecR, ScratchArenaTakeVecZnxBig,
-        ScratchArenaTakeVecZnxDft, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxCopy,
-        VecZnxDftBytesOf, VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
-        VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxSubAssign,
+        ScratchArenaTakeVecZnxDft, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftBytesOf,
+        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
     },
     layouts::{
         Backend, CnvPVecLBackendRef, CnvPVecLToBackendRef, CnvPVecRBackendRef, CnvPVecRToBackendRef, ConjugateInvariant, Module,
@@ -330,11 +329,10 @@ fn rank_one_tensor_work_bytes<BE: RankOneTensorDft<Rg>, Rg: Ring>(
     b_size: usize,
 ) -> usize
 where
-    Module<BE>:
-        VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes + VecZnxNormalizeTmpBytes,
+    Module<BE>: VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes,
 {
     let kernel = BE::rank_one_tensor_dft_tmp_bytes(dft_size, a_size, b_size);
-    let finish = BE::tensor_finish_tmp_bytes(module, n, dft_size).max(module.vec_znx_normalize_tmp_bytes());
+    let finish = BE::tensor_finish_tmp_bytes(module, n, dft_size);
     module.vec_znx_dft_bytes_of(n, 2, dft_size) + module.vec_znx_dft_bytes_of(n, 1, dft_size) + kernel.max(finish)
 }
 
@@ -348,7 +346,6 @@ where
         + VecZnxBigBytesOf
         + VecZnxBigNormalizeTmpBytes
         + VecZnxIdftApplyTmpBytes
-        + VecZnxNormalizeTmpBytes
         + GLWENormalize<BE, Rg>,
     R: GLWEInfos,
     A: GLWEInfos,
@@ -383,8 +380,7 @@ fn rank_one_tensor_prepared_tmp_bytes<BE, R, Rg: Ring>(
 ) -> usize
 where
     BE: RankOneTensorDft<Rg>,
-    Module<BE>:
-        VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes + VecZnxNormalizeTmpBytes,
+    Module<BE>: VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes,
     R: GLWEInfos,
 {
     let n = res.n().as_usize();
@@ -418,7 +414,6 @@ where
         + VecZnxBigBytesOf
         + VecZnxBigNormalizeTmpBytes
         + VecZnxIdftApplyTmpBytes
-        + VecZnxNormalizeTmpBytes
         + GLWENormalize<BE, Rg>,
     R: GLWEInfos,
     A: GLWEInfos,
@@ -461,17 +456,13 @@ fn rank_one_tensor_finish<BE, R, AP, BP, Rg: Ring>(
         + VecZnxIdftApply<BE, Rg>
         + VecZnxIdftApplyTmpBytes
         + VecZnxBigNormalize<BE, Rg>
-        + VecZnxBigNormalizeTmpBytes
-        + VecZnxCopy<BE, Rg>
-        + VecZnxSubAssign<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
-        + VecZnxNormalizeTmpBytes,
+        + VecZnxBigNormalizeTmpBytes,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
     AP: CnvPVecLToBackendRef<BE, Rg>,
     BP: CnvPVecRToBackendRef<BE, Rg>,
 {
     let res_base2k = res.base2k().as_usize();
-    let full_k = res.size() * res_base2k;
+    let res_k = res.k().as_usize();
     let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, in_base2k);
     let n: usize = res.n().as_usize();
     let dft_size = normalize_input_limb_bound_guarded(
@@ -500,7 +491,7 @@ fn rank_one_tensor_finish<BE, R, AP, BP, Rg: Ring>(
             module,
             res.to_backend_mut().data_mut(),
             res_base2k,
-            full_k,
+            res_k,
             cnv_offset_lo,
             res_col,
             &mut diag.to_backend_mut(),
@@ -513,7 +504,7 @@ fn rank_one_tensor_finish<BE, R, AP, BP, Rg: Ring>(
         module,
         res.to_backend_mut().data_mut(),
         res_base2k,
-        full_k,
+        res_k,
         cnv_offset_lo,
         1,
         &mut cross.to_backend_mut(),
@@ -521,23 +512,6 @@ fn rank_one_tensor_finish<BE, R, AP, BP, Rg: Ring>(
         in_base2k,
         &mut work,
     );
-    rank_one_tensor_round(module, res, &mut work);
-}
-
-/// Rounds the tensor, whose columns arrive finished at the precision of its limbs, to `res.k()` where that drops bits.
-fn rank_one_tensor_round<BE, R, Rg: Ring>(module: &Module<BE>, res: &mut R, scratch: &mut ScratchArena<'_, BE>)
-where
-    BE: Backend,
-    Module<BE>: VecZnxNormalizeAssign<BE, Rg>,
-    R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
-{
-    let base2k = res.base2k().as_usize();
-    let k = res.k().as_usize();
-    if k < res.size() * base2k {
-        for col in 0..3 {
-            module.vec_znx_normalize_assign(base2k, k, 0, res.to_backend_mut().data_mut(), col, scratch);
-        }
-    }
 }
 
 fn rank_one_tensor_apply<BE, R, A, B, Rg: Ring>(
@@ -558,10 +532,6 @@ fn rank_one_tensor_apply<BE, R, A, B, Rg: Ring>(
         + VecZnxIdftApplyTmpBytes
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
-        + VecZnxCopy<BE, Rg>
-        + VecZnxSubAssign<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
-        + VecZnxNormalizeTmpBytes
         + GLWENormalize<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
     A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
@@ -629,11 +599,7 @@ fn rank_one_tensor_apply_prepared<BE, R, AP, BP, Rg: Ring>(
         + VecZnxIdftApply<BE, Rg>
         + VecZnxIdftApplyTmpBytes
         + VecZnxBigNormalize<BE, Rg>
-        + VecZnxBigNormalizeTmpBytes
-        + VecZnxCopy<BE, Rg>
-        + VecZnxSubAssign<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
-        + VecZnxNormalizeTmpBytes,
+        + VecZnxBigNormalizeTmpBytes,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
     AP: CnvPVecLToBackendRef<BE, Rg>,
     BP: CnvPVecRToBackendRef<BE, Rg>,
@@ -669,10 +635,6 @@ fn rank_one_tensor_square<BE, R, A, Rg: Ring>(
         + VecZnxIdftApplyTmpBytes
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
-        + VecZnxCopy<BE, Rg>
-        + VecZnxSubAssign<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
-        + VecZnxNormalizeTmpBytes
         + GLWENormalize<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
     A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
@@ -1537,7 +1499,7 @@ fn ifma_prepared_tensor<R, A, BP>(
             )
     );
     let result_base = res.base2k().as_usize();
-    let full_k = res.size() * result_base;
+    let res_k = res.k().as_usize();
     let (mut normalized, mut work) = scratch.borrow().take_glwe_scratch(a);
     let a = if a.is_canonical() {
         a.to_backend_ref()
@@ -1595,7 +1557,7 @@ fn ifma_prepared_tensor<R, A, BP>(
             module,
             res.to_backend_mut().data_mut(),
             result_base,
-            full_k,
+            res_k,
             low,
             output,
             &mut diag.to_backend_mut(),
@@ -1608,7 +1570,7 @@ fn ifma_prepared_tensor<R, A, BP>(
         module,
         res.to_backend_mut().data_mut(),
         result_base,
-        full_k,
+        res_k,
         low,
         1,
         &mut cross.to_backend_mut(),
@@ -1616,7 +1578,6 @@ fn ifma_prepared_tensor<R, A, BP>(
         base,
         &mut work,
     );
-    rank_one_tensor_round(module, res, &mut work);
 }
 
 #[cfg(all(test, feature = "enable-ifma"))]

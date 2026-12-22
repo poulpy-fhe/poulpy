@@ -478,7 +478,6 @@ mod packing {
                 module.glwe_rsh_assign(1, &mut tmp_b, &mut scratch_1);
                 module.glwe_add_assign(a, b);
                 module.glwe_rsh_assign(1, a, &mut scratch_1);
-                module.glwe_normalize_assign(&mut tmp_b, &mut scratch_1);
                 let key = keys
                     .get_automorphism_key(p, tmp_b.k())
                     .unwrap_or_else(|e| panic!("pack rotation {p}: {e}"));

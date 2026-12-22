@@ -11,9 +11,9 @@ use poulpy_hal::{
         VecZnxNormalize, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxZero,
     },
     layouts::{
-        Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendRef, VecZnxBigToBackendRef, VecZnxDftBackendRef,
-        VecZnxDftToBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, ZnxInfos, vec_znx_backend_mut_from_mut,
-        vec_znx_backend_ref_from_ref,
+        Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigToBackendRef,
+        VecZnxDftBackendRef, VecZnxDftToBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, ZnxInfos,
+        vec_znx_backend_mut_from_mut, vec_znx_backend_ref_from_ref,
     },
 };
 
@@ -400,7 +400,7 @@ where
             .vec_znx_idft_apply_tmp_bytes()
             .max(module.vec_znx_big_normalize_tmp_bytes());
     let lvl_1: usize = lvl_1_res_dft + lvl_1_gglwe_prod.max(lvl_1_big);
-    // Each mask column is normalized at the key radix, then laid out as the gadget operand.
+    // Each mask column is normalized at the key radix if it differs, then laid out as the gadget operand.
     let lvl_2: usize = module.vec_znx_normalize_tmp_bytes().max(layout);
 
     lvl_0 + lvl_1.max(lvl_2)
@@ -426,6 +426,7 @@ pub fn ggsw_expand_rows_assign_reference<BE, M, R, Rg: Ring>(
         + VecZnxDftApply<BE, Rg>
         + VecZnxDftZero<BE, Rg>
         + VecZnxIdftApply<BE, Rg>
+        + VecZnxCopy<BE, Rg>
         + VecZnxNormalize<BE, Rg>
         + VecZnxGadgetDecompose<BE, Rg>
         + VecZnxGadgetDecomposeTmpBytes,
@@ -465,43 +466,49 @@ pub fn ggsw_expand_rows_assign_reference<BE, M, R, Rg: Ring>(
             {
                 let glwe_mi_1: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(row, 0);
 
-                for i in 0..cols - 1 {
+                // A GGSW is canonical: only a change of radix rebuilds its limbs.
+                let same_radix = res_base2k == tsk_base2k;
+                let at_key_radix = |a_0: &mut VecZnxBackendMut<'_, BE, Rg>, col: usize, scratch: &mut ScratchArena<'_, BE>| {
                     module.vec_znx_normalize(
-                        &mut a_0,
+                        a_0,
                         tsk_base2k,
                         res_backend.k().as_usize(),
                         0,
                         0,
                         &glwe_mi_1.data,
                         res_base2k,
-                        i + 1,
-                        &mut scratch_2.borrow(),
+                        col,
+                        scratch,
                     );
-                    let a_0_ref: VecZnxBackendRef<'_, BE, Rg> = a_0.to_backend_ref();
-                    gglwe_gadget_dft_apply(
-                        module,
-                        &mut a_dft,
-                        i,
-                        &a_0_ref,
-                        0,
-                        tsk.base2k(),
-                        k_digit,
-                        dnum,
-                        res_backend.k(),
-                        &mut scratch_2.borrow(),
-                    );
+                };
+                let mut lay_out =
+                    |i: usize, mask: &VecZnxBackendRef<'_, BE, Rg>, col: usize, scratch: &mut ScratchArena<'_, BE>| {
+                        gglwe_gadget_dft_apply(
+                            module,
+                            &mut a_dft,
+                            i,
+                            mask,
+                            col,
+                            tsk.base2k(),
+                            k_digit,
+                            dnum,
+                            res_backend.k(),
+                            scratch,
+                        );
+                    };
+                for i in 0..cols - 1 {
+                    if same_radix {
+                        lay_out(i, &glwe_mi_1.data, i + 1, &mut scratch_2.borrow());
+                    } else {
+                        at_key_radix(&mut a_0, i + 1, &mut scratch_2.borrow());
+                        lay_out(i, &a_0.to_backend_ref(), 0, &mut scratch_2.borrow());
+                    }
                 }
-                module.vec_znx_normalize(
-                    &mut a_0,
-                    tsk_base2k,
-                    res_backend.k().as_usize(),
-                    0,
-                    0,
-                    &glwe_mi_1.data,
-                    res_base2k,
-                    0,
-                    &mut scratch_2.borrow(),
-                );
+                if same_radix {
+                    module.vec_znx_copy(&mut a_0, 0, &glwe_mi_1.data, 0);
+                } else {
+                    at_key_radix(&mut a_0, 0, &mut scratch_2.borrow());
+                }
             }
 
             let a_0_ref: VecZnxBackendRef<'_, BE, Rg> = a_0.to_backend_ref();
@@ -738,6 +745,7 @@ where
         + VecZnxDftApply<BE, Rg>
         + VecZnxDftZero<BE, Rg>
         + VecZnxIdftApply<BE, Rg>
+        + VecZnxCopy<BE, Rg>
         + VecZnxNormalize<BE, Rg>,
 {
     fn ggsw_expand_rows_assign_tmp_bytes_reference<R, A>(&self, res_infos: &R, tsk_infos: &A) -> usize

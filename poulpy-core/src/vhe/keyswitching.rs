@@ -18,7 +18,7 @@
 //! reference normalizes, limb for limb.
 //!
 //! What `body` and `m[j]` are is what the reference computes before the product, each step one node writing internal
-//! values:
+//! values. A run skips a step that would change no digit, and its value is then the one the step reads:
 //!
 //! ```text
 //! conv[c]   = canon(a[c])                      at the radix of the key, 0 <= c <= r_in
