@@ -1,9 +1,52 @@
-use super::*;
-use poulpy_ckks::layouts::CKKSCiphertextAlloc;
-use poulpy_core::layouts::LWEInfos;
-use poulpy_hal::layouts::{ConjugateInvariant, Ring, ToOwnedDeep};
+use std::{
+    collections::{BTreeSet, HashMap},
+    convert::Infallible,
+};
 
 use ckks_fixtures::{Cipher, included, lazy_digits, product_layouts, shaped, traced_input, traced_inputs};
+use poulpy_ckks::{
+    CKKSCompositionError, CKKSError, CKKSModuleInfos, CKKSResult, CoeffsMeta, Scale, SetGLWEPlaintextInfos, SlotLayout,
+    SlotsKind,
+    api::{
+        CKKSCIRingMapOps, CKKSDotProductOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncryptOps,
+        CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSRightOperandPreparedFactory, *,
+    },
+    layouts::{
+        BootstrappingKeySet, BootstrappingKeysLayout, CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferBackendMut,
+        CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSFoldKeysLayout, CKKSPlaintextAlloc,
+        CKKSPlaintextOwned, DFTMatrix, DFTOutputFormat, DFTPlan, Decode, DftDirection, Encode, EncodedLut, EvalMod, EvalModPlan,
+        EvalModType, PaCoContext, PolynomialApproximation, ReplicatedConversionPrepared, Standard as DftStandard,
+        ckks_eval_mod_compile,
+    },
+    oep::{CKKSCopyImpl, CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl},
+    polynomial::{Polynomial, SplitStrategy},
+    reference::paco::{paco_branch_encodings, paco_branch_encodings_tmp_bytes},
+    shaping::ShapingUnit,
+};
+use poulpy_core::{
+    GLWEDiagonalProd, GetDistributionMut,
+    api::{GLWEAutomorphismKeyPreparedFactory, GLWECIKeyPreparedFactory, GLWETensorKeyPreparedFactory},
+    layouts::{
+        GGLWEToBackendMut, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWECIEmbedKey, GLWECIEmbedKeyAlloc, GLWECITraceKey,
+        GLWECITraceKeyAlloc, GLWEInfos, GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWETensorKeyAlloc, LWEInfos,
+        SetGaloisElement, SetK,
+        prepared::{GLWEAutomorphismKeyPrepared, GLWETensorKeyPrepared},
+    },
+    oep::GLWERotateImpl,
+};
+use poulpy_hal::{
+    layouts::{
+        ConjugateInvariant, EncodedRole, HostBytesBackend, MatZnxBackendMut, Ring, ScalarZnxAsVecZnxBackendMut, ToOwnedDeep,
+        VecZnxBackendMut,
+    },
+    sampling::Distribution,
+};
+use poulpy_vhe::{
+    ByRing, ChainBindings,
+    capture::{ColumnEvent, ReplayEvent, capture_ring},
+};
+
+use super::*;
 
 fn arithmetic<B, R>(module: &Module<B>, a: &Cipher<R>, b: &Cipher<R>) -> Vec<Cipher<R>>
 where
@@ -47,11 +90,10 @@ where
 fn public_polynomial<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
     m: &Module<B>,
     n: usize,
-) -> poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>
+) -> CKKSPlaintextOwned<B, R>
 where
-    Module<B>: poulpy_ckks::api::CKKSEncodingOps<B, f64, R>,
+    Module<B>: CKKSEncodingOps<B, f64, R>,
 {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos, api::CKKSEncodingHostOps, layouts::CKKSPlaintextAlloc};
     let mut pt = m.ckks_plaintext_alloc::<R>(n.into(), 8usize.into(), 7usize.into());
     pt.set_scale(Scale::Log(2));
     let coeffs = (0..n).map(|i| (i % 5) as f64 * 0.25 - 0.5).collect::<Vec<_>>();
@@ -69,7 +111,7 @@ fn plaintext_products<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>
     b: &Cipher<R>,
 ) -> Vec<Cipher<R>>
 where
-    Module<B>: poulpy_ckks::api::CKKSEncodingOps<B, f64, R> + poulpy_ckks::api::CKKSMulOps<B, R>,
+    Module<B>: CKKSEncodingOps<B, f64, R> + CKKSMulOps<B, R>,
 {
     let p = public_polynomial::<B, R>(m, b.data().n());
     let mut out = a.clone();
@@ -84,12 +126,11 @@ fn prepared_plaintext<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>
     b: &Cipher<R>,
 ) -> Vec<Cipher<R>>
 where
-    Module<B>: poulpy_ckks::api::CKKSEncodingOps<B, f64, R>
-        + poulpy_ckks::api::CKKSLeftOperandPreparedFactory<B, R>
-        + poulpy_ckks::api::CKKSRightOperandPreparedFactory<B, R>
-        + poulpy_ckks::api::CKKSDotProductOps<B, R>,
+    Module<B>: CKKSEncodingOps<B, f64, R>
+        + CKKSLeftOperandPreparedFactory<B, R>
+        + CKKSRightOperandPreparedFactory<B, R>
+        + CKKSDotProductOps<B, R>,
 {
-    use poulpy_ckks::api::*;
     let p = public_polynomial::<B, R>(m, b.data().n());
     let mut left = m.ckks_left_operand_prepared_alloc_from_infos(a, PrepareHint::Reuse);
     let mut right = m.ckks_right_operand_prepared_alloc_from_infos(&p, PrepareHint::Reuse);
@@ -117,29 +158,20 @@ where
     vec![from_dft]
 }
 
-use poulpy_ckks::{CKKSModuleInfos, api::*};
-use poulpy_core::{
-    api::{GLWEAutomorphismKeyPreparedFactory, GLWETensorKeyPreparedFactory},
-    layouts::{
-        GGLWEToBackendMut, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWETensorKey, GLWETensorKeyAlloc, SetGaloisElement,
-    },
-};
-use std::collections::HashMap;
-
 struct Keys<R: Ring> {
     rotations: Vec<(i64, GLWEAutomorphismKey<AlignedBuf, i64, R>)>,
     tensor: GLWETensorKey<AlignedBuf, i64, R>,
 }
 
-type KeyVisitor<'a, R> = dyn FnMut(CircuitOperandRole, Holder, &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Tracer, R>) + 'a;
+type KeyVisitor<'a, R> = dyn FnMut(CircuitOperandRole, Holder, &mut VecZnxBackendMut<'_, Tracer, R>) + 'a;
 
 fn keys<R: Ring>(
     m: &Module<Tracer>,
     base2k: usize,
     k: usize,
-    mut visit: impl FnMut(CircuitOperandRole, Holder, &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Tracer, R>),
+    mut visit: impl FnMut(CircuitOperandRole, Holder, &mut VecZnxBackendMut<'_, Tracer, R>),
 ) -> Keys<R> {
-    let mut elements = std::collections::BTreeSet::from([-1]);
+    let mut elements = BTreeSet::from([-1]);
     for rotation in [-2, -1, 1, 2, 4] {
         let p = m.ckks_galois_element::<R>(rotation);
         elements.extend([p, -p]);
@@ -147,7 +179,7 @@ fn keys<R: Ring>(
     key_set(m, base2k, k, elements, &mut visit)
 }
 
-fn visit_matrix<R: Ring>(matrix: &mut poulpy_hal::layouts::MatZnxBackendMut<'_, Tracer, R>, visit: &mut KeyVisitor<'_, R>) {
+fn visit_matrix<R: Ring>(matrix: &mut MatZnxBackendMut<'_, Tracer, R>, visit: &mut KeyVisitor<'_, R>) {
     for row in 0..matrix.rows() {
         for col in 0..matrix.cols_in() {
             visit(CircuitOperandRole::Key, Holder::Public, &mut matrix.at_mut(row, col));
@@ -185,10 +217,8 @@ fn secret<R: Ring>(
     m: &Module<Tracer>,
     _: usize,
     _: usize,
-    mut visit: impl FnMut(CircuitOperandRole, Holder, &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Tracer, R>),
+    mut visit: impl FnMut(CircuitOperandRole, Holder, &mut VecZnxBackendMut<'_, Tracer, R>),
 ) -> GLWESecret<AlignedBuf, i64, R> {
-    use poulpy_core::GetDistributionMut;
-    use poulpy_hal::{layouts::ScalarZnxAsVecZnxBackendMut, sampling::Distribution};
     let mut secret = m.glwe_secret_alloc(1usize.into());
     *secret.dist_mut() = Distribution::TernaryProb(0.5);
     visit(
@@ -204,11 +234,10 @@ fn decrypt<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
     a: &Cipher<R>,
     b: &Cipher<R>,
     raw: &GLWESecret<AlignedBuf, i64, R>,
-) -> Vec<poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>>
+) -> Vec<CKKSPlaintextOwned<B, R>>
 where
     Module<B>: CKKSDecryptOps<B, R> + CKKSPlaintextVecOps<B, R> + GLWESecretPreparedFactory<B, R>,
 {
-    use poulpy_ckks::layouts::CKKSPlaintextAlloc;
     let mut key = m.glwe_secret_prepared_alloc_from_infos(raw);
     m.glwe_secret_prepare(&mut key, raw);
     let mut pt = m.ckks_plaintext_alloc_from_infos(a);
@@ -223,10 +252,7 @@ where
 }
 
 impl<R: Ring> Keys<R> {
-    fn tensor<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
-        &self,
-        m: &Module<B>,
-    ) -> poulpy_core::layouts::prepared::GLWETensorKeyPrepared<AlignedBuf, B, R>
+    fn tensor<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(&self, m: &Module<B>) -> GLWETensorKeyPrepared<AlignedBuf, B, R>
     where
         Module<B>: GLWETensorKeyPreparedFactory<B, R>,
     {
@@ -242,7 +268,7 @@ impl<R: Ring> Keys<R> {
     fn rotations<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
         &self,
         m: &Module<B>,
-    ) -> HashMap<i64, poulpy_core::layouts::prepared::GLWEAutomorphismKeyPrepared<AlignedBuf, B, R>>
+    ) -> HashMap<i64, GLWEAutomorphismKeyPrepared<AlignedBuf, B, R>>
     where
         Module<B>: GLWEAutomorphismKeyPreparedFactory<B, R>,
     {
@@ -267,7 +293,6 @@ fn tensor<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
 where
     Module<B>: CKKSMulOps<B, R> + GLWETensorKeyPreparedFactory<B, R>,
 {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos};
     let mut a = a.clone();
     let mut b = b.clone();
     for x in [&mut a, &mut b] {
@@ -305,7 +330,7 @@ where
     results
 }
 
-type NextEncoding<'a> = &'a dyn Fn() -> Option<poulpy_vhe::capture::ReplayEvent>;
+type NextEncoding<'a> = &'a dyn Fn() -> Option<ReplayEvent>;
 
 fn coefficients<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(m: &Module<B>, rhs: &Cipher<R>, _: NextEncoding<'_>)
 where
@@ -316,15 +341,12 @@ where
 
 fn units<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(m: &Module<B>, _: &Cipher<R>, next: NextEncoding<'_>) {
     while next().is_some() {
-        poulpy_ckks::layouts::ckks_plaintext_one::<B, R>(m, 8usize.into(), poulpy_ckks::SlotLayout::Full, 0).unwrap();
+        poulpy_ckks::layouts::ckks_plaintext_one::<B, R>(m, 8usize.into(), SlotLayout::Full, 0).unwrap();
     }
 }
 
 fn shaping<R: Ring>(m: &Module<Capturing<BE>>, _: &Cipher<R>, next: NextEncoding<'_>) {
-    use poulpy_hal::layouts::EncodedRole;
-    use poulpy_vhe::capture::ColumnEvent;
-    let profile =
-        poulpy_ckks::shaping::ShapingProfile::<R>::try_new(&poulpy_ckks::shaping::ShapingUnit::U4_10.layout(2).unwrap()).unwrap();
+    let profile = poulpy_ckks::shaping::ShapingProfile::<R>::try_new(&ShapingUnit::U4_10.layout(2).unwrap()).unwrap();
     let event = next().expect("one shaping polynomial for all columns");
     let ColumnEvent::Encoded {
         role: EncodedRole::Constant,
@@ -354,12 +376,7 @@ fn fill_input<R: Ring>(ct: &mut Cipher<R>, radix: usize, bits: usize, random: &m
     }
 }
 
-fn fill_key<R: Ring>(
-    role: CircuitOperandRole,
-    row: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Tracer, R>,
-    radix: usize,
-    random: &mut Source,
-) {
+fn fill_key<R: Ring>(role: CircuitOperandRole, row: &mut VecZnxBackendMut<'_, Tracer, R>, radix: usize, random: &mut Source) {
     let bits = radix * row.size();
     for col in 0..row.cols() {
         for j in 0..row.size() {
@@ -375,7 +392,7 @@ fn fill_key<R: Ring>(
     }
 }
 
-type TestColumn<'a> = poulpy_vhe::ByRing<&'a VecZnx<AlignedBuf, i64, Standard>, &'a VecZnx<AlignedBuf, i64, ConjugateInvariant>>;
+type TestColumn<'a> = ByRing<&'a VecZnx<AlignedBuf, i64, Standard>, &'a VecZnx<AlignedBuf, i64, ConjugateInvariant>>;
 
 fn bind_program<'a>(
     module: &Module<BE>,
@@ -421,10 +438,10 @@ macro_rules! run_program {
 
 macro_rules! tagged {
     (Standard,$v:expr) => {
-        poulpy_vhe::ByRing::Standard($v)
+        ByRing::Standard($v)
     };
     (ConjugateInvariant,$v:expr) => {
-        poulpy_vhe::ByRing::Invariant($v)
+        ByRing::Invariant($v)
     };
 }
 
@@ -509,7 +526,7 @@ fn reject_shaping_preimage(m: &Module<BE>, traced: &TracedChain, bindings: &Chai
     let private = traced.replay.plans[0]
         .events
         .iter()
-        .find(|e| matches!(e.kind, poulpy_vhe::capture::ColumnEvent::Private { .. }))
+        .find(|e| matches!(e.kind, ColumnEvent::Private { .. }))
         .unwrap();
     let ByRing::Standard(trace) = &mut traces[0] else {
         unreachable!()
@@ -577,15 +594,14 @@ fn fresh_encryption_is_refused_immediately() {
     fn encrypt<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
         m: &Module<B>,
         raw: &GLWESecret<AlignedBuf, i64>,
-    ) -> poulpy_ckks::CKKSResult<Cipher<Standard>>
+    ) -> CKKSResult<Cipher<Standard>>
     where
-        Module<B>: poulpy_ckks::api::CKKSEncryptOps<B> + GLWESecretPreparedFactory<B>,
+        Module<B>: CKKSEncryptOps<B> + GLWESecretPreparedFactory<B>,
     {
         let mut key = m.glwe_secret_prepared_alloc_from_infos(raw);
         m.glwe_secret_prepare(&mut key, raw);
         let mut ct = m.ckks_ciphertext_alloc(8usize.into(), 15usize.into());
-        let pt =
-            poulpy_ckks::layouts::ckks_plaintext_one::<B, Standard>(m, ct.base2k(), poulpy_ckks::SlotLayout::Full, 1).unwrap();
+        let pt = poulpy_ckks::layouts::ckks_plaintext_one::<B, Standard>(m, ct.base2k(), SlotLayout::Full, 1).unwrap();
         let mut scratch = ScratchOwned::<B>::alloc(m.ckks_encrypt_sk_tmp_bytes(&ct));
         m.ckks_encrypt_sk(
             &mut ct,
@@ -646,7 +662,7 @@ where
 fn matrix<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
     m: &Module<B>,
     n: usize,
-) -> LinearTransformation<poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>>
+) -> LinearTransformation<CKKSPlaintextOwned<B, R>>
 where
     Module<B>: CKKSEncodingOps<B, f64, R>,
 {
@@ -655,7 +671,7 @@ where
         slots: m.ckks_slots_of_degree::<R>(m.n()),
         strategy: LinearTransformationStrategy::Bsgs { giant_step: 2 },
     };
-    let Ok(matrix) = layout.build_transform(|_, _, _| Ok::<_, std::convert::Infallible>(public_polynomial::<B, R>(m, n)));
+    let Ok(matrix) = layout.build_transform(|_, _, _| Ok::<_, Infallible>(public_polynomial::<B, R>(m, n)));
     matrix
 }
 
@@ -710,7 +726,6 @@ fn fold<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
 where
     Module<B>: CKKSFoldLayoutOps<B> + CKKSFoldOps<B, R> + GLWEAutomorphismKeyPreparedFactory<B>,
 {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos, SlotsKind, layouts::CKKSFoldKeysLayout};
     let keys = raw.rotations(m);
     let layout = CKKSFoldKeysLayout {
         ring_switch: None,
@@ -742,15 +757,12 @@ fn fold_and_unfold_real_slots() {
 
 #[test]
 fn replicated_setup_order() {
-    use poulpy_ckks::layouts::ReplicatedConversionPrepared;
-    use poulpy_hal::layouts::EncodedRole;
-    use poulpy_vhe::capture::capture_ring;
     type Conversion = ReplicatedConversionPrepared<Capturing<BE>>;
     let m = Module::<BE>::new(16);
     let mut declarations = Declarations::default();
     capture_ring::<BE, Standard, _>(&mut declarations, || {
         let captured = m.reinterpret();
-        let layout = poulpy_ckks::shaping::ShapingUnit::U4_10.layout(2).unwrap();
+        let layout = ShapingUnit::U4_10.layout(2).unwrap();
         let bytes = Conversion::new_tmp_bytes::<f64>(captured, &layout, 8usize.into(), 8).unwrap();
         Conversion::new::<f64>(
             captured,
@@ -789,15 +801,17 @@ fn replicated_setup_order() {
 
 fn approximation<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
     m: &Module<B>,
-) -> poulpy_ckks::layouts::PolynomialApproximation<poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>> {
-    use poulpy_ckks::{
-        CoeffsMeta,
-        layouts::PolynomialApproximation,
-        polynomial::{Polynomial, SplitStrategy},
-    };
-    let host = Module::<poulpy_hal::layouts::HostBytesBackend>::new(m.n() as u64);
+) -> PolynomialApproximation<CKKSPlaintextOwned<B, R>> {
+    let host = Module::<HostBytesBackend>::new(m.n() as u64);
     let p = Polynomial::<f64>::chebyshev_interpolate(1, 0., 4., |x| 0.75 - 0.25 * x).unwrap();
-    let host=PolynomialApproximation::<poulpy_ckks::layouts::CKKSPlaintextOwned<poulpy_hal::layouts::HostBytesBackend,R>>::from_polynomial(&p,8usize.into(),CoeffsMeta::from_delta_budget(3,5),SplitStrategy::MinDepth,&host).unwrap();
+    let host = PolynomialApproximation::<CKKSPlaintextOwned<HostBytesBackend, R>>::from_polynomial(
+        &p,
+        8usize.into(),
+        CoeffsMeta::from_delta_budget(3, 5),
+        SplitStrategy::MinDepth,
+        &host,
+    )
+    .unwrap();
     host.map_plaintexts(|pt| pt.transfer_to(m))
 }
 
@@ -819,7 +833,6 @@ fn polynomials<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
 where
     Module<B>: CKKSApproximationOps<B, R> + GLWETensorKeyPreparedFactory<B, R>,
 {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos};
     let key = raw.tensor(m);
     let mut input = a.clone();
     input.set_scale(Scale::Log(3));
@@ -831,8 +844,6 @@ where
     vec![out]
 }
 
-use poulpy_ckks::layouts::{DFTMatrix, DFTOutputFormat, DFTPlan, Decode, DftDirection, Encode, Standard as DftStandard};
-
 fn dft<B: Backend, Dir: DftDirection>(m: &Module<B>) -> DFTMatrix<B, Dir, DftStandard>
 where
     Module<B>: CKKSDFTMatrixOps<B, f64>,
@@ -842,7 +853,7 @@ where
         Dir::KIND,
         vec![(1usize, 2usize); log],
         DFTOutputFormat::Standard,
-        poulpy_ckks::CoeffsMeta::from_delta_budget(3, 5),
+        CoeffsMeta::from_delta_budget(3, 5),
     )
     .unwrap();
     let mut scratch = ScratchOwned::<B>::alloc(m.ckks_dft_matrix_new_tmp_bytes::<Dir, DftStandard>(&plan).unwrap());
@@ -866,9 +877,8 @@ fn transforms<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
 ) -> Vec<Cipher<Standard>>
 where
     Module<B>: CKKSDFTOps<B> + CKKSDFTMatrixPreparedFactory<B> + CKKSDFTMatrixOps<B, f64> + GLWEAutomorphismKeyPreparedFactory<B>,
-    poulpy_ckks::layouts::CKKSPlaintextOwned<B>: poulpy_core::GLWEDiagonalProd<B>,
+    CKKSPlaintextOwned<B>: GLWEDiagonalProd<B>,
 {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos};
     let keys = raw.rotations(m);
     let key = &raw.rotations[0].1;
     let mut input = a.clone();
@@ -892,17 +902,10 @@ where
     vec![real]
 }
 
-fn encode<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
-    m: &Module<B>,
-    n: usize,
-) -> Vec<poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>>
+fn encode<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(m: &Module<B>, n: usize) -> Vec<CKKSPlaintextOwned<B, R>>
 where
     Module<B>: CKKSEncodingOps<B, f64, R>,
 {
-    use poulpy_ckks::{
-        Scale, SetGLWEPlaintextInfos,
-        layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc},
-    };
     let slots = m.ckks_slots_of_degree::<R>(n);
     let mut scratch = ScratchOwned::<B>::alloc(<Module<B> as CKKSEncodingHostOps<B, f64, R>>::ckks_encoding_host_tmp_bytes(
         m, slots,
@@ -928,7 +931,7 @@ fn encode_program<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
     m: &Module<B>,
     a: &Cipher<R>,
     _: &Cipher<R>,
-) -> Vec<poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>>
+) -> Vec<CKKSPlaintextOwned<B, R>>
 where
     Module<B>: CKKSEncodingOps<B, f64, R>,
 {
@@ -937,8 +940,8 @@ where
 
 fn decode<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
     m: &Module<B>,
-    pt: &poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>,
-) -> poulpy_ckks::CKKSResult<Vec<f64>>
+    pt: &CKKSPlaintextOwned<B, R>,
+) -> CKKSResult<Vec<f64>>
 where
     Module<B>: CKKSEncodingOps<B, f64, R>,
 {
@@ -968,18 +971,14 @@ fn public_encoding_and_verifier_decoding() {
     case!(ConjugateInvariant);
 }
 
-type RingKeys = (
-    poulpy_core::layouts::GLWECITraceKey<AlignedBuf, i64>,
-    poulpy_core::layouts::GLWECIEmbedKey<AlignedBuf, i64>,
-);
+type RingKeys = (GLWECITraceKey<AlignedBuf, i64>, GLWECIEmbedKey<AlignedBuf, i64>);
 
 fn ring_keys(
     m: &Module<Tracer>,
     base2k: usize,
     k: usize,
-    mut visit: impl FnMut(CircuitOperandRole, Holder, &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Tracer>),
+    mut visit: impl FnMut(CircuitOperandRole, Holder, &mut VecZnxBackendMut<'_, Tracer>),
 ) -> RingKeys {
-    use poulpy_core::layouts::{GLWECIEmbedKeyAlloc, GLWECITraceKeyAlloc, GLWESwitchingKeyDegreesMut};
     let layout = GGLWELayout {
         n: m.n().into(),
         base2k: base2k.into(),
@@ -1015,13 +1014,8 @@ fn ring_round_trip<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
     raw: &RingKeys,
 ) -> Vec<Cipher<Standard>>
 where
-    Module<B>: poulpy_core::api::GLWECIKeyPreparedFactory<B> + poulpy_ckks::api::CKKSCIRingMapOps<B>,
+    Module<B>: GLWECIKeyPreparedFactory<B> + CKKSCIRingMapOps<B>,
 {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos, api::CKKSCIRingMapOps};
-    use poulpy_core::{
-        api::GLWECIKeyPreparedFactory,
-        layouts::{GLWEInfos, LWEInfos},
-    };
     let (t, e) = raw;
     let mut trace = m.glwe_ci_trace_key_prepared_alloc_from_infos(t);
     let mut embed = m.glwe_ci_embed_key_prepared_alloc_from_infos(e);
@@ -1050,17 +1044,10 @@ fn keyed_ring_round_trip() {
     check_program!(ring_round_trip, Standard, 16, ring_keys);
 }
 
-fn reduction<B: Backend, R: Ring>(
-    m: &Module<B>,
-) -> poulpy_ckks::layouts::EvalMod<f64, poulpy_ckks::layouts::CKKSPlaintextOwned<B, R>>
+fn reduction<B: Backend, R: Ring>(m: &Module<B>) -> EvalMod<f64, CKKSPlaintextOwned<B, R>>
 where
     Module<B>: CKKSEncodingOps<B, f64, R>,
 {
-    use poulpy_ckks::{
-        CoeffsMeta,
-        layouts::{EvalModPlan, EvalModType, ckks_eval_mod_compile},
-        polynomial::SplitStrategy,
-    };
     let plan = EvalModPlan {
         eval_mod_type: EvalModType::SinCheby,
         f_mod_degree: 3,
@@ -1078,11 +1065,8 @@ where
     ckks_eval_mod_compile(8usize.into(), plan, m, &mut ScratchOwned::alloc(bytes).borrow()).unwrap()
 }
 
-fn binary_lut<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
-    m: &Module<B>,
-) -> poulpy_ckks::layouts::EncodedLut<poulpy_ckks::layouts::CKKSPlaintextOwned<B>> {
-    use poulpy_ckks::{CoeffsMeta, layouts::EncodedLut, polynomial::SplitStrategy};
-    let host = Module::<poulpy_hal::layouts::HostBytesBackend>::new(m.n() as u64);
+fn binary_lut<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(m: &Module<B>) -> EncodedLut<CKKSPlaintextOwned<B>> {
+    let host = Module::<HostBytesBackend>::new(m.n() as u64);
     EncodedLut::binary(
         &host,
         0.0f64,
@@ -1109,10 +1093,6 @@ where
 
 macro_rules! bootstrap_steps {
     ($be:ty,$_ring:ty,$m:expr,$a:expr,$_b:expr,$raw:expr) => {{
-        use poulpy_ckks::{
-            Scale, SetGLWEPlaintextInfos, SlotsKind,
-            layouts::{BootstrappingKeySet, BootstrappingKeysLayout},
-        };
         let reduction = reduction::<$be, Standard>($m);
         let luts = [binary_lut($m)];
         let layout = BootstrappingKeysLayout {
@@ -1156,12 +1136,10 @@ fn public_bootstrap_steps() {
     check_program!(@(16, 8, 64) [bootstrap_steps], Standard, 16, keys; stage_setup);
 }
 
-fn branch_source<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + poulpy_ckks::oep::CKKSEncodingImpl<f64>>(
+fn branch_source<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + CKKSEncodingImpl<f64>>(
     m: &Module<B>,
     input: &Cipher<Standard>,
-) -> (Cipher<Standard>, poulpy_ckks::layouts::PaCoContext<B, f64>, ScratchOwned<B>) {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos, layouts::PaCoContext};
-    use poulpy_core::layouts::SetK;
+) -> (Cipher<Standard>, PaCoContext<B, f64>, ScratchOwned<B>) {
     let mut source = input.clone();
     let plan = super::paco::plan();
     source.set_k((plan.log_q() as usize).into());
@@ -1173,15 +1151,14 @@ fn branch_source<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + poulpy_ckks:
     (source, ctx, scratch)
 }
 
-fn branch_plaintexts<B>(m: &Module<B>, input: &Cipher<Standard>) -> Vec<poulpy_ckks::layouts::CKKSPlaintextOwned<B>>
+fn branch_plaintexts<B>(m: &Module<B>, input: &Cipher<Standard>) -> Vec<CKKSPlaintextOwned<B>>
 where
     B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>
-        + poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl
-        + poulpy_ckks::oep::CKKSEncodingImpl<f64>
-        + poulpy_ckks::oep::CKKSCopyImpl
-        + poulpy_core::oep::GLWERotateImpl,
+        + CKKSPaCoCoeffEncodingImpl
+        + CKKSEncodingImpl<f64>
+        + CKKSCopyImpl
+        + GLWERotateImpl,
 {
-    use poulpy_ckks::reference::paco::{paco_branch_encodings, paco_branch_encodings_tmp_bytes};
     let (source, ctx, _) = branch_source(m, input);
     let bytes = paco_branch_encodings_tmp_bytes(m, &source, &ctx, true).unwrap();
     let mut scratch = ScratchOwned::alloc(bytes);
@@ -1197,10 +1174,10 @@ fn consume_first_beta<B>(module: &Module<B>, input: &Cipher<Standard>) -> VecZnx
 where
     B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>
         + HalVecZnxImpl<Standard>
-        + poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl
-        + poulpy_ckks::oep::CKKSEncodingImpl<f64>
-        + poulpy_ckks::oep::CKKSCopyImpl
-        + poulpy_core::oep::GLWERotateImpl,
+        + CKKSPaCoCoeffEncodingImpl
+        + CKKSEncodingImpl<f64>
+        + CKKSCopyImpl
+        + GLWERotateImpl,
 {
     let beta = branch_plaintexts(module, input);
     let first = &beta[0];
@@ -1225,9 +1202,6 @@ where
 
 #[test]
 fn public_paco_branch_plaintexts() {
-    use poulpy_vhe::{ByRing, ChainBindings};
-
-    use poulpy_ckks::reference::paco::paco_branch_encodings;
     {
         let tracer = Module::<Tracer>::new(16);
         let input = traced_input::<Standard>(&tracer, 16, 8, 16);
@@ -1290,31 +1264,21 @@ fn public_paco_branch_plaintexts() {
     assert_eq!(replay_verdict(&module, &traces, &bindings), Err(VHEError::Rejected));
 }
 
-pub(super) fn refused(err: poulpy_ckks::CKKSError, expected: &str) {
+pub(super) fn refused(err: CKKSError, expected: &str) {
     assert!(
-        matches!(err.composition(),Some(poulpy_ckks::CKKSCompositionError::InvalidOperand{op,..}) if *op==expected),
+        matches!(err.composition(),Some(CKKSCompositionError::InvalidOperand{op,..}) if *op==expected),
         "{err}"
     );
 }
 
 #[test]
 fn symbolic_encoding_boundaries() {
-    use poulpy_ckks::{
-        layouts::{CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSPlaintextAlloc},
-        oep::CKKSEncodingImpl,
-    };
-    use poulpy_hal::layouts::EncodedRole;
-    use poulpy_vhe::capture::ColumnEvent;
     let m = Module::<Tracer>::new(16);
     let mut pt = m.ckks_plaintext_alloc::<Standard>(16usize.into(), 8usize.into(), 15usize.into());
     let mut values = CKKSEncodingBuffer::from_host::<Tracer>(&[0.25f64; 16]);
     let original = pt.data().raw().to_vec();
     type Encoding = Tracer;
-    type Transform = fn(
-        &Module<Tracer>,
-        &(),
-        &mut poulpy_ckks::layouts::CKKSEncodingBufferBackendMut<'_, Tracer, f64>,
-    ) -> poulpy_ckks::CKKSResult<()>;
+    type Transform = fn(&Module<Tracer>, &(), &mut CKKSEncodingBufferBackendMut<'_, Tracer, f64>) -> CKKSResult<()>;
     let mut view = CKKSEncodingBufferToBackendMut::<Tracer, _>::to_backend_mut(&mut values);
     for (name, transform) in [
         (

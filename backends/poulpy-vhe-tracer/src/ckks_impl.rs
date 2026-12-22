@@ -1,7 +1,42 @@
 //! CKKS reference compositions on symbolic columns.
-use crate::Tracer;
-use poulpy_ckks::{oep::CKKSShapedRoundingImpl, shaping::ShapingProfile};
-use poulpy_hal::layouts::{Backend, Module, Ring, VecZnxBackendMut, VecZnxBackendRef};
+
+use poulpy_ckks::{
+    CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
+    SetCKKSInfos,
+    api::{CKKSEncodingScalar, CKKSPaCoScalar, CKKSShipScalar},
+    encoding::{paco_beta_plaintext, paco_coeff_encodings_staged_tmp_bytes, with_paco_coefficients},
+    layouts::{
+        CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferToBackendMut,
+        CKKSEncodingBufferToBackendRef, CKKSPlaintextOwned, PaCoContext, ShipCoeffEncodings, ShipPlan,
+    },
+    oep::{
+        CKKSEncodingImpl, CKKSEncryptionImpl, CKKSPaCoCoeffEncodingImpl, CKKSShapedRoundingImpl, CKKSShipCoeffEncodingImpl,
+        validate_coefficients, validate_paco_input, validate_slots, with_paco_branch,
+    },
+    reference::{encoding::CKKSSlotEmbedding, encryption::CKKSEncryptionReference},
+    shaping::ShapingProfile,
+};
+use poulpy_core::{
+    layouts::{Base2K, GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos},
+    oep::{DecryptionImpl, GLWECopyImpl},
+};
+use poulpy_hal::{
+    layouts::{
+        Backend, ConjugateInvariant, EncodedRole, Module, ModulePlanCache, Ring, ScratchArena, Standard, VecZnxBackendMut,
+        VecZnxBackendRef, ZnxViewMut, vec_znx_backend_mut,
+    },
+    source::Source,
+};
+use poulpy_vhe::{
+    capture::ColumnEvent,
+    layouts::{CircuitOperandRole, CircuitValueLayout},
+};
+
+use crate::{
+    Holder, Tracer,
+    backend::{handle, state},
+    limbs,
+};
 
 unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
     fn ckks_shaped_round_correction(
@@ -12,10 +47,6 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
         profile: &ShapingProfile<Rg>,
         lambda: usize,
     ) {
-        use crate::{Holder, backend::state, limbs};
-        use poulpy_hal::layouts::{EncodedRole, ZnxViewMut};
-        use poulpy_vhe::capture::ColumnEvent;
-        use poulpy_vhe::layouts::{CircuitOperandRole, CircuitValueLayout};
         let layout = CircuitValueLayout {
             n: low.n(),
             base2k: lambda,
@@ -77,8 +108,8 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
     }
 }
 ::poulpy_ckks::impl_ckks_round_reference_full!(Tracer);
-::poulpy_ckks::impl_ckks_reference_full!(@evaluation Tracer, poulpy_hal::layouts::Standard);
-::poulpy_ckks::impl_ckks_reference_full!(@evaluation Tracer, poulpy_hal::layouts::ConjugateInvariant);
+::poulpy_ckks::impl_ckks_reference_full!(@evaluation Tracer, Standard);
+::poulpy_ckks::impl_ckks_reference_full!(@evaluation Tracer, ConjugateInvariant);
 ::poulpy_ckks::impl_ckks_encapsulated_mod_up_reference_full!(Tracer);
 ::poulpy_ckks::impl_ckks_mod_up_first_factor_reference_full!(Tracer);
 ::poulpy_ckks::impl_ckks_conjugate_reference_full!(Tracer);
@@ -92,20 +123,8 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
 ::poulpy_ckks::impl_ckks_paco_reference_full!(@schedule true, Tracer);
 ::poulpy_ckks::impl_ckks_ship_reference_full!(Tracer);
 
-use poulpy_ckks::{
-    CKKSCtBounds, CKKSError, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult, SetCKKSInfos,
-    api::{CKKSEncodingScalar, CKKSPaCoScalar, CKKSShipScalar},
-    layouts::{
-        CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSPlaintextOwned, PaCoContext, ShipCoeffEncodings, ShipPlan,
-    },
-    oep::{CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSShipCoeffEncodingImpl},
-    reference::encoding::CKKSSlotEmbedding,
-};
-use poulpy_core::layouts::{Base2K, GLWEInfos, GLWEToBackendRef, IntPolyInfos};
-use poulpy_hal::layouts::{ModulePlanCache, ScratchArena};
-
 fn invalid(op: &'static str, reason: &str) -> CKKSError {
-    poulpy_ckks::CKKSCompositionError::InvalidOperand {
+    CKKSCompositionError::InvalidOperand {
         op,
         reason: reason.into(),
     }
@@ -114,9 +133,9 @@ fn invalid(op: &'static str, reason: &str) -> CKKSError {
 
 // SAFETY: deterministic decryption uses the reference kernels. Encryption fails before
 // any draw or write because the normalized mask cannot stand for the raw uniform draw.
-unsafe impl<R: Ring> poulpy_ckks::oep::CKKSEncryptionImpl<R> for Tracer
+unsafe impl<R: Ring> CKKSEncryptionImpl<R> for Tracer
 where
-    Self: poulpy_core::oep::DecryptionImpl<R> + poulpy_core::oep::GLWECopyImpl<R>,
+    Self: DecryptionImpl<R> + GLWECopyImpl<R>,
 {
     fn ckks_encrypt_sk_tmp_bytes<A: CKKSCtBounds>(_: &Module<Self>, _: &A) -> usize {
         0
@@ -127,8 +146,8 @@ where
         _: &mut Dct,
         _: &Dpt,
         _: &S,
-        _: &mut poulpy_hal::source::Source,
-        _: &mut poulpy_hal::source::Source,
+        _: &mut Source,
+        _: &mut Source,
         _: &mut ScratchArena<'_, Self>,
     ) -> CKKSResult<()> {
         Err(invalid(
@@ -137,8 +156,8 @@ where
         ))
     }
 
-    fn ckks_decrypt_tmp_bytes<Pt: poulpy_ckks::CKKSInfos, Ct: CKKSCtBounds>(m: &Module<Self>, pt: &Pt, ct: &Ct) -> usize {
-        poulpy_ckks::reference::encryption::CKKSEncryptionReference::<Self, R>::ckks_decrypt_tmp_bytes_reference(m, pt, ct)
+    fn ckks_decrypt_tmp_bytes<Pt: CKKSInfos, Ct: CKKSCtBounds>(m: &Module<Self>, pt: &Pt, ct: &Ct) -> usize {
+        CKKSEncryptionReference::<Self, R>::ckks_decrypt_tmp_bytes_reference(m, pt, ct)
     }
 
     fn ckks_decrypt<Dpt, Dct, S>(
@@ -149,11 +168,11 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) -> CKKSResult<()>
     where
-        Dpt: poulpy_core::layouts::GLWEToBackendMut<Self, R> + CKKSCtBounds + SetCKKSInfos + IntPolyInfos,
+        Dpt: GLWEToBackendMut<Self, R> + CKKSCtBounds + SetCKKSInfos + IntPolyInfos,
         Dct: GLWEToBackendRef<Self, R> + CKKSCtBounds,
-        S: poulpy_core::layouts::GLWESecretPreparedToBackendRef<Self, R> + GLWEInfos,
+        S: GLWESecretPreparedToBackendRef<Self, R> + GLWEInfos,
     {
-        poulpy_ckks::reference::encryption::CKKSEncryptionReference::<Self, R>::ckks_decrypt_reference(m, pt, ct, sk, scratch)
+        CKKSEncryptionReference::<Self, R>::ckks_decrypt_reference(m, pt, ct, sk, scratch)
     }
 }
 
@@ -162,40 +181,30 @@ unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg
     type Plans = ();
 
     fn ckks_encoding_plan_cache(module: &Module<Self>) -> &ModulePlanCache {
-        &crate::backend::handle(module).plans
+        &handle(module).plans
     }
 
     fn ckks_encoding_plans_create(_: &Module<Self>) -> CKKSResult<()> {
         Ok(())
     }
 
-    fn ckks_encode_slots_with_role<P, C>(
-        module: &Module<Self>,
-        pt: &mut P,
-        slots: &mut C,
-        role: poulpy_hal::layouts::EncodedRole,
-    ) -> CKKSResult<()>
+    fn ckks_encode_slots_with_role<P, C>(module: &Module<Self>, pt: &mut P, slots: &mut C, role: EncodedRole) -> CKKSResult<()>
     where
         P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
-        C: poulpy_ckks::layouts::CKKSEncodingBufferToBackendMut<Self, F>,
+        C: CKKSEncodingBufferToBackendMut<Self, F>,
     {
-        poulpy_ckks::oep::validate_slots::<_, Rg>(module, pt, slots.len())?;
+        validate_slots::<_, Rg>(module, pt, slots.len())?;
         pt.set_slots(pt.slots().meet(Rg::SLOTS));
         Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
         Ok(())
     }
 
-    fn ckks_encode_coeffs_with_role<P, C>(
-        module: &Module<Self>,
-        pt: &mut P,
-        coeffs: &C,
-        role: poulpy_hal::layouts::EncodedRole,
-    ) -> CKKSResult<()>
+    fn ckks_encode_coeffs_with_role<P, C>(module: &Module<Self>, pt: &mut P, coeffs: &C, role: EncodedRole) -> CKKSResult<()>
     where
         P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
-        C: poulpy_ckks::layouts::CKKSEncodingBufferToBackendRef<Self, F>,
+        C: CKKSEncodingBufferToBackendRef<Self, F>,
     {
-        poulpy_ckks::oep::validate_coefficients("ckks_encode_coeffs_into", module.n(), pt, coeffs.len())?;
+        validate_coefficients("ckks_encode_coeffs_into", module.n(), pt, coeffs.len())?;
         pt.set_slots(pt.slots().meet(Rg::SLOTS));
         Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
         Ok(())
@@ -287,7 +296,7 @@ unsafe impl CKKSPaCoCoeffEncodingImpl for Tracer {
         Self: CKKSEncodingImpl<F>,
         A: GLWEInfos,
     {
-        Ok(poulpy_ckks::encoding::paco_coeff_encodings_staged_tmp_bytes(module, input))
+        Ok(paco_coeff_encodings_staged_tmp_bytes(module, input))
     }
 
     fn ckks_paco_coeff_encodings<F, Src>(
@@ -316,26 +325,22 @@ unsafe impl CKKSPaCoCoeffEncodingImpl for Tracer {
         Self: CKKSEncodingImpl<F>,
         Src: GLWEToBackendRef<Self> + CKKSCtBounds,
     {
-        poulpy_ckks::oep::validate_paco_input("ckks_paco_branch_coeff_encodings", module, context.plan(), source)?;
+        validate_paco_input("ckks_paco_branch_coeff_encodings", module, context.plan(), source)?;
         let src = source.to_backend_ref();
         let data = src.data();
-        let columns = (0..data.cols())
-            .map(|col| crate::limbs::column(data, col))
-            .collect::<Vec<_>>();
-        let layout = poulpy_vhe::CircuitValueLayout {
+        let columns = (0..data.cols()).map(|col| limbs::column(data, col)).collect::<Vec<_>>();
+        let layout = CircuitValueLayout {
             n: data.n(),
             size: data.size(),
             base2k: source.base2k().as_usize(),
         };
-        if !crate::backend::state(module).public_input::<poulpy_hal::layouts::Standard>(layout, &columns) {
+        if !state(module).public_input::<Standard>(layout, &columns) {
             return Err(invalid(
                 "ckks_paco_coeff_encodings",
                 "PaCo requires an original verifier-held input ciphertext",
             ));
         }
-        poulpy_ckks::oep::with_paco_branch(module, source, context, shift, scratch, |ct, rest| {
-            use poulpy_ckks::encoding::{paco_beta_plaintext, with_paco_coefficients};
-            use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
+        with_paco_branch(module, source, context, shift, scratch, |ct, rest| {
             with_paco_coefficients(module, context.base2k(), ct, context.plan(), rest, |_| {
                 let column = || -> CKKSResult<_> {
                     let mut pt = paco_beta_plaintext(module, context.plan(), context.base2k())?;

@@ -211,10 +211,12 @@
 
 - Add an unpublished symbolic HAL backend. `end_with_replay` returns the circuit and capture schedule for a numeric run. `end_chain` separates blocks at coefficient maps.
 - Enable core, CKKS and binary FHE operations with `enable-core`, `enable-ckks` and `enable-bin-fhe`.
+- A copy takes a window of coefficients when the symbols keep it exact. The tracer refuses the others, so LWE conversions follow the [limits](backends/poulpy-vhe-tracer/README.md#limits) of its README.
 
 ### `poulpy-vhe`
 
 - `MixedChain::session_chain` keeps the quotient widths of the complete chain when preparing one block. The transparent oracle uses it to test mixed-ring computations.
+- A replay plan accepts a rounding that reads a value of one limb at another radix width from wide words or from a padded column, at the weight the limb has there. It accepted a single narrow limb only.
 - `capture::retag` exposes borrowed DFT and prepared operand views for adapters that run on `Capturing<B>`. The views share the original backend storage. `capture::report_rounding` runs one rounding of a fused step under the installed tap, as the kernels of `Capturing<B>` run theirs.
 - New crate `poulpy-vhe` at the root, for verifiable homomorphic encryption. Its only Poulpy dependency is `poulpy-hal`, with `capture` enabled. Verification and replay bindings return `VHEError`. Replay plan preparation returns `ReplayPlanError`. Other caller contract violations panic. The root README, `docs/README.md`, the getting-started guide and the layering contract list the crate.
 - The unreleased `VHEProofImpl` splits into `VHECommitImpl`, `VHESessionFeedImpl` and `VHEVerifyImpl`. Public handle calls stay the same. `ProverSession::record_feed` sequences recording and block completion. `oep::vhe_verify_preflight` performs the shared checks before payload verification.

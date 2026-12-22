@@ -1,5 +1,3 @@
-#![allow(clippy::too_many_arguments)]
-
 //! A backend that renders the circuit of a computation, for `poulpy-vhe`.
 //!
 //! [`Tracer`] implements the required operations of `poulpy-hal` on symbols. A computation written against any

@@ -57,7 +57,11 @@ The `enable-core` feature registers the reference implementations of `poulpy-cor
 - Reading a carry column written by a normalization causes a panic.
 - The tracer does not implement `vec_znx_big_inner_sum`, `vec_znx_big_col_weighted_sum` or `vec_znx_big_scalar_product`.
 - Reading a value at another radix requires a single limb. In a product, that limb must be a secret-key column with coefficients in `{-1, 0, 1}`.
-- Each module traces one run at a time.
+- Only `vec_znx_copy` takes a window of coefficients. It reads the first coefficients of a whole column, and writes a constant or a zero-padded column over zeros. Any other window causes a panic, unless it reads zeros.
+- An LWE that a kernel wrote holds the first coefficients of a GLWE column. Only a blind rotation takes them, so `lwe_keyswitch` and `glwe_from_lwe` refuse such an LWE.
+- Declare an LWE below the ring degree with `tfhe::public_input`, which pads its columns with zeros.
+- `glwe_expand_lwe` past its first sample and `glwe_expand_lwe_matrix` read later coefficients, so the tracer refuses them.
+- Each module traces one run at a time. After a panic, call `begin` to trace again.
 
 ## Workspace dependency
 
@@ -73,6 +77,7 @@ poulpy-vhe-tracer = { workspace = true, features = ["enable-core"] }
 The `enable-ckks` feature registers deterministic CKKS evaluation on both rings.
 Use `end_chain` for switches to a smaller degree, invariant embeddings and relative traces.
 It returns checked blocks, the ordered replay schedule and the block-local address of each declared operand.
+Its circuits list no masks: the verifier binds each uniform column it regenerates with `bind_encodings`.
 See the [mixed-ring replay instructions](../../poulpy-vhe/README.md#mixed-ring-replay) for allocation, refill and verifier bindings. The transparent oracle exercises mixed chains in tests.
 
 Encoded plaintexts use the integer columns of the public encoder.

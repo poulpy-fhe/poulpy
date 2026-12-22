@@ -1,17 +1,32 @@
 //! The tracing backend type, its module handle and its host byte storage.
 
 use std::{
+    mem,
     ptr::NonNull,
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
+    execution::{ScratchWorkers, SerialTaskExecutor},
     layouts::{Backend, EncodedRole, Host, Module, Ring, VecZnxBackendMut, VecZnxShape},
     oep::HalModuleImpl,
+    prng::PRNGId,
+    source::Source,
+    wipe_bytes,
+};
+use poulpy_vhe::{
+    capture::ColumnEvent,
+    layouts::{CircuitOperandRole, CircuitValueLayout},
 };
 
-use crate::state::State;
+use crate::{
+    limbs,
+    state::{Holder, State},
+};
+
+#[cfg(feature = "enable-ckks")]
+use poulpy_hal::layouts::ModulePlanCache;
 
 /// A backend that computes symbols: its kernels write, in the first word of every limb, what the limb is in terms
 /// of the values of a circuit, and state a node at every normalization. It computes no number.
@@ -21,7 +36,7 @@ pub struct Tracer;
 /// The run a module traces.
 pub struct Handle {
     #[cfg(feature = "enable-ckks")]
-    pub(crate) plans: poulpy_hal::layouts::ModulePlanCache,
+    pub(crate) plans: ModulePlanCache,
     state: Mutex<State>,
 }
 
@@ -38,12 +53,19 @@ pub(crate) fn state(module: &Module<Tracer>) -> MutexGuard<'_, State> {
 /// Restore scoped metadata even when a traced kernel poisoned the run.
 #[cfg(feature = "enable-bin-fhe")]
 pub(crate) fn restore_state(module: &Module<Tracer>) -> MutexGuard<'_, State> {
-    handle(module).state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    handle(module).state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Drops the run `module` traces, one a refused kernel left half written included.
+pub(crate) fn reset(module: &Module<Tracer>) {
+    let state = &handle(module).state;
+    *state.lock().unwrap_or_else(PoisonError::into_inner) = State::new();
+    state.clear_poison();
 }
 
 /// The run `module` traced, which then traces a new one.
 pub(crate) fn take(module: &Module<Tracer>) -> State {
-    std::mem::replace(&mut *state(module), State::new())
+    mem::replace(&mut *state(module), State::new())
 }
 
 // SAFETY: both rings share one synchronized symbolic state. Symbolic transforms
@@ -60,13 +82,13 @@ unsafe impl HalModuleImpl for Tracer {
     }
 }
 
-impl poulpy_hal::execution::ScratchWorkers for Tracer {}
+impl ScratchWorkers for Tracer {}
 
 impl Backend for Tracer {
     const MIN_DEGREE: usize = 1;
     const DFT_LIMBS_CONTIGUOUS: bool = true;
 
-    type TaskExecutor = poulpy_hal::execution::SerialTaskExecutor;
+    type TaskExecutor = SerialTaskExecutor;
     type DftWord = i64;
     type ZnxWord = i64;
     type BigWord = i64;
@@ -77,7 +99,7 @@ impl Backend for Tracer {
     type Location = Host;
 
     // The circuit is symbolic, but a run still draws its seeds on the host: under the portable PRNGs.
-    fn source(_module: &Module<Self>, prng: poulpy_hal::prng::PRNGId, seed: [u8; 32]) -> poulpy_hal::source::Source {
+    fn source(_module: &Module<Self>, prng: PRNGId, seed: [u8; 32]) -> Source {
         poulpy_cpu_portable::source_under(prng, seed)
     }
 
@@ -88,25 +110,19 @@ impl Backend for Tracer {
         a: &mut VecZnxBackendMut<'_, Self, Rg>,
         col: usize,
     ) {
-        use poulpy_vhe::layouts::CircuitOperandRole;
         let operand = match role {
             EncodedRole::Constant => CircuitOperandRole::Constant,
             EncodedRole::Plaintext => CircuitOperandRole::Plaintext,
         };
-        let layout = poulpy_vhe::layouts::CircuitValueLayout {
+        let layout = CircuitValueLayout {
             n: a.n(),
             base2k,
             size: a.size(),
         };
         let mut state = state(module);
-        let value = state.operand::<Rg>(operand, crate::Holder::Public, layout, 1)[0];
-        crate::limbs::write(&mut state, a, col, Some(value));
-        state.report::<Rg>(
-            poulpy_vhe::capture::ColumnEvent::Encoded { role, base2k },
-            layout,
-            Some(value),
-            None,
-        );
+        let value = state.operand::<Rg>(operand, Holder::Public, layout, 1)[0];
+        limbs::write(&mut state, a, col, Some(value));
+        state.report::<Rg>(ColumnEvent::Encoded { role, base2k }, layout, Some(value), None);
     }
 
     fn alloc_bytes(len: usize) -> AlignedBuf {
@@ -133,7 +149,7 @@ impl Backend for Tracer {
         buf[src.len()..].fill(0);
     }
     fn wipe_view(buf: &mut &mut [u8]) {
-        poulpy_hal::wipe_bytes(buf);
+        wipe_bytes(buf);
     }
     fn len_bytes(buf: &AlignedBuf) -> usize {
         buf.len()

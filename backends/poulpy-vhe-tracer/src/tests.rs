@@ -1,7 +1,13 @@
 //! The circuits the tracer renders from the reference bodies of `poulpy-core`, against the ones written by hand.
 
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+
 use poulpy_core::{
     GLWEAutomorphismKeyEncryptSk, GLWEEncryptSk, GLWEKeyswitch, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
+    GetDistributionMut,
     api::{GGLWEPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
         GGLWE, GGLWEAlloc, GGLWEInfos, GGLWELayout, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey,
@@ -17,27 +23,33 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     AlignedBuf,
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{
-        MatZnx, MatZnxToBackendMut, Module, Ring, ScalarZnx, ScalarZnxToBackendMut, ScratchOwned, Standard, VecZnx,
-        VecZnxToBackendMut, VecZnxToBackendRef,
+    api::{
+        ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxDftBytesOf,
+        VecZnxDftZero, VecZnxZero,
     },
-    oep::HalModuleImpl,
+    layouts::{
+        ConjugateInvariant, MatZnx, MatZnxToBackendMut, Module, Ring, ScalarZnx, ScalarZnxToBackendMut, ScratchOwned, Standard,
+        VecZnx, VecZnxBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxOwned, VecZnxToBackendMut,
+        VecZnxToBackendRef, ZnxView, vec_znx_backend_mut, vec_znx_backend_ref,
+    },
+    oep::{HalModuleImpl, HalVecZnxImpl},
     prng::PRNGId,
+    sampling::Distribution,
 };
-use std::hash::{DefaultHasher, Hash, Hasher};
-
-use poulpy_vhe::layouts::{
-    Circuit, CircuitFactor, CircuitMask, CircuitOperandRole, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind,
-    ProofKind,
+use poulpy_vhe::{
+    capture::ColumnEvent,
+    layouts::{
+        Circuit, CircuitFactor, CircuitMask, CircuitOperandRole, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind,
+        CircuitValueLayout, ProofKind,
+    },
 };
-
-mod proven;
 
 use crate::{
     Holder, Output, Traced, Tracer, begin, declare_mat_znx, declare_scalar_znx, declare_vec_znx, end, output_mat_znx,
-    output_vec_znx,
+    output_vec_znx, state::State,
 };
+
+mod proven;
 
 /// What a circuit states, whatever the order of its values, the order of its nodes that have no product, and how
 /// the terms of a node group its limbs: a value is named by the operand column it is, or by what the node that
@@ -207,7 +219,7 @@ fn traced_encryption_as(
     let (n, base2k, rank): (usize, usize, usize) = (glwe_infos.n.into(), glwe_infos.base2k.into(), glwe_infos.rank.into());
     // The anchored secret is an input to the run.
     let mut sk: GLWESecret<AlignedBuf, i64, Rg> = module.glwe_secret_alloc_from_infos(glwe_infos);
-    *poulpy_core::GetDistributionMut::dist_mut(&mut sk) = poulpy_hal::sampling::Distribution::TernaryFixed(n / 2);
+    *GetDistributionMut::dist_mut(&mut sk) = Distribution::TernaryFixed(n / 2);
     begin(module);
     declare_scalar_znx(
         module,
@@ -417,10 +429,6 @@ fn the_traced_key_switch_is_the_written_circuit() {
 
 #[test]
 fn zero_overwrites_arbitrary_scratch_without_reading_handles() {
-    use poulpy_hal::{
-        api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxDftBytesOf, VecZnxDftZero, VecZnxZero},
-        layouts::{VecZnxDftToBackendMut, VecZnxDftToBackendRef, ZnxView},
-    };
     let module = Module::<Tracer>::new(16);
     begin(&module);
     let mut scratch = ScratchOwned::<Tracer>::alloc(module.vec_znx_bytes_of(16, 1, 2).max(module.vec_znx_dft_bytes_of(16, 1, 2)));
@@ -440,14 +448,13 @@ fn zero_overwrites_arbitrary_scratch_without_reading_handles() {
 
 #[test]
 fn test_symbolic_ternary_order() {
-    use poulpy_vhe::CircuitValueLayout;
     let layout = CircuitValueLayout {
         n: 16,
         size: 1,
         base2k: 8,
     };
     for first in [true, false] {
-        let mut s = crate::state::State::new();
+        let mut s = State::new();
         let scalar = s.ternary::<Standard>(16);
         let v = s.operand::<Standard>(CircuitOperandRole::Input, Holder::Public, layout, 1)[0];
         let a = s.leaf(v, 0);
@@ -460,12 +467,10 @@ fn test_symbolic_ternary_order() {
 #[test]
 #[should_panic(expected = "a run spanning maps or rings requires end_chain")]
 fn test_replay_event_ring() {
-    use poulpy_hal::layouts::ConjugateInvariant;
-    use poulpy_vhe::capture::ColumnEvent;
     let t = Module::<Tracer>::new(16);
     crate::backend::state(&t).report::<ConjugateInvariant>(
         ColumnEvent::Limbs { base2k: 8 },
-        poulpy_vhe::CircuitValueLayout {
+        CircuitValueLayout {
             n: 16,
             size: 1,
             base2k: 8,
@@ -479,13 +484,127 @@ fn test_replay_event_ring() {
 #[test]
 #[should_panic(expected = "a symbolic coefficient overflows a word")]
 fn test_symbolic_negation_overflow() {
-    let mut s = crate::state::State::new();
-    let a = s.leaf(0, 0);
+    let mut s = State::new();
+    let layout = CircuitValueLayout {
+        n: 16,
+        base2k: 8,
+        size: 1,
+    };
+    let value = s.operand::<Standard>(CircuitOperandRole::Input, Holder::Public, layout, 1)[0];
+    let a = s.leaf(value, 0);
     let mut min = s.neg(a);
     for _ in 0..63 {
         min = s.add(min, min, 1);
     }
     s.neg(min);
+}
+
+/// The message `call` panics with.
+fn refusal<T>(call: impl FnOnce() -> T) -> &'static str {
+    let error = catch_unwind(AssertUnwindSafe(call)).err().expect("the call is refused");
+    error.downcast_ref::<&str>().expect("a refusal has a static message")
+}
+
+/// `res[res_at..] = a[a_at..]`, by a copy between windows over the shorter of the two.
+fn copy_coeffs(t: &Module<Tracer>, res: &mut VecZnxOwned<i64>, res_at: usize, a: &VecZnxOwned<i64>, a_at: usize) {
+    let n: usize = (res.n() - res_at).min(a.n() - a_at);
+    let a = vec_znx_backend_ref::<Tracer, Standard>(a).window_coeffs(a_at, n);
+    let res = &mut vec_znx_backend_mut::<Tracer, Standard>(res).window_coeffs(res_at, n);
+    Tracer::vec_znx_copy(t, res, 0, &a, 0);
+}
+
+/// A column of degree `n` and two limbs, declared an input of the run.
+fn declared(t: &Module<Tracer>, n: usize) -> VecZnxOwned<i64> {
+    let mut column: VecZnxOwned<i64> = t.vec_znx_alloc(n, 1, 2);
+    let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut column);
+    declare_vec_znx(t, CircuitOperandRole::Input, Holder::Public, 8, view, 0..1);
+    column
+}
+
+/// The first word of a limb stands for all its coefficients: a copy refuses a window it cannot keep exact, before it
+/// writes a word.
+#[test]
+fn test_window_copy_refusals() {
+    let written = "a window of coefficients takes a constant or a zero-padded column, over zeros";
+    let inside = "a limb holds no symbolic content: it was written outside the traced kernels, is the carry of a rounding, or \
+                  starts after the first coefficient of a column";
+    let smaller = "the first coefficients of a column of a smaller degree have no symbolic content";
+    let t = Module::<Tracer>::new(16);
+    let zero = |n: usize| -> VecZnxOwned<i64> { t.vec_znx_alloc(n, 1, 2) };
+    // The degrees of the source, of what the destination holds, 0 for zeros, and of the destination.
+    for ((n_a, a_at), (n_held, n_res, res_at), message) in [
+        ((16, 3), (0, 1, 0), inside),
+        ((8, 0), (0, 16, 0), written),
+        ((8, 0), (0, 16, 8), written),
+        ((1, 0), (0, 16, 1), written),
+        ((1, 0), (16, 16, 0), written),
+    ] {
+        begin(&t);
+        let a = declared(&t, n_a);
+        let mut res = if n_held == 0 { zero(n_res) } else { declared(&t, n_held) };
+        let before = res.raw().to_vec();
+        assert_eq!(refusal(|| copy_coeffs(&t, &mut res, res_at, &a, a_at)), message);
+        assert_eq!(res.raw(), before, "a refused copy writes nothing");
+    }
+
+    begin(&t);
+    let (short, mut embedded) = (declared(&t, 8), zero(16));
+    let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut embedded);
+    Tracer::vec_znx_add_assign(&t, view, 0, &vec_znx_backend_ref::<Tracer, Standard>(&short), 0);
+    assert_eq!(refusal(|| copy_coeffs(&t, &mut zero(8), 0, &embedded, 0)), smaller);
+}
+
+/// A constant keeps its content through a window on either side, and has no coefficient after the first. The first
+/// coefficients of a whole column can be copied, not computed on.
+#[test]
+fn test_window_copies() {
+    let t = Module::<Tracer>::new(16);
+    begin(&t);
+    let zero = |n: usize| -> VecZnxOwned<i64> { t.vec_znx_alloc(n, 1, 2) };
+    let (long, constant) = (declared(&t, 16), declared(&t, 1));
+    let (mut padded, mut tail, mut prefix) = (zero(16), zero(8), zero(8));
+    copy_coeffs(&t, &mut padded, 0, &constant, 0);
+    copy_coeffs(&t, &mut tail, 0, &padded, 8);
+    assert_eq!((padded.at(0, 1)[0], tail.raw()), (constant.at(0, 1)[0], zero(8).raw()));
+
+    copy_coeffs(&t, &mut prefix, 0, &long, 0);
+    let mut res = zero(8);
+    let mut negate = |a: &VecZnxBackendRef<'_, Tracer>| {
+        let res = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut res);
+        refusal(|| Tracer::vec_znx_negate(&t, res, 0, a, 0))
+    };
+    assert_eq!(
+        negate(&vec_znx_backend_ref::<Tracer, Standard>(&prefix)),
+        "a kernel reads the first coefficients of a longer column: only a copy or a blind rotation takes them"
+    );
+    begin(&t);
+    assert_eq!(
+        negate(&vec_znx_backend_ref::<Tracer, Standard>(&long).window_coeffs(0, 8)),
+        "the tracer takes a window of coefficients in a copy only"
+    );
+}
+
+/// A kernel that refuses its operand while it states a node leaves no run behind: the module traces the next one.
+#[test]
+fn test_begin_drops_a_refused_run() {
+    let t = Module::<Tracer>::new(16);
+    let mut scratch = ScratchOwned::<Tracer>::alloc(0);
+    for base2k in [9, 8] {
+        begin(&t);
+        let (a, mut res): (_, VecZnxOwned<i64>) = (declared(&t, 16), t.vec_znx_alloc(16, 1, 2));
+        let a = vec_znx_backend_ref::<Tracer, Standard>(&a);
+        let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut res);
+        let mut normalize = || Tracer::vec_znx_normalize(&t, view, 8, 16, 0, 0, &a, base2k, 0, &mut scratch.borrow());
+        if base2k == 9 {
+            let message = "a normalization reads a value of several limbs at another radix width than its own";
+            assert_eq!(refusal(normalize), message);
+            assert!(catch_unwind(AssertUnwindSafe(|| end::<Standard>(&t, &[]))).is_err());
+            continue;
+        }
+        normalize();
+        let output = output_vec_znx(&vec_znx_backend_ref::<Tracer, Standard>(&res), 8, 0..1);
+        assert_eq!(end::<Standard>(&t, &[output]).circuit.nodes().len(), 1);
+    }
 }
 
 /// A key generated under secret keys.

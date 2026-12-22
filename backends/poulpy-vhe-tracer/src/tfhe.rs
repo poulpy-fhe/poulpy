@@ -10,41 +10,44 @@
 //! once per extended switch or switch with more input bits than the rotation index, in replay order.
 //! The precision is the radix width times the number of stored limbs.
 
-use crate::Tracer;
+use std::mem;
 
 use poulpy_bin_fhe::{
-    blind_rotation::{BlindRotationKeyInfos, LookUpTableRotationDirection, LookupTable},
-    oep::{BlindRotationExecuteImpl, BlindRotationModSwitchImpl},
-    reference::blind_rotation::{blind_rotation_execute_reference, blind_rotation_execute_tmp_bytes_reference},
+    blind_rotation::{BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, LookUpTableRotationDirection, LookupTable},
+    oep::{BlindRotationDeclare, BlindRotationExecuteImpl, BlindRotationModSwitchImpl},
+    reference::blind_rotation::{
+        blind_rotation_execute_reference, blind_rotation_execute_tmp_bytes_reference, blind_rotation_mod_switch_reference,
+    },
 };
-use poulpy_core::layouts::{GLWEToBackendMut, LWEToBackendRef};
-use poulpy_hal::layouts::ScratchArena;
-
-use crate::{Holder, backend::state, limbs};
-use poulpy_bin_fhe::blind_rotation::{BlindRotationKeyPrepared, CGGI};
-use poulpy_core::layouts::{GLWEInfos, LWE, LWEInfos};
+use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, LWE, LWEInfos, LWEToBackendRef};
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{Module, Standard},
+    layouts::{Module, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena, Standard, ZnxViewMut},
+};
+use poulpy_vhe::layouts::{CircuitOperandRole, CircuitValueLayout};
+
+use crate::{
+    Holder, Tracer,
+    backend::{restore_state, state},
+    limbs,
+    state::State,
 };
 
 poulpy_bin_fhe::impl_blind_rotation_reference_full!(@setup Tracer);
 
 /// The secret coefficients and the monomials of a key setup, as the symbols of the trace.
-impl poulpy_bin_fhe::oep::BlindRotationDeclare for Tracer {
+impl BlindRotationDeclare for Tracer {
     fn declare_coefficient(
         module: &Module<Self>,
-        dst: &mut poulpy_hal::layouts::ScalarZnxBackendMut<'_, Self>,
-        src: &poulpy_hal::layouts::ScalarZnxBackendRef<'_, Self>,
+        dst: &mut ScalarZnxBackendMut<'_, Self>,
+        src: &ScalarZnxBackendRef<'_, Self>,
         index: usize,
     ) {
-        use poulpy_hal::layouts::ZnxViewMut;
         let h = state(module).coefficient(&limbs::column(src, 0), index)[0];
         limbs::put(dst.at_mut(0, 0), h);
     }
 
-    fn declare_monomial(module: &Module<Self>, dst: &mut poulpy_hal::layouts::ScalarZnxBackendMut<'_, Self>, power: usize) {
-        use poulpy_hal::layouts::ZnxViewMut;
+    fn declare_monomial(module: &Module<Self>, dst: &mut ScalarZnxBackendMut<'_, Self>, power: usize) {
         limbs::put(dst.at_mut(0, 0), state(module).monomial(power));
     }
 }
@@ -94,7 +97,7 @@ unsafe impl BlindRotationModSwitchImpl for Tracer {
             dim,
             radix,
             sign,
-            [limbs::column(lwe.body(), 0), limbs::column(lwe.mask(), 0)],
+            [limbs::kept_column(lwe.body(), 0), limbs::kept_column(lwe.mask(), 0)],
         ) else {
             res.copy_from_slice(s.route.as_ref().unwrap());
             return;
@@ -118,17 +121,11 @@ pub fn with_public_route<T>(
     struct Restore<'a>(&'a Module<Tracer>, Option<Vec<i64>>);
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
-            crate::backend::restore_state(self.0).route = self.1.take();
+            restore_state(self.0).route = self.1.take();
         }
     }
     let mut route = vec![0; input.n().as_usize() + 1];
-    poulpy_bin_fhe::reference::blind_rotation::blind_rotation_mod_switch_reference(
-        module,
-        2 * table.domain_size(),
-        table.rotation_direction(),
-        &mut route,
-        input,
-    );
+    blind_rotation_mod_switch_reference(module, 2 * table.domain_size(), table.rotation_direction(), &mut route, input);
     let _guard = Restore(module, state(module).route.replace(route));
     run()
 }
@@ -137,7 +134,7 @@ struct Scope<'a>(&'a Module<Tracer>, Option<Rotations>, bool);
 
 impl Drop for Scope<'_> {
     fn drop(&mut self) {
-        let mut s = crate::backend::restore_state(self.0);
+        let mut s = restore_state(self.0);
         s.rotations = self.1.take();
         s.switching = self.2;
     }
@@ -178,7 +175,7 @@ unsafe impl BlindRotationExecuteImpl<CGGI> for Tracer {
         );
         let _scope = {
             let mut s = state(module);
-            Scope(module, s.rotations.take(), std::mem::replace(&mut s.switching, true))
+            Scope(module, s.rotations.take(), mem::replace(&mut s.switching, true))
         };
         blind_rotation_execute_reference(module, res, lwe, lut, brk, scratch);
     }
@@ -193,7 +190,7 @@ pub(crate) enum Action {
 
 /// Keep the exponent address symbolic until the authenticated digit is read.
 /// The block kernel subtracts the unrotated product after its transformed shift.
-pub(crate) fn rotate(s: &mut crate::state::State, label: i64, mut words: Vec<usize>, action: Action) -> Vec<usize> {
+pub(crate) fn rotate(s: &mut State, label: i64, mut words: Vec<usize>, action: Action) -> Vec<usize> {
     let r = s.rotations.as_ref().unwrap();
     assert_eq!(label == 0, action == Action::Initial);
     assert!(label as usize <= r.dim);
@@ -219,15 +216,16 @@ pub fn public_input(module: &Module<Tracer>, lwe: &mut LWE<AlignedBuf, i64>) {
     assert!(lwe.n().as_usize() <= n);
     let mut s = state(module);
     let inputs = s.operand::<Standard>(
-        poulpy_vhe::CircuitOperandRole::Input,
+        CircuitOperandRole::Input,
         Holder::Public,
-        poulpy_vhe::CircuitValueLayout {
+        CircuitValueLayout {
             n,
             base2k: lwe.base2k().as_usize(),
             size: lwe.size(),
         },
         2,
     );
+    s.padded.extend([(inputs[0], 1), (inputs[1], lwe.n().as_usize())]);
     limbs::write(&mut s, lwe.body_mut(), 0, Some(inputs[0]));
     limbs::write(&mut s, lwe.mask_mut(), 0, Some(inputs[1]));
 }
@@ -253,13 +251,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "the run normalizes a product that is not on wide words")]
     fn switch_scope_cannot_hide_a_narrow_product() {
-        let mut s = crate::state::State::new();
-        let layout = poulpy_vhe::CircuitValueLayout {
+        let mut s = State::new();
+        let layout = CircuitValueLayout {
             n: 16,
             base2k: 4,
             size: 1,
         };
-        let ids = s.operand::<Standard>(poulpy_vhe::CircuitOperandRole::Input, Holder::Public, layout, 2);
+        let ids = s.operand::<Standard>(CircuitOperandRole::Input, Holder::Public, layout, 2);
         let a = s.leaf(ids[0], 0);
         let b = s.leaf(ids[1], 0);
         let p = s.mul(a, b);

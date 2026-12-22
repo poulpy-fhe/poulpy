@@ -11,9 +11,10 @@ use std::marker::PhantomData;
 use poulpy_hal::{
     layouts::{
         CnvPVecLBackendMut, CnvPVecLBackendRef, CnvPVecRBackendMut, CnvPVecRBackendRef, ConjugateInvariant, MatZnxBackendRef,
-        Module, Ring, RoundingCarry, RoundingWitness, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena, SvpPPolBackendMut,
-        SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxDftBackendMut,
-        VecZnxDftBackendRef, VmpPMatBackendMut, VmpPMatBackendRef, ZnxView, ZnxViewMut, assert_normalize_witness,
+        Module, Ring, RoundingCarry, RoundingWitness, ScalarZnxBackendMut, ScalarZnxBackendRef, ScratchArena, Standard,
+        SvpPPolBackendMut, SvpPPolBackendRef, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxBigBackendRef,
+        VecZnxDftBackendMut, VecZnxDftBackendRef, VmpPMatBackendMut, VmpPMatBackendRef, ZnxView, ZnxViewMut,
+        assert_normalize_witness,
     },
     oep::{
         HalCnvImpl, HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalSvpImpl, HalVecZnxBigImpl,
@@ -24,8 +25,10 @@ use poulpy_hal::{
     sampling::{Distribution, Noise, check_fill_uniform},
     source::{PrivateSeed, Source},
 };
-use poulpy_vhe::capture::{ColumnEvent, ColumnMap};
-use poulpy_vhe::layouts::CircuitValueLayout;
+use poulpy_vhe::{
+    capture::{ColumnEvent, ColumnMap},
+    layouts::CircuitValueLayout,
+};
 
 use crate::{
     backend::{Tracer, state},
@@ -33,12 +36,16 @@ use crate::{
     state::{Handle, State},
 };
 
+#[cfg(feature = "enable-bin-fhe")]
+use crate::tfhe::{Action, rotate};
+
 fn unsupported(op: &str) -> ! {
     panic!("the tracer has no symbolic definition of {op}")
 }
 
 /// `res[res_col] = canon(2^res_offset * [[a[a_col]]], res_base2k, res_k, res.size())`: a node of the run, of a
 /// sum on wide words when `wide` holds.
+#[allow(clippy::too_many_arguments)]
 fn normalize<Rg: Ring, R, A>(
     module: &Module<Tracer>,
     res: &mut R,
@@ -79,6 +86,7 @@ where
         base2k,
         size: res.size(),
     };
+    limbs::assert_whole(res);
     let mut state = state(module);
     let value: usize = state.sampled::<Rg>(layout, module.sampling_prngs().noise, eta, k);
     for j in 0..res.size() {
@@ -362,7 +370,7 @@ unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for Tracer {
         let mut state = state(module);
         let layout = |n: usize, size: usize| CircuitValueLayout { n, base2k: 1, size };
         state.report::<Rg>(ColumnEvent::MapInput(map), layout(a.n(), a.size()), None, None);
-        limbs::include(res, res_col, a, a_col);
+        limbs::embed(res, res_col, a, a_col);
         state.report::<Rg>(ColumnEvent::MapOutput(map), layout(res.n(), res.size()), None, None);
     }
 
@@ -373,7 +381,7 @@ unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for Tracer {
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        limbs::copy(res, res_col, a, a_col);
+        limbs::copy_window(&state(module), res, res_col, a, a_col);
     }
 
     fn vec_znx_fill_uniform_source(
@@ -420,7 +428,7 @@ unsafe impl HalVecZnxMonomialImpl for Tracer {
         let n = res.n();
         #[cfg(feature = "enable-bin-fhe")]
         if state(module).rotations.is_some() {
-            let words = crate::tfhe::rotate(&mut state(module), k, limbs::column(a, a_col), crate::tfhe::Action::Initial);
+            let words = rotate(&mut state(module), k, limbs::column(a, a_col), Action::Initial);
             for j in 0..res.size() {
                 limbs::put(res.at_mut(res_col, j), words.get(j).copied().unwrap_or(0));
             }
@@ -458,7 +466,7 @@ unsafe impl HalVecZnxMonomialImpl for Tracer {
         let n = res.n();
         #[cfg(feature = "enable-bin-fhe")]
         if state(module).rotations.is_some() {
-            let words = crate::tfhe::rotate(&mut state(module), k, limbs::column(res, res_col), crate::tfhe::Action::Delta);
+            let words = rotate(&mut state(module), k, limbs::column(res, res_col), Action::Delta);
             for (j, h) in words.into_iter().enumerate() {
                 limbs::put(res.at_mut(res_col, j), h);
             }
@@ -762,7 +770,7 @@ unsafe impl HalVecZnxCIImpl for Tracer {
         a: &VecZnxBackendRef<'_, Self, ConjugateInvariant>,
         a_col: usize,
     ) {
-        map_column::<ConjugateInvariant, poulpy_hal::layouts::Standard>(module, res, res_col, a, a_col, ColumnMap::EmbedCI)
+        map_column::<ConjugateInvariant, Standard>(module, res, res_col, a, a_col, ColumnMap::EmbedCI)
     }
 
     fn vec_znx_ci_trace(
@@ -772,7 +780,7 @@ unsafe impl HalVecZnxCIImpl for Tracer {
         a: &VecZnxBackendRef<'_, Self>,
         a_col: usize,
     ) {
-        map_column::<poulpy_hal::layouts::Standard, ConjugateInvariant>(module, res, res_col, a, a_col, ColumnMap::RelativeTrace)
+        map_column::<Standard, ConjugateInvariant>(module, res, res_col, a, a_col, ColumnMap::RelativeTrace)
     }
 }
 
@@ -985,10 +993,10 @@ unsafe impl<Rg: Ring> HalSvpImpl<Rg> for Tracer {
         let mut state = state(module);
         #[cfg(feature = "enable-bin-fhe")]
         if let Some(power) = state.power(scalar, res.n()) {
-            assert_eq!(Rg::WIRE_TAG, poulpy_hal::layouts::Standard::WIRE_TAG);
+            assert_eq!(Rg::WIRE_TAG, Standard::WIRE_TAG);
             let n = res.n();
             if state.rotations.is_some() {
-                let shifted = crate::tfhe::rotate(&mut state, power, limbs::column(b, b_col), crate::tfhe::Action::Block);
+                let shifted = rotate(&mut state, power, limbs::column(b, b_col), Action::Block);
                 for (j, h) in shifted.into_iter().enumerate() {
                     limbs::put(res.at_mut(res_col, j), h);
                 }

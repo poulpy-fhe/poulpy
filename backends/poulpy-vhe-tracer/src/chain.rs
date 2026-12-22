@@ -1,6 +1,9 @@
 //! Partitions a symbolic computation at its coefficient maps.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    iter,
+};
 
 use crate::{
     Output, Tracer,
@@ -8,21 +11,25 @@ use crate::{
     state::{BlockId, RunGraph},
 };
 use poulpy_hal::layouts::{Module, Ring, Standard};
-use poulpy_vhe::capture::ColumnEvent;
-use poulpy_vhe::capture::ColumnMap;
 use poulpy_vhe::{
-    capture::{ChainReplayPlan, ReplayPlan},
+    capture::{ChainReplayPlan, ColumnEvent, ColumnMap, ReplayPlan},
     layouts::{
         ByRing, Circuit, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole as Role,
-        CircuitOutput, CircuitTerm, CircuitValueKind as Kind, CircuitWire, MixedChain, RingCircuit,
+        CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind, CircuitWire, MixedChain, RingCircuit,
     },
 };
 
 /// A mixed-ring statement, its replay schedule, and the block-local indices of the operands.
 pub struct TracedChain {
+    /// The statement: a block per ring and level of coefficient maps. Its circuits list no masks, so the verifier
+    /// binds the uniform columns it regenerates with [`bind_encodings`](poulpy_vhe::capture::bind_encodings).
     pub chain: MixedChain,
+    /// What a numeric run reports, in order, and where each block keeps it.
     pub replay: ChainReplayPlan,
+    /// The operands of the whole run, over its values: the declared ones, what each map writes, the noise and the
+    /// masks that are no output, then the outputs.
     pub operands: Vec<CircuitOperand>,
+    /// Per value of the run, the block that owns it and its index there.
     pub locations: Vec<(usize, usize)>,
 }
 
@@ -70,7 +77,7 @@ fn partition(graph: RunGraph) -> TracedChain {
             node.terms.iter().flat_map(|t| {
                 t.factors
                     .iter()
-                    .flat_map(|f| std::iter::once(f.value).chain(f.rotate_by.map(|(v, _)| v)))
+                    .flat_map(|f| iter::once(f.value).chain(f.rotate_by.map(|(v, _)| v)))
             })
         };
         let block = node
@@ -185,7 +192,7 @@ fn partition(graph: RunGraph) -> TracedChain {
             let mut endpoint = from;
             if values[from].kind != Kind::Public {
                 endpoint = values.len();
-                values.push(poulpy_vhe::CircuitValue {
+                values.push(CircuitValue {
                     layout: values[from].layout,
                     kind: Kind::Public,
                 });

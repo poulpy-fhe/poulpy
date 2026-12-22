@@ -4,6 +4,11 @@
 //! circuit on those values, so a proof it accepts is a circuit the computation satisfies, its accumulators
 //! included, and its carries, on the limbs the circuit gives them.
 
+use std::{
+    cell::RefCell,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+
 use poulpy_core::{
     GLWEAutomorphismKeyEncryptSk, GLWEEncryptSk, GLWEKeyswitch, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
     GetDistribution,
@@ -17,7 +22,7 @@ use poulpy_core::{
     },
     vhe::{GGLWECommit, GGLWECommitSize, GGLWESessionFeed, GGLWEVerifierKey, GLWEInstance, GLWESessionFeed},
 };
-use poulpy_cpu_portable::NTT4x30Portable;
+use poulpy_cpu_portable::{NTT4x30Portable, Poseidon2};
 use poulpy_hal::{
     AlignedBuf,
     api::{
@@ -25,61 +30,61 @@ use poulpy_hal::{
         VecZnxDftAlloc, VecZnxFillUniformSource, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes,
     },
     layouts::{
-        Backend, CnvPVecLToBackendMut, CnvPVecLToBackendRef, CnvPVecRToBackendMut, CnvPVecRToBackendRef, MatZnx,
-        MatZnxBackendRef, MatZnxToBackendRef, Module, PrepareHint, ScalarZnxAsVecZnxBackendRef, ScratchOwned, Standard,
-        SvpPPolToBackendMut, SvpPPolToBackendRef, VecZnx, VecZnxAsScalarBackendRef, VecZnxBackendRef, VecZnxBigToBackendMut,
-        VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, ZnxView, ZnxViewMut,
-        mat_znx_at_backend_ref_from_ref, vec_znx_backend_mut, vec_znx_backend_ref,
+        Backend, CnvPVecLToBackendMut, CnvPVecLToBackendRef, CnvPVecRToBackendMut, CnvPVecRToBackendRef, ConjugateInvariant,
+        EncodedRole, MatZnx, MatZnxBackendRef, MatZnxToBackendRef, Module, PrepareHint, ScalarZnxAsVecZnxBackendRef,
+        ScratchOwned, Standard, SvpPPolToBackendMut, SvpPPolToBackendRef, VecZnx, VecZnxAsScalarBackendRef, VecZnxBackendRef,
+        VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, ZnxView,
+        ZnxViewMut, mat_znx_at_backend_ref_from_ref, vec_znx_backend_mut, vec_znx_backend_ref,
     },
     oep::{HalCnvImpl, HalModuleImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl},
     sampling::{Distribution, Noise},
     source::{PrivateSeed, PublicSeed, Source},
 };
-use poulpy_vhe::capture::Capturing;
 use poulpy_vhe::{
+    ByRing, ChainBindings, MixedChain, RingFeed,
     api::{
         VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed,
         VHEVerifierCircuitPrepare, VHEVerify,
     },
-    capture::trace_run,
+    capture::{BlockTrace, Capturing, ColumnEvent, bind_encodings, trace_run},
     error::VHEError,
     layouts::{
         Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitValueKind, CircuitValueLayout,
         CircuitWire, Instance, Opening, Proof, ProofArena, Prover, Rounding, Trace, Verifier, VerifierKeys,
     },
-    test_suite::VHETestProver,
+    test_suite::{VHETestProver, proof::commit_view as commit, replay::corrupt_saved},
 };
-use poulpy_vhe_oracle::{Carries, OracleRounding, Sums, VHEOracle, Values};
+use poulpy_vhe_oracle::{Carries, OracleRounding, Sums, VHEOracle, Values, mixed};
 
 use super::{
     GeneratedKey, KeySwitch, generated_keys, key_switches, traced_encryption, traced_key_generation, traced_key_generation_at,
     traced_key_switch, written_key_generation,
 };
-use crate::{Holder, Traced, Tracer, begin, declare_vec_znx, end, output_vec_znx};
+use crate::{self as tracer, Holder, Traced, TracedChain, Tracer, begin, declare_vec_znx, end, output_vec_znx};
+
+#[cfg(feature = "enable-ckks")]
+use poulpy_core::layouts::{GLWEInfos, GLWEPlaintextInfos, GLWEToBackendRef};
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
+use poulpy_hal::layouts::Ring;
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
+use poulpy_vhe::capture::Tap;
 
 type BE = NTT4x30Portable;
-use poulpy_cpu_portable::Poseidon2;
 type Rg = Standard;
 type Buf = <BE as Backend>::OwnedBuf;
 type Ct = GLWE<Buf, i64, Rg>;
 /// A noise and the body it yields.
 type Noisy = (VecZnx<Buf, i64, Rg>, VecZnx<Buf, i64, Rg>);
 
-use crate::{self as tracer, TracedChain};
-use poulpy_hal::layouts::ConjugateInvariant;
-use poulpy_vhe::test_suite::proof::commit_view as commit;
-use poulpy_vhe::{ByRing, ChainBindings, MixedChain, RingFeed, capture::BlockTrace, test_suite::replay::corrupt_saved};
-use poulpy_vhe_oracle::mixed;
-
 const KEPT: [Rounding; 3] = [Rounding::Sum, Rounding::Carry, Rounding::Values];
 #[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 #[derive(Default)]
-struct Declarations(Vec<(poulpy_hal::layouts::EncodedRole, usize, Vec<i64>)>);
+struct Declarations(Vec<(EncodedRole, usize, Vec<i64>)>);
 
 #[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
-impl<R: poulpy_hal::layouts::Ring> poulpy_vhe::capture::Tap<BE, R> for Declarations {
-    fn column(&mut self, _: &Module<BE>, event: poulpy_vhe::capture::ColumnEvent, a: &VecZnxBackendRef<'_, BE, R>, col: usize) {
-        if let poulpy_vhe::capture::ColumnEvent::Encoded { role, base2k } = event {
+impl<R: Ring> Tap<BE, R> for Declarations {
+    fn column(&mut self, _: &Module<BE>, event: ColumnEvent, a: &VecZnxBackendRef<'_, BE, R>, col: usize) {
+        if let ColumnEvent::Encoded { role, base2k } = event {
             let words = (0..a.size()).flat_map(|j| a.at(col, j).iter().copied()).collect();
             self.0.push((role, base2k, words));
         }
@@ -128,7 +133,7 @@ fn prove_mixed<W: OracleRounding>(
     let prover = Prover::<VHEOracle<W>>::new(&());
     let verifier = Verifier::<VHEOracle<W>>::new(&());
     let committed = secret.filter(|_| !chain.anchors().is_empty()).map(|(_, col)| {
-        let law = AnchorLaw::Secret(poulpy_hal::sampling::Distribution::TernaryProb(0.5));
+        let law = AnchorLaw::Secret(Distribution::TernaryProb(0.5));
         let layout = &chain.anchors()[0].layouts;
         match col {
             ByRing::Standard((key, _)) => commit(&prover, m, layout, key, law),
@@ -221,26 +226,23 @@ fn fill(limb: &mut [i64], j: usize, base2k: usize, k: usize, source: &mut Source
 }
 
 /// Bind an input, key row or result at its traced endpoint, validating ring, radix and extent.
-fn bind_column<B: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<poulpy_hal::layouts::ConjugateInvariant>>(
+fn bind_column<B: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>>(
     m: &Module<B>,
     traced: &TracedChain,
     bindings: &mut ChainBindings<B>,
     index: usize,
     base2k: usize,
-    src: poulpy_vhe::RingFeed<'_, B>,
+    src: RingFeed<'_, B>,
 ) {
     let (block, value) = traced.locations[index];
     bindings.write(m, block, value, base2k, src).unwrap();
 }
 
 #[cfg(feature = "enable-ckks")]
-fn same_cipher<R: poulpy_hal::layouts::Ring, C>(a: &C, b: &C)
+fn same_cipher<R: Ring, C>(a: &C, b: &C)
 where
-    C: poulpy_core::layouts::GLWEInfos
-        + poulpy_core::layouts::GLWEPlaintextInfos
-        + poulpy_core::layouts::GLWEToBackendRef<poulpy_cpu_portable::NTT4x30Portable, R>,
+    C: GLWEInfos + GLWEPlaintextInfos + GLWEToBackendRef<NTT4x30Portable, R>,
 {
-    use poulpy_hal::layouts::ZnxView;
     assert_eq!(a.glwe_layout(), b.glwe_layout());
     assert_eq!(a.plaintext_meta(), b.plaintext_meta());
     assert_eq!(a.noise(), b.noise());
@@ -323,6 +325,7 @@ fn verdict<'a>(
 /// verifies first: the refusal of an anchor is the answer, and nothing is proven under it. With `noise`, the prover
 /// feeds that sampled value that column, with the seed the run drew the value from, in place of what the seed
 /// draws.
+#[allow(clippy::too_many_arguments)]
 fn verdict_as<'a, P: VHETestProver<BE, Rg>>(
     params: &P::Params,
     module: &Module<BE>,
@@ -632,7 +635,6 @@ fn verifier_copies_only_unwired_ciphertext_columns() {
 /// flag-clear input is refused before a session or an instance holds any of its columns.
 #[test]
 fn a_flag_clear_input_is_refused_before_it_is_held() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
     let message = |call: &dyn Fn()| -> Option<String> {
         let error = catch_unwind(AssertUnwindSafe(call)).err()?;
         error
@@ -650,7 +652,7 @@ fn a_flag_clear_input_is_refused_before_it_is_held() {
     input.data_mut().raw_mut().fill(1);
     input.set_canonical(false);
 
-    let instance = std::cell::RefCell::new(Instance::<BE>::alloc(&chain, 0));
+    let instance = RefCell::new(Instance::<BE>::alloc(&chain, 0));
     assert_eq!(
         message(&|| module.glwe_instance(&mut instance.borrow_mut(), role, 0, &input)).as_deref(),
         Some("a ciphertext the circuit reads as it is held is not canonical")
@@ -666,8 +668,7 @@ fn a_flag_clear_input_is_refused_before_it_is_held() {
     let prover: Prover<VHEOracle<Values>> = Prover::new(&());
     let prepared = [&prover.vhe_prover_circuit_prepare(&circuit)];
     let mut arena: ProofArena<VHEOracle<Values>> = ProofArena::alloc(prover.vhe_session_arena_bytes(&prepared, &chain));
-    let session =
-        std::cell::RefCell::new(prover.vhe_session_open(&prepared, &chain, &[], &[], &mut module.source([70; 32]), &mut arena));
+    let session = RefCell::new(prover.vhe_session_open(&prepared, &chain, &[], &[], &mut module.source([70; 32]), &mut arena));
     let pending: Vec<usize> = session.borrow().pending();
     assert_eq!(
         message(&|| prover.glwe_session_feed(&module, &mut session.borrow_mut(), role, 0, &input)).as_deref(),
@@ -678,7 +679,6 @@ fn a_flag_clear_input_is_refused_before_it_is_held() {
 
 #[test]
 fn verifier_rejects_another_radix_before_copying_ciphertext_or_key() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
     let (n, base2k) = (64usize, 12usize);
     let module = Module::<BE>::new(n as u64);
     let case = key_switches(n, base2k).remove(0);
@@ -2013,22 +2013,21 @@ fn convolution_program<B>(
     );
     let mut big = module.vec_znx_big_alloc::<Rg>(n, 1, size);
     B::vec_znx_idft_apply(module, &mut big.to_backend_mut(), 0, &dft.to_backend_ref(), 0, scratch);
-    let normalize =
-        |out: &mut VecZnx<B::OwnedBuf, i64, Rg>, offset, big: &poulpy_hal::layouts::VecZnxBigOwned<B, Rg>, scratch: &mut _| {
-            B::vec_znx_big_normalize(
-                module,
-                &mut m(out),
-                base2k,
-                size * base2k,
-                offset,
-                0,
-                &big.to_backend_ref(),
-                base2k,
-                0,
-                None,
-                scratch,
-            );
-        };
+    let normalize = |out: &mut VecZnx<B::OwnedBuf, i64, Rg>, offset, big: &VecZnxBigOwned<B, Rg>, scratch: &mut _| {
+        B::vec_znx_big_normalize(
+            module,
+            &mut m(out),
+            base2k,
+            size * base2k,
+            offset,
+            0,
+            &big.to_backend_ref(),
+            base2k,
+            0,
+            None,
+            scratch,
+        );
+    };
     normalize(product, -3, &big, scratch);
     B::cnv_by_const_apply(module, 1, &mut big.to_backend_mut(), 0, &r(a), 0, &r(c), 0, scratch);
     normalize(scalar, -5, &big, scratch);
@@ -2112,6 +2111,7 @@ mod ckks_fixtures;
 mod ckks;
 
 mod maps;
+mod programs;
 
 #[cfg(feature = "enable-ckks")]
 mod paco;
@@ -2185,8 +2185,6 @@ fn test_replay_discarded_product() {
 
 #[test]
 fn test_replay_binding_destinations() {
-    use poulpy_hal::layouts::EncodedRole;
-    use poulpy_vhe::capture::bind_encodings;
     let m = Module::<BE>::new(16);
     let t = Module::<Tracer>::new(16);
     let mut col = t.vec_znx_alloc(16, 1, 1);
@@ -2238,7 +2236,7 @@ fn test_replay_uniform_precision() {
     let traced = crate::end_chain(&t, &[]);
     let mut bindings = ChainBindings::alloc(&traced.chain);
     let mut bad = traced.replay.clone();
-    bad.plans[0].events[0].kind = poulpy_vhe::capture::ColumnEvent::Uniform { base2k: 8, k: 9 };
+    bad.plans[0].events[0].kind = ColumnEvent::Uniform { base2k: 8, k: 9 };
     assert_eq!(
         poulpy_vhe::capture::bind_encodings(&m, &bad, &mut bindings, |_, _| panic!(
             "invalid precision entered the encoder"

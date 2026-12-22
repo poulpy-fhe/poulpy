@@ -12,7 +12,7 @@ use poulpy_vhe::{
     ByRing, ChainBindings, MixedChain, RingColumn, RingFeed, Trace,
     api::{VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed, VHEVerifierCircuitPrepare},
     capture::{BlockTrace, ColumnMap},
-    oep::proof_header_check,
+    oep::{assert_verifier_anchors, proof_header_check},
 };
 
 /// A typed prepared circuit and its single-block session descriptor.
@@ -94,13 +94,14 @@ fn mixed_tag<W: OracleRounding>() -> u32 {
     })
 }
 
-fn local_anchors<Rg: Ring>(chain: &poulpy_vhe::MixedChain, block: usize, local: &CircuitChain<Rg>) -> Vec<usize> {
-    let mut selected = vec![0; local.anchors().len()];
+/// The items of `all`, one per anchor of `chain`, that the anchors of `local`, the chain of its block `block`, are.
+fn select<'a, T, Rg: Ring>(chain: &MixedChain, block: usize, local: &CircuitChain<Rg>, all: &[&'a T]) -> Vec<&'a T> {
+    let mut slots = vec![0; local.anchors().len()];
     // Both lists follow circuit operand order, but their entries name different chain slots.
     for (local_slot, global_slot) in local.block_anchors(0).into_iter().zip(chain.block_anchors(block)) {
-        selected[local_slot] = global_slot;
+        slots[local_slot] = global_slot;
     }
-    selected
+    slots.into_iter().map(|slot| all[slot]).collect()
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -307,9 +308,8 @@ where
             .filter_map(|(block, v)| (block == i && !b.is_external(v) && incoming[v].is_none()).then_some(v));
         macro_rules! prove {
             ($variant:ident,$block:expr,$trace:expr) => {{
-                let selected = local_anchors(chain, i, $block.session_chain());
-                let anchors = selected.iter().map(|&a| anchors[a]).collect::<Vec<_>>();
-                let openings = selected.iter().map(|&a| openings[a]).collect::<Vec<_>>();
+                let anchors = select(chain, i, $block.session_chain(), anchors);
+                let openings = select(chain, i, $block.session_chain(), openings);
                 // Serialize each wire export from the same view that the typed
                 // session checked and fed, even if the caller's reader is stateful.
                 let feeds: Vec<_> = (0..incoming.len()).map(|_| OnceCell::new()).collect();
@@ -364,7 +364,11 @@ where
 }
 
 /// Verifies each typed session using checked imports and verifier-held bindings.
-#[allow(clippy::too_many_arguments)]
+///
+/// # Panics
+///
+/// Before any byte of the proof is read, if `bindings` are of another chain, if `anchors` are not one per anchor of
+/// the chain, each of the oracle and fit for its operand, or if `scratch` or `arena` is too small.
 pub fn verify<BE, W>(
     prepared: &PreparedVerifier<'_, W>,
     bindings: &ChainBindings<BE>,
@@ -383,7 +387,21 @@ where
     );
     arena.assert_capacity(verify_arena_bytes());
     let chain = prepared.chain;
-    if proof.proof().system() != mixed_tag::<W>() || anchors.iter().any(|a| a.system() != W::WIRE_TAG) {
+    assert!(
+        std::ptr::eq(chain, bindings.chain()) || chain == bindings.chain(),
+        "the bindings are of another chain"
+    );
+    assert!(
+        anchors.len() == chain.anchors().len(),
+        "a verification needs one anchor per anchor of its chain"
+    );
+    for i in 0..chain.blocks().len() {
+        match prepared.block(i) {
+            ByRing::Standard(b) => assert_verifier_anchors::<VHEOracle<W>, _>(&b.local, &select(chain, i, &b.local, anchors)),
+            ByRing::Invariant(b) => assert_verifier_anchors::<VHEOracle<W>, _>(&b.local, &select(chain, i, &b.local, anchors)),
+        }
+    }
+    if proof.proof().system() != mixed_tag::<W>() {
         return Err(VHEError::System);
     }
     if proof.kind() != chain.kind() {
@@ -392,12 +410,7 @@ where
     if *proof.proof().circuit() != digest(Domain::Chain, chain.encoding()) {
         return Err(VHEError::Circuit);
     }
-    let fits = |(anchor, op): (&&Anchor, &CircuitChainOperand)| {
-        anchor.layouts() == op.layouts && matches!(anchor.law(), AnchorLaw::Secret(_)) == (op.role == CircuitOperandRole::Secret)
-    };
-    if anchors.len() != chain.anchors().len()
-        || !anchors.iter().zip(chain.anchors()).all(fits)
-        || proof.claims().len() != anchors.len()
+    if proof.claims().len() != anchors.len()
         || !proof
             .claims()
             .iter()
@@ -408,9 +421,6 @@ where
     }
     if !proof.tags().is_empty() {
         return Err(VHEError::Malformed);
-    }
-    if !std::ptr::eq(chain, bindings.chain()) && chain != bindings.chain() {
-        return Err(VHEError::Circuit);
     }
     let module = (0..chain.blocks().len())
         .map(|i| match prepared.block(i) {
@@ -471,10 +481,7 @@ where
         macro_rules! verify {
             ($variant:ident,$block:expr) => {{
                 let local = $block.session_chain();
-                let anchors = local_anchors(chain, i, local)
-                    .into_iter()
-                    .map(|anchor| anchors[anchor])
-                    .collect::<Vec<_>>();
+                let anchors = select(chain, i, local, anchors);
                 proof_header_check::<VHEOracle<W>, _>(local, &chain_digest(local), &anchors, &proof)?;
                 verify_payload(
                     &[&$block.prepared],
@@ -503,8 +510,94 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use poulpy_hal::{
+        api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+        layouts::{ScratchOwned, ZnxViewMut},
+    };
+    use poulpy_vhe::layouts::{
+        CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOutput, CircuitTerm, CircuitValue,
+    };
+
     use super::*;
-    use poulpy_hal::layouts::ZnxViewMut;
+    use crate::Values;
+
+    /// The verifier's own input is refused by a panic whatever the proof, here one that is no proof at all.
+    #[test]
+    fn test_verify_refuses_its_own_input_before_the_proof() {
+        let secret = CircuitValueLayout {
+            n: 16,
+            size: 1,
+            base2k: 8,
+        };
+        // One block that copies a limb of the secret key a verifier has an anchor to.
+        let chain = |layout: CircuitValueLayout| {
+            let kinds = [CircuitValueKind::Anchored { anchor: 0, col: 0 }, CircuitValueKind::Public];
+            let circuit = Circuit::<Standard>::new(
+                kinds.map(|kind| CircuitValue { layout, kind }).to_vec(),
+                [CircuitOperandRole::Secret, CircuitOperandRole::Output]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(start, role)| CircuitOperand { role, start, cols: 1 })
+                    .collect(),
+                vec![CircuitNode {
+                    terms: vec![CircuitTerm {
+                        coeff: 1,
+                        shift: 0,
+                        rotate: 0,
+                        factors: vec![CircuitFactor::new(0)],
+                    }],
+                    k: layout.base2k,
+                    out: CircuitOutput::Value(1),
+                }],
+            );
+            MixedChain::new(
+                vec![ByRing::Standard(circuit)],
+                vec![CircuitChainBlock::new(0, vec![]).with_secrets(vec![0])],
+            )
+        };
+        let (agreed, other) = (chain(secret), chain(CircuitValueLayout { base2k: 9, ..secret }));
+        let verifier = Verifier::<VHEOracle<Values>>::new(&());
+        let prepared = prepare_verifier(&agreed, &verifier);
+        let anchor = |system: u32, law: AnchorLaw, layout: CircuitValueLayout| {
+            Anchor::new(system, digest(Domain::Anchor, []), law, vec![layout], Vec::new())
+        };
+        let (tag, law) = (Values::WIRE_TAG, AnchorLaw::Secret(Distribution::TernaryProb(0.5)));
+        let fits = anchor(tag, law, secret);
+        let verify = |bindings: &ChainBindings<Arith>, anchors: &[&Anchor]| {
+            let mut scratch = ScratchOwned::<Arith>::alloc(verify_tmp_bytes());
+            let mut arena = ProofArena::alloc(verify_arena_bytes());
+            let call = || {
+                verify(
+                    &prepared,
+                    bindings,
+                    anchors,
+                    &Proof::default(),
+                    &mut arena,
+                    &mut scratch.borrow(),
+                )
+            };
+            catch_unwind(AssertUnwindSafe(call)).map_err(|panic| *panic.downcast_ref::<&str>().expect("a static message"))
+        };
+        let bindings = ChainBindings::alloc(&agreed);
+        assert_eq!(verify(&bindings, &[&fits]), Ok(Err(VHEError::System)));
+        let count = "a verification needs one anchor per anchor of its chain";
+        let unfit = "an anchor does not commit to the operand its chain anchors";
+        for (anchors, message) in [
+            (vec![], count),
+            (vec![&fits, &fits], count),
+            (vec![&anchor(tag + 1, law, secret)], "an anchor is of another proof system"),
+            (vec![&anchor(tag, AnchorLaw::Canonical, secret)], unfit),
+            (vec![&anchor(tag, law, CircuitValueLayout { size: 2, ..secret })], unfit),
+        ] {
+            assert_eq!(verify(&bindings, &anchors), Err(message));
+        }
+        assert_eq!(
+            verify(&ChainBindings::alloc(&other), &[&fits]),
+            Err("the bindings are of another chain")
+        );
+    }
 
     #[test]
     fn exact_maps_refuse_unrepresentable_words_before_wrapping() {

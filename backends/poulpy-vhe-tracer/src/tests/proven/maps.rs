@@ -1,10 +1,15 @@
-use super::*;
 use poulpy_hal::{
     api::{VecZnxCIEmbed, VecZnxCITrace, VecZnxSwitchRing},
-    layouts::{VecZnxOwned, vec_znx_alloc_zeroed},
+    layouts::{Ring, VecZnxOwned, vec_znx_alloc_zeroed},
+    sampling::Noise,
 };
-use poulpy_vhe::capture::ColumnMap;
-use poulpy_vhe::{CircuitFactor, CircuitNode, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout};
+use poulpy_vhe::{
+    CircuitFactor, CircuitNode, CircuitOperand, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout,
+    CircuitWire,
+    capture::{ColumnEvent, ColumnMap},
+};
+
+use super::*;
 
 type Column<R = Standard> = VecZnxOwned<i64, R>;
 
@@ -17,7 +22,7 @@ fn declare(tracer: &Module<Tracer>, n: usize, size: usize, role: CircuitOperandR
 fn switch<B, R>(m: &Module<B>, a: &Column<R>, n: usize, size: usize) -> Column<R>
 where
     B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HalVecZnxImpl<R>,
-    R: poulpy_hal::layouts::Ring,
+    R: Ring,
 {
     let mut out = vec_znx_alloc_zeroed::<B, R>(n, 1, size);
     m.vec_znx_switch_ring(
@@ -106,7 +111,7 @@ fn mapped_chain() {
     let mut changed = 0;
     for (trace, plan) in traces.iter_mut().zip(&traced.replay.plans) {
         for event in &plan.events {
-            if let poulpy_vhe::capture::ColumnEvent::MapOutput(map) = event.kind
+            if let ColumnEvent::MapOutput(map) = event.kind
                 && (map == ColumnMap::RelativeTrace || changed != 0)
             {
                 let v = event.value.unwrap();
@@ -125,7 +130,6 @@ fn mapped_chain() {
 #[test]
 fn external_input_map_and_ring_are_bound() {
     use CircuitOperandRole::{Input, Key, Output};
-    use poulpy_vhe::{CircuitOperand, CircuitWire};
     let values = |n| {
         [n, 1, n]
             .map(|n| CircuitValue {
@@ -210,7 +214,7 @@ where
         8,
         &mut vec_znx_backend_mut::<B, _>(&mut noisy),
         0,
-        poulpy_hal::sampling::Noise::CenteredBinomial { eta: 3 },
+        Noise::CenteredBinomial { eta: 3 },
         &[7u8; 32].into(),
     );
     let mut out = switch(m, input, private.n(), private.size());
@@ -297,7 +301,7 @@ fn a_map_between_blocks_names_its_destination() {
         .plans
         .iter_mut()
         .flat_map(|plan| &mut plan.events)
-        .find(|event| matches!(event.kind, poulpy_vhe::capture::ColumnEvent::MapOutput(_)) && event.value.is_some())
+        .find(|event| matches!(event.kind, ColumnEvent::MapOutput(_)) && event.value.is_some())
         .expect("the run maps a column between blocks");
     destination.value = None;
     unnamed.allocate(&m, &traced.chain, Rounding::Values);

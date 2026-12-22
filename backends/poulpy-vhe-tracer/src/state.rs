@@ -5,13 +5,28 @@
 //! one the caller declared, one a source kernel wrote, or the output of a node. A normalization turns the content
 //! of the limbs it reads into the terms of a node and makes its output a value.
 
-use poulpy_hal::{layouts::Ring, prng::PRNGId};
-use poulpy_vhe::capture::{ColumnEvent, RoundingShape};
-use poulpy_vhe::capture::{ReplayEvent, ReplayPlan};
-use poulpy_vhe::layouts::{
-    CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput, CircuitTerm, CircuitValue,
-    CircuitValueKind, CircuitValueLayout,
+use std::{
+    collections::BTreeMap,
+    iter, mem,
+    sync::atomic::{AtomicUsize, Ordering},
 };
+
+use poulpy_hal::{layouts::Ring, prng::PRNGId};
+use poulpy_vhe::{
+    capture::{ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape},
+    layouts::{
+        CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput, CircuitTerm, CircuitValue,
+        CircuitValueKind, CircuitValueLayout,
+    },
+};
+
+use crate::Output;
+#[cfg(feature = "enable-bin-fhe")]
+use crate::tfhe::Rotations;
+#[cfg(feature = "enable-bin-fhe")]
+use poulpy_hal::layouts::{EncodedRole, Standard};
+#[cfg(feature = "enable-ckks")]
+use std::collections::HashMap;
 
 /// The symbolic content of a limb, as the first word of the limb holds it: the run that wrote it and its index
 /// among the contents of that run. `0` is the zero polynomial, in every run.
@@ -21,10 +36,18 @@ pub(crate) type Handle = usize;
 const INDEX_BITS: u32 = 40;
 
 /// CGGI reserves one tag bit for its public monomial table.
-const CONTENT_BITS: u32 = INDEX_BITS - cfg!(feature = "enable-bin-fhe") as u32;
+const TAG_BITS: u32 = INDEX_BITS - cfg!(feature = "enable-bin-fhe") as u32;
+
+/// The five bits under the tag hold the base two logarithm of the degree of the content.
+const CONTENT_BITS: u32 = TAG_BITS - 5;
+
+/// The least degree of a ring the content of `handle` is a polynomial of: 1 for a constant.
+pub(crate) fn degree(handle: Handle) -> usize {
+    1 << (handle >> CONTENT_BITS & 31)
+}
 
 /// The runs traced so far in this process, so that no two share a handle.
-static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+static RUNS: AtomicUsize = AtomicUsize::new(1);
 
 /// A selected coefficient is a scalar, fixed by subsequent automorphisms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +79,11 @@ impl Rotation {
 
     fn exponent(self, n: usize) -> i64 {
         (self.0 >> (63 - n.trailing_zeros())) as i64
+    }
+
+    /// The base two logarithm of the least degree the power is an integer at.
+    fn log_degree(self) -> u32 {
+        63u32.saturating_sub(self.0.trailing_zeros())
     }
 }
 
@@ -117,9 +145,9 @@ pub(crate) struct RunGraph {
     pub(crate) values: Vec<CircuitValue>,
     pub(crate) operands: Vec<CircuitOperand>,
     pub(crate) nodes: Vec<CircuitNode>,
-    pub(crate) assertion_degrees: std::collections::BTreeMap<usize, usize>,
+    pub(crate) assertion_degrees: BTreeMap<usize, usize>,
     pub(crate) blocks: Vec<BlockId>,
-    pub(crate) maps: Vec<(usize, usize, poulpy_vhe::capture::ColumnMap)>,
+    pub(crate) maps: Vec<(usize, usize, ColumnMap)>,
     pub(crate) events: Vec<BlockId>,
     pub(crate) available: Vec<Option<usize>>,
     pub(crate) replay: ReplayPlan,
@@ -137,21 +165,23 @@ pub(crate) struct State {
     values: Vec<Value>,
     /// The nodes, over the values of the run.
     nodes: Vec<CircuitNode>,
-    assertion_degrees: std::collections::BTreeMap<usize, usize>,
+    assertion_degrees: BTreeMap<usize, usize>,
     operands: Vec<Operand>,
+    /// The values the verifier pads with zeros, with the coefficients before the padding.
+    pub(crate) padded: Vec<(usize, usize)>,
     // Scalar sampling has no radix argument. Its first arithmetic use supplies the radix.
     pending_scalars: Vec<usize>,
     #[cfg(feature = "enable-ckks")]
-    pub(crate) shaping: std::collections::HashMap<(u8, usize, Vec<i64>), usize>,
+    pub(crate) shaping: HashMap<(u8, usize, Vec<i64>), usize>,
     /// Per normalization of a sum on wide words, in order: the place among the nodes with a product of the node
     /// it states, `None` when it states none or one without a product.
     replay: ReplayPlan,
     event_blocks: Vec<BlockId>,
     available: Vec<Option<usize>>,
     levels: [usize; 2],
-    maps: Vec<(usize, usize, poulpy_vhe::capture::ColumnMap)>,
+    maps: Vec<(usize, usize, ColumnMap)>,
     #[cfg(feature = "enable-bin-fhe")]
-    pub(crate) rotations: Option<crate::tfhe::Rotations>,
+    pub(crate) rotations: Option<Rotations>,
     #[cfg(feature = "enable-bin-fhe")]
     pub(crate) switching: bool,
     #[cfg(feature = "enable-bin-fhe")]
@@ -169,7 +199,7 @@ pub(crate) struct State {
 impl State {
     pub(crate) fn new() -> Self {
         Self {
-            run: RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            run: RUNS.fetch_add(1, Ordering::Relaxed),
             contents: vec![Vec::new()],
             ..Self::default()
         }
@@ -187,7 +217,6 @@ impl State {
         sign: i64,
         columns: [Vec<Handle>; 2],
     ) -> Option<[usize; 2]> {
-        use poulpy_hal::layouts::{EncodedRole, Standard};
         let k = modulus.ilog2() as usize;
         let extended = modulus > 2 * n;
         let size = columns[0].len();
@@ -289,7 +318,7 @@ impl State {
         if handle == 0 {
             return &[];
         }
-        let index: usize = handle & ((1 << INDEX_BITS) - 1);
+        let index: usize = handle & ((1 << INDEX_BITS) - 1) & !(31 << CONTENT_BITS);
         assert!(
             handle >> INDEX_BITS == self.run && index < self.contents.len(),
             "a traced run reads a limb it did not write: declare operands after the run begins"
@@ -322,8 +351,35 @@ impl State {
             self.contents.len() < 1 << CONTENT_BITS,
             "a traced run has more contents than a handle indexes"
         );
+        let log_degree: u32 = merged.iter().map(|mono| self.log_degree(mono)).max().unwrap_or(0);
         self.contents.push(merged);
-        self.run << INDEX_BITS | (self.contents.len() - 1)
+        self.run << INDEX_BITS | (log_degree as usize) << CONTENT_BITS | (self.contents.len() - 1)
+    }
+
+    /// The base two logarithm of the least degree of a ring `mono` is a polynomial of.
+    fn log_degree(&self, mono: &Mono) -> u32 {
+        let read = |limb: &Limb| match limb.map {
+            LimbMap::Galois(_) => self.values[limb.value].layout.n.trailing_zeros(),
+            #[cfg(feature = "enable-bin-fhe")]
+            LimbMap::Coefficient(_) => 0,
+            #[cfg(feature = "enable-bin-fhe")]
+            LimbMap::SelectedRotation(digit, _) => {
+                let n = |value: usize| self.values[value].layout.n.trailing_zeros();
+                n(limb.value).max(n(digit))
+            }
+        };
+        let factors = iter::once(&mono.a).chain(&mono.b);
+        factors.map(read).fold(mono.rotate.log_degree(), u32::max)
+    }
+
+    /// Whether `handle` reads whole zero-padded columns of at most `n` coefficients.
+    pub(crate) fn is_padded(&self, handle: Handle, n: usize) -> bool {
+        let padded = |limb: &Limb| {
+            let mut columns = self.padded.iter();
+            limb.map == LimbMap::Galois(1) && columns.any(|&(value, count)| value == limb.value && count <= n)
+        };
+        let whole = |mono: &Mono| mono.rotate == Rotation::default() && mono.b.is_none() && padded(&mono.a);
+        self.content(handle).iter().all(whole)
     }
 
     /// Limb `limb` of value `value`.
@@ -850,7 +906,7 @@ impl State {
             res_offset: offset,
             a_size: limbs.len(),
             a_base2k: base2k,
-            idft: wide && std::mem::take(&mut self.idft),
+            idft: wide && mem::take(&mut self.idft),
         };
         let kind = if wide {
             ColumnEvent::Round(shape)
@@ -915,7 +971,7 @@ impl State {
 
     pub(crate) fn map<Src: Ring, Dst: Ring>(
         &mut self,
-        map: poulpy_vhe::capture::ColumnMap,
+        map: ColumnMap,
         limbs: &[Handle],
         n: usize,
         m: usize,
@@ -1022,7 +1078,7 @@ impl State {
     #[cfg(feature = "enable-bin-fhe")]
     pub(crate) fn monomial(&self, power: usize) -> Handle {
         assert!(power < 1 << CONTENT_BITS);
-        self.run << INDEX_BITS | 1 << CONTENT_BITS | power
+        self.run << INDEX_BITS | 1 << TAG_BITS | power
     }
 
     #[cfg(feature = "enable-bin-fhe")]
@@ -1092,7 +1148,7 @@ impl State {
     /// # Panics
     ///
     /// If a column of an output reads a product.
-    pub(crate) fn finish(mut self, outputs: &[crate::Output]) -> RunGraph {
+    pub(crate) fn finish(mut self, outputs: &[Output]) -> RunGraph {
         // The value of every output column: the one a node or a source wrote there, or one a node of limbs
         // copies there.
         let mut claimed: Vec<bool> = vec![false; self.values.len()];

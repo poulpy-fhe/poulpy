@@ -1,7 +1,11 @@
 //! Shared CKKS computations run on the tracer and on numeric and capturing backends.
 
-use super::tracer::{Holder, Tracer, declare_vec_znx};
-use poulpy_ckks::layouts::{CKKSCiphertext, CKKSCiphertextAlloc};
+use poulpy_ckks::{
+    Scale, SetGLWEPlaintextInfos, SlotLayout,
+    api::CKKSRoundOps,
+    layouts::{CKKSCiphertext, CKKSCiphertextAlloc},
+    shaping::ShapingUnit,
+};
 use poulpy_core::layouts::{GLWELayout, LWEInfos};
 use poulpy_hal::{
     AlignedBuf,
@@ -14,6 +18,8 @@ use poulpy_hal::{
     oep::{HalCnvImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
 };
 use poulpy_vhe::CircuitOperandRole;
+
+use super::tracer::{Holder, Tracer, declare_vec_znx};
 
 pub(super) type Cipher<R> = CKKSCiphertext<AlignedBuf, i64, R>;
 
@@ -113,9 +119,8 @@ pub(super) fn shaped<B, R>(module: &Module<B>, a: &Cipher<R>, b: &Cipher<R>) -> 
 where
     B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
     R: Ring,
-    Module<B>: poulpy_ckks::api::CKKSRoundOps<B, R>,
+    Module<B>: CKKSRoundOps<B, R>,
 {
-    use poulpy_ckks::{Scale, SetGLWEPlaintextInfos, SlotLayout, api::CKKSRoundOps, shaping::ShapingUnit};
     let replicated = SlotLayout::Replicated(ShapingUnit::U4_10.layout(2).unwrap());
     let radix = a.base2k();
     let (scale, bits, layouts) = match radix.as_usize() {

@@ -1,6 +1,13 @@
+use poulpy_ckks::{
+    CKKSError, Scale, SetGLWEPlaintextInfos,
+    api::{CKKSEncodingHostOps, CKKSShipOps},
+    layouts::{CKKSCiphertextAlloc, PaCoContext, PaCoDFTPlan, PaCoPlan, ShipPlan},
+    oep::CKKSPaCoCoeffEncodingImpl,
+    reference::paco::{paco_branch_encodings, paco_branch_encodings_tmp_bytes},
+};
+use poulpy_core::layouts::{GLWEToBackendMut, GLWEToBackendRef, SetK};
+
 use super::*;
-use poulpy_ckks::layouts::{CKKSCiphertextAlloc, PaCoDFTPlan, PaCoPlan};
-use poulpy_core::layouts::{GLWEToBackendMut, GLWEToBackendRef};
 
 pub(super) fn plan() -> PaCoPlan {
     let factor = |units| PaCoDFTPlan::new(vec![units], vec![1], 12, 4, 1.0).unwrap();
@@ -12,7 +19,6 @@ pub(super) fn plan() -> PaCoPlan {
 
 #[test]
 fn ship_intermediate_is_refused() {
-    use poulpy_ckks::{api::CKKSShipOps, layouts::ShipPlan};
     let plan = ShipPlan::new(4, 1, 12, 4, 2, 2, 2, 1).unwrap();
     let m = Module::<Tracer>::new(plan.n() as u64);
     let b = 8usize.into();
@@ -29,14 +35,6 @@ fn ship_intermediate_is_refused() {
 
 #[test]
 fn staged_encoders_check_scratch_before_reading_input() {
-    use poulpy_ckks::{
-        CKKSError, Scale, SetGLWEPlaintextInfos,
-        api::{CKKSEncodingHostOps, CKKSShipOps},
-        layouts::{PaCoContext, ShipPlan},
-        oep::CKKSPaCoCoeffEncodingImpl,
-        reference::paco::{paco_branch_encodings, paco_branch_encodings_tmp_bytes},
-    };
-    use poulpy_core::layouts::SetK;
     let m = Module::<BE>::new(16);
     let b = 8usize.into();
     let plan = plan();

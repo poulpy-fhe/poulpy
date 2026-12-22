@@ -468,11 +468,10 @@ impl<'a, Rg: Ring> EventChecks<'a, Rg> {
                     let radix = layout.base2k;
                     let size = f.limbs.map_or(layout.size, |l| l.size);
                     if radix != s.a_base2k {
-                        // Only a narrow scalar view can change weight without changing storage.
-                        return matches!(e.kind, ColumnEvent::Normalize(_))
-                            && s.a_size == 1
-                            && size == 1
-                            && s.res_offset.checked_add(radix as i64 - s.a_base2k as i64) == Some(term.shift);
+                        // A value of one limb is an integer, which raw limb j reads whole at the weight it has there.
+                        let below = i128::from(s.res_offset) + radix as i128 - i128::from(term.shift);
+                        let limbs = below / s.a_base2k as i128;
+                        return size == 1 && below % s.a_base2k as i128 == 0 && (1..=s.a_size as i128).contains(&limbs);
                     }
                     let gap = i128::from(s.res_offset) - i128::from(term.shift);
                     gap >= 0 && gap % radix as i128 == 0 && gap / radix as i128 + size as i128 <= s.a_size as i128

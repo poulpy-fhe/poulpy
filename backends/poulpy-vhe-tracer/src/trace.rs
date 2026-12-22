@@ -6,10 +6,13 @@ use poulpy_hal::layouts::{
     MatZnxBackendMut, MatZnxBackendRef, Module, Ring, ScalarZnxBackendMut, SvpPPolBackendMut, VecZnxBackendMut, VecZnxBackendRef,
     VmpPMatBackendMut, ZnxViewMut,
 };
-use poulpy_vhe::layouts::{Circuit, CircuitOperandRole, CircuitValueLayout};
+use poulpy_vhe::{
+    capture::{ColumnEvent, ReplayPlan},
+    layouts::{Circuit, CircuitOperandRole, CircuitValueLayout},
+};
 
 use crate::{
-    backend::{Tracer, state, take},
+    backend::{Tracer, reset, state, take},
     limbs,
     state::{Handle, Holder, State},
 };
@@ -158,10 +161,10 @@ pub fn output_mat_znx<Rg: Ring>(a: &MatZnxBackendRef<'_, Tracer, Rg>, base2k: us
     }
 }
 
-/// Begins a run on `module`: what it traced so far is dropped, and a limb written before is one the run did not
-/// write.
+/// Begins a run on `module`: what it traced so far is dropped, whether or not a kernel refused it, and a limb
+/// written before is one the run did not write.
 pub fn begin(module: &Module<Tracer>) {
-    take(module);
+    reset(module);
 }
 
 /// What a traced run renders.
@@ -196,7 +199,7 @@ pub fn end<Rg: Ring>(module: &Module<Tracer>, outputs: &[Output]) -> Traced<Rg> 
 /// # Panics
 ///
 /// As [`end`], or if the run crosses a map or uses another ring.
-pub fn end_with_replay<Rg: Ring>(module: &Module<Tracer>, outputs: &[Output]) -> (Traced<Rg>, poulpy_vhe::capture::ReplayPlan) {
+pub fn end_with_replay<Rg: Ring>(module: &Module<Tracer>, outputs: &[Output]) -> (Traced<Rg>, ReplayPlan) {
     let run: State = take(module);
     let graph = run.finish(outputs);
     assert!(
@@ -211,7 +214,7 @@ pub fn end_with_replay<Rg: Ring>(module: &Module<Tracer>, outputs: &[Output]) ->
     let rounds = plan
         .events
         .iter()
-        .filter(|e| matches!(e.kind, poulpy_vhe::capture::ColumnEvent::Round(_)))
+        .filter(|e| matches!(e.kind, ColumnEvent::Round(_)))
         .map(|e| e.product)
         .collect();
     (Traced { circuit, rounds }, plan)

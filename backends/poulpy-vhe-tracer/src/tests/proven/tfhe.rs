@@ -1,22 +1,33 @@
-use super::*;
-use crate::tfhe;
-use poulpy_bin_fhe::blind_rotation::{
-    BlindRotationExecute, BlindRotationKey, BlindRotationKeyLayout, BlindRotationKeyPrepared, BlindRotationKeyPreparedFactory,
-    CGGI, LookUpTableLayout, LookUpTableRotationDirection as Direction, LookupTable,
+use std::{collections::BTreeSet, panic::AssertUnwindSafe};
+
+use poulpy_bin_fhe::{
+    api::{BlindRotationKeyCompressedEncryptSk, BlindRotationKeyCompressedFactory, BlindRotationKeyDecompress},
+    bdd_arithmetic::encode_word_host,
+    blind_rotation::{
+        BlindRotationExecute, BlindRotationKey, BlindRotationKeyLayout, BlindRotationKeyPrepared,
+        BlindRotationKeyPreparedFactory, CGGI, LookUpTableLayout, LookUpTableRotationDirection as Direction, LookupTable,
+    },
+    reference::bdd::for_each_word_bit,
 };
 use poulpy_core::{
-    Distribution,
-    layouts::{GLWEInfos, GLWEToBackendRef, LWE, LWEAlloc, LWEInfos, LWELayout},
-};
-use poulpy_core::{
-    api::{LWEFromGLWE, LWEKeyswitch, LWESwitchingKeyPreparedFactory},
+    Distribution, GetDistributionMut,
+    api::{GGSWPreparedFactory, GLWEExpandLWE, GLWEFill, GLWEFromLWE, LWEFromGLWE, LWEKeyswitch, LWESwitchingKeyPreparedFactory},
     layouts::{
-        GGLWEToBackendMut, LWESwitchingKey, LWESwitchingKeyAlloc, LWESwitchingKeyLayout, prepared::GGLWEPreparedToBackendRef,
+        GGLWEToBackendMut, GGSWPreparedViewMut, GLWEInfos, GLWEToBackendRef, LWE, LWEAlloc, LWEInfos, LWELayout, LWESecret,
+        LWESecretAlloc, LWESwitchingKey, LWESwitchingKeyAlloc, LWESwitchingKeyLayout, prepared::GGLWEPreparedToBackendRef,
     },
 };
-use poulpy_hal::{api::VecZnxRotate, layouts::HostDataRef};
-use poulpy_vhe::capture::ColumnEvent;
-use poulpy_vhe::{ByRing, ChainBindings, CircuitOperandRole as Role, capture::bind_encodings};
+use poulpy_hal::{
+    api::VecZnxRotate,
+    layouts::{EncodedRole, HostDataRef, ScalarZnxToBackendMut},
+};
+use poulpy_vhe::{
+    ByRing, ChainBindings, CircuitOperandRole as Role,
+    capture::{ColumnEvent, bind_encodings, capture_ring},
+};
+
+use super::*;
+use crate::{tests::refusal, tfhe};
 
 const N: usize = 16;
 const DIM: usize = 4;
@@ -254,7 +265,7 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
     if extracted {
         let mut acc: Ct = tr.glwe_alloc_from_infos(&packed);
         let mut scratch = ScratchOwned::<Tracer>::alloc(0);
-        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let refused = std::panic::catch_unwind(AssertUnwindSafe(|| {
             tr.blind_rotation_execute(&mut acc, &inputs[0], &table, &br, &mut scratch.borrow())
         }));
         assert!(refused.is_err());
@@ -416,7 +427,6 @@ fn successive_extracted_bits() {
 }
 
 mod circuit {
-    use super::*;
     use poulpy_bin_fhe::{
         api::{BDDCircuitExecute1WTo1W, CircuitBootstrappingExecute, CircuitBootstrappingKeyPreparedFactory},
         bdd_arithmetic::{FheUint, FheUintPrepared, GetBitCircuitInfo, GetGGSWBitMut, Node},
@@ -426,6 +436,8 @@ mod circuit {
         api::{GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory},
         layouts::{GGLWEAtBackendMut, GGSWAlloc, GGSWLayout, GLWEAutomorphismKeyLayout, GLWETensorKeyLayout},
     };
+
+    use super::*;
     type Raw = CircuitBootstrappingKey<AlignedBuf, CGGI, i64>;
     type Prepared<B> = CircuitBootstrappingKeyPrepared<AlignedBuf, CGGI, B>;
 
@@ -526,11 +538,7 @@ mod circuit {
         let mut byte = FheUintPrepared::<_, u8, B>::alloc_from_infos(m, &bit);
         let mut tmp = ScratchOwned::<B>::alloc(m.ggsw_prepare_tmp_bytes(&bit));
         for i in 0..8 {
-            m.ggsw_prepare(
-                &mut poulpy_core::layouts::GGSWPreparedViewMut::from_inner(byte.get_bit(i)),
-                &bit,
-                &mut tmp.borrow(),
-            );
+            m.ggsw_prepare(&mut GGSWPreparedViewMut::from_inner(byte.get_bit(i)), &bit, &mut tmp.borrow());
         }
         let circuit = Complement(std::array::from_fn(|i| [Node::Cmux(i, 0, 1), Node::None]));
         let mut out = FheUint::alloc(m, RADIX.into(), RADIX.into(), 1usize.into());
@@ -566,7 +574,7 @@ mod circuit {
             one.at_mut(0, 0)[0] = 1 << (RADIX - 2);
             Capturing::<BE>::declare_encoded(
                 module,
-                poulpy_hal::layouts::EncodedRole::Constant,
+                EncodedRole::Constant,
                 RADIX,
                 &mut vec_znx_backend_mut::<Capturing<BE>, Standard>(&mut one),
                 0,
@@ -600,15 +608,6 @@ mod circuit {
 
 #[test]
 fn compressed_rows_share_a_private_key_and_public_seed_schedule() {
-    use poulpy_bin_fhe::api::{
-        BlindRotationKeyCompressedEncryptSk, BlindRotationKeyCompressedFactory, BlindRotationKeyDecompress,
-    };
-    use poulpy_core::{
-        GetDistributionMut,
-        api::GLWEFill,
-        layouts::{LWESecret, LWESecretAlloc},
-    };
-    use poulpy_hal::layouts::ScalarZnxToBackendMut;
     let layout = rotation_layout();
     fn generate<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
         m: &Module<B>,
@@ -672,7 +671,7 @@ fn compressed_rows_share_a_private_key_and_public_seed_schedule() {
             .flat_map(|p| &p.events)
             .any(|e| e.kind == ColumnEvent::Ternary)
     );
-    let projected: std::collections::BTreeSet<_> = circuit
+    let projected: BTreeSet<_> = circuit
         .nodes()
         .iter()
         .flat_map(|node| &node.terms)
@@ -725,9 +724,6 @@ fn compressed_rows_share_a_private_key_and_public_seed_schedule() {
 
 #[test]
 fn one_word_binds_packed_coefficients_and_ordered_digits() {
-    use poulpy_bin_fhe::{bdd_arithmetic::encode_word_host, reference::bdd::for_each_word_bit};
-    use poulpy_hal::layouts::EncodedRole;
-    use poulpy_vhe::capture::capture_ring;
     let m = Module::<BE>::new(N as u64);
     let mut tap = Declarations::default();
     let packed = capture_ring::<BE, Standard, _>(&mut tap, || {
@@ -756,7 +752,7 @@ fn prepare<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
     raw: &BlindRotationKey<AlignedBuf, CGGI, i64>,
 ) -> BlindRotationKeyPrepared<AlignedBuf, CGGI, B>
 where
-    Module<B>: BlindRotationKeyPreparedFactory<CGGI, B> + poulpy_core::api::GGSWPreparedFactory<B>,
+    Module<B>: BlindRotationKeyPreparedFactory<CGGI, B> + GGSWPreparedFactory<B>,
 {
     let mut key = BlindRotationKeyPrepared::alloc(module, raw);
     let mut scratch = ScratchOwned::<B>::alloc(module.blind_rotation_key_prepare_tmp_bytes(raw));
@@ -779,13 +775,139 @@ fn sample_extract(module: &Module<Tracer>, acc: &GLWE<AlignedBuf, i64>, i: usize
     }
 }
 
+/// How an LWE of [`test_lwe_columns_below_the_ring_degree`] reaches the conversion to a GLWE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Direct,
+    Switched,
+    Expanded,
+}
+
+/// `lwe`, or an LWE a kernel wrote, as a GLWE under the key `ks`.
+fn converted<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
+    m: &Module<B>,
+    route: Route,
+    lwe: &Lwe,
+    ct: &Ct,
+    ks: &LWESwitchingKey<AlignedBuf, i64>,
+) -> Ct
+where
+    Module<B>: GLWEFromLWE<B> + GLWEExpandLWE<B> + LWEKeyswitch<B> + LWESwitchingKeyPreparedFactory<B>,
+{
+    let mut key = m.lwe_switching_key_prepared_alloc_from_infos(ks);
+    let mut res: Ct = m.glwe_alloc_from_infos(ct);
+    let mut own = [m.lwe_alloc_from_infos(&lwe_layout(N)), m.lwe_alloc_from_infos(&lwe_layout(N))];
+    let mut scratch = ScratchOwned::<B>::alloc(
+        m.lwe_switching_key_prepare_tmp_bytes(ks)
+            .max(m.glwe_from_lwe_tmp_bytes(&res, lwe, ks))
+            .max(m.glwe_from_lwe_tmp_bytes(&res, &own[0], ks))
+            .max(m.glwe_expand_lwe_tmp_bytes(&own[0], ct))
+            .max(m.lwe_keyswitch_tmp_bytes(&own[0], lwe, ks)),
+    );
+    let scratch = &mut scratch.borrow();
+    m.lwe_switching_key_prepare(&mut key, ks, scratch);
+    let key = key.to_backend_ref();
+    match route {
+        Route::Direct => {}
+        Route::Switched => m.lwe_keyswitch(&mut own[1], lwe, &key, scratch),
+        Route::Expanded => m.glwe_expand_lwe(&mut own, ct, scratch),
+    }
+    m.glwe_from_lwe(&mut res, if route == Route::Direct { lwe } else { &own[1] }, &key, scratch);
+    res
+}
+
+/// A GLWE column holds an LWE below the ring degree at its first coefficients: the run states it of a column the
+/// verifier pads with zeros, and refuses what it knows as a column of the smaller degree or as part of a longer one.
+#[test]
+fn test_lwe_columns_below_the_ring_degree() {
+    let written = "a window of coefficients takes a constant or a zero-padded column, over zeros";
+    let inside = "a limb holds no symbolic content: it was written outside the traced kernels, is the carry of a rounding, or \
+                  starts after the first coefficient of a column";
+    for (dim, padded, route, refused) in [
+        (N, false, Route::Direct, None),
+        (DIM, true, Route::Direct, None),
+        (DIM, false, Route::Direct, Some(written)),
+        (DIM, true, Route::Switched, Some(written)),
+        (N, false, Route::Switched, Some(written)),
+        (N, false, Route::Expanded, Some(inside)),
+    ] {
+        let tr = Module::<Tracer>::new(N as u64);
+        let mut lwe: Lwe = tr.lwe_alloc_from_infos(&lwe_layout(dim));
+        if padded {
+            tfhe::public_input(&tr, &mut lwe);
+        } else {
+            let declare = |column: &mut VecZnx<AlignedBuf, i64>| {
+                let view = &mut vec_znx_backend_mut::<Tracer, Standard>(column);
+                declare_vec_znx(&tr, Role::Input, Holder::Public, RADIX, view, 0..1);
+            };
+            declare(lwe.body_mut());
+            declare(lwe.mask_mut());
+        }
+        let mut ct: Ct = tr.glwe_alloc_from_infos(&GLWELayout {
+            n: N.into(),
+            base2k: RADIX.into(),
+            k: 16usize.into(),
+            rank: 1usize.into(),
+        });
+        let view = &mut vec_znx_backend_mut::<Tracer, _>(ct.data_mut());
+        declare_vec_znx(&tr, Role::Input, Holder::Public, RADIX, view, 0..2);
+        let mut ks = tr.lwe_switching_key_alloc_from_infos(&LWESwitchingKeyLayout {
+            n: N.into(),
+            base2k: RADIX.into(),
+            dnum: 2usize.into(),
+            k_aux: 8usize.into(),
+        });
+        let mut view = GGLWEToBackendMut::<Tracer>::to_backend_mut(&mut ks);
+        crate::declare_mat_znx(&tr, Role::Key, Holder::Public, RADIX, view.data_mut());
+        drop(view);
+        if let Some(message) = refused {
+            assert_eq!(refusal(|| converted(&tr, route, &lwe, &ct, &ks)), message, "{dim} {route:?}");
+            continue;
+        }
+        let res = converted(&tr, route, &lwe, &ct, &ks);
+        let output = output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(res.data()), RADIX, 0..2);
+        let traced = crate::end_chain(&tr, &[output]);
+
+        let m = Module::<BE>::new(N as u64);
+        let mut source = m.source([17; 32]);
+        let mut random = |words: &mut [i64]| words.iter_mut().for_each(|word| *word = source.next_i64() >> (64 - RADIX));
+        random(lwe.body_mut().raw_mut());
+        random(lwe.mask_mut().raw_mut());
+        random(ct.data_mut().raw_mut());
+        let mut view = GGLWEToBackendMut::<BE>::to_backend_mut(&mut ks);
+        let matrix = view.data_mut();
+        random(matrix.raw_mut());
+        let mut bindings = ChainBindings::alloc(&traced.chain);
+        let mut next = operand_cursor(&traced);
+        if padded {
+            bind_lwe(&m, &traced, &mut bindings, next(Role::Input), &lwe);
+        } else {
+            bind_standard(&m, &traced, &mut bindings, next(Role::Input), RADIX, lwe.body());
+            bind_standard(&m, &traced, &mut bindings, next(Role::Input), RADIX, lwe.mask());
+        }
+        bind_standard(&m, &traced, &mut bindings, next(Role::Input), RADIX, ct.data());
+        let first = next(Role::Key);
+        for cell in 0..matrix.rows() * matrix.cols_in() {
+            let row = matrix.at(cell / matrix.cols_in(), cell % matrix.cols_in());
+            bind_standard(&m, &traced, &mut bindings, first + cell * row.cols(), RADIX, &row);
+        }
+        let res = converted(&m, route, &lwe, &ct, &ks);
+        bind_standard(&m, &traced, &mut bindings, next(Role::Output), RADIX, res.data());
+        check_chain(&m, &traced, &bindings, None, &[], |m| {
+            converted(m, route, &lwe, &ct, &ks);
+        });
+    }
+}
+
 mod allocation_probe {
-    use super::*;
-    use poulpy_bin_fhe::api::BlindRotationModSwitch;
     use std::{
         alloc::{GlobalAlloc, Layout, System},
         cell::Cell,
     };
+
+    use poulpy_bin_fhe::api::BlindRotationModSwitch;
+
+    use super::*;
 
     struct Counter;
 
@@ -814,7 +936,7 @@ mod allocation_probe {
         let t = Module::<Tracer>::new(N as u64);
         let mut lwe = t.lwe_alloc_from_infos(&lwe_layout(DIM));
         tfhe::public_input(&t, &mut lwe);
-        let columns = [lwe.body(), lwe.mask()].map(|c| crate::limbs::column(c, 0));
+        let columns = [lwe.body(), lwe.mask()].map(|c| crate::limbs::kept_column(c, 0));
         crate::backend::state(&t).switch(N, 2 * N, DIM, RADIX, 1, columns).unwrap();
         let (traced, plan) = crate::end_with_replay::<Standard>(&t, &[]);
         let m = Module::<BE>::new(N as u64);
