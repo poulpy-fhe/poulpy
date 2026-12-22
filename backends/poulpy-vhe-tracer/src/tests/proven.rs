@@ -1684,7 +1684,7 @@ fn key_generation_with_coins_is_proven<P: VHETestProver<BE, Rg>, K: GGLWEToBacke
     let mut tags: Vec<PublicSeed> = Vec::new();
     for secret in 0..sks.len() {
         let (verdict, tag) = stated([(secret, 7); 2], [None; 2]);
-        assert_eq!(verdict, Ok(()), "coins derived from secret key {secret}");
+        assert_eq!(verdict, Ok(()), "coins derived from a secret key");
         assert!(!tags.contains(&tag), "two secret keys give one tag");
         tags.push(tag);
         assert_eq!(stated([(secret, 7); 2], [None, Some([9; 32])]).0, Err(VHEError::Rejected));
