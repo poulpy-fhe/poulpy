@@ -44,6 +44,7 @@ The basis crates sit at the root of the repository, and the other crates are gro
 - **`poulpy-cpu-portable`**: the portable CPU implementation of **`poulpy-hal`** in plain scalar Rust, which runs on any target and whose scalar kernels back the SIMD backends.
 - **`poulpy-cpu-oracle`**: an unpublished, independent scalar backend that the other backends are compared against in the cross-backend and parity suites.
 - **`poulpy-vhe-oracle`**: an unpublished, transparent proof system for **`poulpy-vhe`**, whose verifier evaluates each circuit in the arithmetic of **`poulpy-cpu-oracle`**. It runs the shared proof suites of **`poulpy-vhe`** and **`poulpy-core`** and checks the verdict on each of their statements by direct evaluation.
+- **[`poulpy-vhe-tracer`](backends/poulpy-vhe-tracer)** runs backend-generic arithmetic on symbols and returns a circuit and replay schedule. This workspace backend is unpublished.
 - **`poulpy-cpu-rayon`**: the shared Rayon task executor and parallel kernels used by the optional multithreaded CPU backend variants.
 - **`poulpy-cpu-avx`**: an AVX2/FMA accelerated CPU implementation of **`poulpy-hal`**, exposing `FFT64Avx`, `NTT4x30Avx`, and their optional Rayon-scheduled variants (`enable-rayon`).
 - **`poulpy-cpu-avx512`**: an AVX-512 accelerated CPU implementation of **`poulpy-hal`**, exposing `FFT64Avx512`, `NTT4x30Avx512`, and `NTT3x42Ifma` (`enable-ifma`), plus `FFT64Avx512Rayon` and `NTT4x30Avx512Rayon` (`enable-rayon`) and `NTT3x42IfmaRayon` (`enable-rayon` with `enable-ifma`).
@@ -82,6 +83,7 @@ poulpy-cpu-avx512           ← AVX-512/IFMA-accelerated backend
 poulpy-cpu-arm              ← NEON/ASIMD-accelerated backend (AArch64)
 poulpy-gpu-portable         ← GPU backend (CUDA, HIP, Metal, Vulkan through CubeCL)
 poulpy-vhe-oracle           ← transparent proof system for correctness tests
+poulpy-vhe-tracer           ← symbolic arithmetic and replay schedules
 ```
 
 Arithmetic backend crates (`poulpy-cpu-portable`, `poulpy-cpu-avx`, `poulpy-cpu-avx512`, `poulpy-cpu-arm`, …) implement the open extension points defined in `poulpy_hal::oep`. Core, CKKS, BLAS, binary-FHE and GBFV keep concrete backend wiring in backend crates. Each layer provides explicit operation contracts, reusable reference algorithms and caller-selected parity suites.

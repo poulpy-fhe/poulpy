@@ -1,5 +1,7 @@
 //! The `poulpy-vhe` families of the oracle.
 
+pub mod mixed;
+
 use std::{collections::HashMap, mem};
 
 use poulpy_cpu_oracle::{OracleRing, Poseidon2};
@@ -851,24 +853,35 @@ unsafe impl<BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: OracleRing, W: O
             arena,
             scratch,
         )?;
-        verify_payload(circuits, chain, anchors, proof.proof(), payload, |block, value, slot| {
-            let column = slot.map_or_else(|| instances[block].at(value), |slot| keys.at(slot));
-            let view = vec_znx_backend_ref::<BE, Rg>(column);
-            let data = host_column::<BE, i64>(view.data(), view.shape(), 0);
-            VecZnx::from_data(data.release(), view.n(), 1, view.size())
-        })
+        verify_payload(
+            circuits,
+            chain,
+            anchors,
+            proof.proof(),
+            payload,
+            |_| false,
+            |block, value, slot| {
+                let column = slot.map_or_else(|| instances[block].at(value), |slot| keys.at(slot));
+                let view = vec_znx_backend_ref::<BE, Rg>(column);
+                let data = host_column::<BE, i64>(view.data(), view.shape(), 0);
+                Ok(VecZnx::from_data(data.release(), view.n(), 1, view.size()))
+            },
+        )
     }
 }
 
 /// Checks the payload against the circuits of `chain` after the header and masks have been checked. `supplied` reads the
 /// column the verifier holds of a value of a block, given its index among the shared columns when it has one.
+/// In a projected mixed block, `imported` marks columns mapped from a previously verified source.
+/// The mapped words can exceed the digit bound that applies to fresh public inputs.
 fn verify_payload<Rg: OracleRing, W: OracleRounding>(
     circuits: &[&VerifierCircuitPrepared<VHEOracle<W>, Rg>],
     chain: &CircuitChain<Rg>,
     anchors: &[&Anchor],
     proof: &CircuitProof,
     payload: &[u8],
-    supplied: impl Fn(usize, usize, Option<usize>) -> VecZnxOwned<i64, Rg>,
+    imported: impl Fn(usize) -> bool,
+    mut supplied: impl FnMut(usize, usize, Option<usize>) -> Result<VecZnxOwned<i64, Rg>>,
 ) -> Result<()> {
     let anchored: Vec<Vec<Read<Rg>>> = anchors
         .iter()
@@ -925,19 +938,20 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
             chain.shared_columns(block),
         );
         let block_anchors: Vec<usize> = chain.block_anchors(block);
-        let value = |index: usize| -> Read<Rg> {
+        let value = |index: usize| -> Result<Read<Rg>> {
             if let Some(source) = wired_in[index] {
-                return (wired[&source].1.clone(), None);
+                return Ok((wired[&source].1.clone(), None));
             }
             if let CircuitValueKind::Anchored { anchor, col } = circuit.values()[index].kind {
-                return anchored[block_anchors[anchor]][col].clone();
+                return Ok(anchored[block_anchors[anchor]][col].clone());
             }
             if in_payload[index] {
-                return proven.next().expect("one value per value in the proof");
+                return Ok(proven.next().expect("one value per value in the proof"));
             }
-            (supplied(block, index, slots[index]), None)
+            Ok((supplied(block, index, slots[index])?, None))
         };
-        let (assignment, seeds): (Vec<VecZnxOwned<i64, Rg>>, Vec<Option<Seed>>) = (0..circuit.values().len()).map(value).unzip();
+        let (assignment, seeds): (Vec<VecZnxOwned<i64, Rg>>, Vec<Option<Seed>>) =
+            (0..circuit.values().len()).map(value).collect::<Result<_>>()?;
         for source in wired_in.iter().flatten() {
             if wired.get(source).is_some_and(|(reader, _)| *reader == block) {
                 wired.remove(source);
@@ -958,6 +972,7 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
             !bounded[index]
                 || value.kind != CircuitValueKind::Public
                 || wired_in[index].is_some()
+                || imported(index)
                 || (0..column.size()).all(|j| column.at(0, j).iter().all(|word| word.unsigned_abs() <= half))
         };
         if !assignment.iter().enumerate().all(holds_digits) {

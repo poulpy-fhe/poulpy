@@ -24,8 +24,8 @@ use crate::{
 use poulpy_hal::{
     layouts::{
         Backend, ConjugateInvariant, DataView, DataViewMut, EncodedRole, MAX_RING_DEGREE, Module, Ring, Standard, VecZnx,
-        VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendRef, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_mut,
-        vec_znx_backend_ref,
+        VecZnxBackendMut, VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendRef, VecZnxShape, vec_znx_alloc_zeroed,
+        vec_znx_backend_mut, vec_znx_backend_ref,
     },
     oep::{HalModuleImpl, HalSamplingImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
     prng::{PRNG, PRNGId},
@@ -863,8 +863,8 @@ where
         }
     }
 
-    // A one-limb input can carry a scalar at a different radix, or occupy a window
-    // of a padded input. Neither case allows an unaccounted change of weight.
+    // A one-limb input can be read at a different radix, or occupy a window of a
+    // padded input. Neither case allows an unaccounted change of weight.
     let linear = Circuit::<Standard>::new(
         vec![value(n, base2k, 1, Kind::Public), value(n, base2k, 1, Kind::Internal)],
         vec![operand(Role::Input, 0, 1)],
@@ -891,12 +891,14 @@ where
             (base2k, 1, base2k as i64),
             (base2k, 2, -(base2k as i64)),
             (base2k - 1, 1, 0),
+            (base2k - 1, 1, base2k as i64 - 2),
+            (base2k - 1, 2, -(base2k as i64)),
         ] {
             assert_refusal("wrong rounding target", || normalize(kind, radix, size, offset));
         }
+        normalize(kind, base2k - 1, 1, -1);
+        normalize(kind, base2k - 1, 2, base2k as i64 - 2);
     }
-    normalize(ColumnEvent::Normalize, base2k - 1, 1, -1);
-    assert_refusal("wrong rounding target", || normalize(ColumnEvent::Round, base2k - 1, 1, -1));
 
     // The low limb can break a tie. A direct window may omit limbs outside the
     // window, and a temporary can have extra zero limbs after the window.
@@ -1746,4 +1748,13 @@ where
             );
         }
     }
+}
+
+/// Mutates a retained column for a negative proof test.
+pub fn corrupt_saved<BE: Backend, Rg: Ring>(
+    trace: &mut Trace<BE, Rg>,
+    value: usize,
+    corrupt: impl FnOnce(&mut VecZnxBackendMut<'_, BE, Rg>),
+) {
+    corrupt(&mut trace.saved_mut(value).expect("retained replay value"));
 }

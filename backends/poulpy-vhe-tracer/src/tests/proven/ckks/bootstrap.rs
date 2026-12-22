@@ -1,0 +1,269 @@
+//! Whole bootstraps at a degree of sixteen, proven from the input ciphertext to the refreshed one.
+//!
+//! Each plan keeps every stage of a bootstrap and shrinks it to a few bits. The input is random, since a proof states
+//! what the operations compute and not what the result decrypts to.
+
+use poulpy_ckks::{
+    api::CKKSBootstrappingOps,
+    layouts::{
+        BootstrappingContextPrepared, BootstrappingPipeline as Pipeline, BootstrappingPlan, BootstrappingTechniques,
+        CIConversion, DFTType, EncapsulationKeysLayout, EvalModRing, EvalRoundPlus, SparseSecretEncapsulation,
+    },
+    presets::first_factor::first_factor_work,
+};
+use poulpy_core::layouts::{GLWEAutomorphismKeyLayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout};
+
+use super::*;
+use crate::CKKSTracing;
+
+const LOG_N: usize = 4;
+const N: usize = 1 << LOG_N;
+const RADIX: usize = 8;
+/// Bits of the message scale, and of the modulus the raise reads above it.
+const SCALE: usize = 6;
+const MESSAGE_RATIO: usize = 2;
+/// Width of the raised ciphertext.
+const RAISED: usize = 80;
+
+type KeySet = BootstrappingKeySet<AlignedBuf, i64>;
+
+/// A transform on all slots, whose factors merge `levels` butterfly levels each.
+fn transform(kind: DFTType, levels: &[usize]) -> DFTPlan {
+    DFTPlan::new(
+        kind,
+        levels.iter().map(|&levels| (levels, 2)).collect::<Vec<_>>(),
+        DFTOutputFormat::SplitRealAndImag,
+        CoeffsMeta::from_delta_budget(RADIX, 2),
+    )
+    .unwrap()
+}
+
+/// CoeffsToSlots, a cosine with one double angle and SlotsToCoeffs, each product at the scale of a limb.
+fn plan(pipeline: Pipeline, techniques: BootstrappingTechniques, coeffs_to_slots: DFTPlan) -> BootstrappingPlan {
+    let scaling = match pipeline {
+        Pipeline::C2SFirst => (1 << MESSAGE_RATIO) as f64,
+        Pipeline::S2CFirst => 0.5,
+    };
+    BootstrappingPlan::new(
+        pipeline,
+        techniques,
+        coeffs_to_slots,
+        EvalModPlan {
+            eval_mod_type: EvalModType::CosHK,
+            log_msg_ratio: MESSAGE_RATIO,
+            f_mod_degree: 3,
+            f_mod_interval: 2,
+            f_mod_log_interval_reduction: 1,
+            f_mod_inv_degree: None,
+            scaling: None,
+            split_strategy: SplitStrategy::MinDepth,
+            coeffs_meta: CoeffsMeta::from_delta_budget(RADIX, 4),
+            f_mod_log_delta: SCALE + MESSAGE_RATIO,
+            packed: false,
+        },
+        transform(DFTType::Decode, &[3]).with_scaling(scaling).unwrap(),
+    )
+    .unwrap()
+}
+
+fn plain() -> BootstrappingTechniques {
+    BootstrappingTechniques {
+        sparse_secret_encapsulation: None,
+        eval_round_plus: None,
+    }
+}
+
+fn encapsulated() -> BootstrappingTechniques {
+    BootstrappingTechniques {
+        sparse_secret_encapsulation: Some(SparseSecretEncapsulation { hamming_weight: 2 }),
+        ..plain()
+    }
+}
+
+/// Keys of one digit per limb that cover the raised ciphertext.
+fn keys_layout(plan: &BootstrappingPlan) -> BootstrappingKeysLayout {
+    let (n, base2k, k_digit) = (N.into(), RADIX.into(), RADIX.into());
+    let (dnum, k_aux, rank) = (RAISED.div_ceil(RADIX).into(), (2 * RADIX).into(), 1usize.into());
+    let rotation = GLWEAutomorphismKeyLayout {
+        n,
+        base2k,
+        dnum,
+        k_aux,
+        rank,
+        k_digit,
+    };
+    let switching = GLWESwitchingKeyLayout {
+        n,
+        base2k,
+        dnum,
+        k_aux,
+        rank_in: rank,
+        rank_out: rank,
+        k_digit,
+        k_offset: 0usize.into(),
+    };
+    let widths = plan.key_widths(LOG_N, RAISED, plan.input_k(SCALE + MESSAGE_RATIO), SCALE);
+    let on_raise = plan.mod_raise().first_factor_on_raise();
+    let conversion = GLWESwitchingKeyLayout {
+        n: (2 * N).into(),
+        ..switching
+    };
+    BootstrappingKeysLayout {
+        rotation_keys: widths.rotation_keys.into_keys().map(|p| (p, rotation)).collect(),
+        tensor_key: GLWETensorKeyLayout {
+            n,
+            base2k,
+            dnum,
+            k_aux,
+            rank,
+            k_digit,
+        },
+        encapsulation: plan.sparse_secret_hamming_weight().map(|_| EncapsulationKeysLayout {
+            dense_to_sparse: switching,
+            sparse_to_dense: (!on_raise).then_some(switching),
+        }),
+        // The rows end at the width the raise sums the terms of the factor at.
+        first_factor_key: on_raise.then(|| GLWESwitchingKeyLayout {
+            dnum: first_factor_work(RADIX, RAISED).0.into(),
+            ..switching
+        }),
+        conversion_keys: (plan.eval_mod_ring() != EvalModRing::Standard).then_some((conversion, conversion)),
+    }
+}
+
+fn generate_keys(m: &Module<BE>, plan: &BootstrappingPlan, layout: &BootstrappingKeysLayout) -> KeySet {
+    let [mut secrets, mut noise, mut masks] = [1, 2, 3].map(|seed| m.source([seed; 32]));
+    let mut secret: GLWESecret<AlignedBuf, i64> = m.glwe_secret_alloc_from_infos(&GLWESecretLayout {
+        n: N.into(),
+        rank: 1usize.into(),
+    });
+    m.glwe_secret_fill_ternary_hw(&mut secret, N / 2, &mut secrets);
+    let mut scratch = ScratchOwned::<BE>::alloc(layout.generate_tmp_bytes(m));
+    let scratch = &mut scratch.borrow();
+    plan.generate_keys(m, &secret, layout, &mut secrets, &mut noise, &mut masks, scratch)
+        .unwrap()
+}
+
+macro_rules! bootstrap {
+    ($be:ty, $m:expr, $plan:expr, $layout:expr, $input:expr, $keys:expr) => {{
+        type Context = BootstrappingContextPrepared<$be, f64>;
+        let (m, plan, layout): (&Module<$be>, &BootstrappingPlan, &BootstrappingKeysLayout) = ($m, $plan, $layout);
+        let mut scratch = ScratchOwned::<$be>::alloc(Context::compile_unprepared_tmp_bytes(m, plan).unwrap());
+        let context = Context::compile_unprepared(m, RADIX.into(), plan, &mut scratch.borrow()).unwrap();
+        let mut scratch = ScratchOwned::<$be>::alloc(context.prepare_tmp_bytes(m));
+        let context = context.prepare(m, &mut scratch.borrow()).unwrap();
+        let mut scratch = ScratchOwned::<$be>::alloc(layout.prepare_tmp_bytes(m));
+        let keys = $keys.prepare(m, &mut scratch.borrow()).unwrap();
+        let mut input = $input.clone();
+        input.set_k(plan.input_k(SCALE + MESSAGE_RATIO).into());
+        input.set_scale(Scale::Log(SCALE));
+        let mut output = m.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&$input.glwe_layout());
+        let bytes = m.ckks_bootstrap_tmp_bytes(&output, &input, &context, layout);
+        let mut scratch = ScratchOwned::<$be>::alloc(bytes);
+        m.ckks_bootstrap(&mut output, &input, &context, &keys, &mut scratch.borrow())
+            .unwrap();
+        output
+    }};
+}
+
+/// Traces a bootstrap along `plan` and proves it on its numeric run, which leaves the only output the proof accepts.
+fn check(plan: BootstrappingPlan) {
+    let one_ring = plan.eval_mod_ring() == EvalModRing::Standard;
+    let degree = if one_ring { N } else { 2 * N };
+    let (t, m) = (Module::<Tracer>::new(degree as u64), Module::<BE>::new(degree as u64));
+    let layout = keys_layout(&plan);
+    let mut input = traced_input::<Standard>(&t, N, RADIX, RAISED);
+    let keys = t.declare_bootstrapping_keys(Holder::Public, &plan, &layout).unwrap();
+    let output = bootstrap!(Tracer, &t, &plan, &layout, &input, &keys);
+    let traced = t.end_chain(&[Output::glwe(&output)]);
+    assert_eq!(traced.chain.blocks().len() == 1, one_ring);
+
+    fill_input(&mut input, RADIX, RAISED, &mut t.source([12; 32]));
+    let keys = generate_keys(&m, &plan, &layout);
+    let output = bootstrap!(BE, &m, &plan, &layout, &input, &keys);
+    let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
+    traced.bind_constants(&m, &mut bindings).unwrap();
+    traced
+        .bind_glwe(&m, &mut bindings, CircuitOperandRole::Input, 0, &input)
+        .unwrap();
+    traced.bind_bootstrapping_keys(&m, &mut bindings, 0, &keys).unwrap();
+    traced
+        .bind_glwe(&m, &mut bindings, CircuitOperandRole::Output, 0, &output)
+        .unwrap();
+    let run = |m: &Module<Capturing<BE>>| same_cipher(&output, &bootstrap!(Capturing<BE>, m, &plan, &layout, &input, &keys));
+    let traces = check_chain_as::<Values>(&m, &traced, &bindings, None, &[], run);
+    check_chain_as::<Sums>(&m, &traced, &bindings, None, &[], run);
+    check_chain_as::<Carries>(&m, &traced, &bindings, None, &[], run);
+
+    let result = traced
+        .operands
+        .iter()
+        .find(|op| op.role == CircuitOperandRole::Output)
+        .unwrap();
+    for col in result.start..result.start + result.cols {
+        let flip = |words: &mut [i64]| words[0] ^= 1;
+        change_binding(&m, &mut bindings, traced.locations[col], flip);
+        assert_eq!(replay_verdict(&m, &traces, &bindings), Err(VHEError::Rejected));
+        change_binding(&m, &mut bindings, traced.locations[col], flip);
+    }
+}
+
+#[test]
+fn test_keys_that_do_not_fit_the_plan_are_refused() {
+    let (t, m) = (Module::<Tracer>::new(N as u64), Module::<BE>::new(N as u64));
+    let plan = plan(Pipeline::C2SFirst, plain(), transform(DFTType::Encode, &[3]));
+    let layout = keys_layout(&plan);
+    let mut short = keys_layout(&plan);
+    short.rotation_keys.pop_first();
+    assert!(t.declare_bootstrapping_keys(Holder::Public, &plan, &short).is_err());
+    t.declare_bootstrapping_keys(Holder::Public, &plan, &layout).unwrap();
+    let traced = t.end_chain(&[]);
+    // The refused set left no operand.
+    assert_eq!(traced.operands.len(), layout.rotation_keys.len() + 1);
+
+    let keys = generate_keys(&m, &plan, &layout);
+    let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
+    traced.bind_bootstrapping_keys(&m, &mut bindings, 0, &keys).unwrap();
+    assert_eq!(
+        traced.bind_bootstrapping_keys(&m, &mut bindings, 1, &keys),
+        Err(VHEError::Circuit)
+    );
+}
+
+#[test]
+fn test_bootstrap_coeffs_to_slots_first() {
+    check(plan(Pipeline::C2SFirst, plain(), transform(DFTType::Encode, &[3])));
+}
+
+#[test]
+fn test_bootstrap_slots_to_coeffs_first_with_encapsulation() {
+    check(plan(Pipeline::S2CFirst, encapsulated(), transform(DFTType::Encode, &[3])));
+}
+
+#[test]
+fn test_bootstrap_with_a_bypass_of_eval_mod() {
+    let techniques = BootstrappingTechniques {
+        eval_round_plus: Some(EvalRoundPlus {
+            coeffs_to_slots_bypass: transform(DFTType::Encode, &[1, 1, 1]).with_scaling(1.0).unwrap(),
+        }),
+        ..plain()
+    };
+    check(plan(Pipeline::C2SFirst, techniques, transform(DFTType::Encode, &[3])));
+}
+
+#[test]
+fn test_bootstrap_with_the_first_factor_on_the_raise() {
+    let coeffs_to_slots = transform(DFTType::Encode, &[1, 2]).with_first_factor_on_raise();
+    check(plan(Pipeline::S2CFirst, encapsulated(), coeffs_to_slots));
+}
+
+#[test]
+fn test_bootstrap_with_eval_mod_on_the_invariant_ring() {
+    let conversion = CIConversion::Product { log_delta: RADIX };
+    let ring = EvalModRing::ConjugateInvariant {
+        pre: conversion,
+        post: conversion,
+    };
+    let plan = plan(Pipeline::S2CFirst, plain(), transform(DFTType::Encode, &[3]));
+    check(plan.with_eval_mod_ring(ring).unwrap());
+}
