@@ -17,7 +17,7 @@ use poulpy_vhe::{
         VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed,
         VHEVerifierCircuitPrepare, VHEVerify,
     },
-    capture::{Capturing, trace_run},
+    capture::Capturing,
     error::{Result, VHEError},
     layouts::{
         Anchor, AnchorLaw, ByRing, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, Opening, Proof,
@@ -182,7 +182,7 @@ fn traced<P: CoreTestProver<BE, Rg>, BE: CaptureBase<Rg>, Rg: Ring>(
 ) -> Trace<BE, Rg> {
     let mut trace: Trace<BE, Rg> = Trace::alloc(module, circuit, P::ROUNDING);
     let rounds: Vec<Option<usize>> = (0..circuit.products().len()).map(Some).collect();
-    trace_run(module, &mut trace, &rounds, run);
+    trace.run(module, &rounds, run);
     trace
 }
 

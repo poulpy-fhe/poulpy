@@ -112,7 +112,7 @@ fn test_traced_chain_with_coins() {
         prover.vhe_session_coins(&mut tag, &mut seed, &mut session);
 
         let mut traces = traced.replay.allocate(&m, chain, Rounding::Values);
-        let (ct, disclosed) = poulpy_vhe::capture::replay_chain(&m, &mut traces, &traced.replay, |m| {
+        let (ct, disclosed) = traced.replay.run(&m, &mut traces, |m| {
             let noise = m.source(noise.unwrap_or(*seed.as_bytes()));
             let masks = m.public_mask_source(masks.unwrap_or(*tag.as_bytes()).into());
             encrypt_and_disclose(m, &infos, &pt, &sk, noise, masks)

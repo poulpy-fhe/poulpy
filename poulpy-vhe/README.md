@@ -144,15 +144,15 @@ of a chain. A `ReplayPlanError` gives a static message and optional event and
 value indices. Each `allocate` gives independent storage. A refill checks
 the current module and live events against the bound plan.
 
-For a computation that only needs a logical product schedule, use `trace_run`.
+For a computation that only needs a logical product schedule, use `Trace::run`.
 
 ```rust
 let mut trace = Trace::alloc(&module, &circuit, Rounding::Carry);
-trace_run(&module, &mut trace, &rounds, |captured| computation(captured, &mut res, &a));
+trace.run(&module, &rounds, |captured| computation(captured, &mut res, &a));
 prover.vhe_session_derive(&module, &mut session, &trace, &read, &mut scratch);
 ```
 
-`trace_run` installs `TraceTap` and takes one `rounds` entry for every
+`Trace::run` installs `TraceTap` and takes one `rounds` entry for every
 wide normalization. Use `Some(i)` for product index `i` and `None` to skip
 the normalization. Assign product slots before executing the statement.
 `Circuit::product_slots` gives the `slot` for capture, `node` for session
@@ -165,7 +165,7 @@ A run that unwinds leaves a trace that `vhe_session_derive` refuses until
 a run into it finishes.
 
 Shifted sums require a replay plan. The lower-level `Trace::alloc_for_replay`
-and `replay_run` also accept a raw schedule and panic on mismatches. Derivation uses each raw sum at its signed offset and also
+and `Trace::run_plan` also accept a raw schedule and panic on mismatches. Derivation uses each raw sum at its signed offset and also
 feeds any pending private operand retained by the trace. Planned allocation
 reserves the largest requested carry arena for the module. Without a plan
 the trace may grow its workspace as raw shapes become known. Check
@@ -184,7 +184,7 @@ degrees. A wire between them can apply a coefficient map, added with
 `CircuitChainBlock::mapped`.
 
 Allocate the traces of a chain with `ChainReplayPlan::allocate` and fill
-them with `replay_chain` on the same schedule. `vhe_session_replay` then
+them with `ChainReplayPlan::run`. `vhe_session_replay` then
 feeds a session from them. For manual intermediates use
 `ChainReplayPlan::allocate_with_manual` with a slice of value indices per
 block. The module must use the PRNG of every sampled operand. Replay checks
@@ -197,10 +197,10 @@ To feed the blocks yourself, pass the traces in block order to
 run until replay finishes successfully. Drop the checkpoints before refilling those traces.
 
 Supply verifier-generated encodings and internal uniform masks in order
-to `bind_encodings`. Verifier setup can return `VHEError::Circuit` when
+to `ChainBindings::write_encodings`. Verifier setup can return `VHEError::Circuit` when
 the supplied declarations or columns disagree with the statement.
 `ChainBindings::write` leaves its destination unchanged on mismatch.
-Discard the bindings after a failed `bind_encodings` call because earlier
+Discard the bindings after a failed `write_encodings` call because earlier
 declarations may already have been written.
 
 ## Testing

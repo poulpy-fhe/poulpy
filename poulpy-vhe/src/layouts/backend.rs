@@ -29,7 +29,7 @@ impl Wipe for () {
 ///
 /// The product of a node is rounded from its accumulator ([`Circuit::accumulator`](crate::layouts::Circuit::accumulator)), a sum no proof system
 /// computes: the computation being proven rounds it, and hands the sum or the carry of its rounding to the tap of
-/// its run ([`trace_run`](crate::capture::trace_run)), which keeps it in a [`Trace`](crate::layouts::Trace). It is
+/// its run ([`Trace::run`](crate::layouts::Trace::run)), which keeps it in a [`Trace`](crate::layouts::Trace). It is
 /// also what a trace keeps of each such node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rounding {

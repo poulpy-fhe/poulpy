@@ -71,9 +71,8 @@ use crate::{
     layouts::{Circuit, CircuitChain, Rounding, Trace},
     oep::assert_column_storage,
 };
-pub use chain::{BlockTrace, replay_chain};
+pub use chain::BlockTrace;
 pub(crate) use chain::{ReplayRoute, checked_route};
-pub use encoding::bind_encodings;
 pub use validate::ReplayPlanError;
 
 /// A reporting kernel boundary in execution order.
@@ -248,7 +247,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
     /// of the circuit, the module cannot serve the sampling PRNG or a tracked degree, or checkpoints still hold the
     /// feeds of `trace`.
     pub fn new(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, rounds: &'a [Option<usize>]) -> Self {
-        assert!(trace.replay.is_none(), "a trace allocated for replay is filled by replay_run");
+        assert!(trace.replay.is_none(), "a trace allocated for replay is filled by run_plan");
         assert!(
             rounds.iter().flatten().copied().eq(0..trace.products()),
             "invalid rounding schedule"
@@ -544,77 +543,58 @@ where
     }
 }
 
-/// Executes the caller's HAL computation on the capturing backend of `module`, fills `trace` according to
-/// `rounds` and returns the computation's result. The caller supplies the operands of the agreed circuit.
-///
-/// `rounds` names the products in the order of [`Circuit::products`](crate::layouts::Circuit::products), each once
-/// ([`TraceTap`]). A run that unwinds, or is refused once it started, leaves a trace that
-/// [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) refuses until a run into it finishes.
-///
-/// # Panics
-///
-/// As [`TraceTap::new`] and [`TraceTap::finish`], and as [`TraceTap`] states for the roundings and samples of the run.
-pub fn trace_run<BE, Rg: Ring, R>(
-    module: &Module<BE>,
-    trace: &mut Trace<BE, Rg>,
-    rounds: &[Option<usize>],
-    run: impl FnOnce(&Module<Capturing<BE>>) -> R,
-) -> R
-where
-    BE: Backend + HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + 'static,
-    Module<BE>: VecZnxBigAlloc<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-{
-    let mut tap: TraceTap<'_, BE, Rg> = TraceTap::new(module, trace, rounds);
-    let res: R = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret::<Capturing<BE>>()));
-    tap.finish();
-    res
-}
-
 impl<BE, Rg: Ring> Trace<BE, Rg>
 where
     BE: Backend + HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + 'static,
     Module<BE>: VecZnxBigAlloc<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
+    /// Executes the caller's HAL computation on the capturing backend of `module`, fills this trace according to
+    /// `rounds` and returns the computation's result. The caller supplies the operands of the agreed circuit.
+    ///
+    /// `rounds` names the products in the order of [`Circuit::products`](crate::layouts::Circuit::products), each once
+    /// ([`TraceTap`]). A run that unwinds, or is refused once it started, leaves a trace that
+    /// [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) refuses until a run into it finishes.
+    ///
+    /// # Panics
+    ///
+    /// As [`TraceTap::new`] and [`TraceTap::finish`], and as [`TraceTap`] states for the roundings and samples of the run.
+    pub fn run<R>(&mut self, module: &Module<BE>, rounds: &[Option<usize>], run: impl FnOnce(&Module<Capturing<BE>>) -> R) -> R {
+        let mut tap: TraceTap<'_, BE, Rg> = TraceTap::new(module, self, rounds);
+        let res: R = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret::<Capturing<BE>>()));
+        tap.finish();
+        res
+    }
+
     /// Run or refill this trace using the schedule bound at allocation.
     /// Drop any checkpoints holding its feeds first.
     ///
     /// # Panics
     ///
-    /// If allocated without a replay plan or if a check in [`replay_run`] fails.
+    /// If allocated without a replay plan or if a check in [`run_plan`](Self::run_plan) fails.
     pub fn replay<R>(&mut self, module: &Module<BE>, run: impl FnOnce(&Module<Capturing<BE>>) -> R) -> R {
         let plan = Arc::clone(self.replay.as_ref().expect("trace has no replay plan"));
-        replay_run(module, self, &plan, run)
+        self.run_plan(module, &plan, run)
     }
-}
 
-/// Runs the agreed computation and records the columns and rounding witnesses named by its replay plan.
-/// Drop any checkpoints holding the feeds of `trace` before replay. A replay refused once it started leaves a trace
-/// that [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) refuses until a replay finishes.
-///
-/// # Panics
-///
-/// A schedule, module degree or sampling PRNG mismatch is refused before `run` starts. A block from a
-/// chain must pair all maps locally to run alone. The events
-/// reported by `run` must match the plan.
-pub fn replay_run<BE, Rg: Ring, R>(
-    module: &Module<BE>,
-    trace: &mut Trace<BE, Rg>,
-    plan: &ReplayPlan,
-    run: impl FnOnce(&Module<Capturing<BE>>) -> R,
-) -> R
-where
-    BE: Backend + HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + 'static,
-    Module<BE>: VecZnxBigAlloc<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-{
-    TraceTap::check_replay(module, trace, plan);
-    if trace.route.is_some() {
-        plan.validate_local_maps();
+    /// Runs the agreed computation and records the columns and rounding witnesses named by its replay plan.
+    /// Drop any checkpoints holding the feeds of this trace before replay. A replay refused once it started leaves a
+    /// trace that [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) refuses until a replay
+    /// finishes.
+    ///
+    /// # Panics
+    ///
+    /// A schedule, module degree or sampling PRNG mismatch is refused before `run` starts. A block from a
+    /// chain must pair all maps locally to run alone. The events
+    /// reported by `run` must match the plan.
+    pub fn run_plan<R>(&mut self, module: &Module<BE>, plan: &ReplayPlan, run: impl FnOnce(&Module<Capturing<BE>>) -> R) -> R {
+        TraceTap::check_replay(module, self, plan);
+        if self.route.is_some() {
+            plan.validate_local_maps();
+        }
+        let mut tap = TraceTap::for_replay(module, self, plan);
+        let result = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret::<Capturing<BE>>()));
+        tap.finish();
+        result
     }
-    let mut tap = TraceTap::for_replay(module, trace, plan);
-    let result = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret::<Capturing<BE>>()));
-    tap.finish();
-    result
 }

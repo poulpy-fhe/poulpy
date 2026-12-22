@@ -819,7 +819,7 @@ fn prove<W: OracleRounding>(
         }
     }
     assert!(columns.next().is_none(), "an operand names every column of the run");
-    bind_encodings(m, &trace.replay, &mut bindings, |m, _| masks(m)).unwrap();
+    bindings.write_encodings(m, &trace.replay, |m, _| masks(m)).unwrap();
     let traces = check_chain_as::<W>(m, trace, &bindings, witness.as_ref(), &[], replay);
     if let Some(output) = output {
         change_binding(m, &mut bindings, trace.locations[output], |words| words[1] ^= 1);

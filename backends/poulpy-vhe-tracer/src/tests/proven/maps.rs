@@ -94,7 +94,7 @@ fn mapped_chain() {
         bind_column(&m, &traced, &mut bindings, start, 8, feed);
     }
     let mut traces = traced.replay.allocate(&m, &traced.chain, Rounding::Values);
-    let actual = poulpy_vhe::capture::replay_chain(&m, &mut traces, &traced.replay, |m| map_run(m, &a));
+    let actual = traced.replay.run(&m, &mut traces, |m| map_run(m, &a));
     assert_eq!((actual.0.raw(), actual.1.raw()), (ci.raw(), out.raw()));
     prove_chain::<Values>(&m, &traces, &bindings, None, &[unlinked]).unwrap();
 

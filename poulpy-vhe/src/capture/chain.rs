@@ -223,64 +223,66 @@ macro_rules! route {
 route!(Standard, Standard);
 route!(ConjugateInvariant, Invariant);
 
-/// Runs one program on the capturing module, checking the interleaved event order across both rings.
-/// Supply the entire set of traces from one [allocation](ChainReplayPlan::allocate) in block order.
-/// Drop any checkpoints holding the feeds of these traces before replay.
-///
-/// # Panics
-///
-/// Validates the route, schedule, module degree, sampling PRNG and exclusive access for every block before
-/// resetting any trace or entering `run`. The events of `run` must match the agreed order.
-pub fn replay_chain<BE, R>(
-    module: &Module<BE>,
-    traces: &mut [BlockTrace<BE>],
-    plan: &ChainReplayPlan,
-    run: impl FnOnce(&Module<Capturing<BE>>) -> R,
-) -> R
-where
-    BE: Backend
-        + HalVecZnxImpl<Standard>
-        + HalVecZnxDftImpl<Standard>
-        + HalVecZnxImpl<ConjugateInvariant>
-        + HalVecZnxDftImpl<ConjugateInvariant>
-        + 'static,
-    Module<BE>: VecZnxBigAlloc<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-{
-    assert!(traces.len() == plan.plans.len(), "wrong replay block count");
-    assert!(
-        checked_route(traces).is_some_and(|route| route.order == plan.order),
-        "replay route differs from allocated trace"
-    );
-    for (trace, local) in traces.iter_mut().zip(&plan.plans) {
-        match trace {
-            ByRing::Standard(t) => TraceTap::check_replay(module, t, local),
-            ByRing::Invariant(t) => TraceTap::check_replay(module, t, local),
-        }
-    }
-    for (trace, local) in traces.iter_mut().zip(&plan.plans) {
-        match trace {
-            ByRing::Standard(t) => {
-                TraceTap::for_replay(module, t, local);
-            }
-            ByRing::Invariant(t) => {
-                TraceTap::for_replay(module, t, local);
+impl ChainReplayPlan {
+    /// Runs one program on the capturing module, checking the interleaved event order across both rings.
+    /// Supply the entire set of traces from one [allocation](Self::allocate) in block order.
+    /// Drop any checkpoints holding the feeds of these traces before replay.
+    ///
+    /// # Panics
+    ///
+    /// Validates the route, schedule, module degree, sampling PRNG and exclusive access for every block before
+    /// resetting any trace or entering `run`. The events of `run` must match the agreed order.
+    pub fn run<BE, R>(
+        &self,
+        module: &Module<BE>,
+        traces: &mut [BlockTrace<BE>],
+        run: impl FnOnce(&Module<Capturing<BE>>) -> R,
+    ) -> R
+    where
+        BE: Backend
+            + HalVecZnxImpl<Standard>
+            + HalVecZnxDftImpl<Standard>
+            + HalVecZnxImpl<ConjugateInvariant>
+            + HalVecZnxDftImpl<ConjugateInvariant>
+            + 'static,
+        Module<BE>: VecZnxBigAlloc<BE>,
+        ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    {
+        assert!(traces.len() == self.plans.len(), "wrong replay block count");
+        assert!(
+            checked_route(traces).is_some_and(|route| route.order == self.order),
+            "replay route differs from allocated trace"
+        );
+        for (trace, local) in traces.iter_mut().zip(&self.plans) {
+            match trace {
+                ByRing::Standard(t) => TraceTap::check_replay(module, t, local),
+                ByRing::Invariant(t) => TraceTap::check_replay(module, t, local),
             }
         }
-    }
-    let mut routed = Routed {
-        module,
-        traces,
-        plan,
-        position: 0,
-    };
-    let result = capture::<BE, _>(&mut routed, || run(module.reinterpret()));
-    assert!(routed.position == plan.order.len(), "missing chain replay event");
-    for (trace, local) in traces.iter_mut().zip(&plan.plans) {
-        match trace {
-            ByRing::Standard(t) => TraceTap::resume(module, t, local).finish(),
-            ByRing::Invariant(t) => TraceTap::resume(module, t, local).finish(),
+        for (trace, local) in traces.iter_mut().zip(&self.plans) {
+            match trace {
+                ByRing::Standard(t) => {
+                    TraceTap::for_replay(module, t, local);
+                }
+                ByRing::Invariant(t) => {
+                    TraceTap::for_replay(module, t, local);
+                }
+            }
         }
+        let mut routed = Routed {
+            module,
+            traces,
+            plan: self,
+            position: 0,
+        };
+        let result = capture::<BE, _>(&mut routed, || run(module.reinterpret()));
+        assert!(routed.position == self.order.len(), "missing chain replay event");
+        for (trace, local) in traces.iter_mut().zip(&self.plans) {
+            match trace {
+                ByRing::Standard(t) => TraceTap::resume(module, t, local).finish(),
+                ByRing::Invariant(t) => TraceTap::resume(module, t, local).finish(),
+            }
+        }
+        result
     }
-    result
 }

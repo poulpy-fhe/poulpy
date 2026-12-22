@@ -9,10 +9,7 @@ use poulpy_hal::{
     oep::HalVecZnxBigImpl,
 };
 use poulpy_vhe::capture::Capturing;
-use poulpy_vhe::{
-    capture::trace_run,
-    layouts::{Circuit, CircuitValueLayout, Rounding, Trace},
-};
+use poulpy_vhe::layouts::{Circuit, CircuitValueLayout, Rounding, Trace};
 
 use crate::{
     GLWEFill, GLWEKeyswitch,
@@ -71,7 +68,7 @@ where
         let traced = |circuit: &Circuit<Rg>, rounds: &[Option<usize>], kept: Rounding| {
             let mut trace: Trace<BE, Rg> = Trace::alloc(module, circuit, kept);
             let mut res: Ct<BE, Rg> = module.glwe_alloc_from_infos(&res_infos);
-            trace_run(module, &mut trace, rounds, |captured| {
+            trace.run(module, rounds, |captured| {
                 let mut scratch: ScratchOwned<BE> =
                     ScratchOwned::alloc(captured.glwe_keyswitch_tmp_bytes(&res_infos, &a_infos, &view_infos));
                 captured.glwe_keyswitch(

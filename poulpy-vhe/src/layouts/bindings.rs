@@ -267,7 +267,7 @@ impl CircuitChain {
     /// A mapped destination has its own saved value. The returned function takes a block
     /// and value index in this chain and resolves a saved column or calls `read` at its source.
     /// Resolution assumes that one run filled every routed trace: a block refilled alone by
-    /// [`replay_run`](crate::capture::replay_run) passes the checks below with the columns of its own run.
+    /// [`Trace::run_plan`](crate::layouts::Trace::run_plan) passes the checks below with the columns of its own run.
     ///
     /// # Panics
     ///

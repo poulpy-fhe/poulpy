@@ -25,10 +25,7 @@ use poulpy_hal::{
     source::Source,
 };
 use poulpy_vhe::capture::Capturing;
-use poulpy_vhe::{
-    capture::trace_run,
-    layouts::{Circuit, Rounding, Trace},
-};
+use poulpy_vhe::layouts::{Circuit, Rounding, Trace};
 
 use crate::{
     BenchOp, bench_ops,
@@ -126,7 +123,7 @@ where
     let mut trace: Trace<BE, Standard> = Trace::alloc(&module, &circuit, kept);
 
     bencher.iter(|| {
-        trace_run(&module, &mut trace, &rounds, |captured| {
+        trace.run(&module, &rounds, |captured| {
             captured.glwe_keyswitch(
                 &mut Captured::new(&mut ct_out),
                 &Captured::new(&ct_in),

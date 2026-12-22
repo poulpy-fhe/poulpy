@@ -46,7 +46,7 @@ trace.replay(&numeric_module, |captured| computation(captured, &mut result, &inp
 
 The third argument to `prepare` lists manually supplied intermediate values. The empty slice above assumes that capture and derivation cover all of them. Reuse a trace by calling `replay` again after its previous values are no longer needed. Use `prepare_for_block` for carry widths determined by a chain.
 
-For a run with logical accumulators at offset zero, `end` returns the circuit and a simpler `Traced::rounds` schedule. Each wide normalization names the product slot it writes, or `None` when it writes no product. Pass this schedule to `poulpy_vhe::capture::trace_run`. Shifted accumulators require a replay plan.
+For a run with logical accumulators at offset zero, `end` returns the circuit and a simpler `Traced::rounds` schedule. Each wide normalization names the product slot it writes, or `None` when it writes no product. Pass this schedule to `Trace::run` of `poulpy-vhe`. Shifted accumulators require a replay plan.
 
 ## Verifier bindings
 
@@ -66,7 +66,7 @@ traced.bind_glwe(&module, &mut bindings, CircuitOperandRole::Output, 0, &numeric
 
 - The index counts the operands of a role in the order the run declared them. `bind_gglwe` binds a single key.
 - `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace. The call refuses a constant whose column already held symbols when the run declared it.
-- For a run with encoded plaintexts or internal masks, use `bind_encodings`, which regenerates these columns and the constants. A constant declared with `Tracing` is bound by the caller.
+- For a run with encoded plaintexts or internal masks, use `ChainBindings::write_encodings`, which regenerates these columns and the constants. A constant declared with `Tracing` is bound by the caller.
 
 ## Core operations
 
@@ -105,7 +105,7 @@ poulpy-vhe-tracer = { workspace = true, features = ["enable-core"] }
 The `enable-ckks` feature registers CKKS evaluation, secret-key encryption and decryption on both rings.
 Use `end_chain` for switches to a smaller degree, invariant embeddings and relative traces.
 It returns checked blocks, the ordered replay schedule and the block-local address of each declared operand.
-Its circuits list the uniform columns of the run as their masks. The verifier binds those it regenerates with `bind_encodings`.
+Its circuits list the uniform columns of the run as their masks. The verifier binds those it regenerates with `write_encodings`.
 A traced chain has no coins. To state how a block draws its masks and noise, rebuild the chain from its circuits and blocks, with `CircuitChainBlock::with_coins` on that block.
 `CKKSTracing::declare_bootstrapping_keys` returns the symbolic key set of a bootstrap, and `bind_bootstrapping_keys` binds the generated one, as [above](#verifier-bindings).
 See [chain replay](../../poulpy-vhe/README.md#chain-replay) for allocation, refill and verifier bindings. The transparent oracle proves traced chains in tests.
@@ -114,10 +114,10 @@ The [bootstrap tests](src/tests/proven/ckks/bootstrap.rs) trace whole bootstraps
 Encoded plaintexts use the integer columns of the public encoder.
 CKKS setup explicitly declares fixed diagonals and other program constants, and ordinary encoders declare plaintexts.
 The encoders compute the digits a numeric backend does, and the tracer keeps those of the constants for `bind_constants`. It refuses to decode a plaintext.
-To regenerate the encodings, the verifier calls `bind_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
+To regenerate the encodings, the verifier calls `write_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
 For direct PaCo the verifier uses its original input, the context's branch shifts and `paco_branch_encodings` at the agreed scalar precision, with scratch from `paco_branch_encodings_tmp_bytes`.
 The tracer rejects both SHIP coefficient methods, including calls with a public source, and accepts PaCo encodings only from the original verifier input.
-An encryption reads an anchored secret key. Its noise is a sampled value and its mask a uniform column that the verifier holds: from the ciphertext, or regenerated with `bind_encodings` when a replicated layout rounds a wider encryption. Only a block with coins states how its masks were drawn.
+An encryption reads an anchored secret key. Its noise is a sampled value and its mask a uniform column that the verifier holds: from the ciphertext, or regenerated with `write_encodings` when a replicated layout rounds a wider encryption. Only a block with coins states how its masks were drawn.
 Key generation is limited to keys whose secrets are declared before the run. The tracer refuses a bootstrapping key set that samples a secret of its own, for encapsulation or for EvalMod on the conjugate-invariant ring.
 
 ## Binary FHE

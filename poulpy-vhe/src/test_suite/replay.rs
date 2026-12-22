@@ -17,7 +17,7 @@ use crate::{
     ProverSession, RingFeed, Rounding, Trace, VHEError,
     capture::{
         BlockTrace, Capturing, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness,
-        bind_encodings, replay_chain, replay_run, report, report_constant, trace_run,
+        report, report_constant,
     },
     oep::assert_derive_operands,
 };
@@ -146,24 +146,22 @@ where
     let mut bad = plan.clone();
     bad.order.push(1);
     assert_eq!(
-        bind_encodings(&module, &bad, &mut bindings, |_, _| panic!("invalid order reached encoder")),
+        bindings.write_encodings(&module, &bad, |_, _| panic!("invalid order reached encoder")),
         Err(VHEError::Circuit)
     );
-    assert_eq!(
-        bind_encodings(&module, &plan, &mut bindings, |_, _| ()),
-        Err(VHEError::Circuit)
-    );
+    assert_eq!(bindings.write_encodings(&module, &plan, |_, _| ()), Err(VHEError::Circuit));
     for (col, word) in columns.iter().zip([5, 7]) {
-        bind_encodings(&module, &plan, &mut bindings, |_, next| {
-            let expected = Some(plan.plans[0].events[2]);
-            assert_eq!((next(), next()), (expected, expected));
-            report::<B, Standard, _>(|tap| {
-                tap.column(&module, constant, &vec_znx_backend_ref::<B, _>(col), 0);
+        bindings
+            .write_encodings(&module, &plan, |_, next| {
+                let expected = Some(plan.plans[0].events[2]);
+                assert_eq!((next(), next()), (expected, expected));
+                report::<B, Standard, _>(|tap| {
+                    tap.column(&module, constant, &vec_znx_backend_ref::<B, _>(col), 0);
+                })
+                .unwrap();
+                assert!(next().is_none());
             })
             .unwrap();
-            assert!(next().is_none());
-        })
-        .unwrap();
         check(bindings.feed(0, 2).unwrap(), word);
         check(bindings.feed(1, 1).unwrap(), word);
     }
@@ -184,7 +182,7 @@ where
     };
     let endpoints = [(0, 0), (0, 1), (0, 3), (1, 0), (1, 1)];
     for (index, first) in [5i64, 7].into_iter().enumerate() {
-        replay_chain(&module, &mut expected, &plan, |_| run(index));
+        plan.run(&module, &mut expected, |_| run(index));
         let ByRing::Standard(trace) = &mut expected[0] else {
             unreachable!()
         };
@@ -204,7 +202,7 @@ where
             }
         }
         assert_refusal("drop the chain checkpoints before capturing into the trace again", || {
-            replay_chain(&module, &mut expected, &plan, |_| run(1 - index));
+            plan.run(&module, &mut expected, |_| run(1 - index));
         });
         check(checkpoints.feed(1, 0, &|_, _| None).unwrap(), first);
     }
@@ -246,7 +244,7 @@ where
     let budget = <B as HalVecZnxBigImpl<Standard>>::vec_znx_big_normalize_tmp_bytes(&module);
     for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
         let mut traces = plan.allocate(&module, &chain, kept);
-        replay_chain(&module, &mut traces, &plan, |marker| {
+        plan.run(&module, &mut traces, |marker| {
             for res_col in [1, 0] {
                 let mut out = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
                 B::copy_from_host(out.data_mut(), &5i64.to_ne_bytes().repeat(n));
@@ -292,15 +290,15 @@ where
     let mut legacy = Trace::alloc(&module, circuit, Rounding::Values);
     let mut planned = Trace::alloc_for_replay(&module, circuit, Rounding::Values, &plan.plans[0]);
     for (direct, expected) in [(true, 5), (false, 7)] {
-        trace_run(&module, &mut legacy, &[Some(0)], |_| complete(direct));
-        replay_run(&module, &mut planned, &plan.plans[0], |_| complete(direct));
+        legacy.run(&module, &[Some(0)], |_| complete(direct));
+        planned.run_plan(&module, &plan.plans[0], |_| complete(direct));
         for trace in [&legacy, &planned] {
             check(ByRing::Standard((trace.output(0).unwrap(), 0)), expected);
         }
     }
     for kept in [Rounding::Values, Rounding::Carry] {
         let mut traces = plan.allocate(&module, &chain, kept);
-        replay_chain(&module, &mut traces, &plan, |_| complete(true));
+        plan.run(&module, &mut traces, |_| complete(true));
         let ByRing::Standard(t) = &mut traces[0] else { unreachable!() };
         check(ByRing::Standard((t.saved(1).unwrap(), 0)), 5);
         B::copy_host_to_view(t.output_mut(0).unwrap().data_mut(), &7i64.to_ne_bytes().repeat(n));
@@ -402,7 +400,7 @@ where
     let mut trace = Trace::alloc_for_replay(&module, &c, Rounding::Values, &plan);
     let short = vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(VecZnxShape::new(n, 1, 2));
     assert_refusal("column exceeds the backing buffer", || {
-        replay_run(&module, &mut trace, &plan, |_| {
+        trace.run_plan(&module, &plan, |_| {
             report::<B, Standard, _>(|tap| tap.column(&module, kind, &short, 0)).unwrap();
         });
     });
@@ -434,13 +432,13 @@ where
     };
     first.progress.remaining = 1;
     let mut ran = false;
-    assert_refusal(position, || replay_chain(&module, &mut traces, &plan, |_| ran = true));
+    assert_refusal(position, || plan.run(&module, &mut traces, |_| ran = true));
     // A part of one allocation is refused even when each trace keeps its own position.
     let part = ChainReplayPlan {
         plans: vec![local.clone()],
         order: vec![0],
     };
-    assert_refusal(position, || replay_chain(&module, &mut traces[1..], &part, |_| ran = true));
+    assert_refusal(position, || part.run(&module, &mut traces[1..], |_| ran = true));
     let ByRing::Standard(first) = &traces[0] else { unreachable!() };
     assert_eq!(first.progress.remaining, 1);
     assert!(!ran);
@@ -493,7 +491,7 @@ where
         assert_refusal(error, || schedule.allocate_with_manual(&module, &mixed, Rounding::Sum, lists));
     }
     let mut traces = schedule.allocate_with_manual(&module, &mixed, Rounding::Sum, &[&[], &[1]]);
-    replay_chain(&module, &mut traces, &schedule, |_| {
+    schedule.run(&module, &mut traces, |_| {
         report::<B, Standard, _>(|tap| {
             assert!(matches!(tap.witness(&module, &shape), Some(TapWitness::Sum(..))));
             tap.column(
@@ -526,7 +524,7 @@ where
     let mut ran = false;
     let mut t = Trace::alloc_for_replay(&large, &c, Rounding::Values, &temporary);
     assert_refusal("capture degree outside module", || {
-        replay_run(&module, &mut t, &temporary, |_| ran = true)
+        t.run_plan(&module, &temporary, |_| ran = true)
     });
     let schedule = ChainReplayPlan {
         plans: vec![local.clone(), temporary],
@@ -538,7 +536,7 @@ where
     };
     first.progress.remaining = 1;
     assert_refusal("capture degree outside module", || {
-        replay_chain(&module, &mut traces, &schedule, |_| ran = true)
+        schedule.run(&module, &mut traces, |_| ran = true)
     });
     let ByRing::Standard(first) = &traces[0] else { unreachable!() };
     assert_eq!(first.progress.remaining, 1);
@@ -560,7 +558,7 @@ where
         };
         let mut trace = Trace::alloc_for_replay(&module, &c, Rounding::Values, &temporary);
         assert_refusal("capture degree outside module", || {
-            replay_run(&module, &mut trace, &temporary, |_| ran = true)
+            trace.run_plan(&module, &temporary, |_| ran = true)
         });
         let schedule = ChainReplayPlan {
             plans: vec![local.clone(), temporary.clone()],
@@ -572,7 +570,7 @@ where
         };
         first.progress.remaining = 1;
         assert_refusal("capture degree outside module", || {
-            replay_chain(&module, &mut traces, &schedule, |_| ran = true)
+            schedule.run(&module, &mut traces, |_| ran = true)
         });
         let ByRing::Standard(first) = &traces[0] else { unreachable!() };
         assert_eq!(first.progress.remaining, 1);
@@ -581,7 +579,7 @@ where
         let window = RoundingShape { idft: false, ..round };
         temporary.events[0].kind = ColumnEvent::Round(window);
         let mut trace = Trace::alloc_for_replay(&module, &c, Rounding::Values, &temporary);
-        replay_run(&module, &mut trace, &temporary, |_| {
+        trace.run_plan(&module, &temporary, |_| {
             report::<B, Standard, _>(|tap| {
                 assert!(tap.witness(&module, &window).is_none());
                 tap.rounded(&module, &vec_znx_backend_ref::<B, _>(&columns[0]).window_coeffs(0, small), 0);
@@ -618,9 +616,7 @@ where
         }],
     };
     assert_eq!(
-        bind_encodings(&module, &oversized, &mut bindings, |_, _| panic!(
-            "unsupported degree reached encoder"
-        )),
+        bindings.write_encodings(&module, &oversized, |_, _| panic!("unsupported degree reached encoder")),
         Err(VHEError::Circuit)
     );
     B::copy_from_host(column.data_mut(), &7i64.to_ne_bytes().repeat(2 * n));
@@ -664,9 +660,9 @@ where
     let mut ran = false;
     let prng = "a sampled value is not drawn under the PRNG of the module";
     let mut trace = Trace::alloc_for_replay(&module, &draw, Rounding::Values, &sampled);
-    assert_refusal(prng, || replay_run(&module, &mut trace, &sampled, |_| ran = true));
+    assert_refusal(prng, || trace.run_plan(&module, &sampled, |_| ran = true));
     let mut scheduled = Trace::alloc(&module, &draw, Rounding::Values);
-    assert_refusal(prng, || trace_run(&module, &mut scheduled, &[], |_| ran = true));
+    assert_refusal(prng, || scheduled.run(&module, &[], |_| ran = true));
     let last = CircuitChainBlock::in_order(1, &draw, vec![]);
     let chain = CircuitChain::new(vec![ByRing::Standard(c), ByRing::Standard(draw)], vec![block, last]);
     let plan = ChainReplayPlan {
@@ -679,7 +675,7 @@ where
         unreachable!()
     };
     first.progress.remaining = 1;
-    assert_refusal(prng, || replay_chain(&module, &mut traces, &plan, |_| ran = true));
+    assert_refusal(prng, || plan.run(&module, &mut traces, |_| ran = true));
     let ByRing::Standard(first) = &traces[0] else { unreachable!() };
     assert_eq!(first.progress.remaining, 1);
     assert!(!ran);
@@ -760,14 +756,12 @@ where
     let mut right = b.allocate(&module, &chain, Rounding::Values);
     let ByRing::Standard(t) = &mut left[1] else { unreachable!() };
     assert_refusal("unexpected replay map destination", || {
-        replay_run(&module, t, &a.plans[1], |_| ran = true);
+        t.run_plan(&module, &a.plans[1], |_| ran = true);
     });
     swap(&mut left[1], &mut right[1]);
     swap(&mut a.plans[1], &mut b.plans[1]);
     assert_refusal("wrong replay map route", || a.allocate(&module, &chain, Rounding::Values));
-    assert_refusal("mixed replay allocations", || {
-        replay_chain(&module, &mut left, &a, |_| ran = true)
-    });
+    assert_refusal("mixed replay allocations", || a.run(&module, &mut left, |_| ran = true));
     assert_refusal("mixed replay allocations", || chain.checkpoints(&left));
     assert_refusal("mixed replay allocations", || {
         let _ = chain.resolve_feeds(&left, &|_, _| None);
@@ -809,7 +803,7 @@ where
     for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
         let mut scheduled = Trace::alloc(&m, &c, kept);
         assert_refusal("a logical rounding has a nonzero offset", || {
-            trace_run(&m, &mut scheduled, &[Some(0), Some(1)], |_| {
+            scheduled.run(&m, &[Some(0), Some(1)], |_| {
                 report::<B, Standard, _>(|tap| {
                     tap.witness(&m, &RoundingShape { res_offset: 1, ..shape });
                 })
@@ -838,7 +832,7 @@ where
                 "wrong rounding target"
             };
             assert_refusal(error, || {
-                trace_run(&m, &mut scheduled, &[Some(0), Some(1)], |_| {
+                scheduled.run(&m, &[Some(0), Some(1)], |_| {
                     report::<B, Standard, _>(|tap| {
                         tap.witness(&m, &bad);
                     })
@@ -958,13 +952,13 @@ where
     );
     let mut samples = Trace::alloc(&big, &draws, Rounding::Values);
     assert_refusal("capture degree outside module", || {
-        trace_run(&m, &mut samples, &[], |_| panic!("entered run"))
+        samples.run(&m, &[], |_| panic!("entered run"))
     });
     let mut source = big.source([0x45; 32]);
     let first = source.new_private_seed();
     let next = source.new_private_seed();
     let sample = |trace: &mut Trace<B>, shape, radix, k, eta, seed: &_| {
-        trace_run(&m, trace, &[], |_| {
+        trace.run(&m, &[], |_| {
             report::<B, Standard, _>(|tap| {
                 tap.sampled(&m, shape, radix, k, Noise::CenteredBinomial { eta }, seed);
             })
@@ -990,7 +984,7 @@ where
         ),
     ] {
         assert_refusal(error, || {
-            trace_run(&m, &mut scheduled, &[], |_| {
+            scheduled.run(&m, &[], |_| {
                 report::<B, Standard, _>(|tap| {
                     tap.sampled(&m, (n, 1), base2k, base2k, Noise::CenteredBinomial { eta: 3 }, &first);
                     tap.sampled(&m, (n, 1), base2k, base2k, noise, &next);
@@ -1049,7 +1043,7 @@ where
         trace.replay(&m, |_| ())
     });
     assert_refusal("misordered or mismatched replay event", || {
-        replay_run(&m, &mut trace, &plan, |_| {
+        trace.run_plan(&m, &plan, |_| {
             report::<B, Standard, _>(|tap| {
                 tap.column(&m, ColumnEvent::Normalize(shape), &vec_znx_backend_ref::<B, _>(&output), 0)
             })
@@ -1084,7 +1078,7 @@ where
         assert_refusal(error, || Trace::alloc_for_replay(&m, &c, Rounding::Sum, &bad));
         let mut ran = false;
         assert_refusal("replay plan differs from allocated trace", || {
-            replay_run(&m, &mut trace, &bad, |_| ran = true)
+            trace.run_plan(&m, &bad, |_| ran = true)
         });
         assert!(!ran);
         let mut bytes = vec![0; B::vec_znx_big_bytes_of(n, 1, 2)];
@@ -1399,12 +1393,10 @@ where
     replayed.progress.remaining = 5;
     let mut ran = false;
     for bad in [&[Some(1), Some(0)][..], &[Some(0)], &[Some(0), None, Some(1), Some(2)]] {
-        assert_refusal("invalid rounding schedule", || {
-            trace_run(&m, &mut scheduled, bad, |_| ran = true)
-        });
+        assert_refusal("invalid rounding schedule", || scheduled.run(&m, bad, |_| ran = true));
     }
-    assert_refusal("a trace allocated for replay is filled by replay_run", || {
-        trace_run(&m, &mut replayed, &rounds, |_| ran = true)
+    assert_refusal("a trace allocated for replay is filled by run_plan", || {
+        replayed.run(&m, &rounds, |_| ran = true)
     });
     assert_eq!((scheduled.progress.remaining, replayed.progress.remaining), (5, 5));
     assert!(!ran);
@@ -1439,7 +1431,7 @@ where
     // unwinds, does not.
     assert_eq!(derivable(&scheduled, &c), None);
     assert_refusal("interrupted run", || {
-        trace_run(&m, &mut scheduled, &rounds, |_| panic!("interrupted run"))
+        scheduled.run(&m, &rounds, |_| panic!("interrupted run"))
     });
     assert_eq!(derivable(&scheduled, &c).as_deref(), Some(UNFINISHED));
 
@@ -1455,8 +1447,8 @@ where
     let refused = |trace: &mut Trace<B>, replay: Option<&ReplayPlan>, error: &str, run: &dyn Fn(&mut dyn Tap<B, Standard>)| {
         let run = |_: &Module<_>| report::<B, Standard, _>(run).unwrap();
         match replay {
-            None => assert_refusal(error, || trace_run(&m, trace, &rounds, run)),
-            Some(plan) => assert_refusal(error, || replay_run(&m, trace, plan, run)),
+            None => assert_refusal(error, || trace.run(&m, &rounds, run)),
+            Some(plan) => assert_refusal(error, || trace.run_plan(&m, plan, run)),
         }
         assert!(filled(trace));
     };
@@ -1531,18 +1523,16 @@ where
     let mut reordered = plan.clone();
     reordered.order.reverse();
     let mut loose = [0, 1].map(|_| ByRing::Standard(Trace::alloc_for_replay(&m, &local, Rounding::Values, &single)));
-    assert_refusal("wrong replay block count", || {
-        replay_chain(&m, &mut traces[..1], &plan, |_| ran = true)
-    });
+    assert_refusal("wrong replay block count", || plan.run(&m, &mut traces[..1], |_| ran = true));
     let route = "replay route differs from allocated trace";
-    assert_refusal(route, || replay_chain(&m, &mut traces, &reordered, |_| ran = true));
-    assert_refusal(route, || replay_chain(&m, &mut loose, &plan, |_| ran = true));
+    assert_refusal(route, || reordered.run(&m, &mut traces, |_| ran = true));
+    assert_refusal(route, || plan.run(&m, &mut loose, |_| ran = true));
     assert!(!ran && kept(&traces));
     for trace in &traces {
         let ByRing::Standard(t) = trace else { unreachable!() };
         assert_eq!(t.progress.remaining, 1);
     }
-    assert_refusal("missing chain replay event", || replay_chain(&m, &mut traces, &plan, |_| ()));
+    assert_refusal("missing chain replay event", || plan.run(&m, &mut traces, |_| ()));
     // Neither block of an unfinished chain is derivable or available to feed readers.
     assert_refusal(UNFINISHED, || chain.checkpoints(&traces));
     assert_refusal(UNFINISHED, || {
@@ -1557,7 +1547,7 @@ where
     let seed = m.source([0x17; 32]).new_private_seed();
     let mut invariant = |run: &dyn Fn(&mut dyn Tap<B, ConjugateInvariant>)| {
         assert_refusal("wrong replay ring", || {
-            replay_chain(&m, &mut traces, &plan, |_| report::<B, ConjugateInvariant, _>(run).unwrap())
+            plan.run(&m, &mut traces, |_| report::<B, ConjugateInvariant, _>(run).unwrap())
         });
     };
     invariant(&|tap| tap.column(&m, kind, &ci, 0));
@@ -1567,7 +1557,7 @@ where
     });
     invariant(&|tap| tap.sampled(&m, (n, 1), base2k, base2k, Noise::CenteredBinomial { eta: 3 }, &seed));
     assert_refusal("wrong replay ring", || {
-        replay_chain(&m, &mut traces, &plan, |_| {
+        plan.run(&m, &mut traces, |_| {
             report_constant::<B, ConjugateInvariant>(&m, base2k, &vec![1; n])
         })
     });
@@ -1576,7 +1566,7 @@ where
     // A run that reports past the end of its schedule is refused at the first extra report.
     let mut plain = Trace::alloc(&m, &local, Rounding::Sum);
     assert_refusal("the run rounds a sum the traced run did not", || {
-        trace_run(&m, &mut plain, &[], |_| {
+        plain.run(&m, &[], |_| {
             report::<B, Standard, _>(|tap| {
                 tap.witness(&m, &shape);
             })
@@ -1586,7 +1576,7 @@ where
     let mut trace = Trace::alloc_for_replay(&m, &local, Rounding::Values, &single);
     let mut extra = |error: &str, run: &dyn Fn(&mut dyn Tap<B, Standard>)| {
         assert_refusal(error, || {
-            replay_run(&m, &mut trace, &single, |_| {
+            trace.run_plan(&m, &single, |_| {
                 report::<B, Standard, _>(|tap| {
                     tap.column(&m, kind, &output, 0);
                     run(tap);
@@ -1599,12 +1589,12 @@ where
     extra("missing rounding witness", &|tap| tap.rounded(&m, &output, 0));
     // A replay refused after its first event leaves a trace derivation refuses, until a replay into it finishes.
     assert_eq!(derivable(&trace, &local).as_deref(), Some(UNFINISHED));
-    replay_run(&m, &mut trace, &single, |_| {
+    trace.run_plan(&m, &single, |_| {
         report::<B, Standard, _>(|tap| tap.column(&m, kind, &output, 0)).unwrap()
     });
     assert_eq!(derivable(&trace, &local), None);
     assert_refusal("unexpected chain replay event", || {
-        replay_chain(&m, &mut traces, &plan, |_| {
+        plan.run(&m, &mut traces, |_| {
             for _ in 0..3 {
                 report::<B, Standard, _>(|tap| tap.column(&m, kind, &output, 0)).unwrap();
             }
@@ -1699,20 +1689,19 @@ where
     };
     let want = draws(None, false);
     let mut bindings = ChainBindings::alloc(&chain);
-    bind_encodings(&module, &declared, &mut bindings, |marker, next| {
-        assert_eq!(next(), Some(declared.plans[0].events[0]));
-        assert_eq!(draws(Some(marker), false), want);
-        assert!(next().is_none());
-    })
-    .unwrap();
+    bindings
+        .write_encodings(&module, &declared, |marker, next| {
+            assert_eq!(next(), Some(declared.plans[0].events[0]));
+            assert_eq!(draws(Some(marker), false), want);
+            assert!(next().is_none());
+        })
+        .unwrap();
     let Some(ByRing::Standard(held)) = bindings.get(0, 0) else {
         panic!("the binding of a public plaintext is missing")
     };
     assert_eq!(B::to_host_bytes(held.data()), want);
     assert_eq!(
-        bind_encodings(&module, &declared, &mut ChainBindings::alloc(&chain), |marker, _| {
-            draws(Some(marker), true)
-        }),
+        ChainBindings::alloc(&chain).write_encodings(&module, &declared, |marker, _| { draws(Some(marker), true) }),
         Err(VHEError::Circuit)
     );
 
@@ -1737,7 +1726,7 @@ where
         if bad.value.is_some() {
             let mut bindings = ChainBindings::alloc(&chain);
             assert_eq!(
-                bind_encodings(&module, &bad_plan, &mut bindings, |_, _| {
+                bindings.write_encodings(&module, &bad_plan, |_, _| {
                     panic!("an invalid declaration reached the encoder")
                 }),
                 Err(VHEError::Circuit)

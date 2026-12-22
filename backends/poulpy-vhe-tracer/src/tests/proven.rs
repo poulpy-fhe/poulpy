@@ -46,7 +46,7 @@ use poulpy_vhe::{
         VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed,
         VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify,
     },
-    capture::{BlockTrace, Capturing, ColumnEvent, ReplayPlan, bind_encodings, trace_run},
+    capture::{BlockTrace, Capturing, ColumnEvent, ReplayPlan},
     error::VHEError,
     layouts::{
         Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitValue, CircuitValueKind,
@@ -115,7 +115,7 @@ fn check_chain_as<W: OracleRounding>(
     run: impl FnOnce(&Module<Capturing<BE>>),
 ) -> Vec<BlockTrace<BE>> {
     let mut traces = traced.replay.allocate(m, &traced.chain, W::ROUNDING);
-    poulpy_vhe::capture::replay_chain(m, &mut traces, &traced.replay, run);
+    traced.replay.run(m, &mut traces, run);
     prove_chain::<W>(m, &traces, bindings, secret, wrong_chains).unwrap();
     traces
 }
@@ -302,7 +302,7 @@ fn traces(
 ) -> [Trace<BE, Rg>; 3] {
     KEPT.map(|kept| {
         let mut trace: Trace<BE, Rg> = Trace::alloc(module, circuit, kept);
-        trace_run(module, &mut trace, rounds, &mut run);
+        trace.run(module, rounds, &mut run);
         trace
     })
 }
@@ -557,9 +557,7 @@ fn coined_verdict_as<'a, P: VHETestProver<BE, Rg>>(
     let noise_seed: [u8; 32] = noise.unwrap_or(*seed.as_bytes());
     let mut source_xe: Source = module.source(noise_seed);
     let mut source_xa: Source = module.public_mask_source(mask.unwrap_or(*tag.as_bytes()).into());
-    let output: Vec<VecZnx<Buf, i64, Rg>> = trace_run(module, &mut trace, rounds, |captured| {
-        run(captured, &mut source_xe, &mut source_xa)
-    });
+    let output: Vec<VecZnx<Buf, i64, Rg>> = trace.run(module, rounds, |captured| run(captured, &mut source_xe, &mut source_xa));
     let written = circuit
         .operands()
         .iter()
@@ -995,7 +993,7 @@ fn chained_as<W: OracleRounding>(
                 _ => (&before[0], &mut after[0]),
             };
             let mut trace: Trace<BE, Rg> = Trace::alloc(module, circuit, kept);
-            trace_run(module, &mut trace, &traced[hop].rounds, |captured| {
+            trace.run(module, &traced[hop].rounds, |captured| {
                 key_switch_captured(captured, res, a, &key_view(hop), &views[hop])
             });
             // The derivation reads the input where it is, a wire bringing it to the session or not.
@@ -2217,7 +2215,7 @@ fn test_replay_binding_destinations() {
             bad.plans[0].events[2].value = Some(1);
         }
         assert_eq!(
-            bind_encodings(&m, &bad, &mut bindings, |_, _| panic!("invalid plan entered the encoder")),
+            bindings.write_encodings(&m, &bad, |_, _| panic!("invalid plan entered the encoder")),
             Err(VHEError::Circuit)
         );
     }
@@ -2229,9 +2227,7 @@ fn test_replay_binding_destinations() {
         [traced.chain.blocks(), traced.chain.blocks()].concat(),
     );
     assert_eq!(
-        bind_encodings(&m, &plan, &mut ChainBindings::alloc(&chain), |_, _| panic!(
-            "shared column was bound twice"
-        )),
+        ChainBindings::alloc(&chain).write_encodings(&m, &plan, |_, _| panic!("shared column was bound twice")),
         Err(VHEError::Circuit)
     );
 }
@@ -2254,13 +2250,11 @@ fn test_replay_uniform_precision() {
     let mut bad = traced.replay.clone();
     bad.plans[0].events[0].kind = ColumnEvent::Uniform { base2k: 8, k: 9 };
     assert_eq!(
-        poulpy_vhe::capture::bind_encodings(&m, &bad, &mut bindings, |_, _| panic!(
-            "invalid precision entered the encoder"
-        )),
+        bindings.write_encodings(&m, &bad, |_, _| panic!("invalid precision entered the encoder")),
         Err(VHEError::Circuit)
     );
     for k in [7, 8] {
-        let result = poulpy_vhe::capture::bind_encodings(&m, &traced.replay, &mut bindings, |m, _| {
+        let result = bindings.write_encodings(&m, &traced.replay, |m, _| {
             Capturing::<BE>::vec_znx_fill_uniform_source(
                 m,
                 8,

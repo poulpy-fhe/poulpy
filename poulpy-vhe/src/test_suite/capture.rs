@@ -31,8 +31,7 @@ use super::{
     retag::{capturing_big_mut, capturing_big_ref, capturing_dft_mut},
 };
 use crate::capture::{
-    Capturing, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness, capture, capture_ring,
-    replay_run, report, trace_run,
+    Capturing, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness, capture, capture_ring, report,
 };
 use crate::{Circuit, CircuitOperandRole, CircuitOutput, CircuitValueKind, Rounding, Trace};
 
@@ -1127,7 +1126,7 @@ fn check_logical_products<B: TestBackend<Rg> + HalVecZnxDftImpl<Rg> + 'static, R
             // Past the precision of the output, which the node's does not reach either: refused by `B`.
             let past = refusal(|| round(None, &mut dirty_last_column::<B, Rg>(n, 1, 3), 25, 0));
             assert!(past.is_some(), "the base accepts a precision past the output");
-            trace_run(module, &mut trace, &[None, Some(0)], |marker| {
+            trace.run(module, &[None, Some(0)], |marker| {
                 for tracked in [false, true] {
                     report::<B, Rg, _>(|tap| {
                         assert_eq!(tap.witnesses(), tracked && kept != Rounding::Values);
@@ -1310,7 +1309,7 @@ fn check_signed_offsets<B: TestBackend<Rg> + HalVecZnxDftImpl<Rg> + 'static, Rg:
             for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
                 let mut trace = Trace::alloc_for_replay(module, &c, kept, &plan);
                 let mut out = dirty_last_column::<B, Rg>(n, 1, res_size);
-                replay_run(module, &mut trace, &plan, |marker| {
+                trace.run_plan(module, &plan, |marker| {
                     let mut arena = poisoned_arena::<B>(budget);
                     let scratch = &mut arena.arena().into_backend::<Capturing<B>>();
                     let res = &mut vec_znx_backend_mut::<B, Rg>(&mut out);

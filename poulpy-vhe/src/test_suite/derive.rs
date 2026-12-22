@@ -31,7 +31,7 @@ use crate::{
     Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperandRole as Role, CircuitOutput, CircuitTerm,
     CircuitValueKind as Kind, CircuitWire, Digest, ProofArena, Prover, ProverBackend, ProverCircuitPrepared, ProverSession,
     Rounding, Trace, VHESessionDerive, VHESessionFeed, Wipe,
-    capture::{Capturing, ColumnEvent, ReplayEvent, ReplayPlan, RoundingShape, replay_run},
+    capture::{Capturing, ColumnEvent, ReplayEvent, ReplayPlan, RoundingShape},
     oep::{VHESessionFeedImpl, assert_column_storage, assert_derive_operands, assert_module_degree},
 };
 
@@ -809,7 +809,7 @@ where
 
         // The raw sum, replayed on the plain budget of the caller.
         let mut trace = Trace::alloc_for_replay(&m, &c, Rounding::Sum, &plan);
-        replay_run(&m, &mut trace, &plan, |marker| {
+        trace.run_plan(&m, &plan, |marker| {
             let mut out = vec_znx_alloc_zeroed::<B, Rg>(n, 1, res_size);
             let budget = B::vec_znx_big_normalize_tmp_bytes(&m);
             let a = sum.to_backend_ref();

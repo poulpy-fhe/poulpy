@@ -479,7 +479,7 @@ macro_rules! check_program {
         let module = Module::<NTT4x30Portable>::new(n as u64);
         let out = run_program!($program, NTT4x30Portable, $ring, &module, &inputs[0], &inputs[1] $(, &$keys)?);
         let mut bindings = poulpy_vhe::ChainBindings::<NTT4x30Portable>::alloc(&traced.chain);
-        poulpy_vhe::capture::bind_encodings(&module, &traced.replay, &mut bindings, |_m, _next| {
+        bindings.write_encodings(&module, &traced.replay, |_m, _next| {
             $(($setup)(_m, &inputs[1], _next);)?
         }).unwrap();
         check_constants(&module, &traced, &bindings);
@@ -632,21 +632,22 @@ macro_rules! check_encryption {
         });
         let ct = encrypt!(BE, &m, &raw);
         let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
-        poulpy_vhe::capture::bind_encodings(&m, &traced.replay, &mut bindings, |m, next| {
-            encode!(Capturing<BE>, m);
-            if let Some(ReplayEvent {
-                kind: ColumnEvent::Uniform { base2k, k },
-                size,
-                ..
-            }) = next()
-            {
-                let mut mask = poulpy_hal::layouts::vec_znx_alloc_zeroed::<Capturing<BE>, $ring>(16, 1, size);
-                let view = &mut vec_znx_backend_mut::<Capturing<BE>, $ring>(&mut mask);
-                m.vec_znx_fill_uniform_source(base2k, k, view, 0, &mut m.source([3; 32]));
-                shaping::<$ring>(m, &ct, next);
-            }
-        })
-        .unwrap();
+        bindings
+            .write_encodings(&m, &traced.replay, |m, next| {
+                encode!(Capturing<BE>, m);
+                if let Some(ReplayEvent {
+                    kind: ColumnEvent::Uniform { base2k, k },
+                    size,
+                    ..
+                }) = next()
+                {
+                    let mut mask = poulpy_hal::layouts::vec_znx_alloc_zeroed::<Capturing<BE>, $ring>(16, 1, size);
+                    let view = &mut vec_znx_backend_mut::<Capturing<BE>, $ring>(&mut mask);
+                    m.vec_znx_fill_uniform_source(base2k, k, view, 0, &mut m.source([3; 32]));
+                    shaping::<$ring>(m, &ct, next);
+                }
+            })
+            .unwrap();
         assert_eq!(
             traced.replay.plans[0]
                 .events
@@ -1299,10 +1300,9 @@ fn public_paco_branch_plaintexts() {
     let module = Module::<NTT4x30Portable>::new(16);
     let output = consume_first_beta(&module, &input);
     let mut bindings = ChainBindings::alloc(&traced.chain);
-    let regenerated = poulpy_vhe::capture::bind_encodings(&module, &traced.replay, &mut bindings, |m, _| {
-        branch_plaintexts(m, &input).len()
-    })
-    .unwrap();
+    let regenerated = bindings
+        .write_encodings(&module, &traced.replay, |m, _| branch_plaintexts(m, &input).len())
+        .unwrap();
     assert_eq!(beta_count, regenerated);
     assert!(beta_count >= 8 && beta_count.is_multiple_of(4));
     bind_program(
@@ -1315,7 +1315,7 @@ fn public_paco_branch_plaintexts() {
         std::iter::empty(),
     );
     let mut traces = traced.replay.allocate(&module, &traced.chain, Rounding::Values);
-    let replayed = poulpy_vhe::capture::replay_chain(&module, &mut traces, &traced.replay, |m| consume_first_beta(m, &input));
+    let replayed = traced.replay.run(&module, &mut traces, |m| consume_first_beta(m, &input));
     assert_eq!(replayed.raw(), output.raw());
 
     replay_verdict(&module, &traces, &bindings).unwrap();

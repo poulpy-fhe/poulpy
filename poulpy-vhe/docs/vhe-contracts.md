@@ -127,12 +127,12 @@ derive from a secret key are of the ring of the blocks that read it. A session i
 in progress and refuses the others.
 `CircuitChain::resolve_feeds` and `CircuitChain::checkpoints` take one trace per block in chain order.
 They check the ring, circuit and any recorded replay position before resolving a feed, including for repeated circuits.
-Routed traces must form one complete set from the same allocation, as for `replay_chain`.
+Routed traces must form one complete set from the same allocation, as for `ChainReplayPlan::run`.
 The chain must match the validated block descriptions, including wire maps and shared operand names.
 An independently built chain with equal blocks and circuits is valid.
 Verifier setup reports binding and declaration errors as `VHEError::Circuit`.
 `ChainBindings::write` checks the endpoint, source and physical storage before copying.
-`bind_encodings` validates the schedule and destinations before invoking the encoder. A later
+`write_encodings` validates the schedule and destinations before invoking the encoder. A later
 declaration can fail after earlier writes. Discard the bindings on error.
 
 The evaluation keys, the constants and the secret keys are the chain's. A block names those its circuit reads,
@@ -270,7 +270,7 @@ covers this composition, as it does on every backend of the workspace. A backend
 its query for the composition even if its fused kernels need less
 ([`HalVecZnxImpl`](../../poulpy-hal/src/oep/hal_impl.rs)).
 
-`trace_run` takes a caller-supplied schedule of product indices, or `None` for an untracked
+`Trace::run` takes a caller-supplied schedule of product indices, or `None` for an untracked
 rounding. The tracked indices follow the order of `Circuit::products`, each once, and so do the product roundings of a
 replay plan. Assign slots with `Circuit::product_slots` before execution. Node order contributes
 to the statement encoding, even for independent products. Parallel kernels and fused operations
@@ -286,7 +286,7 @@ live events on each run.
 In every retention mode a tracked logical sum uses offset zero and already includes
 each term's residual bit shift. A nonzero raw offset must align with every term at the input radix
 and must preserve every contributing limb. For raw sums with signed offsets use
-a checked plan or the raw pair `Trace::alloc_for_replay` and `replay_run`. Planned replay reserves buffers and checks
+a checked plan or the raw pair `Trace::alloc_for_replay` and `Trace::run_plan`. Planned replay reserves buffers and checks
 the current module's workspace before the numeric run. Each scheduled inverse transform must reach
 the backend's minimum degree. A coefficient window may be narrower. An unplanned run can grow reusable
 trace storage when it first sees a larger carry query or a new raw sum shape. Replacement
@@ -310,7 +310,7 @@ Local map boundaries must pair an identity or a same-ring degree inclusion witho
 checks routed pairs against the wires in global event order at allocation. Before resetting any
 trace, replay checks that all blocks still belong to that allocation and match the schedule.
 After an interrupted run, `CircuitChain::resolve_feeds` and `CircuitChain::checkpoints` refuse the traces until replay finishes.
-A block can run alone under `replay_run` only if all its maps pair locally.
+A block can run alone under `Trace::run_plan` only if all its maps pair locally.
 A retained product output remains available to later kernels even when the caller fed it earlier.
 If replay retains an internal output by both product index and value index, `Trace::output`
 and `Trace::saved` share one column. Drop checkpoints holding that column before using `Trace::output_mut`.

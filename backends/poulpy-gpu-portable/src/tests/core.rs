@@ -203,10 +203,7 @@ mod vhe {
             source::Source,
         };
         use poulpy_vhe::capture::Capturing;
-        use poulpy_vhe::{
-            capture::trace_run,
-            layouts::{Circuit, Rounding, Trace},
-        };
+        use poulpy_vhe::layouts::{Circuit, Rounding, Trace};
         let (n, base2k, k, dsize) = (1u32 << 14, 52u32, 324u32, 1u32);
         let glwe = GLWELayout {
             n: Degree(n),
@@ -252,7 +249,7 @@ mod vhe {
                 crate::reset_launch_counters();
                 match variant {
                     0 => module.glwe_keyswitch(&mut ct_out, &ct_in, &key.to_backend_ref(), &mut scratch.borrow()),
-                    kept => trace_run(&module, &mut traces[kept - 1], &rounds, |captured| {
+                    kept => traces[kept - 1].run(&module, &rounds, |captured| {
                         captured.glwe_keyswitch(
                             &mut Captured::new(&mut ct_out),
                             &Captured::new(&ct_in),

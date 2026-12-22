@@ -25,7 +25,7 @@ use poulpy_vhe::{
 pub struct TracedChain {
     /// The statement: a block per ring and level of coefficient maps, none with coins, the uniform columns of its
     /// circuits their [masks](Circuit::masks). The verifier binds the uniform columns it regenerates and the public
-    /// encodings with [`bind_encodings`](poulpy_vhe::capture::bind_encodings). [`Self::bind_constants`] binds the
+    /// encodings with [`write_encodings`](ChainBindings::write_encodings). [`Self::bind_constants`] binds the
     /// constants without an encoder.
     pub chain: CircuitChain,
     /// What a numeric run reports, in order, and where each block keeps it.

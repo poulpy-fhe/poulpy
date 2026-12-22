@@ -394,7 +394,7 @@ One run fills one trace per block, and one call feeds all of them to a session.
 
 ```rust
 let mut traces = plan.allocate(&module, &chain, P::ROUNDING);
-let output = replay_chain(&module, &mut traces, &plan, |captured| computation(captured, &input));
+let output = plan.run(&module, &mut traces, |captured| computation(captured, &input));
 prover.vhe_session_replay(&module, &mut session, &traces, &read, &mut scratch);
 prover.vhe_session_finish(&mut proof, session);
 ```
@@ -402,7 +402,7 @@ prover.vhe_session_finish(&mut proof, session);
 `read(block, value)` returns the operands that no trace keeps, such as the inputs, the keys and the outputs.
 Size the scratch with `prover.vhe_session_replay_tmp_bytes(&module, &chain, &traces)`.
 Keep the traces of one allocation together and in block order, even for blocks that share a circuit.
-A block with a map to or from another block needs `replay_chain` to check both ends.
+A block with a map to or from another block needs `ChainReplayPlan::run` to check both ends.
 
 If the first block has coins, open the session before the run, feed it the private values of that block and call `vhe_session_coins`.
 The run then draws its masks from the tag and its noise from the seed.
@@ -490,7 +490,7 @@ On failure, `ReplayPlanError::message()` gives the rule. Inspect `event()` and `
 for the affected public indices when available. The check consumes the raw plan. Each call
 to `allocate` makes an independent trace sharing its immutable schedule. Run `trace.replay`
 again to refill it. The module, generator, workspace and actual reports are checked on each run.
-The lower-level `Trace::alloc_for_replay` and `replay_run` still accept raw schedules.
+The lower-level `Trace::alloc_for_replay` and `Trace::run_plan` still accept raw schedules.
 
 #### Report the computation
 
@@ -499,11 +499,11 @@ For example, a successful decomposition reports the input and then the digits.
 A shift accumulation reports the shifted column before accumulating it.
 Typed sampling under a tap must use the corresponding generator configured on the module.
 
-`trace_run` installs `poulpy_vhe::capture::TraceTap` to fill a `Trace` during the computation.
+`Trace::run` installs `poulpy_vhe::capture::TraceTap` to fill a `Trace` during the computation.
 
 ```rust
 let mut trace = Trace::alloc(&module, &circuit, kept);
-trace_run(&module, &mut trace, &rounds, |captured| computation(captured, &mut res, &a));
+trace.run(&module, &rounds, |captured| computation(captured, &mut res, &a));
 ```
 
 The tap supplies the requested witness destinations and retains sampling seeds.
@@ -636,7 +636,7 @@ They hold the public inputs and exposed outputs of each block, forwarded externa
 Pass an anchored key's anchor in `anchors`, in the chain's anchor order.
 
 `write` returns `VHEError::Circuit` if the ring, layout, index or storage of a column does not match and leaves the binding unchanged.
-`bind_encodings` writes the encodings and uniform masks that the verifier regenerates, in declaration order.
+`write_encodings` writes the encodings and uniform masks that the verifier regenerates, in declaration order.
 Discard the bindings if it returns an error, because earlier writes can remain.
 
 `vhe_verify` returns `Ok(())` on success or a `VHEError` on failure.
@@ -679,7 +679,7 @@ to the verdict of a verifier. The capture step has the following form, with scra
 ```rust
 let rounds: Vec<_> = (0..circuit.products().len()).map(Some).collect();
 let mut trace = Trace::alloc(module, &circuit, kept);
-trace_run(module, &mut trace, &rounds, |captured| {
+trace.run(module, &rounds, |captured| {
     captured.glwe_keyswitch(
         &mut Captured::new(&mut res),
         &Captured::new(&a),

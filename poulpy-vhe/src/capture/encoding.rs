@@ -67,53 +67,55 @@ macro_rules! sink {
 sink!(Standard);
 sink!(ConjugateInvariant);
 
-/// Binds the encoded columns in declaration order from the verifier's own public setup and encoders.
-/// Regenerate internal masks in key order from the original public seed, omitting masks exported as outputs.
-/// For a ciphertext-dependent encoding the callback supplies the verifier-held ciphertext to the agreed encoder.
-/// The callback can inspect the next expected declaration until it returns.
-/// The bindings reuse their block cursors and destination markers across calls.
-/// Preserve order among declarations with identical events, rings and layouts. The callback
-/// cannot distinguish them by content.
-///
-/// # Errors
-///
-/// During verifier setup, [`VHEError::Circuit`] signals a mismatch between the statement,
-/// schedule and public declarations. Invalid, unsupported or duplicate destinations fail
-/// before the callback runs. Missing, extra or incompatible declarations can leave partial
-/// writes. Discard the bindings on error.
-pub fn bind_encodings<BE, T>(
-    module: &Module<BE>,
-    plan: &ChainReplayPlan,
-    bindings: &mut ChainBindings<BE>,
-    encode: impl FnOnce(&Module<Capturing<BE>>, &dyn Fn() -> Option<ReplayEvent>) -> T,
-) -> Result<T>
+impl<BE> ChainBindings<'_, BE>
 where
     BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant> + 'static,
 {
-    if !bindings.check_declarations(module, plan) {
-        return Err(VHEError::Circuit);
+    /// Writes the encoded columns in declaration order from the verifier's own public setup and encoders.
+    /// Regenerate internal masks in key order from the original public seed, omitting masks exported as outputs.
+    /// For a ciphertext-dependent encoding the callback supplies the verifier-held ciphertext to the agreed encoder.
+    /// The callback can inspect the next expected declaration until it returns.
+    /// The bindings reuse their block cursors and destination markers across calls.
+    /// Preserve order among declarations with identical events, rings and layouts. The callback
+    /// cannot distinguish them by content.
+    ///
+    /// # Errors
+    ///
+    /// During verifier setup, [`VHEError::Circuit`] signals a mismatch between the statement,
+    /// schedule and public declarations. Invalid, unsupported or duplicate destinations fail
+    /// before the callback runs. Missing, extra or incompatible declarations can leave partial
+    /// writes. Discard the bindings on error.
+    pub fn write_encodings<T>(
+        &mut self,
+        module: &Module<BE>,
+        plan: &ChainReplayPlan,
+        encode: impl FnOnce(&Module<Capturing<BE>>, &dyn Fn() -> Option<ReplayEvent>) -> T,
+    ) -> Result<T> {
+        if !self.check_declarations(module, plan) {
+            return Err(VHEError::Circuit);
+        }
+        let positions = &mut self.positions;
+        positions.fill(0);
+        for &block in &plan.order {
+            *positions.get_mut(block).ok_or(VHEError::Circuit)? += 1;
+        }
+        if positions.iter().zip(&plan.plans).any(|(&n, p)| n != p.events.len()) {
+            return Err(VHEError::Circuit);
+        }
+        positions.fill(0);
+        let next = Cell::new(None);
+        let mut sink = Declarations {
+            bindings: self,
+            plan,
+            order: plan.order.iter(),
+            next: &next,
+            invalid: false,
+        };
+        sink.advance();
+        let result = capture::<BE, _>(&mut sink, || encode(module.reinterpret(), &|| next.get().map(|(_, e)| e)));
+        if sink.invalid || next.get().is_some() {
+            return Err(VHEError::Circuit);
+        }
+        Ok(result)
     }
-    let positions = &mut bindings.positions;
-    positions.fill(0);
-    for &block in &plan.order {
-        *positions.get_mut(block).ok_or(VHEError::Circuit)? += 1;
-    }
-    if positions.iter().zip(&plan.plans).any(|(&n, p)| n != p.events.len()) {
-        return Err(VHEError::Circuit);
-    }
-    positions.fill(0);
-    let next = Cell::new(None);
-    let mut sink = Declarations {
-        bindings,
-        plan,
-        order: plan.order.iter(),
-        next: &next,
-        invalid: false,
-    };
-    sink.advance();
-    let result = capture::<BE, _>(&mut sink, || encode(module.reinterpret(), &|| next.get().map(|(_, e)| e)));
-    if sink.invalid || next.get().is_some() {
-        return Err(VHEError::Circuit);
-    }
-    Ok(result)
 }

@@ -26,7 +26,7 @@ use crate::{
         VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed,
         VHEVerifierCircuitPrepare, VHEVerify,
     },
-    capture::{ColumnEvent, ReplayEvent, ReplayPlan, RoundingShape, trace_run},
+    capture::{ColumnEvent, ReplayEvent, ReplayPlan, RoundingShape},
     error::{Result, VHEError},
     layouts::{
         Anchor, AnchorLaw, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitOperand,
@@ -3022,7 +3022,7 @@ where
         assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
         let mut interrupted = Trace::alloc(module, &c, Rounding::Values);
         assert_refusal("interrupted run", || {
-            trace_run(module, &mut interrupted, &[], |_| panic!("interrupted run"))
+            interrupted.run(module, &[], |_| panic!("interrupted run"))
         });
         assert_session_refusal(&mut session, "the last run into the trace did not finish", |s| {
             prover.vhe_session_derive(module, s, &interrupted, &|_| None, &mut scratch.borrow().split_at(bytes).0);

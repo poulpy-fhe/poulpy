@@ -574,7 +574,7 @@ pub trait VHESessionReplay<P: ProverBackend, BE: Backend> {
     /// If `traces` are not one per block of `chain`, each of the ring and circuit of its block.
     fn vhe_session_replay_tmp_bytes(&self, module: &Module<BE>, chain: &CircuitChain, traces: &[BlockTrace<BE>]) -> usize;
 
-    /// Feeds `session` everything it still waits for, from the traces `replay_chain` filled and the operands `read` gives.
+    /// Feeds `session` everything it still waits for, from the traces [`ChainReplayPlan::run`](crate::capture::ChainReplayPlan::run) filled and the operands `read` gives.
     ///
     /// # Panics
     ///

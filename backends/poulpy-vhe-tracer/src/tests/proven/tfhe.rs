@@ -23,7 +23,7 @@ use poulpy_hal::{
 };
 use poulpy_vhe::{
     ByRing, ChainBindings, CircuitOperandRole as Role,
-    capture::{ColumnEvent, bind_encodings, capture_ring},
+    capture::{ColumnEvent, capture_ring},
 };
 
 use super::*;
@@ -316,12 +316,13 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
     let units = (0..if coarse { 0 } else { inputs.len() })
         .map(|_| next(Role::Constant))
         .collect::<Vec<_>>();
-    bind_encodings(&m, &traced.replay, &mut bindings, |module, _| {
-        for _ in &units {
-            poulpy_bin_fhe::capture::blind_rotation_switch_unit(module, RADIX)
-        }
-    })
-    .unwrap();
+    bindings
+        .write_encodings(&m, &traced.replay, |module, _| {
+            for _ in &units {
+                poulpy_bin_fhe::capture::blind_rotation_switch_unit(module, RADIX)
+            }
+        })
+        .unwrap();
     check_constants(&m, &traced, &bindings);
     let numeric = m.reinterpret::<Capturing<BE>>();
     let prepared = prepare(numeric, &raw);
@@ -362,7 +363,7 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
             corrupt_saved(t, b, |c| c.raw_mut().copy_from_slice(&tmp));
         }
         assert_eq!(replay_verdict(&m, &blocks, &bindings), Err(VHEError::Rejected));
-        poulpy_vhe::capture::replay_chain(&m, &mut blocks, &traced.replay, |module| {
+        traced.replay.run(&m, &mut blocks, |module| {
             for lwe in extract(module, &packed, &ks, |acc, i, out| sample(acc, i + 1, out)) {
                 rotate(module, &lwe, &table, &prepared);
             }
@@ -553,20 +554,21 @@ mod circuit {
         bind_lwe(&m, &traced, &mut bindings, next(Role::Input), &input);
         let numeric = m.reinterpret::<Capturing<BE>>();
         let key = prepare(numeric, &raw);
-        bind_encodings(&m, &traced.replay, &mut bindings, |module, _| {
-            key.prepare_to_constant(module, 1, 1, &output_layout());
-            poulpy_bin_fhe::capture::blind_rotation_switch_unit(module, RADIX);
-            let mut one: VecZnx<AlignedBuf, i64> = VecZnx::from_data(poulpy_hal::alloc_aligned(N * 8), N, 1, 1);
-            one.at_mut(0, 0)[0] = 1 << (RADIX - 2);
-            Capturing::<BE>::declare_encoded(
-                module,
-                EncodedRole::Constant,
-                RADIX,
-                &mut vec_znx_backend_mut::<Capturing<BE>, Standard>(&mut one),
-                0,
-            );
-        })
-        .unwrap();
+        bindings
+            .write_encodings(&m, &traced.replay, |module, _| {
+                key.prepare_to_constant(module, 1, 1, &output_layout());
+                poulpy_bin_fhe::capture::blind_rotation_switch_unit(module, RADIX);
+                let mut one: VecZnx<AlignedBuf, i64> = VecZnx::from_data(poulpy_hal::alloc_aligned(N * 8), N, 1, 1);
+                one.at_mut(0, 0)[0] = 1 << (RADIX - 2);
+                Capturing::<BE>::declare_encoded(
+                    module,
+                    EncodedRole::Constant,
+                    RADIX,
+                    &mut vec_znx_backend_mut::<Capturing<BE>, Standard>(&mut one),
+                    0,
+                );
+            })
+            .unwrap();
         check_constants(&m, &traced, &bindings);
         let out = evaluate(numeric, &key, &input);
         for _ in 0..3 {
@@ -676,24 +678,25 @@ fn compressed_rows_share_a_private_key_and_public_seed_schedule() {
     let body_column = poulpy_hal::layouts::vec_znx_backend_ref_from_ref::<BE, _>(body.data());
     bind_column(&m, &traced, &mut bindings, start, RADIX, ByRing::Standard((body_column, 0)));
     assert_eq!(
-        bind_encodings(&m, &traced.replay, &mut bindings, |_, _| ()),
+        bindings.write_encodings(&m, &traced.replay, |_, _| ()),
         Err(VHEError::Circuit)
     );
-    bind_encodings(&m, &traced.replay, &mut bindings, |module, _| {
-        // Encryption and decompression expand the same public seeds in key, row, column order.
-        let mut mask: Ct = m.glwe_alloc_from_infos(&body);
-        let seeds = || {
-            let mut keys = module.source([5; 32]);
-            (0..DIM).flat_map(move |_| {
-                let mut rows = module.source(*keys.new_public_seed().as_bytes());
-                (0..4).map(move |_| rows.branch().0)
-            })
-        };
-        for seed in seeds().chain(seeds()) {
-            module.glwe_fill_mask_from_seed(&mut mask, seed);
-        }
-    })
-    .unwrap();
+    bindings
+        .write_encodings(&m, &traced.replay, |module, _| {
+            // Encryption and decompression expand the same public seeds in key, row, column order.
+            let mut mask: Ct = m.glwe_alloc_from_infos(&body);
+            let seeds = || {
+                let mut keys = module.source([5; 32]);
+                (0..DIM).flat_map(move |_| {
+                    let mut rows = module.source(*keys.new_public_seed().as_bytes());
+                    (0..4).map(move |_| rows.branch().0)
+                })
+            };
+            for seed in seeds().chain(seeds()) {
+                module.glwe_fill_mask_from_seed(&mut mask, seed);
+            }
+        })
+        .unwrap();
     let mut private = poulpy_hal::layouts::vec_znx_alloc_zeroed::<BE, Standard>(DIM, 1, 1);
     private.at_mut(0, 0).copy_from_slice(lwe.data().at(0, 0));
     check_chain(
