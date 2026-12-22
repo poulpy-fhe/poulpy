@@ -2,7 +2,7 @@
 
 use poulpy_ckks::{
     CKKSResult,
-    layouts::{BootstrappingKeySet, BootstrappingKeysLayout, BootstrappingPlan},
+    layouts::{BootstrappingKeySet, BootstrappingKeysLayout, BootstrappingPlan, EncapsulationKeys},
 };
 use poulpy_core::layouts::{GLWESwitchingKeyDegreesMut, LWEInfos, SetGaloisElement};
 use poulpy_hal::{
@@ -21,33 +21,43 @@ use crate::{CoreTracing, Holder, TracedChain, Tracer};
 /// Runs `$visit` on each key of a set in the order the run declares them: the rotation keys by Galois element, the
 /// tensor key, the encapsulation keys, the first-factor keys by Galois element and the conversion keys.
 macro_rules! for_each_key {
-    ($keys:expr, $iter:ident, $as:ident, [$($mutable:tt)?], |$key:ident| $visit:expr) => {{
-        let keys = $keys;
-        let mut rotations: Vec<_> = keys.rotation_keys.$iter().collect();
+    ($keys:expr, |$key:ident| $visit:expr) => {{
+        let BootstrappingKeySet {
+            rotation_keys,
+            tensor_key,
+            ci_tensor_key,
+            encapsulation_keys,
+            first_factor_keys,
+            conversion_keys,
+        } = $keys;
+        let mut rotations: Vec<_> = rotation_keys.into_iter().collect();
         rotations.sort_unstable_by_key(|(p, _)| **p);
         for (_, $key) in rotations {
             $visit;
         }
-        if let Some($key) = keys.tensor_key.$as() {
+        if let Some($key) = tensor_key {
             $visit;
         }
-        if let Some($key) = keys.ci_tensor_key.$as() {
+        if let Some($key) = ci_tensor_key {
             $visit;
         }
-        if let Some(encapsulation) = keys.encapsulation_keys.$as() {
-            let $key = &$($mutable)? encapsulation.dense_to_sparse;
+        if let Some(EncapsulationKeys {
+            dense_to_sparse: $key,
+            sparse_to_dense,
+            ..
+        }) = encapsulation_keys
+        {
             $visit;
-            if let Some($key) = encapsulation.sparse_to_dense.$as() {
+            if let Some($key) = sparse_to_dense {
                 $visit;
             }
         }
-        let mut factors: Vec<_> = keys.first_factor_keys.$iter().collect();
+        let mut factors: Vec<_> = first_factor_keys.into_iter().collect();
         factors.sort_unstable_by_key(|(p, _)| **p);
         for (_, $key) in factors {
             $visit;
         }
-        if let Some((trace, embed)) = keys.conversion_keys.$as() {
-            let $key = trace;
+        if let Some(($key, embed)) = conversion_keys {
             $visit;
             let $key = embed;
             $visit;
@@ -98,7 +108,7 @@ impl CKKSTracing for Module<Tracer> {
             set_degrees(trace);
             set_degrees(embed);
         }
-        for_each_key!(&mut keys, iter_mut, as_mut, [mut], |key| self.declare_gglwe(CircuitOperandRole::Key, holder, key));
+        for_each_key!(&mut keys, |key| self.declare_gglwe(CircuitOperandRole::Key, holder, key));
         Ok(keys)
     }
 }
@@ -125,7 +135,7 @@ impl TracedChain {
         BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
     {
         let mut indices = index..;
-        for_each_key!(keys, iter, as_ref, [], |key| {
+        for_each_key!(keys, |key| {
             let index = indices.next().ok_or(VHEError::Circuit)?;
             self.bind_gglwe(module, bindings, CircuitOperandRole::Key, index, key)?
         });

@@ -5,7 +5,7 @@
 
 use poulpy_hal::layouts::{ZnxView, ZnxViewMut};
 
-use crate::state::{Handle, State, degree};
+use crate::state::{Handle, State, degree, is_handle};
 
 /// A word that stands for nothing: the coefficients of a limb after the first, unless they are zero.
 const NONE: i64 = -1;
@@ -23,11 +23,22 @@ pub(crate) fn get(limb: &[i64]) -> Handle {
 /// The symbolic content of a limb, of a larger degree than the limb when a copy kept its first coefficients.
 fn kept(limb: &[i64]) -> Handle {
     assert!(
-        limb[0] >= 0,
+        has_content(limb),
         "a limb holds no symbolic content: it was written outside the traced kernels, is the carry of a rounding, or \
          starts after the first coefficient of a column"
     );
     limb[0] as Handle
+}
+
+/// Whether the first word of a limb may stand for all of it. Zero stands for no other coefficients.
+fn has_content(limb: &[i64]) -> bool {
+    limb[0] > 0 || limb.iter().all(|&word| word == 0)
+}
+
+/// Whether a kernel wrote symbols in the limb, of a degree above one, in this run or an earlier one.
+pub(crate) fn is_symbolic(limb: &[i64]) -> bool {
+    let (first, rest) = limb.split_at(1);
+    is_handle(first[0]) && !rest.is_empty() && rest.iter().all(|&word| word == NONE)
 }
 
 /// Refuses a window of coefficients.
@@ -185,7 +196,7 @@ pub(crate) fn embed<R: ZnxViewMut<Scalar = i64>, A: ZnxView<Scalar = i64>>(res: 
     for j in 0..res.size() {
         let limb: &[i64] = if j < a.size() { a.at(a_col, j) } else { &[0] };
         match usize::try_from(limb[0]) {
-            Ok(handle) if degree(handle) <= limb.len() => put(res.at_mut(res_col, j), handle),
+            Ok(handle) if has_content(limb) && degree(handle) <= limb.len() => put(res.at_mut(res_col, j), handle),
             _ => res.at_mut(res_col, j).fill(NONE),
         }
     }

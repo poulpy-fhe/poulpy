@@ -35,8 +35,8 @@ pub struct TracedChain {
     /// Per value of the run, the block that owns it and its index there. Another block that reads a key, a constant
     /// or a secret key names the operand in its descriptor.
     pub locations: Vec<(usize, usize)>,
-    /// The digits of the constants the run encoded, by value of the run.
-    constants: Vec<(usize, Vec<i64>)>,
+    /// The digits of the constants the run encoded, by value of the run, `None` for a column that held symbols.
+    constants: Vec<(usize, Option<Vec<i64>>)>,
 }
 
 impl TracedChain {
@@ -48,14 +48,16 @@ impl TracedChain {
     ///
     /// # Errors
     ///
-    /// [`VHEError::Circuit`] for bindings of another chain or a module below the degree of a constant. Discard the
-    /// bindings on error.
+    /// [`VHEError::Circuit`] for bindings of another chain, a module below the degree of a constant, or a constant the
+    /// tracer computed before the run declared it, such as a lookup table built on the tracer: build it on a numeric
+    /// module. Discard the bindings on error.
     pub fn bind_constants<BE>(&self, module: &Module<BE>, bindings: &mut ChainBindings<'_, BE>) -> Result<()>
     where
         BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
     {
         self.check(bindings)?;
         for (constant, words) in &self.constants {
+            let words = words.as_deref().ok_or(VHEError::Circuit)?;
             let (block, value) = self.locations[*constant];
             let circuit = self.chain.circuit(block);
             let CircuitValueLayout { n, base2k, size } = circuit.values()[value].layout;

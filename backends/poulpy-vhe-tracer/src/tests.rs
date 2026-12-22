@@ -28,7 +28,7 @@ use poulpy_hal::{
     },
     layouts::{
         ConjugateInvariant, Module, Ring, ScalarZnx, ScalarZnxToBackendMut, ScratchOwned, Standard, VecZnxBackendRef,
-        VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxOwned, VecZnxToBackendMut, VecZnxToBackendRef, ZnxView,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxOwned, VecZnxToBackendMut, VecZnxToBackendRef, ZnxView, ZnxViewMut,
         vec_znx_backend_mut, vec_znx_backend_ref,
     },
     oep::{HalModuleImpl, HalVecZnxImpl},
@@ -481,6 +481,29 @@ fn declared(t: &Module<Tracer>, n: usize) -> VecZnxOwned<i64> {
     let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut column);
     t.declare_vec_znx(CircuitOperandRole::Input, Holder::Public, 8, view, 0..1);
     column
+}
+
+/// A column nobody declared is refused whatever its first coefficient, by a kernel that reads it and through the
+/// inclusion in place of a ring switch.
+#[test]
+fn test_undeclared_columns_are_refused() {
+    let content = "a limb holds no symbolic content: it was written outside the traced kernels, is the carry of a rounding, or \
+                   starts after the first coefficient of a column";
+    let unwritten = "a traced run reads a limb it did not write: declare operands after the run begins";
+    let t = Module::<Tracer>::new(16);
+    for (first, message) in [(0, content), (-3, content), (5, unwritten)] {
+        t.begin();
+        let [mut a, mut switched, mut res]: [VecZnxOwned<i64>; 3] = [(); 3].map(|_| t.vec_znx_alloc(16, 1, 1));
+        a.raw_mut()[..2].copy_from_slice(&[first, 7]);
+        let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut switched);
+        Tracer::vec_znx_switch_ring(&t, view, 0, &vec_znx_backend_ref::<Tracer, Standard>(&a), 0);
+        for column in [&a, &switched] {
+            t.begin();
+            let res = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut res);
+            let column = vec_znx_backend_ref::<Tracer, Standard>(column);
+            assert_eq!(refusal(|| Tracer::vec_znx_negate(&t, res, 0, &column, 0)), message);
+        }
+    }
 }
 
 /// The first word of a limb stands for all its coefficients: a copy refuses a window it cannot keep exact, before it

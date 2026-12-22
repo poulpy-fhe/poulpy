@@ -46,6 +46,11 @@ pub(crate) fn degree(handle: Handle) -> usize {
     1 << (handle >> CONTENT_BITS & 31)
 }
 
+/// Whether `word` may be the handle of a content, which names its run. A digit reaches it past [`INDEX_BITS`] only.
+pub(crate) fn is_handle(word: i64) -> bool {
+    word >> INDEX_BITS > 0
+}
+
 /// The runs traced so far in this process, so that no two share a handle.
 static RUNS: AtomicUsize = AtomicUsize::new(1);
 
@@ -151,7 +156,7 @@ pub(crate) struct RunGraph {
     pub(crate) events: Vec<BlockId>,
     pub(crate) available: Vec<Option<usize>>,
     pub(crate) replay: ReplayPlan,
-    pub(crate) constants: Vec<(usize, Vec<i64>)>,
+    pub(crate) constants: Vec<(usize, Option<Vec<i64>>)>,
     /// The uniform columns the run wrote, in the order it wrote them, with their precision.
     pub(crate) masks: Vec<CircuitMask>,
 }
@@ -168,8 +173,8 @@ pub(crate) struct State {
     nodes: Vec<CircuitNode>,
     assertion_degrees: BTreeMap<usize, usize>,
     operands: Vec<Operand>,
-    /// The digits of the constants the run encoded, limb after limb.
-    pub(crate) constants: Vec<(usize, Vec<i64>)>,
+    /// The digits of the constants the run encoded, limb after limb, `None` for a column that held symbols.
+    pub(crate) constants: Vec<(usize, Option<Vec<i64>>)>,
     /// The values the verifier pads with zeros, with the coefficients before the padding.
     pub(crate) padded: Vec<(usize, usize)>,
     // Scalar sampling has no radix argument. Its first arithmetic use supplies the radix.
@@ -243,7 +248,7 @@ impl State {
                 Some(v),
                 None,
             );
-            self.constants.push((v, vec![1; n]));
+            self.constants.push((v, Some(vec![1; n])));
             v
         });
         let mut digits = [0; 2];

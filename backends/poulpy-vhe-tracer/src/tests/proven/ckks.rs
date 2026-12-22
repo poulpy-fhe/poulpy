@@ -12,11 +12,10 @@ use poulpy_ckks::{
         CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSRightOperandPreparedFactory, *,
     },
     layouts::{
-        BootstrappingKeySet, BootstrappingKeysLayout, CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferBackendMut,
-        CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSFoldKeysLayout, CKKSPlaintextAlloc,
-        CKKSPlaintextOwned, DFTMatrix, DFTOutputFormat, DFTPlan, Decode, DftDirection, Encode, EncodedLut, EvalMod, EvalModPlan,
-        EvalModType, PaCoContext, PolynomialApproximation, ReplicatedConversionPrepared, Standard as DftStandard,
-        ckks_eval_mod_compile,
+        BootstrappingKeySet, BootstrappingKeysLayout, CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut,
+        CKKSFoldKeysLayout, CKKSPlaintextAlloc, CKKSPlaintextOwned, DFTMatrix, DFTOutputFormat, DFTPlan, Decode, DftDirection,
+        Encode, EncodedLut, EvalMod, EvalModPlan, EvalModType, PaCoContext, PolynomialApproximation,
+        ReplicatedConversionPrepared, Standard as DftStandard, ckks_eval_mod_compile,
     },
     oep::{CKKSCopyImpl, CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl},
     polynomial::{Polynomial, SplitStrategy},
@@ -1280,36 +1279,16 @@ fn symbolic_encoding_boundaries() {
     let mut pt = m.ckks_plaintext_alloc::<Standard>(16usize.into(), 8usize.into(), 15usize.into());
     let mut values = CKKSEncodingBuffer::from_host::<Tracer>(&[0.25f64; 16]);
     let original = pt.data().raw().to_vec();
-    type Encoding = Tracer;
-    type Transform = fn(&Module<Tracer>, &(), &mut CKKSEncodingBufferBackendMut<'_, Tracer, f64>) -> CKKSResult<()>;
-    let mut view = CKKSEncodingBufferToBackendMut::<Tracer, _>::to_backend_mut(&mut values);
-    for (name, transform) in [
-        (
-            "ckks_encoding_buffer_slots_to_coeffs_assign_with_plan",
-            <Encoding as CKKSEncodingImpl<f64>>::ckks_encoding_buffer_slots_to_coeffs_assign_with_plan as Transform,
-        ),
-        (
-            "ckks_encoding_buffer_coeffs_to_slots_assign_with_plan",
-            <Encoding as CKKSEncodingImpl<f64>>::ckks_encoding_buffer_coeffs_to_slots_assign_with_plan,
-        ),
-    ] {
-        refused(transform(&m, &(), &mut view).unwrap_err(), name);
-    }
-    let view = CKKSEncodingBufferToBackendRef::<Tracer, _>::to_backend_ref(&values);
-    refused(
-        Encoding::ckks_quantize_coeffs_into(&m, &mut pt, &view).unwrap_err(),
-        "ckks_quantize_coeffs_into",
-    );
     let mut view = CKKSEncodingBufferToBackendMut::<Tracer, _>::to_backend_mut(&mut values);
     refused(
-        Encoding::ckks_dequantize_coeffs_into(&m, &pt, &mut view).unwrap_err(),
+        Tracer::ckks_dequantize_coeffs_into(&m, &pt, &mut view).unwrap_err(),
         "ckks_dequantize_coeffs_into",
     );
     let bad = CKKSEncodingBuffer::from_host::<Tracer>(&[0.0f64; 3]);
     refused(
         m.ckks_encode_coeffs_with_role(&mut pt, &bad, EncodedRole::Constant)
             .unwrap_err(),
-        "ckks_encode_coeffs_into",
+        "ckks_encode_coeffs_with_role",
     );
     assert_eq!(pt.data().raw(), original);
     assert_eq!(values.as_slice(), &[0.25; 16]);
@@ -1323,5 +1302,88 @@ fn symbolic_encoding_boundaries() {
     assert_eq!(
         events,
         [Constant, Constant, Plaintext, Plaintext].map(|role| ColumnEvent::Encoded { role, base2k: 8 })
+    );
+}
+
+/// What a program sees of its encoders on `m`, for plaintexts of degree `n`: per encoding of one reused buffer the
+/// digits, the buffer and the slot kind, then the refusal of a slot that is no number.
+type Encoded = (Vec<(Vec<i64>, Vec<f64>, SlotsKind)>, String);
+
+fn encodings<B, R>(m: &Module<B>, n: usize, slots: usize) -> Encoded
+where
+    B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
+    R: Ring,
+    Module<B>: CKKSEncodingOps<B, f64, R> + CKKSPlaintextAlloc<B>,
+{
+    let alloc = || {
+        let mut pt = m.ckks_plaintext_alloc::<R>(n.into(), 8usize.into(), 15usize.into());
+        pt.set_slots(SlotsKind::Complex);
+        pt
+    };
+    let words: Vec<f64> = (0..2 * slots).map(|i| 200.5 * i as f64 - 800.0).collect();
+    let mut buffer = CKKSEncodingBuffer::from_host::<B>(&words);
+    let encoded = [EncodedRole::Constant, EncodedRole::Plaintext, EncodedRole::Constant].map(|role| {
+        let mut pt = alloc();
+        m.ckks_encode_slots_with_role(&mut pt, &mut buffer, role).unwrap();
+        (pt.data().raw().to_vec(), buffer.as_slice().to_vec(), pt.slots())
+    });
+    let (mut pt, mut bad) = (alloc(), words);
+    bad[0] = f64::NAN;
+    let mut buffer = CKKSEncodingBuffer::from_host::<B>(&bad);
+    let refusal = m
+        .ckks_encode_slots_with_role(&mut pt, &mut buffer, EncodedRole::Constant)
+        .unwrap_err();
+    assert!(buffer.as_slice()[0].is_nan() && buffer.as_slice()[1..] == bad[1..]);
+    assert!(pt.slots() == SlotsKind::Complex && pt.data().raw().iter().all(|&word| word == 0));
+    (encoded.into(), refusal.to_string())
+}
+
+/// The encoders of the tracer leave the buffers, the slot kinds and the refusals of a numeric backend, up to the slots
+/// that fill the ring, and [`TracedChain::bind_constants`] writes its digits.
+#[test]
+fn test_encoders_match_a_numeric_backend() {
+    fn check<R: Ring>(slots_of: impl Fn(usize) -> usize)
+    where
+        Module<Tracer>: CKKSEncodingOps<Tracer, f64, R>,
+        Module<BE>: CKKSEncodingOps<BE, f64, R>,
+    {
+        let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+        for n in [16, 8, 2] {
+            t.begin();
+            let (traced, traced_refusal) = encodings::<_, R>(&t, n, slots_of(n));
+            let (numeric, refusal) = encodings::<_, R>(&m, n, slots_of(n));
+            assert_eq!(traced_refusal, refusal);
+            let chain = t.end_chain(&[]);
+            assert_eq!(chain.operands.len(), numeric.len());
+            let mut bindings = ChainBindings::alloc(&chain.chain);
+            chain.bind_constants(&m, &mut bindings).unwrap();
+            for ((a, b), operand) in traced.iter().zip(&numeric).zip(&chain.operands) {
+                assert_eq!((&a.1, a.2), (&b.1, b.2));
+                let (block, value) = chain.locations[operand.start];
+                let kept = match bindings.get(block, value).unwrap() {
+                    ByRing::Standard(a) => a.raw(),
+                    ByRing::Invariant(a) => a.raw(),
+                };
+                assert!(b.0.iter().any(|&word| word != 0));
+                // A plaintext changes from run to run: the caller binds it.
+                assert_eq!(kept == b.0, operand.role == CircuitOperandRole::Constant);
+            }
+        }
+    }
+    check::<Standard>(|n| n / 2);
+    check::<ConjugateInvariant>(|n| n);
+}
+
+/// Quantizing without a declaration leaves digits, which no kernel reads.
+#[test]
+fn test_undeclared_encodings_are_refused() {
+    let t = Module::<Tracer>::new(16);
+    let mut pt = t.ckks_plaintext_alloc::<Standard>(16usize.into(), 8usize.into(), 15usize.into());
+    let coeffs = CKKSEncodingBuffer::from_host::<Tracer>(&std::array::from_fn::<_, 16, _>(|i| i as f64));
+    Tracer::ckks_materialize_coeffs_into(&t, &mut pt, &coeffs).unwrap();
+    assert_eq!(
+        refusal(|| Output::glwe(&pt)),
+        "a limb holds no symbolic content: it was written outside the traced kernels, is the carry of a rounding, or \
+         starts after the first coefficient of a column"
     );
 }

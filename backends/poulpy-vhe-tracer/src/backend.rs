@@ -124,7 +124,9 @@ impl Backend for Tracer {
         let value = state.operand::<Rg>(operand, Holder::Public, layout, 1)[0];
         // The column holds its digits until the symbols replace them. A plaintext changes from run to run.
         if role == EncodedRole::Constant {
-            let words = (0..a.size()).flat_map(|j| a.at(col, j).iter().copied()).collect();
+            let limbs = || (0..a.size()).map(|j| a.at(col, j));
+            let digits = !limbs().any(limbs::is_symbolic);
+            let words = digits.then(|| limbs().flatten().copied().collect());
             state.constants.push((value, words));
         }
         limbs::write(&mut state, a, col, Some(value));

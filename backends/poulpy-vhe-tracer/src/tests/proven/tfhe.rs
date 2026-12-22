@@ -933,3 +933,37 @@ mod allocation_probe {
         assert_eq!(COUNT.get(), ordinary);
     }
 }
+
+/// A table is declared with the digits a numeric module gave it. One the tracer computed holds symbols, which are no
+/// digits to bind.
+#[test]
+fn test_declared_tables() {
+    let (tr, m) = (Module::<Tracer>::new(N as u64), Module::<BE>::new(N as u64));
+    for extension_factor in [1, 2] {
+        let layout = LookUpTableLayout {
+            n: N.into(),
+            extension_factor,
+            k: RADIX.into(),
+            base2k: RADIX.into(),
+        };
+        let samples = [1, 2, 3, 0];
+        let (mut numeric, mut symbolic) = (Lut::alloc(&m, &layout), Lut::alloc(&tr, &layout));
+        numeric.set(&m, 4, &samples);
+        symbolic.set(&tr, 4, &samples);
+        let digits: Vec<_> = numeric.polynomials().iter().map(|poly| poly.data().raw().to_vec()).collect();
+        for (table, bound) in [(&mut numeric, Ok(())), (&mut symbolic, Err(VHEError::Circuit))] {
+            tr.begin();
+            table.declare(&tr);
+            let traced = tr.end_chain(&[]);
+            let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
+            assert_eq!(traced.bind_constants(&m, &mut bindings), bound);
+            for (operand, digits) in traced.operands.iter().zip(&digits).filter(|_| bound.is_ok()) {
+                let (block, value) = traced.locations[operand.start];
+                let ByRing::Standard(kept) = bindings.get(block, value).unwrap() else {
+                    panic!()
+                };
+                assert_eq!(kept.raw(), digits);
+            }
+        }
+    }
+}

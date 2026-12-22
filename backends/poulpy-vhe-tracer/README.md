@@ -65,7 +65,7 @@ traced.bind_glwe(&module, &mut bindings, CircuitOperandRole::Output, 0, &numeric
 ```
 
 - The index counts the operands of a role in the order the run declared them. `bind_gglwe` binds a single key.
-- `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace.
+- `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace. The call refuses a constant whose column already held symbols when the run declared it.
 - For a run with encoded plaintexts or internal masks, use `bind_encodings`, which regenerates these columns and the constants. A constant declared with `Tracing` is bound by the caller.
 
 ## Core operations
@@ -112,7 +112,7 @@ The [bootstrap tests](src/tests/proven/ckks/bootstrap.rs) trace whole bootstraps
 
 Encoded plaintexts use the integer columns of the public encoder.
 CKKS setup explicitly declares fixed diagonals and other program constants, and ordinary encoders declare plaintexts.
-The tracer keeps the digits of the constants for `bind_constants`, and refuses to decode or quantize a plaintext.
+The encoders compute the digits a numeric backend does, and the tracer keeps those of the constants for `bind_constants`. It refuses to decode a plaintext.
 To regenerate the encodings, the verifier calls `bind_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
 For direct PaCo the verifier uses its original input, the context's branch shifts and `paco_branch_encodings` at the agreed scalar precision, with scratch from `paco_branch_encodings_tmp_bytes`.
 The tracer rejects both SHIP coefficient methods, including calls with a public source, and accepts PaCo encodings only from the original verifier input.
@@ -122,6 +122,7 @@ Fresh CKKS encryption and key generation require randomness relations beyond det
 
 The `enable-bin-fhe` feature selects the ordinary CGGI, circuit bootstrap and BDD references with symbolic switch and rotation dispatch.
 Declare key rows, prepare them through the ordinary factories, and supply public LWE operands with `declare_public_lwe` of the trait `BinFheTracing`.
+Build a lookup table on a numeric module before the run, then declare it on the tracer with `LookupTable::declare`.
 CGGI switching is scoped to rotation and consumes the actual source limbs, including internal key-switch results.
 The LWE dimension must fit the ring degree and its radix must be in 1 through 62.
 For extended tables use `with_public_route` with the verifier's numeric ciphertext.

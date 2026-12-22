@@ -1,19 +1,17 @@
 //! CKKS reference compositions on symbolic columns.
 
-use std::marker::PhantomData;
-
 use poulpy_ckks::{
     CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
     SetCKKSInfos,
-    api::{CKKSEncodingScalar, CKKSPaCoScalar, CKKSShipScalar},
+    api::{CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{paco_beta_plaintext, paco_coeff_encodings_staged_tmp_bytes, with_paco_coefficients},
     layouts::{
-        CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferToBackendMut,
-        CKKSEncodingBufferToBackendRef, CKKSPlaintextOwned, PaCoContext, ShipCoeffEncodings, ShipPlan,
+        CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferInfos, CKKSPlaintextOwned, PaCoContext,
+        ShipCoeffEncodings, ShipPlan,
     },
     oep::{
         CKKSEncodingImpl, CKKSEncryptionImpl, CKKSPaCoCoeffEncodingImpl, CKKSShapedRoundingImpl, CKKSShipCoeffEncodingImpl,
-        validate_coefficients, validate_paco_input, validate_slots, with_paco_branch,
+        validate_paco_input, with_paco_branch,
     },
     reference::{
         encoding::{CKKSSlotEmbedding, ckks_quantize_coeffs_into_reference},
@@ -80,7 +78,7 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
                 Some(g),
                 None,
             );
-            state.constants.push((g, profile.polynomial().to_vec()));
+            state.constants.push((g, Some(profile.polynomial().to_vec())));
             state.shaping.insert((Rg::WIRE_TAG, lambda, profile.polynomial().to_vec()), g);
             g
         };
@@ -183,83 +181,28 @@ where
     }
 }
 
-/// The encoding plans of a tracer module at precision `F`.
-struct ConstantEncoder<F>(PhantomData<F>);
-
-/// Writes in `pt` the digits of `coeffs`, or of the coefficients of `slots`, which [`Tracer::declare_encoded`] keeps.
-/// Every backend encodes the same digits.
-fn encode_constant<F, Rg, P>(module: &Module<Tracer>, pt: &mut P, values: &[F], slots: bool) -> CKKSResult<()>
-where
-    F: CKKSEncodingScalar,
-    Rg: CKKSSlotEmbedding,
-    P: CKKSPlaintextToBackendMut<Tracer, Rg> + IntPolyInfos + SetCKKSInfos,
-{
-    let mut values = CKKSEncodingBuffer::from_host::<Tracer>(values);
-    if slots {
-        type Plans<F> = OwnedEncodingPlanSet<F, EncodingFFTTable<F>>;
-        let half = values.as_slice().len() / 2;
-        handle(module).plans.with_or_create::<ConstantEncoder<F>, _, _>(
-            || Plans::<F>::new(module.n()),
-            |plans| {
-                let (map, fft) = plans.for_slots(half)?;
-                Rg::slots_to_coeffs_assign(map, fft, values.as_mut_slice())
-            },
-        )??;
-        let count = pt.n().as_usize();
-        values = CKKSEncodingBuffer::from_host::<Tracer>(&values.as_slice()[..count]);
-    }
-    let values = CKKSEncodingBufferToBackendRef::<Tracer, F>::to_backend_ref(&values);
-    Ok(ckks_quantize_coeffs_into_reference::<Tracer, F, P, Rg>(pt, &values)?)
-}
-
-// SAFETY: the encoder declares its result as a public operand. No transform data enters a circuit.
+// SAFETY: the shared encoder computes the digits every backend does, and declares them, which leaves symbols in their
+// place. A kernel refuses digits that were not declared, and decoding would read symbols as digits.
 unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg> for Tracer {
-    type Plans = ();
+    type Plans = OwnedEncodingPlanSet<F, EncodingFFTTable<F>>;
 
     fn ckks_encoding_plan_cache(module: &Module<Self>) -> &ModulePlanCache {
         &handle(module).plans
     }
 
-    fn ckks_encoding_plans_create(_: &Module<Self>) -> CKKSResult<()> {
-        Ok(())
+    fn ckks_encoding_plans_create(module: &Module<Self>) -> CKKSResult<Self::Plans> {
+        Ok(OwnedEncodingPlanSet::new(2 * module.ckks_max_slots::<Rg>())?)
     }
 
-    fn ckks_encode_slots_with_role<P, C>(module: &Module<Self>, pt: &mut P, slots: &mut C, role: EncodedRole) -> CKKSResult<()>
-    where
-        P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
-        C: CKKSEncodingBufferToBackendMut<Self, F>,
-    {
-        validate_slots::<_, Rg>(module, pt, slots.len())?;
-        pt.set_slots(pt.slots().meet(Rg::SLOTS));
-        if role == EncodedRole::Constant {
-            encode_constant::<F, Rg, P>(module, pt, slots.to_backend_ref().as_slice(), true)?;
-        }
-        Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
-        Ok(())
-    }
-
-    fn ckks_encode_coeffs_with_role<P, C>(module: &Module<Self>, pt: &mut P, coeffs: &C, role: EncodedRole) -> CKKSResult<()>
-    where
-        P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
-        C: CKKSEncodingBufferToBackendRef<Self, F>,
-    {
-        validate_coefficients("ckks_encode_coeffs_into", module.n(), pt, coeffs.len())?;
-        pt.set_slots(pt.slots().meet(Rg::SLOTS));
-        if role == EncodedRole::Constant {
-            encode_constant::<F, Rg, P>(module, pt, coeffs.to_backend_ref().as_slice(), false)?;
-        }
-        Self::declare_encoded(module, role, pt.base2k().as_usize(), pt.to_backend_mut().data_mut(), 0);
-        Ok(())
-    }
-
-    fn ckks_quantize_coeffs_into<P>(_: &Module<Self>, _: &mut P, _: &CKKSEncodingBufferBackendRef<'_, Self, F>) -> CKKSResult<()>
+    fn ckks_quantize_coeffs_into<P>(
+        _: &Module<Self>,
+        pt: &mut P,
+        coeffs: &CKKSEncodingBufferBackendRef<'_, Self, F>,
+    ) -> CKKSResult<()>
     where
         P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
     {
-        Err(invalid(
-            "ckks_quantize_coeffs_into",
-            "a symbolic encoder cannot produce numeric data",
-        ))
+        Ok(ckks_quantize_coeffs_into_reference::<Self, F, P, Rg>(pt, coeffs)?)
     }
 
     fn ckks_dequantize_coeffs_into<P>(
@@ -272,30 +215,26 @@ unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg
     {
         Err(invalid(
             "ckks_dequantize_coeffs_into",
-            "a symbolic encoder cannot produce numeric data",
+            "a symbolic plaintext holds no numeric data",
         ))
     }
 
     fn ckks_encoding_buffer_slots_to_coeffs_assign_with_plan(
         _: &Module<Self>,
-        _: &(),
-        _: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
+        plans: &Self::Plans,
+        values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
-        Err(invalid(
-            "ckks_encoding_buffer_slots_to_coeffs_assign_with_plan",
-            "a symbolic encoder cannot produce numeric data",
-        ))
+        let (map, fft) = plans.for_slots(values.len() / 2)?;
+        Ok(Rg::slots_to_coeffs_assign(map, fft, values.as_mut_slice())?)
     }
 
     fn ckks_encoding_buffer_coeffs_to_slots_assign_with_plan(
         _: &Module<Self>,
-        _: &(),
-        _: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
+        plans: &Self::Plans,
+        values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
-        Err(invalid(
-            "ckks_encoding_buffer_coeffs_to_slots_assign_with_plan",
-            "a symbolic encoder cannot produce numeric data",
-        ))
+        let (map, fft) = plans.for_slots(values.len() / 2)?;
+        Ok(Rg::coeffs_to_slots_assign(map, fft, values.as_mut_slice())?)
     }
 }
 
