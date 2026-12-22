@@ -659,7 +659,9 @@ trace_run(module, &mut trace, &rounds, |captured| {
 
 Derive the intermediate values from the completed trace. Use `GLWESessionFeed` to supply the
 remaining input and output columns. Supply a public evaluation key through `GGLWESessionFeed` and
-`GGLWEVerifierKey`, or use the opening and anchor of a committed key.
+`GGLWEVerifierKey`, or use the opening and anchor of a committed key. The feeds and `GGLWECommit`
+are operations of the `Prover`. `GGLWEVerifierKey` and `GLWEInstance` copy what the verifier holds
+and are operations of the `Module`.
 
 ### Proof of a well-formed key
 

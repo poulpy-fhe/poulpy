@@ -92,10 +92,7 @@ fn verdict<'r, P: CoreTestProver<BE, Rg>, BE: CaptureBase<Rg>, Rg: Ring>(
     read: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'r, BE, Rg>, usize)>,
     feed: &dyn Fn(&Prover<P>, &mut ProverSession<'_, P, Rg>),
     hold: &dyn Fn(&mut Instance<BE, Rg>, &mut VerifierKeys<BE, Rg>),
-) -> Result<()>
-where
-    Module<BE>: GGLWECommit<P, BE, Rg>,
-{
+) -> Result<()> {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let mut anchors: Vec<Anchor> = Vec::new();
     let mut openings: Vec<Opening<P>> = Vec::new();
@@ -124,14 +121,14 @@ where
     }
     if let Some(key) = key {
         let (mut anchor, mut opening) = (Anchor::default(), Opening::default());
-        with_scratch::<BE, _>(module.gglwe_commit_tmp_bytes(&prover, key), |scratch| {
-            module.gglwe_commit(
-                &prover,
+        with_scratch::<BE, _>(prover.gglwe_commit_tmp_bytes(module, key), |scratch| {
+            prover.gglwe_commit(
+                module,
                 &mut anchor,
                 &mut opening,
                 key,
                 &mut module.source([9; 32]),
-                &mut ProofArena::alloc(module.gglwe_commit_arena_bytes(&prover, key)),
+                &mut ProofArena::alloc(prover.gglwe_commit_arena_bytes(module, key)),
                 scratch,
             )
         });
@@ -310,7 +307,7 @@ pub fn test_glwe_encrypt_sk_proven<P: CoreTestProver<BE, Rg>, BE, Rg: Ring>(
                         &|prover, session| {
                             let pt = vec_znx_backend_ref::<BE, Rg>(pt.data());
                             prover.vhe_session_feed(module, session, plaintext, &pt, 0);
-                            module.glwe_session_feed(prover, session, CircuitOperandRole::Output, 0, ct);
+                            prover.glwe_session_feed(module, session, CircuitOperandRole::Output, 0, ct);
                         },
                         &|instance, _| {
                             if bound.is_none() {
@@ -569,11 +566,11 @@ where
                     anchored.then_some(&key),
                     &|value| (value <= a_infos.rank.as_usize()).then(|| (vec_znx_backend_ref::<BE, Rg>(a.data()), value)),
                     &|prover, session| {
-                        module.glwe_session_feed(prover, session, CircuitOperandRole::Input, 0, &a);
+                        prover.glwe_session_feed(module, session, CircuitOperandRole::Input, 0, &a);
                         if !anchored {
-                            module.gglwe_session_feed(prover, session, 0, &key);
+                            prover.gglwe_session_feed(module, session, 0, &key);
                         }
-                        module.glwe_session_feed(prover, session, CircuitOperandRole::Output, 0, res);
+                        prover.glwe_session_feed(module, session, CircuitOperandRole::Output, 0, res);
                     },
                     &|instance, keys| {
                         module.glwe_instance(instance, CircuitOperandRole::Input, 0, &a);
@@ -643,18 +640,18 @@ where
             ] {
                 refuse(
                     "the circuit of the block in progress has no such operand at the layout of this ciphertext",
-                    &|s| module.glwe_session_feed(prover, s, role, index, ct),
+                    &|s| prover.glwe_session_feed(module, s, role, index, ct),
                 );
             }
             refuse("a ciphertext the circuit reads as it is fed is not canonical", &|s| {
-                module.glwe_session_feed(prover, s, CircuitOperandRole::Input, 0, &lazy)
+                prover.glwe_session_feed(module, s, CircuitOperandRole::Input, 0, &lazy)
             });
             const KEY: &str = "the session does not wait for the columns of this evaluation key";
-            refuse(KEY, &|s| module.gglwe_session_feed(prover, s, 1, &key));
-            refuse(KEY, &|s| module.gglwe_session_feed(prover, s, 0, &wide_key));
-            module.gglwe_session_feed(prover, session, 0, &key);
-            module.glwe_session_feed(prover, session, CircuitOperandRole::Input, 0, &a);
-            module.glwe_session_feed(prover, session, CircuitOperandRole::Output, 0, &res);
+            refuse(KEY, &|s| prover.gglwe_session_feed(module, s, 1, &key));
+            refuse(KEY, &|s| prover.gglwe_session_feed(module, s, 0, &wide_key));
+            prover.gglwe_session_feed(module, session, 0, &key);
+            prover.glwe_session_feed(module, session, CircuitOperandRole::Input, 0, &a);
+            prover.glwe_session_feed(module, session, CircuitOperandRole::Output, 0, &res);
         },
         &|instance, keys| {
             let bytes = |columns: &[Column<BE, Rg>]| -> Vec<Vec<u8>> { columns.iter().map(bytes::<BE, Rg>).collect() };

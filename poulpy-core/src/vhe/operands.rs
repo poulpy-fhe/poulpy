@@ -37,12 +37,12 @@ pub fn gglwe_circuit_layouts<A: GGLWEInfos>(infos: &A) -> Vec<CircuitValueLayout
 /// Ring-independent workspace queries for [`GGLWECommit`].
 pub trait GGLWECommitSize<P: ProverBackend, BE: Backend> {
     /// Scratch required by [`gglwe_commit`](GGLWECommit::gglwe_commit) to a key of layout `infos`.
-    fn gglwe_commit_tmp_bytes<A>(&self, prover: &Prover<P>, infos: &A) -> usize
+    fn gglwe_commit_tmp_bytes<A>(&self, module: &Module<BE>, infos: &A) -> usize
     where
         A: GGLWEInfos;
 
     /// Bytes of proof arena required by [`gglwe_commit`](GGLWECommit::gglwe_commit) to a key of layout `infos`.
-    fn gglwe_commit_arena_bytes<A>(&self, prover: &Prover<P>, infos: &A) -> usize
+    fn gglwe_commit_arena_bytes<A>(&self, module: &Module<BE>, infos: &A) -> usize
     where
         A: GGLWEInfos;
 }
@@ -61,7 +61,7 @@ pub trait GGLWECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: GGLWE
     #[allow(clippy::too_many_arguments)]
     fn gglwe_commit<K>(
         &self,
-        prover: &Prover<P>,
+        module: &Module<BE>,
         res: &mut Anchor,
         res_opening: &mut Opening<P>,
         key: &K,
@@ -84,7 +84,7 @@ pub trait GGLWESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     ///
     /// Before any write, unless the session waits for those columns, at the layouts [`gglwe_circuit_layouts`] gives
     /// for `key`: it waits for none of an anchored key.
-    fn gglwe_session_feed<K>(&self, prover: &Prover<P>, session: &mut ProverSession<'_, P, Rg>, index: usize, key: &K)
+    fn gglwe_session_feed<K>(&self, module: &Module<BE>, session: &mut ProverSession<'_, P, Rg>, index: usize, key: &K)
     where
         K: GGLWEToBackendRef<BE, Rg> + GGLWEInfos;
 }
@@ -102,29 +102,29 @@ pub trait GGLWEVerifierKey<BE: Backend, Rg: Ring = Standard> {
         K: GGLWEToBackendRef<BE, Rg> + GGLWEInfos;
 }
 
-impl<P: VHECommitSizeImpl<BE>, BE: Backend> GGLWECommitSize<P, BE> for Module<BE> {
-    fn gglwe_commit_tmp_bytes<A>(&self, prover: &Prover<P>, infos: &A) -> usize
+impl<P: VHECommitSizeImpl<BE>, BE: Backend> GGLWECommitSize<P, BE> for Prover<P> {
+    fn gglwe_commit_tmp_bytes<A>(&self, module: &Module<BE>, infos: &A) -> usize
     where
         A: GGLWEInfos,
     {
-        prover.vhe_commit_tmp_bytes(self, &gglwe_circuit_layouts(infos))
+        self.vhe_commit_tmp_bytes(module, &gglwe_circuit_layouts(infos))
     }
 
-    fn gglwe_commit_arena_bytes<A>(&self, prover: &Prover<P>, infos: &A) -> usize
+    fn gglwe_commit_arena_bytes<A>(&self, module: &Module<BE>, infos: &A) -> usize
     where
         A: GGLWEInfos,
     {
-        prover.vhe_commit_arena_bytes(self, &gglwe_circuit_layouts(infos))
+        self.vhe_commit_arena_bytes(module, &gglwe_circuit_layouts(infos))
     }
 }
 
-impl<P, BE: Backend, Rg: Ring> GGLWECommit<P, BE, Rg> for Module<BE>
+impl<P, BE: Backend, Rg: Ring> GGLWECommit<P, BE, Rg> for Prover<P>
 where
     P: VHECommitImpl<BE, Rg> + VHECommitSizeImpl<BE>,
 {
     fn gglwe_commit<K>(
         &self,
-        prover: &Prover<P>,
+        module: &Module<BE>,
         res: &mut Anchor,
         res_opening: &mut Opening<P>,
         key: &K,
@@ -142,8 +142,8 @@ where
             .flat_map(|row| (0..cols_in).map(move |col_in| (row, col_in)))
             .map(|(row, col_in)| mat_znx_at_backend_ref_from_ref::<BE, Rg>(&key.data, row, col_in))
             .collect();
-        prover.vhe_commit(
-            self,
+        self.vhe_commit(
+            module,
             AnchorLaw::Canonical,
             res,
             res_opening,
@@ -156,11 +156,11 @@ where
     }
 }
 
-impl<P, BE: Backend, Rg: Ring> GGLWESessionFeed<P, BE, Rg> for Module<BE>
+impl<P, BE: Backend, Rg: Ring> GGLWESessionFeed<P, BE, Rg> for Prover<P>
 where
     P: VHESessionFeedImpl<BE, Rg>,
 {
-    fn gglwe_session_feed<K>(&self, prover: &Prover<P>, session: &mut ProverSession<'_, P, Rg>, index: usize, key: &K)
+    fn gglwe_session_feed<K>(&self, module: &Module<BE>, session: &mut ProverSession<'_, P, Rg>, index: usize, key: &K)
     where
         K: GGLWEToBackendRef<BE, Rg> + GGLWEInfos,
     {
@@ -193,7 +193,7 @@ where
         {
             let ciphertext = mat_znx_at_backend_ref_from_ref::<BE, Rg>(&key.data, row, col_in);
             for col_out in 0..cols_out {
-                prover.vhe_session_feed(self, session, start + index * cols_out + col_out, &ciphertext, col_out);
+                self.vhe_session_feed(module, session, start + index * cols_out + col_out, &ciphertext, col_out);
             }
         }
     }
@@ -253,7 +253,7 @@ pub trait GLWESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// only the canonical flag guarantees.
     fn glwe_session_feed<A>(
         &self,
-        prover: &Prover<P>,
+        module: &Module<BE>,
         session: &mut ProverSession<'_, P, Rg>,
         role: CircuitOperandRole,
         index: usize,
@@ -278,13 +278,13 @@ pub trait GLWEInstance<BE: Backend, Rg: Ring = Standard> {
         A: GLWEToBackendRef<BE, Rg>;
 }
 
-impl<P, BE: Backend, Rg: Ring> GLWESessionFeed<P, BE, Rg> for Module<BE>
+impl<P, BE: Backend, Rg: Ring> GLWESessionFeed<P, BE, Rg> for Prover<P>
 where
     P: VHESessionFeedImpl<BE, Rg>,
 {
     fn glwe_session_feed<A>(
         &self,
-        prover: &Prover<P>,
+        module: &Module<BE>,
         session: &mut ProverSession<'_, P, Rg>,
         role: CircuitOperandRole,
         index: usize,
@@ -317,7 +317,7 @@ where
         );
         let a = a.to_backend_ref();
         for col in (0..cols).filter(|col| pending.contains(&(start + col))) {
-            prover.vhe_session_feed(self, session, start + col, &a.data, col);
+            self.vhe_session_feed(module, session, start + col, &a.data, col);
         }
     }
 }
