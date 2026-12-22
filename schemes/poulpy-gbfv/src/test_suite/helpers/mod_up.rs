@@ -1,10 +1,7 @@
 //! Mod up fixtures: digit fixtures, the test moduli and the rounding on exactly its query.
 
 use anyhow::Result;
-use dashu_int::{
-    IBig,
-    ops::{BitTest, DivEuclid, RemEuclid},
-};
+use dashu_int::{IBig, ops::RemEuclid};
 use poulpy_core::{
     ComponentNoise, Distribution,
     layouts::{GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
@@ -123,33 +120,6 @@ impl HostCiphertext {
             at_n.ptxt_mod_id(),
             "{context}: recorded t below the floor"
         );
-    }
-}
-
-impl Host {
-    /// `num / den` rounded to the nearest integer, the even neighbour at a tie, for `den > 0`.
-    pub(crate) fn round_half_even(num: IBig, den: &IBig) -> IBig {
-        let quotient: IBig = (&num).div_euclid(den);
-        let twice: IBig = (num - &quotient * den) << 1;
-        if twice > *den || (twice == *den && quotient.bit(0)) {
-            quotient + IBig::ONE
-        } else {
-            quotient
-        }
-    }
-
-    /// The `size` balanced digits of `base2k` bits of `value` modulo `2^(base2k size)`, most
-    /// significant first: the limbs of a torus coefficient `value / 2^(base2k size)`.
-    pub(crate) fn balanced_digits(mut value: IBig, base2k: usize, size: usize) -> Vec<i64> {
-        let base: IBig = IBig::ONE << base2k;
-        let half: IBig = IBig::ONE << (base2k - 1);
-        let mut digits: Vec<i64> = vec![0; size];
-        for digit in digits.iter_mut().rev() {
-            let d: IBig = IBig::from((&value + &half).rem_euclid(&base)) - &half;
-            value = (value - &d) >> base2k;
-            *digit = i64::try_from(d).unwrap();
-        }
-        digits
     }
 }
 

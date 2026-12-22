@@ -5,7 +5,7 @@
 //! ([`GBFVBootstrappingRun::step_input`]): the SlotToCoeff and CoeffToSlot stages
 //! (`gbfv_linear_transformation_eval`), the mod raise (`gbfv_mod_raise`), the scaled trace
 //! (`gbfv_scaled_trace_assign`) and the polynomial (`gbfv_eval_poly`). The precision and
-//! plaintext-modulus switches between the steps are not timed. A point builds the setup, the keys
+//! plaintext-modulus switches between the steps are not timed. A point builds the context, the keys
 //! of a seeded secret and an encryption once, on the benchmarked backend ([`OnBackend`]) or, with
 //! the secret, keys and encryption on a client backend and only the work on the benchmarked one
 //! timed ([`WithClient`]), and a bootstrapping is verified before it is timed.
@@ -229,7 +229,7 @@ where
 {
     let out_layout: GLWELayout = run.output_layout();
     let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.keys_layout());
+    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.context(), run.keys_layout());
     (dst, ScratchOwned::<BE>::alloc(bytes))
 }
 
@@ -246,7 +246,7 @@ fn bootstrap_once<BE>(
 {
     let scratch = &mut scratch.borrow();
     module
-        .gbfv_bootstrap(dst, run.input(), run.setup(), run.keys(), scratch)
+        .gbfv_bootstrap(dst, run.input(), run.context(), run.keys(), scratch)
         .unwrap();
 }
 
@@ -279,8 +279,8 @@ where
     Module<BE>: GBFVBenchModule<BE>,
 {
     match step {
-        GBFVBootstrappingStep::SlotToCoeff(i) => &run.setup().stc_maps()[i],
-        GBFVBootstrappingStep::CoeffToSlot(i) => &run.setup().cts_maps()[i],
+        GBFVBootstrappingStep::SlotToCoeff(i) => &run.context().stc_maps()[i],
+        GBFVBootstrappingStep::CoeffToSlot(i) => &run.context().cts_maps()[i],
         _ => panic!("{step} is not a linear transformation"),
     }
 }
@@ -339,11 +339,11 @@ where
     timed::<BE, M, _>(bencher, "gbfv_mod_raise", params, || {
         let (module, run, input, out_layout, _) = step_point::<BE, B>(params);
         let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-        let bytes: usize = module.gbfv_mod_raise_tmp_bytes(&out_layout, &input, run.setup(), run.keys_layout());
+        let bytes: usize = module.gbfv_mod_raise_tmp_bytes(&out_layout, &input, run.context(), run.keys_layout());
         let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
         let mut call = move || {
             module
-                .gbfv_mod_raise(&mut dst, &input, run.setup(), run.keys(), &mut scratch.borrow())
+                .gbfv_mod_raise(&mut dst, &input, run.context(), run.keys(), &mut scratch.borrow())
                 .unwrap();
             module.synchronize();
         };
@@ -372,7 +372,7 @@ where
             .max()
             .unwrap_or(0);
         let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
-        let subring_n: Degree = Degree(run.setup().nb_slots() as u32);
+        let subring_n: Degree = Degree(run.context().plan().nb_slots() as u32);
         Box::new(move || {
             module
                 .gbfv_scaled_trace_assign(subring_n, &mut input, run.keys(), &mut scratch.borrow())
@@ -399,19 +399,19 @@ where
         let bytes: usize = module.gbfv_eval_poly_tmp_bytes(
             &out_layout,
             &input,
-            run.setup().polynomial(),
-            run.setup().polynomial_ptxt_mod(),
+            run.context().polynomial(),
+            run.context().polynomial_ptxt_mod(),
             run.keys().tensor_key(),
         );
         let mut scratch: ScratchOwned<BE> = ScratchOwned::<BE>::alloc(bytes);
         let mut call = move || {
-            let setup = run.setup();
+            let context = run.context();
             module
                 .gbfv_eval_poly(
                     &mut dst,
                     &input,
-                    setup.polynomial(),
-                    setup.polynomial_ptxt_mod(),
+                    context.polynomial(),
+                    context.polynomial_ptxt_mod(),
                     run.keys().tensor_key(),
                     &mut scratch.borrow(),
                 )

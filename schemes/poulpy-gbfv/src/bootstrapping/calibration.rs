@@ -1,24 +1,23 @@
 //! Calibration of the precision schedule of bootstrapping, by measurement.
 //!
 //! GBFV has no scale arithmetic to derive the precision of each step from, so the schedule
-//! ([`GBFVBootstrappingLevels`]) is measured: [`GBFVBootstrappingSetup::calibrate_levels`]
-//! bootstraps one ciphertext per throwaway secret of the application's distribution on the full
+//! ([`GBFVBootstrappingLevels`]) is measured: [`GBFVBootstrappingContext::calibrate_levels`]
+//! bootstraps one ciphertext per throwaway secret of the application's distribution without a
 //! schedule, measures its noise at each point of the schedule, and sets each precision at the
 //! lowest whole limbs whose rounding error stays a margin below that noise. It is a step of the
 //! precomputation, run only when a schedule is wanted:
 //!
 //! ```text
-//! let full = setup.full_levels(layout.k, calibration.sparse_k);       // every step at k
-//! let prepared = setup.prepare(module, &layout, &full, scratch)?;
-//! let levels = setup.calibrate_levels(module, &prepared, &keys_layout, &calibration, &mut source, scratch)?.levels;
-//! let prepared = setup.prepare(module, &layout, &levels, scratch)?;
+//! let prepared = context.prepare(module, &layout, scratch)?; // `plan.levels` is `None`: every step at k
+//! let levels = context.calibrate_levels(module, &prepared, &keys_layout, &calibration, &mut source, scratch)?.levels;
+//! context.set_levels(Some(levels));
+//! let prepared = context.prepare(module, &layout, scratch)?;
 //! ```
 //!
 //! The schedule depends on the parameters, the keys layout and the secret's distribution, not on
 //! the secret: the calibration never sees the application's secret, and its result can be stored
-//! and passed to [`GBFVBootstrappingSetup::prepare`] again.
-
-use std::sync::Arc;
+//! and set in a plan
+//! ([`GBFVBootstrappingPlan::levels`](crate::layouts::GBFVBootstrappingPlan::levels)).
 
 use anyhow::{Result, ensure};
 use dashu_int::{IBig, UBig};
@@ -49,9 +48,9 @@ use crate::{
         GBFVRightOperandPreparedFactory, GBFVScaledTraceOps,
     },
     layouts::{
-        GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels, GBFVBootstrappingModulus,
-        GBFVBootstrappingSetup, GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc,
-        GBFVCiphertextOwned, GBFVCiphertextToBackendRef, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
+        GBFVBootstrappingContext, GBFVBootstrappingContextPrepared, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
+        GBFVBootstrappingLevels, GBFVBootstrappingModulus, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned,
+        GBFVCiphertextToBackendRef, GBFVPlaintextAlloc, GBFVPlaintextModulus, GBFVPlaintextModulusPrepared,
         GBFVPlaintextModulusPreparedLayout, GBFVPlaintextOwned, ScratchArenaTakeGBFVCiphertext, ScratchArenaTakeGBFVPlaintext,
         layout_at, validation::check_scratch,
     },
@@ -62,7 +61,7 @@ use crate::{
     },
 };
 
-/// The parameters of [`GBFVBootstrappingSetup::calibrate_levels`].
+/// The parameters of [`GBFVBootstrappingContext::calibrate_levels`].
 #[derive(Clone, Copy, Debug)]
 pub struct GBFVBootstrappingCalibration {
     /// The number of throwaway secrets, each with its keys and one bootstrapping: each point of
@@ -72,33 +71,30 @@ pub struct GBFVBootstrappingCalibration {
     /// executor: the arena holds one share per worker, `worker_count(threads, seeds)` of them on
     /// a parallel executor and one on a serial executor.
     pub threads: usize,
-    /// The noise budget the schedule may lose against the full schedule, in bits, positive: it
+    /// The noise budget the schedule may lose against none, in bits, positive: it
     /// sets the margin each point keeps below the noise it rounds
-    /// ([`GBFVBootstrappingSetup::calibrate_levels`]).
+    /// ([`GBFVBootstrappingContext::calibrate_levels`]).
     pub tolerance_bits: f64,
     /// The distribution of the application's dense secret, which the throwaway secrets are drawn
     /// from: the noise, and so the schedule, depends on it. Pass the distribution the
     /// application's secret records (`SecretDescription::from(&sk).dist`).
     pub dense: Distribution,
-    /// The sparse precision of the mod raise the bootstrapping runs with.
-    pub sparse_k: TorusPrecision,
 }
 
 impl GBFVBootstrappingCalibration {
     /// Two secrets on one thread and a tolerance of 1 bit, for a dense secret of the
-    /// distribution `dense` and the sparse precision `sparse_k`.
-    pub fn new(dense: Distribution, sparse_k: TorusPrecision) -> Self {
+    /// distribution `dense`.
+    pub fn new(dense: Distribution) -> Self {
         Self {
             seeds: 2,
             threads: 1,
             tolerance_bits: 1.0,
             dense,
-            sparse_k,
         }
     }
 }
 
-/// The result of [`GBFVBootstrappingSetup::calibrate_levels`]: the schedule and the worst-case
+/// The result of [`GBFVBootstrappingContext::calibrate_levels`]: the schedule and the worst-case
 /// noise budget the calibration measured without it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GBFVCalibratedLevels {
@@ -143,7 +139,7 @@ struct Probe<'a, BE: GBFVEncryptionImpl> {
     sk: &'a GLWESecretPrepared<BE::OwnedBuf, BE>,
     keys: &'a GBFVBootstrappingKeysPrepared<BE::OwnedBuf, BE>,
     poly_ptxt_mod: &'a GBFVPlaintextModulusPrepared<BE>,
-    /// The four moduli of the setup, which the ciphertexts record by their identifiers.
+    /// The four moduli of the context, which the ciphertexts record by their identifiers.
     moduli: [&'a GBFVPlaintextModulus; 4],
     measured: Measured,
 }
@@ -214,7 +210,7 @@ fn probe_k(layout: &GLWELayout, sparse_k: TorusPrecision) -> TorusPrecision {
     TorusPrecision(floor + (layout.k.as_u32() - floor) / 2 / limb * limb)
 }
 
-impl<BE> GBFVBootstrappingSetup<BE>
+impl<BE> GBFVBootstrappingContext<BE>
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVLinearTransformationOps<BE>
@@ -246,8 +242,8 @@ where
         + GLWESwitchingKeyPreparedFactory<BE>
         + GLWESwitchDegree<BE>,
 {
-    /// Scratch of [`Self::calibrate_levels`] for the setup `prepared` on the full schedule
-    /// ([`Self::full_levels`]) and keys of the layouts `keys_layout`: the largest of the generation and
+    /// Scratch of [`Self::calibrate_levels`] for the context `prepared` without a schedule and
+    /// keys of the layouts `keys_layout`: the largest of the generation and
     /// preparation of the keys, of the preparation of the plaintext modulus, of the encoding,
     /// encryption and switch down of the slots, and of the secrets' bootstrappings, one share each
     /// for `worker_count(calibration.threads, calibration.seeds)` workers of the backend's
@@ -261,20 +257,20 @@ where
     pub fn calibrate_levels_tmp_bytes(
         &self,
         module: &Module<BE>,
-        prepared: &GBFVBootstrappingSetupPrepared<BE>,
+        prepared: &GBFVBootstrappingContextPrepared<BE>,
         keys_layout: &GBFVBootstrappingKeysLayout,
         calibration: &GBFVBootstrappingCalibration,
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
         let (pt, t_layout, input_layout) = self.calibration_layouts(&layout);
-        let probe: GLWELayout = layout_at(&layout, probe_k(&layout, calibration.sparse_k));
+        let probe: GLWELayout = layout_at(&layout, probe_k(&layout, self.plan().sparse_k));
         [
             self.generate_keys_tmp_bytes(module, keys_layout),
             keys_layout.prepare_tmp_bytes(module),
             module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_layout),
             module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&input_layout),
-            module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder),
+            module.gbfv_encoding_host_tmp_bytes(self.plan().dim, encoder),
             module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &input_layout),
             module.gbfv_mod_switch_tmp_bytes(&probe, &layout),
             // The secrets, each on its own share.
@@ -299,15 +295,12 @@ where
         GBFVPlaintextModulusPreparedLayout,
     ) {
         let pt: GLWEPlaintextLayout = GLWEPlaintextLayout {
-            n: Degree(self.params().dim as u32),
+            n: Degree(self.plan().dim as u32),
             base2k: layout.base2k,
             k: self.moduli().encoder().plaintext_min_k(),
         };
         let t_layout: GBFVPlaintextModulusPreparedLayout = self.moduli().t().prepared_layout(layout, pt.encoded_k());
-        let input_layout: GBFVPlaintextModulusPreparedLayout = self
-            .moduli()
-            .get(self.params().variant.input_modulus())
-            .prepared_layout(layout, pt.encoded_k());
+        let input_layout: GBFVPlaintextModulusPreparedLayout = self.input_ptxt_mod().prepared_layout(layout, pt.encoded_k());
         (pt, t_layout, input_layout)
     }
 
@@ -336,7 +329,7 @@ where
     fn calibration_observer_tmp_bytes(
         &self,
         module: &Module<BE>,
-        prepared: &GBFVBootstrappingSetupPrepared<BE>,
+        prepared: &GBFVBootstrappingContextPrepared<BE>,
         keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
@@ -355,7 +348,7 @@ where
     fn calibration_secret_tmp_bytes(
         &self,
         module: &Module<BE>,
-        prepared: &GBFVBootstrappingSetupPrepared<BE>,
+        prepared: &GBFVBootstrappingContextPrepared<BE>,
         keys_layout: &GBFVBootstrappingKeysLayout,
         input: &GLWELayout,
     ) -> usize {
@@ -381,13 +374,13 @@ where
         };
         let nested: usize = bootstrap
             .max(module.gbfv_decrypt_tmp_bytes(&layout, &t_layout))
-            .max(module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder))
+            .max(module.gbfv_encoding_host_tmp_bytes(self.plan().dim, encoder))
             .max(module.gbfv_noise_budget_host_tmp_bytes(&layout));
         worker_scratch_bytes::<BE>(
             [
                 BE::scratch_aligned(module.glwe_bytes_of_from_infos(&layout)),
                 plaintext(layout.n),
-                plaintext(Degree(self.params().dim as u32)),
+                plaintext(Degree(self.plan().dim as u32)),
             ]
             .into_iter()
             .try_fold(nested, usize::checked_add)
@@ -395,15 +388,14 @@ where
         )
     }
 
-    /// Calibrates a precision schedule for the setup `prepared` on the full schedule of
-    /// `calibration.sparse_k` ([`Self::full_levels`]) and keys of the layouts `keys_layout`, by
-    /// measurement. For each of `calibration.seeds` secrets drawn from `source`, a throwaway dense
-    /// secret of the distribution `calibration.dense`, its bootstrapping keys and an encryption of
-    /// random slots, switched down to a probe precision (below), is bootstrapped once on the
-    /// full schedule; its noise budget is measured at each point of the schedule, and the
-    /// bootstrapping must decrypt to the expected slots. The result holds the schedule and the
-    /// lowest budget the bootstrappings leave, the worst case to compare with. It is
-    /// deterministic for a given `source`.
+    /// Calibrates a precision schedule for this context, `prepared` without one, and keys of the
+    /// layouts `keys_layout`, by measurement. For each of `calibration.seeds` secrets drawn from
+    /// `source`, a throwaway dense secret of the distribution `calibration.dense`, its
+    /// bootstrapping keys and an encryption of random slots, switched down to a probe precision
+    /// (below), is bootstrapped once without a schedule; its noise budget is measured at each point
+    /// of the schedule, and the bootstrapping must decrypt to the expected slots. The result holds
+    /// the schedule and the lowest budget the bootstrappings leave, the worst case to compare with.
+    /// It is deterministic for a given `source`.
     ///
     /// A step written at the precision `k` adds to the phase a rounding error of variance
     /// `2^-2k / 12` per column, folded by `1 + r w E[s^2]` against the dense secret of rank `r`,
@@ -446,15 +438,15 @@ where
     /// `m = log2(P / (4^tol - 1)) / 2` at which that bound is the tolerance
     /// `tol = calibration.tolerance_bits`: at 1 bit, 0.71 bit for the eight points of ring
     /// bootstrapping with three CoeffToSlot and two deferred SlotToCoeff stages, 0.5 bit for the
-    /// six of field bootstrapping with three CoeffToSlot stages, 0 for the three of a setup
+    /// six of field bootstrapping with three CoeffToSlot stages, 0 for the three of a context
     /// without stages. The leading precision rounds what the polynomial removes, the error of
     /// the mod raise, rather than the output's noise, and counts as a point all the same.
     ///
     /// For each secret, the calibration generates the keys, bootstraps once and squares the
     /// polynomial's input once: far heavier than [`Self::prepare`], and its result can be stored
-    /// and passed to [`Self::prepare`] again. The secrets run through the backend's task executor on
-    /// `calibration.threads` threads, each on its own share of the arena (one at a time on a
-    /// serial executor). The bootstrappings run the steps of the reference bootstrapping, each
+    /// and set in the plan ([`Self::set_levels`]). The secrets run through the backend's task
+    /// executor on `calibration.threads` threads, each on its own share of the arena (one at a time
+    /// on a serial executor). The bootstrappings run the steps of the reference bootstrapping, each
     /// through the selected implementation of its operation, to measure between them.
     ///
     /// # Errors
@@ -462,16 +454,15 @@ where
     /// When `calibration` has no seed or no thread, a tolerance that is not positive or a dense
     /// distribution it cannot draw at the ciphertext degree (`ZERO`, `NONE`, `ENCAPSULATED`, a
     /// weight above the degree, a probability outside `[0, 1]`, a block not dividing the degree),
-    /// `prepared` was not prepared from this setup or not on the full schedule of
-    /// `calibration.sparse_k`, a bootstrapping does not decrypt to the expected slots, a step of
-    /// the calibration refuses its operands, or `scratch` is below
-    /// [`Self::calibrate_levels_tmp_bytes`].
+    /// `prepared` was prepared with a schedule or from a context of another plan, a bootstrapping
+    /// does not decrypt to the expected slots, a step of the calibration refuses its operands, or
+    /// `scratch` is below [`Self::calibrate_levels_tmp_bytes`].
     ///
     /// [`GBFVPolynomialPrepared::level_drop`]: crate::layouts::GBFVPolynomialPrepared::level_drop
     pub fn calibrate_levels(
         &self,
         module: &Module<BE>,
-        prepared: &GBFVBootstrappingSetupPrepared<BE>,
+        prepared: &GBFVBootstrappingContextPrepared<BE>,
         keys_layout: &GBFVBootstrappingKeysLayout,
         calibration: &GBFVBootstrappingCalibration,
         source: &mut Source,
@@ -495,14 +486,14 @@ where
         let layout: GLWELayout = *prepared.layout();
         let k: TorusPrecision = layout.k;
         ensure!(
-            Arc::ptr_eq(prepared.moduli(), self.moduli()) && prepared.params() == self.params(),
-            "{OP}: the setup was prepared from another setup"
+            prepared.plan().levels.is_none(),
+            "{OP}: the context must be prepared without a schedule"
         );
-        let full: GBFVBootstrappingLevels = self.full_levels(k, calibration.sparse_k);
         ensure!(
-            prepared.levels() == &full,
-            "{OP}: the setup must be prepared on the full schedule of the calibration's sparse precision"
+            prepared.plan() == self.plan(),
+            "{OP}: the context was prepared from another plan"
         );
+        let full: &GBFVBootstrappingLevels = prepared.levels();
         check_scratch(
             OP,
             self.calibrate_levels_tmp_bytes(module, prepared, keys_layout, calibration),
@@ -511,20 +502,16 @@ where
 
         let encoder = self.moduli().encoder();
         let p: UBig = encoder.characteristic().clone();
-        let (dim, nb): (usize, usize) = (self.params().dim, self.nb_slots());
+        let (dim, nb): (usize, usize) = (self.plan().dim, self.plan().nb_slots());
         // The plaintext of the slots, `t` prepared for it to decrypt the result, and the input
         // modulus (`t_sq` for lifted field bootstrapping) to encrypt the probe.
         let (mut pt, mut t_prepared, mut input_prepared) = self.calibration_plaintext(module, &layout);
         module.gbfv_plaintext_modulus_prepare_host(&mut t_prepared, self.moduli().t(), scratch)?;
-        module.gbfv_plaintext_modulus_prepare_host(
-            &mut input_prepared,
-            self.moduli().get(self.params().variant.input_modulus()),
-            scratch,
-        )?;
+        module.gbfv_plaintext_modulus_prepare_host(&mut input_prepared, self.input_ptxt_mod(), scratch)?;
 
         // Random slots, in `[0, p)` for ring bootstrapping and in `[0, aux)` for field
         // bootstrapping, and the slots their bootstrapping decrypts to.
-        let lut: Option<&[UBig]> = match &self.params().variant {
+        let lut: Option<&[UBig]> = match &self.plan().variant {
             GBFVBootstrappingVariant::Ring { .. } => None,
             GBFVBootstrappingVariant::Field { lut, .. } => Some(lut),
         };
@@ -542,7 +529,7 @@ where
 
         // Each secret: a throwaway secret, its keys and an encryption, switched down to the probe
         // precision.
-        let probe: TorusPrecision = probe_k(&layout, calibration.sparse_k);
+        let probe: TorusPrecision = probe_k(&layout, self.plan().sparse_k);
         let mut secrets: Vec<CalibrationSecret<BE>> = Vec::with_capacity(calibration.seeds);
         for _ in 0..calibration.seeds {
             let mut seed: Source = module.source(*source.new_private_seed().as_bytes());
@@ -573,7 +560,7 @@ where
             secrets.push(CalibrationSecret { sk, keys, ct });
         }
 
-        // Each secret bootstrapped on the full schedule into a destination of `layout`, measured at
+        // Each secret bootstrapped without a schedule into a destination of `layout`, measured at
         // each point, decrypted and measured: its measurements, or an error when it does not
         // decrypt to the expected slots.
         let probe_layout: GLWELayout = layout_at(&layout, probe);
@@ -669,18 +656,17 @@ where
         // raise.
         let mod_raise: f64 = log2_norm(prepared.mod_raise().modulus())
             - 1.0
-            - rounding(Distribution::TernaryFixed(self.params().sparse_hamming_weight));
-        let stages: f64 = (self.stc_maps().len() - self.stc_deferred()) as f64;
+            - rounding(Distribution::TernaryFixed(self.plan().sparse_hamming_weight));
+        let stages: f64 = (self.stc_maps.len() - self.plan().stc_deferred()) as f64;
         let probe_noise: f64 = measured.iter().map(|m| m.mod_raise_input).fold(f64::INFINITY, f64::min);
         let leading_k: TorusPrecision = whole_limbs(
             f64::from(probe.as_u32()) + mod_raise + margin + 0.5 * (1.0 + stages).log2() - probe_noise,
-            leading_floor(&layout, calibration.sparse_k),
+            leading_floor(&layout, self.plan().sparse_k),
         );
         let growth: f64 = measured.iter().map(|m| m.square_growth).fold(f64::INFINITY, f64::min);
         let poly_level_drop: TorusPrecision = TorusPrecision((growth - 1.0).floor().max(0.0) as u32);
         Ok(GBFVCalibratedLevels {
             levels: GBFVBootstrappingLevels {
-                sparse_k: calibration.sparse_k,
                 leading_k,
                 cts_k,
                 poly_k,

@@ -23,7 +23,7 @@ use crate::{
 /// small-parameter tests (the polynomial with its precision drop included), and the reference's
 /// results, untagged, decrypt to the expected slots. The keys are generated and the input
 /// encrypted once, on the reference, the client, and moved to the tested backend, which prepares
-/// its own keys and setup and never holds the secret; its results, moved back, decrypt on the
+/// its own keys and context and never holds the secret; its results, moved back, decrypt on the
 /// client to the expected slots: the transfers both ways between two backends.
 pub fn test_gbfv_bootstrap_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
@@ -48,7 +48,7 @@ where
         Module<BE>: GBFVBootstrappingTestModule<BE>,
     {
         let out: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, ct, boot.layout.k, fill);
-        boot.schedule(module, levels);
+        boot.schedule(module, Some(levels.clone()));
         let out_k: TorusPrecision = levels.deferred_k.last().copied().unwrap_or(levels.poly_k);
         let leveled: GBFVCiphertextOwned<BE> = boot.bootstrap_at(module, ct, out_k, fill);
         [out, leveled]

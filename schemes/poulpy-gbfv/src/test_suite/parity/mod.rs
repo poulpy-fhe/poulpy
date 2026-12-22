@@ -10,7 +10,7 @@
 mod add;
 mod automorphism;
 mod bootstrapping;
-mod bootstrapping_setup;
+mod bootstrapping_context;
 mod encoding;
 mod encryption;
 mod linear_transformation;
@@ -19,13 +19,12 @@ mod mod_switch;
 mod mod_up;
 mod mul;
 mod polynomial_evaluation;
-mod raise_ptxt_mod;
 mod scaled_trace;
 
 pub use add::*;
 pub use automorphism::*;
 pub use bootstrapping::*;
-pub use bootstrapping_setup::*;
+pub use bootstrapping_context::*;
 pub use encoding::*;
 pub use encryption::*;
 pub use linear_transformation::*;
@@ -34,7 +33,6 @@ pub use mod_switch::*;
 pub use mod_up::*;
 pub use mul::*;
 pub use polynomial_evaluation::*;
-pub use raise_ptxt_mod::*;
 pub use scaled_trace::*;
 
 /// Registers the parity suite of `$backend_test` against `$backend_ref` in a module `$name`.
@@ -55,14 +53,6 @@ macro_rules! gbfv_parity_test_suite {
             #[test]
             fn gbfv_mod_up() {
                 $crate::test_suite::parity::test_gbfv_mod_up_parity(
-                    &Module::<$backend_ref>::new(512),
-                    &Module::<$backend_test>::new(512),
-                );
-            }
-
-            #[test]
-            fn gbfv_raise_ptxt_mod() {
-                $crate::test_suite::parity::test_gbfv_raise_ptxt_mod_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );
@@ -169,8 +159,8 @@ macro_rules! gbfv_encryption_parity_test_suite {
             }
 
             #[test]
-            fn gbfv_bootstrapping_setup_generate_keys() {
-                $crate::test_suite::parity::test_gbfv_bootstrapping_setup_generate_keys_parity(
+            fn gbfv_bootstrapping_context_generate_keys() {
+                $crate::test_suite::parity::test_gbfv_bootstrapping_context_generate_keys_parity(
                     &Module::<$backend_ref>::new(512),
                     &Module::<$backend_test>::new(512),
                 );

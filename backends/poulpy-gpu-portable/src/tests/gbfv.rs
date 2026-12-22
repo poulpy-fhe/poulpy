@@ -9,8 +9,7 @@ poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_encryption_parity, back
 /// replayed: the recording is a graph that reads, writes and synchronizes nothing and records
 /// every launch of the bootstrapping, a replay issues no launch, moves no byte and allocates
 /// nothing, the output a replay produces decrypts, on the client, to the expected slots with the
-/// noise budget of the plain bootstrapping, and the closure repeats its recording. The launch
-/// counters it reads are global to the process, so it holds [`super::FULL_SIZE`].
+/// noise budget of the plain bootstrapping, and the closure repeats its recording.
 #[test]
 #[ignore = "full-size bootstrapping at degree 2^14: a minute of setup; run in release with --test-threads=1"]
 fn gbfv_bootstrap_replay() {
@@ -35,12 +34,12 @@ fn gbfv_bootstrap_replay() {
         let run = GBFVBootstrappingRun::n14_with_client(&module, client, ring, false, &GBFVBootstrappingPreset::N14_BASE2K_47);
         let out_layout: GLWELayout = run.output_layout();
         let dst: RefCell<GBFVCiphertextOwned<Gpu>> = RefCell::new(module.gbfv_ciphertext_alloc_from_infos(&out_layout));
-        let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.setup(), run.keys_layout());
+        let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.context(), run.keys_layout());
         let scratch: RefCell<ScratchOwned<Gpu>> = RefCell::new(ScratchOwned::<Gpu>::alloc(bytes));
         let bootstrap = || {
             let (mut dst, mut scratch) = (dst.borrow_mut(), scratch.borrow_mut());
             module
-                .gbfv_bootstrap(&mut *dst, run.input(), run.setup(), run.keys(), &mut scratch.borrow())
+                .gbfv_bootstrap(&mut *dst, run.input(), run.context(), run.keys(), &mut scratch.borrow())
                 .unwrap();
         };
         // Compiles the kernels and checks a plain bootstrapping.
