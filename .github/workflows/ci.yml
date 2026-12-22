@@ -927,10 +927,13 @@ jobs:
       - neon_hal
       - miri
     if: always()
+    permissions:
+      actions: read
 
     steps:
       - name: Check CI jobs
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULTS: ${{ toJSON(needs) }}
           # Pull requests skip the jobs their changes cannot affect; other events run every job.
           ALLOWED: ${{ github.event_name == 'pull_request' && 'success skipped' || 'success' }}
@@ -943,6 +946,16 @@ jobs:
                else $allowed end | split(" ")) as $ok
             | select(.value.result as $result | $ok | index($result) == null)
             | "\(.key) finished with: \(.value.result)"' <<< "$RESULTS")
+          # GitHub cancels a job that gets no Apple Silicon runner in about 15 minutes, whatever its timeout-minutes.
+          # Such a job has runner 0; one that started and then failed or timed out still fails here.
+          if [[ "$failed" =~ ^macos_arm_quad\ finished\ with:\ [a-z]+$ ]]; then
+            runner=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "Apple Silicon Quad smoke") | .runner_id')
+            if [[ "$runner" == 0 ]]; then
+              echo "::warning::Apple Silicon Quad smoke did not run: GitHub had no runner for it."
+              exit 0
+            fi
+          fi
           if [ -n "$failed" ]; then
             echo "$failed"
             exit 1
