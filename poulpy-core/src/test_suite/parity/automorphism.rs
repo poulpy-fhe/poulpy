@@ -9,7 +9,7 @@ use poulpy_hal::{
 
 use crate::layouts::prepared::GLWEAutomorphismKeyPreparedToBackendRef;
 use crate::{
-    GLWEAutomorphism,
+    GLWEAutomorphism, GLWEFill,
     api::{GLWEAutomorphismKeyPreparedFactory, TransferInto},
     layouts::{
         BackendGLWEAutomorphismKey, Base2K, Degree, Dnum, GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
@@ -17,7 +17,7 @@ use crate::{
     },
     test_suite::{
         keys::fill_by_digit,
-        parity::{ParityBackend, ParityShapes, poisoned_scratch, ref_glwe, unnormalized_twin},
+        parity::{ParityBackend, ParityShapes, poisoned_scratch, ref_glwe, set_boundary_digits, unnormalized_twin, wide_twin},
     },
 };
 
@@ -48,7 +48,7 @@ pub fn test_glwe_automorphism_parity<BR, BT, Rg: Ring>(
     BT: ParityBackend<Rg>,
     BR::OwnedBuf: HostDataMut,
     Module<BR>: GLWEAutomorphism<BR, Rg> + GLWEAutomorphismKeyPreparedFactory<BR, Rg>,
-    Module<BT>: GLWEAutomorphism<BT, Rg> + GLWEAutomorphismKeyPreparedFactory<BT, Rg>,
+    Module<BT>: GLWEAutomorphism<BT, Rg> + GLWEFill<BT, Rg> + GLWEAutomorphismKeyPreparedFactory<BT, Rg>,
     ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
@@ -129,6 +129,36 @@ pub fn test_glwe_automorphism_parity<BR, BT, Rg: Ring>(
                         check!(@call module_test, res_test, twin_a, key_test, scratch_test, $method, $assign);
                         res_test.transfer_into(&mut have);
                         assert_glwe_eq!(res_ref, have, "{}, unnormalized operand: rank={rank} k_digit={k_digit} p={p}", stringify!($method));
+
+                        // An operand of more limbs than its precision: those past it are not read.
+                        if !$assign {
+                            let wide_infos = GLWELayout { k: TorusPrecision((k + 2 * base2k) as u32), ..a_infos };
+                            let mut wide_a = module_test.glwe_alloc_from_infos(&wide_infos);
+                            module_test.glwe_fill_from_source(&mut wide_a, &mut source);
+                            wide_twin::<BR, BT, Rg>(&a_ref, &mut wide_a);
+                            initial.transfer_into(&mut res_test);
+                            let mut scratch_test = poisoned_scratch::<BT>(module_test.glwe_automorphism_tmp_bytes(&res_infos, input_infos, &key_infos));
+                            check!(@call module_test, res_test, wide_a, key_test, scratch_test, $method, $assign);
+                            res_test.transfer_into(&mut have);
+                            assert_glwe_eq!(res_ref, have, "{}, wide operand: rank={rank} k_digit={k_digit} p={p}", stringify!($method));
+                        }
+
+                        // Digits no normalization gives, under the canonical flag.
+                        let mut edge_a = module_ref.glwe_alloc_from_infos(&a_infos);
+                        a_ref.transfer_into(&mut edge_a);
+                        set_boundary_digits::<BR, Rg>(&mut edge_a);
+                        edge_a.transfer_into(&mut twin_a);
+                        initial.transfer_into(&mut res_ref);
+                        if $assign {
+                            set_boundary_digits::<BR, Rg>(&mut res_ref);
+                        }
+                        res_ref.transfer_into(&mut res_test);
+                        let mut scratch_ref = poisoned_scratch::<BR>(module_ref.glwe_automorphism_tmp_bytes(&res_infos, input_infos, &key_infos));
+                        let mut scratch_test = poisoned_scratch::<BT>(module_test.glwe_automorphism_tmp_bytes(&res_infos, input_infos, &key_infos));
+                        check!(@call module_ref, res_ref, edge_a, key_ref, scratch_ref, $method, $assign);
+                        check!(@call module_test, res_test, twin_a, key_test, scratch_test, $method, $assign);
+                        res_test.transfer_into(&mut have);
+                        assert_glwe_eq!(res_ref, have, "{}, boundary digits: rank={rank} k_digit={k_digit} p={p}", stringify!($method));
                     }};
                     (@call $module:ident, $res:ident, $a:ident, $key:ident, $scratch:ident, $method:ident, false) => {
                         $module.$method(&mut $res, &$a, &$key.to_backend_ref(), &mut $scratch.borrow());

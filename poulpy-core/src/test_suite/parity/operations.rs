@@ -1698,20 +1698,44 @@ fn test_glwe_mul_prepared_plain_sum_case<BR, BT, Rg: Ring>(
             "glwe_mul_prepared_plain_sum_add into zero versus the sum: k={k} rank={rank:?} offset={offset}"
         );
 
-        let mut acc_ref = ref_glwe(module_ref, infos, source);
-        let mut acc_test = module_test.glwe_alloc_from_infos(infos);
-        acc_ref.transfer_into(&mut acc_test);
-        let mut composed = module_ref.glwe_alloc_from_infos(infos);
-        {
-            let wide = GLWELayout {
-                k: TorusPrecision(((2 * size + 1) * base2k.as_usize()) as u32),
-                ..*infos
-            };
-            let mut lossless = module_ref.glwe_alloc_from_infos(&wide);
-            let bytes = module_ref.glwe_mul_prepared_plain_sum_tmp_bytes(&lossless, size, size);
-            module_ref.glwe_mul_prepared_plain_sum(
+        for lazy in [false, true] {
+            let fresh = ref_glwe(module_ref, infos, source);
+            let mut acc_ref = module_ref.glwe_alloc_from_infos(infos);
+            let mut acc_test = module_test.glwe_alloc_from_infos(infos);
+            if lazy {
+                unnormalized_twin::<BR, BR, Rg>(&fresh, &mut acc_ref);
+                unnormalized_twin::<BR, BT, Rg>(&fresh, &mut acc_test);
+            } else {
+                fresh.transfer_into(&mut acc_ref);
+                fresh.transfer_into(&mut acc_test);
+            }
+            let mut composed = module_ref.glwe_alloc_from_infos(infos);
+            {
+                let wide = GLWELayout {
+                    k: TorusPrecision(((2 * size + 1) * base2k.as_usize()) as u32),
+                    ..*infos
+                };
+                let mut lossless = module_ref.glwe_alloc_from_infos(&wide);
+                let bytes = module_ref.glwe_mul_prepared_plain_sum_tmp_bytes(&lossless, size, size);
+                module_ref.glwe_mul_prepared_plain_sum(
+                    offset,
+                    &mut lossless,
+                    &a_refs,
+                    size,
+                    &b_refs,
+                    size,
+                    &GALOIS,
+                    base2k,
+                    &mut poisoned_scratch::<BR>(bytes).borrow(),
+                );
+                module_ref.glwe_add_assign(&mut lossless, &acc_ref);
+                let bytes = module_ref.glwe_normalize_tmp_bytes();
+                module_ref.glwe_normalize(&mut composed, &lossless, &mut poisoned_scratch::<BR>(bytes).borrow());
+            }
+            let bytes = module_ref.glwe_mul_prepared_plain_sum_add_tmp_bytes(&acc_ref, size, size);
+            module_ref.glwe_mul_prepared_plain_sum_add(
                 offset,
-                &mut lossless,
+                &mut acc_ref,
                 &a_refs,
                 size,
                 &b_refs,
@@ -1720,46 +1744,31 @@ fn test_glwe_mul_prepared_plain_sum_case<BR, BT, Rg: Ring>(
                 base2k,
                 &mut poisoned_scratch::<BR>(bytes).borrow(),
             );
-            module_ref.glwe_add_assign(&mut lossless, &acc_ref);
-            let bytes = module_ref.glwe_normalize_tmp_bytes();
-            module_ref.glwe_normalize(&mut composed, &lossless, &mut poisoned_scratch::<BR>(bytes).borrow());
+            let bytes = module_test.glwe_mul_prepared_plain_sum_add_tmp_bytes(&acc_test, size, size);
+            module_test.glwe_mul_prepared_plain_sum_add(
+                offset,
+                &mut acc_test,
+                &a_tests,
+                size,
+                &b_tests,
+                size,
+                &GALOIS,
+                base2k,
+                &mut poisoned_scratch::<BT>(bytes).borrow(),
+            );
+            assert_glwe_eq!(
+                composed,
+                acc_ref,
+                "glwe_mul_prepared_plain_sum_add versus the lossless sum plus res: k={k} rank={rank:?} offset={offset} lazy={lazy}"
+            );
+            let mut have = module_ref.glwe_alloc_from_infos(infos);
+            acc_test.transfer_into(&mut have);
+            assert_glwe_eq!(
+                acc_ref,
+                have,
+                "glwe_mul_prepared_plain_sum_add, three terms: k={k} rank={rank:?} offset={offset} lazy={lazy}"
+            );
         }
-        let bytes = module_ref.glwe_mul_prepared_plain_sum_add_tmp_bytes(&acc_ref, size, size);
-        module_ref.glwe_mul_prepared_plain_sum_add(
-            offset,
-            &mut acc_ref,
-            &a_refs,
-            size,
-            &b_refs,
-            size,
-            &GALOIS,
-            base2k,
-            &mut poisoned_scratch::<BR>(bytes).borrow(),
-        );
-        let bytes = module_test.glwe_mul_prepared_plain_sum_add_tmp_bytes(&acc_test, size, size);
-        module_test.glwe_mul_prepared_plain_sum_add(
-            offset,
-            &mut acc_test,
-            &a_tests,
-            size,
-            &b_tests,
-            size,
-            &GALOIS,
-            base2k,
-            &mut poisoned_scratch::<BT>(bytes).borrow(),
-        );
-        assert_glwe_eq!(
-            composed,
-            acc_ref,
-            "glwe_mul_prepared_plain_sum_add versus the lossless sum plus res: k={k} rank={rank:?} offset={offset}"
-        );
-        let mut have = module_ref.glwe_alloc_from_infos(infos);
-        acc_test.transfer_into(&mut have);
-        assert_glwe_eq!(
-            acc_ref,
-            have,
-            "glwe_mul_prepared_plain_sum_add, three terms: k={k} rank={rank:?} offset={offset}"
-        );
     }
 
     let mut res = ref_glwe(module_ref, infos, source);

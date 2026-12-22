@@ -219,6 +219,24 @@ where
     wide.transfer_into(dst);
 }
 
+/// Writes the digit `+2^(base2k - 1)` on a third of the coefficients of every live limb of `a` and keeps its flag:
+/// canonical, as a negation or a digit permutation leaves it, but no output of a normalization.
+pub(crate) fn set_boundary_digits<BE, Rg: Ring>(a: &mut BackendGLWE<BE, Rg>)
+where
+    BE: Backend<ZnxWord = i64, OwnedBuf: CopyToHost + CopyFromHost>,
+{
+    let mut edge = a.to_host_owned::<BE>();
+    let digit = 1i64 << (edge.base2k().as_usize() - 1);
+    for col in 0..edge.data.cols() {
+        for limb in 0..edge.size() {
+            let digits = edge.data.at_mut(col, limb).iter_mut();
+            digits.skip((col + limb) % 3).step_by(3).for_each(|x| *x = digit);
+        }
+    }
+    edge.set_canonical(true);
+    edge.transfer_into(a);
+}
+
 /// Allocates a GGLWE on the reference module and fills it with uniform noise,
 /// tagged like [`ref_glwe`].
 pub(crate) fn ref_gglwe<BR, A, Rg: Ring>(module_ref: &Module<BR>, infos: &A, source: &mut Source) -> BackendGGLWE<BR, Rg>

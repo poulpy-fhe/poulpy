@@ -20,7 +20,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GGLWEKeyswitch, GLWEFill, GLWEKeyswitch,
+    GGLWEKeyswitch, GLWEFill, GLWEKeyswitch, GLWENormalize,
     api::{GGLWEPreparedFactory, TransferInto},
     layouts::{
         BackendGLWE, Base2K, Degree, Dnum, Dsize, GGLWEAlloc, GGLWEInfos, GGLWELayout, GGLWEPrepared, GGLWEPreparedBackendRef,
@@ -31,7 +31,10 @@ use crate::{
     test_suite::{
         assert_refuses_before_scratch,
         noise::assert_refuses_uncovered_input,
-        parity::{DigitParityModule, ParityBackend, ParityShapes, ref_gglwe, ref_glwe, unnormalized_twin, wide_twin},
+        parity::{
+            DigitParityModule, ParityBackend, ParityShapes, ref_gglwe, ref_glwe, set_boundary_digits, unnormalized_twin,
+            wide_twin,
+        },
     },
 };
 
@@ -449,7 +452,7 @@ pub fn test_glwe_keyswitch_parity<BR, BT, Rg: Ring>(
     BR: ParityBackend<Rg>,
     BT: ParityBackend<Rg>,
     BR::OwnedBuf: HostDataMut,
-    Module<BR>: GLWEKeyswitch<BR, Rg> + GGLWEPreparedFactory<BR, Rg>,
+    Module<BR>: GLWEKeyswitch<BR, Rg> + GLWENormalize<BR, Rg> + GGLWEPreparedFactory<BR, Rg>,
     Module<BT>: GLWEKeyswitch<BT, Rg> + GGLWEPreparedFactory<BT, Rg>,
     ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
@@ -572,6 +575,35 @@ pub fn test_glwe_keyswitch_parity<BR, BT, Rg: Ring>(
                         "glwe_keyswitch, operand wider than its precision: rank_in={rank_in} rank_out={rank_out} k_digit={k_digit} \
                      k_in={k_in} a_base2k={a_base2k}"
                     );
+
+                    // Digits no normalization gives, under the canonical flag. An input the switch rebuilds, at
+                    // another radix or lowered by an offset, gives the switch of its normalized digits.
+                    set_boundary_digits::<BR, Rg>(&mut a_ref);
+                    a_ref.transfer_into(&mut a_test);
+                    let switch_ref = |a: &BackendGLWE<BR, Rg>, res: &mut BackendGLWE<BR, Rg>| {
+                        let bytes = module_ref.glwe_keyswitch_tmp_bytes(&res_infos, &a_infos, &key_infos);
+                        module_ref.glwe_keyswitch(res, a, &key_ref.to_backend_ref(), &mut poisoned_scratch::<BR>(bytes).borrow());
+                    };
+                    switch_ref(&a_ref, &mut res_ref);
+                    module_test.glwe_keyswitch(
+                        &mut res_test,
+                        &a_test,
+                        &key_test.to_backend_ref(),
+                        &mut poisoned_scratch::<BT>(module_test.glwe_keyswitch_tmp_bytes(&res_infos, &a_infos, &key_infos))
+                            .borrow(),
+                    );
+                    res_test.transfer_into(&mut have);
+                    let case = format!(
+                        "rank_in={rank_in} rank_out={rank_out} k_digit={k_digit} k_offset={k_offset} k_in={k_in} a_base2k={a_base2k}"
+                    );
+                    assert_glwe_eq!(res_ref, have, "glwe_keyswitch, boundary digits: {case}");
+                    if k_offset > 0 || a_base2k != base2k {
+                        let mut a_norm = module_ref.glwe_alloc_from_infos(&a_infos);
+                        let bytes = module_ref.glwe_normalize_tmp_bytes();
+                        module_ref.glwe_normalize(&mut a_norm, &a_ref, &mut poisoned_scratch::<BR>(bytes).borrow());
+                        switch_ref(&a_norm, &mut have);
+                        assert_glwe_eq!(res_ref, have, "glwe_keyswitch, boundary digits normalized first: {case}");
+                    }
                 }
             }
         }

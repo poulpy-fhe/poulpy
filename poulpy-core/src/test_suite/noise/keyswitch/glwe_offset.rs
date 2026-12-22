@@ -301,7 +301,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
                 .glwe_switching_key_encrypt_sk_tmp_bytes(&ksk_infos)
                 .max(module.glwe_encrypt_sk_tmp_bytes(&in_infos))
                 .max(module.glwe_keyswitch_tmp_bytes(&out_infos, &in_infos, &ksk_infos))
-                .max(crate::GLWEDecrypt::glwe_decrypt_tmp_bytes(module, &out_infos))
+                .max(module.glwe_decrypt_tmp_bytes(&out_infos))
                 .max(module.glwe_noise_tmp_bytes(&out_infos)),
         );
         let (mut source_xs, mut source_xe, mut source_xa) =

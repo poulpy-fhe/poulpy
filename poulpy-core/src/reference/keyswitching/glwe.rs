@@ -94,6 +94,10 @@ where
 }
 
 /// `a` canonical at radix `tmp.base2k()`: `a` itself when it already is, else `tmp`, which `a` is normalized into.
+///
+/// The digits of a flagged `a` may be `+2^(base2k - 1)`, as a negation leaves them, which a normalization rewrites
+/// with a carry. The two agree modulo 1 only: a reader that lowers the result, or needs the bits a normalization
+/// gives, normalizes `a` itself.
 pub(crate) fn glwe_canonical_at_radix<'s, BE, M, A, Rg: Ring>(
     module: &M,
     tmp: &'s mut GLWEViewMut<'_, BE, Rg>,
@@ -1034,8 +1038,10 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
             k: a.k(),
             rank: a.rank(),
         });
-        // The digits at the key radix also fix the integer part of the body, which lowering makes visible.
-        let a_conv = glwe_canonical_at_radix(module, &mut a_tmp, a, &mut scratch_2);
+        // A normalization also fixes the integer part of the body, which lowering makes visible: a canonical input may
+        // hold the digit `+2^(base2k - 1)`, another integer part for the same value modulo 1.
+        module.glwe_normalize(&mut a_tmp, a, &mut scratch_2.borrow());
+        let a_conv = a_tmp.to_backend_ref();
         glwe_keyswitch_dft_fill(module, &mut res_dft, &&a_conv, key, &mut scratch_2.borrow());
 
         res.set_canonical(true);

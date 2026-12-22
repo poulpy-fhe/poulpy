@@ -942,7 +942,6 @@ where
         + VecZnxAddAssign<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
         + VecZnxNormalize<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
         + VecZnxDftApply<BE, Rg>
         + VecZnxCopy<BE, Rg>
         + VecZnxNegate<BE, Rg>
@@ -1235,7 +1234,7 @@ where
             cnv_product_terms::<Rg>(res.n().as_usize(), a_size, a_size),
         );
 
-        glwe_tensor_square_apply_symmetric(
+        glwe_tensor_columns(
             self,
             res,
             &a_prep,
@@ -2637,46 +2636,6 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
         base2k,
         None,
         &mut scratch.borrow(),
-    );
-}
-
-/// General symmetric square for every rank: the columns of [`glwe_tensor_columns`] on the operand prepared against
-/// itself.
-#[allow(clippy::too_many_arguments)]
-fn glwe_tensor_square_apply_symmetric<BE, M, R, AP, BP, Rg: Ring>(
-    module: &M,
-    res: &mut R,
-    a_prep: &AP,
-    b_prep: &BP,
-    cnv_offset_hi: usize,
-    cnv_offset_lo: i64,
-    dft_size: usize,
-    a_base2k: usize,
-    scratch: &mut ScratchArena<'_, BE>,
-) where
-    BE: Backend,
-    M: ModuleN
-        + VecZnxDftBytesOf
-        + VecZnxBigBytesOf
-        + VecZnxIdftApply<BE, Rg>
-        + VecZnxIdftApplyTmpBytes
-        + VecZnxBigNormalize<BE, Rg>
-        + VecZnxDftSubAssign<BE, Rg>
-        + CnvOps<BE, Rg>,
-    R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
-    AP: CnvPVecLToBackendRef<BE, Rg>,
-    BP: CnvPVecRToBackendRef<BE, Rg>,
-{
-    glwe_tensor_columns(
-        module,
-        res,
-        a_prep,
-        b_prep,
-        cnv_offset_hi,
-        cnv_offset_lo,
-        dft_size,
-        a_base2k,
-        scratch,
     );
 }
 

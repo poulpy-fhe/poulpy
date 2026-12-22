@@ -365,11 +365,10 @@ pub trait GLWEMulPreparedPlainSum<BE: Backend, Rg: Ring = Standard> {
 /// Each column of the tensor, the cross columns included, is rounded once from
 /// its convolution window
 /// ([`normalize_input_limb_bound_guarded`](crate::normalize_input_limb_bound_guarded)),
-/// with ties to even: it lies within half a unit of the tensor's last limb plus
-/// the carry `δ` of the limbs below the window, and half a unit of `2^-res.k()`
-/// more where `res.k()` falls below that limb. That is the correct rounding of
-/// the whole product except within `|δ|` of a midpoint, and exactly it where the
-/// window holds the whole product.
+/// at `res.k()` with ties to even: it lies within half a unit of `2^-res.k()`
+/// plus the carry `δ` of the limbs below the window. That is the correct
+/// rounding of the whole product except within `|δ|` of a midpoint, and exactly
+/// it where the window holds the whole product.
 pub trait GLWETensoring<BE: Backend, Rg: Ring = Standard> {
     /// Scratch required for a tensor product with a reusable prepared right operand.
     /// `a_size` and `b_size` are the operands' effective limb counts.
