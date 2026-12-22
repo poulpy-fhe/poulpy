@@ -588,42 +588,105 @@ fn anchored_decryption_and_plaintext_extraction() {
     check_program!(decrypt, Standard, 16, secret);
 }
 
-/// Refusal must happen even if no output is claimed.
+/// An encryption of an encoded plaintext, whose verifier holds the plaintext, the ciphertext and an anchor to the
+/// secret. A replicated layout rounds a wider encryption, whose mask is no output: the verifier regenerates it.
+macro_rules! check_encryption {
+    ($ring:ident, $layout:expr) => {{
+        type Raw = GLWESecret<AlignedBuf, i64, $ring>;
+        let (radix, bits, layout): (usize, usize, SlotLayout) = (8, 23, $layout);
+        macro_rules! encode {
+            ($be:ty, $m:expr) => {{
+                let mut pt = $m.ckks_plaintext_alloc::<$ring>(16usize.into(), radix.into(), 15usize.into());
+                pt.set_scale(Scale::Log(10));
+                pt.set_slot_layout(layout);
+                let coeffs = CKKSEncodingBuffer::from_host::<$be>(&std::array::from_fn::<f64, 16, _>(|i| i as f64 / 16.0));
+                $m.ckks_encode_coeffs_into(&mut pt, &coeffs).unwrap();
+                pt
+            }};
+        }
+        macro_rules! encrypt {
+            ($be:ty, $m:expr, $raw:expr) => {{
+                let (m, raw): (&Module<$be>, &Raw) = ($m, $raw);
+                let pt = encode!($be, m);
+                let mut key = m.glwe_secret_prepared_alloc_from_infos(raw);
+                m.glwe_secret_prepare(&mut key, raw);
+                let mut ct = m.ckks_ciphertext_alloc::<$ring>(radix.into(), bits.into());
+                let mut scratch = ScratchOwned::<$be>::alloc(CKKSEncryptOps::<$be, $ring>::ckks_encrypt_sk_tmp_bytes(m, &ct));
+                let [mut noise, mut masks] = [2, 3].map(|seed| m.source([seed; 32]));
+                m.ckks_encrypt_sk(&mut ct, &pt, &key, &mut noise, &mut masks, &mut scratch.borrow())
+                    .unwrap();
+                ct
+            }};
+        }
+        let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+        let raw = secret::<$ring>(&t, radix, bits, |role, holder, row| {
+            t.declare_vec_znx(role, holder, radix, row, 0..1)
+        });
+        let traced = t.end_chain(&[Output::glwe(&encrypt!(Tracer, &t, &raw))]);
+
+        let mut random = t.source([1; 32]);
+        let mut columns = Vec::new();
+        let raw = secret::<$ring>(&t, radix, bits, |role, _, row| {
+            fill_key::<$ring>(role, row, radix, &mut random);
+            columns.push(row.to_owned_deep());
+        });
+        let ct = encrypt!(BE, &m, &raw);
+        let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
+        poulpy_vhe::capture::bind_encodings(&m, &traced.replay, &mut bindings, |m, next| {
+            encode!(Capturing<BE>, m);
+            if let Some(ReplayEvent {
+                kind: ColumnEvent::Uniform { base2k, k },
+                size,
+                ..
+            }) = next()
+            {
+                let mut mask = poulpy_hal::layouts::vec_znx_alloc_zeroed::<Capturing<BE>, $ring>(16, 1, size);
+                let view = &mut vec_znx_backend_mut::<Capturing<BE>, $ring>(&mut mask);
+                m.vec_znx_fill_uniform_source(base2k, k, view, 0, &mut m.source([3; 32]));
+                shaping::<$ring>(m, &ct, next);
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            traced.replay.plans[0]
+                .events
+                .iter()
+                .filter(|event| matches!(event.kind, ColumnEvent::Uniform { .. }) && event.value.is_some())
+                .count(),
+            usize::from(layout != SlotLayout::Full)
+        );
+        let secret = bind_program(
+            &m,
+            radix,
+            &traced,
+            &mut bindings,
+            std::iter::empty(),
+            std::iter::once(tagged!($ring, ct.data())),
+            columns.iter().map(|column| tagged!($ring, column)),
+        );
+        let run = |m: &Module<Capturing<BE>>| same_cipher(&ct, &encrypt!(Capturing<BE>, m, &raw));
+        let traces = check_chain_as::<Values>(&m, &traced, &bindings, secret.as_ref(), &[], run);
+        check_chain_as::<Sums>(&m, &traced, &bindings, secret.as_ref(), &[], run);
+        check_chain_as::<Carries>(&m, &traced, &bindings, secret.as_ref(), &[], run);
+        // Neither another ciphertext nor another message has this proof.
+        for role in [CircuitOperandRole::Output, CircuitOperandRole::Plaintext] {
+            let start = traced.operands.iter().find(|op| op.role == role).unwrap().start;
+            let flip = |words: &mut [i64]| words[0] ^= 1;
+            change_binding(&m, &mut bindings, traced.locations[start], flip);
+            let verdict = prove_mixed::<Values>(&m, &traces, &bindings, secret.as_ref(), &[]);
+            assert_eq!(verdict, Err(VHEError::Rejected));
+            change_binding(&m, &mut bindings, traced.locations[start], flip);
+        }
+    }};
+}
+
 #[test]
-fn fresh_encryption_is_refused_immediately() {
-    fn encrypt<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
-        m: &Module<B>,
-        raw: &GLWESecret<AlignedBuf, i64>,
-    ) -> CKKSResult<Cipher<Standard>>
-    where
-        Module<B>: CKKSEncryptOps<B> + GLWESecretPreparedFactory<B>,
-    {
-        let mut key = m.glwe_secret_prepared_alloc_from_infos(raw);
-        m.glwe_secret_prepare(&mut key, raw);
-        let mut ct = m.ckks_ciphertext_alloc(8usize.into(), 15usize.into());
-        let pt = poulpy_ckks::layouts::ckks_plaintext_one::<B, Standard>(m, ct.base2k(), SlotLayout::Full, 1).unwrap();
-        let mut scratch = ScratchOwned::<B>::alloc(m.ckks_encrypt_sk_tmp_bytes(&ct));
-        m.ckks_encrypt_sk(
-            &mut ct,
-            &pt,
-            &key,
-            &mut m.source([2; 32]),
-            &mut m.source([3; 32]),
-            &mut scratch.borrow(),
-        )?;
-        Ok(ct)
+fn test_encryption() {
+    let replicated = SlotLayout::Replicated(ShapingUnit::U4_10.layout(2).unwrap());
+    for layout in [SlotLayout::Full, replicated] {
+        check_encryption!(Standard, layout);
+        check_encryption!(ConjugateInvariant, layout);
     }
-    let t = Module::<Tracer>::new(16);
-    let raw = secret::<Standard>(&t, 8, 15, |role, holder, row| t.declare_vec_znx(role, holder, 8, row, 0..1));
-    let err = encrypt(&t, &raw).err().expect("encryption must fail before finalization");
-    assert!(err.to_string().contains("uniform mask"), "{err}");
-    let mut random = t.source([1; 32]);
-    let raw = secret::<Standard>(&t, 8, 15, |role, _, row| fill_key::<Standard>(role, row, 8, &mut random));
-    let m = Module::<BE>::new(16);
-    same_cipher(
-        &encrypt(&m, &raw).unwrap(),
-        &encrypt(m.reinterpret::<Capturing<BE>>(), &raw).unwrap(),
-    );
 }
 
 #[test]

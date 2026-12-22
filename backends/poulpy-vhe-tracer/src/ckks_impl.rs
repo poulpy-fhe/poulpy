@@ -1,7 +1,7 @@
 //! CKKS reference compositions on symbolic columns.
 
 use poulpy_ckks::{
-    CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
+    CKKSCompositionError, CKKSCtBounds, CKKSError, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
     SetCKKSInfos,
     api::{CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{paco_beta_plaintext, paco_coeff_encodings_staged_tmp_bytes, with_paco_coefficients},
@@ -10,26 +10,17 @@ use poulpy_ckks::{
         ShipCoeffEncodings, ShipPlan,
     },
     oep::{
-        CKKSEncodingImpl, CKKSEncryptionImpl, CKKSPaCoCoeffEncodingImpl, CKKSShapedRoundingImpl, CKKSShipCoeffEncodingImpl,
-        validate_paco_input, with_paco_branch,
+        CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSShapedRoundingImpl, CKKSShipCoeffEncodingImpl, validate_paco_input,
+        with_paco_branch,
     },
-    reference::{
-        encoding::{CKKSSlotEmbedding, ckks_quantize_coeffs_into_reference},
-        encryption::CKKSEncryptionReference,
-    },
+    reference::encoding::{CKKSSlotEmbedding, ckks_quantize_coeffs_into_reference},
     shaping::ShapingProfile,
 };
-use poulpy_core::{
-    layouts::{Base2K, GLWEInfos, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos},
-    oep::{DecryptionImpl, GLWECopyImpl},
-};
+use poulpy_core::layouts::{Base2K, GLWEInfos, GLWEToBackendRef, IntPolyInfos};
 use poulpy_cpu_portable::ckks_encoding::{EncodingFFTTable, OwnedEncodingPlanSet};
-use poulpy_hal::{
-    layouts::{
-        Backend, ConjugateInvariant, EncodedRole, Module, ModulePlanCache, Ring, ScratchArena, Standard, VecZnxBackendMut,
-        VecZnxBackendRef, ZnxViewMut, vec_znx_backend_mut,
-    },
-    source::Source,
+use poulpy_hal::layouts::{
+    Backend, ConjugateInvariant, EncodedRole, Module, ModulePlanCache, Ring, ScratchArena, Standard, VecZnxBackendMut,
+    VecZnxBackendRef, ZnxViewMut, vec_znx_backend_mut,
 };
 use poulpy_vhe::{
     capture::ColumnEvent,
@@ -112,6 +103,7 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
         limbs::put(carry.at_mut(0, 1), state.neg(gh));
     }
 }
+::poulpy_ckks::impl_ckks_encryption_reference_full!(Tracer);
 ::poulpy_ckks::impl_ckks_round_reference_full!(Tracer);
 ::poulpy_ckks::impl_ckks_reference_full!(@evaluation Tracer, Standard);
 ::poulpy_ckks::impl_ckks_reference_full!(@evaluation Tracer, ConjugateInvariant);
@@ -134,51 +126,6 @@ fn invalid(op: &'static str, reason: &str) -> CKKSError {
         reason: reason.into(),
     }
     .into()
-}
-
-// SAFETY: deterministic decryption uses the reference kernels. Encryption fails before
-// any draw or write because the normalized mask cannot stand for the raw uniform draw.
-unsafe impl<R: Ring> CKKSEncryptionImpl<R> for Tracer
-where
-    Self: DecryptionImpl<R> + GLWECopyImpl<R>,
-{
-    fn ckks_encrypt_sk_tmp_bytes<A: CKKSCtBounds>(_: &Module<Self>, _: &A) -> usize {
-        0
-    }
-
-    fn ckks_encrypt_sk<Dct, Dpt, S>(
-        _: &Module<Self>,
-        _: &mut Dct,
-        _: &Dpt,
-        _: &S,
-        _: &mut Source,
-        _: &mut Source,
-        _: &mut ScratchArena<'_, Self>,
-    ) -> CKKSResult<()> {
-        Err(invalid(
-            "ckks_encrypt_sk",
-            "fresh CKKS encryption requires a binding for the uniform mask",
-        ))
-    }
-
-    fn ckks_decrypt_tmp_bytes<Pt: CKKSInfos, Ct: CKKSCtBounds>(m: &Module<Self>, pt: &Pt, ct: &Ct) -> usize {
-        CKKSEncryptionReference::<Self, R>::ckks_decrypt_tmp_bytes_reference(m, pt, ct)
-    }
-
-    fn ckks_decrypt<Dpt, Dct, S>(
-        m: &Module<Self>,
-        pt: &mut Dpt,
-        ct: &Dct,
-        sk: &S,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) -> CKKSResult<()>
-    where
-        Dpt: GLWEToBackendMut<Self, R> + CKKSCtBounds + SetCKKSInfos + IntPolyInfos,
-        Dct: GLWEToBackendRef<Self, R> + CKKSCtBounds,
-        S: GLWESecretPreparedToBackendRef<Self, R> + GLWEInfos,
-    {
-        CKKSEncryptionReference::<Self, R>::ckks_decrypt_reference(m, pt, ct, sk, scratch)
-    }
 }
 
 // SAFETY: the shared encoder computes the digits every backend does, and declares them, which leaves symbols in their
