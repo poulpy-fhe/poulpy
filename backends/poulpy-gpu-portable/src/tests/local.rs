@@ -914,10 +914,7 @@ fn residue_launches_bind<R: Ring>(module: &Module<Gpu>, table: u64) {
 /// other. Each buffer a launch binds costs.
 #[test]
 fn residue_launches_bind_the_basis_change_where_it_is_read() {
-    // The module first: a test that builds it launches, and would wait for the access taken below.
     let module = &*MODULE;
-    // The counters are those of the process: no other test launches meanwhile.
-    let _exclusive = crate::runtime::access::exclusive();
     residue_launches_bind::<Standard>(module, 0);
     residue_launches_bind::<ConjugateInvariant>(module, 1);
 }

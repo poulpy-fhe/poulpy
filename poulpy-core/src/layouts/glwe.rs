@@ -83,6 +83,54 @@ impl GLWEInfos for GLWELayout {
     }
 }
 
+/// Parameters of a [`GLWE`] narrowed with [`SetK::set_k`]: a [`GLWELayout`] at the lowered
+/// precision and the allocated width, which narrowing keeps and a [`GLWELayout`] alone drops.
+///
+/// A scratch query takes it for an operand its body narrows in place, as queries may size their
+/// temporaries off [`LWEInfos::max_size`]. It carries no noise estimate.
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+pub struct GLWENarrowedLayout {
+    layout: GLWELayout,
+    max_size: usize,
+}
+
+impl GLWENarrowedLayout {
+    /// The parameters of `infos` at the precision `k`, on its allocated width.
+    pub fn new<A: GLWEInfos>(infos: &A, k: TorusPrecision) -> Self {
+        Self {
+            layout: GLWELayout {
+                k,
+                ..infos.glwe_layout()
+            },
+            max_size: infos.max_size(),
+        }
+    }
+}
+
+impl LWEInfos for GLWENarrowedLayout {
+    fn n(&self) -> Degree {
+        self.layout.n
+    }
+
+    fn base2k(&self) -> Base2K {
+        self.layout.base2k
+    }
+
+    fn max_size(&self) -> usize {
+        self.max_size
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.layout.k
+    }
+}
+
+impl GLWEInfos for GLWENarrowedLayout {
+    fn rank(&self) -> Rank {
+        self.layout.rank
+    }
+}
+
 /// A GLWE (Generalised LWE) ciphertext over the [ring](crate::layouts#rings) `Rg`,
 /// `Z[X]/(X^n + 1)` on the default [`Standard`].
 ///

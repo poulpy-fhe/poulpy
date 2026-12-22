@@ -1,4 +1,4 @@
-//! Parity of the bootstrapping setup between two backends.
+//! Parity of the bootstrapping context between two backends.
 
 use poulpy_core::{api::GLWESecretSampling, layouts::GLWESecretAlloc, test_suite::with_scratch};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost, Module};
@@ -15,11 +15,11 @@ use crate::{
 
 /// The bootstrapping keys agree on two backends, key for key and digit for digit, from the same
 /// secret and sources, which they leave in the same state: the draw order of
-/// [`GBFVBootstrappingSetup::generate_keys`]. Their modules of the same PRNG draw the same
+/// [`GBFVBootstrappingContext::generate_keys`]. Their modules of the same PRNG draw the same
 /// values from a seed by the sampling laws of [`poulpy_hal::api`].
 ///
-/// [`GBFVBootstrappingSetup::generate_keys`]: crate::layouts::GBFVBootstrappingSetup::generate_keys
-pub fn test_gbfv_bootstrapping_setup_generate_keys_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
+/// [`GBFVBootstrappingContext::generate_keys`]: crate::layouts::GBFVBootstrappingContext::generate_keys
+pub fn test_gbfv_bootstrapping_context_generate_keys_parity<BR, BT>(module_ref: &Module<BR>, module_test: &Module<BT>)
 where
     BR: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     BT: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
@@ -47,8 +47,8 @@ where
             SeedRole::AutomorphismKeyMask,
         ]
         .map(|role| role.source(module, tag));
-        let set = with_scratch::<BE, _>(boot.setup.generate_keys_tmp_bytes(module, &boot.keys_layout), |scratch| {
-            boot.setup
+        let set = with_scratch::<BE, _>(boot.context.generate_keys_tmp_bytes(module, &boot.keys_layout), |scratch| {
+            boot.context
                 .generate_keys(module, &raw, &boot.keys_layout, &mut xs, &mut xe, &mut xa, scratch)
         })
         .unwrap();

@@ -1,6 +1,6 @@
-//! The host setup of bootstrapping: its constants, the factorized SlotToCoeff and CoeffToSlot
-//! maps, the digit removal and lookup table polynomials, and the calibration of the precision
-//! schedule.
+//! The host generators of the bootstrapping context, its constants, the factorized SlotToCoeff and
+//! CoeffToSlot maps and the digit removal and lookup table polynomials, and the calibration of the
+//! precision schedule.
 
 mod calibration;
 pub(crate) mod constants;

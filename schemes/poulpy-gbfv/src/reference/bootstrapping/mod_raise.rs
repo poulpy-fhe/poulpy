@@ -18,8 +18,9 @@ use poulpy_hal::{
 
 use crate::{
     layouts::{
-        GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVBootstrappingSetupPrepared, GBFVCiphertextToBackendMut,
-        GBFVCiphertextToBackendRef, GBFVModRaisePrepared, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos, layout_at,
+        GBFVBootstrappingContextPrepared, GBFVBootstrappingKeySource, GBFVBootstrappingKeysLayout, GBFVCiphertextToBackendMut,
+        GBFVCiphertextToBackendRef, GBFVModRaisePrepared, GBFVPlaintextModulusId, ScratchArenaTakeGBFVCiphertext, SetGBFVInfos,
+        layout_at,
         validation::{check_keyswitch_key, check_mod_raise_operands, check_scratch},
     },
     oep::{GBFVEncodingImpl, GBFVModUpImpl},
@@ -40,7 +41,7 @@ pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borro
         &self,
         res_infos: &R,
         a_infos: &A,
-        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        context: &GBFVBootstrappingContextPrepared<BE>,
         keys_layout: &GBFVBootstrappingKeysLayout,
     ) -> usize
     where
@@ -51,12 +52,12 @@ pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borro
     {
         let module: &Module<BE> = std::borrow::Borrow::borrow(self);
         let (dense_to_sparse, sparse_to_dense) = (&keys_layout.dense_to_sparse, &keys_layout.sparse_to_dense);
-        let sparse: GLWELayout = layout_at(a_infos, setup.levels().sparse_k);
+        let sparse: GLWELayout = layout_at(a_infos, context.plan().sparse_k);
         let encapsulated: usize = module
             .glwe_keyswitch_tmp_bytes(&sparse, a_infos, dense_to_sparse)
             .max(module.glwe_keyswitch_tmp_bytes(&sparse, &sparse, dense_to_sparse))
             .max(module.glwe_shift_tmp_bytes(sparse.max_size()))
-            .max(BE::gbfv_mod_up_tmp_bytes(module, res_infos, &sparse, setup.mod_raise()));
+            .max(BE::gbfv_mod_up_tmp_bytes(module, res_infos, &sparse, context.mod_raise()));
         BE::scratch_aligned(module.glwe_bytes_of_from_infos(&sparse))
             .checked_add(encapsulated)
             .map(|rounding| rounding.max(module.glwe_keyswitch_tmp_bytes(res_infos, res_infos, sparse_to_dense)))
@@ -64,9 +65,9 @@ pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borro
             .expect("gbfv mod raise: scratch size overflows usize")
     }
 
-    /// Writes the mod raise of `a` into `res`, on the setup's mod raise
-    /// ([`GBFVBootstrappingSetupPrepared::mod_raise`]) at the sparse precision `sparse_k` of its
-    /// schedule: the core `glwe_keyswitch` of `a` with the dense-to-sparse key of `keys` into a
+    /// Writes the mod raise of `a` into `res`, on the context's mod raise
+    /// ([`GBFVBootstrappingContextPrepared::mod_raise`]) at the sparse precision `sparse_k` of its
+    /// plan: the core `glwe_keyswitch` of `a` with the dense-to-sparse key of `keys` into a
     /// sparse ciphertext of precision `sparse_k` carved from the arena (when it is narrower than
     /// `a`, `a` is first normalized into it by `glwe_lsh` with a zero shift and switched in place,
     /// so the key covers the narrower width), its mod up with [`GBFVModUpImpl::gbfv_mod_up`] into
@@ -81,7 +82,7 @@ pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borro
         &self,
         res: &mut D,
         a: &A,
-        setup: &GBFVBootstrappingSetupPrepared<BE>,
+        context: &GBFVBootstrappingContextPrepared<BE>,
         keys: &K,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()>
@@ -94,9 +95,10 @@ pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borro
     {
         const OP: &str = "gbfv_mod_raise";
         let module: &Module<BE> = std::borrow::Borrow::borrow(self);
-        let mod_raise: &GBFVModRaisePrepared<BE> = setup.mod_raise();
-        let sparse_k: TorusPrecision = setup.levels().sparse_k;
-        let recorded = check_mod_raise_operands(OP, module.n(), &*res, a, mod_raise)?;
+        let mod_raise: &GBFVModRaisePrepared<BE> = context.mod_raise();
+        let sparse_k: TorusPrecision = context.plan().sparse_k;
+        let source: GBFVPlaintextModulusId = context.mod_raise_source().id();
+        check_mod_raise_operands(OP, module.n(), &*res, a, source, mod_raise)?;
         let sparse: GLWELayout = layout_at(a, sparse_k);
         let sparse_input_k: TorusPrecision = a.k().min(sparse_k);
         let dense_to_sparse = keys.get_dense_to_sparse_key(sparse_input_k).map_err(|e| {
@@ -109,7 +111,7 @@ pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borro
         check_keyswitch_key(OP, &*res, sparse_to_dense, res.k())?;
         check_scratch(
             OP,
-            self.gbfv_mod_raise_tmp_bytes_reference(&*res, a, setup, keys.keys_layout()),
+            self.gbfv_mod_raise_tmp_bytes_reference(&*res, a, context, keys.keys_layout()),
             scratch.available(),
         )?;
         let (dense_to_sparse, sparse_to_dense) = (dense_to_sparse.to_backend_ref(), sparse_to_dense.to_backend_ref());
@@ -122,7 +124,7 @@ pub trait GBFVModRaiseReference<BE: GBFVEncodingImpl<ZnxWord = i64>>: std::borro
             } else {
                 module.glwe_keyswitch(&mut encapsulated, a, &dense_to_sparse, &mut rest.borrow());
             }
-            encapsulated.set_ptxt_mod_id(recorded);
+            encapsulated.set_ptxt_mod_id(source);
             BE::gbfv_mod_up(module, &mut rounded, &encapsulated, mod_raise, &mut rest)?;
         }
         module.glwe_keyswitch(res, &rounded, &sparse_to_dense, &mut rest);

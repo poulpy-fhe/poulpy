@@ -363,6 +363,7 @@ impl GBFVPlaintextModulus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_suite::helpers::bootstrapping::square_times_unit;
 
     /// Checks `t * numerator = characteristic` and that the fraction is irreducible.
     fn assert_inverse(t: &GBFVPlaintextModulus) {
@@ -487,14 +488,6 @@ mod tests {
         let square: GBFVPlaintextModulus = GBFVPlaintextModulus::new(&[0, 3]).unwrap().square().unwrap();
         assert_eq!(square.ptxt_mod(), ints(&[-9]).as_slice());
         assert_eq!(*square.characteristic(), UBig::from(9u8));
-    }
-
-    /// `t^2 (1 + X + X^2)`, the square times the cyclotomic unit `(1 - X^3) / (1 - X)`, at degree
-    /// `n`, `t` of degree at most `n`.
-    fn square_times_unit(t: &GBFVPlaintextModulus, n: usize) -> GBFVPlaintextModulus {
-        let mut unit: Vec<IBig> = vec![IBig::ZERO; n];
-        unit[..3].fill(IBig::ONE);
-        GBFVPlaintextModulus::from_coeffs(negacyclic_mul(&unit, t.square().unwrap().ptxt_mod())).unwrap()
     }
 
     #[test]

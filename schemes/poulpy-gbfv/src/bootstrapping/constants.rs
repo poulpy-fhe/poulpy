@@ -253,7 +253,10 @@ mod tests {
     use super::*;
     use dashu_int::ops::{RemEuclid, UnsignedAbs};
 
-    use crate::numerics::{inverse_mod_p, poly_div_rem, poly_mul};
+    use crate::{
+        numerics::{inverse_mod_p, poly_div_rem, poly_mul},
+        test_suite::helpers::bootstrapping::square_times_unit,
+    };
 
     fn ints(coeffs: &[i64]) -> Vec<IBig> {
         coeffs.iter().map(|&c| IBig::from(c)).collect()
@@ -374,14 +377,6 @@ mod tests {
             field_multiplier(&t, 64, 8, &UBig::from(4u8)).unwrap(),
             vec![IBig::from(8 * (65_537 / 4))]
         );
-    }
-
-    /// `t^2 (1 + X + X^2)`, the square times the cyclotomic unit `(1 - X^3) / (1 - X)`, at degree
-    /// `n`: a generator of `(t^2)` other than `t^2`.
-    fn square_times_unit(t: &GBFVPlaintextModulus, n: usize) -> GBFVPlaintextModulus {
-        let mut unit: Vec<IBig> = vec![IBig::ZERO; n];
-        unit[..3].fill(IBig::ONE);
-        GBFVPlaintextModulus::from_coeffs(negacyclic_mul(&unit, t.square().unwrap().ptxt_mod())).unwrap()
     }
 
     #[test]

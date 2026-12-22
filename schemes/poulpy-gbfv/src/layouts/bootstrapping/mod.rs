@@ -1,18 +1,18 @@
-//! The layouts of bootstrapping: its moduli, its setup and prepared setup, its keys, and the
-//! prepared mod raise the setup holds.
+//! The layouts of bootstrapping: its plan, the context compiled from it, unprepared and prepared,
+//! with the moduli and the prepared mod raise the context holds, and its keys.
 
+mod context;
 mod keys;
 mod mod_raise;
 mod moduli;
-mod setup;
+mod plan;
 
+pub use context::{GBFVBootstrappingContext, GBFVBootstrappingContextPrepared};
 pub use keys::{
     GBFVBootstrappingKeySource, GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared,
     GBFVBootstrappingSecrets,
 };
 pub use mod_raise::GBFVModRaisePrepared;
 pub use moduli::{GBFVBootstrappingModuli, GBFVBootstrappingModulus};
-pub use setup::{
-    GBFVBootstrappingLevels, GBFVBootstrappingParams, GBFVBootstrappingPolynomial, GBFVBootstrappingSetup,
-    GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant,
-};
+pub(crate) use plan::GBFVBootstrappingStageModuli;
+pub use plan::{GBFVBootstrappingLevels, GBFVBootstrappingPlan, GBFVBootstrappingVariant};

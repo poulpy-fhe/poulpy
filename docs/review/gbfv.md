@@ -23,5 +23,5 @@
 
 ## Bootstrapping
 
-- **Setup holds the material.** A generator of bootstrapping material is reached through the setup type, and measurement code lives with the setup, never in the layouts.
-- **The schedule holds every precision.** A precision a bootstrapping step runs at is part of the schedule type, and what sizes its scratch comes from the setup or the keys, never an extra argument.
+- **One plan, one context.** Every choice of how a bootstrapping runs, a precision included, is a setting of `GBFVBootstrappingPlan`, and everything it runs on but the keys is held by the context compiled from it. An operation of the bootstrapping API takes the context and the keys, which size its scratch, never a free prepared object, a modulus or a precision.
+- **The context holds the material.** A generator of bootstrapping material is reached through the context, and measurement code lives with it, never in the layouts.
