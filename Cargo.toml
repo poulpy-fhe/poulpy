@@ -16,6 +16,7 @@ members = [
     "backends/poulpy-cpu-rayon",
     "backends/poulpy-cpu-oracle",
     "backends/poulpy-gpu-portable",
+    "backends/poulpy-vhe-oracle",
     "tools/poulpy-bench",
     "examples/gbfv-hello",
     "examples/keccak",
@@ -74,6 +75,7 @@ poulpy-cpu-avx512 = {path = "backends/poulpy-cpu-avx512", version = "0.11.0"}
 poulpy-cpu-arm = {path = "backends/poulpy-cpu-arm", version = "0.11.0"}
 poulpy-cpu-rayon = {path = "backends/poulpy-cpu-rayon", version = "0.11.0"}
 poulpy-cpu-oracle = {path = "backends/poulpy-cpu-oracle"}
+poulpy-vhe-oracle = {path = "backends/poulpy-vhe-oracle"}
 poulpy-gpu-portable = {path = "backends/poulpy-gpu-portable", version = "0.11.0"}
 poulpy-bench = {path = "tools/poulpy-bench"}
 

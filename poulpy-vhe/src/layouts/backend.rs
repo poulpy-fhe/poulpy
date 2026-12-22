@@ -24,8 +24,8 @@ impl Wipe for () {
     fn wipe(&mut self) {}
 }
 
-/// What a session of a proof system is fed of a node that has a product, beside the values of its block: what its
-/// proof of the rounding of the node is made from.
+/// What a session of a proof system is fed of a node that rounds a product, beside the values of its block: what its
+/// proof of the rounding is made from.
 ///
 /// The product of a node is rounded from its accumulator ([`Circuit::accumulator`]), a sum no proof system
 /// computes: the computation being proven rounds it, and hands the sum or the carry of its rounding to the tap of
@@ -34,7 +34,7 @@ impl Wipe for () {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rounding {
     /// Nothing: the proof system proves a rounding from the values of the block. A trace then keeps the internal
-    /// value a node with a product writes, and nothing of a node that writes an operand.
+    /// value a node that rounds a product writes, and nothing of one that writes an operand.
     Values,
     /// The accumulator of the node: the sum, before its rounding, limb for limb.
     Sum,
@@ -44,7 +44,7 @@ pub enum Rounding {
 }
 
 impl Rounding {
-    /// Whether a session is fed something of a node that has a product, beside the values of its block.
+    /// Whether a session is fed something of a node that rounds a product, beside the values of its block.
     pub const fn needs_witness(self) -> bool {
         !matches!(self, Self::Values)
     }
@@ -72,21 +72,20 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
     /// Number naming the proof system in a serialized proof or anchor, a stable part of their formats.
     const WIRE_TAG: u32;
 
-    /// What a session of the proof system is fed, beside the values of a block, of each of its nodes that has a
-    /// product.
+    /// What a session receives for each node that rounds a product, in addition to the values of the block.
     const ROUNDING: Rounding;
 
     /// Disclosure of this system's anchors. Assume public columns unless the backend promises more.
     const ANCHOR_DISCLOSURE: AnchorDisclosure = AnchorDisclosure::PublicColumns;
 
     /// Whether a proof of the system reveals nothing of the secret values of its chain beyond the statement.
-    /// Without zero knowledge, [`ProverSession::from_data`] refuses a chain if any block takes a secret key,
-    /// a private value or a sampled value. Unused circuit definitions contribute no inputs.
+    /// [`ProverSession::from_data`] requires zero knowledge if any block takes a secret key, a private value
+    /// or a sampled value. Only transparent test systems are exempt. Unused circuit definitions contribute no inputs.
     const ZERO_KNOWLEDGE: bool;
 
-    /// Set only by a transparent proof system built for tests, such as an oracle whose proofs hold the values in the
-    /// clear: it then proves chains with a secret input though it is not zero-knowledge. A system meant for use
-    /// leaves it false.
+    /// Set only by a transparent proof system built for tests, whose proofs hold its values in the clear. Such a system
+    /// proves chains with a secret input though it is not zero-knowledge ([`Self::ZERO_KNOWLEDGE`]), may keep its
+    /// working memory on the heap, and derives coins with no pseudorandomness. A system meant for use leaves it `false`.
     #[doc(hidden)]
     const TRANSPARENT_TEST_SYSTEM: bool = false;
 
@@ -318,7 +317,7 @@ impl<P: ProverBackend, Rg: Ring> VerifierCircuitPrepared<P, Rg> {
 /// last block gives the proof of the chain.
 ///
 /// A session of a proof system that asks for more than the values ([`ProverBackend::ROUNDING`]) also waits, per
-/// block, for the accumulator or for the carry of each node that has a product:
+/// block, for the accumulator or for the carry of each node that rounds a product:
 /// [`pending_accumulators`](Self::pending_accumulators) and [`pending_carries`](Self::pending_carries) name them,
 /// and the block is complete when it lacks neither a value, nor an accumulator, nor a carry.
 ///
@@ -359,9 +358,8 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     ///
     /// # Panics
     ///
-    /// If the chain has a secret input and `P` is not zero-knowledge ([`ProverBackend::ZERO_KNOWLEDGE`]). Every
-    /// session is built here, so no proof system skips this check of
-    /// [`assert_session_operands`](crate::oep::assert_session_operands).
+    /// If `P` fails the [secret input check](ProverBackend::ZERO_KNOWLEDGE) for this chain. Every session
+    /// is built here, so no proof system skips this check of [`assert_session_operands`](crate::oep::assert_session_operands).
     pub fn from_data(
         circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
         chain: &'a CircuitChain<Rg>,

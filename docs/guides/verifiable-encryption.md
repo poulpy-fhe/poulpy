@@ -26,7 +26,7 @@ The [operation contracts](../../poulpy-vhe/docs/vhe-contracts.md) hold the table
 
 A *proof system* lets a *prover* convince a *verifier* that a statement holds. Verification cost depends on the proof system.
 A proof system has *zero knowledge* when the proof reveals nothing of the prover's secrets beyond the statement.
-A backend declares it with `ProverBackend::ZERO_KNOWLEDGE`. A session on a system without it refuses a chain with a secret input: a secret key, a private value or a sampled value.
+A backend declares it with `ProverBackend::ZERO_KNOWLEDGE`. A chain with a secret key, a private value or a sampled value requires zero knowledge, except on transparent test systems such as [the oracle](#the-oracle).
 A *commitment* binds its author to a value. A backend specifies what its commitments reveal through [`ProverBackend::ANCHOR_DISCLOSURE`](#anchors-and-openings).
 
 | Term in the crate | Meaning |
@@ -305,7 +305,7 @@ A value a computation samples follows from its seed, and a value rebuilt at anot
 So a run leaves a `Trace` beside its operands.
 The trace holds one seed per sampled value in `Circuit::sampled` order. The `Rounding` mode determines what it keeps for each product in `Circuit::products` order.
 
-| `kept` | holds, per node with a product | feeds a proof system that asks for |
+| `kept` | holds, per node that rounds a product | feeds a proof system that asks for |
 |---|---|---|
 | `Rounding::Sum` | the wide accumulator or planned raw sum with its signed offset | accumulators, carries or nothing |
 | `Rounding::Carry` | the carry of its rounding, a few limbs, and its output when that is an internal value | carries or nothing |
@@ -329,8 +329,8 @@ The arithmetic backend can reconstruct the following values and feed them to the
 
 | value | kernel |
 |---|---|
-| the output of a node with a product, from its sum | `vec_znx_big_normalize` |
-| the carry of a node with a product, from its sum | `vec_znx_big_normalize`, with a witness that takes it |
+| the output of a node that rounds a product, from its sum | `vec_znx_big_normalize` |
+| the carry of a node that rounds a product, from its sum | `vec_znx_big_normalize`, with a witness that takes it |
 | digits | `vec_znx_gadget_decompose` of what the node reads |
 | a `Value` output of a single term `2^shift * a` reading a column or limb window directly, without an automorphism, coefficient selection or rotation | `vec_znx_normalize` of `a`, included first by `vec_znx_switch_ring` when it is of a smaller degree |
 | a sampled value | `vec_znx_add_noise` from its seed |
@@ -393,7 +393,7 @@ A fused inverse transform and normalization can keep the accumulator inside the 
 
 `ProverBackend::ROUNDING` specifies which additional columns a session requires for each such node.
 
-| `Rounding` | Fed per node with a product | By |
+| `Rounding` | Fed per node that rounds a product | By |
 |---|---|---|
 | `Values` | nothing | |
 | `Sum` | logical accumulator limbs or a raw sum with its signed binary offset | `vhe_session_feed_accumulator` or `vhe_session_feed_accumulator_at` |
@@ -613,7 +613,7 @@ Verification never panics on proof contents. The verifier's own input panics bef
 
 ## Memory
 
-An operation takes its temporaries from two memories, both owned by the caller.
+The caller supplies two kinds of working memory.
 
 - `scratch`, the arena of the arithmetic backend, sized by `<op>_tmp_bytes`.
 - A `ProofArena<P>`, the working memory of the proof system, sized by `<op>_arena_bytes`.
@@ -621,7 +621,8 @@ An operation takes its temporaries from two memories, both owned by the caller.
 Commitment and anchor verification queries cover both rings and every admissible law for the supplied layouts.
 A proof arena lives where the proof backend runs, on the host or on a device.
 A session borrows its arena from its opening to its closing.
-An operation erases any secrets it wrote before it returns. A session erases its arena when dropped.
+An operation erases any secrets it wrote to these arenas before it returns. A session erases its arena when dropped.
+Only transparent test systems may [allocate proof temporaries on the heap](../../poulpy-vhe/docs/vhe-contracts.md#working-memory).
 
 ## Host and device
 
@@ -700,6 +701,15 @@ Use `vhe_backend_transfer_test_suite!` for opening transfers between implementat
 Arithmetic backends register `vhe_capture_test_suite!` for capture, replay and the default derivation. [Getting started](getting-started.md#building-testing-and-benchmarking) lists the commands.
 The suite feeds sessions and fills instances with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.
 `vhe_backend_test_suite!` registers every test. A proof system that proves a part of what a chain may hold instead registers one by one the tests of `poulpy_vhe::test_suite::proof` within that part, and its documentation names what it refuses.
+
+## The oracle
+
+`poulpy-vhe-oracle` is the reference proof system, for tests only.
+Its proofs reveal every value the verifier does not have. Its verifier evaluates each circuit of the chain in the exact arithmetic of `poulpy-cpu-oracle`.
+The shared suite fixes the verdict on each of its statements, and the oracle checks those verdicts by direct evaluation.
+
+`VHEOracle` is fed the values alone, `VHEOracle<Sums>` accumulators as well and `VHEOracle<Carries>` carries, so an operation that feeds any of them can be tested without another proof system.
+The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what its verifier refuses.
 
 ## Limits
 

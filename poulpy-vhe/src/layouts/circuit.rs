@@ -197,9 +197,9 @@ pub struct CircuitTerm {
 }
 
 impl CircuitTerm {
-    /// Resolve the exponent of the term once its selected digits are known.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub(crate) fn rotation(&self, digit: impl Fn(usize, usize) -> i64) -> i64 {
+    /// Returns the monomial exponent with the selected digits added using wrapping arithmetic.
+    /// For each [`CircuitFactor::rotate_by`] selection `(v, i)`, `digit(v, i)` supplies coefficient `i` of value `v`.
+    pub fn rotation(&self, digit: impl Fn(usize, usize) -> i64) -> i64 {
         self.factors
             .iter()
             .filter_map(|f| f.rotate_by)
@@ -314,7 +314,7 @@ pub enum ProofKind {
 /// its limbs, the lower ones within the radix. It is the operand of a gadget product whose digits are not whole
 /// limbs, which no rounding at one radix states.
 ///
-/// The sum of a node that has a product is its accumulator, [`accumulator`](Self::accumulator): the sum before its
+/// The sum of a node that rounds a product is its accumulator, [`accumulator`](Self::accumulator): the sum before its
 /// rounding, limb by limb at the radix width of the values the node reads, limb `j` weighing
 /// `2^(-base2k * (j + 1))`. With `shift = q * base2k + r` and `0 <= r < base2k`, a term of one factor puts
 /// `coeff * 2^r` times limb `i` of what it reads at limb `i - q`, and a term of two factors `coeff * 2^r` times the
@@ -323,7 +323,7 @@ pub enum ProofKind {
 /// `poulpy-hal` rounds, a `VecZnxBig`, and a proof system that proves a rounding from it asks to be fed it
 /// ([`Rounding::Sum`](crate::layouts::Rounding::Sum)).
 ///
-/// The carry of a node that has a product is what its rounding leaves beside its output, in place of the sum: with
+/// The carry of a node that rounds a product is what its rounding leaves beside its output, in place of the sum: with
 /// `sum` the value of the accumulator and `out` the value of the output, zero for `Zero`,
 ///
 /// ```text
@@ -754,7 +754,7 @@ impl<Rg: Ring> Circuit<Rg> {
         &self.masks
     }
 
-    /// Per node, the limbs of its quotient, zero for a node without a product.
+    /// Per node, the limbs of its quotient, zero for a node that rounds no product.
     ///
     /// Canonical and gadget digits are bounded by `2^(base2k - 1)`. The last live limb of a raw sample
     /// can reach `eta * 2^pad`. A limb written without carry is bounded by the sum of its terms.
@@ -882,7 +882,7 @@ impl<Rg: Ring> Circuit<Rg> {
         written
     }
 
-    /// The layout of the accumulator of node `node`, `None` for a node without a product: its degree, the radix
+    /// The layout of the accumulator of node `node`, `None` for a node that rounds no product: its degree, the radix
     /// width of the values the node reads, and the limbs its terms reach, as the documentation of the type defines
     /// the accumulator.
     ///
@@ -933,7 +933,7 @@ impl<Rg: Ring> Circuit<Rg> {
         self.product_slots().map(|product| product.node).collect()
     }
 
-    /// The layout of the quotient of node `node`, `None` for a node without a product: its degree, the radix width
+    /// The layout of the quotient of node `node`, `None` for a node that rounds no product: its degree, the radix width
     /// of its output, that of the values it reads when its output is [`Zero`](CircuitOutput::Zero), and the limbs
     /// that hold the quotient of any sum of the node, as the documentation of the type defines the quotient.
     ///
@@ -963,7 +963,7 @@ impl<Rg: Ring> Circuit<Rg> {
         })
     }
 
-    /// The layout of the remainder of node `node`, `None` for a node without a product and for one whose rounding
+    /// The layout of the remainder of node `node`, `None` for a node that rounds no product and for one whose rounding
     /// drops no bit: its degree, the radix width of the values it reads, and the limbs of its sum from the one
     /// that holds its precision down, as the documentation of the type defines the remainder.
     ///
@@ -1826,7 +1826,7 @@ mod tests {
         };
         assert_eq!(remainder(12, narrow), of(2));
 
-        // A node without a product has no carry.
+        // A node that rounds no product has no carry.
         let circuit: Circuit = build(evaluation_circuit());
         assert!(circuit.quotient(0).is_some() && circuit.remainder(0).is_some());
         assert_eq!((circuit.quotient(1), circuit.remainder(1)), (None, None));

@@ -46,7 +46,7 @@ use crate::{
             encryption_inputs, encryption_inputs_coined, encryption_outputs, encryption_plaintext, encryption_secret, evaluation,
             evaluation_chain, evaluation_circuit, evaluation_graph, evaluation_values, evaluation_values_after,
             evaluation_values_from, fill_trace, gather, hal_scratch, independent, instance, masks, masks_circuit, masks_values,
-            narrow_sample, node, normalize, nudge, operand, rotate_by, secret_dist, set, switching, switching_chain,
+            narrow_sample, node, normalize, nudge, operand, rotate_by, rounded, secret_dist, set, switching, switching_chain,
             switching_values, switching_values_after, term, trace, unsampled, unsampled_circuit, unsampled_values, value,
             verifier_keys,
         },
@@ -2014,7 +2014,7 @@ pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
     }
 }
 
-/// The accumulators of a block: a session waits for one per node that has a product when its proof system asks for
+/// The accumulators of a block: a session waits for one per node that rounds a product when its proof system asks for
 /// them, and for none otherwise. Fed the sums of its nodes it writes a proof that verifies, and fed another sum,
 /// one that is refused, though the values of the block satisfy its circuit.
 pub fn test_vhe_session_feed_accumulator<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
@@ -2430,7 +2430,7 @@ fn zero_precision_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>
     );
 }
 
-/// The carries of a block: a session waits for one per node that has a product when its proof system asks for
+/// The carries of a block: a session waits for one per node that rounds a product when its proof system asks for
 /// them, and for none otherwise. Fed the carry of each node it writes a proof that verifies, and fed another
 /// quotient or another remainder, one that is refused, though the values of the block satisfy its circuit. The
 /// carry itself is checked first, whatever the proof system: against the integers, and on a sum at the bound its
@@ -2462,7 +2462,7 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         assert!(circuit.remainder(node).is_none() || carried.contains(&node));
     }
     let (quotient, remainder) = (circuit.quotient(carried[0]), circuit.remainder(carried[0]));
-    let sum: CircuitValueLayout = circuit.accumulator(carried[0]).expect("a node with a product");
+    let sum: CircuitValueLayout = circuit.accumulator(carried[0]).expect("a node that rounds a product");
     assert_eq!(
         remainder,
         Some(CircuitValueLayout {
@@ -2590,6 +2590,15 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         assert_session_refusal(&mut session, WRONG_REMAINDER, |s| feed(s, node, &quotient, None));
         assert_session_refusal(&mut session, WRONG_QUOTIENT, |s| feed(s, node, &long_q, Some(&remainder)));
         assert_session_refusal(&mut session, WRONG_REMAINDER, |s| feed(s, node, &quotient, Some(&long_r)));
+        let whole = vec_znx_backend_ref::<BE, Rg>(&quotient);
+        assert_session_refusal(&mut session, PAST, |s| {
+            prover.vhe_session_feed_carry(module, s, node, &whole, 0, Some((&past::<BE, Rg>(&remainder), 1)))
+        });
+        // The remainder's degree must be checked before either column's storage.
+        let large = vec_znx_backend_ref::<BE, Rg>(&remainder).with_shape(VecZnxShape::new(2 * module.n(), 1, remainder.size()));
+        assert_session_refusal(&mut session, DEGREE, |s| {
+            prover.vhe_session_feed_carry(module, s, node, &past::<BE, Rg>(&quotient), 1, Some((&large, 0)))
+        });
         feed(&mut session, node, &quotient, Some(&remainder));
     }
     assert_session_refusal(&mut session, NOT_WAITED, |s| feed(s, node, &quotient, Some(&remainder)));
@@ -3270,7 +3279,7 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
     let circuits = [&prover_circuit];
     let values: Assignment<BE, Rg> = derivation_values(module, base2k, 1, [13; 32]);
 
-    // What a run leaves: of each node with a product, its logical sum, or its carry
+    // What a run leaves: of each node that rounds a product, its logical sum, or its carry
     // and its output when that is an internal value, or that output alone, and a seed per sampled value.
     assert_eq!((circuit.products(), circuit.sampled()), (vec![2, 4], vec![E]));
     for kept in [Rounding::Sum, Rounding::Carry, Rounding::Values] {
@@ -3304,7 +3313,7 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
         let mut empty: Trace<BE, Rg> = Trace::alloc(module, &no_product, kept);
         assert!(empty.sum(0).is_none() && empty.sum_mut(0).is_none() && empty.products() == 0 && empty.seeds().is_empty());
         let message = if kept == Rounding::Sum {
-            "the trace has no such node with a product"
+            "the trace has no such node that rounds a product"
         } else {
             "the trace keeps sums"
         };
@@ -3651,6 +3660,24 @@ pub fn test_vhe_verify_embedded_degrees<P: VHETestProver<BE, Rg>, BE: TestBacken
             &proof,
         )
     };
+    // At degree one the product is scalar multiplication. Terms shifted out of the output contribute nothing.
+    let scalar = value(1, base2k, 1, CircuitValueKind::Public);
+    let product = Circuit::new(
+        vec![scalar; 2],
+        vec![operand(Input, 0, 1), operand(Output, 1, 1)],
+        vec![node(
+            vec![term(1, base2k as i64, &[(0, 1), (0, 1)]), term(1, i64::MIN, &[(0, 1)])],
+            0,
+            CircuitOutput::Limbs(1),
+        )],
+    );
+    let mut scalars = Assignment::from((0..2).map(|_| vec_znx_alloc_zeroed::<BE, Rg>(1, 1, 1)).collect::<Vec<_>>());
+    set::<BE, Rg>(&mut scalars[0], 0, -1);
+    set::<BE, Rg>(&mut scalars[1], 0, 1);
+    assert_eq!(verdict(&product, &scalars), Ok(()));
+    set::<BE, Rg>(&mut scalars[1], 0, -1);
+    assert_eq!(verdict(&product, &scalars), Err(VHEError::Rejected));
+
     let mut scratch: ScratchOwned<BE> = hal_scratch::<BE, Rg>(module);
     let mut a: Value<BE, Rg> = vec_znx_alloc_zeroed::<BE, Rg>(n / 2, 1, SIZE);
     module.vec_znx_fill_uniform_source(
@@ -3700,20 +3727,28 @@ pub fn test_vhe_verify_embedded_degrees<P: VHETestProver<BE, Rg>, BE: TestBacken
     }
 
     // X^(n/2) * a - b is zero at degree n, a and b of degree n / 2: it holds for b = X^(n/4) * a, whose embedding is
-    // X^(n/2) times that of a. At degree n / 2, where X^(n/2) is -1, it does not.
+    // X^(n/2) times that of a. At degree n / 2, where X^(n/2) is -1, it does not. A second assertion takes the product
+    // a * a at that degree, above the one of every value.
     let assertion = |degrees: &[(usize, usize)]| {
         Circuit::<Rg>::with_assertion_degrees(
             vec![public(n / 2), public(n / 2)],
             vec![operand(Input, 0, 1), operand(Input, 1, 1)],
-            vec![node(
-                vec![monomial(term(1, 0, &[(0, 1)]), (n / 2) as i64), term(-1, 0, &[(1, 1)])],
-                k,
-                CircuitOutput::Zero,
-            )],
+            vec![
+                node(
+                    vec![monomial(term(1, 0, &[(0, 1)]), (n / 2) as i64), term(-1, 0, &[(1, 1)])],
+                    k,
+                    CircuitOutput::Zero,
+                ),
+                node(
+                    [1, -1].map(|sign| term(sign, 0, &[(0, 1); 2])).to_vec(),
+                    k,
+                    CircuitOutput::Zero,
+                ),
+            ],
             degrees.iter().copied(),
         )
     };
-    let ambient: Circuit<Rg> = assertion(&[(0, n)]);
+    let ambient: Circuit<Rg> = assertion(&[(0, n), (1, n)]);
     let b: Value<BE, Rg> = canon(
         &rotate_by(module, if standard { (n / 4) as i64 } else { 0 }, &a),
         &mut scratch,
@@ -4075,6 +4110,7 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
 
 /// Refusal of a column whose storage the backend checks: column 1 of a view of two columns on the storage of one.
 const PAST: &str = "column exceeds the backing buffer";
+const DEGREE: &str = "column degree outside module";
 
 /// `a` seen as two columns: its column 1 lies past its buffer.
 fn past<BE: TestBackend<Rg>, Rg: Ring>(a: &Value<BE, Rg>) -> VecZnxBackendRef<'_, BE, Rg> {
@@ -4105,7 +4141,6 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
 ) where
     Module<BE>: VHETestModule<BE, Rg> + ModuleNew<BE>,
 {
-    const DEGREE: &str = "column degree outside module";
     assert!(module.n() > BE::MIN_DEGREE);
     let small = Module::<BE>::new((module.n() / 2) as u64);
     // Verifier key columns must be checked even when the instance holds nothing.
@@ -4210,19 +4245,10 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
             assert_session_refusal(&mut session, DEGREE, |s| {
                 prover.vhe_session_feed_carry(&small, s, 0, &q, 0, r.as_ref().map(|r| (r, 0)))
             });
-            let (quotient, remainder) = carry(module, &chain, 0, 0, &values);
+            let quotient = carry(module, &chain, 0, 0, &values).0;
             assert_session_refusal(&mut session, DEGREE, |s| {
                 prover.vhe_session_feed_carry(&small, s, 0, &past::<BE, Rg>(&quotient), 1, r.as_ref().map(|r| (r, 0)))
             });
-            // A quotient past its buffer at a degree the smaller module serves, beside a remainder it does not.
-            if let Some(remainder) = &remainder {
-                let half =
-                    vec_znx_backend_ref::<BE, Rg>(&quotient).with_shape(VecZnxShape::new(quotient.n() / 2, 3, quotient.size()));
-                let remainder = vec_znx_backend_ref::<BE, Rg>(remainder);
-                assert_session_refusal(&mut session, DEGREE, |s| {
-                    prover.vhe_session_feed_carry(&small, s, 0, &half, 2, Some((&remainder, 0)))
-                });
-            }
             assert_eq!(session.pending_carries(), [0]);
         }
         Rounding::Values => {}
@@ -4301,6 +4327,91 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
         )
     });
     assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
+}
+
+/// Columns past half their radix: a constant holds any word, and a wire carries the exact limbs its source block wrote,
+/// whose bound sizes the quotient of the block that reads them.
+pub fn test_vhe_verify_wide_columns<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
+    module: &Module<BE>,
+    base2k: usize,
+    params: &P::Params,
+) where
+    Module<BE>: VHETestModule<BE, Rg>,
+{
+    let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
+    let public = value(module.n(), base2k, 1, CircuitValueKind::Public);
+    let scale: i64 = (1 << (base2k - 1)) + 1;
+    // y = scale * x limb by limb, beside a constant that is an integer, then canon(y * y) on one limb and on three, one
+    // more than the sum has.
+    let circuits = [
+        Circuit::<Rg>::new(
+            vec![public; 3],
+            vec![operand(Input, 0, 1), operand(Constant, 1, 1), operand(Output, 2, 1)],
+            vec![
+                node(vec![term(scale, 0, &[(0, 1)])], 0, CircuitOutput::Limbs(2)),
+                node(vec![term(1, 0, &[(1, 1)])], base2k, CircuitOutput::Zero),
+            ],
+        ),
+        Circuit::<Rg>::new(
+            vec![public, public, value(module.n(), base2k, 3, CircuitValueKind::Public)],
+            vec![operand(Input, 0, 1), operand(Output, 1, 1), operand(Output, 2, 1)],
+            [(1, 1), (2, 3)]
+                .map(|(out, size)| node(vec![term(1, 0, &[(0, 1); 2])], size * base2k, CircuitOutput::Value(out)))
+                .to_vec(),
+        ),
+    ];
+    let prover_circuits = circuits.each_ref().map(|circuit| prover.vhe_prover_circuit_prepare(circuit));
+    let verifier_circuits = circuits
+        .each_ref()
+        .map(|circuit| verifier.vhe_verifier_circuit_prepare(circuit));
+    let wire = CircuitWire {
+        block: 0,
+        from: 2,
+        to: 0,
+    };
+    let chain: CircuitChain<Rg> = CircuitChain::new(
+        circuits.into(),
+        vec![
+            CircuitChainBlock::new(0, vec![]).with_constants(vec![0]),
+            CircuitChainBlock::new(1, vec![wire]),
+        ],
+    );
+    let (widened, alone) = (chain.quotient(1, 0), chain.circuit(1).quotient(0));
+    assert!(widened.expect("a product").size > alone.expect("a product").size);
+
+    let column = |word: &dyn Fn(usize) -> i64| -> Value<BE, Rg> {
+        let mut host = download_vec_znx::<BE, Rg>(&vec_znx_alloc_zeroed::<BE, Rg>(module.n(), 1, 1));
+        host.at_mut(0, 0).iter_mut().enumerate().for_each(|(j, dst)| *dst = word(j));
+        upload_vec_znx::<BE, Rg>(&host)
+    };
+    let small = |j: usize| (j % 3) as i64 - 1;
+    let (x, y) = (column(&small), column(&|j| scale * small(j)));
+    let squares = [0, 1].map(|node| rounded(module, chain.circuit(1), node, from_ref(&y)));
+    let verdict = |constant: i64, moved: Option<usize>| -> Result<()> {
+        let constant = column(&|j| if j == 0 { constant } else { 0 });
+        let first: Assignment<BE, Rg> = Vec::from([&x, &constant, &y].map(|a| copy(module, a))).into();
+        let mut second: Assignment<BE, Rg> = Vec::from([&y, &squares[0], &squares[1]].map(|a| copy(module, a))).into();
+        if let Some(output) = moved {
+            nudge::<BE, Rg>(&mut second[output], 0, 1);
+        }
+        let blocks = [&first, &second];
+        let proof: Proof = prove(module, &prover, &prover_circuits.each_ref(), &chain, &blocks, &[], &[]);
+        verify(
+            module,
+            &verifier,
+            &verifier_circuits.each_ref(),
+            &chain,
+            &[&instance(module, &chain, 0, &first), &instance(module, &chain, 1, &second)],
+            &verifier_keys(module, &chain, &[&first]),
+            &[],
+            &proof,
+        )
+    };
+    assert_eq!(verdict(i64::MIN, None), Ok(()));
+    assert_eq!(verdict(i64::MIN + 1, None), Err(VHEError::Rejected));
+    for output in [1, 2] {
+        assert_eq!(verdict(i64::MIN, Some(output)), Err(VHEError::Rejected));
+    }
 }
 
 /// A public value the verifier holds is the one the session was fed: a verifier that holds another value, which
@@ -4472,12 +4583,6 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
         assert_session_refusal(&mut session, PAST, |s| {
             prover.vhe_session_feed_carry(module, s, node, &past::<BE, Rg>(&quotient), 1, held.as_ref().map(|r| (r, 0)))
         });
-        if let Some(remainder) = &remainder {
-            let quotient = vec_znx_backend_ref::<BE, Rg>(&quotient);
-            assert_session_refusal(&mut session, PAST, |s| {
-                prover.vhe_session_feed_carry(module, s, node, &quotient, 0, Some((&past::<BE, Rg>(remainder), 1)))
-            });
-        }
     }
     feed_from(&mut session, pt, pt, 0);
     assert_session_refusal(&mut session, ALREADY_HELD, |s| feed_from(s, pt, pt, 0));
@@ -4906,6 +5011,7 @@ where
 }
 
 /// Leading, reused and trailing empty blocks advance as soon as the sole shared column is fed.
+/// The opening of the anchored zero column must match its law and layout.
 pub fn test_vhe_session_open_empty_blocks<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     params: &P::Params,
@@ -4922,36 +5028,52 @@ pub fn test_vhe_session_open_empty_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let zero = vec_znx_alloc_zeroed::<BE, Rg>(module.n(), 1, 1);
     let col = vec_znx_backend_ref::<BE, _>(&zero);
-    let circuits = [CircuitValueKind::Anchored { anchor: 0, col: 0 }, CircuitValueKind::Public].map(assertion);
-    let (anchor, opening) = commit_view(&prover, module, &[circuits[1].values()[0].layout], &col, AnchorLaw::Canonical);
+    let circuits = [
+        assertion(CircuitValueKind::Anchored { anchor: 0, col: 0 }),
+        assertion(CircuitValueKind::Public),
+        Circuit::new(vec![], vec![], vec![]),
+    ];
+    let layout = circuits[0].values()[0].layout;
+    let commit_zero = |law, layout| commit_view(&prover, module, &[layout], &col, law);
+    let (anchor, opening) = commit_zero(AnchorLaw::Canonical, layout);
     let pc = circuits.each_ref().map(|c| prover.vhe_prover_circuit_prepare(c));
     let vc = circuits.each_ref().map(|c| verifier.vhe_verifier_circuit_prepare(c));
     let chain = CircuitChain::new(
         Vec::from(circuits),
-        [0, 1, 0, 1, 0]
-            .map(|i| CircuitChainBlock::new(i, vec![]).with_constants(vec![i]))
+        [0, 1, 2, 0, 1, 0]
+            .map(|i| CircuitChainBlock::new(i, vec![]).with_constants(if i == 2 { vec![] } else { vec![i] }))
             .to_vec(),
     );
     let pc = pc.each_ref();
-    let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&pc, &chain));
-    let mut session = prover.vhe_session_open(&pc, &chain, &[&anchor], &[&opening], &mut module.source(SEED_XR), &mut arena);
-    assert_eq!(session.block(), 1);
-    prover.vhe_session_feed(module, &mut session, 0, &col, 0);
-    assert_eq!(session.block(), 5);
-    let mut proof = Proof::default();
-    prover.vhe_session_finish(&mut proof, session);
-    let instances = from_fn::<_, 5, _>(|i| Instance::alloc(&chain, i));
-    verify(
-        module,
-        &verifier,
-        &vc.each_ref(),
-        &chain,
-        &instances.each_ref(),
-        &VerifierKeys::alloc(&chain),
-        &[&anchor],
-        &proof,
-    )
-    .unwrap();
+    let instances = from_fn::<_, 6, _>(|i| Instance::alloc(&chain, i));
+    let keys = VerifierKeys::alloc(&chain);
+    let verdict = |opening: &Opening<P>| {
+        let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&pc, &chain));
+        let mut session = prover.vhe_session_open(&pc, &chain, &[&anchor], &[opening], &mut module.source(SEED_XR), &mut arena);
+        assert_eq!(session.block(), 1);
+        prover.vhe_session_feed(module, &mut session, 0, &col, 0);
+        assert_eq!(session.block(), chain.blocks().len());
+        let mut proof = Proof::default();
+        prover.vhe_session_finish(&mut proof, session);
+        verify(
+            module,
+            &verifier,
+            &vc.each_ref(),
+            &chain,
+            &instances.each_ref(),
+            &keys,
+            &[&anchor],
+            &proof,
+        )
+    };
+    assert_eq!(verdict(&opening), Ok(()));
+    for (law, other) in [
+        (AnchorLaw::Secret(Distribution::ZERO), layout),
+        (AnchorLaw::Canonical, CircuitValueLayout { base2k: 7, ..layout }),
+    ] {
+        let (_, wrong) = commit_zero(law, other);
+        assert_eq!(verdict(&wrong), Err(VHEError::Rejected));
+    }
 }
 
 #[cfg(test)]

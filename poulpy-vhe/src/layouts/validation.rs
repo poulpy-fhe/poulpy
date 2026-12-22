@@ -199,10 +199,10 @@ pub fn assert_commit_operands<D: Data, W: ZnxWord, Rg: Ring>(
     );
 }
 
-/// Panics unless a session can be opened on `chain` with these circuits and anchors: the proof system is
-/// zero-knowledge when the chain has a secret input ([`ProverBackend::ZERO_KNOWLEDGE`]), `circuits` are the circuits
-/// of the chain, in order, and there is one anchor and one opening per anchor of the chain, the anchors of the
-/// prover's system, to the layouts of the operands they stand for and of the law of their role, in this order.
+/// Panics on the first failed check. The proof system must pass the [secret input check](ProverBackend::ZERO_KNOWLEDGE)
+/// for `chain`. Then `circuits` must match the circuits of the chain in order. There must be one anchor and one
+/// opening per anchor of the chain. Then each anchor, in chain order, must belong to the prover's system, then match
+/// the layouts and law of its operand.
 ///
 /// Every implementation of `vhe_session_open` calls it before its first write.
 pub fn assert_session_operands<P: ProverBackend, Rg: Ring>(

@@ -1,0 +1,23 @@
+[package]
+name = "poulpy-vhe-oracle"
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+readme = "README.md"
+description = "Transparent proof system for Poulpy correctness tests"
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+dashu-int = {workspace = true}
+poulpy-cpu-oracle = {workspace = true, features = ["enable-poseidon2"]}
+poulpy-hal = {workspace = true}
+poulpy-vhe = {workspace = true}
+
+[dev-dependencies]
+poulpy-vhe = {workspace = true, features = ["test-utils"]}
+poulpy-cpu-portable = {workspace = true, features = ["enable-poseidon2"]}
+
+[lib]
+doctest = false

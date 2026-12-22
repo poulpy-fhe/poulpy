@@ -660,8 +660,7 @@ impl<C: ChainCircuit> BlockChain<C> {
     /// # Panics
     ///
     /// If `block` is not a block of the chain.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub(crate) fn last_taken(&self, block: usize) -> Vec<Option<usize>> {
+    pub fn last_taken(&self, block: usize) -> Vec<Option<usize>> {
         let mut last: Vec<Option<usize>> = vec![None; self.circuit(block).values().len()];
         for (&value, &position) in &self.last[block] {
             last[value] = Some(position);

@@ -35,7 +35,8 @@ The [VHE operation map](../../poulpy-vhe/docs/vhe-contracts.md#operation-map) pa
 with each OEP family. Commitment, session feeding and verification are independent
 families for each arithmetic backend and ring. Derivation defaults to the selected feeds.
 The API contracts define the basis operations and each proof backend
-defines its own proof representation.
+defines its own proof representation. The transparent `poulpy-vhe-oracle` evaluates the
+statements directly for use in correctness tests.
 
 poulpy-hal has no reference layer. The contract blocks of `poulpy_hal::api`
 define its basis operations, poulpy-cpu-portable implements them and the

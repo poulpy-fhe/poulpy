@@ -472,7 +472,9 @@ pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
             }
             // The carry of the rounding of the sum, as the carrying normalization writes it beside the output.
             let accumulator: CircuitValueLayout = circuit.accumulator(node).expect("a node with a carry has a product");
-            let quotient: CircuitValueLayout = chain.quotient(block, node).expect("a node with a product has a quotient");
+            let quotient: CircuitValueLayout = chain
+                .quotient(block, node)
+                .expect("a node that rounds a product has a quotient");
             let rounded: CircuitValueLayout = rounded_layout(circuit, node, quotient);
             let sum: VecZnxBigBackendRef<'_, BE, Rg> = trace.sum(product).expect("the trace keeps sums");
             let (mut res, rest) = arena.borrow().take_vec_znx_scratch::<Rg>(rounded.n, 1, rounded.size);
@@ -612,7 +614,7 @@ mod tests {
         test_suite::{assert_refusal, poisoned_scratch, refusal},
     };
 
-    /// A proof system fed what `$rounding` names of each node with a product, whose sessions a test only books.
+    /// A proof system fed what `$rounding` names of each node that rounds a product, whose sessions a test only books.
     macro_rules! system {
         ($name:ident, $rounding:ident) => {
             struct $name;
@@ -673,7 +675,7 @@ mod tests {
         )
     }
 
-    /// `v2 = canon(v0 * v1)`: one node with a product.
+    /// `v2 = canon(v0 * v1)`: one node that rounds a product.
     fn product() -> Circuit {
         circuit(CircuitNode {
             terms: vec![term(1, &[0, 1])],

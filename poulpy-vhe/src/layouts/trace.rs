@@ -25,17 +25,17 @@ use crate::{
 /// [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) feeds: the computation runs once,
 /// writes its trace, and is proven from it then or later.
 ///
-/// A trace keeps, of each node of the circuit that has a product, what a [`Rounding`] names, chosen when it is
+/// A trace keeps, of each node of the circuit that rounds a product, what a [`Rounding`] names, chosen when it is
 /// allocated:
 ///
 /// - **Sums** ([`Rounding::Sum`]). Each rounded product has a wide column in a shared buffer.
 ///   With a replay plan the column has the exact degree, limb extent and signed offset of its numeric kernel.
 ///   The raw sum determines the output and carry at that offset.
-/// - **Carries** ([`Rounding::Carry`]). Per node that has a product, its quotient and, when its rounding drops
+/// - **Carries** ([`Rounding::Carry`]). Per node that rounds a product, its quotient and, when its rounding drops
 ///   bits, its remainder, at the layouts [`Self::quotient`] and [`Circuit::remainder`] give, all in one buffer,
 ///   and its output when that is an internal value. A few limbs per node where a sum is a wide word on every limb the product
 ///   reaches. It feeds a proof system that asks for carries, or for nothing.
-/// - **Values** ([`Rounding::Values`]). Per node that has a product and writes an internal value, that value. It
+/// - **Values** ([`Rounding::Values`]). Per node that rounds a product and writes an internal value, that value. It
 ///   feeds a proof system that asks for nothing of a rounding.
 ///
 /// and one seed per sampled value of the circuit, in the order of the values ([`Circuit::sampled`]).
@@ -65,9 +65,9 @@ pub struct Trace<BE: Backend, Rg: Ring = Standard> {
     /// Whether a run into the trace started and did not finish: its columns then mix two runs.
     interrupted: bool,
     sums: Option<Sums<BE>>,
-    /// Per node with a product, its quotient and its remainder: `None` unless the trace keeps carries.
+    /// Per node that rounds a product, its quotient and its remainder: `None` unless the trace keeps carries.
     carries: Option<Carries<BE>>,
-    /// Per node with a product, its output when the trace keeps it: empty when the trace keeps sums.
+    /// Per node that rounds a product, its output when the trace keeps it: empty when the trace keeps sums.
     outputs: Vec<ProductOutput<BE, Rg>>,
     pub(super) feeds: Arc<TraceFeeds<BE, Rg>>,
     seeds: Vec<PrivateSeed>,
@@ -172,7 +172,7 @@ impl<BE: Backend> Drop for CarryArena<BE> {
 /// rounding binds one buffer for both: on a device each buffer a launch binds has a cost of its own.
 struct Carries<BE: Backend> {
     buffer: ScratchOwned<BE>,
-    /// Per node with a product, where its carry is.
+    /// Per node that rounds a product, where its carry is.
     places: Vec<CarryPlace>,
 }
 
@@ -188,7 +188,10 @@ impl<BE: Backend> Carries<BE> {
     /// The quotient and the remainder of the `product`-th node, to read.
     #[allow(clippy::type_complexity)]
     fn columns<Rg: Ring>(&self, product: usize) -> (VecZnxBackendRef<'_, BE, Rg>, Option<VecZnxBackendRef<'_, BE, Rg>>) {
-        let place: &CarryPlace = self.places.get(product).expect("the trace has no such node with a product");
+        let place: &CarryPlace = self
+            .places
+            .get(product)
+            .expect("the trace has no such node that rounds a product");
         let column = |(offset, size): (usize, usize)| -> VecZnxBackendRef<'_, BE, Rg> {
             VecZnx::from_data(
                 BE::region(&self.buffer.data, offset, BE::vec_znx_bytes_of(place.n, 1, size)),
@@ -203,7 +206,10 @@ impl<BE: Backend> Carries<BE> {
     /// Disjoint mutable carry columns at the stored offset of this product.
     fn carry_mut<Rg: Ring>(&mut self, product: usize) -> RoundingCarry<'_, BE, Rg> {
         let bytes = |n: usize, size: usize| BE::vec_znx_bytes_of(n, 1, size);
-        let place = self.places.get(product).expect("the trace has no such node with a product");
+        let place = self
+            .places
+            .get(product)
+            .expect("the trace has no such node that rounds a product");
         let arena = self.buffer.arena().split_at(place.quotient.0).1;
         let (region, arena) = arena.take_region(bytes(place.n, place.quotient.1));
         let quotient: VecZnxBackendMut<'_, BE, Rg> = VecZnx::from_data(region, place.n, 1, place.quotient.1);
@@ -298,7 +304,7 @@ impl TraceLayout {
                 .map(|&node| {
                     let quotient = circuit
                         .quotient_with_widths(node, widths)
-                        .expect("a node with a product has a quotient");
+                        .expect("a node that rounds a product has a quotient");
                     CarryPlace {
                         n: quotient.n,
                         quotient: column(quotient),
@@ -612,7 +618,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     }
 
     /// The quotient layout of a product node, including incoming wire bounds for a chain block.
-    /// Returns `None` for a node without a product, independently of the witnesses kept by this trace.
+    /// Returns `None` for a node that rounds no product, independently of the witnesses kept by this trace.
     ///
     /// # Panics
     ///
@@ -695,7 +701,9 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         let spare = self.work.sum.first().expect("a sum was taken into the spare column");
         let sums = self.sums.as_mut().expect("a trace that keeps sums has them");
         // The identity automorphism writes a column from another whole, zero past its limbs.
-        let mut sum = sums.column_mut(product).expect("the trace has no such node with a product");
+        let mut sum = sums
+            .column_mut(product)
+            .expect("the trace has no such node that rounds a product");
         BE::vec_znx_big_automorphism(module, 1, &mut sum, 0, &spare.to_backend_ref(), 0);
     }
 
@@ -707,12 +715,12 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         Some((carries.carry_mut::<Rg>(product), scratch.borrow()))
     }
 
-    /// What the trace keeps of each node with a product.
+    /// What the trace keeps of each node that rounds a product.
     pub fn kept(&self) -> Rounding {
         self.kept
     }
 
-    /// The number of nodes with a product the trace was allocated for.
+    /// The number of nodes that round a product the trace was allocated for.
     pub fn products(&self) -> usize {
         match self.kept {
             Rounding::Sum => self.sums.as_ref().map_or(0, |sums| sums.places.len()),
@@ -748,11 +756,11 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
             .expect("the trace keeps sums")
             .places
             .get(product)
-            .expect("the trace has no such node with a product")
+            .expect("the trace has no such node that rounds a product")
             .offset
     }
 
-    /// The quotient of the `product`-th node with a product, and its remainder when its rounding drops bits, each
+    /// The quotient of the `product`-th node that rounds a product, and its remainder when its rounding drops bits, each
     /// column 0 of its vector: `None` for a trace that keeps no carries.
     ///
     /// # Panics
@@ -763,7 +771,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         self.carries.as_ref().map(|carries| carries.columns::<Rg>(product))
     }
 
-    /// The limbs of the quotient of the `product`-th node with a product and of its remainder, zero when its
+    /// The limbs of the quotient of the `product`-th node that rounds a product and of its remainder, zero when its
     /// rounding drops no bit: `None` for a trace that keeps no carries.
     ///
     /// # Panics
@@ -775,11 +783,11 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
             .as_ref()?
             .places
             .get(product)
-            .expect("the trace has no such node with a product");
+            .expect("the trace has no such node that rounds a product");
         Some((place.quotient.1, place.remainder.map_or(0, |(_, size)| size)))
     }
 
-    /// The carry of the `product`-th node with a product, as the columns the normalization that rounds it writes:
+    /// The carry of the `product`-th node that rounds a product, as the columns the normalization that rounds it writes:
     /// `None` for a trace that keeps no carries.
     ///
     /// # Panics
@@ -793,7 +801,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         matches!(self.outputs.get(product), Some(ProductOutput::Saved(_)))
     }
 
-    /// The output of the `product`-th node with a product, column 0 of its vector: `None` for a trace that keeps
+    /// The output of the `product`-th node that rounds a product, column 0 of its vector: `None` for a trace that keeps
     /// sums, and for a node whose output is no internal value.
     /// When replay also retains the value, this is the same column as [`Self::saved`].
     ///
@@ -804,7 +812,11 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         if self.kept == Rounding::Sum {
             return None;
         }
-        match self.outputs.get(product).expect("the trace has no such node with a product") {
+        match self
+            .outputs
+            .get(product)
+            .expect("the trace has no such node that rounds a product")
+        {
             ProductOutput::Absent => None,
             ProductOutput::Owned(output) => Some(vec_znx_backend_ref::<BE, Rg>(output)),
             ProductOutput::Saved(value) => self.saved(*value),
@@ -823,7 +835,7 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
         match self
             .outputs
             .get_mut(product)
-            .expect("the trace has no such node with a product")
+            .expect("the trace has no such node that rounds a product")
         {
             ProductOutput::Absent => None,
             ProductOutput::Owned(output) => Some(vec_znx_backend_mut::<BE, Rg>(output)),
@@ -1068,7 +1080,7 @@ mod tests {
     fn test_trace_index_refusals() {
         let c = circuit(true);
         let mut trace: Trace<Recording> = Trace::allocate_storage(&c, c.widths(), Rounding::Carry, None, &[]);
-        let message = "the trace has no such node with a product";
+        let message = "the trace has no such node that rounds a product";
         for i in [1, usize::MAX] {
             assert_refusal(message, || trace.carry(i));
             assert_refusal(message, || trace.carry_limbs(i));

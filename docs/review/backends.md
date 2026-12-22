@@ -1,6 +1,6 @@
 # Backend crates review rules
 
-Rules for the crates under `backends/`: the CPU crates, the oracle and the GPU crate.
+Rules for the crates under `backends/`: the CPU crates, the oracle, the GPU crate and the proof oracle.
 
 ## Every backend
 
@@ -27,6 +27,7 @@ Rules for the crates under `backends/`: the CPU crates, the oracle and the GPU c
 - **Portable defines the plumbing.** poulpy-cpu-portable depends on no other backend crate and alone defines the default traits, the binding and registration macros and the shared CPU test suites; a helper a second crate needs moves there. It chooses no algorithm by `cfg(target_feature)`.
 - **The oracle shares nothing.** The oracle depends on no other backend crate and derives every table and constant from its definition. Its bodies read as the contract's definition: plain serial loops, no SIMD, no fast path, no `unsafe`, only the required methods. Among the CPU crates it alone may heap-allocate temporaries. Its own tests check it against mathematics, never another backend.
 - **Rayon twins.** A twin is a retagged marker sharing its base's handle and storage, never a copy. It returns its base's exact words for every input, pool width and nesting depth, forwarding or parallelizing every method its base specializes. Kernels shared with the base are generic over the task executor.
+- **The proof oracle defines satisfaction.** poulpy-vhe-oracle is transparent and unpublished: its proofs hold in the clear every value the verifier lacks, and its verifier evaluates the circuit. It takes every ring operation and rounding from poulpy-cpu-oracle, and checks a claimed carry on exact integers with that crate's rounding and digits, since a sum can exceed the wide word. It reaches poulpy-vhe through its public items alone and registers its whole suite on both rings. Alone among proof backends it heap-allocates its temporaries and builds a module, in circuit preparation.
 - **SIMD crates.** An instruction-set crate refuses a misconfigured build at compile time, detects its extensions once in its module factory, and is an empty shell off target. Kernels use unaligned loads, and AVX-512 kernels fill 512-bit registers. A kernel's doc names the portable kernel it reproduces, which its test compares with.
 
 ## GPU

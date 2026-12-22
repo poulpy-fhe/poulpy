@@ -57,7 +57,7 @@ A node writing a value uses its output degree. An assertion uses its largest sou
 - `Digits` reads one factor at the output degree and radix. It writes digits of `k` bits as
   `vec_znx_gadget_decompose` lays them out, including when a digit spans a fraction of a limb.
 
-The sum a node with a product normalizes is its accumulator, of the layout `Circuit::accumulator` gives: limb `j`
+The sum a node that rounds a product normalizes is its accumulator, of the layout `Circuit::accumulator` gives: limb `j`
 weighs `2^(-base2k * (j + 1))` at the `base2k` of the values the node reads, and holds the terms that land on it,
 unreduced. It is what the arithmetic backend holds in a `VecZnxBig` before it normalizes.
 
@@ -159,29 +159,28 @@ coins constrain nothing.
 
 A proof is made by a `ProverSession`, opened on a chain, the prepared circuits of the chain, and the anchors and
 openings of its anchored operands. Opening runs `assert_session_operands`, then `ProofArena::assert_capacity`, before
-its first write. The former refuses a chain with a secret input on a proof system that is not zero-knowledge, and so
-does `ProverSession::from_data`, which builds every session. Only the circuits selected by blocks contribute inputs.
+its first write. Both `assert_session_operands` and `ProverSession::from_data`, which builds every session, enforce
+the [rule for secret inputs](#what-holds-across-proof-systems). Only the circuits selected by blocks contribute inputs.
 On refusal the constructor wipes the incoming backend state and leaves the caller's arena untouched.
 The session proves the blocks in order and waits only for
 what the block in progress lacks: its values, those the nodes write included, less the ones a wire brings from a block before,
 the anchored ones, and the columns of the public keys and constants the session already holds. An anchored value
 is never fed: the opening the session was opened with carries its columns. The computation runs once, on the
-arithmetic backend, and a proof system evaluates no circuit. `vhe_session_feed` gives the session one value, column
+arithmetic backend, and the prover session evaluates no circuit. `vhe_session_feed` gives the session one value, column
 `a_col` of a `VecZnx` of the arithmetic backend, in any order within the block, and `vhe_session_feed_sampled` a
 sampled value with the seed it was drawn from. `vhe_session_coins` states the tag and the seed of a block with
 coins once the session holds its private values, for the caller to draw the masks and the noise of the block
-from, and the proof holds the tag (`Proof::tags`, one per block with coins, in order). `ProverBackend::ROUNDING` says what a session also waits for of each
-node of the block that has a product: for `Rounding::Sum` its accumulator, which `vhe_session_feed_accumulator`
-gives it as a logical column of a `VecZnxBig`. Alternatively, `vhe_session_feed_accumulator_at`
+from, and the proof holds the tag (`Proof::tags`, one per block with coins, in order). `ProverBackend::ROUNDING` specifies
+the witness for each node that rounds a product. For `Rounding::Sum`, `vhe_session_feed_accumulator` supplies the
+accumulator as a logical column of a `VecZnxBig`. Alternatively, `vhe_session_feed_accumulator_at`
 takes a raw column and a signed binary offset. For radix width `b`, write `offset = q*b + r` with
 `0 <= r < b`. Logical limb `j` is raw limb `j + q` multiplied by `2^r`, with zeros outside the raw
-column. For `Rounding::Carry` its carry, which `vhe_session_feed_carry` gives it as
-a column of a `VecZnx` for the quotient and, when the rounding drops bits, one for the remainder; for
-`Rounding::Values` nothing. When the block lacks nothing it is complete: the prover proves it, absorbing the proof
+column. For `Rounding::Carry`, `vhe_session_feed_carry` supplies the carry as a column of a `VecZnx` for the quotient
+and, when the rounding drops bits, one for the remainder. For `Rounding::Values` the session waits for nothing more. When the block lacks nothing it is complete: the prover proves it, absorbing the proof
 of the blocks before, and the session waits for the values of the next. It may absorb that proof while it waits.
 `CircuitChain::live` names only the wire sources a later block still needs. A session must
 also retain shared public keys and constants for later uses, and account for anchored values
-from the openings. The session arena query covers any per-session copies of these columns.
+from the openings. The [working memory rules](#working-memory) cover per-session copies of these columns.
 `ProverSession::pending` names the values the session waits
 for, and `ProverSession::pending_accumulators` and `ProverSession::pending_carries` the nodes whose accumulator or
 carry it waits for. A column supplied through a window contributes only its visible coefficients and limbs,
@@ -206,13 +205,13 @@ the arena. A backend must independently establish storage validity before unsafe
 ## Traces
 
 A run of the computation a circuit states leaves a `Trace` beside its operands: one seed per sampled value, in the
-order of the values (`Circuit::sampled`), and of each node with a product, in the order of the nodes
+order of the values (`Circuit::sampled`), and of each node that rounds a product, in the order of the nodes
 (`Circuit::products`), what the `Rounding` it was allocated with names (`Trace::alloc(module, circuit, kept)`).
 
 A trace records whether the last run into it finished. Derivation refuses, before any write, a trace left by a run that
 unwound or by a replay refused once it started, and a run or a replay that finishes clears the refusal.
 
-| `kept` | Per node with a product | Feeds a session that waits for |
+| `kept` | Per node that rounds a product | Feeds a session that waits for |
 |---|---|---|
 | `Rounding::Sum` | its raw `VecZnxBig` column and signed offset | accumulators, carries or neither |
 | `Rounding::Carry` | its quotient and, when its rounding drops bits, its remainder, and its output when that is an internal value | carries or neither |
@@ -395,6 +394,9 @@ Arithmetic temporaries use `scratch` sized by `<op>_tmp_bytes`. Proof temporarie
 `ProofArena<P>` sized by `<op>_arena_bytes`. The caller supplies both, with the arena
 before scratch. Check the requested arena byte count independently of allocator padding
 and check the scratch bytes actually available. Verification sizes both from the verifier's own inputs.
+The session arena query includes every copy a session keeps: of opening data and of the shared keys and constants it
+retains for later blocks. Only a transparent test system may allocate proof
+temporaries and session copies on the heap outside the arena.
 
 The handles move the `Opening`, `Arena` and `Session` states of a proof system by value, and a move leaves at the old
 place a copy of the bytes a value holds inline, which no `Wipe` reaches. Such a state keeps its secret bytes behind an

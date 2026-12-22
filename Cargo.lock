@@ -3812,6 +3812,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "poulpy-vhe-oracle"
+version = "0.11.0"
+dependencies = [
+ "dashu-int",
+ "poulpy-cpu-oracle",
+ "poulpy-cpu-portable",
+ "poulpy-hal",
+ "poulpy-vhe",
+]
+
+[[package]]
 name = "powerfmt"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

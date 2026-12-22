@@ -9,7 +9,7 @@
 use std::cell::Cell;
 
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddNoise, VecZnxBigAlloc, VecZnxBigNormalize},
+    api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddNoise, VecZnxBigAlloc},
     layouts::{
         Backend, DataView, HostBytesBackend, Module, Ring, RoundingCarry, RoundingWitness, ScratchOwned, Standard, VecZnx,
         VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef, VecZnxBigToBackendMut, VecZnxBigToBackendRef, ZnxViewMut,
@@ -24,7 +24,7 @@ use poulpy_hal::{
 
 use super::{
     VHETestModule,
-    fixtures::{Assignment, Value, accumulator, carry, copy, fill_trace, hal_scratch, node, normalize, operand, term, value},
+    fixtures::{Assignment, Value, carry, copy, fill_trace, hal_scratch, node, normalize, operand, rounded, term, value},
     poisoned_scratch, refusal,
 };
 use crate::{
@@ -269,32 +269,6 @@ fn odd_word(j: usize) -> i64 {
 /// What a one-limb value of radix width 8 rounds to at precision 8: the centered low byte of its word.
 fn low_byte(word: i64) -> i64 {
     word as i8 as i64
-}
-
-/// The value node `node` of `circuit` writes on `values`: its accumulator, as the fixtures compute it, rounded at the
-/// precision of the node.
-fn rounded<B, Rg: Ring>(m: &Module<B>, circuit: &Circuit<Rg>, node: usize, values: &[Value<B, Rg>]) -> Value<B, Rg>
-where
-    B: TestBackend<Rg>,
-    Module<B>: VHETestModule<B, Rg>,
-{
-    let CircuitNode { k, out, .. } = &circuit.nodes()[node];
-    let layout = circuit.values()[out.value().expect("the node writes a value")].layout;
-    let sum = accumulator(m, circuit, node, values);
-    let mut res = vec_znx_alloc_zeroed::<B, Rg>(layout.n, 1, layout.size);
-    m.vec_znx_big_normalize(
-        &mut vec_znx_backend_mut::<B, Rg>(&mut res),
-        layout.base2k,
-        *k,
-        0,
-        0,
-        &sum.to_backend_ref(),
-        circuit.accumulator(node).expect("the node has an accumulator").base2k,
-        0,
-        None,
-        &mut hal_scratch::<B, Rg>(m).borrow(),
-    );
-    res
 }
 
 fn input_node(input: usize, k: usize, out: CircuitOutput) -> CircuitNode {

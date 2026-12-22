@@ -29,6 +29,7 @@ backends/
   poulpy-cpu-avx512        AVX-512 / IFMA backend
   poulpy-cpu-arm           NEON / ASIMD backend (AArch64)
   poulpy-gpu-portable      GPU backend (CUDA, HIP, Metal, Vulkan, WebGPU)
+  poulpy-vhe-oracle        transparent proof system for correctness tests
 tools/
   poulpy-bench             Criterion benchmark library
   poulpy-release-bench     release measurements for the published tables
@@ -52,10 +53,10 @@ Every layout takes its ring as a type parameter, `Standard` for `Z[X]/(X^N + 1)`
 A `Module<B>` pairs a ring degree `N` with a backend handle that carries any precomputed state such as DFT twiddle tables, for both rings, and it is the entry point for every operation.
 The operation traits are grouped by the type they act on: `vec_znx` for coefficient-domain arithmetic, `vec_znx_dft` for transform-domain arithmetic, `vec_znx_big` for the accumulator, `svp` for scalar-vector products, `vmp` for vector-matrix products, plus convolution and scratch management.
 
-### The backends
+### Arithmetic backends
 
-A backend supplies the actual low-level arithmetic behind the HAL: the Fourier or number-theoretic transform, the vector-matrix and scalar-vector products, and the coefficient-domain operations.
-Each backend crate exposes one or more zero-sized marker types that you pass as the `B` in `Module<B>`.
+An arithmetic backend implements the HAL transforms, vector-matrix and scalar-vector products, and coefficient-domain operations.
+Pass its marker type as the `B` in `Module<B>`.
 
 `poulpy-cpu-portable` is the portable backend.
 It implements the full HAL operation set in plain scalar Rust with no intrinsics and runs on any target.
@@ -63,7 +64,7 @@ It provides `FFT64Portable` and `NTT4x30Portable`.
 
 `poulpy-cpu-oracle` is the correctness oracle the other backends, the portable one included, are checked against.
 It implements only the required HAL operations, directly and with plain loops, inherits every optional one, and has no fast paths.
-It is a test dependency only and is not published.
+It serves tests only and is not published.
 
 `poulpy-cpu-avx`, `poulpy-cpu-avx512` and `poulpy-cpu-arm` do not reimplement the whole HAL.
 They hand-vectorize only the hot paths, the transform butterflies and the matrix-vector products, and delegate every other operation to the portable backend through shared macros.
@@ -143,6 +144,7 @@ A `Circuit` describes a computation as polynomial constraints. A `CircuitChain` 
 The `Capturing<B>` wrapper records values and rounding witnesses from HAL operations as they run.
 The [guide to verifiable homomorphic encryption](verifiable-encryption.md) walks through capture, proving and verification.
 Proof backends implement the [proof system contracts](../../poulpy-vhe/docs/vhe-contracts.md).
+For correctness tests, use [`poulpy-vhe-oracle`](../../backends/poulpy-vhe-oracle/README.md) with `Prover<VHEOracle>` and `Verifier<VHEOracle>`. Its proofs reveal private values.
 
 ### poulpy-blas
 
@@ -201,6 +203,7 @@ Run them with the matching features.
 cargo test -p poulpy-core
 cargo test -p poulpy-vhe
 cargo run -p poulpy-cpu-portable --features enable-vhe --example vhe_capture
+cargo test -p poulpy-vhe-oracle
 cargo test -p poulpy-cpu-portable --features enable-capture-tests --lib tests::vhe
 cargo test -p poulpy-cpu-oracle --features enable-capture-tests --lib tests::vhe
 cargo test -p poulpy-cpu-rayon --features enable-capture-tests --lib tests::vhe
@@ -212,8 +215,9 @@ cargo test -p poulpy-bin-fhe --features enable-bin-fhe
 
 The [capture example](verifiable-encryption.md#run-a-capture) uses the application API. The `tests::vhe` lines also enable `poulpy-vhe/test-utils` and run the shared capture suite.
 The AVX, AVX-512, NEON and GPU crates run it under the same `enable-capture-tests`, added to the feature that enables the backend.
+The `poulpy-vhe-oracle` tests exercise the shared proof and transfer suites.
 
-Each backend crate but the oracle builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
+Each arithmetic backend except `poulpy-cpu-oracle` builds its benchmark binaries from the runners of `poulpy-bench` (see [its README](../../tools/poulpy-bench/README.md)).
 The `full`, `standard` and `light` binaries take the features of every scheme they cover.
 
 ```sh
