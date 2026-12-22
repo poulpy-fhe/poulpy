@@ -18,7 +18,7 @@
 //! reference normalizes, limb for limb.
 //!
 //! What `body` and `m[j]` are is what the reference computes before the product, each step one node writing internal
-//! values. A run skips a step that would change no digit, and its value is then the one the step reads:
+//! values:
 //!
 //! ```text
 //! conv[c]   = canon(a[c])                      at the radix of the key, 0 <= c <= r_in
@@ -26,9 +26,10 @@
 //! digits[j] = the digits of k_digit bits of mask column j, as vec_znx_gadget_decompose lays them out
 //! ```
 //!
-//! - `conv` and `low` exist when the input is at another radix than the key, or the key has a row offset
-//!   `k_offset`: the input is rebuilt at the radix of the key, and its body lowered by the offset. `body` is then
-//!   `low`, and `b` otherwise, which is then canonical and at the radix of the key;
+//! - `conv` exists when the input is at another radix than the key, or the key has a row offset `k_offset`: the
+//!   input is rebuilt at the radix of the key;
+//! - `low` exists when the body rebuilt is lowered by an offset, or has limbs under those of the accumulator. `body`
+//!   is then `low`. It is `conv[0]` when `conv` alone exists, and `b` otherwise, canonical and at the radix of the key;
 //! - `digits` exist when a digit is not whole limbs: `m[j]` is then `digits[j]`, the digits of the mask column, of
 //!   `conv` when it exists, on the limbs its precision covers. `m[j]` is that mask column otherwise.
 //!
@@ -52,8 +53,8 @@ use crate::{
 };
 use poulpy_hal::layouts::Ring;
 
-/// The values and the nodes of [`glwe_keyswitch_circuit`]: the input, its body first, the input rebuilt and its
-/// body lowered when they exist, the digits when they exist, the key as it is stored, row by row then ciphertext
+/// The values and the nodes of [`glwe_keyswitch_circuit`]: the input, its body first, the input rebuilt when it
+/// exists, its body lowered when it exists, the digits when they exist, the key as it is stored, row by row then ciphertext
 /// by ciphertext, then the output, its body first. A node per internal value, in that order, then one per column of
 /// the output.
 struct KeyswitchValues {
@@ -63,21 +64,33 @@ struct KeyswitchValues {
     rows: usize,
     /// Stored rows per digit read.
     stride: usize,
-    /// Whether the input is rebuilt at the radix of the key and its body lowered.
+    /// Whether the input is rebuilt at the radix of the key.
     converts: bool,
+    /// Whether the body of the rebuilt input is lowered or rounded onto the limbs of the accumulator.
+    lowers: bool,
     /// Whether the mask is laid out in digits that are not whole limbs.
     decomposes: bool,
 }
 
 impl KeyswitchValues {
-    /// Of the key switch of an input of layout `a_infos` under a key stored at `key_infos` and read at `view`.
-    fn of<A: GLWEInfos, K: GGLWEInfos>(a_infos: &A, key_infos: &K, view: &GGLWELayout) -> Self {
+    /// Of the key switch of an input of layout `a_infos`, of `a_size` limbs at the radix of the key, under a key stored
+    /// at `key_infos` and read at `view`, whose accumulator has `output_size` limbs.
+    fn of<A: GLWEInfos, K: GGLWEInfos>(
+        a_infos: &A,
+        key_infos: &K,
+        view: &GGLWELayout,
+        a_size: usize,
+        output_size: usize,
+    ) -> Self {
+        let offset = view.k_offset.as_usize() != 0;
+        let converts = a_infos.base2k() != view.base2k || offset;
         Self {
             rank_in: key_infos.rank_in().into(),
             rank_out: key_infos.rank_out().into(),
             rows: key_infos.dnum().into(),
             stride: view.stride,
-            converts: a_infos.base2k() != view.base2k || view.k_offset.as_usize() != 0,
+            converts,
+            lowers: converts && (offset || a_size > output_size),
             decomposes: !view.digits_aligned(),
         }
     }
@@ -117,7 +130,7 @@ impl KeyswitchValues {
 
     /// The node that writes the digits of mask column `col`.
     const fn digits_node(&self, col: usize) -> usize {
-        (if self.converts { self.rank_in + 2 } else { 0 }) + col
+        (if self.converts { self.rank_in + 1 } else { 0 }) + self.lowers as usize + col
     }
 
     /// The node that writes column `col` of the output.
@@ -171,8 +184,6 @@ pub fn glwe_keyswitch_circuit<Rg: Ring, R: GLWEInfos, A: GLWEInfos, K: GGLWEInfo
     let view: GGLWELayout = read_at(key_infos, k_digit);
     assert_key_covers("glwe_keyswitch_circuit", a_infos.k(), &view);
 
-    let values: KeyswitchValues = KeyswitchValues::of(a_infos, key_infos, &view);
-    let (rank_in, rank_out): (usize, usize) = (values.rank_in, values.rank_out);
     let (n, base2k, dsize): (usize, usize, usize) = (view.n.into(), view.base2k.into(), view.dsize().into());
     let (a_k, key_size): (usize, usize) = (a_infos.k().into(), view.max_size());
     // The limbs of the input its precision covers at the radix of the key, then those of the gadget operand.
@@ -182,6 +193,8 @@ pub fn glwe_keyswitch_circuit<Rg: Ring, R: GLWEInfos, A: GLWEInfos, K: GGLWEInfo
     // The accumulator of the gadget product has `output_size` limbs. A digit past the lowest computes fewer of
     // them, and none past the limbs of the key.
     let output_size: usize = gglwe_product_output_size(res_infos, a_infos, &view);
+    let values: KeyswitchValues = KeyswitchValues::of(a_infos, key_infos, &view, a_size, output_size);
+    let (rank_in, rank_out): (usize, usize) = (values.rank_in, values.rank_out);
     let product_limbs: usize = gglwe_product_limbs(&view, 1);
     let key_limbs = |skip: usize| -> usize {
         gglwe_product_digit_output_size(output_size, key_size, dsize, skip, product_limbs).min(key_size.saturating_sub(skip))
@@ -204,7 +217,7 @@ pub fn glwe_keyswitch_circuit<Rg: Ring, R: GLWEInfos, A: GLWEInfos, K: GGLWEInfo
     let circuit_values: Vec<CircuitValue> = (0..=rank_in)
         .map(|_| value(a_infos.base2k().into(), a_infos.max_size(), CircuitValueKind::Public))
         .chain(internal(if values.converts { rank_in + 1 } else { 0 }, a_size))
-        .chain(internal(usize::from(values.converts), output_size))
+        .chain(internal(usize::from(values.lowers), output_size))
         .chain(internal(if values.decomposes { rank_in } else { 0 }, operand_size))
         .chain(key_layouts.into_iter().enumerate().map(key))
         .chain((0..=rank_out).map(|_| value(res_infos.base2k().into(), res_infos.max_size(), CircuitValueKind::Public)))
@@ -254,9 +267,10 @@ pub fn glwe_keyswitch_circuit<Rg: Ring, R: GLWEInfos, A: GLWEInfos, K: GGLWEInfo
         let mut terms: Vec<CircuitTerm> = Vec::new();
         // The body is added back on the limbs the accumulator has.
         if col_out == 0 {
-            let body: CircuitFactor = match values.converts {
-                true => CircuitFactor::new(values.lowered()),
-                false => CircuitFactor::new(values.input(0)).limbs(0, a_size.min(output_size)),
+            let body: CircuitFactor = match (values.lowers, values.converts) {
+                (true, _) => CircuitFactor::new(values.lowered()),
+                (_, true) => source(0),
+                _ => CircuitFactor::new(values.input(0)).limbs(0, a_size.min(output_size)),
             };
             terms.push(term(0, vec![body]));
         }
@@ -285,7 +299,7 @@ pub fn glwe_keyswitch_circuit<Rg: Ring, R: GLWEInfos, A: GLWEInfos, K: GGLWEInfo
     };
     let nodes: Vec<CircuitNode> = (0..if values.converts { rank_in + 1 } else { 0 })
         .map(rebuilt)
-        .chain(values.converts.then_some(lowered))
+        .chain(values.lowers.then_some(lowered))
         .chain((0..if values.decomposes { rank_in } else { 0 }).map(digits))
         .chain((0..=rank_out).map(output))
         .collect();
