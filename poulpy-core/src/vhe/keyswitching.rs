@@ -147,8 +147,8 @@ fn read_at<K: GGLWEInfos>(key_infos: &K, k_digit: TorusPrecision) -> GGLWELayout
 /// is the key as it is stored either way, so one anchor serves every width the key is read at. With `key_anchored`
 /// the key is the one anchor of the circuit, and the verifier holds its columns otherwise.
 ///
-/// The input is canonical, whatever its radix, as a public value no node writes: a session and an instance refuse
-/// another. A key switch takes a lazy input too, but its run cannot be proven.
+/// The input is canonical, whatever its radix, as a public value no node writes: a session and the
+/// bindings of a verifier refuse another. A key switch takes a lazy input too, but its run cannot be proven.
 ///
 /// # Panics
 ///

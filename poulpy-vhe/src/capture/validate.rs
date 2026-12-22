@@ -3,7 +3,7 @@
 use super::{ChainReplayPlan, ReplayEvent, ReplayPlan};
 use crate::capture::{ColumnEvent, ColumnMap, RoundingShape};
 use crate::derived::can_derive;
-use crate::layouts::{ByRing, Circuit, CircuitOperandRole, CircuitOutput, CircuitValueKind, MixedChain, Rounding};
+use crate::layouts::{ByRing, Circuit, CircuitChain, CircuitOperandRole, CircuitOutput, CircuitValueKind, Rounding};
 use poulpy_hal::layouts::{EncodedRole, MAX_RING_DEGREE, Ring};
 use std::{collections::BTreeSet, fmt, mem::replace, panic::panic_any};
 
@@ -19,6 +19,10 @@ pub struct ReplayPlanError {
 impl ReplayPlanError {
     pub(super) fn invalid_block() -> Self {
         Self::for_value(None, "unknown replay block")
+    }
+
+    pub(super) fn invalid_ring() -> Self {
+        Self::for_value(None, "the replay block is of another ring")
     }
 
     fn at_event(index: usize, event: &ReplayEvent, message: &'static str) -> Self {
@@ -499,7 +503,7 @@ impl ChainReplayPlan {
     /// Resolve aliases before running an encoder or allocating a replay trace.
     pub(crate) fn valid_declarations(
         &self,
-        chain: &MixedChain,
+        chain: &CircuitChain,
         slots: &[Vec<Option<usize>>],
         declared: &mut [bool],
         max_degree: usize,
@@ -521,7 +525,7 @@ impl ChainReplayPlan {
             })
     }
 
-    pub(crate) fn validate(&self, chain: &MixedChain, kept: Rounding, manual: Option<&[&[usize]]>) {
+    pub(crate) fn validate(&self, chain: &CircuitChain, kept: Rounding, manual: Option<&[&[usize]]>) {
         assert!(
             manual.is_none_or(|lists| lists.len() == self.plans.len()),
             "wrong manual replay block count"

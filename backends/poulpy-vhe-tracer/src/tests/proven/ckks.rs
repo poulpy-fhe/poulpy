@@ -673,7 +673,7 @@ macro_rules! check_encryption {
             let start = traced.operands.iter().find(|op| op.role == role).unwrap().start;
             let flip = |words: &mut [i64]| words[0] ^= 1;
             change_binding(&m, &mut bindings, traced.locations[start], flip);
-            let verdict = prove_mixed::<Values>(&m, &traces, &bindings, secret.as_ref(), &[]);
+            let verdict = prove_chain::<Values>(&m, &traces, &bindings, secret.as_ref(), &[]);
             assert_eq!(verdict, Err(VHEError::Rejected));
             change_binding(&m, &mut bindings, traced.locations[start], flip);
         }

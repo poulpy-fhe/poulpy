@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// A verification failure or an invalid mixed-ring replay binding.
+/// A verification failure or an invalid binding of a chain.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VHEError {
@@ -34,5 +34,5 @@ impl fmt::Display for VHEError {
 
 impl std::error::Error for VHEError {}
 
-/// Result of verification or mixed replay setup.
+/// Result of a verification or of its setup.
 pub type Result<T> = std::result::Result<T, VHEError>;

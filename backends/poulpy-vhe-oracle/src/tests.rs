@@ -23,6 +23,15 @@ macro_rules! oracle_test_suite {
                 base2k = $base2k,
             );
 
+            poulpy_vhe::vhe_backend_rings_test_suite!(
+                mod both_rings,
+                prover = crate::VHEOracle<$rounding>,
+                params = (),
+                backend = $backend,
+                n = $n,
+                base2k = $base2k,
+            );
+
             poulpy_core::core_vhe_test_suite!(
                 mod core_standard,
                 prover = crate::VHEOracle<$rounding>,

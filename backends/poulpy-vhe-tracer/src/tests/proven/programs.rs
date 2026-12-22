@@ -824,7 +824,7 @@ fn prove<W: OracleRounding>(
     if let Some(output) = output {
         change_binding(m, &mut bindings, trace.locations[output], |words| words[1] ^= 1);
         assert_eq!(
-            prove_mixed::<W>(m, &traces, &bindings, witness.as_ref(), &[]),
+            prove_chain::<W>(m, &traces, &bindings, witness.as_ref(), &[]),
             Err(VHEError::Rejected)
         );
     }

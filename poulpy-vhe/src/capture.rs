@@ -145,10 +145,10 @@ impl ReplayPlan {
     ///
     /// # Errors
     ///
-    /// Returns a setup error for an unknown block or an invalid plan for its circuit.
+    /// Returns a setup error for an unknown block, a block of another ring or an invalid plan for its circuit.
     pub fn prepare_for_block<Rg: Ring>(
         self,
-        chain: &CircuitChain<Rg>,
+        chain: &CircuitChain,
         block: usize,
         kept: Rounding,
         manual: &[usize],
@@ -156,7 +156,8 @@ impl ReplayPlan {
         if block >= chain.blocks().len() {
             return Err(ReplayPlanError::invalid_block());
         }
-        self.prepare_with_widths(chain.circuit(block), chain.widths(block), kept, manual)
+        let circuit = chain.circuit(block).typed().ok_or_else(ReplayPlanError::invalid_ring)?;
+        self.prepare_with_widths(circuit, chain.widths(block), kept, manual)
     }
 
     fn prepare_with_widths<Rg: Ring>(

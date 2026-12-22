@@ -20,8 +20,8 @@ use poulpy_vhe::{
     capture::{Capturing, trace_run},
     error::{Result, VHEError},
     layouts::{
-        Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, Instance, Opening, Proof, ProofArena,
-        Prover, ProverSession, Trace, Verifier, VerifierKeys,
+        Anchor, AnchorLaw, ByRing, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, Opening, Proof,
+        ProofArena, Prover, ProverSession, Trace, Verifier,
     },
     oep::{
         VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHESessionFeedImpl, VHESessionImpl, VHEVerifyImpl,
@@ -41,12 +41,12 @@ use crate::{
         prepared::{GGLWEPreparedToBackendRef, GLWESecretPrepared, GLWESecretPreparedToBackendRef},
     },
     test_suite::{
-        capture::{Column, Ct, bytes, cases, layouts, operands},
+        capture::{Ct, cases, layouts, operands},
         refusal::assert_refusal,
         with_scratch,
     },
     vhe::{
-        GGLWECommit, GGLWECommitSize, GGLWESessionFeed, GGLWEVerifierKey, GLWEInstance, GLWESessionFeed, gglwe_circuit_layouts,
+        GGLWEBind, GGLWECommit, GGLWECommitSize, GGLWESessionFeed, GLWEBind, GLWESessionFeed, gglwe_circuit_layouts,
         glwe_automorphism_key_encrypt_sk_circuit, glwe_encrypt_sk_circuit, glwe_keyswitch_circuit,
         glwe_switching_key_encrypt_sk_circuit, glwe_tensor_key_encrypt_sk_circuit,
     },
@@ -58,23 +58,23 @@ type Key<BE, Rg> = GGLWE<<BE as Backend>::OwnedBuf, i64, Rg>;
 /// A proof system that proves the operations of the crate on the values of `BE` on the ring `Rg`.
 pub trait CoreTestProver<BE: Backend, Rg: Ring>:
     VHEHandleImpl
-    + VHECircuitPrepareImpl<Rg>
-    + VHESessionImpl<Rg>
+    + VHECircuitPrepareImpl
+    + VHESessionImpl
     + VHECommitSizeImpl<BE>
     + VHECommitImpl<BE, Rg>
     + VHESessionFeedImpl<BE, Rg>
-    + VHEVerifyImpl<BE, Rg>
+    + VHEVerifyImpl<BE>
 {
 }
 
 impl<P, BE: Backend, Rg: Ring> CoreTestProver<BE, Rg> for P where
     P: VHEHandleImpl
-        + VHECircuitPrepareImpl<Rg>
-        + VHESessionImpl<Rg>
+        + VHECircuitPrepareImpl
+        + VHESessionImpl
         + VHECommitSizeImpl<BE>
         + VHECommitImpl<BE, Rg>
         + VHESessionFeedImpl<BE, Rg>
-        + VHEVerifyImpl<BE, Rg>
+        + VHEVerifyImpl<BE>
 {
 }
 
@@ -90,8 +90,8 @@ fn verdict<'r, P: CoreTestProver<BE, Rg>, BE: CaptureBase<Rg>, Rg: Ring>(
     secrets: &[&Secret<BE, Rg>],
     key: Option<&Key<BE, Rg>>,
     read: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'r, BE, Rg>, usize)>,
-    feed: &dyn Fn(&Prover<P>, &mut ProverSession<'_, P, Rg>),
-    hold: &dyn Fn(&mut Instance<BE, Rg>, &mut VerifierKeys<BE, Rg>),
+    feed: &dyn Fn(&Prover<P>, &mut ProverSession<'_, P>),
+    hold: &dyn Fn(&mut ChainBindings<'_, BE>),
 ) -> Result<()> {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let mut anchors: Vec<Anchor> = Vec::new();
@@ -142,7 +142,7 @@ fn verdict<'r, P: CoreTestProver<BE, Rg>, BE: CaptureBase<Rg>, Rg: Ring>(
     let anchors: Vec<&Anchor> = anchors.iter().collect();
     let openings: Vec<&Opening<P>> = openings.iter().collect();
 
-    let chain: CircuitChain<Rg> = CircuitChain::new(
+    let chain: CircuitChain = CircuitChain::new(
         vec![circuit.clone()],
         vec![CircuitChainBlock::in_order(0, circuit, Vec::new())],
     );
@@ -164,24 +164,13 @@ fn verdict<'r, P: CoreTestProver<BE, Rg>, BE: CaptureBase<Rg>, Rg: Ring>(
     let mut proof = Proof::default();
     prover.vhe_session_finish(&mut proof, session);
 
-    let mut instance: Instance<BE, Rg> = Instance::alloc(&chain, 0);
-    let mut keys: VerifierKeys<BE, Rg> = VerifierKeys::alloc(&chain);
-    hold(&mut instance, &mut keys);
+    let mut bindings = ChainBindings::alloc(&chain);
+    hold(&mut bindings);
     let prepared = verifier.vhe_verifier_circuit_prepare(circuit);
     let circuits = [&prepared];
     let mut arena: ProofArena<P> = ProofArena::alloc(verifier.vhe_verify_arena_bytes(module, &circuits, &chain));
     with_scratch::<BE, _>(verifier.vhe_verify_tmp_bytes(module, &circuits, &chain), |scratch| {
-        verifier.vhe_verify(
-            module,
-            &circuits,
-            &chain,
-            &[&instance],
-            &keys,
-            &anchors,
-            &proof,
-            &mut arena,
-            scratch,
-        )
+        verifier.vhe_verify(module, &circuits, &bindings, &anchors, &proof, &mut arena, scratch)
     })
 }
 
@@ -309,11 +298,11 @@ pub fn test_glwe_encrypt_sk_proven<P: CoreTestProver<BE, Rg>, BE, Rg: Ring>(
                             prover.vhe_session_feed(module, session, plaintext, &pt, 0);
                             prover.glwe_session_feed(module, session, CircuitOperandRole::Output, 0, ct);
                         },
-                        &|instance, _| {
+                        &|bindings| {
                             if bound.is_none() {
-                                module.glwe_instance(instance, CircuitOperandRole::Plaintext, 0, &pt);
+                                module.glwe_bind(bindings, 0, CircuitOperandRole::Plaintext, 0, &pt);
                             }
-                            module.glwe_instance(instance, CircuitOperandRole::Output, 0, ct);
+                            module.glwe_bind(bindings, 0, CircuitOperandRole::Output, 0, ct);
                         },
                     )
                 });
@@ -374,10 +363,10 @@ fn assert_key_verdicts<P: CoreTestProver<BE, Rg>, BE: CaptureBase<Rg>, Rg: Ring>
                     prover.vhe_session_feed(module, session, value, entry, col)
                 })
             },
-            &|instance, _| {
+            &|bindings| {
                 each(key, &mut |value, entry, col| {
-                    let mut held = vec_znx_backend_mut::<BE, Rg>(instance.at_mut(value));
-                    BE::vec_znx_copy(module, &mut held, 0, entry, col)
+                    let written = bindings.write(module, 0, value, key.base2k().into(), entry, col);
+                    assert_eq!(written, Ok(()))
                 })
             },
         )
@@ -576,12 +565,12 @@ where
                         }
                         prover.glwe_session_feed(module, session, CircuitOperandRole::Output, 0, res);
                     },
-                    &|instance, keys| {
-                        module.glwe_instance(instance, CircuitOperandRole::Input, 0, &a);
+                    &|bindings| {
+                        module.glwe_bind(bindings, 0, CircuitOperandRole::Input, 0, &a);
                         if !anchored {
-                            module.gglwe_verifier_key(keys, 0, &key);
+                            module.gglwe_bind(bindings, 0, &key);
                         }
-                        module.glwe_instance(instance, CircuitOperandRole::Output, 0, res);
+                        module.glwe_bind(bindings, 0, CircuitOperandRole::Output, 0, res);
                     },
                 )
             });
@@ -590,8 +579,8 @@ where
 }
 
 /// What the operands of a proof refuse on the key switch of
-/// [`test_glwe_keyswitch_proven`], before any write: the session still waits for what it waited for, the instance and
-/// the keys hold what they held, and the proof is accepted.
+/// [`test_glwe_keyswitch_proven`], before any write: the session still waits for what it waited for, the bindings
+/// hold what they held, and the proof is accepted.
 pub fn test_core_operands_refused<P: CoreTestProver<BE, Rg>, BE, Rg: Ring>(module: &Module<BE>, base2k: usize, params: &P::Params)
 where
     BE: CaptureBase<Rg>,
@@ -632,9 +621,8 @@ where
         None,
         &|value| (value <= a_infos.rank.as_usize()).then(|| (vec_znx_backend_ref::<BE, Rg>(a.data()), value)),
         &|prover, session| {
-            let mut refuse = |message: &str, feed: &dyn Fn(&mut ProverSession<'_, P, Rg>)| {
-                let state =
-                    |s: &ProverSession<'_, P, Rg>| (s.block(), s.pending(), s.pending_accumulators(), s.pending_carries());
+            let mut refuse = |message: &str, feed: &dyn Fn(&mut ProverSession<'_, P>)| {
+                let state = |s: &ProverSession<'_, P>| (s.block(), s.pending(), s.pending_accumulators(), s.pending_carries());
                 assert_refusal(message, session, |s| state(s), |s| feed(s));
             };
             for (role, index, ct) in [
@@ -657,31 +645,31 @@ where
             prover.glwe_session_feed(module, session, CircuitOperandRole::Input, 0, &a);
             prover.glwe_session_feed(module, session, CircuitOperandRole::Output, 0, &res);
         },
-        &|instance, keys| {
-            let bytes = |columns: &[Column<BE, Rg>]| -> Vec<Vec<u8>> { columns.iter().map(bytes::<BE, Rg>).collect() };
-            module.glwe_instance(instance, CircuitOperandRole::Input, 0, &a);
-            module.glwe_instance(instance, CircuitOperandRole::Output, 0, &res);
-            module.gglwe_verifier_key(keys, 0, &key);
-            for (message, ct) in [
-                (
-                    "the instance does not hold this operand at the layout of this ciphertext",
-                    &wide,
-                ),
-                ("a ciphertext the circuit reads as it is held is not canonical", &lazy),
-            ] {
-                assert_refusal(
-                    message,
-                    instance,
-                    |instance| bytes(instance.input(0)),
-                    |instance| module.glwe_instance(instance, CircuitOperandRole::Input, 0, ct),
-                );
-            }
-            assert_refusal(
-                "the verifier keys do not hold this evaluation key",
-                keys,
-                |keys| bytes(keys.key(0)),
-                |keys| module.gglwe_verifier_key(keys, 0, &wide_key),
-            );
+        &|bindings| {
+            module.glwe_bind(bindings, 0, CircuitOperandRole::Input, 0, &a);
+            module.glwe_bind(bindings, 0, CircuitOperandRole::Output, 0, &res);
+            module.gglwe_bind(bindings, 0, &key);
+            let mut refuse = |message: &str, bind: &dyn Fn(&mut ChainBindings<'_, BE>)| {
+                let held = |bindings: &ChainBindings<'_, BE>| -> Vec<Vec<u8>> {
+                    let columns = (0..circuit.values().len()).filter_map(|value| bindings.get(0, value));
+                    columns
+                        .map(|column| match column {
+                            ByRing::Standard(a) => BE::to_host_bytes(a.data()),
+                            ByRing::Invariant(a) => BE::to_host_bytes(a.data()),
+                        })
+                        .collect()
+                };
+                assert_refusal(message, bindings, |bindings| held(bindings), |bindings| bind(bindings));
+            };
+            const OPERAND: &str = "the bindings do not hold this operand at the layout of this ciphertext";
+            refuse(OPERAND, &|b| module.glwe_bind(b, 0, CircuitOperandRole::Input, 0, &wide));
+            refuse(OPERAND, &|b| module.glwe_bind(b, 0, CircuitOperandRole::Input, 1, &a));
+            refuse("a ciphertext the circuit reads as it is held is not canonical", &|b| {
+                module.glwe_bind(b, 0, CircuitOperandRole::Input, 0, &lazy)
+            });
+            const KEY: &str = "the bindings do not hold this evaluation key";
+            refuse(KEY, &|b| module.gglwe_bind(b, 0, &wide_key));
+            refuse(KEY, &|b| module.gglwe_bind(b, 1, &key));
         },
     );
     assert!(accepted.is_ok(), "the proof of the run is refused, {accepted:?}");

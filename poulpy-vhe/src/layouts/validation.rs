@@ -3,8 +3,8 @@ use std::panic::panic_any;
 use poulpy_hal::{
     api::ScratchArenaTakeVecZnx,
     layouts::{
-        Backend, Data, Module, Ring, ScratchArena, VecZnx, VecZnxShape, VecZnxToBackendMut, VecZnxToBackendRef, ZnxWord,
-        vec_znx_backend_ref,
+        Backend, ConjugateInvariant, Data, Module, Ring, ScratchArena, Standard, VecZnx, VecZnxShape, VecZnxToBackendMut,
+        VecZnxToBackendRef, ZnxWord,
     },
     oep::HalVecZnxImpl,
     sampling::Distribution,
@@ -14,9 +14,8 @@ use poulpy_hal::{
 use crate::{
     error::{Result, VHEError},
     layouts::{
-        Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainOperand, CircuitOperandRole, CircuitValueLayout, Claim, Digest,
-        Instance, Opening, Proof, ProverBackend, ProverCircuitPrepared, VerifierCircuitPrepared, VerifierKeys,
-        assert_zero_knowledge,
+        Anchor, AnchorLaw, ByRing, ChainBindings, CircuitChain, CircuitChainOperand, CircuitOperandRole, CircuitValueLayout,
+        Claim, Digest, Opening, Proof, ProverBackend, ProverCircuitPrepared, VerifierCircuitPrepared, assert_zero_knowledge,
     },
 };
 
@@ -63,7 +62,7 @@ fn anchor_fits(anchor: &Anchor, operand: &CircuitChainOperand) -> bool {
 
 /// Panics unless each anchor of `anchors` is of the proof system `P` and stands for the anchored operand of `chain`
 /// at its place, in this order.
-fn assert_anchors_fit<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>, anchors: &[&Anchor]) {
+fn assert_anchors_fit<P: ProverBackend>(chain: &CircuitChain, anchors: &[&Anchor]) {
     for (anchor, operand) in anchors.iter().zip(chain.anchors()) {
         assert!(anchor.system() == P::WIRE_TAG, "an anchor is of another proof system");
         assert!(
@@ -76,14 +75,14 @@ fn assert_anchors_fit<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>, anch
 /// Panics unless `anchors` are one per anchor of `chain`, in its order, each of the proof system `P`, to the layouts
 /// of the operand it stands for and of the law of its role, in this order.
 ///
-/// Every implementation of `vhe_verify` calls it after [`assert_instances`]: the anchors are the verifier's own
+/// Every implementation of `vhe_verify` calls it after [`assert_verifier_circuits`]: the anchors are the verifier's own
 /// input, refused before any byte of the proof is read, whatever the proof.
-pub fn assert_verifier_anchors<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>, anchors: &[&Anchor]) {
+pub fn assert_verifier_anchors<P: ProverBackend>(chain: &CircuitChain, anchors: &[&Anchor]) {
     assert!(
         anchors.len() == chain.anchors().len(),
         "a verification needs one anchor per anchor of its chain"
     );
-    assert_anchors_fit::<P, Rg>(chain, anchors);
+    assert_anchors_fit::<P>(chain, anchors);
 }
 
 /// Refuses a proof whose header does not match what it is verified against, in this order: another system
@@ -93,8 +92,8 @@ pub fn assert_verifier_anchors<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<
 ///
 /// `digest` is the digest the proof system gives `chain`, and `anchors` are the ones [`assert_verifier_anchors`]
 /// accepts. Every implementation of `vhe_verify` calls it before it reads the payload.
-pub fn proof_header_check<P: ProverBackend, Rg: Ring>(
-    chain: &CircuitChain<Rg>,
+pub fn proof_header_check<P: ProverBackend>(
+    chain: &CircuitChain,
     digest: &Digest,
     anchors: &[&Anchor],
     proof: &Proof,
@@ -205,13 +204,13 @@ pub fn assert_commit_operands<D: Data, W: ZnxWord, Rg: Ring>(
 /// the layouts and law of its operand.
 ///
 /// Every implementation of `vhe_session_open` calls it before its first write.
-pub fn assert_session_operands<P: ProverBackend, Rg: Ring>(
-    circuits: &[&ProverCircuitPrepared<P, Rg>],
-    chain: &CircuitChain<Rg>,
+pub fn assert_session_operands<P: ProverBackend>(
+    circuits: &[&ProverCircuitPrepared<P>],
+    chain: &CircuitChain,
     anchors: &[&Anchor],
     openings: &[&Opening<P>],
 ) {
-    assert_zero_knowledge::<P, Rg>(chain);
+    assert_zero_knowledge::<P>(chain);
     assert!(
         circuits.iter().map(|circuit| circuit.circuit()).eq(chain.circuits()),
         "a session is opened with circuits that are not those of its chain"
@@ -220,21 +219,19 @@ pub fn assert_session_operands<P: ProverBackend, Rg: Ring>(
         anchors.len() == chain.anchors().len() && openings.len() == anchors.len(),
         "a proof needs one anchor and one opening per anchor of its chain"
     );
-    assert_anchors_fit::<P, Rg>(chain, anchors);
+    assert_anchors_fit::<P>(chain, anchors);
 }
 
-/// Checks the arithmetic columns held by the verifier, after [`assert_instances`].
-/// Hidden values and wire destinations need no arithmetic column.
+/// Checks that the arithmetic module serves every column the verifier holds.
+///
+/// Every implementation of `vhe_verify` calls it after [`assert_verifier_anchors`]. Hidden values and wire destinations
+/// need no arithmetic column.
 ///
 /// # Panics
 ///
-/// If a public instance or key column exceeds the module degree.
-pub fn assert_verifier_degrees<BE: Backend, Rg: Ring>(
-    module: &Module<BE>,
-    instances: &[&Instance<BE, Rg>],
-    keys: &VerifierKeys<BE, Rg>,
-) {
-    for n in instances.iter().flat_map(|instance| instance.degrees()).chain(keys.degrees()) {
+/// If a column of `bindings` exceeds the module degree.
+pub fn assert_verifier_degrees<BE: Backend>(module: &Module<BE>, bindings: &ChainBindings<'_, BE>) {
+    for n in bindings.degrees() {
         assert_module_degree(module, n);
     }
 }
@@ -248,7 +245,7 @@ pub fn assert_verifier_degrees<BE: Backend, Rg: Ring>(
 /// # Panics
 ///
 /// With the message of the backend, if a block with coins has masks and the backend cannot open a ChaCha8 source.
-pub fn assert_mask_source<BE: Backend, Rg: Ring>(module: &Module<BE>, chain: &CircuitChain<Rg>) {
+pub fn assert_mask_source<BE: Backend>(module: &Module<BE>, chain: &CircuitChain) {
     if mask_layouts(chain).next().is_some() {
         module.public_mask_source(PublicSeed::from([0; 32]));
     }
@@ -275,137 +272,109 @@ pub fn assert_verify_scratch<BE: Backend>(scratch: &ScratchArena<'_, BE>, bytes:
     assert!(scratch.available() >= bytes, "scratch.available() < vhe_verify_tmp_bytes");
 }
 
-/// Panics unless `circuits` are the circuits of `chain`, in order, there is one instance per block of the chain,
-/// each holding exactly the public values a verifier holds of its block, and the keys hold exactly the evaluation
-/// keys and the constants of the chain that are not anchored. The operand roles, column ranges and layouts
-/// (including radix) must match those of the block or shared keys.
+/// Panics unless `circuits` are the circuits of `chain`, in order.
 ///
-/// Every implementation of `vhe_verify` calls it first: circuits, instances and keys are the verifier's own input,
-/// not proof content.
-pub fn assert_instances<P: ProverBackend, BE: Backend, Rg: Ring>(
-    circuits: &[&VerifierCircuitPrepared<P, Rg>],
-    chain: &CircuitChain<Rg>,
-    instances: &[&Instance<BE, Rg>],
-    keys: &VerifierKeys<BE, Rg>,
-) {
+/// Every implementation of `vhe_verify` calls it first: the circuits are the verifier's own input, not proof content.
+pub fn assert_verifier_circuits<P: ProverBackend>(circuits: &[&VerifierCircuitPrepared<P>], chain: &CircuitChain) {
     assert!(
         circuits.iter().map(|circuit| circuit.circuit()).eq(chain.circuits()),
         "a proof is verified with circuits that are not those of its chain"
     );
-    assert!(
-        instances.len() == chain.blocks().len(),
-        "a verification needs one instance per block of its chain"
-    );
-    for (block, instance) in instances.iter().enumerate() {
-        instance.assert_fits(
-            Instance::<BE, Rg>::instance_operands(chain, block),
-            chain.instance_layouts(block),
-        );
-    }
-    keys.assert_fits(
-        VerifierKeys::<BE, Rg>::keys_operands(chain),
-        VerifierKeys::<BE, Rg>::keys_layouts(chain),
-    );
 }
 
 /// The layouts of the masks of the blocks of `chain` with coins.
-fn mask_layouts<Rg: Ring>(chain: &CircuitChain<Rg>) -> impl Iterator<Item = CircuitValueLayout> + '_ {
+fn mask_layouts(chain: &CircuitChain) -> impl Iterator<Item = CircuitValueLayout> + '_ {
     chain.coined().flat_map(move |block| {
-        let circuit: &Circuit<Rg> = chain.circuit(block);
+        let circuit = chain.circuit(block);
         circuit.masks().iter().map(move |mask| circuit.values()[mask.value].layout)
     })
 }
 
 /// Scratch of [`vhe_verify_masks_host`]: a column of the widest mask of a block of `chain` with coins.
-pub fn vhe_verify_masks_host_tmp_bytes<BE, Rg: Ring>(chain: &CircuitChain<Rg>) -> usize
-where
-    BE: Backend,
-{
+pub fn vhe_verify_masks_host_tmp_bytes<BE: Backend>(chain: &CircuitChain) -> usize {
     let column = |layout: CircuitValueLayout| BE::scratch_aligned(BE::vec_znx_bytes_of(layout.n, 1, layout.size));
     mask_layouts(chain).map(column).max().unwrap_or(0)
 }
 
-/// Refuses ([`VHEError::Rejected`]) unless the masks of every block of `chain` with coins are the draws of its
-/// tag: mask `j` of the circuit of the block is what the `j`-th `vec_znx_fill_uniform_source` of `module` writes
+/// Refuses ([`VHEError::Rejected`]) unless the masks of every block with coins are the draws of its tag: mask `j` of the
+/// circuit of the block is what the `j`-th `vec_znx_fill_uniform_source` of `module` writes, in the ring of the block,
 /// from one source seeded with the tag, at the precision of the mask and the radix width of its value.
 ///
 /// `tags` are the tags of a proof, one per block with coins in the order of the blocks, which
-/// [`proof_header_check`](crate::oep::proof_header_check) ensures, and `instances` the public values of the
-/// blocks, as [`assert_instances`](crate::oep::assert_instances) accepts them: they hold every mask of a block
-/// with coins. Every implementation of `vhe_verify` calls it after that check, before it reads the payload. The
-/// columns are compared on the host.
+/// [`proof_header_check`](crate::oep::proof_header_check) ensures. `bindings` hold every mask of a block with coins: no
+/// wire starts or ends at one. Every implementation of `vhe_verify` calls it after that check, before it reads the
+/// payload. The columns are compared on the host.
 ///
 /// # Panics
 ///
-/// In this order, if `tags` are not one per block with coins, `instances` not one per block,
+/// In this order, if `tags` are not one per block with coins,
 /// `scratch.available() < vhe_verify_masks_host_tmp_bytes` or a mask exceeds the module degree, then if a block with
 /// coins has masks and the backend cannot open the ChaCha8 source of [`Module::public_mask_source`]
 /// ([`assert_mask_source`] refuses that module before the proof is read).
-pub fn vhe_verify_masks_host<BE, Rg: Ring>(
+pub fn vhe_verify_masks_host<BE>(
     module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
-    instances: &[&Instance<BE, Rg>],
+    bindings: &ChainBindings<'_, BE>,
     tags: &[PublicSeed],
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()>
 where
-    BE: HalVecZnxImpl<Rg>,
+    BE: HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
 {
+    let chain = bindings.chain();
     assert!(
         tags.len() == chain.coined().count(),
         "the tags are not one per block of the chain with coins"
     );
     assert!(
-        instances.len() == chain.blocks().len(),
-        "the instances are not one per block of the chain"
-    );
-    assert!(
-        scratch.available() >= vhe_verify_masks_host_tmp_bytes::<BE, Rg>(chain),
+        scratch.available() >= vhe_verify_masks_host_tmp_bytes::<BE>(chain),
         "scratch.available() < vhe_verify_masks_host_tmp_bytes"
     );
     for layout in mask_layouts(chain) {
         assert_module_degree(module, layout.n);
     }
-
-    verify_masks_host(module, chain, instances, tags, scratch)
+    for (block, tag) in chain.coined().zip(tags) {
+        match chain.circuit(block) {
+            ByRing::Standard(_) => verify_block_masks::<BE, Standard>(module, bindings, block, tag, scratch)?,
+            ByRing::Invariant(_) => verify_block_masks::<BE, ConjugateInvariant>(module, bindings, block, tag, scratch)?,
+        }
+    }
+    Ok(())
 }
 
-fn verify_masks_host<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
+/// The masks of block `block`, of the ring `Rg`, against the draws of `tag`.
+fn verify_block_masks<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
     module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
-    instances: &[&Instance<BE, Rg>],
-    tags: &[PublicSeed],
+    bindings: &ChainBindings<'_, BE>,
+    block: usize,
+    tag: &PublicSeed,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<()> {
     const CHUNK: usize = 4096;
     let (mut drawn, mut held) = ([0u8; CHUNK], [0u8; CHUNK]);
-    for (block, tag) in chain.coined().zip(tags) {
-        let circuit: &Circuit<Rg> = chain.circuit(block);
-        if circuit.masks().is_empty() {
-            continue;
-        }
-        let mut source: Source = module.public_mask_source(*tag);
-        for mask in circuit.masks() {
-            let layout: CircuitValueLayout = circuit.values()[mask.value].layout;
-            let (mut column, _) = scratch.borrow().take_vec_znx_scratch::<Rg>(layout.n, 1, layout.size);
-            BE::vec_znx_fill_uniform_source(module, layout.base2k, mask.k, &mut column.to_backend_mut(), 0, &mut source);
-            let actual = column.to_backend_ref();
-            let expected = vec_znx_backend_ref::<BE, Rg>(instances[block].at(mask.value));
-            let word = size_of::<BE::ZnxWord>();
-            let bytes = layout.n * word;
-            // Compare visible words only, including when a verifier keeps a strided window.
-            for limb in 0..layout.size {
-                let start = expected.shape().scalar_offset(0, limb) * word;
-                for at in (0..bytes).step_by(CHUNK) {
-                    let len = (bytes - at).min(CHUNK);
-                    BE::copy_view_to_host(
-                        &BE::region_ref(actual.data(), actual.shape().scalar_offset(0, limb) * word + at, len),
-                        &mut drawn[..len],
-                    );
-                    BE::copy_view_to_host(&BE::region_ref(expected.data(), start + at, len), &mut held[..len]);
-                    if drawn[..len] != held[..len] {
-                        return Err(VHEError::Rejected);
-                    }
+    let circuit = bindings.chain().circuit(block);
+    if circuit.masks().is_empty() {
+        return Ok(());
+    }
+    let mut source: Source = module.public_mask_source(*tag);
+    for mask in circuit.masks() {
+        let layout: CircuitValueLayout = circuit.values()[mask.value].layout;
+        let (mut column, _) = scratch.borrow().take_vec_znx_scratch::<Rg>(layout.n, 1, layout.size);
+        BE::vec_znx_fill_uniform_source(module, layout.base2k, mask.k, &mut column.to_backend_mut(), 0, &mut source);
+        let actual = column.to_backend_ref();
+        let (expected, _) = bindings
+            .feed(block, mask.value)
+            .and_then(|feed| feed.typed::<Rg>())
+            .expect("the verifier holds the masks of a block with coins");
+        let word = size_of::<BE::ZnxWord>();
+        let bytes = layout.n * word;
+        for limb in 0..layout.size {
+            let [a, b] = [actual.shape(), expected.shape()].map(|shape| shape.scalar_offset(0, limb) * word);
+            for at in (0..bytes).step_by(CHUNK) {
+                let len = (bytes - at).min(CHUNK);
+                BE::copy_view_to_host(&BE::region_ref(actual.data(), a + at, len), &mut drawn[..len]);
+                BE::copy_view_to_host(&BE::region_ref(expected.data(), b + at, len), &mut held[..len]);
+                if drawn[..len] != held[..len] {
+                    return Err(VHEError::Rejected);
                 }
             }
         }
@@ -417,13 +386,13 @@ fn verify_masks_host<BE: HalVecZnxImpl<Rg>, Rg: Ring>(
 mod tests {
     use super::*;
     use crate::{
-        CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOutput, CircuitProof, CircuitTerm,
-        CircuitValue, CircuitValueKind, Rounding,
+        Circuit, CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOutput, CircuitProof,
+        CircuitTerm, CircuitValue, CircuitValueKind, Rounding,
         test_suite::{assert_refusal, fixtures::masks_circuit},
     };
     use poulpy_hal::{
         api::ScratchOwnedBorrow,
-        layouts::{HostBytesBackend, MAX_RING_DEGREE, Standard, vec_znx_alloc_zeroed},
+        layouts::{HostBytesBackend, MAX_RING_DEGREE},
         prng::PRNGId,
     };
 
@@ -522,7 +491,7 @@ mod tests {
         let anchor = Anchor::new(77, digest, law, vec![layout], vec![]);
         let foreign = Anchor::new(76, other, AnchorLaw::Canonical, vec![], vec![]);
         let proof = |system, digest, claims, tags| CircuitProof::new(system, digest, claims, tags, vec![]);
-        let check = |proof| proof_header_check::<Model, _>(&chain, &digest, &[&anchor], &proof);
+        let check = |proof| proof_header_check::<Model>(&chain, &digest, &[&anchor], &proof);
         assert_eq!(check(Proof::Circuit(proof(76, other, vec![], vec![]))), Err(VHEError::System));
         assert_eq!(check(Proof::Circuit(proof(77, other, vec![], vec![]))), Err(VHEError::Kind));
         assert_eq!(
@@ -559,13 +528,13 @@ mod tests {
         let law = AnchorLaw::Secret(Distribution::BinaryFixed(3));
         let anchor = |system, law, layouts| Anchor::new(system, digest, law, layouts, vec![]);
         let fits = anchor(77, law, vec![layout]);
-        assert_verifier_anchors::<Model, _>(&chain, &[&fits]);
+        assert_verifier_anchors::<Model>(&chain, &[&fits]);
         // The verifier's anchors are refused whatever the proof: the check reads none of it.
         let count = "a verification needs one anchor per anchor of its chain";
-        assert_refusal(count, || assert_verifier_anchors::<Model, _>(&chain, &[]));
-        assert_refusal(count, || assert_verifier_anchors::<Model, _>(&chain, &[&fits, &fits]));
+        assert_refusal(count, || assert_verifier_anchors::<Model>(&chain, &[]));
+        assert_refusal(count, || assert_verifier_anchors::<Model>(&chain, &[&fits, &fits]));
         assert_refusal("an anchor is of another proof system", || {
-            assert_verifier_anchors::<Model, _>(&chain, &[&anchor(76, AnchorLaw::Canonical, vec![])])
+            assert_verifier_anchors::<Model>(&chain, &[&anchor(76, AnchorLaw::Canonical, vec![])])
         });
         let off = "an anchor does not commit to the operand its chain anchors";
         for other in [
@@ -573,7 +542,7 @@ mod tests {
             anchor(77, law, vec![layout; 2]),
             anchor(77, law, vec![CircuitValueLayout { base2k: 9, ..layout }]),
         ] {
-            assert_refusal(off, || assert_verifier_anchors::<Model, _>(&chain, &[&other]));
+            assert_refusal(off, || assert_verifier_anchors::<Model>(&chain, &[&other]));
         }
 
         // The header reads the verifier's anchors only for the digests the claims name.
@@ -585,10 +554,10 @@ mod tests {
             vec![],
         ));
         let other = anchor(77, AnchorLaw::Canonical, vec![]);
-        assert_eq!(proof_header_check::<Model, _>(&chain, &digest, &[&other], &proof), Ok(()));
+        assert_eq!(proof_header_check::<Model>(&chain, &digest, &[&other], &proof), Ok(()));
         let renamed = Anchor::new(77, Digest::default(), law, vec![layout], vec![]);
         assert_eq!(
-            proof_header_check::<Model, _>(&chain, &digest, &[&renamed], &proof),
+            proof_header_check::<Model>(&chain, &digest, &[&renamed], &proof),
             Err(VHEError::Anchor)
         );
     }
@@ -783,8 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn test_assert_instances_refusals() {
-        const COUNT: &str = "the values do not have the value count of their block";
+    fn test_assert_verifier_circuits_refusals() {
         let layout = CircuitValueLayout {
             n: 16,
             base2k: 8,
@@ -792,46 +760,25 @@ mod tests {
         };
         // Two circuits of the same operands, the second with one more value, internal.
         let circuits = [false, true].map(|internal| copy_circuit(layout, internal));
-        let chains = circuits
-            .clone()
-            .map(|circuit| CircuitChain::new(vec![circuit.clone()], vec![CircuitChainBlock::in_order(0, &circuit, vec![])]));
+        let chain = CircuitChain::new(
+            vec![circuits[0].clone()],
+            vec![CircuitChainBlock::in_order(0, &circuits[0], vec![])],
+        );
         let prepared = circuits
-            .clone()
+            .each_ref()
             .map(|circuit| VerifierCircuitPrepared::<Model>::from_data(circuit, Digest::default(), ()));
-        let instances = chains.each_ref().map(|chain| Instance::<HostBytesBackend>::alloc(chain, 0));
-        let keys = VerifierKeys::<HostBytesBackend>::alloc(&chains[0]);
-        let check = |chain: usize, instances: &[&Instance<HostBytesBackend>]| {
-            assert_instances(&[&prepared[chain]], &chains[chain], instances, &keys)
-        };
-        check(0, &[&instances[0]]);
-        check(1, &[&instances[1]]);
-        assert_refusal("a proof is verified with circuits that are not those of its chain", || {
-            assert_instances(&[&prepared[1]], &chains[0], &[&instances[0]], &keys)
-        });
-        assert_refusal("a verification needs one instance per block of its chain", || check(0, &[]));
-        assert_refusal(COUNT, || check(0, &[&instances[1]]));
-        assert_refusal(COUNT, || check(1, &[&instances[0]]));
-
-        // An instance of a block of other operands, and a held column off its layout.
-        let other = Instance::<HostBytesBackend>::alloc(&chains[0], 0);
-        let foreign = CircuitChain::new(
-            vec![copy_circuit(CircuitValueLayout { size: 2, ..layout }, false)],
-            vec![CircuitChainBlock::new(0, vec![])],
-        );
-        assert_refusal("the operand roles or layouts do not match the block", || {
-            check(0, &[&Instance::<HostBytesBackend>::alloc(&foreign, 0)])
-        });
-        let mut wide = other;
-        *wide.at_mut(0) = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(16, 1, 2);
-        assert_refusal(
-            "the values do not hold exactly the values of their block, at their layouts",
-            || check(0, &[&wide]),
-        );
+        assert_verifier_circuits(&[&prepared[0]], &chain);
+        for others in [&[][..], &[&prepared[1]], &[&prepared[0], &prepared[1]]] {
+            assert_refusal("a proof is verified with circuits that are not those of its chain", || {
+                assert_verifier_circuits(others, &chain)
+            });
+        }
 
         // The verifier's columns are within its module.
-        assert_verifier_degrees(&Module::<HostBytesBackend>::new(16), &[&instances[0]], &keys);
+        let bindings = ChainBindings::<HostBytesBackend>::alloc(&chain);
+        assert_verifier_degrees(&Module::<HostBytesBackend>::new(16), &bindings);
         assert_refusal("column degree outside module", || {
-            assert_verifier_degrees(&Module::<HostBytesBackend>::new(8), &[&instances[0]], &keys)
+            assert_verifier_degrees(&Module::<HostBytesBackend>::new(8), &bindings)
         });
     }
 }

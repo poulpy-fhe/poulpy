@@ -1,24 +1,22 @@
 //! The operands of the operations of this crate in a proof: what a prover and a verifier need of a `GLWE` and of a
 //! `GGLWE` evaluation key, whatever the circuit that reads them.
 //!
-//! A circuit names its operands by role, in order ([`Circuit::operands`]). A `GLWE` is the columns of one, its body
-//! first: a session is fed them ([`GLWESessionFeed`]) and a verifier holds them in the instance of the block
-//! ([`GLWEInstance`]). A `GGLWE` evaluation key is the columns [`gglwe_circuit_layouts`] lays out: the prover
+//! A circuit names its operands by role, in order ([`operands`](poulpy_vhe::layouts::Circuit::operands)). A `GLWE` is the
+//! columns of one, its body first: a session is fed them ([`GLWESessionFeed`]) and a verifier writes them into its
+//! bindings ([`GLWEBind`]). A `GGLWE` evaluation key is the columns [`gglwe_circuit_layouts`] lays out: the prover
 //! commits to it ([`GGLWECommit`]) or feeds it to the session ([`GGLWESessionFeed`]), and the verifier holds an
-//! anchor to it or its columns ([`GGLWEVerifierKey`]).
+//! anchor to it or its columns ([`GGLWEBind`]).
 
 use poulpy_hal::{
-    api::VecZnxCopy,
-    layouts::{
-        Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref, vec_znx_backend_mut,
-    },
+    layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref},
+    oep::HalVecZnxImpl,
     source::Source,
 };
 use poulpy_vhe::{
     api::{VHECommit, VHECommitSize, VHESessionFeed},
     layouts::{
-        Anchor, AnchorLaw, Circuit, CircuitOperand, CircuitOperandRole, CircuitValueLayout, Instance, Opening, ProofArena,
-        Prover, ProverBackend, ProverSession, VerifierKeys,
+        Anchor, AnchorLaw, ChainBindings, CircuitOperand, CircuitOperandRole, CircuitValueLayout, Opening, ProofArena, Prover,
+        ProverBackend, ProverSession,
     },
     oep::{VHECommitImpl, VHECommitSizeImpl, VHESessionFeedImpl},
 };
@@ -83,21 +81,22 @@ pub trait GGLWESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     /// # Panics
     ///
     /// Before any write, unless the session waits for those columns, at the layouts [`gglwe_circuit_layouts`] gives
-    /// for `key`: it waits for none of an anchored key.
-    fn gglwe_session_feed<K>(&self, module: &Module<BE>, session: &mut ProverSession<'_, P, Rg>, index: usize, key: &K)
+    /// for `key` and in its ring: it waits for none of an anchored key.
+    fn gglwe_session_feed<K>(&self, module: &Module<BE>, session: &mut ProverSession<'_, P>, index: usize, key: &K)
     where
         K: GGLWEToBackendRef<BE, Rg> + GGLWEInfos;
 }
 
 /// What a verifier holds of a `GGLWE` evaluation key it has no anchor to.
-pub trait GGLWEVerifierKey<BE: Backend, Rg: Ring = Standard> {
-    /// Writes into `res` the columns of `key`, evaluation key `index` of the chain `res` was allocated for.
+pub trait GGLWEBind<BE: Backend, Rg: Ring = Standard> {
+    /// Writes into `res` the columns of `key`, evaluation key `index` of the chain `res` was allocated for. Every block
+    /// that names it reads that copy.
     ///
     /// # Panics
     ///
-    /// Before any write, unless `res` holds that key at the layouts [`gglwe_circuit_layouts`] gives for `key`: it
-    /// holds none of an anchored key.
-    fn gglwe_verifier_key<K>(&self, res: &mut VerifierKeys<BE, Rg>, index: usize, key: &K)
+    /// Before any write, unless `res` holds that key in the ring of `key` at the layouts [`gglwe_circuit_layouts`] gives:
+    /// it holds none of an anchored key.
+    fn gglwe_bind<K>(&self, res: &mut ChainBindings<'_, BE>, index: usize, key: &K)
     where
         K: GGLWEToBackendRef<BE, Rg> + GGLWEInfos;
 }
@@ -160,13 +159,13 @@ impl<P, BE: Backend, Rg: Ring> GGLWESessionFeed<P, BE, Rg> for Prover<P>
 where
     P: VHESessionFeedImpl<BE, Rg>,
 {
-    fn gglwe_session_feed<K>(&self, module: &Module<BE>, session: &mut ProverSession<'_, P, Rg>, index: usize, key: &K)
+    fn gglwe_session_feed<K>(&self, module: &Module<BE>, session: &mut ProverSession<'_, P>, index: usize, key: &K)
     where
         K: GGLWEToBackendRef<BE, Rg> + GGLWEInfos,
     {
         let chain = session.chain();
         assert!(session.block() < chain.blocks().len(), "the session has no block in progress");
-        let circuit: &Circuit<Rg> = chain.circuit(session.block());
+        let circuit = chain.circuit(session.block());
         let layouts: Vec<CircuitValueLayout> = gglwe_circuit_layouts(key);
         let operand: Option<&CircuitOperand> = circuit
             .operands()
@@ -199,37 +198,33 @@ where
     }
 }
 
-impl<BE: Backend, Rg: Ring> GGLWEVerifierKey<BE, Rg> for Module<BE>
-where
-    Self: VecZnxCopy<BE, Rg>,
-{
-    fn gglwe_verifier_key<K>(&self, res: &mut VerifierKeys<BE, Rg>, index: usize, key: &K)
+impl<BE: HalVecZnxImpl<Rg>, Rg: Ring> GGLWEBind<BE, Rg> for Module<BE> {
+    fn gglwe_bind<K>(&self, res: &mut ChainBindings<'_, BE>, index: usize, key: &K)
     where
         K: GGLWEToBackendRef<BE, Rg> + GGLWEInfos,
     {
         let layouts: Vec<CircuitValueLayout> = gglwe_circuit_layouts(key);
         let key = key.to_backend_ref();
         let (rows, cols_in, cols_out): (usize, usize, usize) = (key.data.rows(), key.data.cols_in(), key.data.cols_out());
-        let layout = res.operand_layout(CircuitOperandRole::Key, index);
-        let columns = res.key_mut(index);
-        assert!(
-            columns.len() == layouts.len()
-                && layouts.iter().all(|&expected| expected == layout)
-                && key.data.n() == layout.n
-                && key.data.size() == layout.size
-                && columns
-                    .iter()
-                    .all(|column| column.cols() == 1 && column.n() == layout.n && column.size() == layout.size),
-            "the verifier keys do not hold this evaluation key"
-        );
+        let chain = res.chain();
+        let held = chain
+            .keys()
+            .get(index)
+            .is_some_and(|operand| operand.anchor.is_none() && operand.ring == Rg::WIRE_TAG && operand.layouts == layouts);
+        let Some((block, start)) = chain.first_use(CircuitOperandRole::Key, index).filter(|_| held) else {
+            panic!("the bindings do not hold this evaluation key")
+        };
         for (index, (row, col_in)) in (0..rows)
             .flat_map(|row| (0..cols_in).map(move |col_in| (row, col_in)))
             .enumerate()
         {
             let ciphertext = mat_znx_at_backend_ref_from_ref::<BE, Rg>(&key.data, row, col_in);
             for col_out in 0..cols_out {
-                let column = &mut columns[index * cols_out + col_out];
-                self.vec_znx_copy(&mut vec_znx_backend_mut::<BE, Rg>(column), 0, &ciphertext, col_out);
+                let value = start + index * cols_out + col_out;
+                assert!(
+                    res.write(self, block, value, layouts[0].base2k, &ciphertext, col_out).is_ok(),
+                    "the module or the storage of this evaluation key does not serve its columns"
+                );
             }
         }
     }
@@ -254,7 +249,7 @@ pub trait GLWESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
     fn glwe_session_feed<A>(
         &self,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, P, Rg>,
+        session: &mut ProverSession<'_, P>,
         role: CircuitOperandRole,
         index: usize,
         a: &A,
@@ -263,17 +258,17 @@ pub trait GLWESessionFeed<P: ProverBackend, BE: Backend, Rg: Ring = Standard> {
 }
 
 /// What a verifier holds of a `GLWE` operand.
-pub trait GLWEInstance<BE: Backend, Rg: Ring = Standard> {
-    /// Writes into `res`, the instance of a block, the columns of `a` as operand `index` among the operands of role
-    /// `role` of its circuit, the body first. Copies only verifier-held columns,
-    /// preserving their original positions when a wire supplies part of the operand.
+pub trait GLWEBind<BE: Backend, Rg: Ring = Standard> {
+    /// Writes into `res` the columns of `a` as operand `index` among the operands of role `role` of the circuit of block
+    /// `block`, the body first. Copies only verifier-held columns, preserving their original positions when a wire
+    /// supplies part of the operand.
     ///
     /// # Panics
     ///
-    /// Before any write, unless the operand matches the degree, radix, limb count
+    /// Before any write, unless the operand matches the ring, degree, radix, limb count
     /// and column count of `a`, `res` holds at least one column, and `a` is canonical when it is an input or a
     /// plaintext, which no node writes. An output no node writes is canonical too, which is not checked.
-    fn glwe_instance<A>(&self, res: &mut Instance<BE, Rg>, role: CircuitOperandRole, index: usize, a: &A)
+    fn glwe_bind<A>(&self, res: &mut ChainBindings<'_, BE>, block: usize, role: CircuitOperandRole, index: usize, a: &A)
     where
         A: GLWEToBackendRef<BE, Rg>;
 }
@@ -285,7 +280,7 @@ where
     fn glwe_session_feed<A>(
         &self,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, P, Rg>,
+        session: &mut ProverSession<'_, P>,
         role: CircuitOperandRole,
         index: usize,
         a: &A,
@@ -294,7 +289,7 @@ where
     {
         let chain = session.chain();
         assert!(session.block() < chain.blocks().len(), "the session has no block in progress");
-        let circuit: &Circuit<Rg> = chain.circuit(session.block());
+        let circuit = chain.circuit(session.block());
         let layout = glwe_circuit_layout(a);
         let cols: usize = usize::from(a.rank()) + 1;
         let start: usize = circuit
@@ -322,11 +317,8 @@ where
     }
 }
 
-impl<BE: Backend, Rg: Ring> GLWEInstance<BE, Rg> for Module<BE>
-where
-    Self: VecZnxCopy<BE, Rg>,
-{
-    fn glwe_instance<A>(&self, res: &mut Instance<BE, Rg>, role: CircuitOperandRole, index: usize, a: &A)
+impl<BE: HalVecZnxImpl<Rg>, Rg: Ring> GLWEBind<BE, Rg> for Module<BE> {
+    fn glwe_bind<A>(&self, res: &mut ChainBindings<'_, BE>, block: usize, role: CircuitOperandRole, index: usize, a: &A)
     where
         A: GLWEToBackendRef<BE, Rg>,
     {
@@ -336,22 +328,31 @@ where
         );
         let a = a.to_backend_ref();
         let layout = glwe_circuit_layout(&a);
-        {
-            let columns = res.operand_columns(role, index);
-            let cols = columns.len();
-            let mut held = columns.flatten().peekable();
+        let circuit = res.chain().circuit(block);
+        let cols = a.data.cols();
+        let held: Vec<(usize, usize)> = circuit
+            .operands()
+            .iter()
+            .filter(|operand| operand.role == role)
+            .nth(index)
+            .filter(|operand| {
+                let columns = &circuit.values()[operand.start..operand.start + operand.cols];
+                circuit.ring() == Rg::WIRE_TAG && operand.cols == cols && columns.iter().all(|column| column.layout == layout)
+            })
+            .map(|operand| (0..cols).map(|col| (operand.start + col, col)))
+            .into_iter()
+            .flatten()
+            .filter(|&(value, _)| res.get(block, value).is_some())
+            .collect();
+        assert!(
+            !held.is_empty(),
+            "the bindings do not hold this operand at the layout of this ciphertext"
+        );
+        for (value, col) in held {
             assert!(
-                res.operand_layout(role, index) == layout
-                    && cols == a.data.cols()
-                    && held.peek().is_some()
-                    && held.all(|column| column.cols() == 1 && column.n() == layout.n && column.size() == layout.size),
-                "the instance does not hold this operand at the layout of this ciphertext"
+                res.write(self, block, value, layout.base2k, &a.data, col).is_ok(),
+                "the module or the storage of this ciphertext does not serve its columns"
             );
-        }
-        for col in 0..a.data.cols() {
-            if let Some(column) = res.column_mut(role, index, col) {
-                self.vec_znx_copy(&mut vec_znx_backend_mut::<BE, Rg>(column), 0, &a.data, col);
-            }
         }
     }
 }

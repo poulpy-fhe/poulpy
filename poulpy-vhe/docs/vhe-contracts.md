@@ -11,20 +11,21 @@ Each proof system defines its own bytes and proves the same arithmetic for the s
 | `ProverNew`, `VerifierNew` | each | `VHEHandleImpl` |
 | `VHEAnchorVerify` | `Verifier<P>` | `VHEHandleImpl` |
 | `ProofArenaAlloc` | `ProofArena<P>` | `VHEHandleImpl` |
-| `VHEProverCircuitPrepare`, `VHEVerifierCircuitPrepare` | each | `VHECircuitPrepareImpl<Rg>` |
-| `VHESession` | `Prover<P>` | `VHESessionImpl<Rg>` |
+| `VHEProverCircuitPrepare`, `VHEVerifierCircuitPrepare` | each | `VHECircuitPrepareImpl` |
+| `VHESession` | `Prover<P>` | `VHESessionImpl` |
 | `VHECommitSize` | `Prover<P>` | `VHECommitSizeImpl<BE>` |
 | `VHECommit` | `Prover<P>` | `VHECommitImpl<BE, Rg>` |
 | `VHESessionFeed`, `VHESessionDerive` | `Prover<P>` | `VHESessionFeedImpl<BE, Rg>` |
-| `VHEVerify` | `Verifier<P>` | `VHEVerifyImpl<BE, Rg>` |
+| `VHESessionReplay` | `Prover<P>` | `VHESessionFeedImpl<BE, Rg>` for both rings |
+| `VHEVerify` | `Verifier<P>` | `VHEVerifyImpl<BE>` |
 | `TransferInto<Opening<Dst>>` of `poulpy-hal` | none | `VHEOpeningTransferImpl<Dst>` |
 
 `BE` is the arithmetic backend holding the values and `Rg` their ring. Commitment size queries
 take a module and column layouts. Their traits omit `Rg` so callers can size the buffers before
 they have a view of the columns. Commitment and anchor verification queries cover both rings and
 every admissible law on the supplied nonempty list of layouts. Session and proof verification
-queries take the prepared circuits of the chain in order. Choose commitment, session feeding and verification independently for each
-arithmetic backend and ring. Derivation uses the selected feeds unless overridden. The proof backend
+queries take the prepared circuits of the chain in order. Choose commitment and session feeding independently for each
+arithmetic backend and ring, and verification for each arithmetic backend. Derivation uses the selected feeds unless overridden. The proof backend
 takes values through views where `BE` holds them. The two backends can run on different devices.
 
 ## Statements
@@ -37,7 +38,7 @@ All factors of a node share a radix width. A normalization may write its result 
 Value, assertion and replay event degrees are powers of two from 1 through HAL's `MAX_RING_DEGREE`.
 Each circuit value and each committed column has at least one limb and a radix width in `1..=62`.
 Before a commitment or a session feed, the arithmetic module must cover every supplied column.
-Verification requires coverage of the columns held in the instances and public keys, including masks.
+Verification requires coverage of the columns the verifier holds, including keys and masks.
 A column carried only by a wire requires no verifier storage.
 Each source degree `n` divides the node degree `N`. A factor applies its automorphism at degree
 `n`, then enters the ring of degree `N` by `X -> X^(N/n)` before the term applies its monomial.
@@ -79,19 +80,18 @@ and `Trace::sum_offset` for a raw sum.
 
 Every value that is not internal is a column of one operand of the circuit, an object the computation handles
 as one, such as the columns of a ciphertext. The role of an operand fixes the kind of its columns, and is how a
-caller addresses them: `Circuit::column(role, index, col)` names the value a prover feeds, and a verifier's
-`Instance` and `VerifierKeys` have one accessor per role. Their `operand_layout(role, index)` returns the common
-degree, radix width and limb count of the operand's columns.
+caller addresses them: `Circuit::column(role, index, col)` names the value a prover feeds and a verifier writes into
+its `ChainBindings`.
 
-| Operand role | Verifier's accessor | Kind of its columns | Shared by the blocks of a chain |
-|---|---|---|---|
-| `Input`, an encrypted input | `input`, on an instance | `Public` | no |
-| `Plaintext`, a plaintext input | `plaintext`, on an instance | `Public`, or `Private` when the prover hides it | no |
-| `Key`, an evaluation key | `key`, on the keys | `Public`, or `Anchored` when the verifier holds an anchor to it | yes |
-| `Constant`, a constant of the computation | `constant`, on the keys | `Public`, or `Anchored` | yes |
-| `Output`, an encrypted output | `output`, on an instance | `Public` | no |
-| `Secret`, a secret key | none | `Anchored`, of one limb | yes |
-| `Noise` | none | `Sampled` | no |
+| Operand role | Kind of its columns | Shared by the blocks of a chain |
+|---|---|---|
+| `Input`, an encrypted input | `Public` | no |
+| `Plaintext`, a plaintext input | `Public`, or `Private` when the prover hides it | no |
+| `Key`, an evaluation key | `Public`, or `Anchored` when the verifier holds an anchor to it | yes |
+| `Constant`, a constant of the computation | `Public`, or `Anchored` | yes |
+| `Output`, an encrypted output | `Public` | no |
+| `Secret`, a secret key | `Anchored`, of one limb | yes |
+| `Noise` | `Sampled` | no |
 
 The columns of a key or of a constant are all public or all anchored. The anchored operands of a circuit are its
 anchors, in the order of its operands: the `a`-th is anchor `a`. A circuit holds no data: a constant is an
@@ -108,8 +108,12 @@ come from wires. Roles participate in the circuit digest.
 The statement of a proof is a `CircuitChain`: a graph of blocks, each one assignment of a circuit of the chain, as
 the computation being proven produced it, given in an order in which a block comes after every block it reads. A
 wire supplies a public column from an earlier block to a public column with no other producer.
-A `CircuitChain` wire preserves the ring, layout and value. It names the original producer
-or supplier. A destination cannot start another wire. Keys and constants are shared separately.
+An identity wire preserves the ring, layout and value. It names the original producer
+or supplier, and its destination cannot start another wire. Keys and constants are shared separately.
+A wire with another `ColumnMap` can change the ring and the degree. It preserves the radix width and truncates or
+zero-extends the limb window. Its destination is a new value, which can start other wires. That value is the image of the
+source over the integers, limb by limb, as the documentation of `ColumnMap` defines it. A source whose image a word
+cannot hold satisfies no such wire, and the verifier returns `VHEError::Rejected`.
 Wire order participates in the statement encoding, even for independent wires.
 
 The verifier supplies a forwarded public input once, at its source block. The chain records that
@@ -118,16 +122,15 @@ encoding. A computed output passed along a wire stays internal unless explicitly
 `external_inputs`. Chain construction refuses a declared value no wire exports. The verifier never supplies the
 destination of a wire.
 
-The generic proof operations take `CircuitChain`. The experimental `MixedChain` supports replay
-and verifier bindings across rings, including coefficient maps. A map produces a new value
-which can itself be the source of a wire. Mixed chains reject blocks with coins and have no
-generic proof operation.
-`MixedChain::resolve_feeds` and `MixedChain::checkpoints` take one trace per block in chain order.
+Each block is of the ring of its circuit, and a chain can hold blocks of both rings. A shared operand and the coins that
+derive from a secret key are of the ring of the blocks that read it. A session is fed the columns of the ring of its block
+in progress and refuses the others.
+`CircuitChain::resolve_feeds` and `CircuitChain::checkpoints` take one trace per block in chain order.
 They check the ring, circuit and any recorded replay position before resolving a feed, including for repeated circuits.
 Routed traces must form one complete set from the same allocation, as for `replay_chain`.
 The chain must match the validated block descriptions, including wire maps and shared operand names.
 An independently built chain with equal blocks and circuits is valid.
-Mixed verifier setup reports binding and declaration errors as `VHEError::Circuit`.
+Verifier setup reports binding and declaration errors as `VHEError::Circuit`.
 `ChainBindings::write` checks the endpoint, source and physical storage before copying.
 `bind_encodings` validates the schedule and destinations before invoking the encoder. A later
 declaration can fail after earlier writes. Discard the bindings on error.
@@ -303,10 +306,10 @@ normalization on narrow or wide words at the input radix width `b`, a term with 
 Only a narrow one-word input can use another radix and must compensate for the change in weight.
 A retained digit output requires a paired decomposition input covering the source window.
 A temporary can include trailing zero limbs. A retained input must name the entire source column.
-Local map boundaries must pair an identity or a same-ring degree inclusion without a retained column. Mixed replay
+Local map boundaries must pair an identity or a same-ring degree inclusion without a retained column. The replay of a chain
 checks routed pairs against the wires in global event order at allocation. Before resetting any
 trace, replay checks that all blocks still belong to that allocation and match the schedule.
-After an interrupted run, `MixedChain::resolve_feeds` and `MixedChain::checkpoints` refuse the traces until replay finishes.
+After an interrupted run, `CircuitChain::resolve_feeds` and `CircuitChain::checkpoints` refuse the traces until replay finishes.
 A block can run alone under `replay_run` only if all its maps pair locally.
 A retained product output remains available to later kernels even when the caller fed it earlier.
 If replay retains an internal output by both product index and value index, `Trace::output`
@@ -319,12 +322,10 @@ erased when it is dropped. `vhe_session_derive` leaves scratch unchanged if a pr
 Once derivation starts, it erases the workspace on return or unwind, including in blocks that
 read committed keys, committed constants or values carried by wires.
 
-The verifier gets an `Instance` per block for its public sources and exposed outputs, plus
-`VerifierKeys` for the public evaluation keys and constants. For a partly wired operand,
-`operand_columns` yields one entry per original column in order, with `None` for absent columns.
-Use `column` or `column_mut` to address an individual column by role, operand index and original column number.
-`holds` requires all columns. The verifier checks the roles, ranges, layouts and current
-storage of each column against the chain, including any columns replaced by the caller.
+The verifier holds a `ChainBindings`: the public sources and exposed outputs of each block, and one copy of each public
+evaluation key and constant. The bindings name their chain, which is the statement `vhe_verify` checks. `get` returns
+`None` for a value the verifier does not hold, including the wired columns of a partly wired operand. `write` checks the
+ring, layout, index and storage of a column before it copies it, and gives no access to the storage of the bindings.
 
 A proof carries one claim per anchor of its chain, naming the anchor's digest. A chain with a secret key yields
 a `Proof::Encryption`, and any other chain a `Proof::Circuit`. Both come from the same operations.
@@ -439,8 +440,10 @@ with a secret input, so a caller checks the disclosure before committing to secr
 
 Enable `poulpy-vhe/test-utils` for the registration macros and fixtures.
 `vhe_backend_test_suite!` registers one proof system, arithmetic backend and ring.
+`vhe_backend_rings_test_suite!` registers the chains across both rings: every coefficient map on a wire, an image that
+leaves the word, and coins in blocks of both rings.
 `vhe_backend_transfer_test_suite!` exercises opening transfers between implementations.
-Both suites use secret inputs and require a zero-knowledge system or a transparent test system. Their modules draw
+These suites use secret inputs and require a zero-knowledge system or a transparent test system. Their modules draw
 under ChaCha8.
 `vhe_capture_test_suite!` covers capture, the plain forwarders of `Capturing<B>`, replay, the default derivation and the
 mask, carry and accumulator arithmetic on an arithmetic backend, without a proof backend, every module drawing under the

@@ -71,7 +71,7 @@ fn mapped_chain() {
     assert_eq!(traced.chain.blocks().len(), 4);
     let mut blocks = traced.chain.blocks().to_vec();
     blocks[1] = CircuitChainBlock::new(blocks[1].circuit, vec![]);
-    let unlinked = MixedChain::new(traced.chain.circuits().to_vec(), blocks);
+    let unlinked = CircuitChain::new(traced.chain.circuits().to_vec(), blocks);
 
     let m = Module::<BE>::new(16);
     for (i, word) in a.raw_mut().iter_mut().enumerate() {
@@ -96,7 +96,7 @@ fn mapped_chain() {
     let mut traces = traced.replay.allocate(&m, &traced.chain, Rounding::Values);
     let actual = poulpy_vhe::capture::replay_chain(&m, &mut traces, &traced.replay, |m| map_run(m, &a));
     assert_eq!((actual.0.raw(), actual.1.raw()), (ci.raw(), out.raw()));
-    prove_mixed::<Values>(&m, &traces, &bindings, None, &[unlinked]).unwrap();
+    prove_chain::<Values>(&m, &traces, &bindings, None, &[unlinked]).unwrap();
 
     let undouble = |words: &mut [i64]| {
         assert_eq!(words[0], 2 * a.at(0, 0)[0]);
@@ -168,11 +168,11 @@ fn external_input_map_and_ring_are_bound() {
     let first = block(0).external_inputs(vec![0]);
     let second = block(1).mapped(wire, ColumnMap::SwitchDegree);
     let blocks = || vec![first.clone(), second.clone()];
-    let statement = |blocks| MixedChain::new(vec![standard(16), standard(8)], blocks);
+    let statement = |blocks| CircuitChain::new(vec![standard(16), standard(8)], blocks);
     let chain = statement(blocks());
     assert_eq!(chain, statement(vec![block(0), second.clone()]));
     let wrong = [
-        MixedChain::new(
+        CircuitChain::new(
             vec![standard(16)],
             vec![first.clone(), block(0).mapped(wire, ColumnMap::Identity)],
         ),
@@ -180,14 +180,14 @@ fn external_input_map_and_ring_are_bound() {
             block(0),
             block(1).mapped(CircuitWire { from: 2, ..wire }, ColumnMap::SwitchDegree),
         ]),
-        MixedChain::new(vec![invariant(16), invariant(8)], blocks()),
+        CircuitChain::new(vec![invariant(16), invariant(8)], blocks()),
     ];
     let m = Module::<BE>::new(16);
     let mut a = vec_znx_alloc_zeroed::<BE, Standard>(16, 1, 1);
     a.raw_mut().fill(7);
     let mut bindings = ChainBindings::alloc(&chain);
     bindings
-        .write(&m, 0, 0, 8, ByRing::Standard((vec_znx_backend_ref::<BE, _>(&a), 0)))
+        .write(&m, 0, 0, 8, &vec_znx_backend_ref::<BE, Standard>(&a), 0)
         .unwrap();
     // The local mapped feed is also a checkpoint. With a zero key both outputs are zero.
     let traces = [0, 1].map(|i| {
@@ -198,7 +198,7 @@ fn external_input_map_and_ring_are_bound() {
     });
     let mapped = switch(&m, &a, 8, 1);
     let checkpoint = ((1, 0), ByRing::Standard((vec_znx_backend_ref::<BE, _>(&mapped), 0)));
-    prove_mixed::<Values>(&m, &traces, &bindings, Some(&checkpoint), &wrong).unwrap();
+    prove_chain::<Values>(&m, &traces, &bindings, Some(&checkpoint), &wrong).unwrap();
 }
 
 fn add_after_switch<B>(m: &Module<B>, input: &Column, private: &Column) -> Column
@@ -378,7 +378,7 @@ fn test_secret_read_on_both_sides_of_a_map() {
     assert_eq!(written.len(), outputs.len());
     for place in written {
         change_binding(&m, &mut bindings, place, |words| words[0] ^= 1);
-        let verdict = prove_mixed::<Values>(&m, &traces, &bindings, witness.as_ref(), &[]);
+        let verdict = prove_chain::<Values>(&m, &traces, &bindings, witness.as_ref(), &[]);
         assert_eq!(verdict, Err(VHEError::Rejected));
         change_binding(&m, &mut bindings, place, |words| words[0] ^= 1);
     }

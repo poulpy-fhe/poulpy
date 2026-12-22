@@ -2,14 +2,11 @@
 
 use poulpy_core::layouts::{GGLWEToBackendMut, GGLWEToBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos};
 use poulpy_hal::{
-    layouts::{
-        Backend, ConjugateInvariant, Module, Ring, Standard, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref,
-        vec_znx_backend_ref_from_ref,
-    },
+    layouts::{Backend, Module, Ring, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref, vec_znx_backend_ref_from_ref},
     oep::HalVecZnxImpl,
 };
 use poulpy_vhe::{
-    ByRing, ChainBindings, RingFeed,
+    ChainBindings,
     error::{Result, VHEError},
     layouts::{CircuitOperand, CircuitOperandRole},
 };
@@ -53,40 +50,18 @@ impl CoreTracing for Module<Tracer> {
     }
 }
 
-mod sealed {
-    use super::*;
-
-    /// A ring of a chain.
-    pub trait ChainRing: Ring {
-        fn feed<BE: Backend>(a: VecZnxBackendRef<'_, BE, Self>, col: usize) -> RingFeed<'_, BE>;
-    }
-
-    impl ChainRing for Standard {
-        fn feed<BE: Backend>(a: VecZnxBackendRef<'_, BE, Self>, col: usize) -> RingFeed<'_, BE> {
-            ByRing::Standard((a, col))
-        }
-    }
-
-    impl ChainRing for ConjugateInvariant {
-        fn feed<BE: Backend>(a: VecZnxBackendRef<'_, BE, Self>, col: usize) -> RingFeed<'_, BE> {
-            ByRing::Invariant((a, col))
-        }
-    }
-}
-use sealed::ChainRing;
-
 impl TracedChain {
-    /// Writes into `bindings` the `cols` columns `feed` gives of operand `index` among those of role `role`.
-    fn bind<'a, BE>(
+    /// Writes into `bindings` the `cols` columns `column` gives of operand `index` among those of role `role`.
+    fn bind<'a, BE, Rg: Ring>(
         &self,
         module: &Module<BE>,
         bindings: &mut ChainBindings<'_, BE>,
         (role, index): (CircuitOperandRole, usize),
         (base2k, cols): (usize, usize),
-        feed: impl Fn(usize) -> RingFeed<'a, BE>,
+        column: impl Fn(usize) -> (VecZnxBackendRef<'a, BE, Rg>, usize),
     ) -> Result<()>
     where
-        BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant> + 'a,
+        BE: Backend + HalVecZnxImpl<Rg> + 'a,
     {
         self.check(bindings)?;
         // A column a map writes is an operand no caller declared.
@@ -101,7 +76,8 @@ impl TracedChain {
         }
         for col in 0..cols {
             let (block, value) = self.locations[operand.start + col];
-            bindings.write(module, block, value, base2k, feed(col))?;
+            let (a, a_col) = column(col);
+            bindings.write(module, block, value, base2k, &a, a_col)?;
         }
         Ok(())
     }
@@ -123,8 +99,8 @@ impl TracedChain {
         a: &A,
     ) -> Result<()>
     where
-        BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
-        Rg: ChainRing,
+        BE: Backend + HalVecZnxImpl<Rg>,
+        Rg: Ring,
         A: GLWEToBackendRef<BE, Rg>,
     {
         let a = a.to_backend_ref();
@@ -134,7 +110,7 @@ impl TracedChain {
         }
         let layout = (a.base2k().as_usize(), a.data().cols());
         self.bind(module, bindings, (role, index), layout, |col| {
-            Rg::feed::<BE>(vec_znx_backend_ref_from_ref::<BE, Rg>(a.data()), col)
+            (vec_znx_backend_ref_from_ref::<BE, Rg>(a.data()), col)
         })
     }
 
@@ -153,8 +129,8 @@ impl TracedChain {
         a: &A,
     ) -> Result<()>
     where
-        BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
-        Rg: ChainRing,
+        BE: Backend + HalVecZnxImpl<Rg>,
+        Rg: Ring,
         A: GGLWEToBackendRef<BE, Rg>,
     {
         let a = a.to_backend_ref();
@@ -163,7 +139,7 @@ impl TracedChain {
         self.bind(module, bindings, (role, index), layout, |col| {
             let cell = col / cols_out;
             let row = mat_znx_at_backend_ref_from_ref::<BE, Rg>(data, cell / cols_in, cell % cols_in);
-            Rg::feed::<BE>(row, col % cols_out)
+            (row, col % cols_out)
         })
     }
 }

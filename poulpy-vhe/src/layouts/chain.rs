@@ -1,5 +1,6 @@
 use dashu_int::UBig;
 use std::{
+    any::Any,
     collections::{BTreeMap, HashSet},
     sync::Arc,
 };
@@ -8,7 +9,8 @@ use crate::capture::ColumnMap;
 use poulpy_hal::layouts::{ConjugateInvariant, Ring, Standard};
 
 use crate::layouts::{
-    Circuit, CircuitMask, CircuitOperand, CircuitOperandRole, CircuitValue, CircuitValueKind, CircuitValueLayout, ProofKind,
+    Circuit, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitValue, CircuitValueKind, CircuitValueLayout,
+    ProofKind,
 };
 
 /// A ring-tagged object retaining its static ring type in each branch.
@@ -23,61 +25,96 @@ pub enum ByRing<S, I> {
 /// A circuit of either supported ring.
 pub type RingCircuit = ByRing<Circuit<Standard>, Circuit<ConjugateInvariant>>;
 
-mod sealed {
-    use super::*;
-
-    /// The structural information shared by homogeneous and mixed-ring chain validation. It is sealed: only the
-    /// circuits of this crate implement it, and no caller names it.
-    pub trait ChainCircuit {
-        const SUPPORTS_COINS: bool;
-        const SUPPORTS_MAPS: bool;
-        fn bounds(&self, inputs: Vec<(usize, Vec<UBig>)>) -> (Vec<usize>, Vec<Vec<UBig>>);
-        fn ring_tag(&self) -> u8;
-        fn values(&self) -> &[CircuitValue];
-        fn operands(&self) -> &[CircuitOperand];
-        fn written(&self) -> Vec<bool>;
-        fn shared(&self) -> Vec<bool>;
-        fn write_encoding(&self, out: &mut dyn FnMut(&[u8]));
-        fn widths(&self) -> &Arc<[usize]>;
-        fn masks(&self) -> &[CircuitMask];
-        fn sampled(&self) -> Vec<usize>;
+impl<Rg: Ring> From<&Circuit<Rg>> for RingCircuit {
+    fn from(circuit: &Circuit<Rg>) -> Self {
+        circuit.clone().into()
     }
 }
-pub(crate) use sealed::ChainCircuit;
 
-macro_rules! chain_accessors {
-    ($($name:ident -> $ret:ty),+) => {
-        impl<Rg: Ring> ChainCircuit for Circuit<Rg> {
-            const SUPPORTS_COINS: bool = true;
-            const SUPPORTS_MAPS: bool = false;
-            fn write_encoding(&self, out: &mut dyn FnMut(&[u8])) { Circuit::write_encoding(self, out) }
-            fn bounds(&self, inputs: Vec<(usize, Vec<UBig>)>) -> (Vec<usize>, Vec<Vec<UBig>>) { Circuit::bounds(self, inputs) }
-            fn ring_tag(&self) -> u8 { Rg::WIRE_TAG }
-            $(fn $name(&self) -> $ret { Circuit::$name(self) })+
+impl From<&RingCircuit> for RingCircuit {
+    fn from(circuit: &RingCircuit) -> Self {
+        circuit.clone()
+    }
+}
+
+impl<Rg: Ring> From<Circuit<Rg>> for RingCircuit {
+    fn from(circuit: Circuit<Rg>) -> Self {
+        if Rg::WIRE_TAG == Standard::WIRE_TAG {
+            ByRing::Standard(circuit.retag())
+        } else {
+            ByRing::Invariant(circuit.retag())
         }
-        impl ChainCircuit for RingCircuit {
-            const SUPPORTS_COINS: bool = false;
-            const SUPPORTS_MAPS: bool = true;
-            fn write_encoding(&self, out: &mut dyn FnMut(&[u8])) {
-                match self {
-                    Self::Standard(c) => c.write_encoding(out),
-                    Self::Invariant(c) => c.write_encoding(out),
+    }
+}
+
+/// The methods of [`Circuit`] that do not depend on its ring.
+macro_rules! ring_circuit {
+    ($($(#[$doc:meta])* $vis:vis fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)+) => {
+        impl RingCircuit {
+            $(
+                $(#[$doc])*
+                $vis fn $name(&self $(, $arg: $ty)*) -> $ret {
+                    match self {
+                        Self::Standard(c) => c.$name($($arg),*),
+                        Self::Invariant(c) => c.$name($($arg),*),
+                    }
                 }
-            }
-            fn bounds(&self, inputs: Vec<(usize, Vec<UBig>)>) -> (Vec<usize>, Vec<Vec<UBig>>) {
-                match self { Self::Standard(c) => c.bounds(inputs), Self::Invariant(c) => c.bounds(inputs) }
-            }
-            fn ring_tag(&self) -> u8 { match self { Self::Standard(_) => Standard::WIRE_TAG, Self::Invariant(_) => ConjugateInvariant::WIRE_TAG } }
-            $(fn $name(&self) -> $ret { match self { Self::Standard(c) => c.$name(), Self::Invariant(c) => c.$name() } })+
+            )+
         }
     };
 }
-chain_accessors!(widths -> &Arc<[usize]>, values -> &[CircuitValue], operands -> &[CircuitOperand], written -> Vec<bool>, shared -> Vec<bool>, masks -> &[CircuitMask], sampled -> Vec<usize>);
+ring_circuit! {
+    /// As [`Circuit::values`].
+    pub fn values(&self) -> &[CircuitValue];
+    /// As [`Circuit::operands`].
+    pub fn operands(&self) -> &[CircuitOperand];
+    /// As [`Circuit::nodes`].
+    pub fn nodes(&self) -> &[CircuitNode];
+    /// As [`Circuit::masks`].
+    pub fn masks(&self) -> &[CircuitMask];
+    /// As [`Circuit::column`].
+    pub fn column(&self, role: CircuitOperandRole, index: usize, col: usize) -> usize;
+    /// As [`Circuit::written`].
+    pub fn written(&self) -> Vec<bool>;
+    /// As [`Circuit::sampled`].
+    pub fn sampled(&self) -> Vec<usize>;
+    /// As [`Circuit::shared`].
+    pub fn shared(&self) -> Vec<bool>;
+    /// As [`Circuit::products`].
+    pub fn products(&self) -> Vec<usize>;
+    /// As [`Circuit::node_degree`].
+    pub fn node_degree(&self, node: usize) -> usize;
+    /// As [`Circuit::accumulator`].
+    pub fn accumulator(&self, node: usize) -> Option<CircuitValueLayout>;
+    /// As [`Circuit::quotient`]. For a block of a chain use [`CircuitChain::quotient`].
+    pub fn quotient(&self, node: usize) -> Option<CircuitValueLayout>;
+    /// As [`Circuit::remainder`].
+    pub fn remainder(&self, node: usize) -> Option<CircuitValueLayout>;
+    /// As [`Circuit::encoding`].
+    pub fn encoding(&self) -> Vec<u8>;
+    pub(crate) fn secret(&self) -> bool;
+    fn bounds(&self, inputs: Vec<(usize, Vec<UBig>)>) -> (Vec<usize>, Vec<Vec<UBig>>);
+    fn widths(&self) -> &Arc<[usize]>;
+    fn quotient_with_widths(&self, node: usize, widths: &[usize]) -> Option<CircuitValueLayout>;
+    fn write_encoding(&self, out: &mut dyn FnMut(&[u8])) -> ();
+}
 
 impl RingCircuit {
-    /// Circuit values in their agreed order.
-    pub fn values(&self) -> &[CircuitValue] {
-        ChainCircuit::values(self)
+    /// [`Ring::WIRE_TAG`] of the ring of the circuit.
+    pub fn ring(&self) -> u8 {
+        match self {
+            Self::Standard(_) => Standard::WIRE_TAG,
+            Self::Invariant(_) => ConjugateInvariant::WIRE_TAG,
+        }
+    }
+
+    /// The circuit, `None` when `Rg` is not its ring.
+    pub fn typed<Rg: Ring>(&self) -> Option<&Circuit<Rg>> {
+        let circuit: &dyn Any = match self {
+            Self::Standard(c) => c,
+            Self::Invariant(c) => c,
+        };
+        circuit.downcast_ref()
     }
 }
 
@@ -88,13 +125,6 @@ struct SharedOrigin {
     block: usize,
     value: usize,
 }
-
-/// A checked proof statement whose blocks all belong to one ring and use identity wires.
-pub type CircuitChain<Rg = Standard> = BlockChain<Circuit<Rg>>;
-
-/// Experimental chain for replay across standard and invariant circuits.
-/// It admits coefficient maps on wires and refuses coins.
-pub type MixedChain = BlockChain<RingCircuit>;
 
 /// An incoming wire supplies value `to` from value `from` of the earlier block `block`.
 /// An identity wire aliases its source. A mapped wire supplies the result of its coefficient map.
@@ -181,8 +211,7 @@ impl CircuitChainBlock {
         }
     }
 
-    /// Appends a wire applying `map` from its source to its destination. Only [`MixedChain`]
-    /// accepts maps other than [`ColumnMap::Identity`]. Wire order is part of the statement.
+    /// Appends a wire that applies `map` to its source. Wire order is part of the statement.
     pub fn mapped(mut self, wire: CircuitWire, map: ColumnMap) -> Self {
         self.wires.push((wire, map));
         self
@@ -194,7 +223,7 @@ impl CircuitChainBlock {
     ///
     /// # Panics
     ///
-    /// If a value is declared twice. [`BlockChain::new`] refuses a value that is not a public input, plaintext or
+    /// If a value is declared twice. [`CircuitChain::new`] refuses a value that is not a public input, plaintext or
     /// output column of the circuit, is the destination of a wire, or is exported by no wire.
     pub fn external_inputs(mut self, mut values: Vec<usize>) -> Self {
         values.sort_unstable();
@@ -268,10 +297,13 @@ pub struct CircuitChainOperand {
 /// The session also retains shared operands, including public keys and constants, until their
 /// last reader. The order of the blocks and the order of the wires within each block affect the digest.
 ///
+/// - **Rings.** Each block is of the ring of its circuit, and a chain can hold blocks of both. A shared operand is of
+///   one ring, that of the blocks that read it.
 /// - **Wires.** An identity wire aliases a public column of an earlier block to an unwritten public value
-///   of a later block with the same layout. [`MixedChain`] also accepts [`ColumnMap`] transforms.
-///   Mapped columns preserve the radix and truncate or zero-extend the limb window.
-///   A forwarded column without a writer or incoming wire stays in its verifier instance.
+///   of a later block with the same ring and layout. A wire with another [`ColumnMap`] brings the image of its source
+///   under the map, over the integers: it can change the ring and the degree, preserves the radix and truncates or
+///   zero-extends the limb window.
+///   The verifier holds a forwarded column without a writer or incoming wire at its source.
 ///   Computed intermediates are existential unless explicitly exposed.
 /// - **Shared operands.** The evaluation keys, the constants and the secret keys are the chain's. A block names
 ///   those its circuit reads, so two blocks read one key at different places among their operands, and a block
@@ -281,12 +313,12 @@ pub struct CircuitChainOperand {
 ///   the block names.
 /// - **Coins.** A block has coins or not ([`CircuitCoins`]). One that has some samples a value or has a mask, and
 ///   its randomness is a function of a secret key it reads and of a sequence number the chain states. The masks of
-///   its circuit are values its instance holds: no wire starts or ends at one.
+///   its circuit are values the verifier holds: no wire starts or ends at one.
 ///
 /// A chain fixes the circuits, their connections and the resulting witness layouts.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BlockChain<C> {
-    circuits: Vec<C>,
+pub struct CircuitChain {
+    circuits: Vec<RingCircuit>,
     /// Maximum quotient widths over the uses of each distinct circuit.
     widths: Vec<Arc<[usize]>>,
     blocks: Arc<[CircuitChainBlock]>,
@@ -295,15 +327,13 @@ pub struct BlockChain<C> {
     shared_origins: [Vec<SharedOrigin>; 3],
     /// The anchored shared operands, in anchor order.
     anchors: Vec<CircuitChainOperand>,
-    /// One shared-column mask per distinct circuit, reused by all its instances.
-    shared_values: Vec<Vec<bool>>,
     /// Per block, sorted public values supplied by wires or hidden by a later use.
     hidden: Vec<Box<[usize]>>,
     /// Per source block, the last use of each wired column.
     last: Vec<BTreeMap<usize, usize>>,
 }
 
-impl<C: ChainCircuit> BlockChain<C> {
+impl CircuitChain {
     /// Marker opening the encoding of a chain, which changes with the encoding.
     const ENCODING_MARKER: [u8; 8] = *b"VHECHAI4";
 
@@ -322,17 +352,17 @@ impl<C: ChainCircuit> BlockChain<C> {
     /// - there is at least one block, each of a circuit of `circuits`;
     /// - a wire joins compatible public columns outside shared operands, comes from an earlier block and
     ///   ends at an unwritten value with no other incoming wire. Every wire starts at the original source or a
-    ///   mapped value. An identity destination is only an alias. Only [`MixedChain`] accepts non-identity maps.
+    ///   mapped value. An identity destination is only an alias;
     /// - a block names one evaluation key, one constant and one secret key of the chain per operand of that role of
     ///   its circuit, none twice, and every one of the chain is named by a block;
     /// - the blocks that name an evaluation key, a constant or a secret key agree on the layouts of its columns and
     ///   on whether it is anchored;
     /// - every external input a block declares is a public input, plaintext or output column of its circuit, is
     ///   the destination of no wire, and is a value a wire of a later block exports;
-    /// - only single-ring [`CircuitChain`] blocks can have coins;
     /// - a block with coins names the secret key they derive from, its circuit has a sampled value or a mask, and
     ///   no wire starts or ends at a mask of its circuit.
-    pub fn new(circuits: Vec<C>, mut blocks: Vec<CircuitChainBlock>) -> Self {
+    pub fn new<C: Into<RingCircuit>>(circuits: Vec<C>, mut blocks: Vec<CircuitChainBlock>) -> Self {
+        let circuits: Vec<RingCircuit> = circuits.into_iter().map(Into::into).collect();
         assert!(!blocks.is_empty(), "a circuit chain has no block");
         assert!(
             blocks.iter().all(|block| block.circuit < circuits.len()),
@@ -353,11 +383,11 @@ impl<C: ChainCircuit> BlockChain<C> {
         let mut shared_origins = shared
             .each_ref()
             .map(|operands| vec![SharedOrigin::default(); operands.len()]);
-        let shared_columns: Vec<_> = circuits.iter().map(ChainCircuit::shared).collect();
+        let shared_columns: Vec<_> = circuits.iter().map(RingCircuit::shared).collect();
         let mut last = vec![BTreeMap::new(); blocks.len()];
         let mut identities = vec![HashSet::new(); blocks.len()];
         for (position, block) in blocks.iter().enumerate() {
-            let circuit: &C = &circuits[block.circuit];
+            let circuit = &circuits[block.circuit];
             for (index, names) in block.shared().into_iter().enumerate() {
                 let role = Self::SHARED[index];
                 let shared = &mut shared[index];
@@ -387,7 +417,6 @@ impl<C: ChainCircuit> BlockChain<C> {
             }
 
             if let Some(coins) = block.coins {
-                assert!(C::SUPPORTS_COINS, "mixed chains do not support block coins");
                 assert!(
                     block.secrets.contains(&coins.secret),
                     "the coins of a block of a circuit chain derive from a secret the block does not name"
@@ -399,25 +428,21 @@ impl<C: ChainCircuit> BlockChain<C> {
             }
 
             let (written, mut wired): (Vec<bool>, Vec<bool>) = (circuit.written(), vec![false; circuit.values().len()]);
-            let public = |circuit: &C, value: usize| -> Option<CircuitValueLayout> {
+            let public = |circuit: &RingCircuit, value: usize| -> Option<CircuitValueLayout> {
                 let value = circuit.values().get(value)?;
                 (value.kind == CircuitValueKind::Public).then_some(value.layout)
             };
             for (wire, map) in block.incoming() {
                 assert!(
-                    C::SUPPORTS_MAPS || map == ColumnMap::Identity,
-                    "only a mixed replay chain accepts a non-identity wire"
-                );
-                assert!(
                     wire.block < position,
                     "a wire of a circuit chain does not come from a block before its own"
                 );
                 let source: &CircuitChainBlock = &blocks[wire.block];
-                let before: &C = &circuits[source.circuit];
+                let before = &circuits[source.circuit];
                 let (from, to) = (public(before, wire.from), public(circuit, wire.to));
                 assert!(
                     from.zip(to).is_some_and(|(from, to)| from.base2k == to.base2k
-                        && map.applies((before.ring_tag(), from.n), (circuit.ring_tag(), to.n))
+                        && map.applies((before.ring(), from.n), (circuit.ring(), to.n))
                         && (map != ColumnMap::Identity || from.size == to.size))
                         && !shared_columns[source.circuit][wire.from]
                         && !shared_columns[block.circuit][wire.to],
@@ -558,7 +583,6 @@ impl<C: ChainCircuit> BlockChain<C> {
             shared,
             shared_origins,
             anchors,
-            shared_values: shared_columns,
             hidden,
             last,
         }
@@ -566,12 +590,12 @@ impl<C: ChainCircuit> BlockChain<C> {
 
     /// The shared operand `operand` of `circuit` is: its layouts, and whether its columns are anchored, with no anchor
     /// of the chain yet.
-    fn shared_operand(circuit: &C, operand: &CircuitOperand) -> CircuitChainOperand {
+    fn shared_operand(circuit: &RingCircuit, operand: &CircuitOperand) -> CircuitChainOperand {
         let columns = &circuit.values()[operand.start..operand.start + operand.cols];
         let anchored: bool = matches!(columns[0].kind, CircuitValueKind::Anchored { .. });
         CircuitChainOperand {
             role: operand.role,
-            ring: circuit.ring_tag(),
+            ring: circuit.ring(),
             layouts: columns.iter().map(|column| column.layout).collect(),
             anchor: anchored.then_some(0),
         }
@@ -591,7 +615,7 @@ impl<C: ChainCircuit> BlockChain<C> {
     }
 
     /// The circuits in the supplied order. Multiple entries may have the same circuit.
-    pub fn circuits(&self) -> &[C] {
+    pub fn circuits(&self) -> &[RingCircuit] {
         &self.circuits
     }
 
@@ -615,12 +639,22 @@ impl<C: ChainCircuit> BlockChain<C> {
     /// # Panics
     ///
     /// If `block` is not a block of the chain.
-    pub fn circuit(&self, block: usize) -> &C {
+    pub fn circuit(&self, block: usize) -> &RingCircuit {
         &self.circuits[self.block(block).circuit]
     }
 
     pub(crate) fn widths(&self, block: usize) -> &Arc<[usize]> {
         &self.widths[self.block(block).circuit]
+    }
+
+    /// The layout of the quotient of node `node` of block `block`, `None` for a node that rounds no product, including
+    /// the bounds its incoming wires propagate. All blocks of one circuit use the same widths.
+    ///
+    /// # Panics
+    ///
+    /// If `block` is not a block of the chain or `node` is not a node of its circuit.
+    pub fn quotient(&self, block: usize, node: usize) -> Option<CircuitValueLayout> {
+        self.circuit(block).quotient_with_widths(node, self.widths(block))
     }
 
     /// Public columns held by the verifier, including shared operands.
@@ -631,14 +665,6 @@ impl<C: ChainCircuit> BlockChain<C> {
             let wired = hidden.next_if_eq(&v).is_some();
             (value.kind == CircuitValueKind::Public && !wired).then_some(value.layout)
         })
-    }
-
-    /// The instance omits the public keys and constants held once for the whole chain.
-    pub(super) fn instance_layouts(&self, block: usize) -> impl Iterator<Item = Option<CircuitValueLayout>> {
-        let shared = &self.shared_values[self.block(block).circuit];
-        self.public_layouts(block)
-            .zip(shared)
-            .map(|(layout, &shared)| layout.filter(|_| !shared))
     }
 
     /// For each value in `block`, the source block and source value of its incoming wire, if any.
@@ -701,6 +727,15 @@ impl<C: ChainCircuit> BlockChain<C> {
     /// The secret keys of the chain, in order.
     pub fn secrets(&self) -> &[CircuitChainOperand] {
         &self.shared[2]
+    }
+
+    /// Where the verifier's bindings hold evaluation key `index` of the chain, or constant or secret key `index` for
+    /// those roles: the first block that reads it and its first column there. `None` when the chain has no such
+    /// operand.
+    pub fn first_use(&self, role: CircuitOperandRole, index: usize) -> Option<(usize, usize)> {
+        let role = Self::SHARED.iter().position(|shared| *shared == role)?;
+        let origin = self.shared_origins[role].get(index)?;
+        Some((origin.block, origin.value))
     }
 
     /// The anchored operands of the chain, in anchor order: its anchored evaluation keys, then its anchored
@@ -831,41 +866,6 @@ impl<C: ChainCircuit> BlockChain<C> {
                     out(&coins.sequence.to_le_bytes());
                 }
             }
-        }
-    }
-}
-
-impl<Rg: Ring> CircuitChain<Rg> {
-    /// Quotient layout for this block, including bounds propagated over incoming wires.
-    /// All blocks using the same circuit in this chain use the same widths.
-    ///
-    /// # Panics
-    ///
-    /// If `block` is not a block of the chain or `node` is not a node of its circuit.
-    pub fn quotient(&self, block: usize, node: usize) -> Option<CircuitValueLayout> {
-        self.circuit(block).quotient_with_widths(node, self.widths(block))
-    }
-}
-
-impl MixedChain {
-    /// Project distinct circuit `index` into a typed single-block session. Its quotient
-    /// widths include the bounds propagated over the wires of every use of that circuit.
-    ///
-    /// The caller resolves the outer wires and shared columns and verifies their maps
-    /// against this mixed chain. The local session alone covers only the projected block.
-    ///
-    /// # Panics
-    ///
-    /// If `index` is outside [`Self::circuits`].
-    pub fn session_chain(&self, index: usize) -> ByRing<CircuitChain<Standard>, CircuitChain<ConjugateInvariant>> {
-        fn project<Rg: Ring>(c: &Circuit<Rg>, widths: &Arc<[usize]>) -> CircuitChain<Rg> {
-            let mut local = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, c, vec![])]);
-            local.widths[0] = widths.clone();
-            local
-        }
-        match &self.circuits[index] {
-            ByRing::Standard(c) => ByRing::Standard(project(c, &self.widths[index])),
-            ByRing::Invariant(c) => ByRing::Invariant(project(c, &self.widths[index])),
         }
     }
 }
@@ -1029,7 +1029,9 @@ mod tests {
         );
         let chained = chain.circuit(1);
         assert_eq!(chained.encoding(), product.encoding());
-        assert_eq!(chained, &product);
+        assert_eq!(chained.typed(), Some(&product));
+        assert!(chained.typed::<ConjugateInvariant>().is_none());
+        let chained = &product;
         // The two populated product limbs each have bound 8 * 2^11 * 2^11.
         // Carrying through both and the empty leading limb in radix 2^12 gives 3.
         // The wire scales both bounds by 2^30, giving 2^31 + 2^19 after the same
@@ -1038,17 +1040,8 @@ mod tests {
         assert_eq!(chain.quotient(1, 0).unwrap().size, 3);
         assert_eq!(single(chained), single(&product));
         assert_eq!(single(chained).quotient(0, 0), product.quotient(0));
-        // Projecting a mixed block retains the chain's propagated quotient width.
-        let mixed = MixedChain::new(
-            vec![ByRing::Standard(source.clone()), ByRing::Standard(product.clone())],
-            chain.blocks().to_vec(),
-        );
-        let ByRing::Standard(projected) = mixed.session_chain(1) else {
-            panic!("expected a standard circuit");
-        };
-        assert_eq!(projected.quotient(0, 0), chain.quotient(1, 0));
         // The chain keeps the circuits it was given, which a session is opened with.
-        assert_eq!(chain.circuits(), [source, product]);
+        assert_eq!(chain.circuits(), [source, product].map(RingCircuit::from));
     }
 
     /// A block exposes to the verifier a source a wire of a later block exports, and nothing else: a value the
@@ -1301,13 +1294,29 @@ mod tests {
         )
     }
 
+    /// A block of each ring has coins: each derives them from a secret key of its own ring, and a key is of one ring.
     #[test]
-    fn test_mixed_chain_new_coins_refusal() {
-        assert_refusal("mixed chains do not support block coins", || {
-            let c = encrypting(1, false).with_masks(vec![CircuitMask { value: 0, k: 12 }]);
-            let block = CircuitChainBlock::in_order(0, &c, vec![]).with_coins(0, 9);
-            MixedChain::new(vec![ByRing::Standard(c)], vec![block]);
-        });
+    fn test_circuit_chain_new_coins_of_both_rings() {
+        let standard = encrypting(1, true);
+        let invariant = Circuit::<ConjugateInvariant>::new(
+            standard.values().to_vec(),
+            standard.operands().to_vec(),
+            standard.nodes().to_vec(),
+        );
+        let circuits = || vec![RingCircuit::from(&standard), RingCircuit::from(&invariant)];
+        let block = |circuit, secret| {
+            let block = CircuitChainBlock::new(circuit, vec![]).with_secrets(vec![secret]);
+            block.with_coins(secret, 9)
+        };
+        let chain = CircuitChain::new(circuits(), vec![block(0, 0), block(1, 1), block(0, 0)]);
+        assert_eq!(chain.coined().collect::<Vec<_>>(), [0, 1, 2]);
+        let rings: Vec<u8> = chain.secrets().iter().map(|secret| secret.ring).collect();
+        assert_eq!(rings, [Standard::WIRE_TAG, ConjugateInvariant::WIRE_TAG]);
+        assert_eq!(chain.circuit(1).ring(), ConjugateInvariant::WIRE_TAG);
+        assert_refusal(
+            "the blocks of a circuit chain differ on a key, a constant or a secret they share",
+            || CircuitChain::new(circuits(), vec![block(0, 0), block(1, 0)]),
+        );
     }
 
     #[test]
@@ -1391,7 +1400,7 @@ mod tests {
     }
 
     #[test]
-    fn test_mixed_chain_reused_columns() {
+    fn test_circuit_chain_reused_columns() {
         let c = Circuit::<Standard>::new(
             vec![
                 CircuitValue {
@@ -1424,7 +1433,7 @@ mod tests {
             vec![],
         );
         let block = |names| CircuitChainBlock::new(0, vec![]).with_keys(names);
-        let chain = MixedChain::new(vec![ByRing::Standard(c)], vec![block(vec![1, 0]), block(vec![0, 1])]);
+        let chain = CircuitChain::new(vec![c], vec![block(vec![1, 0]), block(vec![0, 1])]);
         let mut count = 0;
         let slots = chain.binding_slots(|_, _| count += 1);
         assert_eq!(count, 6);
@@ -1434,10 +1443,17 @@ mod tests {
             chain.reused_columns(1).collect::<Vec<_>>(),
             [(0, (0, 3)), (1, (0, 4)), (3, (0, 0)), (4, (0, 1))]
         );
+        // Key 0 of the chain is the second of the first block.
+        let first_use = |role, index| chain.first_use(role, index);
+        assert_eq!(first_use(CircuitOperandRole::Key, 0), Some((0, 3)));
+        assert_eq!(first_use(CircuitOperandRole::Key, 1), Some((0, 0)));
+        assert_eq!(first_use(CircuitOperandRole::Key, 2), None);
+        assert_eq!(first_use(CircuitOperandRole::Constant, 0), None);
+        assert_eq!(first_use(CircuitOperandRole::Input, 0), None);
     }
 
     #[test]
-    fn test_mixed_chain_new_mapped_wires() {
+    fn test_circuit_chain_new_mapped_wires() {
         let input = |n| {
             Circuit::<Standard>::new(
                 vec![CircuitValue {
@@ -1462,13 +1478,9 @@ mod tests {
                 CircuitChainBlock::new(0, vec![]).mapped(wire(2), ColumnMap::SwitchDegree),
             ]
         };
-        assert_refusal("only a mixed replay chain accepts a non-identity wire", || {
-            CircuitChain::new(circuits.clone(), route(0))
-        });
-        let mixed = || circuits.iter().cloned().map(ByRing::Standard).collect();
         assert_refusal(
             "a wire of a circuit chain starts at the destination of an identity wire",
-            || MixedChain::new(mixed(), route(1)),
+            || CircuitChain::new(circuits.clone(), route(1)),
         );
         // A degree switch joins two degrees, never one degree to itself.
         assert_refusal(
@@ -1478,10 +1490,10 @@ mod tests {
                     CircuitChainBlock::new(0, vec![]),
                     CircuitChainBlock::new(0, vec![]).mapped(wire(0), ColumnMap::SwitchDegree),
                 ];
-                MixedChain::new(mixed(), same)
+                CircuitChain::new(circuits.clone(), same)
             },
         );
-        let chain = MixedChain::new(mixed(), route(0));
+        let chain = CircuitChain::new(circuits.clone(), route(0));
         let encoding = chain.encoding();
         assert_eq!(&encoding[..8], b"VHECHAI4");
         let mut records = &encoding[24..];

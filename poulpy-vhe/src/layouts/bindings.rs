@@ -1,4 +1,4 @@
-//! Public bindings and prover feeds for a chain of typed standard and invariant circuits.
+//! What a verifier holds of a chain, and what a prover reads of its replay.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -6,11 +6,11 @@ use crate::{
     VHEError,
     capture::{BlockTrace, ChainReplayPlan, ColumnMap, checked_route},
     error::Result,
-    layouts::{ByRing, CircuitValueLayout, MixedChain, RingCircuit, validation::column_fits},
+    layouts::{ByRing, CircuitChain, CircuitValueLayout, RingCircuit, validation::column_fits},
 };
 use poulpy_hal::layouts::{
-    Backend, ConjugateInvariant, Module, Standard, VecZnx, VecZnxBackendRef, vec_znx_alloc_zeroed, vec_znx_backend_mut,
-    vec_znx_backend_ref,
+    Backend, ConjugateInvariant, Data, Module, Ring, Standard, VecZnx, VecZnxBackendRef, ZnxWord, vec_znx_alloc_zeroed,
+    vec_znx_backend_mut, vec_znx_backend_ref,
 };
 use poulpy_hal::oep::HalVecZnxImpl;
 
@@ -24,9 +24,35 @@ type OwnedColumn<BE, Rg> = VecZnx<<BE as Backend>::OwnedBuf, <BE as Backend>::Zn
 pub type RingFeed<'a, BE> =
     ByRing<(VecZnxBackendRef<'a, BE, Standard>, usize), (VecZnxBackendRef<'a, BE, ConjugateInvariant>, usize)>;
 
-/// The public input and output columns of each block and one copy of each public shared operand.
+/// The vector `a` under the name `To` of its ring, `None` when that is another ring.
+fn retag<D: Data, W: ZnxWord, From: Ring, To: Ring>(a: VecZnx<D, W, From>) -> Option<VecZnx<D, W, To>> {
+    let shape = a.shape();
+    (From::WIRE_TAG == To::WIRE_TAG).then(|| VecZnx::from_shape(a.into_data(), shape))
+}
+
+impl<D: Data, W: ZnxWord> ByRing<(VecZnx<D, W, Standard>, usize), (VecZnx<D, W, ConjugateInvariant>, usize)> {
+    /// The feed, `None` when `Rg` is not its ring.
+    pub fn typed<Rg: Ring>(self) -> Option<(VecZnx<D, W, Rg>, usize)> {
+        match self {
+            ByRing::Standard((a, col)) => Some((retag(a)?, col)),
+            ByRing::Invariant((a, col)) => Some((retag(a)?, col)),
+        }
+    }
+}
+
+/// The public values of a chain on the backend `BE`, as a verifier gives them to
+/// [`vhe_verify`](crate::api::VHEVerify::vhe_verify): one single-column `VecZnx` per value held.
+///
+/// Per block they hold its public inputs, plaintexts and exposed outputs, a source forwarded to later blocks included
+/// ([`CircuitChainBlock::is_external`](crate::layouts::CircuitChainBlock::is_external)). They hold each evaluation key
+/// and constant of the chain that is not anchored once, and any block that reads it names that copy. The destination of
+/// a wire, an intermediate output, a value the prover hides and an anchored column are absent.
+///
+/// The chain fixes every ring and layout. [`write`](Self::write) checks each column against them, and no caller reaches
+/// the storage. A prover holds no such container: it feeds a [`ProverSession`](crate::layouts::ProverSession) the
+/// columns it computed, where they are.
 pub struct ChainBindings<'a, BE: Backend> {
-    chain: &'a MixedChain,
+    chain: &'a CircuitChain,
     columns: Vec<RingColumn<BE>>,
     slots: Vec<Vec<Option<usize>>>,
     /// Reused by the encoder, one cursor per block and one marker per distinct column.
@@ -34,7 +60,7 @@ pub struct ChainBindings<'a, BE: Backend> {
     declared: Vec<bool>,
 }
 
-impl MixedChain {
+impl CircuitChain {
     /// Resolve every verifier-held endpoint to its storage slot, including aliases across blocks.
     pub(crate) fn binding_slots(&self, mut allocate: impl FnMut(&RingCircuit, CircuitValueLayout)) -> Vec<Vec<Option<usize>>> {
         let mut next = 0;
@@ -63,9 +89,9 @@ impl MixedChain {
 }
 
 impl<'a, BE: Backend> ChainBindings<'a, BE> {
-    /// Allocates every verifier-held column at its agreed layout. It takes no module, as
-    /// [`Instance::alloc`](crate::layouts::Instance::alloc) does not: [`Self::write`] checks the module's degree.
-    pub fn alloc(chain: &'a MixedChain) -> Self {
+    /// Zeroed columns for every value of `chain` a verifier holds. It takes no module, as hal's `vec_znx_alloc_zeroed`
+    /// does not: [`Self::write`] and the verification check that theirs serves the degrees.
+    pub fn alloc(chain: &'a CircuitChain) -> Self {
         let mut columns = Vec::new();
         let slots = chain.binding_slots(|c, layout| {
             let CircuitValueLayout { n, size, .. } = layout;
@@ -83,21 +109,31 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
         }
     }
 
-    /// The statement that fixes the shared and external endpoints of these bindings.
-    pub fn chain(&self) -> &MixedChain {
+    /// The chain whose public values these are: the statement a verification checks.
+    pub fn chain(&self) -> &'a CircuitChain {
         self.chain
+    }
+
+    /// The degrees of the columns held.
+    pub(super) fn degrees(&self) -> impl Iterator<Item = usize> + '_ {
+        self.columns.iter().map(|column| match column {
+            ByRing::Standard(a) => a.n(),
+            ByRing::Invariant(a) => a.n(),
+        })
     }
 
     pub(crate) fn check_declarations(&mut self, module: &Module<BE>, plan: &ChainReplayPlan) -> bool {
         plan.valid_declarations(self.chain, &self.slots, &mut self.declared, module.n())
     }
 
-    /// The external or shared column at this endpoint, if held by the verifier.
+    /// The column value `value` of block `block` reads, `None` for an unknown value and for one the verifier does not
+    /// hold.
     pub fn get(&self, block: usize, value: usize) -> Option<&RingColumn<BE>> {
         self.columns.get((*self.slots.get(block)?.get(value)?)?)
     }
 
-    /// Copies a column into a verifier-held binding after checking its ring, layout, index and backing storage.
+    /// Copies column `a_col` of `a`, of radix width `base2k`, into value `value` of block `block`, after checking its ring,
+    /// layout, index and storage. A shared operand is written through any block that reads it.
     ///
     /// # Errors
     ///
@@ -105,42 +141,36 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
     /// incompatible with the statement. A missing binding, unsupported degree, wrong ring,
     /// radix, layout or column, or insufficient storage leaves the binding unchanged.
     /// Backend alignment and addressability failures also leave it unchanged.
-    pub fn write(
+    pub fn write<Rg: Ring>(
         &mut self,
         module: &Module<BE>,
         block: usize,
         value: usize,
         base2k: usize,
-        source: RingFeed<'_, BE>,
+        a: &VecZnxBackendRef<'_, BE, Rg>,
+        a_col: usize,
     ) -> Result<()>
     where
-        BE: HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
+        BE: HalVecZnxImpl<Rg>,
     {
         let Some(slot) = self.slots.get(block).and_then(|values| values.get(value)).copied().flatten() else {
             return Err(VHEError::Circuit);
         };
         let layout = self.chain.circuit(block).values()[value].layout;
-        if layout.n > module.n() || base2k != layout.base2k {
+        if layout.n > module.n()
+            || base2k != layout.base2k
+            || (a.n(), a.size()) != (layout.n, layout.size)
+            || !column_fits::<BE, BE::ZnxWord>(a.data(), a.shape(), a_col)
+        {
             return Err(VHEError::Circuit);
         }
-        macro_rules! copy {
-            ($ring:ty, $dst:expr, $src:expr, $col:expr) => {{
-                let (dst, src, col) = ($dst, $src, $col);
-                if (src.n(), src.size()) != (layout.n, layout.size)
-                    || !column_fits::<BE, BE::ZnxWord>(src.data(), src.shape(), col)
-                    || (dst.n(), dst.size(), dst.cols()) != (layout.n, layout.size, 1)
-                {
-                    return Err(VHEError::Circuit);
-                }
-                BE::try_check_znx_column::<BE::ZnxWord>(src.data(), src.shape(), col).map_err(|_| VHEError::Circuit)?;
-                <BE as HalVecZnxImpl<$ring>>::vec_znx_copy(module, &mut vec_znx_backend_mut::<BE, $ring>(dst), 0, &src, col);
-            }};
-        }
-        match (&mut self.columns[slot], source) {
-            (ByRing::Standard(dst), ByRing::Standard((src, col))) => copy!(Standard, dst, src, col),
-            (ByRing::Invariant(dst), ByRing::Invariant((src, col))) => copy!(ConjugateInvariant, dst, src, col),
-            _ => return Err(VHEError::Circuit),
-        }
+        let res = match &mut self.columns[slot] {
+            ByRing::Standard(res) => retag::<_, _, _, Rg>(vec_znx_backend_mut::<BE, Standard>(res)),
+            ByRing::Invariant(res) => retag::<_, _, _, Rg>(vec_znx_backend_mut::<BE, ConjugateInvariant>(res)),
+        };
+        let mut res = res.ok_or(VHEError::Circuit)?;
+        BE::try_check_znx_column::<BE::ZnxWord>(a.data(), a.shape(), a_col).map_err(|_| VHEError::Circuit)?;
+        BE::vec_znx_copy(module, &mut res, 0, a, a_col);
         Ok(())
     }
 
@@ -179,7 +209,7 @@ fn resolve_feed<'a, BE: Backend>(
     saved.or_else(|| read(block, value))
 }
 
-/// The saved feeds of a mixed chain, kept while its block traces are consumed.
+/// The saved feeds of a chain, kept while its block traces are consumed.
 /// Treat checkpoints as secret and drop them when their feeds are no longer needed.
 /// They hold no rounding witnesses, seeds or capture workspaces, and the last owner erases each saved column on drop.
 pub struct ChainCheckpoints<BE: Backend> {
@@ -188,7 +218,7 @@ pub struct ChainCheckpoints<BE: Backend> {
 }
 
 impl<BE: Backend> ChainCheckpoints<BE> {
-    /// Borrows a feed with the same resolution as [`MixedChain::resolve_feeds`].
+    /// Borrows a feed with the same resolution as [`CircuitChain::resolve_feeds`].
     ///
     /// ```text
     /// op         feed(block, value, read)
@@ -211,7 +241,7 @@ impl<BE: Backend> ChainCheckpoints<BE> {
     }
 }
 
-impl MixedChain {
+impl CircuitChain {
     /// Check routed positions even when two blocks use the same circuit.
     fn assert_traces<BE: Backend>(&self, traces: &[BlockTrace<BE>]) {
         assert!(traces.len() == self.blocks().len(), "wrong checkpoint block count");
@@ -299,5 +329,137 @@ impl MixedChain {
             }
         }
         reused
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use poulpy_hal::layouts::HostBytesBackend;
+
+    use super::*;
+    use crate::layouts::{
+        Circuit, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput, CircuitTerm,
+        CircuitValue, CircuitValueKind, CircuitWire,
+    };
+
+    /// A plaintext, an input of two columns, a secret, an internal value, an output of two columns, a key, a
+    /// second key of two columns of kind `key` and a constant, of 1, 2, 1, 1, 2, 5, 3 and 4 limbs, with
+    /// `v4 = canon(v0 * v3)`, `v5 = canon(v1 + v4 + v8 * v10)` and `v6 = canon(v2 * v7 + v9)`.
+    fn circuit_with(plaintext: CircuitValueKind, key: [CircuitValueKind; 2]) -> Circuit {
+        let value = |size: usize, kind: CircuitValueKind| CircuitValue {
+            layout: CircuitValueLayout { n: 8, base2k: 12, size },
+            kind,
+        };
+        let node = |factors: &[&[usize]], out: usize| CircuitNode {
+            terms: factors
+                .iter()
+                .map(|values| CircuitTerm {
+                    coeff: 1,
+                    shift: 0,
+                    rotate: 0,
+                    factors: values.iter().map(|&value| CircuitFactor::new(value)).collect(),
+                })
+                .collect(),
+            k: 12,
+            out: CircuitOutput::Value(out),
+        };
+        let operand = |role: CircuitOperandRole, start: usize, cols: usize| CircuitOperand { role, start, cols };
+        Circuit::new(
+            vec![
+                value(1, plaintext),
+                value(2, CircuitValueKind::Public),
+                value(2, CircuitValueKind::Public),
+                value(1, CircuitValueKind::Anchored { anchor: 0, col: 0 }),
+                value(1, CircuitValueKind::Internal),
+                value(2, CircuitValueKind::Public),
+                value(2, CircuitValueKind::Public),
+                value(5, CircuitValueKind::Public),
+                value(3, key[0]),
+                value(3, key[1]),
+                value(4, CircuitValueKind::Public),
+            ],
+            vec![
+                operand(CircuitOperandRole::Plaintext, 0, 1),
+                operand(CircuitOperandRole::Input, 1, 2),
+                operand(CircuitOperandRole::Secret, 3, 1),
+                operand(CircuitOperandRole::Output, 5, 2),
+                operand(CircuitOperandRole::Key, 7, 1),
+                operand(CircuitOperandRole::Key, 8, 2),
+                operand(CircuitOperandRole::Constant, 10, 1),
+            ],
+            vec![
+                node(&[&[0, 3]], 4),
+                node(&[&[1], &[4], &[8, 10]], 5),
+                node(&[&[2, 7], &[9]], 6),
+            ],
+        )
+    }
+
+    fn circuit(plaintext: CircuitValueKind) -> Circuit {
+        circuit_with(plaintext, [CircuitValueKind::Public; 2])
+    }
+
+    /// Two blocks of [`circuit`], the two columns of the output of the first the input of the second.
+    fn chain(plaintext: CircuitValueKind) -> CircuitChain {
+        let wires = [(5, 1), (6, 2)].map(|(from, to)| CircuitWire { block: 0, from, to }).to_vec();
+        let circuit: Circuit = circuit(plaintext);
+        let blocks: Vec<CircuitChainBlock> = [Vec::new(), wires]
+            .map(|wires| CircuitChainBlock::in_order(0, &circuit, wires))
+            .to_vec();
+        CircuitChain::new(vec![circuit], blocks)
+    }
+
+    /// The values of block `block` the verifier holds.
+    fn held(chain: &CircuitChain, block: usize) -> Vec<usize> {
+        let bindings = ChainBindings::<HostBytesBackend>::alloc(chain);
+        let values = 0..chain.circuit(block).values().len();
+        values.filter(|&value| bindings.get(block, value).is_some()).collect()
+    }
+
+    #[test]
+    fn test_chain_bindings_alloc_public_values() {
+        // The first block: its input, its keys and its constant. A wire takes its output to the second, whose output
+        // the verifier holds. The private plaintext is the prover's.
+        let hidden = chain(CircuitValueKind::Private { k: 12, bound: None });
+        assert_eq!(held(&hidden, 0), [1, 2, 7, 8, 9, 10]);
+        assert_eq!(held(&hidden, 1), [5, 6, 7, 8, 9, 10]);
+        // A plaintext the prover does not hide is the verifier's.
+        assert_eq!(held(&chain(CircuitValueKind::Public), 1), [0, 5, 6, 7, 8, 9, 10]);
+        // Unknown endpoints are absent.
+        let bindings = ChainBindings::<HostBytesBackend>::alloc(&hidden);
+        assert!(bindings.get(0, 11).is_none() && bindings.get(2, 0).is_none() && bindings.feed(0, 0).is_none());
+        // A column holds the limbs of its layout, and both blocks read one copy of a key.
+        let column = |block, value| bindings.feed(block, value).unwrap().typed::<Standard>().unwrap().0;
+        assert_eq!([1, 7, 8, 10].map(|value| column(0, value).size()), [2, 5, 3, 4]);
+        assert_eq!(column(0, 7).data().as_ptr(), column(1, 7).data().as_ptr());
+        assert_ne!(column(0, 8).data().as_ptr(), column(0, 9).data().as_ptr());
+    }
+
+    #[test]
+    fn test_chain_bindings_alloc_forwarded_inputs() {
+        let c = circuit(CircuitValueKind::Public);
+        let wire = |from, to| CircuitWire { block: 0, from, to };
+        let build = |first| {
+            let second = CircuitChainBlock::in_order(0, &c, vec![wire(1, 1), wire(6, 2)]);
+            CircuitChain::new(vec![c.clone()], vec![first, second])
+        };
+        let first = CircuitChainBlock::in_order(0, &c, vec![]);
+        let chain = build(first.clone());
+        assert_eq!(chain.encoding(), build(first.external_inputs(vec![1])).encoding());
+        assert_eq!(held(&chain, 0), [0, 1, 2, 5, 7, 8, 9, 10]);
+        assert_eq!(held(&chain, 1), [0, 5, 6, 7, 8, 9, 10]);
+    }
+
+    #[test]
+    fn test_chain_bindings_alloc_anchored_key() {
+        let anchored = [0, 1].map(|col| CircuitValueKind::Anchored { anchor: 1, col });
+        let circuit = circuit_with(CircuitValueKind::Public, anchored);
+        let block = CircuitChainBlock::in_order(0, &circuit, Vec::new());
+        let chain = CircuitChain::new(vec![circuit], vec![block]);
+        // The second key is the first anchor of the chain, before its secret. The verifier holds neither.
+        assert_eq!(chain.anchors().len(), 2);
+        assert_eq!(chain.anchors()[0], chain.keys()[1]);
+        assert_eq!(chain.block_anchors(0), [1, 0]);
+        assert_eq!(held(&chain, 0), [0, 1, 2, 5, 6, 7, 10]);
     }
 }

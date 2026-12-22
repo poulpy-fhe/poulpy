@@ -20,7 +20,7 @@ use poulpy_core::{
         GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWETensorKey, GLWETensorKeyAlloc,
         prepared::{GGLWEPrepared, GGLWEPreparedBackendRef, GLWESecretPrepared, GLWESecretPreparedToBackendRef},
     },
-    vhe::{GGLWECommit, GGLWECommitSize, GGLWESessionFeed, GGLWEVerifierKey, GLWEInstance, GLWESessionFeed},
+    vhe::{GGLWEBind, GGLWECommit, GGLWECommitSize, GGLWESessionFeed, GLWEBind, GLWESessionFeed},
 };
 use poulpy_cpu_portable::{NTT4x30Portable, Poseidon2};
 use poulpy_hal::{
@@ -41,20 +41,20 @@ use poulpy_hal::{
     source::{PrivateSeed, PublicSeed, Source},
 };
 use poulpy_vhe::{
-    ByRing, ChainBindings, MixedChain, RingFeed,
+    ByRing, ChainBindings, RingFeed,
     api::{
         VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed,
-        VHEVerifierCircuitPrepare, VHEVerify,
+        VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify,
     },
     capture::{BlockTrace, Capturing, ColumnEvent, ReplayPlan, bind_encodings, trace_run},
     error::VHEError,
     layouts::{
-        Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitValueKind, CircuitValueLayout,
-        CircuitWire, Instance, Opening, Proof, ProofArena, Prover, Rounding, Trace, Verifier, VerifierKeys,
+        Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitValue, CircuitValueKind,
+        CircuitValueLayout, CircuitWire, Opening, Proof, ProofArena, Prover, Rounding, Trace, Verifier,
     },
     test_suite::{VHETestProver, proof::commit_view as commit, replay::corrupt_saved},
 };
-use poulpy_vhe_oracle::{Carries, OracleRounding, Sums, VHEOracle, Values, mixed};
+use poulpy_vhe_oracle::{Carries, OracleRounding, Sums, VHEOracle, Values};
 
 use super::{
     GeneratedKey, KeySwitch, generated_keys, key_switches, refusal, traced_encryption, traced_key_generation,
@@ -92,7 +92,7 @@ impl<R: Ring> Tap<BE, R> for Declarations {
 }
 
 fn replay_verdict(m: &Module<BE>, traces: &[BlockTrace<BE>], bindings: &ChainBindings<BE>) -> Result<(), VHEError> {
-    prove_mixed::<Values>(m, traces, bindings, None, &[])
+    prove_chain::<Values>(m, traces, bindings, None, &[])
 }
 
 fn check_chain(
@@ -100,7 +100,7 @@ fn check_chain(
     traced: &TracedChain,
     bindings: &ChainBindings<BE>,
     secret: Option<&WitnessColumn<'_>>,
-    wrong_chains: &[MixedChain],
+    wrong_chains: &[CircuitChain],
     run: impl FnOnce(&Module<Capturing<BE>>),
 ) {
     check_chain_as::<Values>(m, traced, bindings, secret, wrong_chains, run);
@@ -111,28 +111,27 @@ fn check_chain_as<W: OracleRounding>(
     traced: &TracedChain,
     bindings: &ChainBindings<BE>,
     secret: Option<&WitnessColumn<'_>>,
-    wrong_chains: &[MixedChain],
+    wrong_chains: &[CircuitChain],
     run: impl FnOnce(&Module<Capturing<BE>>),
 ) -> Vec<BlockTrace<BE>> {
     let mut traces = traced.replay.allocate(m, &traced.chain, W::ROUNDING);
     poulpy_vhe::capture::replay_chain(m, &mut traces, &traced.replay, run);
-    prove_mixed::<W>(m, &traces, bindings, secret, wrong_chains).unwrap();
+    prove_chain::<W>(m, &traces, bindings, secret, wrong_chains).unwrap();
     traces
 }
 
 /// A column the verifier does not hold and its place in the chain. An anchored one is fed to every block that reads it.
 type WitnessColumn<'a> = ((usize, usize), RingFeed<'a, BE>);
 
-fn prove_mixed<W: OracleRounding>(
+fn prove_chain<W: OracleRounding>(
     m: &Module<BE>,
     traces: &[BlockTrace<BE>],
     bindings: &ChainBindings<BE>,
     secret: Option<&WitnessColumn<'_>>,
-    wrong_chains: &[MixedChain],
+    wrong_chains: &[CircuitChain],
 ) -> Result<(), VHEError> {
     let chain = bindings.chain();
     let prover = Prover::<VHEOracle<W>>::new(&());
-    let verifier = Verifier::<VHEOracle<W>>::new(&());
     let committed = secret.filter(|_| !chain.anchors().is_empty()).map(|(_, col)| {
         let law = AnchorLaw::Secret(Distribution::TernaryProb(0.5));
         let layout = &chain.anchors()[0].layouts;
@@ -143,8 +142,12 @@ fn prove_mixed<W: OracleRounding>(
     });
     let anchors = committed.as_ref().map(|(a, _)| a).into_iter().collect::<Vec<_>>();
     let openings = committed.as_ref().map(|(_, o)| o).into_iter().collect::<Vec<_>>();
-    let pc = mixed::prepare_prover(chain, &prover);
-    let vc = mixed::prepare_verifier(chain, &verifier);
+    let prepared: Vec<_> = chain
+        .circuits()
+        .iter()
+        .map(|c| prover.vhe_prover_circuit_prepare(c))
+        .collect();
+    let circuits: Vec<_> = prepared.iter().collect();
     let prove = |bindings: &ChainBindings<BE>| {
         let anchored = |b: usize, v: usize| matches!(chain.circuit(b).values()[v].kind, CircuitValueKind::Anchored { .. });
         let read = |b, v| {
@@ -160,42 +163,40 @@ fn prove_mixed<W: OracleRounding>(
                 })
                 .or_else(|| bindings.feed(b, v))
         };
-        mixed::prove(
-            &prover,
-            m,
-            &pc,
-            traces,
-            &read,
-            &anchors,
-            &openings,
-            &mut m.source([3; 32]),
-            &mut ProofArena::alloc(mixed::prove_arena_bytes()),
-            &mut ScratchOwned::alloc(mixed::prove_tmp_bytes(&prover, m, &pc, traces)).borrow(),
-        )
-    };
-    let verify = |vc: &mixed::PreparedVerifier<'_, W>, bindings: &ChainBindings<BE>, proof: &Proof| {
-        mixed::verify(
-            vc,
-            bindings,
-            &anchors,
-            proof,
-            &mut ProofArena::alloc(mixed::verify_arena_bytes()),
-            &mut ScratchOwned::alloc(mixed::verify_tmp_bytes()).borrow(),
-        )
+        let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, chain));
+        let mut source = m.source([3; 32]);
+        let mut session = prover.vhe_session_open(&circuits, chain, &anchors, &openings, &mut source, &mut arena);
+        let mut scratch = ScratchOwned::alloc(prover.vhe_session_replay_tmp_bytes(m, chain, traces));
+        prover.vhe_session_replay(m, &mut session, traces, &read, &mut scratch.borrow());
+        let mut proof = Proof::default();
+        prover.vhe_session_finish(&mut proof, session);
+        proof
     };
     let proof = prove(bindings);
-    verify(&vc, bindings, &proof)?;
+    verify_chain::<W>(m, bindings, &anchors, &proof)?;
     for wrong in wrong_chains {
-        assert_eq!(
-            verify(
-                &mixed::prepare_verifier(wrong, &verifier),
-                &ChainBindings::alloc(wrong),
-                &proof
-            ),
-            Err(VHEError::Circuit)
-        );
+        let verdict = verify_chain::<W>(m, &ChainBindings::alloc(wrong), &anchors, &proof);
+        assert_eq!(verdict, Err(VHEError::Circuit));
     }
     Ok(())
+}
+
+fn verify_chain<W: OracleRounding>(
+    m: &Module<BE>,
+    bindings: &ChainBindings<BE>,
+    anchors: &[&Anchor],
+    proof: &Proof,
+) -> Result<(), VHEError> {
+    let (verifier, chain) = (Verifier::<VHEOracle<W>>::new(&()), bindings.chain());
+    let prepared: Vec<_> = chain
+        .circuits()
+        .iter()
+        .map(|c| verifier.vhe_verifier_circuit_prepare(c))
+        .collect();
+    let circuits: Vec<_> = prepared.iter().collect();
+    let mut arena = ProofArena::alloc(verifier.vhe_verify_arena_bytes(m, &circuits, chain));
+    let mut scratch = ScratchOwned::alloc(verifier.vhe_verify_tmp_bytes(m, &circuits, chain));
+    verifier.vhe_verify(m, &circuits, bindings, anchors, proof, &mut arena, &mut scratch.borrow())
 }
 
 fn change_binding(m: &Module<BE>, bindings: &mut ChainBindings<BE>, (b, v): (usize, usize), change: impl FnOnce(&mut [i64])) {
@@ -204,14 +205,13 @@ fn change_binding(m: &Module<BE>, bindings: &mut ChainBindings<BE>, (b, v): (usi
         ($ring:ident, $column:expr) => {{
             let mut column = $column.clone();
             change(column.at_mut(0, 0));
-            bindings
-                .write(m, b, v, radix, ByRing::$ring((vec_znx_backend_ref::<BE, _>(&column), 0)))
-                .unwrap();
+            let column = vec_znx_backend_ref::<BE, $ring>(&column);
+            bindings.write(m, b, v, radix, &column, 0).unwrap();
         }};
     }
     match bindings.get(b, v).unwrap() {
         ByRing::Standard(a) => change!(Standard, a),
-        ByRing::Invariant(a) => change!(Invariant, a),
+        ByRing::Invariant(a) => change!(ConjugateInvariant, a),
     }
 }
 
@@ -237,7 +237,10 @@ fn bind_column<B: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInv
     src: RingFeed<'_, B>,
 ) {
     let (block, value) = traced.locations[index];
-    bindings.write(m, block, value, base2k, src).unwrap();
+    match src {
+        ByRing::Standard((a, a_col)) => bindings.write(m, block, value, base2k, &a, a_col).unwrap(),
+        ByRing::Invariant((a, a_col)) => bindings.write(m, block, value, base2k, &a, a_col).unwrap(),
+    }
 }
 
 /// The constants the tracer kept are those of the encoders that wrote `bindings`.
@@ -364,7 +367,7 @@ fn verdict_as<'a, P: VHETestProver<BE, Rg>>(
     noise: Option<(usize, &VecZnx<Buf, i64, Rg>)>,
 ) -> Result<(), VHEError> {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
-    let chain: CircuitChain<Rg> = CircuitChain::new(
+    let chain: CircuitChain = CircuitChain::new(
         vec![circuit.clone()],
         vec![CircuitChainBlock::in_order(0, circuit, Vec::new())],
     );
@@ -414,7 +417,7 @@ fn committed<'a, P: VHETestProver<BE, Rg>>(
     prover: &Prover<P>,
     verifier: &Verifier<P>,
     module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
+    chain: &CircuitChain,
     secrets: &[Anchored<'a>],
 ) -> Result<Vec<(Anchor, Opening<P>)>, VHEError> {
     assert_eq!(chain.anchors().len(), secrets.len(), "the circuit has an anchor per secret");
@@ -448,31 +451,22 @@ fn committed<'a, P: VHETestProver<BE, Rg>>(
 fn verified<'a, P: VHETestProver<BE, Rg>>(
     verifier: &Verifier<P>,
     module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
+    chain: &CircuitChain,
     column: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'a, BE, Rg>, usize)>,
     anchors: &[&Anchor],
     proof: &Proof,
     tamper: Option<usize>,
 ) -> Result<(), VHEError> {
     let verifier_circuit = verifier.vhe_verifier_circuit_prepare(chain.circuit(0));
-    let mut instance: Instance<BE, Rg> = Instance::alloc(chain, 0);
-    let mut keys: VerifierKeys<BE, Rg> = VerifierKeys::alloc(chain);
-    for (value, shared) in chain.shared_columns(0).into_iter().enumerate() {
-        if instance.get(value).is_some() {
+    let mut bindings: ChainBindings<'_, BE> = ChainBindings::alloc(chain);
+    for (value, CircuitValue { layout, .. }) in chain.circuit(0).values().iter().enumerate() {
+        if bindings.get(0, value).is_some() {
             let (a, a_col) = column(value).expect("the verifier holds an operand of the run");
-            module.vec_znx_copy(&mut vec_znx_backend_mut::<BE, Rg>(instance.at_mut(value)), 0, &a, a_col);
-        }
-        if let Some(shared) = shared.filter(|shared| *shared < keys.len() && keys.get(*shared).is_some()) {
-            let (a, a_col) = column(value).expect("the verifier holds a key of the run");
-            module.vec_znx_copy(&mut vec_znx_backend_mut::<BE, Rg>(keys.at_mut(shared)), 0, &a, a_col);
+            bindings.write(module, 0, value, layout.base2k, &a, a_col).unwrap();
         }
     }
     if let Some(value) = tamper {
-        if instance.get(value).is_some() {
-            instance.at_mut(value).at_mut(0, 0)[0] += 1;
-        } else {
-            keys.at_mut(chain.shared_columns(0)[value].unwrap()).at_mut(0, 0)[0] += 1;
-        }
+        change_binding(module, &mut bindings, (0, value), |limb| limb[0] += 1);
     }
     let circuits = [&verifier_circuit];
     let mut arena: ProofArena<P> = ProofArena::alloc(verifier.vhe_verify_arena_bytes(module, &circuits, chain));
@@ -480,9 +474,7 @@ fn verified<'a, P: VHETestProver<BE, Rg>>(
     verifier.vhe_verify(
         module,
         &circuits,
-        chain,
-        &[&instance],
-        &keys,
+        &bindings,
         anchors,
         proof,
         &mut arena,
@@ -528,11 +520,11 @@ fn coined_verdict_as<'a, P: VHETestProver<BE, Rg>>(
     run: CoinedRun<'_>,
 ) -> Coined {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
-    let chain = |(secret, nonce): (usize, u64)| -> CircuitChain<Rg> {
+    let chain = |(secret, nonce): (usize, u64)| -> CircuitChain {
         let block: CircuitChainBlock = CircuitChainBlock::in_order(0, circuit, Vec::new()).with_coins(secret, nonce);
         CircuitChain::new(vec![circuit.clone()], vec![block])
     };
-    let (proven, expected): (CircuitChain<Rg>, CircuitChain<Rg>) = (chain(coins[0]), chain(coins[1]));
+    let (proven, expected): (CircuitChain, CircuitChain) = (chain(coins[0]), chain(coins[1]));
     let prover_circuit = prover.vhe_prover_circuit_prepare(circuit);
     let circuits = [&prover_circuit];
     let committed: Vec<(Anchor, Opening<P>)> =
@@ -645,21 +637,25 @@ fn verifier_copies_only_unwired_ciphertext_columns() {
     };
     let blocks = [vec![], vec![wire]].map(|wires| CircuitChainBlock::in_order(0, &circuit, wires));
     let chain = CircuitChain::new(vec![circuit], blocks.to_vec());
-    let mut instance = Instance::<BE>::alloc(&chain, 1);
+    let mut bindings = ChainBindings::<BE>::alloc(&chain);
     let mut input: Ct = module.glwe_alloc_from_infos(&case.0);
     assert!(input.data().cols() > 1);
     for col in 0..input.data().cols() {
         input.data_mut().at_mut(col, 0).fill(7 + col as i64);
     }
-    module.glwe_instance(&mut instance, role, 0, &input);
-    assert!(instance.column(role, 0, 0).is_none());
+    module.glwe_bind(&mut bindings, 1, role, 0, &input);
+    let bound = |col: usize| bindings.get(1, chain.circuit(1).column(role, 0, col));
+    assert!(bound(0).is_none());
     for col in 1..input.data().cols() {
-        assert_eq!(instance.column(role, 0, col).unwrap().at(0, 0), input.data().at(col, 0));
+        let Some(ByRing::Standard(column)) = bound(col) else {
+            panic!("the verifier holds the unwired column {col}")
+        };
+        assert_eq!(column.at(0, 0), input.data().at(col, 0));
     }
 }
 
 /// A ciphertext no node writes has limbs of at most half the radix, which only its canonical flag guarantees: a
-/// flag-clear input is refused before a session or an instance holds any of its columns.
+/// flag-clear input is refused before a session or a binding holds any of its columns.
 #[test]
 fn a_flag_clear_input_is_refused_before_it_is_held() {
     let message = |call: &dyn Fn()| -> Option<String> {
@@ -679,18 +675,12 @@ fn a_flag_clear_input_is_refused_before_it_is_held() {
     input.data_mut().raw_mut().fill(1);
     input.set_canonical(false);
 
-    let instance = RefCell::new(Instance::<BE>::alloc(&chain, 0));
+    let bindings = RefCell::new(ChainBindings::<BE>::alloc(&chain));
     assert_eq!(
-        message(&|| module.glwe_instance(&mut instance.borrow_mut(), role, 0, &input)).as_deref(),
+        message(&|| module.glwe_bind(&mut bindings.borrow_mut(), 0, role, 0, &input)).as_deref(),
         Some("a ciphertext the circuit reads as it is held is not canonical")
     );
-    assert!(
-        instance
-            .borrow()
-            .input(0)
-            .iter()
-            .all(|column| column.raw().iter().all(|&x| x == 0))
-    );
+    assert!(unbound(&bindings.borrow()));
 
     let prover: Prover<VHEOracle<Values>> = Prover::new(&());
     let prepared = [&prover.vhe_prover_circuit_prepare(&circuit)];
@@ -712,8 +702,7 @@ fn verifier_rejects_another_radix_before_copying_ciphertext_or_key() {
     let circuit = traced_key_switch(&Module::<Tracer>::new(n as u64), &case).circuit;
     let block = CircuitChainBlock::in_order(0, &circuit, vec![]);
     let chain = CircuitChain::new(vec![circuit], vec![block]);
-    let mut instance = Instance::<BE>::alloc(&chain, 0);
-    let mut keys = VerifierKeys::<BE>::alloc(&chain);
+    let mut bindings = ChainBindings::<BE>::alloc(&chain);
 
     // In this case both 12 and 11 bits per limb give the same physical shapes.
     let (mut input_infos, _, mut key_infos, _, _) = case;
@@ -721,21 +710,32 @@ fn verifier_rejects_another_radix_before_copying_ciphertext_or_key() {
     key_infos.base2k = (base2k - 1).into();
     let mut input: Ct = module.glwe_alloc_from_infos(&input_infos);
     let mut key: GGLWE<Buf, i64, Rg> = module.gglwe_alloc_from_infos(&key_infos);
-    assert_eq!(input.data().size(), instance.input(0)[0].size());
-    assert_eq!(key.data().size(), keys.key(0)[0].size());
+    let size = |role| chain.circuit(0).values()[chain.circuit(0).column(role, 0, 0)].layout.size;
+    assert_eq!(input.data().size(), size(CircuitOperandRole::Input));
+    assert_eq!(key.data().size(), size(CircuitOperandRole::Key));
     input.data_mut().raw_mut().fill(1);
     key.data_mut().raw_mut().fill(1);
     assert_eq!(
-        refusal(|| module.glwe_instance(&mut instance, CircuitOperandRole::Input, 0, &input)),
-        "the instance does not hold this operand at the layout of this ciphertext"
+        refusal(|| module.glwe_bind(&mut bindings, 0, CircuitOperandRole::Input, 0, &input)),
+        "the bindings do not hold this operand at the layout of this ciphertext"
     );
     assert_eq!(
-        refusal(|| module.gglwe_verifier_key(&mut keys, 0, &key)),
-        "the verifier keys do not hold this evaluation key"
+        refusal(|| module.gglwe_bind(&mut bindings, 0, &key)),
+        "the bindings do not hold this evaluation key"
     );
-    for column in instance.input(0).iter().chain(keys.key(0)) {
-        assert!(column.raw().iter().all(|&x| x == 0));
-    }
+    assert!(unbound(&bindings));
+}
+
+/// Whether nothing was written into `bindings`, which start at zero.
+fn unbound(bindings: &ChainBindings<BE>) -> bool {
+    let values = |block: usize| (0..bindings.chain().circuit(block).values().len()).map(move |value| (block, value));
+    let mut held = (0..bindings.chain().blocks().len())
+        .flat_map(values)
+        .filter_map(|(block, value)| bindings.get(block, value));
+    held.all(|column| match column {
+        ByRing::Standard(a) => a.raw().iter().all(|&x| x == 0),
+        ByRing::Invariant(a) => a.raw().iter().all(|&x| x == 0),
+    })
 }
 
 /// The circuit traced from the reference key switch is the one a key switch of a backend satisfies: on every
@@ -875,7 +875,7 @@ fn chained_as<W: OracleRounding>(
         from: circuits[0].column(CircuitOperandRole::Output, 0, col),
         to: circuits[1].column(CircuitOperandRole::Input, 0, col),
     };
-    let chain: CircuitChain<Rg> = CircuitChain::new(
+    let chain: CircuitChain = CircuitChain::new(
         circuits.to_vec(),
         vec![
             CircuitChainBlock::new(0, Vec::new()).with_keys(vec![0]),
@@ -982,7 +982,7 @@ fn chained_as<W: OracleRounding>(
         ];
         for hop in 0..2 {
             assert_eq!(session.block(), hop);
-            let circuit: &Circuit<Rg> = chain.circuit(hop);
+            let circuit: &Circuit<Rg> = &traced[hop].circuit;
             // The second block is not given the ciphertext the first wrote: a wire brings it.
             let start: usize = circuit.column(CircuitOperandRole::Input, 0, 0);
             assert_eq!(session.pending().contains(&start), hop == 0);
@@ -1036,39 +1036,27 @@ fn chained_as<W: OracleRounding>(
         Tamper::Output => (&inputs[0], &other_cts[1]),
         _ => (&inputs[0], &cts[1]),
     };
-    let mut first: Instance<BE, Rg> = Instance::alloc(&chain, 0);
-    module.glwe_instance(&mut first, CircuitOperandRole::Input, 0, input);
+    let mut held: ChainBindings<'_, BE> = ChainBindings::alloc(&chain);
+    module.glwe_bind(&mut held, 0, CircuitOperandRole::Input, 0, input);
     assert!(
-        !first.holds(CircuitOperandRole::Output, 0),
+        held.get(0, circuits[0].column(CircuitOperandRole::Output, 0, 0)).is_none(),
         "a wire takes the output of the first block"
     );
-    let mut last: Instance<BE, Rg> = Instance::alloc(&chain, 1);
-    module.glwe_instance(&mut last, CircuitOperandRole::Output, 0, output);
-    let mut held: VerifierKeys<BE, Rg> = VerifierKeys::alloc(&chain);
+    module.glwe_bind(&mut held, 1, CircuitOperandRole::Output, 0, output);
     let other: (Anchor, Opening<VHEOracle<W>>) = commit(&other_key, 42);
     let mut anchors: Vec<&Anchor> = anchors;
     match key_anchored {
         true if tamper == Tamper::Key => anchors[0] = &other.0,
         true => {}
         false => {
-            module.gglwe_verifier_key(&mut held, 0, if tamper == Tamper::Key { &other_key } else { &keys[0] });
-            module.gglwe_verifier_key(&mut held, 1, &keys[1]);
+            module.gglwe_bind(&mut held, 0, if tamper == Tamper::Key { &other_key } else { &keys[0] });
+            module.gglwe_bind(&mut held, 1, &keys[1]);
         }
     }
     let circuits = [&verifier_circuits[0], &verifier_circuits[1]];
     let mut arena: ProofArena<VHEOracle<W>> = ProofArena::alloc(verifier.vhe_verify_arena_bytes(module, &circuits, &chain));
     let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(verifier.vhe_verify_tmp_bytes(module, &circuits, &chain));
-    verifier.vhe_verify(
-        module,
-        &circuits,
-        &chain,
-        &[&first, &last],
-        &held,
-        &anchors,
-        &proof,
-        &mut arena,
-        &mut scratch.borrow(),
-    )
+    verifier.vhe_verify(module, &circuits, &held, &anchors, &proof, &mut arena, &mut scratch.borrow())
 }
 
 /// Two traced key switches that follow one another, the output of the first wired into the second, each under its
@@ -2138,6 +2126,7 @@ mod ckks_fixtures;
 mod ckks;
 
 mod bindings;
+mod coins;
 mod maps;
 mod programs;
 
@@ -2235,7 +2224,7 @@ fn test_replay_binding_destinations() {
     let mut plan = traced.replay.clone();
     plan.plans.push(plan.plans[0].clone());
     plan.order.extend([1; 3]);
-    let chain = MixedChain::new(
+    let chain = CircuitChain::new(
         traced.chain.circuits().to_vec(),
         [traced.chain.blocks(), traced.chain.blocks()].concat(),
     );

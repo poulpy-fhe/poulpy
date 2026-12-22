@@ -1,6 +1,6 @@
 //! Tests of the proof operations: commitment, sessions, verification and their refusals.
 
-use std::{array::from_fn, cell::Cell, iter::once_with, mem::swap, slice::from_ref};
+use std::{cell::Cell, iter::once_with, slice::from_ref};
 
 use poulpy_hal::{
     alloc_aligned,
@@ -10,11 +10,12 @@ use poulpy_hal::{
         VecZnxSwitchRing,
     },
     layouts::{
-        Backend, DataView, Module, ReaderFrom, Ring, RoundingCarry, RoundingWitness, ScratchArena, ScratchOwned, Standard,
-        TransferInto, VecZnx, VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxShape,
-        WriterTo, ZnxView, ZnxViewMut, rounding_remainder_size, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref,
+        Backend, ConjugateInvariant, DataView, Module, ReaderFrom, Ring, RoundingCarry, RoundingWitness, ScratchArena,
+        ScratchOwned, Standard, TransferInto, VecZnx, VecZnxBackendRef, VecZnxBigOwned, VecZnxBigToBackendMut,
+        VecZnxBigToBackendRef, VecZnxShape, WriterTo, ZnxView, ZnxViewMut, rounding_remainder_size, vec_znx_alloc_zeroed,
+        vec_znx_backend_mut, vec_znx_backend_ref,
     },
-    oep::HalVecZnxDftImpl,
+    oep::{HalVecZnxDftImpl, HalVecZnxImpl},
     sampling::{Distribution, Noise},
     source::{PrivateSeed, PublicSeed, Source},
     test_suite::{TestBackend, download_vec_znx, upload_vec_znx},
@@ -28,36 +29,36 @@ use crate::{
     capture::{ColumnEvent, ReplayEvent, ReplayPlan, RoundingShape, trace_run},
     error::{Result, VHEError},
     layouts::{
-        Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitOperand, CircuitOperandRole,
+        Anchor, AnchorLaw, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitOperand,
+        CircuitOperandRole,
         CircuitOperandRole::{Constant, Input, Key, Output},
-        CircuitOutput, CircuitProof, CircuitTerm, CircuitValueKind, CircuitValueLayout, CircuitWire, Claim, Digest, Instance,
-        Opening, Proof, ProofArena, ProofKind, Prover, ProverBackend, ProverCircuitPrepared, ProverSession, Rounding, Trace,
-        Verifier, VerifierCircuitPrepared, VerifierKeys,
+        CircuitOutput, CircuitProof, CircuitTerm, CircuitValueKind, CircuitValueLayout, CircuitWire, Claim, Digest, Opening,
+        Proof, ProofArena, ProofKind, Prover, ProverBackend, ProverCircuitPrepared, ProverSession, Rounding, Trace, Verifier,
+        VerifierCircuitPrepared,
     },
     oep::{
-        VHEHandleImpl, VHEOpeningTransferImpl, VHEVerifyImpl, assert_instances, assert_mask_source, assert_module_degree,
-        assert_verifier_degrees, vhe_verify_masks_host, vhe_verify_masks_host_tmp_bytes, vhe_verify_preflight,
+        VHEHandleImpl, VHEOpeningTransferImpl, VHEVerifyImpl, assert_mask_source, assert_module_degree, assert_verifier_degrees,
+        vhe_verify_masks_host, vhe_verify_masks_host_tmp_bytes, vhe_verify_preflight,
     },
     test_suite::{
         VHETestModule, VHETestProver, assert_refusal, assert_session_refusal,
         fixtures::{
-            Assignment, ETA, GALOIS, PT_BOUND, SIZE, Value, accumulator, bound_circuit, carry, copy, derivation,
+            Assignment, ETA, GALOIS, PT_BOUND, SIZE, Value, accumulator, bindings, bound_circuit, carry, copy, derivation,
             derivation_circuit, derivation_values, digits, digits_circuit, digits_values, encryption, encryption_circuit,
             encryption_inputs, encryption_inputs_coined, encryption_outputs, encryption_plaintext, encryption_secret, evaluation,
             evaluation_chain, evaluation_circuit, evaluation_graph, evaluation_values, evaluation_values_after,
-            evaluation_values_from, fill_trace, gather, hal_scratch, independent, instance, masks, masks_circuit, masks_values,
+            evaluation_values_from, fill_trace, gather, hal_scratch, independent, masks, masks_circuit, masks_values,
             narrow_sample, node, normalize, nudge, operand, rotate_by, rounded, secret_dist, set, switching, switching_chain,
             switching_values, switching_values_after, term, trace, unsampled, unsampled_circuit, unsampled_values, value,
-            verifier_keys,
         },
         poisoned_scratch,
     },
 };
 
-const SEED_XR: [u8; 32] = [0x5a; 32];
+pub(super) const SEED_XR: [u8; 32] = [0x5a; 32];
 
 /// An anchor to `columns`, as columns of a secret of `dist`, and its opening.
-fn commit<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
+pub(super) fn commit<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     prover: &Prover<P>,
     dist: Distribution,
@@ -162,7 +163,7 @@ where
 fn feed_accumulators<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     prover: &Prover<P>,
-    session: &mut ProverSession<'_, P, Rg>,
+    session: &mut ProverSession<'_, P>,
     values: &Assignment<BE, Rg>,
 ) where
     Module<BE>: VHETestModule<BE, Rg>,
@@ -171,7 +172,12 @@ fn feed_accumulators<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     let (block, nodes): (usize, Vec<usize>) = (session.block(), session.pending_accumulators());
     let carries: Vec<usize> = session.pending_carries();
     for node in nodes {
-        let sum = accumulator(module, session.chain().circuit(block), node, values);
+        let circuit = session
+            .chain()
+            .circuit(block)
+            .typed::<Rg>()
+            .expect("a block of the ring of its values");
+        let sum = accumulator(module, circuit, node, values);
         prover.vhe_session_feed_accumulator(module, session, node, &sum.to_backend_ref(), 0);
     }
     for node in carries {
@@ -190,10 +196,10 @@ fn feed_accumulators<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
 
 /// Feeds `session` everything its block in progress waits for: its accumulators and its carries, from the sums of
 /// its nodes on `values`, then every value, from `values` at the same index, a sampled one with its seed.
-fn feed<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
+pub(super) fn feed<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     prover: &Prover<P>,
-    session: &mut ProverSession<'_, P, Rg>,
+    session: &mut ProverSession<'_, P>,
     values: &Assignment<BE, Rg>,
 ) where
     Module<BE>: VHETestModule<BE, Rg>,
@@ -214,8 +220,8 @@ fn feed<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
 fn prove<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     prover: &Prover<P>,
-    circuits: &[&ProverCircuitPrepared<P, Rg>],
-    chain: &CircuitChain<Rg>,
+    circuits: &[&ProverCircuitPrepared<P>],
+    chain: &CircuitChain,
     blocks: &[&Assignment<BE, Rg>],
     anchors: &[&Anchor],
     openings: &[&Opening<P>],
@@ -224,7 +230,7 @@ where
     Module<BE>: VHETestModule<BE, Rg>,
 {
     let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(circuits, chain));
-    let mut session: ProverSession<'_, P, Rg> =
+    let mut session: ProverSession<'_, P> =
         prover.vhe_session_open(circuits, chain, anchors, openings, &mut module.source(SEED_XR), &mut arena);
     for values in blocks {
         feed(module, prover, &mut session, values);
@@ -238,16 +244,15 @@ where
 /// Once the verifier's own input is accepted, a scratch or an arena one byte short is refused before anything is
 /// written, whatever the proof.
 #[allow(clippy::too_many_arguments)]
-fn verify<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
+pub(super) fn verify<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     verifier: &Verifier<P>,
-    circuits: &[&VerifierCircuitPrepared<P, Rg>],
-    chain: &CircuitChain<Rg>,
-    instances: &[&Instance<BE, Rg>],
-    keys: &VerifierKeys<BE, Rg>,
+    circuits: &[&VerifierCircuitPrepared<P>],
+    bindings: &ChainBindings<'_, BE>,
     anchors: &[&Anchor],
     proof: &Proof,
 ) -> Result<()> {
+    let chain = bindings.chain();
     let bytes: usize = verifier.vhe_verify_tmp_bytes(module, circuits, chain);
     let arena_bytes: usize = verifier.vhe_verify_arena_bytes(module, circuits, chain);
     let verdict = |arena_bytes: usize, scratch: &mut ScratchOwned<BE>, bytes: usize| {
@@ -255,9 +260,7 @@ fn verify<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
         verifier.vhe_verify(
             module,
             circuits,
-            chain,
-            instances,
-            keys,
+            bindings,
             anchors,
             proof,
             &mut arena,
@@ -345,8 +348,8 @@ struct Encryption<P: ProverBackend, BE: TestBackend<Rg>, Rg: Ring> {
     prover: Prover<P>,
     verifier: Verifier<P>,
     circuit: Circuit<Rg>,
-    prover_circuit: ProverCircuitPrepared<P, Rg>,
-    verifier_circuit: VerifierCircuitPrepared<P, Rg>,
+    prover_circuit: ProverCircuitPrepared<P>,
+    verifier_circuit: VerifierCircuitPrepared<P>,
     s: Value<BE, Rg>,
     /// The distribution of `s`, which the anchor states.
     dist: Distribution,
@@ -397,32 +400,25 @@ where
         )
     }
 
-    /// The instances of that chain.
-    fn instances(&self, module: &Module<BE>, blocks: &[&Assignment<BE, Rg>]) -> Vec<Instance<BE, Rg>> {
-        let chain: CircuitChain<Rg> = independent(&self.circuit, blocks.len());
-        let instance = |(block, values): (usize, &&Assignment<BE, Rg>)| instance(module, &chain, block, values);
-        blocks.iter().enumerate().map(instance).collect()
-    }
-
-    /// The verdict on `proof` as a proof of the chain of one encryption per instance.
-    fn verify(&self, module: &Module<BE>, instances: &[&Instance<BE, Rg>], proof: &Proof) -> Result<()> {
-        let chain: CircuitChain<Rg> = independent(&self.circuit, instances.len());
-        verify(
+    /// The verdict on `proof` as a proof of the chain of one encryption per entry of `blocks`, whose public values the
+    /// verifier holds.
+    fn verify(&self, module: &Module<BE>, blocks: &[&Assignment<BE, Rg>], proof: &Proof) -> Result<()> {
+        let chain: CircuitChain = independent(&self.circuit, blocks.len());
+        let blocks: Vec<&[Value<BE, Rg>]> = blocks.iter().map(|values| &values[..]).collect();
+        verify::<P, BE, Rg>(
             module,
             &self.verifier,
             &[&self.verifier_circuit],
-            &chain,
-            instances,
-            &VerifierKeys::alloc(&chain),
+            &bindings(module, &chain, &blocks),
             &[&self.anchor],
             proof,
         )
     }
 
-    /// The verdict on the proof the prover writes for `values`, against their own instance.
+    /// The verdict on the proof the prover writes for `values`, against their own public values.
     fn verdict(&self, module: &Module<BE>, values: &Assignment<BE, Rg>) -> Result<()> {
         let proof: Proof = self.prove(module, &[values]);
-        self.verify(module, &[&self.instances(module, &[values])[0]], &proof)
+        self.verify(module, &[values], &proof)
     }
 }
 
@@ -478,7 +474,7 @@ fn padded_inputs<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
             );
             values.seeds[0] = Some(*seed.as_bytes());
         }
-        let public = instance(module, &chain, 0, &values);
+        let public = bindings(module, &chain, &[&values]);
         let mut input = download_vec_znx::<BE, Rg>(&values[0]);
         input
             .at_mut(0, 0)
@@ -488,16 +484,7 @@ fn padded_inputs<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
             values[0] = upload_vec_znx::<BE, Rg>(&input);
             input.at_mut(0, limb)[0] -= delta;
             let proof = prove(module, prover, &[&pc], &chain, &[&values], &[], &[]);
-            let verdict = verify(
-                module,
-                verifier,
-                &[&vc],
-                &chain,
-                &[&public],
-                &VerifierKeys::alloc(&chain),
-                &[],
-                &proof,
-            );
+            let verdict = verify(module, verifier, &[&vc], &public, &[], &proof);
             let expected = if delta == 0 { Ok(()) } else { Err(VHEError::Rejected) };
             assert_eq!(verdict, expected, "a padded input is bound on every limb it holds");
         }
@@ -528,19 +515,10 @@ pub fn test_vhe_verify_encryption<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>,
         let chain = independent(&draw, 1);
         let pc = prover.vhe_prover_circuit_prepare(&draw);
         let vc = verifier.vhe_verifier_circuit_prepare(&draw);
-        let public = instance(module, &chain, 0, &values);
+        let public = bindings(module, &chain, &[&values]);
         let check = |values: &Assignment<BE, Rg>| {
             let proof = prove(module, prover, &[&pc], &chain, &[values], &[], &[]);
-            verify(
-                module,
-                verifier,
-                &[&vc],
-                &chain,
-                &[&public],
-                &VerifierKeys::alloc(&chain),
-                &[],
-                &proof,
-            )
+            verify(module, verifier, &[&vc], &public, &[], &proof)
         };
         assert_eq!(check(&values), Ok(()), "a raw draw is refused");
         // The first draw is +2. It rounds to 0 at k=1 and -2 at k=2.
@@ -570,8 +548,6 @@ pub fn test_vhe_verify_encryption<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>,
     for batch in [1u8, 3] {
         let values: Vec<Assignment<BE, Rg>> = (0..batch).map(|seed| parties.values(module, base2k, 2 + seed)).collect();
         let blocks: Vec<&Assignment<BE, Rg>> = values.iter().collect();
-        let instances: Vec<Instance<BE, Rg>> = parties.instances(module, &blocks);
-        let instances: Vec<&Instance<BE, Rg>> = instances.iter().collect();
 
         let proof: Proof = parties.prove(module, &blocks);
         assert_eq!(proof.kind(), ProofKind::Encryption);
@@ -582,7 +558,7 @@ pub fn test_vhe_verify_encryption<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>,
                 anchor: *anchor.digest()
             }]
         );
-        assert_eq!(parties.verify(module, &instances, &proof), Ok(()));
+        assert_eq!(parties.verify(module, &blocks, &proof), Ok(()));
         assert_eq!(
             parties.prove(module, &blocks),
             proof,
@@ -593,7 +569,7 @@ pub fn test_vhe_verify_encryption<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>,
         let bytes: Vec<u8> = serialized(&proof);
         let read: Proof = read_back::<Proof>(&bytes);
         assert_eq!(read, proof);
-        assert_eq!(parties.verify(module, &instances, &read), Ok(()));
+        assert_eq!(parties.verify(module, &blocks, &read), Ok(()));
     }
     assert_ne!(digests[0], digests[1], "two chains have one digest");
 }
@@ -602,8 +578,9 @@ pub fn test_vhe_verify_encryption<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>,
 /// draws of its tag, in the order and at the precisions its circuit states. Use a module degree of at least 16 and a
 /// radix width in `8..=61`. Also checks [`vhe_verify_preflight`] through a verifier that implements
 /// just the verification family.
-pub fn test_vhe_verify_masks_host<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, base2k: usize)
+pub fn test_vhe_verify_masks_host<BE, Rg: Ring>(module: &Module<BE>, base2k: usize)
 where
+    BE: TestBackend<Rg> + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
     Module<BE>: VHETestModule<BE, Rg>,
 {
     masks_follow_their_tags::<BE, Rg>(module, base2k);
@@ -699,21 +676,21 @@ impl ProverBackend for VerifierOnly {
 }
 
 // SAFETY: the queries cover the common checks. This test verifier accepts no proof.
-unsafe impl<BE: TestBackend<Rg>, Rg: Ring> VHEVerifyImpl<BE, Rg> for VerifierOnly {
+unsafe impl<BE: HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>> VHEVerifyImpl<BE> for VerifierOnly {
     fn vhe_verify_tmp_bytes(
         _: &Verifier<Self>,
         _: &Module<BE>,
-        _: &[&VerifierCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
+        _: &[&VerifierCircuitPrepared<Self>],
+        chain: &CircuitChain,
     ) -> usize {
-        vhe_verify_masks_host_tmp_bytes::<BE, Rg>(chain) + BE::scratch_aligned(1)
+        vhe_verify_masks_host_tmp_bytes::<BE>(chain) + BE::scratch_aligned(1)
     }
 
     fn vhe_verify_arena_bytes(
         _: &Verifier<Self>,
         _: &Module<BE>,
-        _: &[&VerifierCircuitPrepared<Self, Rg>],
-        _: &CircuitChain<Rg>,
+        _: &[&VerifierCircuitPrepared<Self>],
+        _: &CircuitChain,
     ) -> usize {
         3
     }
@@ -721,10 +698,8 @@ unsafe impl<BE: TestBackend<Rg>, Rg: Ring> VHEVerifyImpl<BE, Rg> for VerifierOnl
     fn vhe_verify(
         verifier: &Verifier<Self>,
         module: &Module<BE>,
-        circuits: &[&VerifierCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
-        instances: &[&Instance<BE, Rg>],
-        keys: &VerifierKeys<BE, Rg>,
+        circuits: &[&VerifierCircuitPrepared<Self>],
+        bindings: &ChainBindings<'_, BE>,
         anchors: &[&Anchor],
         proof: &Proof,
         arena: &mut ProofArena<Self>,
@@ -734,9 +709,7 @@ unsafe impl<BE: TestBackend<Rg>, Rg: Ring> VHEVerifyImpl<BE, Rg> for VerifierOnl
             verifier,
             module,
             circuits,
-            chain,
-            instances,
-            keys,
+            bindings,
             anchors,
             verifier.handle(),
             proof,
@@ -751,18 +724,18 @@ unsafe impl<BE: TestBackend<Rg>, Rg: Ring> VHEVerifyImpl<BE, Rg> for VerifierOnl
 }
 
 /// Check caller inputs before the proof, header before masks and masks before payload.
-fn verify_preflight<BE: TestBackend<Rg>, Rg: Ring>(
+fn verify_preflight<BE: HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>>(
     module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
-    instances: &[&Instance<BE, Rg>],
+    bindings: &ChainBindings<'_, BE>,
     tags: [PublicSeed; 2],
 ) {
+    let chain = bindings.chain();
     let digest = Digest::from([5; 32]);
     let verifier = Verifier::<VerifierOnly>::from_handle(digest);
     let circuit = chain.circuit(0);
     let prepared = VerifierCircuitPrepared::from_data(circuit.clone(), Digest::default(), ());
     let circuits = [&prepared];
-    let keys = VerifierKeys::alloc(chain);
+    let other = VerifierCircuitPrepared::from_data(circuit.clone(), Digest::default(), ());
     let anchor = Anchor::new(
         VerifierOnly::WIRE_TAG,
         Digest::from([8; 32]),
@@ -774,13 +747,11 @@ fn verify_preflight<BE: TestBackend<Rg>, Rg: Ring>(
     let tmp = verifier.vhe_verify_tmp_bytes(module, &circuits, chain);
     let bytes = verifier.vhe_verify_arena_bytes(module, &circuits, chain);
     let mut scratch = poisoned_scratch::<BE>(tmp);
-    let mut check = |instances: &[&Instance<BE, Rg>], anchors: &[&Anchor], tmp, bytes, proof: &Proof| {
+    let mut check = |circuits: &[&VerifierCircuitPrepared<VerifierOnly>], anchors: &[&Anchor], tmp, bytes, proof: &Proof| {
         verifier.vhe_verify(
             module,
-            &circuits,
-            chain,
-            instances,
-            &keys,
+            circuits,
+            bindings,
             anchors,
             proof,
             &mut ProofArena::from_data(bytes, ()),
@@ -788,19 +759,21 @@ fn verify_preflight<BE: TestBackend<Rg>, Rg: Ring>(
         )
     };
     let bad = Proof::default();
-    assert_refusal("a verification needs one instance per block of its chain", || {
-        check(&[], &[], 0, 0, &bad)
-    });
+    for circuits in [&[][..], &[&prepared, &other]] {
+        assert_refusal("a proof is verified with circuits that are not those of its chain", || {
+            check(circuits, &[], 0, 0, &bad)
+        });
+    }
     assert_refusal("a verification needs one anchor per anchor of its chain", || {
-        check(instances, &[], 0, 0, &bad)
+        check(&circuits, &[], 0, 0, &bad)
     });
     assert_refusal("scratch.available() < vhe_verify_tmp_bytes", || {
-        check(instances, &anchors, tmp - 1, 0, &bad)
+        check(&circuits, &anchors, tmp - 1, 0, &bad)
     });
     assert_refusal("the proof arena is smaller than the operation requires", || {
-        check(instances, &anchors, tmp, bytes - 1, &bad)
+        check(&circuits, &anchors, tmp, bytes - 1, &bad)
     });
-    assert_eq!(check(instances, &anchors, tmp, bytes, &bad), Err(VHEError::System));
+    assert_eq!(check(&circuits, &anchors, tmp, bytes, &bad), Err(VHEError::System));
     let mut verify = |digest, tags: &[PublicSeed], payload: &[u8]| {
         let proof = Proof::Encryption(CircuitProof::new(
             VerifierOnly::WIRE_TAG,
@@ -811,7 +784,7 @@ fn verify_preflight<BE: TestBackend<Rg>, Rg: Ring>(
             tags.to_vec(),
             payload.to_vec(),
         ));
-        check(instances, &anchors, tmp, bytes, &proof)
+        check(&circuits, &anchors, tmp, bytes, &proof)
     };
     assert_eq!(verify(Digest::default(), &[], &[]), Err(VHEError::Circuit));
     assert_eq!(verify(digest, &tags[..1], &[42]), Err(VHEError::Malformed));
@@ -823,8 +796,9 @@ fn verify_preflight<BE: TestBackend<Rg>, Rg: Ring>(
 /// [`vhe_verify_masks_host`] on a chain of three blocks of a circuit of three masks, the second block without coins:
 /// the masks of a block with coins are the draws of its tag, each of them, in the order the circuit states and at
 /// the precisions it states. [`assert_mask_source`] accepts the module, which opens ChaCha8 sources.
-fn masks_follow_their_tags<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, base2k: usize)
+fn masks_follow_their_tags<BE, Rg: Ring>(module: &Module<BE>, base2k: usize)
 where
+    BE: TestBackend<Rg> + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
     Module<BE>: VHETestModule<BE, Rg>,
 {
     let circuit: Circuit<Rg> = masks_circuit(module.prng(), module.n(), base2k);
@@ -835,20 +809,22 @@ where
             None => block,
         }
     };
-    let chain: CircuitChain<Rg> = CircuitChain::new(vec![circuit.clone()], vec![block(Some(5)), block(None), block(Some(6))]);
+    let chain: CircuitChain = CircuitChain::new(vec![circuit.clone()], vec![block(Some(5)), block(None), block(Some(6))]);
     let tags: [PublicSeed; 2] = [PublicSeed::from([1; 32]), PublicSeed::from([2; 32])];
     assert_mask_source(module, &chain);
 
     // The scratch is a column of the widest mask.
-    let tmp_bytes: usize = vhe_verify_masks_host_tmp_bytes::<BE, Rg>(&chain);
+    let tmp_bytes: usize = vhe_verify_masks_host_tmp_bytes::<BE>(&chain);
     assert_eq!(tmp_bytes, BE::scratch_aligned(BE::vec_znx_bytes_of(module.n(), 1, SIZE)));
     let check_on = |blocks: &[Vec<Value<BE, Rg>>], tags: &[PublicSeed], bytes: usize| -> Result<()> {
-        let instances: Vec<Instance<BE, Rg>> = (0..blocks.len())
-            .map(|block| instance(module, &chain, block, &blocks[block]))
-            .collect();
-        let instances: Vec<&Instance<BE, Rg>> = instances.iter().collect();
+        let blocks: Vec<&[Value<BE, Rg>]> = blocks.iter().map(|values| &values[..]).collect();
         let mut scratch: ScratchOwned<BE> = poisoned_scratch::<BE>(bytes);
-        vhe_verify_masks_host(module, &chain, &instances, tags, &mut scratch.borrow().split_at(bytes).0)
+        vhe_verify_masks_host(
+            module,
+            &bindings(module, &chain, &blocks),
+            tags,
+            &mut scratch.borrow().split_at(bytes).0,
+        )
     };
     let check = |blocks: &[Vec<Value<BE, Rg>>], tags: &[PublicSeed]| check_on(blocks, tags, tmp_bytes);
     // The masks of the block without coins are the draws of a tag no proof holds.
@@ -888,59 +864,37 @@ where
     const TAGS: &str = "the tags are not one per block of the chain with coins";
     let blocks = blocks();
     assert_eq!(check_on(&blocks, &tags, tmp_bytes), Ok(()));
-    let instances = blocks
-        .iter()
-        .enumerate()
-        .map(|(block, values)| instance(module, &chain, block, values))
-        .collect::<Vec<_>>();
-    let instances = instances.iter().collect::<Vec<_>>();
-    verify_preflight(module, &chain, &instances, tags);
-    let refuse = |message: &str, count: usize, tags: &[PublicSeed], bytes| {
+    let held = bindings(module, &chain, &[&blocks[0], &blocks[1], &blocks[2]]);
+    verify_preflight(module, &held, tags);
+    let refuse = |message: &str, tags: &[PublicSeed], bytes| {
         let mut scratch = poisoned_scratch::<BE>(tmp_bytes);
         assert_refusal(message, || {
-            vhe_verify_masks_host(
-                module,
-                &chain,
-                &instances[..count],
-                tags,
-                &mut scratch.borrow().split_at(bytes).0,
-            )
+            vhe_verify_masks_host(module, &held, tags, &mut scratch.borrow().split_at(bytes).0)
         });
         assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
     };
-    refuse(TAGS, instances.len(), &tags[..1], tmp_bytes);
-    refuse(TAGS, instances.len(), &[tags[0], tags[1], tags[1]], tmp_bytes);
-    refuse(
-        "the instances are not one per block of the chain",
-        instances.len() - 1,
-        &tags,
-        tmp_bytes,
-    );
+    refuse(TAGS, &tags[..1], tmp_bytes);
+    refuse(TAGS, &[tags[0], tags[1], tags[1]], tmp_bytes);
     if tmp_bytes != 0 {
-        refuse(
-            "scratch.available() < vhe_verify_masks_host_tmp_bytes",
-            instances.len(),
-            &tags,
-            tmp_bytes - 1,
-        );
+        refuse("scratch.available() < vhe_verify_masks_host_tmp_bytes", &tags, tmp_bytes - 1);
     }
 
     // A block that only samples still consumes one tag, but needs no mask workspace.
     let sampled = circuit.clone().with_masks(vec![]);
     let first = block(Some(5));
     let alone = CircuitChain::new(vec![sampled.clone()], vec![first.clone()]);
-    assert_eq!(vhe_verify_masks_host_tmp_bytes::<BE, Rg>(&alone), 0);
+    assert_eq!(vhe_verify_masks_host_tmp_bytes::<BE>(&alone), 0);
     let mut scratch = poisoned_scratch::<BE>(tmp_bytes);
-    let mut check_alone =
-        |tags: &[PublicSeed]| vhe_verify_masks_host(module, &alone, &instances[..1], tags, &mut scratch.borrow().split_at(0).0);
+    let held = bindings(module, &alone, &[&blocks[0]]);
+    let mut check_alone = |tags: &[PublicSeed]| vhe_verify_masks_host(module, &held, tags, &mut scratch.borrow().split_at(0).0);
     assert_eq!(check_alone(&tags[1..]), Ok(()));
     assert_refusal(TAGS, || check_alone(&[]));
 
     // The following masked block must draw from the second tag.
     let second = CircuitChainBlock::in_order(1, &circuit, vec![]).with_coins(0, 6);
     let both = CircuitChain::new(vec![sampled, circuit], vec![first, second]);
-    let mut check_both =
-        |tags: &[PublicSeed]| vhe_verify_masks_host(module, &both, &[instances[0], instances[2]], tags, &mut scratch.borrow());
+    let held = bindings(module, &both, &[&blocks[0], &blocks[2]]);
+    let mut check_both = |tags: &[PublicSeed]| vhe_verify_masks_host(module, &held, tags, &mut scratch.borrow());
     assert_eq!(check_both(&tags), Ok(()));
     assert_eq!(check_both(&[tags[1], tags[0]]), Err(VHEError::Rejected));
 }
@@ -961,9 +915,9 @@ fn coins_without_sampling<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Rin
     let circuit: Circuit<Rg> = unsampled_circuit(module.n(), base2k);
     let s: Value<BE, Rg> = encryption_secret(module, [1; 32]);
     let (anchor, opening) = commit(module, &prover, secret_dist(module.n()), &s, &circuit.anchor_layouts(0));
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&circuit);
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&circuit);
-    let chain = |sequence: u64| -> CircuitChain<Rg> {
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&circuit);
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&circuit);
+    let chain = |sequence: u64| -> CircuitChain {
         let block: CircuitChainBlock = CircuitChainBlock::in_order(0, &circuit, Vec::new()).with_coins(0, sequence);
         CircuitChain::new(vec![circuit.clone()], vec![block])
     };
@@ -973,10 +927,10 @@ fn coins_without_sampling<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Rin
     // mask a source of the tag the session states draws, or a source of `mask` when it is given: the proof, the
     // values of the block and the tag.
     let run = |sequence: u64, seed: u8, mask: Option<[u8; 32]>| {
-        let chain: CircuitChain<Rg> = chain(sequence);
+        let chain: CircuitChain = chain(sequence);
         let circuits = [&prover_circuit];
         let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-        let mut session: ProverSession<'_, P, Rg> = prover.vhe_session_open(
+        let mut session: ProverSession<'_, P> = prover.vhe_session_open(
             &circuits,
             &chain,
             &[&anchor],
@@ -995,15 +949,12 @@ fn coins_without_sampling<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Rin
         (proof, values, tag)
     };
     let verdict = |sequence: u64, values: &Assignment<BE, Rg>, proof: &Proof| -> Result<()> {
-        let chain: CircuitChain<Rg> = chain(sequence);
-        let instance: Instance<BE, Rg> = instance(module, &chain, 0, values);
-        verify(
+        let chain: CircuitChain = chain(sequence);
+        verify::<P, BE, Rg>(
             module,
             &verifier,
             &[&verifier_circuit],
-            &chain,
-            &[&instance],
-            &VerifierKeys::alloc(&chain),
+            &bindings(module, &chain, &[values]),
             &[&anchor],
             proof,
         )
@@ -1015,9 +966,11 @@ fn coins_without_sampling<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Rin
     assert_eq!(verdict(3, &values, &proof), Ok(()));
     assert_eq!(verdict(4, &values, &proof), Err(VHEError::Circuit));
 
-    // The mask is the visible column, even when its storage contains unrelated words.
+    // The verifier takes the mask from the visible words of a strided window.
     let statement = chain(3);
-    let mut windowed = instance(module, &statement, 0, &values);
+    let mut zeroed: Vec<Value<BE, Rg>> = values.iter().map(|value| copy(module, value)).collect();
+    zeroed[unsampled::A] = vec_znx_alloc_zeroed::<BE, Rg>(module.n(), 1, SIZE);
+    let mut windowed = bindings(module, &statement, &[&zeroed]);
     let n = module.n();
     let mut backing = vec_znx_alloc_zeroed::<BE, Rg>(2 * n, 1, 2 * SIZE);
     let shape = backing.shape().window_coeffs(n / 2, n).window_limbs(1, 2, SIZE);
@@ -1027,18 +980,10 @@ fn coins_without_sampling<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Rin
         &vec_znx_backend_ref::<BE, Rg>(&values[unsampled::A]),
         0,
     );
-    *windowed.at_mut(unsampled::A) = backing.with_shape(shape);
+    let mask = vec_znx_backend_ref::<BE, Rg>(&backing).with_shape(shape);
+    assert_eq!(windowed.write(module, 0, unsampled::A, base2k, &mask, 0), Ok(()));
     assert_eq!(
-        verify(
-            module,
-            &verifier,
-            &[&verifier_circuit],
-            &statement,
-            &[&windowed],
-            &VerifierKeys::alloc(&statement),
-            &[&anchor],
-            &proof
-        ),
+        verify::<P, BE, Rg>(module, &verifier, &[&verifier_circuit], &windowed, &[&anchor], &proof),
         Ok(())
     );
 
@@ -1088,11 +1033,9 @@ fn coins_without_sampling<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Rin
 /// did not derive. A block that samples no value has coins too, of which it reads the tag.
 /// The seed draws under the PRNG of the module and the tag under ChaCha8: on the ChaCha8 module of
 /// [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite) the two are the same PRNG.
-pub fn test_vhe_session_coins<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
-    module: &Module<BE>,
-    base2k: usize,
-    params: &P::Params,
-) where
+pub fn test_vhe_session_coins<P: VHETestProver<BE, Rg>, BE, Rg: Ring>(module: &Module<BE>, base2k: usize, params: &P::Params)
+where
+    BE: TestBackend<Rg> + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
     Module<BE>: VHETestModule<BE, Rg>,
 {
     /// The tag and the seed a session stated of a block.
@@ -1109,12 +1052,12 @@ pub fn test_vhe_session_coins<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg:
         opening,
         ..
     } = &parties;
-    let chain = |sequences: &[u64]| -> CircuitChain<Rg> {
+    let chain = |sequences: &[u64]| -> CircuitChain {
         let block = |sequence: &u64| CircuitChainBlock::in_order(0, circuit, Vec::new()).with_coins(0, *sequence);
         CircuitChain::new(vec![circuit.clone()], sequences.iter().map(block).collect())
     };
     let circuits = [prover_circuit];
-    let stated = |session: &mut ProverSession<'_, P, Rg>| -> (PublicSeed, PrivateSeed) {
+    let stated = |session: &mut ProverSession<'_, P>| -> (PublicSeed, PrivateSeed) {
         let (mut tag, mut seed): (PublicSeed, PrivateSeed) = (PublicSeed::from([0; 32]), PrivateSeed::from([0; 32]));
         prover.vhe_session_coins(&mut tag, &mut seed, session);
         (tag, seed)
@@ -1124,9 +1067,9 @@ pub fn test_vhe_session_coins<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg:
     // Blocks without coins use the ordinary encryption fixture.
     type Party<'p, P> = (&'p Anchor, &'p Opening<P>);
     type Other = [Option<[u8; 32]>; 3];
-    let run_as = |(anchor, opening): Party<'_, P>, chain: &CircuitChain<Rg>, plaintexts: &[u8], [mask, noise, fed]: Other| {
+    let run_as = |(anchor, opening): Party<'_, P>, chain: &CircuitChain, plaintexts: &[u8], [mask, noise, fed]: Other| {
         let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, chain));
-        let mut session: ProverSession<'_, P, Rg> = prover.vhe_session_open(
+        let mut session: ProverSession<'_, P> = prover.vhe_session_open(
             &circuits,
             chain,
             &[anchor],
@@ -1173,21 +1116,16 @@ pub fn test_vhe_session_coins<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg:
         prover.vhe_session_finish(&mut proof, session);
         (proof, blocks, coins)
     };
-    let run = |chain: &CircuitChain<Rg>, plaintexts: &[u8], noise: Option<[u8; 32]>| {
+    let run = |chain: &CircuitChain, plaintexts: &[u8], noise: Option<[u8; 32]>| {
         run_as((anchor, opening), chain, plaintexts, [None, noise, None])
     };
-    let verdict = |chain: &CircuitChain<Rg>, blocks: &[Assignment<BE, Rg>], proof: &Proof| -> Result<()> {
-        let instances: Vec<Instance<BE, Rg>> = (0..blocks.len())
-            .map(|block| instance(module, chain, block, &blocks[block]))
-            .collect();
-        let instances: Vec<&Instance<BE, Rg>> = instances.iter().collect();
-        verify(
+    let verdict = |chain: &CircuitChain, blocks: &[Assignment<BE, Rg>], proof: &Proof| -> Result<()> {
+        let blocks: Vec<&[Value<BE, Rg>]> = blocks.iter().map(|values| &values[..]).collect();
+        verify::<P, BE, Rg>(
             module,
             verifier,
             &[verifier_circuit],
-            chain,
-            &instances,
-            &VerifierKeys::alloc(chain),
+            &bindings(module, chain, &blocks),
             &[anchor],
             proof,
         )
@@ -1242,7 +1180,7 @@ pub fn test_vhe_session_coins<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg:
             let block: CircuitChainBlock = CircuitChainBlock::in_order(0, circuit, Vec::new());
             if *coined { block.with_coins(0, 3) } else { block }
         };
-        let mixed: CircuitChain<Rg> = CircuitChain::new(vec![circuit.clone()], coined.iter().map(block).collect());
+        let mixed: CircuitChain = CircuitChain::new(vec![circuit.clone()], coined.iter().map(block).collect());
         let (proof, blocks, coins) = run(&mixed, &[1, 2], None);
         assert_eq!(proof.tags(), [coins[0].0]);
         assert_eq!(verdict(&mixed, &blocks, &proof), Ok(()));
@@ -1344,7 +1282,7 @@ pub fn test_vhe_session_coins<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg:
             &mut module.source(SEED_XR),
             &mut arena,
         );
-        let refuse = |session: &mut ProverSession<'_, P, Rg>, message: &str| {
+        let refuse = |session: &mut ProverSession<'_, P>, message: &str| {
             let mut tag = PublicSeed::from([0xA5; 32]);
             let mut seed = PrivateSeed::from([0x5A; 32]);
             assert_session_refusal(session, message, |s| {
@@ -1381,10 +1319,10 @@ pub fn test_vhe_verify_circuit<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg
 {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let circuit: Circuit<Rg> = evaluation_circuit(module.n(), base2k);
-    let chain: CircuitChain<Rg> = independent(&circuit, 1);
+    let chain: CircuitChain = independent(&circuit, 1);
     assert_eq!(chain.kind(), ProofKind::Circuit);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&circuit);
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&circuit);
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&circuit);
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&circuit);
 
     let mut values: Assignment<BE, Rg> = evaluation_values(module, base2k, [3; 32]);
     let proof: Proof = prove(module, &prover, &[&prover_circuit], &chain, &[&values], &[], &[]);
@@ -1395,9 +1333,7 @@ pub fn test_vhe_verify_circuit<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg
             module,
             &verifier,
             &[&verifier_circuit],
-            &chain,
-            &[&instance(module, &chain, 0, values)],
-            &verifier_keys(module, &chain, &[values]),
+            &bindings(module, &chain, &[values]),
             &[],
             &proof,
         )
@@ -1447,14 +1383,14 @@ pub fn test_vhe_verify_forwarded_input<P: VHETestProver<BE, Rg>, BE: TestBackend
     let mut values: Assignment<BE, Rg> = vec![zero(), zero(), zero()].into();
     set::<BE, Rg>(&mut values[0], 0, 1);
     let proof = prove(module, &prover, &[&pc], &chain, &[&values, &values], &[], &[]);
-    let mut first = instance(module, &chain, 0, &values);
-    let second = instance(module, &chain, 1, &values);
-    assert!(second.get(0).is_none());
-    let keys = VerifierKeys::alloc(&chain);
-    let verdict = |source: &Instance<BE, Rg>| verify(module, &verifier, &[&vc], &chain, &[source, &second], &keys, &[], &proof);
-    assert_eq!(verdict(&first), Ok(()));
-    nudge::<BE, Rg>(first.at_mut(0), 0, 1);
-    assert_eq!(verdict(&first), Err(VHEError::Rejected));
+    let mut held = bindings(module, &chain, &[&values, &values]);
+    assert!(held.get(0, 0).is_some() && held.get(1, 0).is_none());
+    let verdict = |held: &ChainBindings<'_, BE>| verify::<P, BE, Rg>(module, &verifier, &[&vc], held, &[], &proof);
+    assert_eq!(verdict(&held), Ok(()));
+    nudge::<BE, Rg>(&mut values[0], 0, 1);
+    let source = vec_znx_backend_ref::<BE, Rg>(&values[0]);
+    assert_eq!(held.write(module, 0, 0, c.values()[0].layout.base2k, &source, 0), Ok(()));
+    assert_eq!(verdict(&held), Err(VHEError::Rejected));
 }
 
 /// A gadget product on the limbs of its input, with a monomial, a coefficient and an output written limb by limb,
@@ -1478,12 +1414,12 @@ pub fn test_vhe_verify_anchored_keys<P: VHETestProver<BE, Rg>, BE: TestBackend<R
     set::<BE, Rg>(&mut loose[switching::K + SIZE - 1], 1, 1 << (base2k - 1));
 
     for (key_anchored, constant_anchored) in [(false, false), (true, false), (false, true), (true, true)] {
-        let chain: CircuitChain<Rg> = switching_chain(module.n(), base2k, key_anchored, constant_anchored, [0, 0]);
-        let circuit: &Circuit<Rg> = chain.circuit(0);
+        let chain: CircuitChain = switching_chain::<Rg>(module.n(), base2k, key_anchored, constant_anchored, [0, 0]);
+        let circuit = chain.circuit(0).typed::<Rg>().expect("a chain of one ring");
         assert_eq!(chain.kind(), ProofKind::Circuit);
         assert_eq!(chain.anchors().len(), key_anchored as usize + constant_anchored as usize);
-        let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(circuit);
-        let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(circuit);
+        let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(circuit);
+        let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(circuit);
 
         // One anchor per anchored operand, to its columns, which are canonical, each read from its own vector: an
         // anchor is to columns, wherever they are read from.
@@ -1534,17 +1470,19 @@ pub fn test_vhe_verify_anchored_keys<P: VHETestProver<BE, Rg>, BE: TestBackend<R
         assert_eq!(read_back::<Proof>(&bytes), proof);
 
         // The verifier holds the key and the constant it has no anchor to, and neither end of the wire.
-        let keys: VerifierKeys<BE, Rg> = verifier_keys(module, &chain, &[&first]);
-        let held: Vec<bool> = (0..keys.len()).map(|column| keys.get(column).is_some()).collect();
-        assert_eq!(held, [vec![!key_anchored; SIZE], vec![!constant_anchored]].concat());
+        let held = bindings(module, &chain, &[&first, &second]);
+        let holds = |role, cols: usize| -> Vec<bool> {
+            let (block, start) = chain.first_use(role, 0).expect("the chain has a key and a constant");
+            (start..start + cols).map(|value| held.get(block, value).is_some()).collect()
+        };
+        assert_eq!(holds(Key, SIZE), [!key_anchored; SIZE]);
+        assert_eq!(holds(Constant, 1), [!constant_anchored]);
         let verdict = |first: &[Value<BE, Rg>], second: &[Value<BE, Rg>], anchors: &[&Anchor], proof: &Proof| {
             verify(
                 module,
                 &verifier,
                 &[&verifier_circuit],
-                &chain,
-                &[&instance(module, &chain, 0, first), &instance(module, &chain, 1, second)],
-                &verifier_keys(module, &chain, &[first]),
+                &bindings(module, &chain, &[first, second]),
                 anchors,
                 proof,
             )
@@ -1704,8 +1642,8 @@ pub fn test_vhe_session_feed_block_keys<P: VHETestProver<BE, Rg>, BE: TestBacken
     let key: Vec<usize> = (switching::K..switching::K + SIZE).collect();
 
     for key_anchored in [false, true] {
-        let chain: CircuitChain<Rg> = switching_chain(module.n(), base2k, key_anchored, false, [1, 0]);
-        let circuit: &Circuit<Rg> = chain.circuit(0);
+        let chain: CircuitChain = switching_chain::<Rg>(module.n(), base2k, key_anchored, false, [1, 0]);
+        let circuit = chain.circuit(0).typed::<Rg>().expect("a chain of one ring");
         assert_eq!((chain.keys().len(), chain.constants().len()), (2, 1));
         assert_eq!(chain.anchors().len(), 2 * key_anchored as usize);
         // Key `j` of the chain is at columns `j * SIZE..` of the keys, and the constant after both.
@@ -1715,8 +1653,8 @@ pub fn test_vhe_session_feed_block_keys<P: VHETestProver<BE, Rg>, BE: TestBacken
         if key_anchored {
             assert_eq!((chain.block_anchors(0), chain.block_anchors(1)), (vec![1], vec![0]));
         }
-        let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(circuit);
-        let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(circuit);
+        let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(circuit);
+        let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(circuit);
 
         // The anchors of the chain, in its order: to the key of the second block, then to the key of the first.
         let layouts: Vec<CircuitValueLayout> = chain.keys()[0].layouts.clone();
@@ -1734,7 +1672,7 @@ pub fn test_vhe_session_feed_block_keys<P: VHETestProver<BE, Rg>, BE: TestBacken
         // the constant.
         let circuits = [&prover_circuit];
         let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-        let mut session: ProverSession<'_, P, Rg> = prover.vhe_session_open(
+        let mut session: ProverSession<'_, P> = prover.vhe_session_open(
             &circuits,
             &chain,
             &anchors,
@@ -1752,13 +1690,18 @@ pub fn test_vhe_session_feed_block_keys<P: VHETestProver<BE, Rg>, BE: TestBacken
         prover.vhe_session_finish(&mut proof, session);
 
         let verdict = |blocks: [&[Value<BE, Rg>]; 2], second: &[Value<BE, Rg>], anchors: &[&Anchor], proof: &Proof| {
-            verify(
+            // The values of the two blocks, each reading the key of the block `blocks` names at its place.
+            let keyed = |values: &[Value<BE, Rg>], keys: &[Value<BE, Rg>]| -> Vec<Value<BE, Rg>> {
+                let key = switching::K..switching::K + SIZE;
+                let pick = |v: usize| if key.contains(&v) { &keys[v] } else { &values[v] };
+                (0..values.len()).map(|v| copy(module, pick(v))).collect()
+            };
+            let held = [keyed(&first, blocks[0]), keyed(second, blocks[1])];
+            verify::<P, BE, Rg>(
                 module,
                 &verifier,
                 &[&verifier_circuit],
-                &chain,
-                &[&instance(module, &chain, 0, &first), &instance(module, &chain, 1, second)],
-                &verifier_keys(module, &chain, &blocks),
+                &bindings(module, &chain, &[&held[0], &held[1]]),
                 anchors,
                 proof,
             )
@@ -1823,9 +1766,9 @@ pub fn test_vhe_session_feed_wired_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
     Module<BE>: VHETestModule<BE, Rg>,
 {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
-    let chain: CircuitChain<Rg> = evaluation_chain(module.n(), base2k);
-    let circuit: &Circuit<Rg> = chain.circuit(0);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(circuit);
+    let chain: CircuitChain = evaluation_chain::<Rg>(module.n(), base2k);
+    let circuit = chain.circuit(0).typed::<Rg>().expect("a chain of one ring");
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(circuit);
     let circuits = [&prover_circuit];
     let first: Assignment<BE, Rg> = evaluation_values(module, base2k, [4; 32]);
     let mut second: Assignment<BE, Rg> = evaluation_values_after(module, base2k, &first, [5; 32]);
@@ -1835,7 +1778,7 @@ pub fn test_vhe_session_feed_wired_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
     assert_eq!(circuit.column(CircuitOperandRole::Key, 0, 0), u);
 
     let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-    let mut session: ProverSession<'_, P, Rg> =
+    let mut session: ProverSession<'_, P> =
         prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
     assert_eq!((session.block(), session.pending()), (0, (0..first.len()).collect()));
 
@@ -1876,34 +1819,22 @@ pub fn test_vhe_session_feed_wired_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
         "a proof depends on the order its session was fed in"
     );
 
-    // The verifier holds neither end of the wire.
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(circuit);
-    let keys: VerifierKeys<BE, Rg> = verifier_keys(module, &chain, &[&first]);
-    let instances = |first: &[Value<BE, Rg>], second: &[Value<BE, Rg>]| {
-        (instance(module, &chain, 0, first), instance(module, &chain, 1, second))
+    // The verifier holds neither end of the wire, and the key of both blocks.
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(circuit);
+    let verdict = |second: &[Value<BE, Rg>]| {
+        let held = bindings(module, &chain, &[&first, second]);
+        verify::<P, BE, Rg>(module, &verifier, &[&verifier_circuit], &held, &[], &proof)
     };
-    let verdict = |(first, second): (Instance<BE, Rg>, Instance<BE, Rg>)| {
-        verify(
-            module,
-            &verifier,
-            &[&verifier_circuit],
-            &chain,
-            &[&first, &second],
-            &keys,
-            &[],
-            &proof,
-        )
-    };
-    let (block0, block1) = instances(&first, &second);
-    assert!(block0.get(g).is_none() && block0.get(u).is_none() && block0.get(a).is_some());
-    assert!(block1.get(a).is_none() && block1.get(u).is_none() && block1.get(g).is_some());
-    assert_eq!(verdict((block0, block1)), Ok(()));
+    let held = bindings(module, &chain, &[&first, &second]);
+    assert!(held.get(0, g).is_none() && held.get(0, u).is_some() && held.get(0, a).is_some());
+    assert!(held.get(1, a).is_none() && held.get(1, u).is_some() && held.get(1, g).is_some());
+    assert_eq!(verdict(&second), Ok(()));
 
     // An output of the second block that is not the one computed from the output of the first.
     nudge::<BE, Rg>(&mut second[g], SIZE - 1, 1);
-    assert_eq!(verdict(instances(&first, &second)), Err(VHEError::Rejected));
+    assert_eq!(verdict(&second), Err(VHEError::Rejected));
     nudge::<BE, Rg>(&mut second[g], SIZE - 1, -1);
-    assert_eq!(verdict(instances(&first, &second)), Ok(()));
+    assert_eq!(verdict(&second), Ok(()));
     // A proof of the second block on another input than the output of the first.
     let other: Assignment<BE, Rg> = evaluation_values(module, base2k, [6; 32]);
     let unwired: Proof = prove(module, &prover, &circuits, &chain, &[&first, &other], &[], &[]);
@@ -1911,9 +1842,7 @@ pub fn test_vhe_session_feed_wired_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
         module,
         &verifier,
         &[&verifier_circuit],
-        &chain,
-        &[&instance(module, &chain, 0, &first), &instance(module, &chain, 1, &other)],
-        &keys,
+        &bindings(module, &chain, &[&first, &other]),
         &[],
         &unwired,
     );
@@ -1935,9 +1864,9 @@ pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
     Module<BE>: VHETestModule<BE, Rg>,
 {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
-    let chain: CircuitChain<Rg> = evaluation_graph(module.n(), base2k);
-    let circuit: &Circuit<Rg> = chain.circuit(0);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(circuit);
+    let chain: CircuitChain = evaluation_graph::<Rg>(module.n(), base2k);
+    let circuit = chain.circuit(0).typed::<Rg>().expect("a chain of one ring");
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(circuit);
     let circuits = [&prover_circuit];
     let (a, b, u, g) = (evaluation::A, evaluation::B, evaluation::U, evaluation::G);
 
@@ -1955,7 +1884,7 @@ pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
     let mut third: Assignment<BE, Rg> = evaluation_values_from(module, base2k, &second, &first, &first);
 
     let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-    let mut session: ProverSession<'_, P, Rg> =
+    let mut session: ProverSession<'_, P> =
         prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
     feed(module, &prover, &mut session, &first);
     // The second block waits for its plaintext and its outputs: a wire brings its input.
@@ -1974,25 +1903,16 @@ pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
     );
 
     // The verifier holds neither end of a wire: of the first block its inputs, of the second its plaintext, of the
-    // third its outputs, and of each the outputs no block takes.
-    let held = |block: usize, value: usize| Instance::<BE, Rg>::alloc(&chain, block).get(value).is_some();
-    assert!(held(0, a) && held(0, b) && !held(0, g) && !held(0, u));
-    assert!(!held(1, a) && held(1, b) && !held(1, g));
-    assert!(!held(2, a) && !held(2, b) && held(2, g));
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(circuit);
-    let keys: VerifierKeys<BE, Rg> = verifier_keys(module, &chain, &[&first]);
+    // third its outputs, and of each the outputs no block takes and the key.
+    let public = ChainBindings::<BE>::alloc(&chain);
+    let held = |block: usize, value: usize| public.get(block, value).is_some();
+    assert!(held(0, a) && held(0, b) && !held(0, g) && held(0, u));
+    assert!(!held(1, a) && held(1, b) && !held(1, g) && held(1, u));
+    assert!(!held(2, a) && !held(2, b) && held(2, g) && held(2, u));
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(circuit);
     let verdict = |proof: &Proof, blocks: [&[Value<BE, Rg>]; 3]| -> Result<()> {
-        let instances: [Instance<BE, Rg>; 3] = [0, 1, 2].map(|block| instance(module, &chain, block, blocks[block]));
-        verify(
-            module,
-            &verifier,
-            &[&verifier_circuit],
-            &chain,
-            &[&instances[0], &instances[1], &instances[2]],
-            &keys,
-            &[],
-            proof,
-        )
+        let held = bindings(module, &chain, &blocks);
+        verify::<P, BE, Rg>(module, &verifier, &[&verifier_circuit], &held, &[], proof)
     };
     assert_eq!(verdict(&proof, [&first, &second, &third]), Ok(()));
 
@@ -2026,9 +1946,9 @@ pub fn test_vhe_session_feed_accumulator<P: VHETestProver<BE, Rg>, BE: TestBacke
 {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let circuit: Circuit<Rg> = evaluation_circuit(module.n(), base2k);
-    let chain: CircuitChain<Rg> = independent(&circuit, 1);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&circuit);
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&circuit);
+    let chain: CircuitChain = independent(&circuit, 1);
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&circuit);
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&circuit);
     let circuits = [&prover_circuit];
     let values: Assignment<BE, Rg> = evaluation_values(module, base2k, [3; 32]);
     let summed: Vec<usize> = (0..circuit.nodes().len())
@@ -2039,7 +1959,7 @@ pub fn test_vhe_session_feed_accumulator<P: VHETestProver<BE, Rg>, BE: TestBacke
     // A session fed every value, then the accumulators `sums` gives for the nodes it waits for.
     let prove = |sums: &Assignment<BE, Rg>| -> Proof {
         let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-        let mut session: ProverSession<'_, P, Rg> =
+        let mut session: ProverSession<'_, P> =
             prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
         let expected: Vec<usize> = if P::ROUNDING == Rounding::Sum {
             summed.clone()
@@ -2064,9 +1984,7 @@ pub fn test_vhe_session_feed_accumulator<P: VHETestProver<BE, Rg>, BE: TestBacke
             module,
             &verifier,
             &[&verifier_circuit],
-            &chain,
-            &[&instance(module, &chain, 0, &values)],
-            &verifier_keys(module, &chain, &[&values]),
+            &bindings(module, &chain, &[&values]),
             &[],
             proof,
         )
@@ -2096,7 +2014,7 @@ pub fn test_vhe_session_feed_accumulator<P: VHETestProver<BE, Rg>, BE: TestBacke
     for raw in [false, true] {
         let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
         let mut session = prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
-        let feed_sum = |s: &mut ProverSession<'_, P, Rg>, node| {
+        let feed_sum = |s: &mut ProverSession<'_, P>, node| {
             if raw {
                 prover.vhe_session_feed_accumulator_at(module, s, node, &sum.to_backend_ref(), 0, 0);
             } else {
@@ -2420,9 +2338,7 @@ fn zero_precision_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>
             module,
             &verifier,
             &[&verifier.vhe_verifier_circuit_prepare(&circuit)],
-            &chain,
-            &[&instance(module, &chain, 0, &values)],
-            &VerifierKeys::alloc(&chain),
+            &bindings(module, &chain, &[&values]),
             &[],
             &proof
         ),
@@ -2448,9 +2364,9 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
 
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let circuit: Circuit<Rg> = evaluation_circuit(module.n(), base2k);
-    let chain: CircuitChain<Rg> = independent(&circuit, 1);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&circuit);
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&circuit);
+    let chain: CircuitChain = independent(&circuit, 1);
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&circuit);
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&circuit);
     let circuits = [&prover_circuit];
     let values: Assignment<BE, Rg> = evaluation_values(module, base2k, [3; 32]);
     let carried: Vec<usize> = circuit.products();
@@ -2491,7 +2407,7 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
     // quotient or of the remainder moved by one.
     let prove = |sums: &Assignment<BE, Rg>, moved: Option<(bool, usize)>| -> Proof {
         let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-        let mut session: ProverSession<'_, P, Rg> =
+        let mut session: ProverSession<'_, P> =
             prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
         let expected: Vec<usize> = if P::ROUNDING == Rounding::Carry {
             carried.clone()
@@ -2531,9 +2447,7 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
             module,
             &verifier,
             &[&verifier_circuit],
-            &chain,
-            &[&instance(module, &chain, 0, &values)],
-            &verifier_keys(module, &chain, &[&values]),
+            &bindings(module, &chain, &[&values]),
             &[],
             proof,
         )
@@ -2567,7 +2481,7 @@ pub fn test_vhe_session_feed_carry<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         "a session is fed a remainder its node does not have, none for a node that has one, or one off its layout";
     let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
     let mut session = prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
-    let feed = |s: &mut ProverSession<'_, P, Rg>, node, q: &Value<BE, Rg>, r: Option<&Value<BE, Rg>>| {
+    let feed = |s: &mut ProverSession<'_, P>, node, q: &Value<BE, Rg>, r: Option<&Value<BE, Rg>>| {
         let r = r.map(vec_znx_backend_ref::<BE, Rg>);
         prover.vhe_session_feed_carry(
             module,
@@ -2735,18 +2649,7 @@ pub fn test_vhe_session_feed_accumulator_at<P: VHETestProver<BE, Rg>, BE: TestBa
         prover.vhe_session_finish(&mut proof, session);
         proof
     };
-    let verdict = |proof: &Proof| {
-        verify(
-            module,
-            &verifier,
-            &[&vc],
-            &chain,
-            &[&instance(module, &chain, 0, &values)],
-            &VerifierKeys::alloc(&chain),
-            &[],
-            proof,
-        )
-    };
+    let verdict = |proof: &Proof| verify(module, &verifier, &[&vc], &bindings(module, &chain, &[&values]), &[], proof);
     let proof = replay(false, None);
     assert_eq!(verdict(&proof), Ok(()));
     if P::ROUNDING == Rounding::Sum {
@@ -2852,9 +2755,7 @@ pub fn test_vhe_session_feed_accumulator_at<P: VHETestProver<BE, Rg>, BE: TestBa
                 module,
                 &verifier,
                 &[&vc],
-                &chain,
-                &[&instance(module, &chain, 0, &values[..1])],
-                &VerifierKeys::alloc(&chain),
+                &bindings(module, &chain, &[&values[..1]]),
                 &[],
                 &proof
             ),
@@ -3012,16 +2913,7 @@ pub fn test_vhe_session_derive_replay_operands<P: VHETestProver<BE, Rg>, BE: Tes
     let mut proof = Proof::default();
     prover.vhe_session_finish(&mut proof, session);
     assert_eq!(
-        verify(
-            module,
-            &verifier,
-            &[&vc],
-            &chain,
-            &[&Instance::alloc(&chain, 0), &Instance::alloc(&chain, 1)],
-            &VerifierKeys::alloc(&chain),
-            &[],
-            &proof
-        ),
+        verify(module, &verifier, &[&vc], &ChainBindings::alloc(&chain), &[], &proof),
         Ok(())
     );
 
@@ -3076,15 +2968,13 @@ pub fn test_vhe_session_derive_replay_operands<P: VHETestProver<BE, Rg>, BE: Tes
     let mut direct = Proof::default();
     prover.vhe_session_finish(&mut direct, session);
     assert_eq!(replayed, direct);
-    let mut expected = Instance::alloc(&chain, 0);
-    module.vec_znx_copy(&mut vec_znx_backend_mut::<BE, Rg>(expected.at_mut(1)), 0, &read(), 0);
+    let mut expected = ChainBindings::alloc(&chain);
+    assert_eq!(expected.write(module, 0, 1, base2k, &read(), 0), Ok(()));
     verify(
         module,
         &verifier,
         &[&verifier.vhe_verifier_circuit_prepare(&copied)],
-        &chain,
-        &[&expected],
-        &VerifierKeys::alloc(&chain),
+        &expected,
         &[],
         &replayed,
     )
@@ -3273,9 +3163,9 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
     }
 
     let circuit: Circuit<Rg> = derivation_circuit(module.prng(), module.n(), base2k, ETA, 1);
-    let chain: CircuitChain<Rg> = independent(&circuit, 1);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&circuit);
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&circuit);
+    let chain: CircuitChain = independent(&circuit, 1);
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&circuit);
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&circuit);
     let circuits = [&prover_circuit];
     let values: Assignment<BE, Rg> = derivation_values(module, base2k, 1, [13; 32]);
 
@@ -3326,9 +3216,7 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
             module,
             &verifier,
             &[&verifier_circuit],
-            &chain,
-            &[&instance(module, &chain, 0, &values)],
-            &VerifierKeys::alloc(&chain),
+            &bindings(module, &chain, &[&values]),
             &[],
             proof,
         )
@@ -3341,10 +3229,10 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
     let derive = |left: &Trace<BE, Rg>, a: &Value<BE, Rg>, by_hand: &[usize], operands_first: bool| -> Proof {
         let tmp_bytes = prover.vhe_session_derive_tmp_bytes(module, &circuit, left);
         let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-        let mut session: ProverSession<'_, P, Rg> =
+        let mut session: ProverSession<'_, P> =
             prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
         let mut scratch = poisoned_scratch::<BE>(tmp_bytes);
-        let feed = |session: &mut ProverSession<'_, P, Rg>, fed: &[usize]| {
+        let feed = |session: &mut ProverSession<'_, P>, fed: &[usize]| {
             for &value in fed {
                 let column = vec_znx_backend_ref::<BE, Rg>(&values[value]);
                 match values.seeds[value] {
@@ -3559,7 +3447,7 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
     // A session with no block in progress derives nothing.
     {
         let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
-        let mut session: ProverSession<'_, P, Rg> =
+        let mut session: ProverSession<'_, P> =
             prover.vhe_session_open(&circuits, &chain, &[], &[], &mut module.source(SEED_XR), &mut arena);
         feed(module, &prover, &mut session, &values);
         assert_eq!(session.block(), 1);
@@ -3579,9 +3467,9 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
     // A value no single kernel writes is not derived, and the call says so before it feeds anything. Fed by hand,
     // the rest follows.
     let scaled: Circuit<Rg> = derivation_circuit(module.prng(), module.n(), base2k, ETA, 3);
-    let scaled_chain: CircuitChain<Rg> = independent(&scaled, 1);
-    let scaled_prover: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&scaled);
-    let scaled_verifier: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&scaled);
+    let scaled_chain: CircuitChain = independent(&scaled, 1);
+    let scaled_prover: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&scaled);
+    let scaled_verifier: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&scaled);
     let scaled_values: Assignment<BE, Rg> = derivation_values(module, base2k, 3, [13; 32]);
     let scaled_left: Trace<BE, Rg> = trace(module, &scaled, &scaled_values, Rounding::Sum);
     let circuits = [&scaled_prover];
@@ -3593,7 +3481,7 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
     }
     let bytes = prover.vhe_session_derive_tmp_bytes(module, &scaled, &scaled_left);
     let mut scratch = poisoned_scratch::<BE>(bytes);
-    let derive = |s: &mut ProverSession<'_, P, Rg>, scratch: &mut ScratchOwned<BE>| {
+    let derive = |s: &mut ProverSession<'_, P>, scratch: &mut ScratchOwned<BE>| {
         prover.vhe_session_derive(
             module,
             s,
@@ -3616,9 +3504,7 @@ pub fn test_vhe_session_derive<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg> + H
             module,
             &verifier,
             &[&scaled_verifier],
-            &scaled_chain,
-            &[&instance(module, &scaled_chain, 0, &scaled_values)],
-            &VerifierKeys::alloc(&scaled_chain),
+            &bindings(module, &scaled_chain, &[&scaled_values]),
             &[],
             &proof,
         ),
@@ -3646,16 +3532,14 @@ pub fn test_vhe_verify_embedded_degrees<P: VHETestProver<BE, Rg>, BE: TestBacken
         ..term
     };
     let verdict = |circuit: &Circuit<Rg>, values: &Assignment<BE, Rg>| {
-        let chain: CircuitChain<Rg> = independent(circuit, 1);
-        let prepared: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(circuit);
+        let chain: CircuitChain = independent(circuit, 1);
+        let prepared: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(circuit);
         let proof: Proof = prove(module, &prover, &[&prepared], &chain, &[values], &[], &[]);
         verify(
             module,
             &verifier,
             &[&verifier.vhe_verifier_circuit_prepare(circuit)],
-            &chain,
-            &[&instance(module, &chain, 0, values)],
-            &VerifierKeys::alloc(&chain),
+            &bindings(module, &chain, &[values]),
             &[],
             &proof,
         )
@@ -3773,9 +3657,9 @@ pub fn test_vhe_verify_digits<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg:
 {
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let circuit: Circuit<Rg> = digits_circuit(module.n(), base2k);
-    let chain: CircuitChain<Rg> = independent(&circuit, 1);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&circuit);
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&circuit);
+    let chain: CircuitChain = independent(&circuit, 1);
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&circuit);
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&circuit);
     // A node that lays digits out has no accumulator.
     assert!((0..circuit.nodes().len()).all(|node| circuit.accumulator(node).is_none()));
 
@@ -3786,9 +3670,7 @@ pub fn test_vhe_verify_digits<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg:
             module,
             &verifier,
             &[&verifier_circuit],
-            &chain,
-            &[&instance(module, &chain, 0, values)],
-            &VerifierKeys::alloc(&chain),
+            &bindings(module, &chain, &[values]),
             &[],
             proof,
         )
@@ -3847,21 +3729,18 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
     let dist: Distribution = parties.dist;
     let values: Vec<Assignment<BE, Rg>> = (0..3).map(|seed| parties.values(module, base2k, 2 + seed)).collect();
     let blocks: Vec<&Assignment<BE, Rg>> = values.iter().collect();
-    let instances: Vec<Instance<BE, Rg>> = parties.instances(module, &blocks);
-    let instances: Vec<&Instance<BE, Rg>> = instances.iter().collect();
     let proof: Proof = parties.prove(module, &blocks);
-    assert_eq!(parties.verify(module, &instances, &proof), Ok(()));
+    assert_eq!(parties.verify(module, &blocks, &proof), Ok(()));
 
-    // An instance that is not the proven one.
+    // Public values that are not the proven ones.
     for index in [encryption::A, encryption::C] {
         let mut other: Assignment<BE, Rg> = parties.values(module, base2k, 3);
         nudge::<BE, Rg>(&mut other[index], SIZE - 1, 1);
-        let other: Instance<BE, Rg> = parties.instances(module, &[&other]).remove(0);
-        let verdict: Result<()> = parties.verify(module, &[instances[0], &other, instances[2]], &proof);
+        let verdict: Result<()> = parties.verify(module, &[blocks[0], &other, blocks[2]], &proof);
         assert_eq!(verdict, Err(VHEError::Rejected), "a value is not bound");
     }
     // A chain of two of its blocks is another chain.
-    assert_eq!(parties.verify(module, &instances[..2], &proof), Err(VHEError::Circuit));
+    assert_eq!(parties.verify(module, &blocks[..2], &proof), Err(VHEError::Circuit));
 
     // Values that satisfy every node and are still refused. A noise that is not the one its seed draws: off by
     // one, fed with another seed, or past the support of its law, on either side.
@@ -3915,7 +3794,7 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
             proof.tags().to_vec(),
             altered,
         ));
-        assert!(is_payload_refusal(parties.verify(module, &instances, &other)));
+        assert!(is_payload_refusal(parties.verify(module, &blocks, &other)));
     }
 
     // A header that does not match what the proof is verified against, in the order of the header check.
@@ -3927,7 +3806,7 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
     let wrong_circuit = other_digest(&digest);
     let wrong_anchor = other_digest(anchor.digest());
     let claims: Vec<Claim> = proof.claims().to_vec();
-    let header = |proof: Proof| parties.verify(module, &instances, &proof);
+    let header = |proof: Proof| parties.verify(module, &blocks, &proof);
     assert_eq!(
         header(Proof::Circuit(inner(foreign, wrong_circuit, &[]))),
         Err(VHEError::System)
@@ -3961,18 +3840,16 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
     assert_eq!(header(Proof::Encryption(claims_and_tags)), Err(VHEError::Anchor));
 
     // A circuit that differs by the law of the noise alone.
-    let chain: CircuitChain<Rg> = independent(circuit, 3);
-    let keys: VerifierKeys<BE, Rg> = VerifierKeys::alloc(&chain);
+    let chain: CircuitChain = independent(circuit, 3);
+    let public = bindings(module, &chain, &[blocks[0], blocks[1], blocks[2]]);
     let other: Circuit<Rg> = encryption_circuit(module.prng(), module.n(), base2k, ETA + 1);
-    let other_chain: CircuitChain<Rg> = independent(&other, 3);
-    let other: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&other);
+    let other_chain: CircuitChain = independent(&other, 3);
+    let other: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&other);
     let verdict: Result<()> = verify(
         module,
         verifier,
         &[&other],
-        &other_chain,
-        &instances,
-        &VerifierKeys::alloc(&other_chain),
+        &bindings(module, &other_chain, &[blocks[0], blocks[1], blocks[2]]),
         &[anchor],
         &proof,
     );
@@ -3996,10 +3873,9 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
         &[anchor],
         &[&other_opening],
     );
-    let under_other: Instance<BE, Rg> = parties.instances(module, &[&under_other]).remove(0);
     assert_eq!(parties.verify(module, &[&under_other], &misopened), Err(VHEError::Rejected));
     let verified = [verifier_circuit];
-    let with_anchors = |anchors: &[&Anchor]| verify(module, verifier, &verified, &chain, &instances, &keys, anchors, &proof);
+    let with_anchors = |anchors: &[&Anchor]| verify::<P, BE, Rg>(module, verifier, &verified, &public, anchors, &proof);
     assert_eq!(with_anchors(&[&other_anchor]), Err(VHEError::Anchor));
     let secret = AnchorLaw::Secret(dist);
     let foreign_anchor = Anchor::new(foreign, *anchor.digest(), secret, layouts.clone(), anchor.payload().to_vec());
@@ -4035,17 +3911,7 @@ pub fn test_vhe_verify_refusals<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, R
             let mut scratch: ScratchOwned<BE> = poisoned_scratch::<BE>(bytes);
             let mut arena: ProofArena<P> = ProofArena::alloc(arena_bytes);
             assert_refusal(message, || {
-                verifier.vhe_verify(
-                    module,
-                    &verified,
-                    &chain,
-                    &instances,
-                    &keys,
-                    anchors,
-                    proof,
-                    &mut arena,
-                    &mut scratch.borrow(),
-                )
+                verifier.vhe_verify(module, &verified, &public, anchors, proof, &mut arena, &mut scratch.borrow())
             });
             assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
         }
@@ -4143,17 +4009,16 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
 {
     assert!(module.n() > BE::MIN_DEGREE);
     let small = Module::<BE>::new((module.n() / 2) as u64);
-    // Verifier key columns must be checked even when the instance holds nothing.
+    // Every held column is checked, a key among them.
     let key = Circuit::<Rg>::new(
         vec![value(module.n(), base2k, 1, CircuitValueKind::Public)],
         vec![operand(CircuitOperandRole::Key, 0, 1)],
         vec![],
     );
     let key_chain = independent(&key, 1);
-    let keys = VerifierKeys::<BE, Rg>::alloc(&key_chain);
-    let instance = Instance::alloc(&key_chain, 0);
-    assert_refusal(DEGREE, || assert_verifier_degrees(&small, &[&instance], &keys));
-    assert_verifier_degrees(module, &[&instance], &keys);
+    let keys = ChainBindings::<BE>::alloc(&key_chain);
+    assert_refusal(DEGREE, || assert_verifier_degrees(&small, &keys));
+    assert_verifier_degrees(module, &keys);
     assert_module_degree(&small, 1);
 
     let mut parties = Encryption::<P, BE, Rg>::new(module, base2k, params);
@@ -4257,11 +4122,10 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
     feed(module, prover, &mut session, &values);
     let mut proof = Proof::default();
     prover.vhe_session_finish(&mut proof, session);
-    let instances = parties.instances(module, &[&values]);
+    let public = bindings(module, &chain, &[&values]);
     // Query a module that serves the verifier's columns before testing the undersized one.
     let verifier = &parties.verifier;
     let prepared = [&parties.verifier_circuit];
-    let keys = VerifierKeys::alloc(&chain);
     let bytes = verifier.vhe_verify_tmp_bytes(module, &prepared, &chain);
     let mut arena = ProofArena::alloc(verifier.vhe_verify_arena_bytes(module, &prepared, &chain));
     let mut scratch = poisoned_scratch::<BE>(bytes);
@@ -4269,9 +4133,7 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
         verifier.vhe_verify(
             &small,
             &prepared,
-            &chain,
-            &[&instances[0]],
-            &keys,
+            &public,
             &[&anchor],
             &proof,
             &mut arena,
@@ -4279,28 +4141,21 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
         )
     });
     assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
-    // The instances and the anchors are checked before the degrees: a foreign instance, and no anchor, on the smaller
-    // module.
-    let foreign = Instance::alloc(&independent(&evaluation_circuit::<Rg>(module.n(), base2k), 1), 0);
-    for (instance, anchors, expected) in [
+    // The circuits and the anchors are checked before the degrees.
+    let foreign = verifier.vhe_verifier_circuit_prepare(evaluation_circuit::<Rg>(module.n(), base2k));
+    for (circuits, anchors, expected) in [
         (
-            &foreign,
+            [&foreign],
             &[&anchor][..],
-            "the operand roles or layouts do not match the block",
+            "a proof is verified with circuits that are not those of its chain",
         ),
-        (
-            &instances[0],
-            &[][..],
-            "a verification needs one anchor per anchor of its chain",
-        ),
+        (prepared, &[][..], "a verification needs one anchor per anchor of its chain"),
     ] {
         assert_refusal(expected, || {
             verifier.vhe_verify(
                 &small,
-                &prepared,
-                &chain,
-                &[instance],
-                &keys,
+                &circuits,
+                &public,
                 anchors,
                 &proof,
                 &mut arena,
@@ -4309,24 +4164,24 @@ pub fn test_vhe_session_feed_degree_refusals<P: VHETestProver<BE, Rg>, BE: TestB
         });
         assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
     }
-    assert_eq!(parties.verify(module, &[&instances[0]], &proof), Ok(()));
+    assert_eq!(parties.verify(module, &[&values], &proof), Ok(()));
 
     let coined = CircuitChain::new(
         vec![c.clone()],
         vec![CircuitChainBlock::in_order(0, c, vec![]).with_coins(0, 0)],
     );
-    let bytes = vhe_verify_masks_host_tmp_bytes::<BE, Rg>(&coined);
-    let mut scratch = poisoned_scratch::<BE>(bytes);
+    // The masks are the verifier's: a module that does not serve their degree is refused before any draw.
     assert_refusal(DEGREE, || {
-        vhe_verify_masks_host(
+        verifier.vhe_verify(
             &small,
-            &coined,
-            &[&instances[0]],
-            &[PublicSeed::from([0; 32])],
-            &mut scratch.borrow().split_at(bytes).0,
+            &prepared,
+            &bindings(module, &coined, &[&values]),
+            &[&anchor],
+            &proof,
+            &mut arena,
+            &mut scratch.borrow(),
         )
     });
-    assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
 }
 
 /// Columns past half their radix: a constant holds any word, and a wire carries the exact limbs its source block wrote,
@@ -4369,7 +4224,7 @@ pub fn test_vhe_verify_wide_columns<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg
         from: 2,
         to: 0,
     };
-    let chain: CircuitChain<Rg> = CircuitChain::new(
+    let chain: CircuitChain = CircuitChain::new(
         circuits.into(),
         vec![
             CircuitChainBlock::new(0, vec![]).with_constants(vec![0]),
@@ -4386,7 +4241,8 @@ pub fn test_vhe_verify_wide_columns<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg
     };
     let small = |j: usize| (j % 3) as i64 - 1;
     let (x, y) = (column(&small), column(&|j| scale * small(j)));
-    let squares = [0, 1].map(|node| rounded(module, chain.circuit(1), node, from_ref(&y)));
+    let reader = chain.circuit(1).typed::<Rg>().expect("a chain of one ring");
+    let squares = [0, 1].map(|node| rounded(module, reader, node, from_ref(&y)));
     let verdict = |constant: i64, moved: Option<usize>| -> Result<()> {
         let constant = column(&|j| if j == 0 { constant } else { 0 });
         let first: Assignment<BE, Rg> = Vec::from([&x, &constant, &y].map(|a| copy(module, a))).into();
@@ -4400,9 +4256,7 @@ pub fn test_vhe_verify_wide_columns<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg
             module,
             &verifier,
             &verifier_circuits.each_ref(),
-            &chain,
-            &[&instance(module, &chain, 0, &first), &instance(module, &chain, 1, &second)],
-            &verifier_keys(module, &chain, &[&first]),
+            &bindings(module, &chain, &[&first, &second]),
             &[],
             &proof,
         )
@@ -4432,9 +4286,9 @@ pub fn test_vhe_verify_public_binding<P: VHETestProver<BE, Rg>, BE: TestBackend<
         vec![operand(CircuitOperandRole::Input, 0, 2)],
         vec![node(vec![term(1, 0, &[(1, 1)])], base2k, CircuitOutput::Zero)],
     );
-    let chain: CircuitChain<Rg> = independent(&circuit, 1);
-    let prover_circuit: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&circuit);
-    let verifier_circuit: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&circuit);
+    let chain: CircuitChain = independent(&circuit, 1);
+    let prover_circuit: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&circuit);
+    let verifier_circuit: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&circuit);
     let values = |free: i64| -> Assignment<BE, Rg> {
         let mut values: Vec<Value<BE, Rg>> = (0..2).map(|_| vec_znx_alloc_zeroed::<BE, Rg>(module.n(), 1, 1)).collect();
         set::<BE, Rg>(&mut values[0], 0, free);
@@ -4442,14 +4296,11 @@ pub fn test_vhe_verify_public_binding<P: VHETestProver<BE, Rg>, BE: TestBackend<
     };
     let verdict = |fed: i64, held: i64| -> Result<()> {
         let proof: Proof = prove(module, &prover, &[&prover_circuit], &chain, &[&values(fed)], &[], &[]);
-        let instance: Instance<BE, Rg> = instance(module, &chain, 0, &values(held));
-        verify(
+        verify::<P, BE, Rg>(
             module,
             &verifier,
             &[&verifier_circuit],
-            &chain,
-            &[&instance],
-            &VerifierKeys::alloc(&chain),
+            &bindings(module, &chain, &[&values(held)]),
             &[],
             &proof,
         )
@@ -4483,22 +4334,21 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
         ..
     } = &parties;
     let dist: Distribution = parties.dist;
-    let chain: CircuitChain<Rg> = independent(circuit, 2);
+    let chain: CircuitChain = independent(circuit, 2);
     let values: Assignment<BE, Rg> = parties.values(module, base2k, 2);
-    let instances: Vec<Instance<BE, Rg>> = parties.instances(module, &[&values, &values]);
     let proof: Proof = parties.prove(module, &[&values, &values]);
 
     // The values of another chain have the type of those of this one.
     let evaluation: Circuit<Rg> = evaluation_circuit(module.n(), base2k);
-    let evaluation_chain: CircuitChain<Rg> = independent(&evaluation, 2);
-    let evaluation_prover: ProverCircuitPrepared<P, Rg> = prover.vhe_prover_circuit_prepare(&evaluation);
-    let evaluation_verifier: VerifierCircuitPrepared<P, Rg> = verifier.vhe_verifier_circuit_prepare(&evaluation);
+    let evaluation_chain: CircuitChain = independent(&evaluation, 2);
+    let evaluation_prover: ProverCircuitPrepared<P> = prover.vhe_prover_circuit_prepare(&evaluation);
+    let evaluation_verifier: VerifierCircuitPrepared<P> = verifier.vhe_verifier_circuit_prepare(&evaluation);
 
     // A session is opened with the circuits of its chain, and one anchor and one opening per anchor of the chain.
     let circuits = [prover_circuit];
     let arena_bytes = prover.vhe_session_arena_bytes(&circuits, &chain);
     let refuse_open_in =
-        |message: &str, pcs: &[&ProverCircuitPrepared<P, Rg>], anchors: &[&Anchor], openings: &[&Opening<P>], arena: usize| {
+        |message: &str, pcs: &[&ProverCircuitPrepared<P>], anchors: &[&Anchor], openings: &[&Opening<P>], arena: usize| {
             let mut arena = ProofArena::alloc(arena);
             let mut source = module.source(SEED_XR);
             assert_refusal(message, || {
@@ -4506,7 +4356,7 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
             });
             assert!(source.new_private_seed().as_bytes() == module.source(SEED_XR).new_private_seed().as_bytes());
         };
-    let refuse_open = |message: &str, pcs: &[&ProverCircuitPrepared<P, Rg>], anchors: &[&Anchor], openings: &[&Opening<P>]| {
+    let refuse_open = |message: &str, pcs: &[&ProverCircuitPrepared<P>], anchors: &[&Anchor], openings: &[&Opening<P>]| {
         refuse_open_in(message, pcs, anchors, openings, arena_bytes)
     };
     const PREPARED: &str = "a session is opened with circuits that are not those of its chain";
@@ -4539,10 +4389,10 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
         &mut module.source(SEED_XR),
         &mut arena,
     );
-    let feed_from = |s: &mut ProverSession<'_, P, Rg>, value, from: usize, col| {
+    let feed_from = |s: &mut ProverSession<'_, P>, value, from: usize, col| {
         prover.vhe_session_feed(module, s, value, &vec_znx_backend_ref::<BE, Rg>(&values[from]), col);
     };
-    let feed_sampled = |s: &mut ProverSession<'_, P, Rg>, value: usize, col| {
+    let feed_sampled = |s: &mut ProverSession<'_, P>, value: usize, col| {
         let column = vec_znx_backend_ref::<BE, Rg>(&values[value]);
         prover.vhe_session_feed_sampled(module, s, value, &column, col, &PrivateSeed::from([7; 32]));
     };
@@ -4618,31 +4468,25 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
         assert_eq!(res, proof);
     }
 
-    // A verification is given the circuits of its chain, one instance per block and its keys.
-    let keys: VerifierKeys<BE, Rg> = VerifierKeys::alloc(&chain);
+    // A verification is given the circuits of its chain and its anchors, and the public values of that chain alone.
+    let public = bindings(module, &chain, &[&values, &values]);
     const CIRCUITS: &str = "a proof is verified with circuits that are not those of its chain";
-    const INSTANCES: &str = "a verification needs one instance per block of its chain";
-    const OPERANDS: &str = "the operand roles or layouts do not match the block";
-    const HELD: &str = "the values do not hold exactly the values of their block, at their layouts";
-    let (first, second) = (&instances[0], &instances[1]);
+    const VERIFIER_ANCHORS: &str = "a verification needs one anchor per anchor of its chain";
     let prepared = [verifier_circuit];
     let bytes = verifier.vhe_verify_tmp_bytes(module, &prepared, &chain);
     let arena_bytes = verifier.vhe_verify_arena_bytes(module, &prepared, &chain);
-    let refuse_verification_with = |message: &str,
-                                    vcs: &[&VerifierCircuitPrepared<P, Rg>],
-                                    inputs: &[&Instance<BE, Rg>],
-                                    keys: &VerifierKeys<BE, Rg>,
-                                    anchors: &[&Anchor],
-                                    available: usize| {
+    let refuse_verification = |message: &str,
+                               vcs: &[&VerifierCircuitPrepared<P>],
+                               held: &ChainBindings<'_, BE>,
+                               anchors: &[&Anchor],
+                               available: usize| {
         let mut arena = ProofArena::alloc(arena_bytes);
         let mut scratch = poisoned_scratch::<BE>(bytes);
         assert_refusal(message, || {
             verifier.vhe_verify(
                 module,
                 vcs,
-                &chain,
-                inputs,
-                keys,
+                held,
                 anchors,
                 &proof,
                 &mut arena,
@@ -4651,68 +4495,24 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
         });
         assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
     };
-    let refuse_verification =
-        |message: &str, vcs: &[&VerifierCircuitPrepared<P, Rg>], inputs: &[&Instance<BE, Rg>], keys: &VerifierKeys<BE, Rg>| {
-            refuse_verification_with(message, vcs, inputs, keys, &[anchor], bytes)
-        };
     assert_eq!(
-        verify(
-            module,
-            verifier,
-            &prepared,
-            &chain,
-            &[first, second],
-            &keys,
-            &[anchor],
-            &proof
-        ),
+        verify::<P, BE, Rg>(module, verifier, &prepared, &public, &[anchor], &proof),
         Ok(())
     );
-    refuse_verification(CIRCUITS, &[&evaluation_verifier], &[first, second], &keys);
-    refuse_verification(INSTANCES, &prepared, &[first], &keys);
-    refuse_verification(INSTANCES, &prepared, &[first, second, second], &keys);
-    refuse_verification(OPERANDS, &prepared, &[first, &Instance::alloc(&evaluation_chain, 1)], &keys);
-    refuse_verification(OPERANDS, &prepared, &[first, second], &VerifierKeys::alloc(&evaluation_chain));
-    // The anchors are checked after the instances and before the scratch.
-    const VERIFIER_ANCHORS: &str = "a verification needs one anchor per anchor of its chain";
-    refuse_verification_with(INSTANCES, &prepared, &[first], &keys, &[], bytes);
-    refuse_verification_with(VERIFIER_ANCHORS, &prepared, &[first, second], &keys, &[], bytes);
+    refuse_verification(CIRCUITS, &[&evaluation_verifier], &public, &[anchor], bytes);
+    refuse_verification(CIRCUITS, &[], &public, &[anchor], bytes);
+    refuse_verification(
+        CIRCUITS,
+        &prepared,
+        &ChainBindings::alloc(&evaluation_chain),
+        &[anchor],
+        bytes,
+    );
+    // The circuits are checked before the anchors, and these before the scratch.
     let short = bytes.saturating_sub(1);
-    refuse_verification_with(VERIFIER_ANCHORS, &prepared, &[first, second], &keys, &[anchor, anchor], short);
-
-    // Equal buffer sizes do not imply the same role mapping or radix. Check both kinds of verifier input.
-    {
-        let make = |roles: [CircuitOperandRole; 3], radix| {
-            let operands = roles.into_iter().enumerate().map(|(i, role)| operand(role, i, 1)).collect();
-            let circuit = Circuit::<Rg>::new(
-                vec![value(module.n(), radix, 1, CircuitValueKind::Public); 3],
-                operands,
-                vec![],
-            );
-            independent(&circuit, 1)
-        };
-        let expected = make([Input, Output, Key], base2k);
-        let prepared = [&verifier.vhe_verifier_circuit_prepare(expected.circuit(0))];
-        let accepts = |inputs: &CircuitChain<Rg>, shared: &CircuitChain<Rg>| {
-            let instance = Instance::<BE, Rg>::alloc(inputs, 0);
-            let keys = VerifierKeys::<BE, Rg>::alloc(shared);
-            assert_instances(&prepared, &expected, &[&instance], &keys)
-        };
-        let other_radix = make([Input, Output, Key], base2k - 1);
-        accepts(&expected, &expected);
-        assert_refusal(OPERANDS, || accepts(&make([Output, Input, Key], base2k), &expected));
-        assert_refusal(OPERANDS, || accepts(&expected, &make([Input, Output, Constant], base2k)));
-        assert_refusal(OPERANDS, || accepts(&other_radix, &expected));
-        assert_refusal(OPERANDS, || accepts(&expected, &other_radix));
-
-        // The layout iterator must still check the buffers the caller can replace after allocation.
-        let mut instance = Instance::<BE, Rg>::alloc(&expected, 0);
-        let mut keys = VerifierKeys::<BE, Rg>::alloc(&expected);
-        *instance.at_mut(1) = vec_znx_alloc_zeroed::<BE, Rg>(module.n(), 1, 2);
-        assert_refusal(HELD, || assert_instances(&prepared, &expected, &[&instance], &keys));
-        swap(instance.at_mut(1), keys.at_mut(0));
-        assert_refusal(HELD, || assert_instances(&prepared, &expected, &[&instance], &keys));
-    }
+    refuse_verification(CIRCUITS, &[], &public, &[], bytes);
+    refuse_verification(VERIFIER_ANCHORS, &prepared, &public, &[], bytes);
+    refuse_verification(VERIFIER_ANCHORS, &prepared, &public, &[anchor, anchor], short);
 
     // A commitment needs one column of one limb per layout, at that layout, and a distribution with a law at
     // their degree.
@@ -4797,9 +4597,7 @@ pub fn test_vhe_session_operand_refusals<P: VHETestProver<BE, Rg>, BE: TestBacke
         let _ = verifier.vhe_verify(
             module,
             &prepared,
-            &chain,
-            &[first, second],
-            &keys,
+            &public,
             &[anchor],
             &proof,
             arena,
@@ -4877,15 +4675,15 @@ pub fn test_vhe_opening_transfer<P, Q, BE: TestBackend<Rg>, Rg: Ring>(
         Ok(())
     );
 
-    let chain: CircuitChain<Rg> = independent(circuit, 1);
+    let chain: CircuitChain = independent(circuit, 1);
     let values: Assignment<BE, Rg> = parties.values(module, base2k, 2);
     let proof: Proof = parties.prove(module, &[&values]);
 
     let mut opening: Opening<Q> = Opening::default();
     parties.opening.transfer_into(&mut opening);
 
-    let prover_circuit: ProverCircuitPrepared<Q, Rg> = prover.vhe_prover_circuit_prepare(circuit);
-    let verifier_circuit: VerifierCircuitPrepared<Q, Rg> = verifier.vhe_verifier_circuit_prepare(circuit);
+    let prover_circuit: ProverCircuitPrepared<Q> = prover.vhe_prover_circuit_prepare(circuit);
+    let verifier_circuit: VerifierCircuitPrepared<Q> = verifier.vhe_verifier_circuit_prepare(circuit);
     let moved: Proof = prove(
         module,
         &prover,
@@ -4900,9 +4698,7 @@ pub fn test_vhe_opening_transfer<P, Q, BE: TestBackend<Rg>, Rg: Ring>(
         module,
         &verifier,
         &[&verifier_circuit],
-        &chain,
-        &[&instance(module, &chain, 0, &values)],
-        &VerifierKeys::alloc(&chain),
+        &bindings(module, &chain, &[&values]),
         &[anchor],
         &moved,
     );
@@ -4949,16 +4745,7 @@ where
         let pc = prover.vhe_prover_circuit_prepare(circuit);
         let vc = verifier.vhe_verifier_circuit_prepare(circuit);
         let proof = prove(module, &prover, &[&pc], &chain, &[values], &[], &[]);
-        verify(
-            module,
-            &verifier,
-            &[&vc],
-            &chain,
-            &[&instance(module, &chain, 0, values)],
-            &VerifierKeys::alloc(&chain),
-            &[],
-            &proof,
-        )
+        verify(module, &verifier, &[&vc], &bindings(module, &chain, &[values]), &[], &proof)
     };
     if standard {
         let selector = node(vec![term(1, 0, &[(0, 1)])], 34, CircuitOutput::Value(2));
@@ -5045,8 +4832,7 @@ pub fn test_vhe_session_open_empty_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
             .to_vec(),
     );
     let pc = pc.each_ref();
-    let instances = from_fn::<_, 6, _>(|i| Instance::alloc(&chain, i));
-    let keys = VerifierKeys::alloc(&chain);
+    let public = ChainBindings::alloc(&chain);
     let verdict = |opening: &Opening<P>| {
         let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&pc, &chain));
         let mut session = prover.vhe_session_open(&pc, &chain, &[&anchor], &[opening], &mut module.source(SEED_XR), &mut arena);
@@ -5055,16 +4841,7 @@ pub fn test_vhe_session_open_empty_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
         assert_eq!(session.block(), chain.blocks().len());
         let mut proof = Proof::default();
         prover.vhe_session_finish(&mut proof, session);
-        verify(
-            module,
-            &verifier,
-            &vc.each_ref(),
-            &chain,
-            &instances.each_ref(),
-            &keys,
-            &[&anchor],
-            &proof,
-        )
+        verify(module, &verifier, &vc.each_ref(), &public, &[&anchor], &proof)
     };
     assert_eq!(verdict(&opening), Ok(()));
     for (law, other) in [

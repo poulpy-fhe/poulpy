@@ -16,8 +16,6 @@
 mod eval;
 mod vhe_impl;
 
-pub use vhe_impl::mixed;
-
 #[cfg(test)]
 mod tests;
 

@@ -8,8 +8,9 @@ use plan::View;
 use poulpy_hal::{
     api::ScratchArenaTakeVecZnx,
     layouts::{
-        Backend, Module, Ring, RoundingCarry, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
-        VecZnxBigBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, rounding_remainder_size, vec_znx_backend_ref_from_ref,
+        Backend, ConjugateInvariant, Module, Ring, RoundingCarry, RoundingWitness, ScratchArena, Standard, VecZnxBackendMut,
+        VecZnxBackendRef, VecZnxBigBackendRef, VecZnxToBackendMut, VecZnxToBackendRef, rounding_remainder_size,
+        vec_znx_backend_ref_from_ref,
     },
     oep::{HalVecZnxBigImpl, HalVecZnxImpl},
     sampling::Noise,
@@ -17,9 +18,10 @@ use poulpy_hal::{
 };
 
 use crate::{
+    capture::BlockTrace,
     layouts::{
-        Circuit, CircuitFactor, CircuitLimbs, CircuitNode, CircuitOutput, CircuitValueKind, CircuitValueLayout, Prover,
-        ProverBackend, ProverSession, Rounding, Trace,
+        ByRing, Circuit, CircuitChain, CircuitFactor, CircuitLimbs, CircuitNode, CircuitOutput, CircuitValueKind,
+        CircuitValueLayout, Prover, ProverBackend, ProverSession, RingFeed, Rounding, Trace,
     },
     oep::{VHESessionFeedImpl, assert_column_storage},
 };
@@ -242,25 +244,30 @@ impl<BE: Backend> Drop for DerivationScratch<'_, BE> {
     }
 }
 
+/// The circuit of block `block`, which a trace of the ring `Rg` was filled for.
+fn block_circuit<Rg: Ring>(chain: &CircuitChain, block: usize) -> &Circuit<Rg> {
+    chain.circuit(block).typed().expect("trace belongs to another ring")
+}
+
 /// Checks the active block, trace, carry widths, sampler, module degrees and pending kernels.
 /// Returns whether any pending feed can be supplied by derivation.
 /// Validate scratch and external columns separately before performing any feed.
 ///
 /// # Panics
 ///
-/// In this order, if there is no active block, the trace is of another circuit or of a run that did not finish, the
+/// In this order, if there is no active block, the trace is of another ring or circuit or of a run that did not finish, the
 /// trace does not keep the witnesses the pending products need at the carry layout of the chain, the module does not
 /// draw under the PRNG of the sampled values, a pending column exceeds the module degree, or an internal value with
 /// no kernel or declared manual is pending.
 pub fn assert_derive_operands<P: ProverBackend, BE: Backend, Rg: Ring>(
     module: &Module<BE>,
-    session: &ProverSession<'_, P, Rg>,
+    session: &ProverSession<'_, P>,
     trace: &Trace<BE, Rg>,
 ) -> bool {
     let chain = session.chain();
     assert!(session.block() < chain.blocks().len(), "the session has no block in progress");
     let block = session.block();
-    let circuit = chain.circuit(block);
+    let circuit = block_circuit::<Rg>(chain, block);
     trace.assert_circuit(circuit);
     trace.assert_finished();
     let values = circuit.values();
@@ -353,7 +360,7 @@ pub fn assert_derive_column<'a, BE: Backend, Rg: Ring>(
 pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
     prover: &Prover<P>,
     module: &Module<BE>,
-    session: &mut ProverSession<'_, P, Rg>,
+    session: &mut ProverSession<'_, P>,
     trace: &Trace<BE, Rg>,
     read: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'a, BE, Rg>, usize)>,
     scratch: &mut ScratchArena<'_, BE>,
@@ -364,7 +371,7 @@ pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
     let work = assert_derive_operands(module, session, trace);
     let block = session.block();
     let chain = session.chain();
-    let circuit = chain.circuit(block);
+    let circuit = block_circuit::<Rg>(chain, block);
     let tmp_bytes = vhe_session_derive_tmp_bytes_derived::<BE, Rg>(module, circuit, trace, P::ROUNDING);
     assert_derive_scratch(scratch, tmp_bytes);
     if !work {
@@ -593,6 +600,90 @@ pub fn vhe_session_derive_derived<'a, P, BE, Rg: Ring>(
                 let column = trace.saved(value).expect("the trace keeps this private operand");
                 P::vhe_session_feed(prover, module, session, value, &column, 0);
             }
+        }
+    }
+}
+
+/// Scratch of [`vhe_session_replay_derived`]: that of the derivation of its widest block.
+pub(crate) fn vhe_session_replay_tmp_bytes_derived<P, BE>(
+    prover: &Prover<P>,
+    module: &Module<BE>,
+    chain: &CircuitChain,
+    traces: &[BlockTrace<BE>],
+) -> usize
+where
+    P: VHESessionFeedImpl<BE, Standard> + VHESessionFeedImpl<BE, ConjugateInvariant>,
+    BE: HalVecZnxImpl<Standard>
+        + HalVecZnxBigImpl<Standard>
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxBigImpl<ConjugateInvariant>,
+{
+    assert!(
+        traces.len() == chain.blocks().len(),
+        "a replay needs one trace per block of its chain"
+    );
+    let bytes = |(block, trace): (usize, &BlockTrace<BE>)| match trace {
+        ByRing::Standard(trace) => {
+            P::vhe_session_derive_tmp_bytes(prover, module, block_circuit::<Standard>(chain, block), trace)
+        }
+        ByRing::Invariant(trace) => {
+            P::vhe_session_derive_tmp_bytes(prover, module, block_circuit::<ConjugateInvariant>(chain, block), trace)
+        }
+    };
+    traces.iter().enumerate().map(bytes).max().unwrap_or(0)
+}
+
+/// [`vhe_session_replay`](crate::api::VHESessionReplay::vhe_session_replay) by the derivation and the feeds of `P`.
+pub(crate) fn vhe_session_replay_derived<'a, P, BE>(
+    prover: &Prover<P>,
+    module: &Module<BE>,
+    session: &mut ProverSession<'_, P>,
+    traces: &'a [BlockTrace<BE>],
+    read: &'a dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    P: VHESessionFeedImpl<BE, Standard> + VHESessionFeedImpl<BE, ConjugateInvariant>,
+    BE: HalVecZnxImpl<Standard>
+        + HalVecZnxBigImpl<Standard>
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxBigImpl<ConjugateInvariant>,
+{
+    let chain = session.chain();
+    let feed = chain.resolve_feeds(traces, read);
+    assert!(
+        scratch.available() >= vhe_session_replay_tmp_bytes_derived(prover, module, chain, traces),
+        "scratch.available() < vhe_session_replay_tmp_bytes"
+    );
+    for (block, trace) in traces.iter().enumerate().skip(session.block()) {
+        match trace {
+            ByRing::Standard(trace) => replay_block(prover, module, session, block, trace, &feed, scratch),
+            ByRing::Invariant(trace) => replay_block(prover, module, session, block, trace, &feed, scratch),
+        }
+    }
+}
+
+/// Feeds `session` block `block`, unless it is already past it: a block with no pending feed completes on its own.
+fn replay_block<'a, P, BE, Rg: Ring>(
+    prover: &Prover<P>,
+    module: &Module<BE>,
+    session: &mut ProverSession<'_, P>,
+    block: usize,
+    trace: &Trace<BE, Rg>,
+    feed: &dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    P: VHESessionFeedImpl<BE, Rg>,
+    BE: HalVecZnxImpl<Rg> + HalVecZnxBigImpl<Rg> + 'a,
+{
+    if session.block() != block {
+        return;
+    }
+    let read = |value: usize| feed(block, value)?.typed::<Rg>();
+    P::vhe_session_derive(prover, module, session, trace, &read, scratch);
+    for value in 0..session.chain().circuit(block).values().len() {
+        if session.needs_value(block, value) {
+            let (a, col) = read(value).expect("a value the session waits for was not given");
+            P::vhe_session_feed(prover, module, session, value, &a, col);
         }
     }
 }

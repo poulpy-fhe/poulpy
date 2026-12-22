@@ -12,10 +12,10 @@ use poulpy_hal::{
 
 use crate::{
     capture::{Capturing, ChainReplayPlan, ColumnEvent, PublicConstants, RoundingShape, Tap, TapWitness, TraceTap, capture},
-    layouts::{ByRing, CircuitChainBlock, MixedChain, Rounding, Trace},
+    layouts::{ByRing, CircuitChain, CircuitChainBlock, Rounding, Trace},
 };
 
-/// The captured columns and rounding witnesses of a mixed-ring chain in block order.
+/// The captured columns and rounding witnesses of one block of a chain, by its ring.
 pub type BlockTrace<BE> = ByRing<Trace<BE, Standard>, Trace<BE, ConjugateInvariant>>;
 
 // Shared by exactly the blocks whose local plans and map pairings were checked together.
@@ -54,7 +54,7 @@ impl ChainReplayPlan {
     fn allocate_checked<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
         module: &Module<BE>,
-        chain: &MixedChain,
+        chain: &CircuitChain,
         i: usize,
         kept: Rounding,
         route: Arc<ReplayRoute>,
@@ -81,7 +81,7 @@ impl ChainReplayPlan {
     pub fn allocate<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
         module: &Module<BE>,
-        chain: &MixedChain,
+        chain: &CircuitChain,
         kept: Rounding,
     ) -> Vec<BlockTrace<BE>> {
         self.allocate_traces(module, chain, kept, None)
@@ -96,7 +96,7 @@ impl ChainReplayPlan {
     pub fn allocate_with_manual<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
         module: &Module<BE>,
-        chain: &MixedChain,
+        chain: &CircuitChain,
         kept: Rounding,
         manual: &[&[usize]],
     ) -> Vec<BlockTrace<BE>> {
@@ -106,7 +106,7 @@ impl ChainReplayPlan {
     fn allocate_traces<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
         module: &Module<BE>,
-        chain: &MixedChain,
+        chain: &CircuitChain,
         kept: Rounding,
         manual: Option<&[&[usize]]>,
     ) -> Vec<BlockTrace<BE>> {
@@ -130,7 +130,7 @@ struct Routed<'a, BE: Backend> {
 
 impl<BE: Backend> Routed<'_, BE> {
     fn block(&self) -> usize {
-        *self.plan.order.get(self.position).expect("unexpected mixed replay event")
+        *self.plan.order.get(self.position).expect("unexpected chain replay event")
     }
 }
 
@@ -275,7 +275,7 @@ where
         position: 0,
     };
     let result = capture::<BE, _>(&mut routed, || run(module.reinterpret()));
-    assert!(routed.position == plan.order.len(), "missing mixed replay event");
+    assert!(routed.position == plan.order.len(), "missing chain replay event");
     for (trace, local) in traces.iter_mut().zip(&plan.plans) {
         match trace {
             ByRing::Standard(t) => TraceTap::resume(module, t, local).finish(),

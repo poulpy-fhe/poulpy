@@ -383,11 +383,11 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     ///
     /// # Panics
     ///
-    /// If `block` is not a block of the chain, or the plan is invalid, as [`Self::alloc_for_replay`] states, or omits
+    /// If `block` is not a block of the chain or is of another ring, or the plan is invalid, as [`Self::alloc_for_replay`] states, or omits
     /// an internal value that no kernel derives.
     pub fn alloc_for_block(
         module: &Module<BE>,
-        chain: &CircuitChain<Rg>,
+        chain: &CircuitChain,
         block: usize,
         kept: Rounding,
         plan: Option<&ReplayPlan>,
@@ -395,7 +395,10 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     where
         BE: HalVecZnxDftImpl<Rg>,
     {
-        let circuit = chain.circuit(block);
+        let circuit = chain
+            .circuit(block)
+            .typed()
+            .expect("the block is of another ring than the trace");
         if let Some(plan) = plan {
             plan.validate(circuit, kept, &[]);
         }
@@ -407,10 +410,10 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     ///
     /// # Panics
     ///
-    /// If the block index, schedule or manual values are invalid.
+    /// If the block index, its ring, the schedule or the manual values are invalid.
     pub fn alloc_for_block_with_manual(
         module: &Module<BE>,
-        chain: &CircuitChain<Rg>,
+        chain: &CircuitChain,
         block: usize,
         kept: Rounding,
         plan: &ReplayPlan,
@@ -419,7 +422,10 @@ impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
     where
         BE: HalVecZnxDftImpl<Rg>,
     {
-        let circuit = chain.circuit(block);
+        let circuit = chain
+            .circuit(block)
+            .typed()
+            .expect("the block is of another ring than the trace");
         plan.validate(circuit, kept, manual);
         Self::allocate(
             module,

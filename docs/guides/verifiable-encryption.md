@@ -38,7 +38,7 @@ A *commitment* binds its author to a value. A backend specifies what its commitm
 | `Prover<P>`, `Verifier<P>` | the handles operations are called on, as `Module<BE>` is for the arithmetic |
 | `ProverSession<P>` | a proof in progress |
 | `Anchor`, `Opening<P>` | a commitment to a secret key, an evaluation key or a constant, and what its owner keeps to prove statements about it |
-| `Instance`, `VerifierKeys` | the public values a verifier holds |
+| `ChainBindings<BE>` | the public values a verifier holds |
 | `Proof` | what the prover sends |
 | `ProofArena<P>` | the working memory of a proof system |
 
@@ -163,7 +163,6 @@ A *wire* connects a source in an earlier block to a destination in a later block
 The output `ct1` of `C0` and the input of `C1` refer to the same value.
 
 A chain can branch and rejoin. A block may take values from several earlier blocks, and several blocks may use the same value.
-A `CircuitChain` uses one ring and accepts only identity wires between equal layouts.
 If several blocks take the same value, point every wire to the block that first supplied or computed it.
 The wire order is part of the chain's [canonical encoding](../../poulpy-vhe/src/layouts/chain.rs).
 
@@ -188,21 +187,27 @@ Three rules follow from this shape.
 - **Keys, constants and secrets are the chain's.** A block names the evaluation keys, the constants and the secret keys of the chain its circuit reads. They are given once, whatever the number of blocks, and a block has only those it uses.
 - **The chain is the statement.** A proof names its chain by a digest. Prover and verifier each construct the chain from the agreed layouts.
 
-Use `CircuitChain` with the generic proving and verification traits.
-`MixedChain` supports replay and verifier bindings across rings. It accepts coefficient maps between compatible layouts with equal radix widths.
-A mapped value can itself supply a later wire. The constructor rejects blocks with coins.
-Only the [test oracle](#the-oracle) provides a mixed-ring proof operation. The generic proof traits take a single-ring chain.
-Keep the traces from `ChainReplayPlan::allocate` in block order, even for blocks that share a circuit.
-Use `chain.resolve_feeds` while borrowing the traces. Use `chain.checkpoints` to keep the feeds after dropping the traces.
-Keep all routed traces from one allocation together and resolve feeds against the same block wiring and shared operands.
-A block with a map to or from another block needs `replay_chain` to check both ends.
-Drop those checkpoints before reusing the traces for another run.
-
-During verifier setup, `ChainBindings::write` returns `VHEError::Circuit` on a column, layout or storage mismatch and leaves the binding unchanged.
-Supply the verifier's own encodings and internal uniform masks to `bind_encodings` in declaration order.
-Discard the bindings on error. Missing or extra declarations can leave earlier writes in place.
-
 Three independent encryptions under one key can share one circuit in three blocks without wires.
+
+### Wires between rings and degrees
+
+Each block is of one ring and evaluates at the degrees of its circuit. The blocks of a chain can be of both rings.
+A key, a constant or a secret key is of one ring, that of every block that reads it.
+
+A wire carries its source unchanged or its image under a [`ColumnMap`](../../poulpy-vhe/src/capture/backend/mod.rs):
+
+| Map | Destination |
+|---|---|
+| `Identity` | the source, at the same ring and layout |
+| `SwitchDegree` | the same ring at another degree |
+| `EmbedCI` | the standard ring, from the conjugate-invariant ring of half its degree |
+| `RelativeTrace` | the conjugate-invariant ring, from the standard ring of twice its degree |
+
+`CircuitChainBlock::mapped` adds a wire with a map. A map keeps the radix width and drops or zero-extends the last limbs.
+The destination is a new value, which can itself supply later wires.
+The wire states the image over the integers. If a word cannot hold the exact image of a source, verification rejects the proof.
+
+Neither party handles the destination of a wire. The proof system computes it from the source, on both sides.
 
 ### What a block reads of the chain
 
@@ -315,7 +320,7 @@ The trace holds one seed per sampled value in `Circuit::sampled` order. The `Rou
 `Trace::alloc_for_replay` uses each planned raw product shape, and `Trace::sum` and `Trace::sum_offset` expose the stored sum and signed offset.
 Capture and replay require `module.sampling_prngs().noise == module.prng()`. When the circuit samples values, its PRNG must match both.
 Use a module large enough for every planned event, including temporary columns.
-Mixed replay checks the degree and generator across all blocks before resetting any trace.
+The replay of a chain checks the degree and generator across all blocks before resetting any trace.
 Use `P::ROUNDING` to match product storage to the proof system. A replay plan can retain additional columns.
 `Trace::saved(value)` also resolves exact copies of a retained source. If that source must be read from the caller, use `Trace::feed_source(value)` to identify it.
 
@@ -349,7 +354,7 @@ it from `read` if a derivation kernel needs it. A product computed from its reco
 sum needs no additional read of its factors.
 
 Use `plan.prepare_for_block(&chain, block, kept, &[1])?` for a block with chain-specific carry widths.
-For mixed replay, `ChainReplayPlan::allocate_with_manual` takes one slice per block
+For the replay of a whole chain, `ChainReplayPlan::allocate_with_manual` takes one slice per block
 in chain order. Use an empty slice for a block without manual values.
 List each unsaved internal value with no derivation kernel exactly once. You may also list unsaved
 outputs of narrow normalization or digit decomposition. The plan check rejects duplicates, retained
@@ -357,7 +362,7 @@ values, product results and values outside the internal set.
 
 A run that unwinds, or a replay refused after it started, leaves a trace that mixes two runs.
 Until a run into that trace finishes, `vhe_session_derive` refuses it before feeding anything.
-`MixedChain::resolve_feeds` and `MixedChain::checkpoints` also refuse the interrupted traces.
+`CircuitChain::resolve_feeds` and `CircuitChain::checkpoints` also refuse the interrupted traces.
 
 Derivation also feeds each pending private operand that the replay trace retained.
 The caller feeds the remaining operands. Pass the original block to `needs_value` because derivation can advance the session.
@@ -381,6 +386,30 @@ The caller can retain the trace and operands until the next operation, move them
 Treat the entire trace of a computation with a secret input as secret. It can contain sensitive intermediate values and sampling seeds.
 A trace has no `Debug` and does not serialize. Dropping it erases its owned data.
 A checkpoint can keep saved columns alive until the last owner drops them.
+
+### Replay a whole chain
+
+A `ChainReplayPlan` holds the schedule of a computation that spans several blocks.
+One run fills one trace per block, and one call feeds all of them to a session.
+
+```rust
+let mut traces = plan.allocate(&module, &chain, P::ROUNDING);
+let output = replay_chain(&module, &mut traces, &plan, |captured| computation(captured, &input));
+prover.vhe_session_replay(&module, &mut session, &traces, &read, &mut scratch);
+prover.vhe_session_finish(&mut proof, session);
+```
+
+`read(block, value)` returns the operands that no trace keeps, such as the inputs, the keys and the outputs.
+Size the scratch with `prover.vhe_session_replay_tmp_bytes(&module, &chain, &traces)`.
+Keep the traces of one allocation together and in block order, even for blocks that share a circuit.
+A block with a map to or from another block needs `replay_chain` to check both ends.
+
+If the first block has coins, open the session before the run, feed it the private values of that block and call `vhe_session_coins`.
+The run then draws its masks from the tag and its noise from the seed.
+A session states the coins of a later block only once the blocks before it are complete, so that block needs a run of its own.
+
+To feed the blocks yourself, `chain.resolve_feeds` borrows the columns of the traces and `chain.checkpoints` keeps them after the traces are dropped.
+Drop the checkpoints before reusing the traces for another run.
 
 ### Accumulators
 
@@ -584,32 +613,35 @@ A move leaves a copy of inline bytes that no erasure reaches, so a proof system 
 
 ## Verifying
 
-The verifier constructs the chain independently and prepares each circuit. For the first two-block example with public `evk`, fill the returned slices with the indicated columns before calling `vhe_verify`.
+The verifier constructs the chain independently, prepares each circuit and writes the public values it holds into a `ChainBindings`.
+For the first two-block example with public `evk`:
 
 ```rust
 let prepared: Vec<_> = chain.circuits().iter().map(|c| verifier.vhe_verifier_circuit_prepare(c)).collect();
 let circuits: Vec<_> = prepared.iter().collect();
-let mut keys = VerifierKeys::<BE>::alloc(&chain);
-// Copy evk into keys.key_mut(0).
+let column = |block: usize, role| chain.circuit(block).column(role, 0, 0);
 
-let mut first = Instance::<BE>::alloc(&chain, 0);
-// Copy ct0 into first.input_mut(0).
-let mut last = Instance::<BE>::alloc(&chain, 1);
-// Copy ct2 into last.output_mut(0).
+let mut bindings = ChainBindings::<BE>::alloc(&chain);
+bindings.write(&module, 0, column(0, CircuitOperandRole::Input), base2k, &ct0, 0)?;
+bindings.write(&module, 0, column(0, CircuitOperandRole::Key), base2k, &evk, 0)?;
+bindings.write(&module, 1, column(1, CircuitOperandRole::Output), base2k, &ct2, 0)?;
 
-verifier.vhe_verify(&module, &circuits, &chain, &[&first, &last], &keys, &anchors, &proof, &mut arena, &mut scratch)?;
+verifier.vhe_verify(&module, &circuits, &bindings, &anchors, &proof, &mut arena, &mut scratch)?;
 ```
 
-An `Instance` holds the public inputs and exposed outputs of one block, including forwarded external sources.
-`VerifierKeys` holds the public evaluation keys and constants of the chain.
-For a partly wired operand, `holds(role, index)` is false. Use `operand_columns(role, index)` to iterate
-in original column order, including `None` for absent columns. Read or fill a single column with
-`column(role, index, col)` or `column_mut(role, index, col)`.
-Pass an anchored key's anchor in `anchors`, in the chain's anchor order. `VerifierKeys` holds no columns for it.
+The bindings carry the statement: `vhe_verify` checks the proof of `bindings.chain()`.
+They hold the public inputs and exposed outputs of each block, forwarded external sources included, and one copy of each public evaluation key and constant.
+`write` takes a column at its block and value index. A shared operand can be written through any block that reads it.
+`get` returns `None` for a value the verifier does not hold: the destination of a wire, an unexposed output, a hidden value or an anchored column.
+Pass an anchored key's anchor in `anchors`, in the chain's anchor order.
+
+`write` returns `VHEError::Circuit` if the ring, layout, index or storage of a column does not match and leaves the binding unchanged.
+`bind_encodings` writes the encodings and uniform masks that the verifier regenerates, in declaration order.
+Discard the bindings if it returns an error, because earlier writes can remain.
 
 `vhe_verify` returns `Ok(())` on success or a `VHEError` on failure.
 The [`VHEVerifyImpl` safety contract](../../poulpy-vhe/src/oep.rs) defines the check order and the error returned for each proof failure.
-Verification never panics on proof contents. The verifier's own input panics before the proof is read: circuits, instances, keys or anchors that do not fit the chain, a module that does not serve the held columns or cannot open the mask source, and workspace sizes below the queries.
+Verification never panics on proof contents. The verifier's own input panics before the proof is read: circuits or anchors that do not fit the chain, a module that does not serve the held columns or cannot open the mask source, and workspace sizes below the queries.
 
 ## Core operations
 
@@ -630,7 +662,7 @@ the prover and verifier. Use a backend whose disclosure policy permits the input
 Pass `None` for a public plaintext or a bound for a private plaintext. The plaintext fits within the
 ciphertext's limbs. The circuit uses an anchored secret key and a sampled error. Supply the PRNG
 of the error draw. The trace retains its seed and, when requested, the sum or carry of the final
-body normalization. The verifier receives the ciphertext through `GLWEInstance` and also needs the
+body normalization. The verifier writes the ciphertext into its bindings with `GLWEBind`, and the
 plaintext when it is public.
 
 ### Proof of a key switch
@@ -659,9 +691,9 @@ trace_run(module, &mut trace, &rounds, |captured| {
 
 Derive the intermediate values from the completed trace. Use `GLWESessionFeed` to supply the
 remaining input and output columns. Supply a public evaluation key through `GGLWESessionFeed` and
-`GGLWEVerifierKey`, or use the opening and anchor of a committed key. The feeds and `GGLWECommit`
-are operations of the `Prover`. `GGLWEVerifierKey` and `GLWEInstance` copy what the verifier holds
-and are operations of the `Module`.
+`GGLWEBind`, or use the opening and anchor of a committed key. The feeds and `GGLWECommit`
+are operations of the `Prover`. `GGLWEBind` and `GLWEBind` copy what the verifier holds into its
+`ChainBindings` and are operations of the `Module`.
 
 ### Proof of a well-formed key
 
@@ -715,15 +747,15 @@ A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBacken
 | Family | Implements |
 |---|---|
 | `VHEHandleImpl` | handle creation, proof arena allocation, anchor verification and its arena query |
-| `VHECircuitPrepareImpl<Rg>` | circuit preparation |
-| `VHESessionImpl<Rg>` | session arena query, opening a session, deriving coins and finishing the proof |
+| `VHECircuitPrepareImpl` | circuit preparation |
+| `VHESessionImpl` | session arena query, opening a session, deriving coins and finishing the proof |
 | `VHECommitSizeImpl<BE>` | commitment scratch and arena queries, independent of the ring |
 | `VHECommitImpl<BE, Rg>` | commitment |
 | `VHESessionFeedImpl<BE, Rg>` | feeds including signed-offset sums, default derivation and its scratch query |
-| `VHEVerifyImpl<BE, Rg>` | verification and its scratch and arena queries |
+| `VHEVerifyImpl<BE>` | verification and its scratch and arena queries |
 | `VHEOpeningTransferImpl<Dst>` | moving an opening to another implementation of the system |
 
-Choose commitment, feeding and verification independently for each arithmetic backend and ring.
+Choose commitment and feeding independently for each arithmetic backend and ring, and verification for each arithmetic backend.
 Use the checks in `poulpy_vhe::oep` and the layout methods listed in each safety contract.
 
 At session opening, drain initial blocks with no pending inputs. For each feed, check the module and
@@ -757,9 +789,9 @@ A proof system that derives on its own side overrides `vhe_session_derive` and i
 The shared `oep` helpers check derivation operands, an unfinished trace included, scratch and callback columns. Use `Trace::quotient` for the effective quotient layout, including any chain bounds.
 
 Enable `poulpy-vhe/test-utils` to use the shared fixtures and macros. A proof backend registers the shared suite with `vhe_backend_test_suite!` for each arithmetic backend and each ring.
-Use `vhe_backend_transfer_test_suite!` for opening transfers between implementations.
+Use `vhe_backend_rings_test_suite!` once per arithmetic backend for chains across both rings, and `vhe_backend_transfer_test_suite!` for opening transfers between implementations.
 Arithmetic backends register `vhe_capture_test_suite!` for capture, replay and the default derivation. [Getting started](getting-started.md#building-testing-and-benchmarking) lists the commands.
-The suite feeds sessions and fills instances with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.
+The suite feeds sessions and fills bindings with values an arithmetic backend computed through `poulpy-hal` operations, so a proof system is tested against the arithmetic it proves.
 `vhe_backend_test_suite!` registers every test. A proof system that proves a part of what a chain may hold instead registers one by one the tests of `poulpy_vhe::test_suite::proof` within that part, and its documentation names what it refuses.
 
 ## Tracing a circuit
@@ -779,7 +811,7 @@ cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
 
 Enable `enable-core` for core operations, `enable-ckks` for CKKS evaluation and secret-key encryption, or `enable-bin-fhe` for blind rotation.
 Both scheme features include `enable-core`. Use `end_chain` for computations with coefficient maps between rings.
-It returns a `MixedChain`, a `ChainReplayPlan` and the operand locations in each block.
+It returns a `CircuitChain`, a `ChainReplayPlan` and the operand locations in each block.
 Its methods write the ciphertexts, the keys and the encoded constants of the verifier into the `ChainBindings`: see [verifier bindings](../../backends/poulpy-vhe-tracer/README.md#verifier-bindings).
 For a CKKS bootstrap, `declare_bootstrapping_keys` declares the whole key set and `bind_bootstrapping_keys` binds it.
 The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
@@ -793,10 +825,6 @@ The shared suites of `poulpy-vhe` and `poulpy-core` fix the verdict on each of t
 
 `VHEOracle` is fed the values alone, `VHEOracle<Sums>` accumulators as well and `VHEOracle<Carries>` carries, so an operation that feeds any of them can be tested without another proof system.
 The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what its verifier refuses.
-
-The oracle's `mixed` module checks mixed chains block by block. It uses `MixedChain::session_chain`
-to retain the quotient widths required by later blocks. The verifier applies each coefficient map
-to the checked source before verifying the receiving block. The same disclosure limits apply to these proofs.
 
 ## Limits
 

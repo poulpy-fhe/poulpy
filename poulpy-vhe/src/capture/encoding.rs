@@ -3,12 +3,12 @@
 use std::{cell::Cell, slice::Iter};
 
 use poulpy_hal::{
-    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnxBackendRef, vec_znx_backend_ref_from_ref},
+    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnxBackendRef},
     oep::HalVecZnxImpl,
 };
 
 use crate::{
-    ByRing, ChainBindings, RingFeed,
+    ChainBindings,
     capture::{Capturing, ChainReplayPlan, ColumnEvent, ReplayEvent, Tap, capture},
     error::{Result, VHEError},
 };
@@ -34,16 +34,18 @@ where
         }));
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn bind(&mut self, m: &Module<BE>, kind: ColumnEvent, ring: u8, n: usize, size: usize, source: RingFeed<'_, BE>) {
+    fn bind<Rg: Ring>(&mut self, m: &Module<BE>, kind: ColumnEvent, a: &VecZnxBackendRef<'_, BE, Rg>, col: usize)
+    where
+        BE: HalVecZnxImpl<Rg>,
+    {
         let (ColumnEvent::Encoded { base2k, .. } | ColumnEvent::Uniform { base2k, .. }) = kind else {
             return;
         };
         let accepted = self.next.get().is_some_and(|(block, event)| {
-            (ring, kind, n, size) == (event.ring, event.kind, event.n, event.size)
+            (Rg::WIRE_TAG, kind, a.n(), a.size()) == (event.ring, event.kind, event.n, event.size)
                 && event
                     .value
-                    .is_some_and(|v| self.bindings.write(m, block, v, base2k, source).is_ok())
+                    .is_some_and(|v| self.bindings.write(m, block, v, base2k, a, col).is_ok())
         });
         self.invalid |= !accepted;
         self.advance();
@@ -51,20 +53,19 @@ where
 }
 
 macro_rules! sink {
-    ($ring:ty, $variant:ident) => {
+    ($ring:ty) => {
         impl<BE> Tap<BE, $ring> for Declarations<'_, '_, BE>
         where
             BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
         {
             fn column(&mut self, m: &Module<BE>, kind: ColumnEvent, a: &VecZnxBackendRef<'_, BE, $ring>, col: usize) {
-                let source = ByRing::$variant((vec_znx_backend_ref_from_ref::<BE, $ring>(a), col));
-                self.bind(m, kind, <$ring>::WIRE_TAG, a.n(), a.size(), source);
+                self.bind(m, kind, a, col);
             }
         }
     };
 }
-sink!(Standard, Standard);
-sink!(ConjugateInvariant, Invariant);
+sink!(Standard);
+sink!(ConjugateInvariant);
 
 /// Binds the encoded columns in declaration order from the verifier's own public setup and encoders.
 /// Regenerate internal masks in key order from the original public seed, omitting masks exported as outputs.

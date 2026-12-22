@@ -1,6 +1,6 @@
 //! The `poulpy-vhe` families of the oracle.
 
-pub mod mixed;
+mod maps;
 
 use std::{collections::HashMap, mem};
 
@@ -8,8 +8,8 @@ use poulpy_cpu_oracle::{OracleRing, Poseidon2};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned, cast_mut,
     layouts::{
-        Backend, HostDataRef, Module, Ring, ScratchArena, Standard, VecZnx, VecZnxBackendRef, VecZnxBig, VecZnxBigBackendRef,
-        VecZnxOwned, VecZnxShape, ZnxView, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_ref,
+        Backend, ConjugateInvariant, HostDataRef, Module, Ring, ScratchArena, Standard, VecZnx, VecZnxBackendRef, VecZnxBig,
+        VecZnxBigBackendRef, VecZnxOwned, VecZnxShape, ZnxView, ZnxViewMut, vec_znx_alloc_zeroed,
     },
     oep::HalVecZnxImpl,
     prng::PRNGId,
@@ -18,11 +18,13 @@ use poulpy_hal::{
     wipe_bytes,
 };
 use poulpy_vhe::{
+    capture::ColumnMap,
     error::{Result, VHEError},
     layouts::{
-        Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainOperand, CircuitOperandRole, CircuitProof, CircuitValueKind,
-        CircuitValueLayout, Claim, Digest, Instance, Opening, Proof, ProofArena, ProofKind, Prover, ProverBackend,
-        ProverCircuitPrepared, ProverSession, Rounding, Verifier, VerifierCircuitPrepared, VerifierKeys, Wipe,
+        Anchor, AnchorLaw, ByRing, ChainBindings, Circuit, CircuitChain, CircuitChainOperand, CircuitOperandRole, CircuitProof,
+        CircuitValue, CircuitValueKind, CircuitValueLayout, Claim, Digest, Opening, Proof, ProofArena, ProofKind, Prover,
+        ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Rounding, Verifier, VerifierCircuitPrepared,
+        Wipe,
     },
     oep::{
         VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHEOpeningTransferImpl, VHESessionFeedImpl,
@@ -32,9 +34,11 @@ use poulpy_vhe::{
     },
 };
 
+use maps::mapped;
+
 use crate::{
     OracleRounding, VHEOracle,
-    eval::{Arith, Claimed, Seed, is_canonical, satisfies},
+    eval::{Arith, Claimed, Column, Seed, is_canonical, named, satisfies},
 };
 
 /// What every arena query returns: the oracle heap-allocates its temporaries.
@@ -168,11 +172,11 @@ fn digest_into(domain: Domain, bytes: impl IntoIterator<Item = u8>, out: &mut Se
     wipe_bytes(cast_mut(&mut lanes));
 }
 
-fn circuit_digest<Rg: Ring>(circuit: &Circuit<Rg>) -> Digest {
+fn circuit_digest(circuit: &RingCircuit) -> Digest {
     digest(Domain::Circuit, circuit.encoding())
 }
 
-fn chain_digest<Rg: Ring>(chain: &CircuitChain<Rg>) -> Digest {
+fn chain_digest(chain: &CircuitChain) -> Digest {
     digest(Domain::Chain, chain.encoding())
 }
 
@@ -212,15 +216,15 @@ fn coins(
 }
 
 /// The anchor of `chain` to the secret key the coins of block `block` derive from, `None` for a block without coins.
-fn coins_anchor<Rg: Ring>(chain: &CircuitChain<Rg>, block: usize) -> Option<usize> {
+fn coins_anchor(chain: &CircuitChain, block: usize) -> Option<usize> {
     let coins = chain.blocks()[block].coins?;
     Some(chain.secrets()[coins.secret].anchor.expect("a secret key is anchored"))
 }
 
 /// The coins of block `block` of `chain`, the block in progress of a session of state `state`, from the private
 /// values it was fed.
-fn session_coins<Rg: Ring>(
-    chain: &CircuitChain<Rg>,
+fn session_coins(
+    chain: &CircuitChain,
     block: usize,
     state: &OracleSession,
     res_seed: Option<&mut PrivateSeed>,
@@ -239,7 +243,8 @@ fn session_coins<Rg: Ring>(
 
 /// Per value of block `block` of `chain`, whether it travels in the proof: the verifier has neither it nor an
 /// anchor to it, and no wire brings it from a block before.
-fn in_payload<Rg: Ring>(chain: &CircuitChain<Rg>, block: usize, last: &[Option<usize>]) -> Vec<bool> {
+fn in_payload(chain: &CircuitChain, block: usize, last: &[Option<usize>]) -> Vec<bool> {
+    let wired_in = chain.wired_in(block);
     chain
         .circuit(block)
         .values()
@@ -250,8 +255,8 @@ fn in_payload<Rg: Ring>(chain: &CircuitChain<Rg>, block: usize, last: &[Option<u
                 value.kind,
                 CircuitValueKind::Private { .. } | CircuitValueKind::Sampled { .. } | CircuitValueKind::Internal
             );
-            // Only public columns can be wired. A destination cannot itself start a wire.
-            hidden || (last[index].is_some() && !chain.blocks()[block].is_external(index))
+            // Only public columns can be wired. The destination of a mapped wire can itself start one.
+            hidden || (last[index].is_some() && wired_in[index].is_none() && !chain.blocks()[block].is_external(index))
         })
         .collect()
 }
@@ -380,15 +385,9 @@ enum Held {
     Sum(usize),
 }
 
-/// What a proof of an oracle fed `rounding` holds of node `node` of `circuit`, read from the head of `bytes`,
+/// What a proof of an oracle fed `rounding` holds of node `node` of block `block`, read from the head of `bytes`,
 /// which it leaves past it: `None` unless the bytes are there.
-fn claimed_from_bytes<Rg: OracleRing>(
-    chain: &CircuitChain<Rg>,
-    block: usize,
-    node: usize,
-    rounding: Rounding,
-    bytes: &mut &[u8],
-) -> Option<Claimed<Rg>> {
+fn claimed_from_bytes(chain: &CircuitChain, block: usize, node: usize, rounding: Rounding, bytes: &mut &[u8]) -> Option<Claimed> {
     let circuit = chain.circuit(block);
     match (rounding, circuit.accumulator(node)) {
         (Rounding::Values, _) | (_, None) => Some(Claimed::Nothing),
@@ -406,8 +405,8 @@ fn claimed_from_bytes<Rg: OracleRing>(
             })
         }
         (Rounding::Carry, Some(_)) => {
-            let quotient: VecZnxOwned<i64, Rg> = column_from_bytes(bytes, chain.quotient(block, node)?)?;
-            let remainder: Option<VecZnxOwned<i64, Rg>> = match circuit.remainder(node) {
+            let quotient = column_from_bytes(bytes, chain.quotient(block, node)?)?;
+            let remainder = match circuit.remainder(node) {
                 Some(layout) => Some(column_from_bytes(bytes, layout)?),
                 None => None,
             };
@@ -417,9 +416,9 @@ fn claimed_from_bytes<Rg: OracleRing>(
 }
 
 /// Reads a column of `layout` from the head of `bytes`, as [`column_bytes`] writes it.
-fn column_from_bytes<Rg: Ring>(bytes: &mut &[u8], layout: CircuitValueLayout) -> Option<VecZnxOwned<i64, Rg>> {
+fn column_from_bytes(bytes: &mut &[u8], layout: CircuitValueLayout) -> Option<Column> {
     let mut words = bytes.split_off(..value_bytes(&layout)?)?.chunks_exact(8);
-    let mut column: VecZnxOwned<i64, Rg> = vec_znx_alloc_zeroed::<Arith, Rg>(layout.n, 1, layout.size);
+    let mut column: Column = vec_znx_alloc_zeroed::<Arith, Standard>(layout.n, 1, layout.size);
     for j in 0..layout.size {
         for (dst, word) in column.at_mut(0, j).iter_mut().zip(&mut words) {
             *dst = i64::from_le_bytes(word.try_into().expect("chunks of 8 bytes"));
@@ -429,17 +428,14 @@ fn column_from_bytes<Rg: Ring>(bytes: &mut &[u8], layout: CircuitValueLayout) ->
 }
 
 /// A value read on the host, with its seed when it is sampled.
-type Read<Rg> = (VecZnxOwned<i64, Rg>, Option<Seed>);
+type Read = (Column, Option<Seed>);
 
 /// Reads the values of `layouts`, in order, from the head of `bytes`, each followed by its seed when the layout is one
 /// of a sampled value: `None` unless the bytes are there.
-fn values_from_bytes<Rg: Ring>(
-    bytes: &mut &[u8],
-    layouts: impl Iterator<Item = (CircuitValueLayout, bool)>,
-) -> Option<Vec<Read<Rg>>> {
+fn values_from_bytes(bytes: &mut &[u8], layouts: impl Iterator<Item = (CircuitValueLayout, bool)>) -> Option<Vec<Read>> {
     layouts
         .map(|(layout, sampled)| {
-            let value: VecZnxOwned<i64, Rg> = column_from_bytes(bytes, layout)?;
+            let value = column_from_bytes(bytes, layout)?;
             let seed: Option<Seed> = match sampled {
                 true => Some(bytes.split_off(..32)?.try_into().expect("a seed of 32 bytes")),
                 false => None,
@@ -450,10 +446,22 @@ fn values_from_bytes<Rg: Ring>(
 }
 
 /// The columns `anchor` commits to, `None` unless its payload is exactly theirs.
-fn anchored_columns<Rg: Ring>(anchor: &Anchor) -> Option<Vec<Read<Rg>>> {
+fn anchored_columns(anchor: &Anchor) -> Option<Vec<Read>> {
     let mut bytes = anchor.payload();
     let columns = values_from_bytes(&mut bytes, anchor.layouts().iter().map(|layout| (*layout, false)))?;
     bytes.is_empty().then_some(columns)
+}
+
+/// The host words of the column of `feed`, which the verifier holds.
+fn held_column<BE: Backend<ZnxWord = i64>>(feed: RingFeed<'_, BE>) -> Column {
+    fn words<BE: Backend<ZnxWord = i64>, Rg: Ring>(a: &VecZnxBackendRef<'_, BE, Rg>, a_col: usize) -> Column {
+        let data = host_column::<BE, i64>(a.data(), a.shape(), a_col);
+        VecZnx::from_data(data.release(), a.n(), 1, a.size())
+    }
+    match feed {
+        ByRing::Standard((a, col)) => words::<BE, _>(&a, col),
+        ByRing::Invariant((a, col)) => words::<BE, _>(&a, col),
+    }
 }
 
 unsafe impl<W: OracleRounding> VHEHandleImpl for VHEOracle<W> {
@@ -484,12 +492,11 @@ unsafe impl<W: OracleRounding> VHEHandleImpl for VHEOracle<W> {
         assert_anchor_law(law, layouts);
         arena.assert_capacity(ARENA_BYTES);
         anchor_header_check::<Self>(a, law, layouts)?;
-        // The ring of the columns is not read: a law is about their words.
-        let columns: Vec<Read<Standard>> = anchored_columns(a).ok_or(VHEError::Malformed)?;
+        let columns: Vec<Read> = anchored_columns(a).ok_or(VHEError::Malformed)?;
         if *a.digest() != anchor_digest(law, layouts, a.payload()) {
             return Err(VHEError::Rejected);
         }
-        let holds = |((column, _), layout): (&Read<Standard>, &CircuitValueLayout)| match law {
+        let holds = |((column, _), layout): (&Read, &CircuitValueLayout)| match law {
             // A secret has one limb.
             AnchorLaw::Secret(dist) => is_of(dist, column.at(0, 0)),
             AnchorLaw::Canonical => is_canonical(column, layout.base2k, None),
@@ -501,12 +508,13 @@ unsafe impl<W: OracleRounding> VHEHandleImpl for VHEOracle<W> {
     }
 }
 
-unsafe impl<Rg: OracleRing, W: OracleRounding> VHECircuitPrepareImpl<Rg> for VHEOracle<W> {
-    fn vhe_prover_circuit_prepare(_prover: &Prover<Self>, circuit: &Circuit<Rg>) -> ProverCircuitPrepared<Self, Rg> {
-        ProverCircuitPrepared::from_data(circuit.clone(), circuit_digest(circuit), ())
+unsafe impl<W: OracleRounding> VHECircuitPrepareImpl for VHEOracle<W> {
+    fn vhe_prover_circuit_prepare(_prover: &Prover<Self>, circuit: RingCircuit) -> ProverCircuitPrepared<Self> {
+        let digest = circuit_digest(&circuit);
+        ProverCircuitPrepared::from_data(circuit, digest, ())
     }
 
-    fn vhe_verifier_circuit_prepare(_verifier: &Verifier<Self>, circuit: &Circuit<Rg>) -> VerifierCircuitPrepared<Self, Rg> {
+    fn vhe_verifier_circuit_prepare(_verifier: &Verifier<Self>, circuit: RingCircuit) -> VerifierCircuitPrepared<Self> {
         let degrees = circuit.values().iter().map(|value| value.layout.n);
         let nodes = (0..circuit.nodes().len()).map(|node| circuit.node_degree(node));
         let n = degrees.chain(nodes).fold(Arith::MIN_DEGREE, usize::max);
@@ -518,15 +526,16 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHECircuitPrepareImpl<Rg> for VHE
             Some(PRNGId::Poseidon2) => Module::<Arith>::with_prng::<Poseidon2>(n as u64),
             Some(PRNGId::ChaCha8) | None => Module::<Arith>::new(n as u64),
         };
-        VerifierCircuitPrepared::from_data(circuit.clone(), circuit_digest(circuit), module)
+        let digest = circuit_digest(&circuit);
+        VerifierCircuitPrepared::from_data(circuit, digest, module)
     }
 }
 
-unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<W> {
+unsafe impl<W: OracleRounding> VHESessionImpl for VHEOracle<W> {
     fn vhe_session_arena_bytes(
         _prover: &Prover<Self>,
-        _circuits: &[&ProverCircuitPrepared<Self, Rg>],
-        _chain: &CircuitChain<Rg>,
+        _circuits: &[&ProverCircuitPrepared<Self>],
+        _chain: &CircuitChain,
     ) -> usize {
         ARENA_BYTES
     }
@@ -534,13 +543,13 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<
     /// The oracle draws nothing from `source_xr`.
     fn vhe_session_open<'a>(
         _prover: &Prover<Self>,
-        circuits: &'a [&'a ProverCircuitPrepared<Self, Rg>],
-        chain: &'a CircuitChain<Rg>,
+        circuits: &'a [&'a ProverCircuitPrepared<Self>],
+        chain: &'a CircuitChain,
         anchors: &[&Anchor],
         openings: &[&Opening<Self>],
         _source_xr: &mut Source,
         arena: &'a mut ProofArena<Self>,
-    ) -> ProverSession<'a, Self, Rg> {
+    ) -> ProverSession<'a, Self> {
         assert_session_operands(circuits, chain, anchors, openings);
         arena.assert_capacity(ARENA_BYTES);
 
@@ -587,7 +596,7 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<
         _prover: &Prover<Self>,
         res_tag: &mut PublicSeed,
         res_seed: &mut PrivateSeed,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
     ) {
         session.assert_coins();
         *res_tag = session_coins(session.chain(), session.block(), session.data(), Some(res_seed))
@@ -597,10 +606,10 @@ unsafe impl<Rg: OracleRing, W: OracleRounding> VHESessionImpl<Rg> for VHEOracle<
     /// Writes the digest of what each opening carries and of what each block was fed of the
     /// values the verifier supplies, then the values of every block the verifier does not hold, then the
     /// accumulators or the carries it was fed, in the clear. The tags are those of the blocks with coins.
-    fn vhe_session_finish(_prover: &Prover<Self>, res: &mut Proof, session: ProverSession<'_, Self, Rg>) {
+    fn vhe_session_finish(_prover: &Prover<Self>, res: &mut Proof, session: ProverSession<'_, Self>) {
         session.assert_complete();
 
-        let chain: &CircuitChain<Rg> = session.chain();
+        let chain = session.chain();
         let state = session.data();
         let columns = state.payload.iter().chain(&state.sums);
         let len = columns
@@ -682,7 +691,7 @@ where
     fn vhe_session_feed(
         _prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         value: usize,
         a: &VecZnxBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -701,7 +710,7 @@ where
     fn vhe_session_feed_sampled(
         _prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         value: usize,
         a: &VecZnxBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -725,7 +734,7 @@ where
     fn vhe_session_feed_accumulator(
         _prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         node: usize,
         a: &VecZnxBigBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -743,7 +752,7 @@ where
     fn vhe_session_feed_accumulator_at(
         _prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         node: usize,
         a: &VecZnxBigBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -770,7 +779,7 @@ where
     fn vhe_session_feed_carry(
         _prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         node: usize,
         quotient: &VecZnxBackendRef<'_, BE, Rg>,
         quotient_col: usize,
@@ -800,30 +809,31 @@ where
     }
 }
 
-unsafe impl<BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: OracleRing, W: OracleRounding> VHEVerifyImpl<BE, Rg>
-    for VHEOracle<W>
+unsafe impl<BE, W: OracleRounding> VHEVerifyImpl<BE> for VHEOracle<W>
+where
+    BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
 {
     /// The scratch of the check of the masks.
     fn vhe_verify_tmp_bytes(
         _verifier: &Verifier<Self>,
         _module: &Module<BE>,
-        _circuits: &[&VerifierCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
+        _circuits: &[&VerifierCircuitPrepared<Self>],
+        chain: &CircuitChain,
     ) -> usize {
-        vhe_verify_masks_host_tmp_bytes::<BE, Rg>(chain)
+        vhe_verify_masks_host_tmp_bytes::<BE>(chain)
     }
 
     fn vhe_verify_arena_bytes(
         _verifier: &Verifier<Self>,
         _module: &Module<BE>,
-        _circuits: &[&VerifierCircuitPrepared<Self, Rg>],
-        _chain: &CircuitChain<Rg>,
+        _circuits: &[&VerifierCircuitPrepared<Self>],
+        _chain: &CircuitChain,
     ) -> usize {
         ARENA_BYTES
     }
 
-    /// Rebuilds the assignment of each block from its instance, the keys, the anchors, the blocks before and the
-    /// proof, and evaluates its circuit on it in the arithmetic of `poulpy-cpu-oracle`. An accumulator the proof
+    /// Rebuilds the assignment of each block from the bindings, the anchors, the blocks before and the proof, and
+    /// evaluates its circuit on it in the arithmetic of `poulpy-cpu-oracle`. An accumulator the proof
     /// holds is the sum that evaluation finds, limb for limb, and a carry the one of the rounding of that sum. The
     /// tag of a block with coins is the one `coins` gives on that assignment, the seeds of its sampled values
     /// those its seed draws, in order, and its masks the draws of that tag
@@ -831,10 +841,8 @@ unsafe impl<BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: OracleRing, W: O
     fn vhe_verify(
         verifier: &Verifier<Self>,
         module: &Module<BE>,
-        circuits: &[&VerifierCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
-        instances: &[&Instance<BE, Rg>],
-        keys: &VerifierKeys<BE, Rg>,
+        circuits: &[&VerifierCircuitPrepared<Self>],
+        bindings: &ChainBindings<'_, BE>,
         anchors: &[&Anchor],
         proof: &Proof,
         arena: &mut ProofArena<Self>,
@@ -844,46 +852,41 @@ unsafe impl<BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: OracleRing, W: O
             verifier,
             module,
             circuits,
-            chain,
-            instances,
-            keys,
+            bindings,
             anchors,
-            &chain_digest(chain),
+            &chain_digest(bindings.chain()),
             proof,
             arena,
             scratch,
         )?;
-        verify_payload(
-            circuits,
-            chain,
-            anchors,
-            proof.proof(),
-            payload,
-            |_| false,
-            |block, value, slot| {
-                let column = slot.map_or_else(|| instances[block].at(value), |slot| keys.at(slot));
-                let view = vec_znx_backend_ref::<BE, Rg>(column);
-                let data = host_column::<BE, i64>(view.data(), view.shape(), 0);
-                Ok(VecZnx::from_data(data.release(), view.n(), 1, view.size()))
-            },
-        )
+        verify_payload(circuits, bindings, anchors, proof.proof(), payload)
     }
 }
 
-/// Checks the payload against the circuits of `chain` after the header and masks have been checked. `supplied` reads the
-/// column the verifier holds of a value of a block, given its index among the shared columns when it has one.
-/// In a projected mixed block, `imported` marks columns mapped from a previously verified source.
-/// The mapped words can exceed the digit bound that applies to fresh public inputs.
-fn verify_payload<Rg: OracleRing, W: OracleRounding>(
-    circuits: &[&VerifierCircuitPrepared<VHEOracle<W>, Rg>],
-    chain: &CircuitChain<Rg>,
+/// Whether `assignment` satisfies `circuit`, and the assignment.
+fn block_holds<Rg: OracleRing>(
+    module: &Module<Arith>,
+    circuit: &Circuit<Rg>,
+    assignment: Vec<Column>,
+    seeds: &[Option<Seed>],
+    claimed: &[Claimed],
+) -> (bool, Vec<Column>) {
+    let assignment: Vec<VecZnxOwned<i64, Rg>> = assignment.into_iter().map(named).collect();
+    let holds = satisfies(module, circuit, &assignment, seeds, claimed);
+    (holds, assignment.into_iter().map(named).collect())
+}
+
+/// Checks the payload against the circuits and the wires of the chain of `bindings` after the header and masks have been
+/// checked.
+fn verify_payload<BE: Backend<ZnxWord = i64>, W: OracleRounding>(
+    circuits: &[&VerifierCircuitPrepared<VHEOracle<W>>],
+    bindings: &ChainBindings<'_, BE>,
     anchors: &[&Anchor],
     proof: &CircuitProof,
     payload: &[u8],
-    imported: impl Fn(usize) -> bool,
-    mut supplied: impl FnMut(usize, usize, Option<usize>) -> Result<VecZnxOwned<i64, Rg>>,
 ) -> Result<()> {
-    let anchored: Vec<Vec<Read<Rg>>> = anchors
+    let chain = bindings.chain();
+    let anchored: Vec<Vec<Read>> = anchors
         .iter()
         .map(|anchor| anchored_columns(anchor))
         .collect::<Option<_>>()
@@ -902,12 +905,12 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
         let sampled = |kind| matches!(kind, CircuitValueKind::Sampled { .. });
         values.filter_map(move |(value, in_payload)| in_payload.then_some((value.layout, sampled(value.kind))))
     });
-    let mut proven = values_from_bytes::<Rg>(&mut payload, layouts)
+    let mut proven = values_from_bytes(&mut payload, layouts)
         .ok_or(VHEError::Malformed)?
         .into_iter();
-    let mut summed: Vec<Vec<Claimed<Rg>>> = Vec::with_capacity(blocks);
+    let mut summed: Vec<Vec<Claimed>> = Vec::with_capacity(blocks);
     for block in 0..blocks {
-        let claimed: Option<Vec<Claimed<Rg>>> = (0..chain.circuit(block).nodes().len())
+        let claimed: Option<Vec<Claimed>> = (0..chain.circuit(block).nodes().len())
             .map(|node| claimed_from_bytes(chain, block, node, W::ROUNDING, &mut payload))
             .collect();
         summed.push(claimed.ok_or(VHEError::Malformed)?);
@@ -921,15 +924,18 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
         return Err(VHEError::Rejected);
     }
 
+    // The two ends of a wire can be of any degree of the chain, so its map runs on the widest module.
+    let widest = circuits.iter().map(|circuit| circuit.data()).max_by_key(|module| module.n());
+    let widest: &Module<Arith> = widest.expect("a chain has a circuit");
     // A session is fed a column of a key or of a constant by the first block that names it.
     let shared = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
     let mut fed: Vec<bool> = vec![false; shared(chain.keys()) + shared(chain.constants()) + shared(chain.secrets())];
     // Keep a column only until the last block reading it has built its assignment.
-    let mut wired: HashMap<(usize, usize), (usize, VecZnxOwned<i64, Rg>)> = HashMap::new();
+    let mut wired: HashMap<(usize, usize), (usize, Column)> = HashMap::new();
     // The header check found one tag per block with coins.
     let mut tags = proof.tags().iter();
     for block in 0..blocks {
-        let circuit: &Circuit<Rg> = chain.circuit(block);
+        let circuit = chain.circuit(block);
         let module: &Module<Arith> = circuits[chain.blocks()[block].circuit].data();
         let last = chain.last_taken(block);
         let (wired_in, in_payload, slots) = (
@@ -937,20 +943,27 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
             in_payload(chain, block, &last),
             chain.shared_columns(block),
         );
+        let mut maps = vec![ColumnMap::Identity; circuit.values().len()];
+        for (wire, map) in chain.blocks()[block].incoming() {
+            maps[wire.to] = map;
+        }
         let block_anchors: Vec<usize> = chain.block_anchors(block);
-        let value = |index: usize| -> Result<Read<Rg>> {
+        let value = |index: usize| -> Result<Read> {
+            let CircuitValue { layout, kind } = circuit.values()[index];
             if let Some(source) = wired_in[index] {
-                return Ok((wired[&source].1.clone(), None));
+                let ring = chain.circuit(source.0).ring();
+                return Ok((mapped(widest, &wired[&source].1, ring, maps[index], layout)?, None));
             }
-            if let CircuitValueKind::Anchored { anchor, col } = circuit.values()[index].kind {
+            if let CircuitValueKind::Anchored { anchor, col } = kind {
                 return Ok(anchored[block_anchors[anchor]][col].clone());
             }
             if in_payload[index] {
                 return Ok(proven.next().expect("one value per value in the proof"));
             }
-            Ok((supplied(block, index, slots[index])?, None))
+            let held = bindings.feed(block, index).expect("the verifier holds every other value");
+            Ok((held_column::<BE>(held), None))
         };
-        let (assignment, seeds): (Vec<VecZnxOwned<i64, Rg>>, Vec<Option<Seed>>) =
+        let (assignment, seeds): (Vec<Column>, Vec<Option<Seed>>) =
             (0..circuit.values().len()).map(value).collect::<Result<_>>()?;
         for source in wired_in.iter().flatten() {
             if wired.get(source).is_some_and(|(reader, _)| *reader == block) {
@@ -958,21 +971,20 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
             }
         }
 
-        // A public input holds digits. The nodes check what they write, a wire brings a column its source block
-        // checked, and a constant may hold any word.
+        // A public input holds digits. The nodes check what they write, a wire brings the image of a column its
+        // source block checked, and a constant may hold any word.
         let mut bounded: Vec<bool> = circuit.written().iter().map(|written| !written).collect();
         for operand in circuit.operands() {
             if operand.role == CircuitOperandRole::Constant {
                 bounded[operand.start..operand.start + operand.cols].fill(false);
             }
         }
-        let holds_digits = |(index, column): (usize, &VecZnxOwned<i64, Rg>)| {
+        let holds_digits = |(index, column): (usize, &Column)| {
             let value = circuit.values()[index];
             let half: u64 = 1 << (value.layout.base2k - 1);
             !bounded[index]
                 || value.kind != CircuitValueKind::Public
                 || wired_in[index].is_some()
-                || imported(index)
                 || (0..column.size()).all(|j| column.at(0, j).iter().all(|word| word.unsigned_abs() <= half))
         };
         if !assignment.iter().enumerate().all(holds_digits) {
@@ -993,7 +1005,11 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
         if digest(Domain::Supplied, supplied).as_bytes().as_slice() != &bound[32 * block..32 * (block + 1)] {
             return Err(VHEError::Rejected);
         }
-        if !satisfies(module, circuit, &assignment, &seeds, &summed[block]) {
+        let (holds, assignment) = match circuit {
+            ByRing::Standard(circuit) => block_holds(module, circuit, assignment, &seeds, &summed[block]),
+            ByRing::Invariant(circuit) => block_holds(module, circuit, assignment, &seeds, &summed[block]),
+        };
+        if !holds {
             return Err(VHEError::Rejected);
         }
         if let Some(anchor) = coins_anchor(chain, block) {
@@ -1026,11 +1042,11 @@ fn verify_payload<Rg: OracleRing, W: OracleRounding>(
 }
 
 /// Copy a feed only after acceptance, using the original block even if acceptance advanced the session.
-fn hold<'a, Rg: Ring, W: OracleRounding>(
-    session: &mut ProverSession<'a, VHEOracle<W>, Rg>,
+fn hold<'a, W: OracleRounding>(
+    session: &mut ProverSession<'a, VHEOracle<W>>,
     held: Held,
-    accept: impl FnOnce(&mut ProverSession<'a, VHEOracle<W>, Rg>) -> bool,
-    bytes: impl FnOnce(&Circuit<Rg>) -> Words,
+    accept: impl FnOnce(&mut ProverSession<'a, VHEOracle<W>>) -> bool,
+    bytes: impl FnOnce(&RingCircuit) -> Words,
 ) {
     session.record_feed(
         accept,
@@ -1050,7 +1066,7 @@ fn hold<'a, Rg: Ring, W: OracleRounding>(
 
 /// Keep the tag, move values the verifier does not hold into the payload and bind the rest.
 /// A block with no feeds binds the empty byte string.
-fn complete_block<Rg: Ring, W: OracleRounding>(session: &mut ProverSession<'_, VHEOracle<W>, Rg>, block: usize) {
+fn complete_block<W: OracleRounding>(session: &mut ProverSession<'_, VHEOracle<W>>, block: usize) {
     let chain = session.chain();
     let state = session.data_mut();
     if let Some(tag) = session_coins(chain, block, state, None) {
@@ -1094,9 +1110,7 @@ mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     use poulpy_hal::{api::VecZnxBigAlloc, cast, layouts::VecZnxBigToBackendRef};
-    use poulpy_vhe::layouts::{
-        CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOutput, CircuitTerm, CircuitValue,
-    };
+    use poulpy_vhe::layouts::{CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOutput, CircuitTerm};
 
     use super::*;
     use crate::Values;
@@ -1188,7 +1202,7 @@ mod tests {
             k: 8,
             out: CircuitOutput::Value(2),
         };
-        let circuit = Circuit::new(
+        let circuit = Circuit::<Standard>::new(
             vec![value; 3],
             roles.into_iter().enumerate().map(operand).collect(),
             vec![node],
@@ -1232,7 +1246,7 @@ mod tests {
             size: 1,
         };
         let read = |mut bytes: &[u8]| {
-            let values = values_from_bytes::<Standard>(&mut bytes, [(layout, false), (layout, true)].into_iter())?;
+            let values = values_from_bytes(&mut bytes, [(layout, false), (layout, true)].into_iter())?;
             Some((values, bytes.len()))
         };
         // Two columns of two words, the second followed by its seed, and one byte left to what follows.

@@ -361,7 +361,7 @@ pub enum ProofKind {
 /// outputs, its secrets and its noise. Feed only the current block's
 /// [pending values](crate::layouts::ProverSession::pending), using [`column`](Self::column) for
 /// operand columns. Wires, openings and shared columns the session holds need no feed.
-/// The verifier fills an [`Instance`](crate::layouts::Instance) operand by operand.
+/// The verifier holds the public ones in its [`ChainBindings`](crate::layouts::ChainBindings).
 ///
 /// A circuit holds no operand data. Its structure can depend on public inputs,
 /// including the route selected by the ciphertext in an extended blind rotation.
@@ -815,6 +815,33 @@ impl<Rg: Ring> Circuit<Rg> {
             quotients.push((bits + 2).div_ceil(radix).max(1));
         }
         (quotients, bounds)
+    }
+
+    /// The same circuit under another name of its ring, which the caller checked.
+    pub(super) fn retag<To: Ring>(self) -> Circuit<To> {
+        debug_assert_eq!(Rg::WIRE_TAG, To::WIRE_TAG);
+        let Self {
+            values,
+            operands,
+            nodes,
+            masks,
+            anchors,
+            degrees,
+            quotients,
+            sampling_prng,
+            _ring,
+        } = self;
+        Circuit {
+            values,
+            operands,
+            nodes,
+            masks,
+            anchors,
+            degrees,
+            quotients,
+            sampling_prng,
+            _ring: PhantomData,
+        }
     }
 
     pub(crate) fn widths(&self) -> &Arc<[usize]> {

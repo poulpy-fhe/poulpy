@@ -105,9 +105,10 @@ poulpy-vhe-tracer = { workspace = true, features = ["enable-core"] }
 The `enable-ckks` feature registers CKKS evaluation, secret-key encryption and decryption on both rings.
 Use `end_chain` for switches to a smaller degree, invariant embeddings and relative traces.
 It returns checked blocks, the ordered replay schedule and the block-local address of each declared operand.
-Its circuits list no masks: the verifier binds each uniform column it regenerates with `bind_encodings`.
+Its circuits list the uniform columns of the run as their masks. The verifier binds those it regenerates with `bind_encodings`.
+A traced chain has no coins. To state how a block draws its masks and noise, rebuild the chain from its circuits and blocks, with `CircuitChainBlock::with_coins` on that block.
 `CKKSTracing::declare_bootstrapping_keys` returns the symbolic key set of a bootstrap, and `bind_bootstrapping_keys` binds the generated one, as [above](#verifier-bindings).
-See the [mixed-ring replay instructions](../../poulpy-vhe/README.md#mixed-ring-replay) for allocation, refill and verifier bindings. The transparent oracle exercises mixed chains in tests.
+See [chain replay](../../poulpy-vhe/README.md#chain-replay) for allocation, refill and verifier bindings. The transparent oracle proves traced chains in tests.
 The [bootstrap tests](src/tests/proven/ckks/bootstrap.rs) trace whole bootstraps at a small degree, one of them across both rings.
 
 Encoded plaintexts use the integer columns of the public encoder.
@@ -116,7 +117,7 @@ The encoders compute the digits a numeric backend does, and the tracer keeps tho
 To regenerate the encodings, the verifier calls `bind_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
 For direct PaCo the verifier uses its original input, the context's branch shifts and `paco_branch_encodings` at the agreed scalar precision, with scratch from `paco_branch_encodings_tmp_bytes`.
 The tracer rejects both SHIP coefficient methods, including calls with a public source, and accepts PaCo encodings only from the original verifier input.
-An encryption reads an anchored secret key. Its noise is a sampled value and its mask a uniform column that the verifier holds: from the ciphertext, or regenerated with `bind_encodings` when a replicated layout rounds a wider encryption. A chain does not state how the mask was drawn.
+An encryption reads an anchored secret key. Its noise is a sampled value and its mask a uniform column that the verifier holds: from the ciphertext, or regenerated with `bind_encodings` when a replicated layout rounds a wider encryption. Only a block with coins states how its masks were drawn.
 Key generation is limited to keys whose secrets are declared before the run. The tracer refuses a bootstrapping key set that samples a secret of its own, for encapsulation or for EvalMod on the conjugate-invariant ring.
 
 ## Binary FHE

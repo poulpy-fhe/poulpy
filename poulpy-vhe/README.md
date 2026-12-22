@@ -42,12 +42,11 @@ and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
   and product witnesses. A `Sum` trace supports every rounding mode. A
   `Carry` trace supports `Carry` and `Values`. A `Values` trace supports
   `Values`. The latter two keep internal product outputs.
-- `Instance` holds the public values the verifier supplies for one block.
-  Forwarded inputs appear at their source. A computed output passed to
-  another block stays internal unless listed in `external_inputs`. For
-  partly wired operands, use `operand_columns`, `column` and `column_mut`
-  with original column numbers. `VerifierKeys` holds public evaluation keys
-  and constants shared across blocks.
+- `ChainBindings` holds the public values the verifier supplies for a
+  chain. Forwarded inputs appear at their source. A computed output passed
+  to another block stays internal unless listed in `external_inputs`.
+  Public evaluation keys and constants are held once, whatever the number
+  of blocks that read them.
 - An [`Anchor`](src/layouts/anchor.rs) commits to an operand under an
   `AnchorLaw`. Its owner keeps the `Opening<P>`, including the columns,
   and supplies it when opening the session. Check the backend's
@@ -64,7 +63,7 @@ encodings for computing digests. Openings, sessions and traces stay local.
 ## Proving
 
 Use a module that covers the degrees of the columns being committed or fed.
-Verification checks the degrees of all held instance and key columns.
+Verification checks the degrees of all the columns the verifier holds.
 
 The following sketch shows a session for `ct1 = C0(ct0, evk)` followed by
 `ct2 = C1(ct1, evk)`. Both blocks share a public evaluation key.
@@ -90,8 +89,8 @@ prover.vhe_session_finish(&mut proof, session);
 
 A session proves blocks in order from the values supplied by the caller.
 Each feed queues the transfer and returns. Only `vhe_session_finish` waits
-for the proof. The verifier supplies one `Instance` per block and one `VerifierKeys`.
-For the chain above it holds `ct0`, `evk` and `ct2`. The proof connects
+for the proof. The verifier writes the values it holds into one `ChainBindings`.
+For the chain above these are `ct0`, `evk` and `ct2`. The proof connects
 the two uses of `ct1`.
 
 ## Operations
@@ -108,17 +107,19 @@ The [API traits](src/api.rs) dispatch through delegates to the
 | Size, open, derive coins and finish a session | `VHESession` |
 | Feed values, seeds, accumulators and carries | `VHESessionFeed` |
 | Size and derive values from a trace | `VHESessionDerive` |
+| Size and feed a whole chain from the traces of one replay | `VHESessionReplay` |
 | Size and verify a proof | `VHEVerify` |
 
 Commitment and anchor verification queries cover both rings and every
 admissible law for the supplied layouts. Verify the expected law with
 `verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena)`.
-Backend authors implement `VHECommitImpl`, `VHESessionFeedImpl` and
-`VHEVerifyImpl` independently per arithmetic backend and ring. Derivation
-defaults to the selected feeds. Use `ProverSession::record_feed` for block
-completion and [`oep::vhe_verify_preflight`](src/oep.rs) for the ordered
-checks before verifying the payload. Proof and anchor verification return
-typed errors. Invalid commitment or session arguments panic.
+Backend authors implement `VHECommitImpl` and `VHESessionFeedImpl`
+independently per arithmetic backend and ring, and `VHEVerifyImpl` per
+arithmetic backend. Derivation defaults to the selected feeds. Use
+`ProverSession::record_feed` for block completion and
+[`oep::vhe_verify_preflight`](src/oep.rs) for the ordered checks before
+verifying the payload. Proof and anchor verification return typed errors.
+Invalid commitment or session arguments panic.
 
 ## Capture
 
@@ -176,20 +177,22 @@ output manual if its source can exceed the [kernel input bounds](src/api.rs). Fe
 kernel reads it, return its column from `read` as well. This works with shifted sums.
 Use `Trace::alloc_for_block_with_manual` for chain-specific carry widths.
 
-## Mixed-ring replay
+## Chain replay
 
-`MixedChain` supports replay and verifier setup across rings. Its wires
-can apply coefficient maps. It rejects blocks with coins. Generic proof
-operations require a single-ring `CircuitChain` with identity wires.
+The blocks of a `CircuitChain` can be of both rings and of several
+degrees. A wire between them can apply a coefficient map, added with
+`CircuitChainBlock::mapped`.
 
-Allocate a mixed replay with `ChainReplayPlan::allocate` and refill with
-`replay_chain` on the same schedule. For manual intermediates use
+Allocate the traces of a chain with `ChainReplayPlan::allocate` and fill
+them with `replay_chain` on the same schedule. `vhe_session_replay` then
+feeds a session from them. For manual intermediates use
 `ChainReplayPlan::allocate_with_manual` with a slice of value indices per
 block. The module must use the PRNG of every sampled operand. Replay checks
 all blocks before starting the computation.
 
-Pass the traces in block order to `MixedChain::resolve_feeds` to borrow
-their columns or to `MixedChain::checkpoints` to keep them in a
+To feed the blocks yourself, pass the traces in block order to
+`CircuitChain::resolve_feeds` to borrow their columns or to
+`CircuitChain::checkpoints` to keep them in a
 `ChainCheckpoints` after dropping the traces. Both methods refuse an interrupted
 run until replay finishes successfully. Drop the checkpoints before refilling those traces.
 
@@ -206,5 +209,6 @@ Enable `poulpy-vhe/test-utils` to export `test_suite` and its registration
 macros. The arithmetic backends' `enable-capture-tests` selects it.
 Arithmetic backends register capture and replay with `vhe_capture_test_suite!`.
 The [getting started guide](../docs/guides/getting-started.md#building-testing-and-benchmarking) lists the test commands.
-Proof backends register their own suites with `vhe_backend_test_suite!`
-and `vhe_backend_transfer_test_suite!` for opening transfers.
+Proof backends register their own suites with `vhe_backend_test_suite!`,
+`vhe_backend_rings_test_suite!` for chains across both rings and
+`vhe_backend_transfer_test_suite!` for opening transfers.

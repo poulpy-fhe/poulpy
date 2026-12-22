@@ -15,18 +15,19 @@ use poulpy_vhe::{
     capture::{ChainReplayPlan, ColumnEvent, ColumnMap, ReplayPlan},
     error::{Result, VHEError},
     layouts::{
-        ByRing, Circuit, CircuitChainBlock, CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole as Role,
-        CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind, CircuitValueLayout, CircuitWire, MixedChain,
-        RingCircuit,
+        ByRing, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand,
+        CircuitOperandRole as Role, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind, CircuitValueLayout,
+        CircuitWire, RingCircuit,
     },
 };
 
-/// A mixed-ring statement, its replay schedule, and the block-local indices of the operands.
+/// The statement of a run, its replay schedule, and the block-local indices of the operands.
 pub struct TracedChain {
-    /// The statement: a block per ring and level of coefficient maps. Its circuits list no masks, so the verifier
-    /// binds the uniform columns it regenerates with [`bind_encodings`](poulpy_vhe::capture::bind_encodings), which also
-    /// binds the public encodings from their encoder. [`Self::bind_constants`] binds the constants without one.
-    pub chain: MixedChain,
+    /// The statement: a block per ring and level of coefficient maps, none with coins, the uniform columns of its
+    /// circuits their [masks](Circuit::masks). The verifier binds the uniform columns it regenerates and the public
+    /// encodings with [`bind_encodings`](poulpy_vhe::capture::bind_encodings). [`Self::bind_constants`] binds the
+    /// constants without an encoder.
+    pub chain: CircuitChain,
     /// What a numeric run reports, in order, and where each block keeps it.
     pub replay: ChainReplayPlan,
     /// The operands of the whole run, over its values: the declared ones and what each map writes, in the order of
@@ -63,15 +64,21 @@ impl TracedChain {
             let CircuitValueLayout { n, base2k, size } = circuit.values()[value].layout;
             let data = BE::from_host_bytes(bytemuck::cast_slice(words));
             macro_rules! write {
-                ($ring:ident, $variant:ident) => {{
+                ($ring:ident) => {{
                     let column = VecZnx::<_, i64, $ring>::from_data(data, n, 1, size);
-                    let feed = ByRing::$variant((vec_znx_backend_ref::<BE, $ring>(&column), 0));
-                    bindings.write(module, block, value, base2k, feed)?
+                    bindings.write(
+                        module,
+                        block,
+                        value,
+                        base2k,
+                        &vec_znx_backend_ref::<BE, $ring>(&column),
+                        0,
+                    )?
                 }};
             }
             match circuit {
-                ByRing::Standard(_) => write!(Standard, Standard),
-                ByRing::Invariant(_) => write!(ConjugateInvariant, Invariant),
+                ByRing::Standard(_) => write!(Standard),
+                ByRing::Invariant(_) => write!(ConjugateInvariant),
             }
         }
         Ok(())
@@ -266,10 +273,17 @@ pub(crate) fn partition(graph: RunGraph) -> TracedChain {
             .iter()
             .enumerate()
             .filter_map(|(i, node)| Some((i, *graph.assertion_degrees.get(node)?)));
+        let masks = graph.masks.iter().filter(|mask| home(mask.value) == block);
+        let masks = masks
+            .map(|mask| CircuitMask {
+                value: index[&mask.value],
+                k: mask.k,
+            })
+            .collect();
         let circuit: RingCircuit = if ring == Standard::WIRE_TAG {
-            ByRing::Standard(Circuit::with_assertion_degrees(values, operands, nodes, assertions))
+            ByRing::Standard(Circuit::with_assertion_degrees(values, operands, nodes, assertions).with_masks(masks))
         } else {
-            ByRing::Invariant(Circuit::with_assertion_degrees(values, operands, nodes, assertions))
+            ByRing::Invariant(Circuit::with_assertion_degrees(values, operands, nodes, assertions).with_masks(masks))
         };
         let next = distinct.len();
         descriptor.circuit = *distinct.entry(circuit).or_insert(next);
@@ -309,7 +323,7 @@ pub(crate) fn partition(graph: RunGraph) -> TracedChain {
     circuits.sort_unstable_by_key(|(_, index)| *index);
     let circuits = circuits.into_iter().map(|(circuit, _)| circuit).collect();
     TracedChain {
-        chain: MixedChain::new(circuits, blocks),
+        chain: CircuitChain::new(circuits, blocks),
         replay: ChainReplayPlan { plans, order },
         operands: graph.operands,
         locations,

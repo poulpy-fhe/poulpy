@@ -1,7 +1,8 @@
 //! Open extension points of `poulpy-vhe`: what a proof system implements.
 //!
 //! Each operation in [`crate::api`] dispatches through one method here. Implement [`VHECommitImpl`],
-//! [`VHESessionFeedImpl`] and [`VHEVerifyImpl`] independently for each arithmetic backend and ring.
+//! [`VHESessionFeedImpl`] independently for each arithmetic backend and ring, and [`VHEVerifyImpl`] for each arithmetic
+//! backend: a chain can hold blocks of both rings, so a session and a verification have none.
 //! Commitment sizes are shared across rings. Session derivation composes the feeds by default
 //! and a proof system may override it together with its scratch query.
 //!
@@ -9,7 +10,7 @@
 //! for the generic tests in `crate::test_suite` that exercise these contracts against a concrete proof backend.
 
 use poulpy_hal::{
-    layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendRef, VecZnxBigBackendRef},
+    layouts::{Backend, ConjugateInvariant, Module, Ring, ScratchArena, Standard, VecZnxBackendRef, VecZnxBigBackendRef},
     oep::{HalVecZnxBigImpl, HalVecZnxImpl},
     source::{PrivateSeed, PublicSeed, Source},
 };
@@ -20,15 +21,15 @@ pub use crate::derived::{
 };
 pub use crate::layouts::validation::{
     anchor_header_check, assert_anchor_law, assert_column_storage, assert_commit_operands, assert_commit_scratch,
-    assert_instances, assert_mask_source, assert_module_degree, assert_session_operands, assert_verifier_anchors,
+    assert_mask_source, assert_module_degree, assert_session_operands, assert_verifier_anchors, assert_verifier_circuits,
     assert_verifier_degrees, assert_verify_scratch, proof_header_check, vhe_verify_masks_host, vhe_verify_masks_host_tmp_bytes,
 };
 
 use crate::{
     error::Result,
     layouts::{
-        Anchor, AnchorLaw, Circuit, CircuitChain, CircuitValueLayout, Digest, Instance, Opening, Proof, ProofArena, Prover,
-        ProverBackend, ProverCircuitPrepared, ProverSession, Trace, Verifier, VerifierCircuitPrepared, VerifierKeys,
+        Anchor, AnchorLaw, ChainBindings, Circuit, CircuitChain, CircuitValueLayout, Digest, Opening, Proof, ProofArena, Prover,
+        ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, Trace, Verifier, VerifierCircuitPrepared,
     },
 };
 
@@ -88,10 +89,10 @@ pub unsafe trait VHEHandleImpl: ProverBackend {
 /// Both methods meet the contract block of the API method of their name, and give one circuit one digest, which no
 /// other circuit shares. A proof system names a chain by a digest of its
 /// [`encoding`](crate::layouts::CircuitChain::encoding), the same for its prover and its verifier.
-pub unsafe trait VHECircuitPrepareImpl<Rg: Ring = Standard>: ProverBackend {
-    fn vhe_prover_circuit_prepare(prover: &Prover<Self>, circuit: &Circuit<Rg>) -> ProverCircuitPrepared<Self, Rg>;
+pub unsafe trait VHECircuitPrepareImpl: ProverBackend {
+    fn vhe_prover_circuit_prepare(prover: &Prover<Self>, circuit: RingCircuit) -> ProverCircuitPrepared<Self>;
 
-    fn vhe_verifier_circuit_prepare(verifier: &Verifier<Self>, circuit: &Circuit<Rg>) -> VerifierCircuitPrepared<Self, Rg>;
+    fn vhe_verifier_circuit_prepare(verifier: &Verifier<Self>, circuit: RingCircuit) -> VerifierCircuitPrepared<Self>;
 }
 
 /// A proof in progress: its opening and its closing.
@@ -115,31 +116,30 @@ pub unsafe trait VHECircuitPrepareImpl<Rg: Ring = Standard>: ProverBackend {
 /// Safe callers can construct and mutate session state and replace the arena. Never use feed
 /// bookkeeping, declared capacities or completion as proof of initialized storage, allocation
 /// size or pointer validity. Validate backend state independently before unsafe access.
-pub unsafe trait VHESessionImpl<Rg: Ring = Standard>: ProverBackend {
-    fn vhe_session_arena_bytes(
-        prover: &Prover<Self>,
-        circuits: &[&ProverCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
-    ) -> usize;
+///
+/// The session is never fed the destination of a wire. The system computes the image of a mapped wire from the source it
+/// holds and proves that image over the integers, as [`ColumnMap`](crate::capture::ColumnMap) defines it.
+pub unsafe trait VHESessionImpl: ProverBackend {
+    fn vhe_session_arena_bytes(prover: &Prover<Self>, circuits: &[&ProverCircuitPrepared<Self>], chain: &CircuitChain) -> usize;
 
     fn vhe_session_open<'a>(
         prover: &Prover<Self>,
-        circuits: &'a [&'a ProverCircuitPrepared<Self, Rg>],
-        chain: &'a CircuitChain<Rg>,
+        circuits: &'a [&'a ProverCircuitPrepared<Self>],
+        chain: &'a CircuitChain,
         anchors: &[&Anchor],
         openings: &[&Opening<Self>],
         source_xr: &mut Source,
         arena: &'a mut ProofArena<Self>,
-    ) -> ProverSession<'a, Self, Rg>;
+    ) -> ProverSession<'a, Self>;
 
     fn vhe_session_coins(
         prover: &Prover<Self>,
         res_tag: &mut PublicSeed,
         res_seed: &mut PrivateSeed,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
     );
 
-    fn vhe_session_finish(prover: &Prover<Self>, res: &mut Proof, session: ProverSession<'_, Self, Rg>);
+    fn vhe_session_finish(prover: &Prover<Self>, res: &mut Proof, session: ProverSession<'_, Self>);
 }
 
 /// Workspace for commitments on an arithmetic backend, shared by both rings.
@@ -216,7 +216,7 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
     fn vhe_session_feed(
         prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         value: usize,
         a: &VecZnxBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -225,7 +225,7 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
     fn vhe_session_feed_sampled(
         prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         value: usize,
         a: &VecZnxBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -235,7 +235,7 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
     fn vhe_session_feed_accumulator(
         prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         node: usize,
         a: &VecZnxBigBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -244,7 +244,7 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
     fn vhe_session_feed_accumulator_at(
         prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         node: usize,
         a: &VecZnxBigBackendRef<'_, BE, Rg>,
         a_col: usize,
@@ -255,7 +255,7 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
     fn vhe_session_feed_carry(
         prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         node: usize,
         quotient: &VecZnxBackendRef<'_, BE, Rg>,
         quotient_col: usize,
@@ -286,7 +286,7 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
     fn vhe_session_derive<'a>(
         prover: &Prover<Self>,
         module: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         trace: &Trace<BE, Rg>,
         read: &dyn Fn(usize) -> Option<(VecZnxBackendRef<'a, BE, Rg>, usize)>,
         scratch: &mut ScratchArena<'_, BE>,
@@ -309,9 +309,9 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
 /// checks in order, even when the proof is malformed. The first six check the verifier's own input and panic
 /// before any byte of the proof is read. [`vhe_verify_preflight`] runs steps 1 through 8.
 ///
-/// 1. [`assert_instances`] checks prepared circuits, instances and keys.
+/// 1. [`assert_verifier_circuits`] checks the prepared circuits.
 /// 2. [`assert_verifier_anchors`] checks the anchors against the chain.
-/// 3. [`assert_verifier_degrees`] checks every held column.
+/// 3. [`assert_verifier_degrees`] checks every column the bindings hold.
 /// 4. [`assert_mask_source`] checks that the module opens the mask source when a block with coins has masks.
 /// 5. [`assert_verify_scratch`] checks the verification query.
 /// 6. [`ProofArena::assert_capacity`] checks the proof workspace.
@@ -320,29 +320,30 @@ pub unsafe trait VHESessionFeedImpl<BE: Backend, Rg: Ring = Standard>: ProverBac
 /// 9. Check the payload and return the first fault encountered, `Malformed` for unreadable
 ///    data or `Rejected` for a failed proof. A payload with bytes past those the system reads is refused, with
 ///    `Malformed` or `Rejected`.
-pub unsafe trait VHEVerifyImpl<BE: Backend, Rg: Ring = Standard>: ProverBackend {
+///
+/// The payload must prove every wire: the destination is the image of its source over the integers, as
+/// [`ColumnMap`](crate::capture::ColumnMap) defines it. A source whose image a word cannot hold is `Rejected`.
+pub unsafe trait VHEVerifyImpl<BE: Backend>: ProverBackend {
     fn vhe_verify_tmp_bytes(
         verifier: &Verifier<Self>,
         module: &Module<BE>,
-        circuits: &[&VerifierCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
+        circuits: &[&VerifierCircuitPrepared<Self>],
+        chain: &CircuitChain,
     ) -> usize;
 
     fn vhe_verify_arena_bytes(
         verifier: &Verifier<Self>,
         module: &Module<BE>,
-        circuits: &[&VerifierCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
+        circuits: &[&VerifierCircuitPrepared<Self>],
+        chain: &CircuitChain,
     ) -> usize;
 
     #[allow(clippy::too_many_arguments)]
     fn vhe_verify(
         verifier: &Verifier<Self>,
         module: &Module<BE>,
-        circuits: &[&VerifierCircuitPrepared<Self, Rg>],
-        chain: &CircuitChain<Rg>,
-        instances: &[&Instance<BE, Rg>],
-        keys: &VerifierKeys<BE, Rg>,
+        circuits: &[&VerifierCircuitPrepared<Self>],
+        bindings: &ChainBindings<'_, BE>,
         anchors: &[&Anchor],
         proof: &Proof,
         arena: &mut ProofArena<Self>,
@@ -363,27 +364,26 @@ pub unsafe trait VHEVerifyImpl<BE: Backend, Rg: Ring = Standard>: ProverBackend 
 ///
 /// Returns the first error from [`proof_header_check`], then [`vhe_verify_masks_host`].
 #[allow(clippy::too_many_arguments)]
-pub fn vhe_verify_preflight<'a, P: VHEVerifyImpl<BE, Rg>, BE: HalVecZnxImpl<Rg>, Rg: Ring>(
+pub fn vhe_verify_preflight<'a, P: VHEVerifyImpl<BE>, BE: HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>>(
     verifier: &Verifier<P>,
     module: &Module<BE>,
-    circuits: &[&VerifierCircuitPrepared<P, Rg>],
-    chain: &CircuitChain<Rg>,
-    instances: &[&Instance<BE, Rg>],
-    keys: &VerifierKeys<BE, Rg>,
+    circuits: &[&VerifierCircuitPrepared<P>],
+    bindings: &ChainBindings<'_, BE>,
     anchors: &[&Anchor],
     digest: &Digest,
     proof: &'a Proof,
     arena: &ProofArena<P>,
     scratch: &mut ScratchArena<'_, BE>,
 ) -> Result<&'a [u8]> {
-    assert_instances(circuits, chain, instances, keys);
-    assert_verifier_anchors::<P, Rg>(chain, anchors);
-    assert_verifier_degrees(module, instances, keys);
+    let chain = bindings.chain();
+    assert_verifier_circuits(circuits, chain);
+    assert_verifier_anchors::<P>(chain, anchors);
+    assert_verifier_degrees(module, bindings);
     assert_mask_source(module, chain);
     assert_verify_scratch(scratch, P::vhe_verify_tmp_bytes(verifier, module, circuits, chain));
     arena.assert_capacity(P::vhe_verify_arena_bytes(verifier, module, circuits, chain));
-    proof_header_check::<P, Rg>(chain, digest, anchors, proof)?;
-    vhe_verify_masks_host(module, chain, instances, proof.tags(), scratch)?;
+    proof_header_check::<P>(chain, digest, anchors, proof)?;
+    vhe_verify_masks_host(module, bindings, proof.tags(), scratch)?;
     Ok(proof.proof().payload())
 }
 

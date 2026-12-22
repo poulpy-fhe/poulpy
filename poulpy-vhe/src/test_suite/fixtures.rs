@@ -26,9 +26,9 @@ use poulpy_hal::{
 use crate::{
     derived::rounded_layout,
     layouts::{
-        Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole,
-        CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire, Instance, Rounding, Trace,
-        VerifierKeys,
+        ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand,
+        CircuitOperandRole, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire,
+        Rounding, Trace,
     },
     test_suite::VHETestModule,
 };
@@ -1317,7 +1317,7 @@ fn write_carry<BE: TestBackend<Rg>, Rg: Ring>(
 /// Allocate the quotient at the width propagated through the incoming wires of `chain`.
 pub(crate) fn carry<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
+    chain: &CircuitChain,
     block: usize,
     node: usize,
     values: &[Value<BE, Rg>],
@@ -1325,7 +1325,10 @@ pub(crate) fn carry<BE: TestBackend<Rg>, Rg: Ring>(
 where
     Module<BE>: VHETestModule<BE, Rg>,
 {
-    let circuit = chain.circuit(block);
+    let circuit = chain
+        .circuit(block)
+        .typed::<Rg>()
+        .expect("the block is of the ring of its values");
     let quotient = chain.quotient(block, node).expect("a product has a quotient");
     let mut q = alloc::<BE, Rg>(quotient.n, quotient.size);
     let mut r = circuit.remainder(node).map(|layout| alloc::<BE, Rg>(layout.n, layout.size));
@@ -1598,7 +1601,7 @@ pub(crate) fn switching_chain<Rg: Ring>(
     key_anchored: bool,
     constant_anchored: bool,
     keys: [usize; 2],
-) -> CircuitChain<Rg> {
+) -> CircuitChain {
     let wire = CircuitWire {
         block: 0,
         from: switching::E,
@@ -1628,14 +1631,14 @@ where
 }
 
 /// A chain of `count` blocks of `circuit` with no wire between them.
-pub(crate) fn independent<Rg: Ring>(circuit: &Circuit<Rg>, count: usize) -> CircuitChain<Rg> {
+pub(crate) fn independent<Rg: Ring>(circuit: &Circuit<Rg>, count: usize) -> CircuitChain {
     let block: CircuitChainBlock = CircuitChainBlock::in_order(0, circuit, Vec::new());
     CircuitChain::new(vec![circuit.clone()], vec![block; count])
 }
 
 /// Three blocks of [`evaluation_circuit`] that are no straight line: the last output of the first is the input of the
 /// second and the plaintext of the third, whose input is the last output of the second.
-pub(crate) fn evaluation_graph<Rg: Ring>(n: usize, base2k: usize) -> CircuitChain<Rg> {
+pub(crate) fn evaluation_graph<Rg: Ring>(n: usize, base2k: usize) -> CircuitChain {
     let wire = |block: usize, to: usize| CircuitWire {
         block,
         from: evaluation::G,
@@ -1653,7 +1656,7 @@ pub(crate) fn evaluation_graph<Rg: Ring>(n: usize, base2k: usize) -> CircuitChai
 }
 
 /// Two blocks of [`evaluation_circuit`], the last output of the first the input of the second.
-pub(crate) fn evaluation_chain<Rg: Ring>(n: usize, base2k: usize) -> CircuitChain<Rg> {
+pub(crate) fn evaluation_chain<Rg: Ring>(n: usize, base2k: usize) -> CircuitChain {
     let wire = CircuitWire {
         block: 0,
         from: evaluation::G,
@@ -1666,52 +1669,21 @@ pub(crate) fn evaluation_chain<Rg: Ring>(n: usize, base2k: usize) -> CircuitChai
     CircuitChain::new(vec![circuit], blocks)
 }
 
-/// The public values of block `block` of `chain` a verifier holds, copied from `values` at the same index.
-pub(crate) fn instance<BE: TestBackend<Rg>, Rg: Ring>(
+/// The public values of `chain` a verifier holds, copied from `blocks`, the values of its blocks, at the same index. A key
+/// or a constant is taken from the first block that reads it.
+pub(crate) fn bindings<'a, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
-    block: usize,
-    values: &[Value<BE, Rg>],
-) -> Instance<BE, Rg>
-where
-    Module<BE>: VHETestModule<BE, Rg>,
-{
-    let mut res: Instance<BE, Rg> = Instance::alloc(chain, block);
-    for (index, value) in values.iter().enumerate() {
-        if res.get(index).is_some() {
-            module.vec_znx_copy(
-                &mut vec_znx_backend_mut::<BE, Rg>(res.at_mut(index)),
-                0,
-                &vec_znx_backend_ref::<BE, Rg>(value),
-                0,
-            );
-        }
-    }
-    res
-}
-
-/// The evaluation keys and the constants of `chain` a verifier holds, copied from `blocks`, the values of its first
-/// blocks, where the blocks name them.
-pub(crate) fn verifier_keys<BE: TestBackend<Rg>, Rg: Ring>(
-    module: &Module<BE>,
-    chain: &CircuitChain<Rg>,
+    chain: &'a CircuitChain,
     blocks: &[&[Value<BE, Rg>]],
-) -> VerifierKeys<BE, Rg>
-where
-    Module<BE>: VHETestModule<BE, Rg>,
-{
-    let mut res: VerifierKeys<BE, Rg> = VerifierKeys::alloc(chain);
-    for (block, values) in blocks.iter().enumerate() {
-        for (value, column) in values.iter().zip(chain.shared_columns(block)) {
-            let Some(column) = column.filter(|column| *column < res.len() && res.get(*column).is_some()) else {
-                continue;
-            };
-            module.vec_znx_copy(
-                &mut vec_znx_backend_mut::<BE, Rg>(res.at_mut(column)),
-                0,
-                &vec_znx_backend_ref::<BE, Rg>(value),
-                0,
-            );
+) -> ChainBindings<'a, BE> {
+    let mut res = ChainBindings::alloc(chain);
+    for (block, values) in blocks.iter().enumerate().rev() {
+        for (index, value) in values.iter().enumerate() {
+            if res.get(block, index).is_some() {
+                let base2k = chain.circuit(block).values()[index].layout.base2k;
+                res.write(module, block, index, base2k, &vec_znx_backend_ref::<BE, Rg>(value), 0)
+                    .expect("the values of a block are at its layouts");
+            }
         }
     }
     res

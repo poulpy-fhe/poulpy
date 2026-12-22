@@ -15,7 +15,7 @@ use poulpy_hal::{
     },
     layouts::{
         Backend, CnvPVecLToBackendMut, CnvPVecLToBackendRef, CnvPVecRToBackendMut, CnvPVecRToBackendRef, Module, PrepareHint,
-        ScratchArena, ScratchOwned, Standard, VecZnx, VecZnxBigToBackendMut, VecZnxDftOwned, VecZnxDftToBackendMut,
+        Ring, ScratchArena, ScratchOwned, Standard, VecZnx, VecZnxBigToBackendMut, VecZnxDftOwned, VecZnxDftToBackendMut,
         VecZnxDftToBackendRef, VecZnxOwned, ZnxView, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref,
     },
     sampling::Noise,
@@ -31,8 +31,17 @@ pub(crate) type Arith = NTT4x30Oracle;
 /// The bytes of the seed a sampled value travels with.
 pub(crate) type Seed = [u8; 32];
 
+/// The words of a host column of either ring, under one type: the block that holds it knows its ring.
+pub(crate) type Column = VecZnxOwned<i64, Standard>;
+
+/// `column`, whose words are of the ring `From`, under the name `To`.
+pub(crate) fn named<From: Ring, To: Ring>(column: VecZnxOwned<i64, From>) -> VecZnxOwned<i64, To> {
+    let (n, size) = (column.n(), column.size());
+    VecZnx::from_data(column.into_data(), n, 1, size)
+}
+
 /// What a prover claims of the rounding of a node, beside its values, at the layouts of the chain.
-pub(crate) enum Claimed<Rg: OracleRing> {
+pub(crate) enum Claimed {
     Nothing,
     /// The words of its accumulator, limb by limb, each scaled by `2^shift`.
     Sum {
@@ -40,7 +49,7 @@ pub(crate) enum Claimed<Rg: OracleRing> {
         shift: u32,
     },
     /// Its quotient and, when its rounding drops bits, its remainder, each at its layout.
-    Carry(VecZnxOwned<i64, Rg>, Option<VecZnxOwned<i64, Rg>>),
+    Carry(Column, Option<Column>),
 }
 
 /// Bound on each coefficient of a sum of limb products entering one inverse transform, below `Q / 2 = 2^118.886` for
@@ -114,7 +123,7 @@ fn rotated<Rg: OracleRing>(module: &Module<Arith>, a: &VecZnxOwned<i64, Rg>, rot
     let source = VecZnx::from_shape(Arith::view(a.data()), a.shape());
     let mut image = vec_znx_alloc_zeroed::<Arith, Standard>(a.n(), 1, a.size());
     module.vec_znx_rotate(rotate, &mut vec_znx_backend_mut::<Arith, Standard>(&mut image), 0, &source, 0);
-    VecZnx::from_data(image.into_data(), a.n(), 1, a.size())
+    named(image)
 }
 
 fn embedded<Rg: OracleRing>(module: &Module<Arith>, a: &VecZnxOwned<i64, Rg>, n: usize) -> VecZnxOwned<i64, Rg> {
@@ -430,7 +439,7 @@ fn node_holds<Rg: OracleRing>(
     circuit: &Circuit<Rg>,
     values: &[VecZnxOwned<i64, Rg>],
     index: usize,
-    claimed: &Claimed<Rg>,
+    claimed: &Claimed,
     scratch: &mut ScratchArena<'_, Arith>,
 ) -> bool {
     let node: &CircuitNode = &circuit.nodes()[index];
@@ -557,7 +566,7 @@ pub(crate) fn satisfies<Rg: OracleRing>(
     circuit: &Circuit<Rg>,
     values: &[VecZnxOwned<i64, Rg>],
     seeds: &[Option<Seed>],
-    claimed: &[Claimed<Rg>],
+    claimed: &[Claimed],
 ) -> bool {
     let input_holds = |((value, data), seed): ((&CircuitValue, &VecZnxOwned<i64, Rg>), &Option<Seed>)| match value.kind {
         CircuitValueKind::Private { k, bound } => {
@@ -665,7 +674,7 @@ mod tests {
         inputs: &[&[[i64; N]]],
         node: CircuitNode,
         out: &[[i64; N]],
-        claimed: Claimed<Rg>,
+        claimed: Claimed,
     ) -> bool {
         let mut values: Vec<CircuitValue> = inputs.iter().map(|input| public(base2k, input.len())).collect();
         values.push(public(base2k, out.len()));

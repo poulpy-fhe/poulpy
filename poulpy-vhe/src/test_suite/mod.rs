@@ -1,6 +1,7 @@
 //! Generic tests of `poulpy-vhe`. Arithmetic backends run
 //! [`vhe_capture_test_suite!`](crate::vhe_capture_test_suite), proof backends run
-//! [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite), and two implementations of one proof system run
+//! [`vhe_backend_test_suite!`](crate::vhe_backend_test_suite) on each ring and
+//! [`vhe_backend_rings_test_suite!`](crate::vhe_backend_rings_test_suite) across both, and two implementations of one proof system run
 //! [`vhe_backend_transfer_test_suite!`](crate::vhe_backend_transfer_test_suite) for their opening transfers.
 //!
 //! The values a session is fed and a verifier is given are computed with `poulpy-hal` operations on an arithmetic
@@ -37,6 +38,7 @@ pub(crate) mod fixtures;
 pub mod proof;
 pub mod replay;
 pub(crate) mod retag;
+pub mod rings;
 
 pub(crate) fn poisoned_scratch<BE: Backend>(bytes: usize) -> ScratchOwned<BE> {
     ScratchOwned {
@@ -63,12 +65,12 @@ pub(crate) fn assert_refusal<T>(expected: &str, call: impl FnOnce() -> T) {
 
 /// As [`assert_refusal`], for a call on `session`, which then still waits for what it waited for.
 #[track_caller]
-pub(crate) fn assert_session_refusal<'a, P: ProverBackend, Rg: Ring, T>(
-    session: &mut ProverSession<'a, P, Rg>,
+pub(crate) fn assert_session_refusal<'a, P: ProverBackend, T>(
+    session: &mut ProverSession<'a, P>,
     message: &str,
-    call: impl FnOnce(&mut ProverSession<'a, P, Rg>) -> T,
+    call: impl FnOnce(&mut ProverSession<'a, P>) -> T,
 ) {
-    let pending = |s: &ProverSession<'_, P, Rg>| (s.block(), s.pending(), s.pending_accumulators(), s.pending_carries());
+    let pending = |s: &ProverSession<'_, P>| (s.block(), s.pending(), s.pending_accumulators(), s.pending_carries());
     let before = pending(session);
     assert_refusal(message, || call(session));
     assert_eq!(pending(session), before);
@@ -158,23 +160,23 @@ impl<M, BE: Backend, Rg: Ring> VHETestModule<BE, Rg> for M where
 /// A proof system implementing every family, for values of the backend `BE` on the ring `Rg`.
 pub trait VHETestProver<BE: Backend, Rg: Ring>:
     VHEHandleImpl
-    + VHECircuitPrepareImpl<Rg>
-    + VHESessionImpl<Rg>
+    + VHECircuitPrepareImpl
+    + VHESessionImpl
     + VHECommitSizeImpl<BE>
     + VHECommitImpl<BE, Rg>
     + VHESessionFeedImpl<BE, Rg>
-    + VHEVerifyImpl<BE, Rg>
+    + VHEVerifyImpl<BE>
 {
 }
 
 impl<P, BE: Backend, Rg: Ring> VHETestProver<BE, Rg> for P where
     P: VHEHandleImpl
-        + VHECircuitPrepareImpl<Rg>
-        + VHESessionImpl<Rg>
+        + VHECircuitPrepareImpl
+        + VHESessionImpl
         + VHECommitSizeImpl<BE>
         + VHECommitImpl<BE, Rg>
         + VHESessionFeedImpl<BE, Rg>
-        + VHEVerifyImpl<BE, Rg>
+        + VHEVerifyImpl<BE>
 {
 }
 
@@ -616,6 +618,38 @@ macro_rules! vhe_backend_test_suite {
                     $base2k,
                     &$params,
                 );
+            }
+        }
+    };
+}
+
+/// Runs the tests of chains across both rings on the proof system `$prover` at `$params`, with values of `$backend` of
+/// degrees `$n` and `$n / 2` and radix width `$base2k`: every map on a wire, a wire whose image leaves the word, and
+/// coins in blocks of both rings. Its arguments are those of [`vhe_backend_test_suite!`], which covers one ring at a time.
+#[macro_export]
+macro_rules! vhe_backend_rings_test_suite {
+    (mod $modname:ident, prover = $prover:ty, params = $params:expr, backend = $backend:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {
+        mod $modname {
+            use ::poulpy_hal::layouts::Module;
+            use $crate::test_suite::rings;
+
+            fn module() -> Module<$backend> {
+                $crate::test_suite::proof_suite_module::<$backend>($n, $base2k)
+            }
+
+            #[test]
+            fn test_vhe_verify_mapped_wires() {
+                rings::test_vhe_verify_mapped_wires::<$prover, $backend>(&module(), $base2k, &$params);
+            }
+
+            #[test]
+            fn test_vhe_verify_mapped_wire_overflow() {
+                rings::test_vhe_verify_mapped_wire_overflow::<$prover, $backend>(&module(), $base2k, &$params);
+            }
+
+            #[test]
+            fn test_vhe_session_coins_both_rings() {
+                rings::test_vhe_session_coins_both_rings::<$prover, $backend>(&module(), $base2k, &$params);
             }
         }
     };

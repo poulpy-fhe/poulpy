@@ -1,8 +1,8 @@
-use poulpy_hal::layouts::{Backend, BigWord, Data, Ring, Standard, VecZnx, VecZnxBig, ZnxWord};
+use poulpy_hal::layouts::{Backend, BigWord, Data, Ring, VecZnx, VecZnxBig, ZnxWord};
 
 use crate::{
     api::{ProofArenaAlloc, ProverNew, VerifierNew},
-    layouts::{Circuit, CircuitChain, CircuitChainBlock, CircuitChainOperand, CircuitValue, CircuitValueKind, Digest},
+    layouts::{CircuitChain, CircuitChainBlock, CircuitChainOperand, CircuitValue, CircuitValueKind, Digest, RingCircuit},
 };
 
 /// A value that holds secrets and erases them on request.
@@ -27,7 +27,7 @@ impl Wipe for () {
 /// What a session of a proof system is fed of a node that rounds a product, beside the values of its block: what its
 /// proof of the rounding is made from.
 ///
-/// The product of a node is rounded from its accumulator ([`Circuit::accumulator`]), a sum no proof system
+/// The product of a node is rounded from its accumulator ([`Circuit::accumulator`](crate::layouts::Circuit::accumulator)), a sum no proof system
 /// computes: the computation being proven rounds it, and hands the sum or the carry of its rounding to the tap of
 /// its run ([`trace_run`](crate::capture::trace_run)), which keeps it in a [`Trace`](crate::layouts::Trace). It is
 /// also what a trace keeps of each such node.
@@ -39,7 +39,8 @@ pub enum Rounding {
     /// The accumulator of the node: the sum, before its rounding, limb for limb.
     Sum,
     /// The carry of the node, a few limbs in place of the sum: the quotient of its rounding
-    /// ([`CircuitChain::quotient`]) and, when the rounding drops bits, its remainder ([`Circuit::remainder`]).
+    /// ([`CircuitChain::quotient`]) and, when the rounding drops bits, its remainder
+    /// ([`Circuit::remainder`](crate::layouts::Circuit::remainder)).
     Carry,
 }
 
@@ -113,7 +114,7 @@ pub trait ProverBackend: Sized + Send + Sync + 'static {
 
 /// Panics unless the proof system `P` may prove `chain`: a chain with a secret input needs a zero-knowledge system,
 /// or a transparent one built for tests ([`ProverBackend::ZERO_KNOWLEDGE`]).
-pub(crate) fn assert_zero_knowledge<P: ProverBackend, Rg: Ring>(chain: &CircuitChain<Rg>) {
+pub(crate) fn assert_zero_knowledge<P: ProverBackend>(chain: &CircuitChain) {
     assert!(
         P::ZERO_KNOWLEDGE || P::TRANSPARENT_TEST_SYSTEM || (0..chain.blocks().len()).all(|i| !chain.circuit(i).secret()),
         "a proof system that is not zero-knowledge is opened on a chain with a secret input"
@@ -233,22 +234,23 @@ impl<P: ProverBackend> Verifier<P> {
     }
 }
 
-/// A [`Circuit`] prepared by a [`Prover`]: the circuit, its digest and what the proof system precomputed to prove
+/// A circuit prepared by a [`Prover`]: the circuit, its digest and what the proof system precomputed to prove
 /// it. It stays with the backend that made it and does not serialize.
-pub struct ProverCircuitPrepared<P: ProverBackend, Rg: Ring = Standard> {
-    circuit: Circuit<Rg>,
+pub struct ProverCircuitPrepared<P: ProverBackend> {
+    circuit: RingCircuit,
     digest: Digest,
     data: P::ProverCircuit,
 }
 
-impl<P: ProverBackend, Rg: Ring> ProverCircuitPrepared<P, Rg> {
+impl<P: ProverBackend> ProverCircuitPrepared<P> {
     /// The prepared form of `circuit`, which its backend built with the digest it names the circuit by.
-    pub fn from_data(circuit: Circuit<Rg>, digest: Digest, data: P::ProverCircuit) -> Self {
+    pub fn from_data(circuit: impl Into<RingCircuit>, digest: Digest, data: P::ProverCircuit) -> Self {
+        let circuit = circuit.into();
         Self { circuit, digest, data }
     }
 
     /// The circuit supplied at preparation.
-    pub fn circuit(&self) -> &Circuit<Rg> {
+    pub fn circuit(&self) -> &RingCircuit {
         &self.circuit
     }
 
@@ -263,22 +265,23 @@ impl<P: ProverBackend, Rg: Ring> ProverCircuitPrepared<P, Rg> {
     }
 }
 
-/// A [`Circuit`] prepared by a [`Verifier`]: the circuit, its digest and what the proof system precomputed to
+/// A circuit prepared by a [`Verifier`]: the circuit, its digest and what the proof system precomputed to
 /// verify proofs of it. It stays with the backend that made it and does not serialize.
-pub struct VerifierCircuitPrepared<P: ProverBackend, Rg: Ring = Standard> {
-    circuit: Circuit<Rg>,
+pub struct VerifierCircuitPrepared<P: ProverBackend> {
+    circuit: RingCircuit,
     digest: Digest,
     data: P::VerifierCircuit,
 }
 
-impl<P: ProverBackend, Rg: Ring> VerifierCircuitPrepared<P, Rg> {
+impl<P: ProverBackend> VerifierCircuitPrepared<P> {
     /// The prepared form of `circuit`, which its backend built with the digest it names the circuit by.
-    pub fn from_data(circuit: Circuit<Rg>, digest: Digest, data: P::VerifierCircuit) -> Self {
+    pub fn from_data(circuit: impl Into<RingCircuit>, digest: Digest, data: P::VerifierCircuit) -> Self {
+        let circuit = circuit.into();
         Self { circuit, digest, data }
     }
 
     /// The circuit supplied at preparation.
-    pub fn circuit(&self) -> &Circuit<Rg> {
+    pub fn circuit(&self) -> &RingCircuit {
         &self.circuit
     }
 
@@ -294,6 +297,8 @@ impl<P: ProverBackend, Rg: Ring> VerifierCircuitPrepared<P, Rg> {
 }
 
 /// A proof in progress over an ordered chain of circuits.
+///
+/// The session has no ring: each block is of the ring of its circuit, and takes columns of that ring alone.
 ///
 /// Applications use [`Self::block`], [`Self::needs_value`] and [`Self::needs_product`] to decide
 /// what to supply through [`VHESessionFeed`](crate::api::VHESessionFeed) after derivation.
@@ -329,9 +334,9 @@ impl<P: ProverBackend, Rg: Ring> VerifierCircuitPrepared<P, Rg> {
 /// closing the session waits for the proof. The session borrows its prepared circuits, its chain and the arena it
 /// works in, and is secret: it has no `Debug`, does not serialize, and its state and its arena are erased with
 /// [`Wipe::wipe`] when it is dropped.
-pub struct ProverSession<'a, P: ProverBackend, Rg: Ring = Standard> {
-    circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
-    chain: &'a CircuitChain<Rg>,
+pub struct ProverSession<'a, P: ProverBackend> {
+    circuits: &'a [&'a ProverCircuitPrepared<P>],
+    chain: &'a CircuitChain,
     arena: &'a mut ProofArena<P>,
     /// The block in progress: the blocks before it are complete.
     block: usize,
@@ -350,7 +355,7 @@ pub struct ProverSession<'a, P: ProverBackend, Rg: Ring = Standard> {
     data: P::Session,
 }
 
-impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
+impl<'a, P: ProverBackend> ProverSession<'a, P> {
     /// A session on `chain`, whose circuits are prepared as `circuits`, working in `arena` and owning the backend state
     /// `data`. If the chain is refused, the constructor wipes `data` and leaves `arena` unchanged.
     /// Call [`Self::drain_complete`] to finalize any leading blocks with no pending feeds.
@@ -361,8 +366,8 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     /// If `P` fails the [secret input check](ProverBackend::ZERO_KNOWLEDGE) for this chain. Every session
     /// is built here, so no proof system skips this check of [`assert_session_operands`](crate::oep::assert_session_operands).
     pub fn from_data(
-        circuits: &'a [&'a ProverCircuitPrepared<P, Rg>],
-        chain: &'a CircuitChain<Rg>,
+        circuits: &'a [&'a ProverCircuitPrepared<P>],
+        chain: &'a CircuitChain,
         arena: &'a mut ProofArena<P>,
         data: P::Session,
     ) -> Self {
@@ -378,7 +383,7 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
         }
 
         let mut guard = Guard(Some(data));
-        assert_zero_knowledge::<P, Rg>(chain);
+        assert_zero_knowledge::<P>(chain);
         let columns = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
         let values = chain.circuits().iter().map(|c| c.values().len()).max().unwrap_or(0);
         let nodes = chain.circuits().iter().map(|c| c.nodes().len()).max().unwrap_or(0);
@@ -468,12 +473,12 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     }
 
     /// The prepared circuits of the chain, in the order of [`CircuitChain::circuits`].
-    pub fn circuits(&self) -> &'a [&'a ProverCircuitPrepared<P, Rg>] {
+    pub fn circuits(&self) -> &'a [&'a ProverCircuitPrepared<P>] {
         self.circuits
     }
 
     /// The statement this session was opened on.
-    pub fn chain(&self) -> &'a CircuitChain<Rg> {
+    pub fn chain(&self) -> &'a CircuitChain {
         self.chain
     }
 
@@ -541,14 +546,15 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     /// # Panics
     ///
     /// Unless `node` is a node of the block in progress whose accumulator the session waits for, and the column
-    /// has the degree and at least the limbs of [`Circuit::accumulator`], which are read first.
-    pub fn accept_accumulator<D: Data, W: BigWord, B: Backend<BigWord = W>>(
+    /// has the ring of the block, the degree and at least the limbs of
+    /// [`Circuit::accumulator`](crate::layouts::Circuit::accumulator), which are read first.
+    pub fn accept_accumulator<D: Data, W: BigWord, B: Backend<BigWord = W>, Rg: Ring>(
         &mut self,
         node: usize,
         a: &VecZnxBig<D, W, B, Rg>,
         a_col: usize,
     ) -> bool {
-        self.accept_accumulator_column(node, a_col, a.cols(), a.n(), Some(a.size()))
+        self.accept_accumulator_column::<Rg>(node, a_col, a.cols(), a.n(), Some(a.size()))
     }
 
     /// Accepts a raw accumulator whose absent logical limbs are implicitly zero.
@@ -558,21 +564,37 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     /// # Panics
     ///
     /// Unless the session waits for this node's accumulator and the source column
-    /// exists at the accumulator's degree.
-    pub fn accept_padded_accumulator<D: Data, W: BigWord, B: Backend<BigWord = W>>(
+    /// exists in the ring of the block at the accumulator's degree.
+    pub fn accept_padded_accumulator<D: Data, W: BigWord, B: Backend<BigWord = W>, Rg: Ring>(
         &mut self,
         node: usize,
         a: &VecZnxBig<D, W, B, Rg>,
         a_col: usize,
     ) -> bool {
-        self.accept_accumulator_column(node, a_col, a.cols(), a.n(), None)
+        self.accept_accumulator_column::<Rg>(node, a_col, a.cols(), a.n(), None)
     }
 
-    fn accept_accumulator_column(&mut self, node: usize, col: usize, cols: usize, n: usize, width: Option<usize>) -> bool {
+    /// Refuses a column of the ring `Rg` for a block of the other.
+    fn assert_ring<Rg: Ring>(&self) {
+        assert!(
+            self.chain.circuit(self.block).ring() == Rg::WIRE_TAG,
+            "a session is fed a column of another ring than its block in progress"
+        );
+    }
+
+    fn accept_accumulator_column<Rg: Ring>(
+        &mut self,
+        node: usize,
+        col: usize,
+        cols: usize,
+        n: usize,
+        width: Option<usize>,
+    ) -> bool {
         assert!(
             P::ROUNDING == Rounding::Sum && node < self.summed.len() && !self.summed[node],
             "a session is fed an accumulator it does not wait for"
         );
+        self.assert_ring::<Rg>();
         assert!(
             self.chain
                 .circuit(self.block)
@@ -592,10 +614,11 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     ///
     /// # Panics
     ///
-    /// Unless `node` is a node of the block in progress whose carry the session waits for, the first column is at
-    /// the layout of [`CircuitChain::quotient`], and the second at that of [`Circuit::remainder`], given exactly when
-    /// the node has one: the layouts are read first.
-    pub fn accept_carry<D: Data, E: Data, W: ZnxWord>(
+    /// Unless `node` is a node of the block in progress whose carry the session waits for, the columns are of the ring
+    /// of the block, the first is at the layout of [`CircuitChain::quotient`], and the second at that of
+    /// [`Circuit::remainder`](crate::layouts::Circuit::remainder), given exactly when the node has one: the layouts are
+    /// read first.
+    pub fn accept_carry<D: Data, E: Data, W: ZnxWord, Rg: Ring>(
         &mut self,
         node: usize,
         quotient: &VecZnx<D, W, Rg>,
@@ -606,7 +629,8 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
             P::ROUNDING == Rounding::Carry && node < self.summed.len() && !self.summed[node],
             "a session is fed a carry it does not wait for"
         );
-        let circuit: &Circuit<Rg> = self.chain.circuit(self.block);
+        self.assert_ring::<Rg>();
+        let circuit = self.chain.circuit(self.block);
         let layout = self.chain.quotient(self.block, node);
         assert!(
             layout.is_some_and(|layout| {
@@ -636,8 +660,8 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     ///
     /// Unless `value` is a value of the block in progress the session waits for, so not an
     /// [`Anchored`](CircuitValueKind::Anchored) one, that is not [`Sampled`](CircuitValueKind::Sampled), and the
-    /// column is at its layout.
-    pub fn accept<D: Data, W: ZnxWord>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize) -> bool {
+    /// column is of the ring of the block and at its layout, in this order.
+    pub fn accept<D: Data, W: ZnxWord, Rg: Ring>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize) -> bool {
         self.accept_as(value, a, a_col, false)
     }
 
@@ -648,12 +672,18 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     /// # Panics
     ///
     /// Unless `value` is a [`Sampled`](CircuitValueKind::Sampled) value of the block in progress the session waits
-    /// for and the column is at its layout.
-    pub fn accept_sampled<D: Data, W: ZnxWord>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize) -> bool {
+    /// for and the column is of the ring of the block and at its layout, in this order.
+    pub fn accept_sampled<D: Data, W: ZnxWord, Rg: Ring>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize) -> bool {
         self.accept_as(value, a, a_col, true)
     }
 
-    fn accept_as<D: Data, W: ZnxWord>(&mut self, value: usize, a: &VecZnx<D, W, Rg>, a_col: usize, sampled: bool) -> bool {
+    fn accept_as<D: Data, W: ZnxWord, Rg: Ring>(
+        &mut self,
+        value: usize,
+        a: &VecZnx<D, W, Rg>,
+        a_col: usize,
+        sampled: bool,
+    ) -> bool {
         assert!(
             value < self.fed.len(),
             "a session is fed a value its block in progress does not have"
@@ -667,6 +697,7 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
             matches!(kind, CircuitValueKind::Sampled { .. }) == sampled,
             "a session is fed a sampled value without its seed, or a seed with a value that is not sampled"
         );
+        self.assert_ring::<Rg>();
         assert!(
             a_col < a.cols() && a.n() == layout.n && a.size() == layout.size,
             "a session is fed a column that is not at the layout of its value"
@@ -737,7 +768,7 @@ impl<'a, P: ProverBackend, Rg: Ring> ProverSession<'a, P, Rg> {
     }
 }
 
-impl<P: ProverBackend, Rg: Ring> Drop for ProverSession<'_, P, Rg> {
+impl<P: ProverBackend> Drop for ProverSession<'_, P> {
     fn drop(&mut self) {
         self.data.wipe();
         self.arena.data.wipe();
@@ -749,13 +780,13 @@ mod tests {
     use std::{cell::Cell, panic::catch_unwind};
 
     use poulpy_hal::{
-        layouts::{HostBytesBackend, VecZnxOwned, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_ref},
+        layouts::{HostBytesBackend, Standard, VecZnxOwned, VecZnxShape, vec_znx_alloc_zeroed, vec_znx_backend_ref},
         prng::PRNGId,
     };
 
     use super::*;
     use crate::layouts::{
-        CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput,
+        Circuit, CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole, CircuitOutput,
         CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire,
     };
     use crate::{
@@ -1213,7 +1244,7 @@ mod tests {
         let circuits = [&prepared];
         let mut arena: ProofArena<P> = ProofArena::from_data(0, ());
         [
-            refusal(|| assert_session_operands::<P, Standard>(&circuits, &chain, &[], &[])),
+            refusal(|| assert_session_operands::<P>(&circuits, &chain, &[], &[])),
             refusal(|| drop(ProverSession::from_data(&circuits, &chain, &mut arena, ()))),
         ]
     }

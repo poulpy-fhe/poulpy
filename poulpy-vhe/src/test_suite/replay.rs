@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitOperandRole as Role,
-    CircuitOutput, CircuitValueKind as Kind, CircuitWire, Digest, MixedChain, ProofArena, ProverBackend, ProverCircuitPrepared,
+    CircuitOutput, CircuitValueKind as Kind, CircuitWire, Digest, ProofArena, ProverBackend, ProverCircuitPrepared,
     ProverSession, RingFeed, Rounding, Trace, VHEError,
     capture::{
         BlockTrace, Capturing, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape, Tap, TapWitness,
@@ -94,7 +94,7 @@ where
             }],
         ),
     ];
-    let chain = MixedChain::new(vec![ByRing::Standard(source), ByRing::Standard(dest)], blocks);
+    let chain = CircuitChain::new(vec![ByRing::Standard(source), ByRing::Standard(dest)], blocks);
     let constant = ColumnEvent::Encoded {
         role: EncodedRole::Constant,
         base2k,
@@ -223,7 +223,7 @@ where
         vec![operand(Role::Input, 0, 1)],
         vec![node(vec![term(1, 0, &[(0, 1); 2])], base2k, CircuitOutput::Value(1))],
     );
-    let chain = MixedChain::new(vec![ByRing::Standard(product)], vec![CircuitChainBlock::new(0, vec![])]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(product)], vec![CircuitChainBlock::new(0, vec![])]);
     let shape = RoundingShape {
         n,
         res_size: 1,
@@ -333,7 +333,7 @@ where
         )
         .with_keys(vec![0]),
     ];
-    let chain = MixedChain::new(vec![ByRing::Standard(c.clone())], blocks.to_vec());
+    let chain = CircuitChain::new(vec![ByRing::Standard(c.clone())], blocks.to_vec());
     let traces = [0, 1].map(|_| ByRing::Standard(Trace::alloc(&module, &c, Rounding::Values)));
     let mut bindings = ChainBindings::alloc(&chain);
     let feed = |i, col| ByRing::Standard((vec_znx_backend_ref::<B, _>(&columns[i]), col));
@@ -345,23 +345,23 @@ where
     check(canonical(1, 1).unwrap(), 7);
     assert_refusal("a circuit chain has no such block", || canonical(2, 0));
 
-    bindings.write(&module, 0, 0, base2k, feed(0, 0)).unwrap();
-    for (radix, source) in [
-        (base2k - 1, feed(1, 0)),
-        (base2k, feed(1, 1)),
-        (
-            base2k,
-            ByRing::Standard((
-                vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(VecZnxShape::new(n, 1, 2).window_limbs(1, 1, 1)),
-                0,
-            )),
-        ),
-        (base2k, ByRing::Standard((vec_znx_backend_ref::<B, _>(&wide), 0))),
-        (base2k, ByRing::Invariant((vec_znx_backend_ref::<B, _>(&ci), 0))),
+    let column = |i: usize| vec_znx_backend_ref::<B, Standard>(&columns[i]);
+    bindings.write(&module, 0, 0, base2k, &column(0), 0).unwrap();
+    let past = column(1).with_shape(VecZnxShape::new(n, 1, 2).window_limbs(1, 1, 1));
+    for (radix, source, col) in [
+        (base2k - 1, column(1), 0),
+        (base2k, column(1), 1),
+        (base2k, past, 0),
+        (base2k, vec_znx_backend_ref::<B, _>(&wide), 0),
     ] {
-        assert_eq!(bindings.write(&module, 0, 0, radix, source), Err(VHEError::Circuit));
+        assert_eq!(bindings.write(&module, 0, 0, radix, &source, col), Err(VHEError::Circuit));
         check(bindings.feed(0, 0).unwrap(), 5);
     }
+    let ci = vec_znx_backend_ref::<B, ConjugateInvariant>(&ci);
+    assert_eq!(bindings.write(&module, 0, 0, base2k, &ci, 0), Err(VHEError::Circuit));
+    check(bindings.feed(0, 0).unwrap(), 5);
+    assert!(bindings.feed(0, 0).unwrap().typed::<ConjugateInvariant>().is_none());
+    assert!(bindings.feed(0, 0).unwrap().typed::<Standard>().is_some());
 
     // A view whose second limb is missing must leave even the first limb untouched.
     let c = Circuit::<Standard>::new(
@@ -370,23 +370,14 @@ where
         vec![],
     );
     let block = CircuitChainBlock::in_order(0, &c, vec![]);
-    let chain = MixedChain::new(vec![ByRing::Standard(c)], vec![block]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(c)], vec![block]);
     let mut bindings = ChainBindings::alloc(&chain);
     bindings
-        .write(
-            &module,
-            0,
-            0,
-            base2k,
-            ByRing::Standard((vec_znx_backend_ref::<B, _>(&wide), 0)),
-        )
+        .write(&module, 0, 0, base2k, &vec_znx_backend_ref::<B, Standard>(&wide), 0)
         .unwrap();
     for shape in [VecZnxShape::new(n, 1, 2), VecZnxShape::new(n, usize::MAX, 2)] {
         let short = vec_znx_backend_ref::<B, _>(&columns[1]).with_shape(shape);
-        assert_eq!(
-            bindings.write(&module, 0, 0, base2k, ByRing::Standard((short, 0))),
-            Err(VHEError::Circuit)
-        );
+        assert_eq!(bindings.write(&module, 0, 0, base2k, &short, 0), Err(VHEError::Circuit));
         let ByRing::Standard((stored, 0)) = bindings.feed(0, 0).unwrap() else {
             unreachable!()
         };
@@ -422,7 +413,7 @@ where
     // Repeated circuits share all layout metadata. Only the replay route distinguishes their positions.
     let c = Circuit::<Standard>::new(vec![private], vec![operand(Role::Plaintext, 0, 1)], vec![]);
     let block = CircuitChainBlock::in_order(0, &c, vec![]);
-    let chain = MixedChain::new(vec![ByRing::Standard(c.clone())], vec![block.clone(), block.clone()]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(c.clone())], vec![block.clone(), block.clone()]);
     let local = ReplayPlan {
         events: vec![event(kind, Some(0), None)],
         copies: vec![],
@@ -467,7 +458,7 @@ where
             node(vec![term(1, 1, &[(1, 1); 2])], base2k, CircuitOutput::Value(2)),
         ],
     );
-    let mixed = MixedChain::new(
+    let mixed = CircuitChain::new(
         vec![ByRing::Standard(c.clone()), ByRing::Standard(manual.clone())],
         vec![block.clone(), CircuitChainBlock::in_order(1, &manual, vec![])],
     );
@@ -604,19 +595,13 @@ where
         vec![operand(Role::Plaintext, 0, 1)],
         vec![],
     );
-    let big = MixedChain::new(vec![ByRing::Standard(input)], vec![CircuitChainBlock::new(0, vec![])]);
+    let big = CircuitChain::new(vec![ByRing::Standard(input)], vec![CircuitChainBlock::new(0, vec![])]);
     let mut bindings = ChainBindings::alloc(&big);
     let mut column = vec_znx_alloc_zeroed::<B, Standard>(2 * n, 1, 1);
     let initial = 5i64.to_ne_bytes().repeat(2 * n);
     B::copy_from_host(column.data_mut(), &initial);
     bindings
-        .write(
-            &large,
-            0,
-            0,
-            base2k,
-            ByRing::Standard((vec_znx_backend_ref::<B, _>(&column), 0)),
-        )
+        .write(&large, 0, 0, base2k, &vec_znx_backend_ref::<B, Standard>(&column), 0)
         .unwrap();
     let plaintext = ColumnEvent::Encoded {
         role: EncodedRole::Plaintext,
@@ -639,8 +624,8 @@ where
         Err(VHEError::Circuit)
     );
     B::copy_from_host(column.data_mut(), &7i64.to_ne_bytes().repeat(2 * n));
-    let source = ByRing::Standard((vec_znx_backend_ref::<B, _>(&column), 0));
-    assert_eq!(bindings.write(&module, 0, 0, base2k, source), Err(VHEError::Circuit));
+    let source = vec_znx_backend_ref::<B, Standard>(&column);
+    assert_eq!(bindings.write(&module, 0, 0, base2k, &source, 0), Err(VHEError::Circuit));
     let ByRing::Standard((stored, _)) = bindings.feed(0, 0).unwrap() else {
         unreachable!()
     };
@@ -683,7 +668,7 @@ where
     let mut scheduled = Trace::alloc(&module, &draw, Rounding::Values);
     assert_refusal(prng, || trace_run(&module, &mut scheduled, &[], |_| ran = true));
     let last = CircuitChainBlock::in_order(1, &draw, vec![]);
-    let chain = MixedChain::new(vec![ByRing::Standard(c), ByRing::Standard(draw)], vec![block, last]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(c), ByRing::Standard(draw)], vec![block, last]);
     let plan = ChainReplayPlan {
         plans: vec![local, sampled],
         order: vec![0, 1],
@@ -711,7 +696,7 @@ where
     let (src, dst) = ([n, n / 2], [n / 4, n / 8]);
     let map = ColumnMap::SwitchDegree;
     let connected = |to: [usize; 2]| {
-        MixedChain::new(
+        CircuitChain::new(
             vec![ByRing::Standard(circuit(src)), ByRing::Standard(circuit(dst))],
             vec![
                 CircuitChainBlock::new(0, vec![]),
@@ -1035,9 +1020,23 @@ where
     assert_eq!(error.event(), Some(0));
     assert_eq!(error.message(), "wrong replay product order");
     let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::new(0, vec![])]);
-    let error = plan.clone().prepare_for_block(&chain, 1, Rounding::Sum, &[]).unwrap_err();
+    let error = plan
+        .clone()
+        .prepare_for_block::<Standard>(&chain, 1, Rounding::Sum, &[])
+        .unwrap_err();
     assert_eq!(error.message(), "unknown replay block");
-    let checked = plan.clone().prepare_for_block(&chain, 0, Rounding::Sum, &[]).unwrap();
+    let error = plan
+        .clone()
+        .prepare_for_block::<ConjugateInvariant>(&chain, 0, Rounding::Sum, &[])
+        .unwrap_err();
+    assert_eq!(error.message(), "the replay block is of another ring");
+    assert_refusal("the block is of another ring than the trace", || {
+        Trace::<B, ConjugateInvariant>::alloc_for_block(&m, &chain, 0, Rounding::Sum, None)
+    });
+    let checked = plan
+        .clone()
+        .prepare_for_block::<Standard>(&chain, 0, Rounding::Sum, &[])
+        .unwrap();
     assert_eq!(checked.plan(), &plan);
     let mut trace = checked.allocate(&m);
     assert!(trace.sum(1).is_some() && trace.sum_mut(1).is_some());
@@ -1120,7 +1119,7 @@ where
         vec![operand(Role::Plaintext, 0, 1)],
         vec![],
     );
-    let single = MixedChain::new(vec![ByRing::Standard(local.clone())], vec![CircuitChainBlock::new(0, vec![])]);
+    let single = CircuitChain::new(vec![ByRing::Standard(local.clone())], vec![CircuitChainBlock::new(0, vec![])]);
     let check_events = |events: Vec<ReplayEvent>, errors: Option<(&str, &str)>| {
         let plan = ReplayPlan { events, copies: vec![] };
         let plans = ChainReplayPlan {
@@ -1325,7 +1324,7 @@ where
         Trace::alloc_for_replay(&m, &zero, Rounding::Carry, &radix)
     });
 
-    let chain = MixedChain::new(vec![ByRing::Standard(c)], vec![CircuitChainBlock::new(0, vec![])]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(c)], vec![CircuitChainBlock::new(0, vec![])]);
     for (order, error) in [
         (vec![0], "incomplete replay routing"),
         (vec![0, 1], "unknown replay block"),
@@ -1505,7 +1504,7 @@ where
         vec![],
     );
     let block = CircuitChainBlock::in_order(0, &local, vec![]);
-    let chain = MixedChain::new(vec![ByRing::Standard(local.clone())], vec![block.clone(), block]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(local.clone())], vec![block.clone(), block]);
     let single = ReplayPlan {
         events: vec![event(kind, Some(0), None)],
         copies: vec![],
@@ -1543,7 +1542,7 @@ where
         let ByRing::Standard(t) = trace else { unreachable!() };
         assert_eq!(t.progress.remaining, 1);
     }
-    assert_refusal("missing mixed replay event", || replay_chain(&m, &mut traces, &plan, |_| ()));
+    assert_refusal("missing chain replay event", || replay_chain(&m, &mut traces, &plan, |_| ()));
     // Neither block of an unfinished chain is derivable or available to feed readers.
     assert_refusal(UNFINISHED, || chain.checkpoints(&traces));
     assert_refusal(UNFINISHED, || {
@@ -1604,7 +1603,7 @@ where
         report::<B, Standard, _>(|tap| tap.column(&m, kind, &output, 0)).unwrap()
     });
     assert_eq!(derivable(&trace, &local), None);
-    assert_refusal("unexpected mixed replay event", || {
+    assert_refusal("unexpected chain replay event", || {
         replay_chain(&m, &mut traces, &plan, |_| {
             for _ in 0..3 {
                 report::<B, Standard, _>(|tap| tap.column(&m, kind, &output, 0)).unwrap();
@@ -1626,7 +1625,7 @@ where
         vec![operand(Role::Plaintext, 0, 1)],
         vec![],
     );
-    let chain = MixedChain::new(vec![ByRing::Standard(circuit)], vec![CircuitChainBlock::new(0, vec![])]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(circuit)], vec![CircuitChainBlock::new(0, vec![])]);
     let mut bindings = ChainBindings::alloc(&chain);
     let mut short = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
     B::copy_from_host(short.data_mut(), &7i64.to_ne_bytes().repeat(n));
@@ -1635,10 +1634,7 @@ where
         B::try_check_znx_column::<i64>(past.data(), past.shape(), 1).is_err(),
         "the backend reads past the buffer of a vector"
     );
-    assert_eq!(
-        bindings.write(&m, 0, 0, base2k, ByRing::Standard((past, 1))),
-        Err(VHEError::Circuit)
-    );
+    assert_eq!(bindings.write(&m, 0, 0, base2k, &past, 1), Err(VHEError::Circuit));
     let Some(ByRing::Standard(held)) = bindings.get(0, 0) else {
         panic!("the binding of a public input is missing")
     };
@@ -1670,7 +1666,7 @@ where
         vec![],
     );
     let block = CircuitChainBlock::in_order(0, &circuit, vec![]);
-    let chain = MixedChain::new(vec![ByRing::Standard(circuit)], vec![block]);
+    let chain = CircuitChain::new(vec![ByRing::Standard(circuit)], vec![block]);
     let event = events_at(n);
     let uniform = ColumnEvent::Uniform { base2k, k };
     let plan = |events: Vec<ReplayEvent>| ChainReplayPlan {

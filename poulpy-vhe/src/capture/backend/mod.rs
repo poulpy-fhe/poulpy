@@ -126,18 +126,26 @@ impl<B: MaxBase2k + 'static> MaxBase2k for Capturing<B> {
     }
 }
 
-/// A coefficient map between columns of polynomial rings.
+/// A coefficient map between columns of polynomial rings, limb by limb: `x` is a limb of the source, of degree `n`, and
+/// `y` the same limb of the destination, of degree `m`. Limbs the source lacks are zero, and those the destination lacks
+/// are dropped.
+///
+/// The images are integers. A wire of a chain states them exactly, so a source whose image a word cannot hold satisfies
+/// no such wire.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ColumnMap {
-    /// The same ring and degree.
+    /// The same ring and degree: `y = x`.
     #[default]
     Identity = 0,
-    /// Change the degree within one ring family.
+    /// Change the degree within one ring, as `vec_znx_switch_ring` does: `y[i m / n] = x[i]` and zero elsewhere for
+    /// `n < m`, and `y[i] = x[i n / m]` for `n > m`.
     SwitchDegree = 1,
-    /// Embed the conjugate-invariant ring into the standard ring of twice the degree.
+    /// Embed the conjugate-invariant ring into the standard ring of twice the degree, as `vec_znx_ci_embed` does:
+    /// `y[0] = x[0]`, `y[n] = 0`, and `y[i] = x[i]` and `y[2n - i] = -x[i]` for `0 < i < n`.
     EmbedCI = 2,
-    /// Trace from the standard ring to the conjugate-invariant ring of half the degree.
+    /// Trace from the standard ring to the conjugate-invariant ring of half the degree, as `vec_znx_ci_trace` does:
+    /// `y[0] = 2 x[0]` and `y[i] = x[i] - x[n - i]` for `0 < i < m`.
     RelativeTrace = 3,
 }
 

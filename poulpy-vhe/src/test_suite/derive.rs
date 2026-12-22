@@ -115,7 +115,7 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     fn vhe_session_feed(
         _: &Prover<Self>,
         m: &Module<BE>,
-        session: &mut ProverSession<'_, Self, Rg>,
+        session: &mut ProverSession<'_, Self>,
         v: usize,
         a: &VecZnxBackendRef<'_, BE, Rg>,
         col: usize,
@@ -136,7 +136,7 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     fn vhe_session_feed_sampled(
         _: &Prover<Self>,
         m: &Module<BE>,
-        s: &mut ProverSession<'_, Self, Rg>,
+        s: &mut ProverSession<'_, Self>,
         v: usize,
         a: &VecZnxBackendRef<'_, BE, Rg>,
         col: usize,
@@ -154,7 +154,7 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     fn vhe_session_feed_accumulator(
         _: &Prover<Self>,
         m: &Module<BE>,
-        s: &mut ProverSession<'_, Self, Rg>,
+        s: &mut ProverSession<'_, Self>,
         node: usize,
         a: &VecZnxBigBackendRef<'_, BE, Rg>,
         col: usize,
@@ -174,7 +174,7 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     fn vhe_session_feed_accumulator_at(
         _: &Prover<Self>,
         m: &Module<BE>,
-        s: &mut ProverSession<'_, Self, Rg>,
+        s: &mut ProverSession<'_, Self>,
         node: usize,
         a: &VecZnxBigBackendRef<'_, BE, Rg>,
         col: usize,
@@ -195,7 +195,7 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
     fn vhe_session_feed_carry(
         _: &Prover<Self>,
         m: &Module<BE>,
-        s: &mut ProverSession<'_, Self, Rg>,
+        s: &mut ProverSession<'_, Self>,
         node: usize,
         q: &VecZnxBackendRef<'_, BE, Rg>,
         qc: usize,
@@ -222,13 +222,13 @@ unsafe impl<const R: usize, BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg>, Rg: 
 }
 
 /// A session of `chain`, on prepared circuits of the recording system `P`, waiting for its first block.
-struct Sessions<P: ProverBackend, Rg: Ring> {
-    prepared: Vec<ProverCircuitPrepared<P, Rg>>,
+struct Sessions<P: ProverBackend> {
+    prepared: Vec<ProverCircuitPrepared<P>>,
     arena: ProofArena<P>,
 }
 
-impl<P: ProverBackend<ProverCircuit = (), Arena = (), Session = Observed>, Rg: Ring> Sessions<P, Rg> {
-    fn new(chain: &CircuitChain<Rg>) -> Self {
+impl<P: ProverBackend<ProverCircuit = (), Arena = (), Session = Observed>> Sessions<P> {
+    fn new(chain: &CircuitChain) -> Self {
         Self {
             prepared: chain
                 .circuits()
@@ -306,7 +306,7 @@ where
         ],
     );
     let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, &c, vec![])]);
-    let mut sessions = Sessions::<Model, Rg>::new(&chain);
+    let mut sessions = Sessions::<Model>::new(&chain);
     let pcs: Vec<_> = sessions.prepared.iter().collect();
     let prover = Prover::<Model>::from_handle(());
     let src = uploaded::<B, Rg>(n, 2, 4, |host| {
@@ -415,7 +415,7 @@ where
         ],
     );
     let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, &c, vec![])]);
-    let mut sessions = Sessions::<Model, Rg>::new(&chain);
+    let mut sessions = Sessions::<Model>::new(&chain);
     let pcs: Vec<_> = sessions.prepared.iter().collect();
     let prover = Prover::<Model>::from_handle(());
     let plan = ReplayPlan::default();
@@ -444,7 +444,7 @@ where
         let trace = if wide { &manual } else { &automatic };
         let need = query(trace);
         let mut scratch = poisoned_scratch::<B>(need);
-        let derive = |session: &mut ProverSession<'_, Model, Rg>, scratch: &mut ScratchOwned<B>| {
+        let derive = |session: &mut ProverSession<'_, Model>, scratch: &mut ScratchOwned<B>| {
             refusal(|| {
                 prover.vhe_session_derive(
                     &m,
@@ -523,7 +523,7 @@ where
     assert!(trace.saved(1).is_some());
     let normalized = host_bytes::<B, Rg>(&words::<B, Rg>(n, |j| low_byte(odd_word(j))));
     let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, &c, vec![])]);
-    let mut sessions = Sessions::<Model, Rg>::new(&chain);
+    let mut sessions = Sessions::<Model>::new(&chain);
     let pcs: Vec<_> = sessions.prepared.iter().collect();
     let prover = Prover::<Model>::from_handle(());
     let mut session = ProverSession::from_data(&pcs, &chain, &mut sessions.arena, Observed::default());
@@ -584,7 +584,7 @@ where
     let mut trace = Trace::alloc(&m, &c, Rounding::Sum);
     fill_trace(&m, &c, &values, &mut trace);
     let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, &c, vec![])]);
-    let mut sessions = Sessions::<Recording<1>, Rg>::new(&chain);
+    let mut sessions = Sessions::<Recording<1>>::new(&chain);
     let pcs: Vec<_> = sessions.prepared.iter().collect();
     let prover = Prover::<Recording<1>>::from_handle(());
     let mut session = ProverSession::from_data(&pcs, &chain, &mut sessions.arena, Observed::default());
@@ -662,7 +662,7 @@ where
     let output = rounded(&m, &dst, 0, &[copy(&m, &wired), vec_znx_alloc_zeroed::<B, Rg>(n, 1, 1)]);
     let values: Assignment<B, Rg> = vec![wired, output].into();
     let (quotient, remainder) = carry(&m, &chain, 1, 0, &values);
-    let mut sessions = Sessions::<Recording<2>, Rg>::new(&chain);
+    let mut sessions = Sessions::<Recording<2>>::new(&chain);
     let pcs: Vec<_> = sessions.prepared.iter().collect();
     let mut s = ProverSession::from_data(&pcs, &chain, &mut sessions.arena, Observed::default());
     s.accept(0, &input, 0);
@@ -834,7 +834,7 @@ where
         let input = vec_znx_alloc_zeroed::<B, Rg>(n, 1, 1);
         macro_rules! derive {
             ($mode:literal) => {{
-                let mut sessions = Sessions::<Recording<$mode>, Rg>::new(&chain);
+                let mut sessions = Sessions::<Recording<$mode>>::new(&chain);
                 let pcs: Vec<_> = sessions.prepared.iter().collect();
                 let prover = Prover::<Recording<$mode>>::from_handle(());
                 let mut session = ProverSession::from_data(&pcs, &chain, &mut sessions.arena, Observed::default());
@@ -895,7 +895,7 @@ where
     );
     let c = Circuit::<Standard>::new(vec![sampled], vec![operand(Role::Noise, 0, 1)], vec![]);
     let chain = CircuitChain::new(vec![c.clone()], vec![CircuitChainBlock::in_order(0, &c, vec![])]);
-    let mut sessions = Sessions::<Model, Standard>::new(&chain);
+    let mut sessions = Sessions::<Model>::new(&chain);
     let pcs: Vec<_> = sessions.prepared.iter().collect();
     let prover = Prover::<Model>::from_handle(());
     let mut session = ProverSession::from_data(&pcs, &chain, &mut sessions.arena, Observed::default());
