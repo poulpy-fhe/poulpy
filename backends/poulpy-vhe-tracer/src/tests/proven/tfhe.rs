@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, panic::AssertUnwindSafe};
+use std::collections::BTreeSet;
 
 use poulpy_bin_fhe::{
     api::{BlindRotationKeyCompressedEncryptSk, BlindRotationKeyCompressedFactory, BlindRotationKeyDecompress},
@@ -265,10 +265,10 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
     if extracted {
         let mut acc: Ct = tr.glwe_alloc_from_infos(&packed);
         let mut scratch = ScratchOwned::<Tracer>::alloc(0);
-        let refused = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            tr.blind_rotation_execute(&mut acc, &inputs[0], &table, &br, &mut scratch.borrow())
-        }));
-        assert!(refused.is_err());
+        assert_eq!(
+            refusal(|| tr.blind_rotation_execute(&mut acc, &inputs[0], &table, &br, &mut scratch.borrow())),
+            "blind_rotation_execute: insufficient scratch"
+        );
         assert!(!crate::backend::state(&tr).switching);
         assert!(crate::backend::state(&tr).rotations.is_none());
     }

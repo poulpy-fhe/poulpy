@@ -47,7 +47,8 @@ pub(crate) fn handle(module: &Module<Tracer>) -> &Handle {
 
 /// The run `module` traces.
 pub(crate) fn state(module: &Module<Tracer>) -> MutexGuard<'_, State> {
-    handle(module).state.lock().expect("a traced run panicked")
+    let state = handle(module).state.lock();
+    state.unwrap_or_else(|_| panic!("a traced run panicked"))
 }
 
 /// Restore scoped metadata even when a traced kernel poisoned the run.

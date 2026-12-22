@@ -53,7 +53,7 @@ pub(crate) fn put(limb: &mut [i64], handle: Handle) {
 }
 
 fn same_degree(res: usize, a: usize) {
-    assert_eq!(res, a, "the tracer does not embed an operand of another degree");
+    assert!(res == a, "the tracer does not embed an operand of another degree");
 }
 
 /// The limbs of column `col` of `a`.

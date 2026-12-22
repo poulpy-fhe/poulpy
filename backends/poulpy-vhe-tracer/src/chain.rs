@@ -26,10 +26,11 @@ pub struct TracedChain {
     pub chain: MixedChain,
     /// What a numeric run reports, in order, and where each block keeps it.
     pub replay: ChainReplayPlan,
-    /// The operands of the whole run, over its values: the declared ones, what each map writes, the noise and the
-    /// masks that are no output, then the outputs.
+    /// The operands of the whole run, over its values: the declared ones and what each map writes, in the order of
+    /// the run, the masks that are no output, the noise, then the outputs.
     pub operands: Vec<CircuitOperand>,
-    /// Per value of the run, the block that owns it and its index there.
+    /// Per value of the run, the block that owns it and its index there. Another block that reads a key, a constant
+    /// or a secret key names the operand in its descriptor.
     pub locations: Vec<(usize, usize)>,
 }
 

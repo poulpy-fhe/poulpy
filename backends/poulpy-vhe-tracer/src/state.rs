@@ -192,7 +192,7 @@ pub(crate) struct State {
     /// run reports with its own carry query.
     pub(crate) idft: bool,
     /// The secret key columns read at another radix width than their own: the column, that radix width, and the
-    /// value that is the column there.
+    /// value that is the column there, one per block that reads it.
     rereads: Vec<(usize, usize, usize)>,
 }
 
@@ -270,7 +270,7 @@ impl State {
             if let Some(unit) = unit.filter(|_| precision > k) {
                 terms.push(CircuitTerm {
                     coeff: 1,
-                    shift: -i64::try_from(precision - radix + 1).expect("switch shift overflow"),
+                    shift: -i64::try_from(precision - radix + 1).unwrap_or_else(|_| panic!("switch shift overflow")),
                     rotate: 0,
                     factors: vec![CircuitFactor::new(unit)],
                 });
@@ -442,7 +442,7 @@ impl State {
             } else {
                 mono.b.as_mut().expect("a free factor for the selected shift")
             };
-            assert_eq!(target.map, LimbMap::Galois(1));
+            assert!(target.map == LimbMap::Galois(1));
             target.map = LimbMap::SelectedRotation(v, i);
         }
         self.intern(terms)
@@ -794,12 +794,13 @@ impl State {
     }
 
     /// `limb`, or, when its value is of another radix width than `base2k`, the limb of the value that is it there:
-    /// `canon` of it on one limb at `base2k`, which a node states the first time. The value is a column of a
-    /// secret key, whose coefficients are in `{-1, 0, 1}`: it has the same limb at any radix width.
+    /// `canon` of it on one limb at `base2k`, which a node states the first time a block reads it. The value is a
+    /// column of a secret key, whose coefficients are in `{-1, 0, 1}`: it has the same limb at any radix width of
+    /// two bits or more.
     ///
     /// # Panics
     ///
-    /// If the value is of another radix width and no column of a secret key.
+    /// If the value is of another radix width and no column of a secret key, or if `base2k` is 1.
     fn at_radix(&mut self, limb: Limb, base2k: usize) -> Limb {
         let own: CircuitValueLayout = self.values[limb.value].layout;
         if own.base2k == base2k {
@@ -809,10 +810,19 @@ impl State {
             self.is_secret(limb.value),
             "a product reads a value of another radix width than the one it is told, which is no secret key"
         );
-        if let Some((_, _, value)) = self.rereads.iter().find(|(from, at, _)| (*from, *at) == (limb.value, base2k)) {
-            return Limb { value: *value, ..limb };
-        }
+        assert!(
+            base2k >= 2,
+            "a product reads a secret key of another radix width at one bit, which has no limb for 1"
+        );
         let ring: u8 = self.values[limb.value].block.ring;
+        let level: usize = self.levels[ring as usize];
+        // No kernel reports the column, so a replay cannot hand it from one block to another.
+        let known = |&&(from, at, value): &&(usize, usize, usize)| {
+            (from, at, self.values[value].block.level) == (limb.value, base2k, level)
+        };
+        if let Some(&(_, _, value)) = self.rereads.iter().find(known) {
+            return Limb { value, ..limb };
+        }
         let value: usize = self.value(ring, CircuitValueLayout { base2k, ..own }, Origin::Node);
         self.nodes.push(CircuitNode {
             terms: vec![CircuitTerm {
@@ -1141,9 +1151,10 @@ impl State {
     /// The circuit of the run, with `outputs` its output operands: each its columns, a column its limbs, at the
     /// radix width given with it.
     ///
-    /// The values of the circuit are the operands the caller declared, in the order it declared them, then the
-    /// noise the run drew, a noise operand each, then the values its nodes wrote that are no output, then the
-    /// outputs. Its masks are the uniform columns the run wrote, in the order it wrote them.
+    /// The values of the circuit are the operands of the run, in the order it declared them, then the uniform
+    /// columns it wrote that are no output, a public plaintext operand each, then the noise it drew, a noise operand
+    /// each, then the values its nodes wrote that are no output, then the outputs. Its masks are the uniform columns
+    /// the run wrote, in the order it wrote them.
     ///
     /// # Panics
     ///

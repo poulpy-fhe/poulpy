@@ -192,7 +192,7 @@ pub(crate) enum Action {
 /// The block kernel subtracts the unrotated product after its transformed shift.
 pub(crate) fn rotate(s: &mut State, label: i64, mut words: Vec<usize>, action: Action) -> Vec<usize> {
     let r = s.rotations.as_ref().unwrap();
-    assert_eq!(label == 0, action == Action::Initial);
+    assert!((label == 0) == (action == Action::Initial));
     assert!(label as usize <= r.dim);
     let (v, i) = if label == 0 {
         (r.body, 0)

@@ -15,6 +15,8 @@ use poulpy_hal::{
 use super::*;
 use crate::Output;
 
+mod operands;
+
 /// The degrees of a program that maps columns: the invariant ring of the first embeds in the second.
 const DEGREES: [usize; 2] = [16, 32];
 /// Rows, input columns, output columns and limbs of the key of a program.
@@ -723,6 +725,20 @@ where
     round_outputs(m, &mut pools.invariant, &mut scratch);
 }
 
+/// Declares the key and the constant of `pool`, after its columns.
+fn declare_shared<R: Ring>(t: &Module<Tracer>, pool: &mut Pool<R>) {
+    let key = &mut MatZnxToBackendMut::<Tracer, R>::to_backend_mut(&mut pool.key);
+    tracer::declare_mat_znx(t, CircuitOperandRole::Key, Holder::Public, pool.base2k, key);
+    let constant = &mut vec_znx_backend_mut::<Tracer, R>(&mut pool.constant);
+    declare_vec_znx(t, CircuitOperandRole::Constant, Holder::Public, pool.base2k, constant, 0..1);
+}
+
+/// The outputs of `pool`, as the run left them.
+fn outputs_of<R: Ring>(pool: &Pool<R>) -> impl Iterator<Item = Output> + '_ {
+    let output = |c: &Column<R>| output_vec_znx(&vec_znx_backend_ref::<Tracer, R>(&c.data), c.base2k, 0..1);
+    pool.written().iter().map(output)
+}
+
 /// The program of `choose` on the symbols of columns laid out as those of `pools`, and how many operands it declares.
 fn traced(t: &Module<Tracer>, choose: Choices, family: Family, mut pools: Pools) -> (TracedChain, usize) {
     begin(t);
@@ -731,19 +747,12 @@ fn traced(t: &Module<Tracer>, choose: Choices, family: Family, mut pools: Pools)
             let view = &mut vec_znx_backend_mut::<Tracer, R>(data);
             declare_vec_znx(t, CircuitOperandRole::Input, Holder::Public, *base2k, view, 0..1);
         }
-        let key = &mut MatZnxToBackendMut::<Tracer, R>::to_backend_mut(&mut pool.key);
-        tracer::declare_mat_znx(t, CircuitOperandRole::Key, Holder::Public, pool.base2k, key);
-        let constant = &mut vec_znx_backend_mut::<Tracer, R>(&mut pool.constant);
-        declare_vec_znx(t, CircuitOperandRole::Constant, Holder::Public, pool.base2k, constant, 0..1);
+        declare_shared(t, pool);
         pool.columns.len() + 2
     }
     let declared: usize = declare(t, &mut pools.standard) + declare(t, &mut pools.invariant);
     run(t, choose, family, &mut pools);
-    fn outputs<R: Ring>(pool: &Pool<R>) -> impl Iterator<Item = Output> + '_ {
-        let output = |c: &Column<R>| output_vec_znx(&vec_znx_backend_ref::<Tracer, R>(&c.data), c.base2k, 0..1);
-        pool.written().iter().map(output)
-    }
-    let outputs: Vec<_> = outputs(&pools.standard).chain(outputs(&pools.invariant)).collect();
+    let outputs: Vec<_> = outputs_of(&pools.standard).chain(outputs_of(&pools.invariant)).collect();
     (tracer::end_chain(t, &outputs), declared)
 }
 
@@ -765,22 +774,32 @@ fn feeds_of<R: Ring>(pool: &Pool<R>) -> [Vec<Feed<'_, R>>; 2] {
     [declared, pool.written().iter().map(feed).collect()]
 }
 
-/// Proves the numeric run of a traced program on `W`, and that a verifier holding another output refuses it.
+/// The columns `traced` declares, then the ones it outputs, in order.
+fn feeds_of_both(pools: &Pools) -> Vec<(usize, RingFeed<'_, BE>)> {
+    let ([standard, standard_out], [invariant, invariant_out]) = (feeds_of(&pools.standard), feeds_of(&pools.invariant));
+    let standard_ring = |(base2k, feed)| (base2k, ByRing::Standard(feed));
+    let invariant_ring = |(base2k, feed)| (base2k, ByRing::Invariant(feed));
+    (standard.into_iter().map(standard_ring))
+        .chain(invariant.into_iter().map(invariant_ring))
+        .chain(standard_out.into_iter().map(standard_ring))
+        .chain(invariant_out.into_iter().map(invariant_ring))
+        .collect()
+}
+
+/// Proves the numeric run of a traced program of `declared` operands on `W`, and that a verifier holding another
+/// output refuses it. The verifier holds the columns `feeds` but the one of operand `hidden`, and repeats `masks`.
 fn prove<W: OracleRounding>(
     m: &Module<BE>,
     trace: &TracedChain,
     declared: usize,
-    pools: &Pools,
+    feeds: Vec<(usize, RingFeed<'_, BE>)>,
+    hidden: Option<usize>,
+    masks: impl FnOnce(&Module<Capturing<BE>>),
     replay: impl Fn(&Module<Capturing<BE>>),
 ) {
-    let ([standard, standard_out], [invariant, invariant_out]) = (feeds_of(&pools.standard), feeds_of(&pools.invariant));
-    let standard_ring = |(base2k, feed)| (base2k, ByRing::Standard(feed));
-    let invariant_ring = |(base2k, feed)| (base2k, ByRing::Invariant(feed));
-    let mut columns = (standard.into_iter().map(standard_ring))
-        .chain(invariant.into_iter().map(invariant_ring))
-        .chain(standard_out.into_iter().map(standard_ring))
-        .chain(invariant_out.into_iter().map(invariant_ring));
+    let mut columns = feeds.into_iter();
     let mut bindings = ChainBindings::alloc(&trace.chain);
+    let mut witness: Option<WitnessColumn<'_>> = None;
     let mut output: Option<usize> = None;
     for (index, operand) in trace.operands.iter().enumerate() {
         let written: bool = operand.role == CircuitOperandRole::Output;
@@ -791,17 +810,23 @@ fn prove<W: OracleRounding>(
         for value in operand.start..operand.start + operand.cols {
             let (base2k, feed) = columns.next().expect("the run has a column an operand names");
             let (block, local) = trace.locations[value];
-            if bindings.get(block, local).is_some() {
+            if hidden == Some(index) {
+                witness = Some(((block, local), feed));
+            } else if bindings.get(block, local).is_some() {
                 bind_column(m, trace, &mut bindings, value, base2k, feed);
                 output = output.or(written.then_some(value));
             }
         }
     }
     assert!(columns.next().is_none(), "an operand names every column of the run");
-    let traces = check_chain_as::<W>(m, trace, &bindings, None, &[], replay);
+    bind_encodings(m, &trace.replay, &mut bindings, |m, _| masks(m)).unwrap();
+    let traces = check_chain_as::<W>(m, trace, &bindings, witness.as_ref(), &[], replay);
     if let Some(output) = output {
         change_binding(m, &mut bindings, trace.locations[output], |words| words[1] ^= 1);
-        assert_eq!(prove_mixed::<W>(m, &traces, &bindings, None, &[]), Err(VHEError::Rejected));
+        assert_eq!(
+            prove_mixed::<W>(m, &traces, &bindings, witness.as_ref(), &[]),
+            Err(VHEError::Rejected)
+        );
     }
 }
 
@@ -838,9 +863,9 @@ fn check(family: Family) {
         run(&m, steps(), family, &mut values);
         let replay = |m: &Module<Capturing<BE>>| run(m, steps(), family, &mut pools.clone());
         match program % 3 {
-            0 => prove::<Values>(&m, &trace, declared, &values, replay),
-            1 => prove::<Sums>(&m, &trace, declared, &values, replay),
-            _ => prove::<Carries>(&m, &trace, declared, &values, replay),
+            0 => prove::<Values>(&m, &trace, declared, feeds_of_both(&values), None, |_| (), replay),
+            1 => prove::<Sums>(&m, &trace, declared, feeds_of_both(&values), None, |_| (), replay),
+            _ => prove::<Carries>(&m, &trace, declared, feeds_of_both(&values), None, |_| (), replay),
         }
     }
     assert!(refused < PROGRAMS / 2, "most programs are proven");

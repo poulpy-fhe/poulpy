@@ -1214,7 +1214,12 @@ fn public_paco_branch_plaintexts() {
                 .unwrap(),
             "ckks_paco_coeff_encodings",
         );
-        assert!(paco_branch_encodings(&tracer, &src, &ctx, i64::MAX, &mut scratch.borrow()).is_err());
+        refused(
+            paco_branch_encodings(&tracer, &src, &ctx, i64::MAX, &mut scratch.borrow())
+                .err()
+                .unwrap(),
+            "ckks_paco_branch_coeff_encodings",
+        );
     }
     let tracer = Module::<Tracer>::new(16);
     let mut input = traced_input::<Standard>(&tracer, 16, 8, 16);

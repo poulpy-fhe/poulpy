@@ -39,10 +39,6 @@ use crate::{
 #[cfg(feature = "enable-bin-fhe")]
 use crate::tfhe::{Action, rotate};
 
-fn unsupported(op: &str) -> ! {
-    panic!("the tracer has no symbolic definition of {op}")
-}
-
 /// `res[res_col] = canon(2^res_offset * [[a[a_col]]], res_base2k, res_k, res.size())`: a node of the run, of a
 /// sum on wide words when `wide` holds.
 #[allow(clippy::too_many_arguments)]
@@ -61,7 +57,7 @@ fn normalize<Rg: Ring, R, A>(
     R: ZnxViewMut<Scalar = i64>,
     A: ZnxView<Scalar = i64>,
 {
-    assert_eq!(res.n(), a.n(), "the tracer does not embed an operand of another degree");
+    assert!(res.n() == a.n(), "the tracer does not embed an operand of another degree");
     let column: Vec<Handle> = limbs::column(a, a_col);
     let out = CircuitValueLayout {
         n: res.n(),
@@ -116,9 +112,8 @@ where
     R: ZnxViewMut<Scalar = i64>,
     A: ZnxView<Scalar = i64>,
 {
-    assert_eq!(
-        res.cols(),
-        a.cols(),
+    assert!(
+        res.cols() == a.cols(),
         "a prepared operand of a convolution has the columns of its source"
     );
     for col in 0..res.cols() {
@@ -152,7 +147,7 @@ unsafe impl<Rg: Ring> HalScalarZnxImpl<Rg> for Tracer {
     ) {
         // Only the ternary support is certified. The private seed never enters the graph.
         if !matches!(dist, Distribution::TernaryProb(_)) {
-            unsupported("fresh secret sampling");
+            panic!("the tracer has no symbolic definition of fresh secret sampling");
         }
         let h = state(module).ternary::<Rg>(res.n());
         limbs::put(res.at_mut(res_col, 0), h);
@@ -199,7 +194,7 @@ unsafe impl<Rg: Ring> HalVecZnxImpl<Rg> for Tracer {
         k_digit: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_eq!(res.n(), a.n(), "the tracer does not embed degrees");
+        assert!(res.n() == a.n(), "the tracer does not embed degrees");
         let column: Vec<Handle> = limbs::column(a, a_col);
         let out = CircuitValueLayout {
             n: res.n(),
@@ -629,7 +624,7 @@ unsafe impl<Rg: Ring> HalVecZnxBigImpl<Rg> for Tracer {
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        unsupported("vec_znx_big_inner_sum")
+        panic!("the tracer has no symbolic definition of vec_znx_big_inner_sum")
     }
 
     fn vec_znx_big_col_weighted_sum(
@@ -642,7 +637,7 @@ unsafe impl<Rg: Ring> HalVecZnxBigImpl<Rg> for Tracer {
         cols: usize,
         coeffs: usize,
     ) {
-        unsupported("vec_znx_big_col_weighted_sum")
+        panic!("the tracer has no symbolic definition of vec_znx_big_col_weighted_sum")
     }
 
     fn vec_znx_big_scalar_product(
@@ -654,7 +649,7 @@ unsafe impl<Rg: Ring> HalVecZnxBigImpl<Rg> for Tracer {
         b: &ScalarZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        unsupported("vec_znx_big_scalar_product")
+        panic!("the tracer has no symbolic definition of vec_znx_big_scalar_product")
     }
 
     fn vec_znx_big_negate(
@@ -847,8 +842,8 @@ unsafe impl<Rg: Ring> HalVecZnxDftImpl<Rg> for Tracer {
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        assert_eq!(res.n(), a.n());
-        assert_eq!(res.n(), b.n());
+        assert!(res.n() == a.n());
+        assert!(res.n() == b.n());
         limbs::zip(&mut state(module), res, res_col, a, a_col, b, b_col, 1);
     }
 
@@ -859,7 +854,7 @@ unsafe impl<Rg: Ring> HalVecZnxDftImpl<Rg> for Tracer {
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_eq!(res.n(), a.n());
+        assert!(res.n() == a.n());
         limbs::update(
             &mut state(module),
             res,
@@ -880,8 +875,8 @@ unsafe impl<Rg: Ring> HalVecZnxDftImpl<Rg> for Tracer {
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        assert_eq!(res.n(), a.n());
-        assert_eq!(res.n(), b.n());
+        assert!(res.n() == a.n());
+        assert!(res.n() == b.n());
         limbs::zip(&mut state(module), res, res_col, a, a_col, b, b_col, -1);
     }
 
@@ -892,7 +887,7 @@ unsafe impl<Rg: Ring> HalVecZnxDftImpl<Rg> for Tracer {
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_eq!(res.n(), a.n());
+        assert!(res.n() == a.n());
         limbs::update(
             &mut state(module),
             res,
@@ -911,7 +906,7 @@ unsafe impl<Rg: Ring> HalVecZnxDftImpl<Rg> for Tracer {
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_eq!(res.n(), a.n());
+        assert!(res.n() == a.n());
         limbs::update(
             &mut state(module),
             res,
@@ -993,7 +988,7 @@ unsafe impl<Rg: Ring> HalSvpImpl<Rg> for Tracer {
         let mut state = state(module);
         #[cfg(feature = "enable-bin-fhe")]
         if let Some(power) = state.power(scalar, res.n()) {
-            assert_eq!(Rg::WIRE_TAG, Standard::WIRE_TAG);
+            assert!(Rg::WIRE_TAG == Standard::WIRE_TAG);
             let n = res.n();
             if state.rotations.is_some() {
                 let shifted = rotate(&mut state, power, limbs::column(b, b_col), Action::Block);
@@ -1031,9 +1026,9 @@ unsafe impl<Rg: Ring> HalVmpImpl<Rg> for Tracer {
         a: &MatZnxBackendRef<'_, Self, Rg>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_eq!(
-            (res.n(), res.rows(), res.cols_in(), res.cols_out(), res.size()),
-            (a.n(), a.rows(), a.cols_in(), a.cols_out(), a.size())
+        assert!(
+            (res.n(), res.rows(), res.cols_in(), res.cols_out(), res.size())
+                == (a.n(), a.rows(), a.cols_in(), a.cols_out(), a.size())
         );
         let n: usize = res.n();
         for (out, x) in res.raw_mut().chunks_exact_mut(n).zip(a.raw().chunks_exact(n)) {
@@ -1089,13 +1084,12 @@ unsafe impl<Rg: Ring> HalVmpImpl<Rg> for Tracer {
         row_step: usize,
     ) {
         assert!(row_step > 0, "row_step must be positive");
-        assert_eq!(
-            res.hint(),
-            a.hint(),
+        assert!(
+            res.hint() == a.hint(),
             "vmp_extract_selected_rows: res and a must carry the same PrepareHint"
         );
         assert!(res.n() == a.n() && res.cols_in() == a.cols_in() && res.cols_out() == a.cols_out());
-        assert!(res.size() <= a.size(), "res.size(): {} > a.size(): {}", res.size(), a.size());
+        assert!(res.size() <= a.size(), "vmp_extract_selected_rows: res has more limbs than a");
         let width: usize = res.n() * res.cols_out() * res.size();
         let a_width: usize = a.n() * a.cols_out() * a.size();
         for row in 0..res.rows() {
@@ -1136,7 +1130,7 @@ unsafe impl<Rg: Ring> HalCnvImpl<Rg> for Tracer {
         a: &VecZnxBackendRef<'_, Self, Rg>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_eq!(res.cols(), a.cols());
+        assert!(res.cols() == a.cols());
         for col in 0..res.cols() {
             limbs::include(res, col, a, col);
         }
@@ -1167,10 +1161,10 @@ unsafe impl<Rg: Ring> HalCnvImpl<Rg> for Tracer {
         b_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_eq!(b.n(), 1, "the constant of a convolution by a constant is of degree 1");
+        assert!(b.n() == 1, "the constant of a convolution by a constant is of degree 1");
         let constant: Vec<Handle> = limbs::column(b, b_col);
         let mut state = state(module);
-        assert_eq!(a.n(), res.n());
+        assert!(a.n() == res.n());
         let column: Vec<Handle> = limbs::column(a, a_col);
         for j in 0..res.size() {
             let handle: Handle = convolution(&mut state, &column, &constant, j + cnv_offset);
@@ -1190,9 +1184,8 @@ unsafe impl<Rg: Ring> HalCnvImpl<Rg> for Tracer {
         b_galois: i64,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_eq!(
-            res.n(),
-            a.n(),
+        assert!(
+            res.n() == a.n(),
             "the left operand of a convolution is of the degree of its result"
         );
         assert!(

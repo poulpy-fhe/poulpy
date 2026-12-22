@@ -13,7 +13,7 @@ Run the same backend-generic function twice. On `Tracer`, the first word of each
 | `cnv_apply_dft`, `cnv_by_const_apply` | the bivariate convolution of the limbs, each product a monomial of two limbs, the right operand read through its automorphism |
 | `vec_znx_normalize`, `vec_znx_big_normalize` | a node, whose output is a value |
 | `vec_znx_normalize` of a value of one limb read at another radix width than its own | a node that reads the value times a power of two |
-| a product that reads a column of a secret key at another radix width than its own | a node that reads the column at that radix width, on one limb, then the product of what it writes |
+| a product that reads a column of a secret key at another radix width than its own | a node per block that reads the column at that radix width, on one limb, then the product of what it writes |
 | `vec_znx_switch_ring` to the same or a larger degree | include the source in place and retain no column. Report `Identity` at the same degree and `SwitchDegree` for an embedding |
 | `vec_znx_big_normalize` with a witness | a node whose sum is the source. Carry columns hold no symbols |
 | `vec_znx_gadget_decompose` | a node of digits |
@@ -34,7 +34,7 @@ let (traced, plan) = end_with_replay::<Standard>(&module, &outputs);
 
 - Use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat` to register each operand, its role and its holder. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
 - `output_vec_znx` and `output_mat_znx` name output columns. Matrix outputs follow the column order of `declare_mat_znx`.
-- `end` returns the circuit. Its values are declared operands, sampled noise, intermediates and outputs, in that order. Nodes follow normalization order and masks follow the order of uniform draws.
+- `end` returns the circuit. Its values are declared operands, masks that are no output, sampled noise, intermediates and outputs, in that order. Nodes follow normalization order and masks follow the order of uniform draws.
 - `end_with_replay` also returns a `ReplayPlan`. Check the schedule once against the circuit, select the witness retention mode and allocate a trace for each numeric run that must remain available.
 
 ```rust
@@ -56,7 +56,7 @@ The `enable-core` feature registers the reference implementations of `poulpy-cor
 - Sample secrets on a numeric backend and declare them as operands before use. The optional ternary bridge draw is a private value bounded by one. The tracer rejects other fresh secret distributions and supports only centered binomial noise.
 - Reading a carry column written by a normalization causes a panic.
 - The tracer does not implement `vec_znx_big_inner_sum`, `vec_znx_big_col_weighted_sum` or `vec_znx_big_scalar_product`.
-- Reading a value at another radix requires a single limb. In a product, that limb must be a secret-key column with coefficients in `{-1, 0, 1}`.
+- Reading a value at another radix requires a single limb. In a product, that limb must be a secret-key column with coefficients in `{-1, 0, 1}`, read at two bits or more.
 - Only `vec_znx_copy` takes a window of coefficients. It reads the first coefficients of a whole column, and writes a constant or a zero-padded column over zeros. Any other window causes a panic, unless it reads zeros.
 - An LWE that a kernel wrote holds the first coefficients of a GLWE column. Only a blind rotation takes them, so `lwe_keyswitch` and `glwe_from_lwe` refuse such an LWE.
 - Declare an LWE below the ring degree with `tfhe::public_input`, which pads its columns with zeros.

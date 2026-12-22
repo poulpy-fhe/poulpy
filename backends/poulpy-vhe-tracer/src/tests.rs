@@ -598,7 +598,7 @@ fn test_begin_drops_a_refused_run() {
         if base2k == 9 {
             let message = "a normalization reads a value of several limbs at another radix width than its own";
             assert_eq!(refusal(normalize), message);
-            assert!(catch_unwind(AssertUnwindSafe(|| end::<Standard>(&t, &[]))).is_err());
+            assert_eq!(refusal(|| end::<Standard>(&t, &[])), "a traced run panicked");
             continue;
         }
         normalize();

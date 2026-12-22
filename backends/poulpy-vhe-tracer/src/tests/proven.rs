@@ -46,7 +46,7 @@ use poulpy_vhe::{
         VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed,
         VHEVerifierCircuitPrepare, VHEVerify,
     },
-    capture::{BlockTrace, Capturing, ColumnEvent, bind_encodings, trace_run},
+    capture::{BlockTrace, Capturing, ColumnEvent, ReplayPlan, bind_encodings, trace_run},
     error::VHEError,
     layouts::{
         Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitValueKind, CircuitValueLayout,
@@ -57,8 +57,8 @@ use poulpy_vhe::{
 use poulpy_vhe_oracle::{Carries, OracleRounding, Sums, VHEOracle, Values, mixed};
 
 use super::{
-    GeneratedKey, KeySwitch, generated_keys, key_switches, traced_encryption, traced_key_generation, traced_key_generation_at,
-    traced_key_switch, written_key_generation,
+    GeneratedKey, KeySwitch, generated_keys, key_switches, refusal, traced_encryption, traced_key_generation,
+    traced_key_generation_at, traced_key_switch, written_key_generation,
 };
 use crate::{self as tracer, Holder, Traced, TracedChain, Tracer, begin, declare_vec_znx, end, output_vec_znx};
 
@@ -120,6 +120,7 @@ fn check_chain_as<W: OracleRounding>(
     traces
 }
 
+/// A column the verifier does not hold and its place in the chain. An anchored one is fed to every block that reads it.
 type WitnessColumn<'a> = ((usize, usize), RingFeed<'a, BE>);
 
 fn prove_mixed<W: OracleRounding>(
@@ -145,9 +146,10 @@ fn prove_mixed<W: OracleRounding>(
     let pc = mixed::prepare_prover(chain, &prover);
     let vc = mixed::prepare_verifier(chain, &verifier);
     let prove = |bindings: &ChainBindings<BE>| {
+        let anchored = |b: usize, v: usize| matches!(chain.circuit(b).values()[v].kind, CircuitValueKind::Anchored { .. });
         let read = |b, v| {
             secret
-                .filter(|(pos, _)| *pos == (b, v))
+                .filter(|(pos, _)| *pos == (b, v) || anchored(b, v))
                 .map(|(_, col)| match col {
                     ByRing::Standard((a, c)) => {
                         ByRing::Standard((poulpy_hal::layouts::vec_znx_backend_ref_from_ref::<BE, _>(a), *c))
@@ -698,13 +700,14 @@ fn verifier_rejects_another_radix_before_copying_ciphertext_or_key() {
     assert_eq!(key.data().size(), keys.key(0)[0].size());
     input.data_mut().raw_mut().fill(1);
     key.data_mut().raw_mut().fill(1);
-    assert!(
-        catch_unwind(AssertUnwindSafe(|| {
-            module.glwe_instance(&mut instance, CircuitOperandRole::Input, 0, &input);
-        }))
-        .is_err()
+    assert_eq!(
+        refusal(|| module.glwe_instance(&mut instance, CircuitOperandRole::Input, 0, &input)),
+        "the instance does not hold this operand at the layout of this ciphertext"
     );
-    assert!(catch_unwind(AssertUnwindSafe(|| module.gglwe_verifier_key(&mut keys, 0, &key))).is_err());
+    assert_eq!(
+        refusal(|| module.gglwe_verifier_key(&mut keys, 0, &key)),
+        "the verifier keys do not hold this evaluation key"
+    );
     for column in instance.input(0).iter().chain(keys.key(0)) {
         assert!(column.raw().iter().all(|&x| x == 0));
     }

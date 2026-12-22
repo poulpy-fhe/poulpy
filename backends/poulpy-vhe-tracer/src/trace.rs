@@ -181,9 +181,10 @@ pub struct Traced<Rg: Ring> {
 /// Ends the run `module` traced since it was built, since [`begin`] or since the last call, with `outputs` its
 /// output operands, in order, and renders it. The module then traces a new run.
 ///
-/// The values of the circuit are the operands declared, in the order they were, then the noise the run drew, a
-/// noise operand each in the order it was drawn, then the values its nodes wrote that are no output, then the
-/// outputs. A node states a normalization of the run, in the order the run normalized.
+/// The values of the circuit are the operands declared, in the order they were, then the masks the run drew that are
+/// no output, a public plaintext operand each, then the noise it drew, a noise operand each, both in the order they
+/// were drawn, then the values its nodes wrote that are no output, then the outputs. A node states a normalization
+/// of the run, in the order the run normalized.
 ///
 /// # Panics
 ///

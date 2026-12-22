@@ -10,6 +10,7 @@ use poulpy_vhe::{
 };
 
 use super::*;
+use crate::tests::refusal;
 
 type Column<R = Standard> = VecZnxOwned<i64, R>;
 
@@ -305,4 +306,111 @@ fn a_map_between_blocks_names_its_destination() {
         .expect("the run maps a column between blocks");
     destination.value = None;
     unnamed.allocate(&m, &traced.chain, Rounding::Values);
+}
+
+/// `out = a * secret`, read and rounded at the radix width `base2k`.
+fn secret_product<B>(m: &Module<B>, base2k: usize, out: &mut Column, a: &Column, secret: &Column)
+where
+    B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>
+        + HalVecZnxImpl<Standard>
+        + HalVecZnxDftImpl<Standard>
+        + HalSvpImpl<Standard>,
+{
+    let (n, size) = (a.n(), a.size());
+    let scalar = VecZnxAsScalarBackendRef::<B, Standard>::as_scalar_znx_backend_ref(secret, 0, 0);
+    let mut prepared = m.svp_ppol_alloc::<Standard>(n, 1, PrepareHint::Reuse);
+    B::svp_ppol_prepare(m, &mut prepared.to_backend_mut(), 0, &scalar, 0);
+    let mut dft = m.vec_znx_dft_alloc::<Standard>(n, 1, size);
+    let dft = &mut dft.to_backend_mut();
+    B::vec_znx_dft_apply(m, 1, 0, dft, 0, &vec_znx_backend_ref::<B, _>(a), 0);
+    B::svp_apply_dft_to_dft_assign(m, dft, 0, &prepared.to_backend_ref(), 0);
+    let res = &mut vec_znx_backend_mut::<B, _>(out);
+    let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(B::vec_znx_idft_normalize_tmp_bytes(m, size, size));
+    let scratch = &mut scratch.borrow();
+    B::vec_znx_idft_normalize(m, res, base2k, size * base2k, 0, 0, dft, 0, base2k, None, None, scratch);
+}
+
+/// A secret key read at another radix width than its own before and after a map: each block states the read, since no
+/// kernel reports the column to a replay.
+#[test]
+fn test_secret_read_on_both_sides_of_a_map() {
+    fn run<B>(m: &Module<B>, a: &Column, secret: &Column) -> [Column; 3]
+    where
+        B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>
+            + HalVecZnxImpl<Standard>
+            + HalVecZnxDftImpl<Standard>
+            + HalSvpImpl<Standard>,
+    {
+        let mut products = [2, 2].map(|size| vec_znx_alloc_zeroed::<B, Standard>(16, 1, size));
+        secret_product(m, 8, &mut products[0], a, secret);
+        let switched = switch(m, &products[0], 8, 2);
+        secret_product(m, 8, &mut products[1], a, secret);
+        let [first, second] = products;
+        [first, switched, second]
+    }
+    let t = Module::<Tracer>::new(16);
+    let mut a = declare(&t, 16, 2, CircuitOperandRole::Input, Holder::Public);
+    let mut secret = vec_znx_alloc_zeroed::<Tracer, Standard>(16, 1, 1);
+    let view = &mut vec_znx_backend_mut::<Tracer, _>(&mut secret);
+    declare_vec_znx(&t, CircuitOperandRole::Secret, Holder::Anchored, 12, view, 0..1);
+    let outputs = run(&t, &a, &secret).map(|out| output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1));
+    let traced = tracer::end_chain(&t, &outputs);
+    assert_eq!(traced.chain.blocks().len(), 2);
+
+    let m = Module::<BE>::new(16);
+    let mut source = m.source([9; 32]);
+    a.raw_mut().iter_mut().for_each(|word| *word = source.next_i64() >> 56);
+    let ternary = |(i, word): (usize, &mut i64)| *word = i as i64 % 3 - 1;
+    secret.raw_mut().iter_mut().enumerate().for_each(ternary);
+    let outputs = run(&m, &a, &secret);
+    let mut bindings = ChainBindings::alloc(&traced.chain);
+    let feed = |column| ByRing::Standard((vec_znx_backend_ref::<BE, _>(column), 0));
+    let (mut witness, mut written) = (None, Vec::new());
+    for operand in &traced.operands {
+        let place = traced.locations[operand.start];
+        match operand.role {
+            CircuitOperandRole::Secret => witness = Some((place, feed(&secret))),
+            CircuitOperandRole::Output => {
+                bind_column(&m, &traced, &mut bindings, operand.start, 8, feed(&outputs[written.len()]));
+                written.push(place);
+            }
+            _ if operand.start == 0 => bind_column(&m, &traced, &mut bindings, operand.start, 8, feed(&a)),
+            _ => {}
+        }
+    }
+    let traces = check_chain_as::<Values>(&m, &traced, &bindings, witness.as_ref(), &[], |m| {
+        run(m, &a, &secret);
+    });
+    assert_eq!(written.len(), outputs.len());
+    for place in written {
+        change_binding(&m, &mut bindings, place, |words| words[0] ^= 1);
+        let verdict = prove_mixed::<Values>(&m, &traces, &bindings, witness.as_ref(), &[]);
+        assert_eq!(verdict, Err(VHEError::Rejected));
+        change_binding(&m, &mut bindings, place, |words| words[0] ^= 1);
+    }
+}
+
+/// One bit holds `{-1, 0}`: a product refuses to read a secret key of another radix width there, and writes nothing.
+#[test]
+fn test_secret_read_at_one_bit_refusal() {
+    for (own, base2k, refused) in [(8, 1, true), (2, 1, true), (1, 1, false), (1, 8, false), (8, 2, false)] {
+        let t = Module::<Tracer>::new(16);
+        let mut columns = [2, 1].map(|size| vec_znx_alloc_zeroed::<Tracer, Standard>(16, 1, size));
+        for (column, (role, holder, base2k)) in columns.iter_mut().zip([
+            (CircuitOperandRole::Input, Holder::Public, base2k),
+            (CircuitOperandRole::Secret, Holder::Anchored, own),
+        ]) {
+            declare_vec_znx(&t, role, holder, base2k, &mut vec_znx_backend_mut::<Tracer, _>(column), 0..1);
+        }
+        let [a, secret] = &columns;
+        let mut out = vec_znx_alloc_zeroed::<Tracer, Standard>(16, 1, 2);
+        out.raw_mut().fill(7);
+        if refused {
+            let message = "a product reads a secret key of another radix width at one bit, which has no limb for 1";
+            assert_eq!(refusal(|| secret_product(&t, base2k, &mut out, a, secret)), message, "{own}");
+            assert!(out.raw().iter().all(|&word| word == 7), "a refused product writes nothing");
+        } else {
+            secret_product(&t, base2k, &mut out, a, secret);
+        }
+    }
 }
