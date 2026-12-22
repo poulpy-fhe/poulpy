@@ -6,10 +6,12 @@
 //! execution order. Fixed-weight fills do not emit a ternary event. Wide roundings ask the tap
 //! for an optional sum or carry destination before the kernel writes its result.
 //!
-//! Capture covers HAL operations. It does not implement core or scheme families. A computation that fuses
-//! several HAL operations can call [`report`] to expose their boundaries and [`Tap::witness`] to obtain
-//! destinations for requested witnesses. Reports must run on the installing thread, in execution order.
-//! A fused rounding follows the protocol of the capturing ones. It first checks the call as its caller gives it, as
+//! Capture covers HAL operations. The crates that own the core and scheme families implement them for the wrapper
+//! under their own `capture` feature. A computation that fuses several HAL operations can call [`report`] to expose
+//! their boundaries and [`Tap::witness`] to obtain destinations for requested witnesses. Reports must run on the
+//! installing thread, in execution order.
+//! A fused rounding follows the protocol of the capturing ones, which [`report_rounding`] runs for a step that has
+//! checked its call. It first checks the call as its caller gives it, as
 //! the kernels it fuses check it, and asks nothing of the tap for a call they refuse. It then reads
 //! [`Tap::witnesses`] and asks [`Tap::witness`] once, and it refuses a witness the tap takes unannounced, and one the
 //! tap takes when its caller gives one. When the tap takes a carry, it checks the call against the arena of the tap,

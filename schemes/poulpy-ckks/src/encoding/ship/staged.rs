@@ -5,7 +5,7 @@ use crate::{
     layouts::{ShipCoeffEncodings, ShipPlan},
     oep::CKKSEncodingImpl,
 };
-use crate::{CKKSResult as Result, ckks_ensure, ckks_ensure_operand};
+use crate::{CKKSResult as Result, ckks_ensure};
 use poulpy_core::{
     GLWEBytesOf, GLWENormalize, ScratchArenaTakeGLWE,
     layouts::{Base2K, GLWELayout, GLWEToBackendRef, LWEInfos, Rank},
@@ -41,6 +41,10 @@ where
 /// into its own layout: limbs past its width of a non-canonical `ct` are
 /// rounded in, into a copy carved from `scratch`, and any other `ct` is read
 /// in place.
+///
+/// Returns an untyped error for a plan degree above the module's, a scale above the width of `ct`, a layout other
+/// than the bottom ciphertext's, then an arena below [`ship_coeff_encodings_staged_tmp_bytes`], whether `ct` needs
+/// the copy or not.
 pub fn ship_coeff_encodings_staged_host<BE, F, Src>(
     module: &Module<BE>,
     base2k: Base2K,
@@ -56,15 +60,13 @@ where
     F: CKKSShipScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
-    ckks_ensure_operand!(
-        "ckks_ship_coeff_encodings",
+    ckks_ensure!(
         plan.n() <= module.n(),
         "SHIP plan degree {} exceeds the module degree {}",
         plan.n(),
         module.n()
     );
-    ckks_ensure_operand!(
-        "ckks_ship_coeff_encodings",
+    ckks_ensure!(
         ct.log_delta() <= ct.k().as_usize(),
         "SHIP ciphertext scale {} exceeds its width {}",
         ct.log_delta(),
@@ -72,8 +74,7 @@ where
     );
     let layout = ct.glwe_layout();
     // The copy is carved only at the layout the query counts, which the encoding requires anyway.
-    ckks_ensure_operand!(
-        "ckks_ship_coeff_encodings",
+    ckks_ensure!(
         layout == bottom_layout(base2k, plan),
         "SHIP ciphertext layout {layout:?} is not the one-limb rank-1 layout at base2k {base2k}"
     );

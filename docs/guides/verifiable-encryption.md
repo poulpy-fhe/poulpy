@@ -426,15 +426,15 @@ With 8-byte narrow words the two carries take 5 MiB before workspace and padding
 ### Capture
 
 Run a computation expressed in HAL calls on `poulpy_vhe::capture::Capturing<BE>`.
-The wrapper uses the storage, module handle and kernels of `BE`. Its dispatch covers the HAL families only.
+The wrapper uses the storage, module handle and kernels of `BE`. `poulpy-vhe` implements the HAL families for it.
 The caller supplies the circuit and schedule.
 
-The application or integration crate owns the composition with higher layers. In the
-[example](#run-a-capture), it calls `GLWENormalizeReference` on `Module<Capturing<BE>>`.
-This exposes each HAL normalization to the tap. Core owns the operation trait and VHE
-owns the wrapper. Rust's orphan rule prevents a third crate from registering the core
-implementation on a type alias for that wrapper. For a fused operation, its owner must
-expose the same reporting boundaries or select an explicit composition that does.
+Each crate that owns higher families implements them for the wrapper under its own `capture` feature:
+`poulpy-core` ([core operations](#core-operations)), `poulpy-ckks` and `poulpy-bin-fhe`. Rust's orphan
+rule leaves no other crate that could. Those implementations are the reference compositions, whose HAL
+calls report to the tap, and a fused step reports the boundaries of the composition it replaces.
+Without the feature, an application can name a reference composition itself: the [example](#run-a-capture)
+calls `GLWENormalizeReference` on `Module<Capturing<BE>>`.
 
 #### Prepare a schedule
 
