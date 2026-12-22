@@ -11,8 +11,9 @@ The crate currently exposes:
   together with its inverse `numerator / characteristic` in lowest terms;
 - `GBFVBatchEncoder<BE>`: the root of unity modulo `p^e` shared by the plaintext
   moduli over one prime `p`, and the backend's plans for every degree;
-- `GBFVBootstrappingModuli<BE>`: the moduli `t`, `t^2`, `p` and `p^2` that bootstrapping
-  switches between, with the one batch encoder of `t` they share;
+- `GBFVBootstrappingModuli<BE>`: the moduli `t`, a generator `t_sq` of `(t^2)` (`t^2`
+  itself, or a short one the user gives), `p` and `p^2` that bootstrapping switches between,
+  with the one batch encoder of `t` they share;
 - `GBFVBootstrappingSetup<BE>`: the precomputed material of ring or field bootstrapping
   without the keys (the SlotToCoeff and CoeffToSlot stages with their constants folded in,
   the polynomial of the digit extraction, the Galois elements of the keys), and
@@ -98,6 +99,10 @@ The crate currently exposes:
 - `GBFVModSwitchOps`: the modulus switch, which on the torus is the switch of a ciphertext to
   another precision, into a destination or in place, through the extension point `GBFVModSwitchImpl` and its reference implementation
   in `reference`;
+- `GBFVRaisePtxtModOps`: the raise of the plaintext modulus of a ciphertext from `t` to a
+  multiple `t_sq`, such as the input of lifted field bootstrapping, with the constants of
+  `GBFVRaisePtxtModPrepared`, through the extension point `GBFVRaisePtxtModImpl` and its
+  reference implementation in `reference`;
 - `GBFVBootstrappingModuli::switch_ptxt_mod`: the switch of a ciphertext between the
   bootstrapping moduli (`GBFVBootstrappingModulus`), which only changes the plaintext modulus
   it records, so a method of the moduli that takes no module;

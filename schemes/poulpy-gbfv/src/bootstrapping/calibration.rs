@@ -267,14 +267,15 @@ where
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
-        let (pt, t_layout) = self.calibration_layouts(&layout);
+        let (pt, t_layout, input_layout) = self.calibration_layouts(&layout);
         let probe: GLWELayout = layout_at(&layout, probe_k(&layout, calibration.sparse_k));
         [
             self.generate_keys_tmp_bytes(module, keys_layout),
             keys_layout.prepare_tmp_bytes(module),
             module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&t_layout),
+            module.gbfv_plaintext_modulus_prepare_host_tmp_bytes(&input_layout),
             module.gbfv_encoding_host_tmp_bytes(self.params().dim, encoder),
-            module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &t_layout),
+            module.gbfv_encrypt_sk_tmp_bytes(&layout, &pt, &input_layout),
             module.gbfv_mod_switch_tmp_bytes(&probe, &layout),
             // The secrets, each on its own share.
             worker_count::<BE::TaskExecutor>(calibration.threads, calibration.seeds)
@@ -286,29 +287,46 @@ where
         .unwrap_or(0)
     }
 
-    /// The layouts of the plaintext of the calibration's slots, at the subring's degree, and of
-    /// `t` prepared for it and the ciphertexts of `layout`.
-    fn calibration_layouts(&self, layout: &GLWELayout) -> (GLWEPlaintextLayout, GBFVPlaintextModulusPreparedLayout) {
+    /// The layouts of the plaintext of the calibration's slots, at the subring's degree, of `t`
+    /// prepared for it and the ciphertexts of `layout`, and of the input modulus (`t`, or `t_sq`
+    /// for lifted field bootstrapping) prepared for them.
+    fn calibration_layouts(
+        &self,
+        layout: &GLWELayout,
+    ) -> (
+        GLWEPlaintextLayout,
+        GBFVPlaintextModulusPreparedLayout,
+        GBFVPlaintextModulusPreparedLayout,
+    ) {
         let pt: GLWEPlaintextLayout = GLWEPlaintextLayout {
             n: Degree(self.params().dim as u32),
             base2k: layout.base2k,
             k: self.moduli().encoder().plaintext_min_k(),
         };
         let t_layout: GBFVPlaintextModulusPreparedLayout = self.moduli().t().prepared_layout(layout, pt.encoded_k());
-        (pt, t_layout)
+        let input_layout: GBFVPlaintextModulusPreparedLayout = self
+            .moduli()
+            .get(self.params().variant.input_modulus())
+            .prepared_layout(layout, pt.encoded_k());
+        (pt, t_layout, input_layout)
     }
 
-    /// The plaintext of the calibration's slots and `t` allocated for it and the ciphertexts of
-    /// `layout`, unprepared, at their [`Self::calibration_layouts`].
+    /// The plaintext of the calibration's slots, `t` and the input modulus allocated for it and
+    /// the ciphertexts of `layout`, unprepared, at their [`Self::calibration_layouts`].
     fn calibration_plaintext(
         &self,
         module: &Module<BE>,
         layout: &GLWELayout,
-    ) -> (GBFVPlaintextOwned<BE>, GBFVPlaintextModulusPrepared<BE>) {
-        let (pt, t_layout) = self.calibration_layouts(layout);
+    ) -> (
+        GBFVPlaintextOwned<BE>,
+        GBFVPlaintextModulusPrepared<BE>,
+        GBFVPlaintextModulusPrepared<BE>,
+    ) {
+        let (pt, t_layout, input_layout) = self.calibration_layouts(layout);
         (
             module.gbfv_plaintext_alloc(pt.n, pt.base2k, pt.k),
             module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&t_layout),
+            module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&input_layout),
         )
     }
 
@@ -343,7 +361,7 @@ where
     ) -> usize {
         let layout: GLWELayout = *prepared.layout();
         let encoder = self.moduli().encoder();
-        let (_, t_layout) = self.calibration_layouts(&layout);
+        let (_, t_layout, _) = self.calibration_layouts(&layout);
         let bootstrap: usize = gbfv_bootstrap_observed_tmp_bytes(
             module,
             &layout,
@@ -494,9 +512,15 @@ where
         let encoder = self.moduli().encoder();
         let p: UBig = encoder.characteristic().clone();
         let (dim, nb): (usize, usize) = (self.params().dim, self.nb_slots());
-        // The plaintext of the slots and `t` prepared for it.
-        let (mut pt, mut t_prepared) = self.calibration_plaintext(module, &layout);
+        // The plaintext of the slots, `t` prepared for it to decrypt the result, and the input
+        // modulus (`t_sq` for lifted field bootstrapping) to encrypt the probe.
+        let (mut pt, mut t_prepared, mut input_prepared) = self.calibration_plaintext(module, &layout);
         module.gbfv_plaintext_modulus_prepare_host(&mut t_prepared, self.moduli().t(), scratch)?;
+        module.gbfv_plaintext_modulus_prepare_host(
+            &mut input_prepared,
+            self.moduli().get(self.params().variant.input_modulus()),
+            scratch,
+        )?;
 
         // Random slots, in `[0, p)` for ring bootstrapping and in `[0, aux)` for field
         // bootstrapping, and the slots their bootstrapping decrypts to.
@@ -544,7 +568,7 @@ where
                 .generate_keys(module, &raw, keys_layout, &mut xs, &mut xe, &mut xa, scratch)?
                 .prepare(module, scratch)?;
             let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
-            module.gbfv_encrypt_sk(&mut ct, &pt, &t_prepared, &sk, &mut xe, &mut xa, scratch)?;
+            module.gbfv_encrypt_sk(&mut ct, &pt, &input_prepared, &sk, &mut xe, &mut xa, scratch)?;
             module.gbfv_mod_switch_assign(&mut ct, probe, scratch)?;
             secrets.push(CalibrationSecret { sk, keys, ct });
         }

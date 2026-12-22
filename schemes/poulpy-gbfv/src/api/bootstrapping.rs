@@ -33,9 +33,11 @@ use crate::{
 ///    `p m + e` under `p^2`, `e` the small rounding error of the sparse secret;
 /// 4. the scaled trace onto the subring of the slots ([`GBFVScaledTraceOps`](crate::api::GBFVScaledTraceOps)),
 ///    whose factor `n / nb_slots` the post-multiplier compensates;
-/// 5. the CoeffToSlot stages, `beta^2` folded into the last, or without any the product by `beta^2`
+/// 5. the CoeffToSlot stages, `beta_sq = p^2 / t_sq` folded into the last, or without any the
+///    product by `beta_sq`, `t_sq` the generator of `(t^2)` of the setup's moduli
+///    ([`GBFVBootstrappingModuli::t_square`](crate::layouts::GBFVBootstrappingModuli::t_square))
 ///    ([`cts_multiplier`](GBFVBootstrappingSetupPrepared::cts_multiplier));
-/// 6. the switch to `t^2`;
+/// 6. the switch to `t_sq`;
 /// 7. the evaluation of the lowest digit removal polynomial, times the post-multiplier, which
 ///    removes `e`;
 /// 8. the switch to `p`, the deferred SlotToCoeff stages and the switch to `t`.
@@ -55,6 +57,23 @@ use crate::{
 /// 5. the CoeffToSlot stages, `beta` folded into the last, or without any the product by `beta`;
 /// 6. the switch to `t`;
 /// 7. the evaluation of the lookup table polynomial, which removes `e` and maps `m` to `lut[m]`.
+///
+/// ## Lifted field bootstrapping
+///
+/// With `lifting` (the field variant's flag), SlotToCoeff runs modulo `p^2`. The input is a
+/// ciphertext under `t_sq`, the generator of `(t^2)` of the setup's moduli, whose slots, modulo
+/// `p^2`, hold `m + aux v`, `m` in `[0, aux)` and `v` an overflow, such as a sum of field
+/// bootstrapping outputs carries; the output is still `lut[m]` under `t`. The steps change as
+/// follows:
+/// 1. the switch is to `p^2`;
+/// 2. SlotToCoeff runs modulo `p^2`, its multiplier scaling the slots by `round(p^2 / aux)`,
+///    multiplying by `beta_sq^-1` modulo `t_sq` and compensating the trace;
+/// 3. the mod raise to `p` divides by `p`: the result encrypts `round(p^2 / aux) m / p + e`
+///    under `p`, the overflow adding at most `|v| aux / (2 p)` to `e`.
+///
+/// The other steps are those of field bootstrapping. The lookup table polynomial reads the
+/// fractional scale `round(p^2 / aux) / p`, and the overflow counts against its noise bound `B`.
+/// An even table must satisfy `lut[m] = lut[aux - m]`.
 ///
 /// # Precision schedule
 ///
@@ -81,7 +100,7 @@ use crate::{
 /// # Errors
 ///
 /// Before writing, so that `res` is left untouched, when the ciphertext does not record the
-/// setup's `t`; the setup is prepared for another degree, `base2k` or rank than `res` or a lower
+/// setup's `t` (`t_sq` for lifted field bootstrapping); the setup is prepared for another degree, `base2k` or rank than `res` or a lower
 /// precision; the ciphertext and `res` differ in degree, `base2k` or rank or exceed the module
 /// degree; the key of a Galois element of the setup is missing, does not cover the setup's
 /// precision `k` ([`GBFVBootstrappingSetupPrepared::layout`]) or has another degree, `base2k` or
@@ -142,6 +161,11 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl> {
     /// ([`GBFVBootstrappingSetupPrepared::mod_raise`]), with `e'` the small rounding error of a
     /// sparse secret.
     ///
+    /// The rounding keeps the phase, so a ciphertext of `x` under the integer modulus `c` becomes
+    /// one of `(M / c) x + e'` under `M`, for `c` any of `sqrt(M)`, `M` and `M^2`. In particular,
+    /// a ciphertext of `x` under `p^2` becomes, under `M = p`, one of `x / p + e'`: the message is
+    /// divided by `p` and its fractional part, below 1 in absolute value, joins the noise.
+    ///
     /// It runs three steps with the encapsulation keys of `keys`:
     /// 1. the switch of `a` with the dense-to-sparse key into a sparse ciphertext of the precision
     ///    `sparse_k` of the setup's schedule
@@ -159,7 +183,7 @@ pub trait GBFVBootstrappingOps<BE: GBFVEncodingImpl> {
     /// # Errors
     ///
     /// Before writing, so that `res` is left untouched, when the ciphertext records no plaintext
-    /// modulus or one that is not an integer `p` with `M = p` or `M = p^2`, the destination and
+    /// modulus or one that is not an integer `c` with `c^2 = M`, `c = M` or `c = M^2`, the destination and
     /// the ciphertext differ in degree, `base2k` or rank, exceed the module degree or lie below
     /// the backend's minimum degree, the ciphertext's `base2k` is not the setup's, the destination
     /// is more precise than the setup, an encapsulation key does not cover its input (the
