@@ -12,10 +12,14 @@ use num_traits::FloatConst;
 use poulpy_core::layouts::{IntPolyInfos, SlotsKind};
 #[cfg(feature = "capture")]
 use poulpy_hal::layouts::EncodedRole;
-use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
+use poulpy_hal::{
+    api::{ModuleN, ModuleSource},
+    layouts::{Backend, Ring, ScratchArena, Standard},
+};
 
 use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout,
+    encoding::checked::{ckks_encode_slots_checked_host_into, ckks_encode_slots_checked_host_tmp_bytes},
     layouts::{
         CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSScalar,
         ScratchArenaTakeCKKSEncodingBuffer, copy_encoding_buffer_into_host, copy_encoding_buffer_into_reim_host,
@@ -169,6 +173,56 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
         P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
     {
         self.ckks_encode_all_slots_host_with_role(pt, re, im, EncodingRole::PLAINTEXT, scratch)
+    }
+
+    /// Standard-arena bytes for [`Self::ckks_encode_slots_checked_host_into`] at `slots` slots.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the two scratch buffers or their combined size overflow `usize`.
+    fn ckks_encode_slots_checked_host_tmp_bytes(&self, slots: usize) -> usize {
+        ckks_encode_slots_checked_host_tmp_bytes::<BE, F>(slots)
+    }
+
+    /// Encodes all slots of a [`SlotLayout::Full`] plaintext. Each decoded component differs from its
+    /// input by at most `sqrt(R·ln(4n)/2) / Δ` in scalar `F`. For degree `n`, `R = n/2` on the standard
+    /// ring and `R = 2n - 1` on the conjugate-invariant ring, which discards imaginary inputs.
+    /// The scalar must resolve the requested accuracy, since transform error counts against the bound.
+    ///
+    /// Checks the dequantized coefficients in scratch before committing. A passing nearest rounding
+    /// gives the exact bytes of [`Self::ckks_encode_all_slots_host_into`]. On a miss, retries use rows
+    /// 1 through 64 of [`rounding_thresholds_host`](poulpy_hal::source::rounding_thresholds_host).
+    /// Each coefficient in order rounds up if its scaled fractional part exceeds the next threshold
+    /// converted to `F`. A retry outside the available limbs is skipped. These fixed rows give the same
+    /// result on every backend and can all miss. Repeating the call repeats the same candidates.
+    /// The one-half success bound from Hoeffding's inequality applies only to independent unbiased
+    /// rounding with exact arithmetic and sufficient coefficient capacity.
+    ///
+    /// Preserves metadata except for narrowing the slot kind to the ring. Checking uses the coefficient
+    /// integers directly, so `k` may exceed the 127-bit limit of the separate host decoder. The plaintext
+    /// must store whole limbs of 1 to 63 bits. Coefficients and their balanced-digit carries must fit
+    /// the signed codec word (`i64` below 64 bits of both `k` and `log_delta`, otherwise `i128`).
+    /// Size scratch with [`Self::ckks_encode_slots_checked_host_tmp_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// Leaves `pt` unchanged on error. Returns [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand)
+    /// for an unsupported degree, rank or layout, wrong slot counts, `log_delta > 127`, a non-finite or
+    /// unrepresentable coefficient, or exhaustion of the retries. A nearest coefficient outside the limbs
+    /// returns [`PlaintextCoefficientOverflow`](crate::CKKSCompositionError::PlaintextCoefficientOverflow).
+    /// A short arena returns `CKKSError::Internal`. Transform and coefficient codec errors propagate.
+    fn ckks_encode_slots_checked_host_into<P>(
+        &self,
+        pt: &mut P,
+        re: &[F],
+        im: &[F],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<()>
+    where
+        Self: ModuleN + ModuleSource,
+        P: CKKSPlaintextToBackendMut<BE, Rg> + IntPolyInfos + SetCKKSInfos,
+    {
+        ckks_encode_slots_checked_host_into(self, pt, re, im, scratch)
     }
 
     /// Decodes a plaintext to host complex slots through one backend-native
