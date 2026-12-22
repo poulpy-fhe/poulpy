@@ -11,6 +11,8 @@ pub mod encryption;
 pub mod key_generation;
 pub mod keyswitching;
 pub mod operands;
+#[cfg(test)]
+mod tests;
 
 pub use encryption::*;
 pub use key_generation::*;

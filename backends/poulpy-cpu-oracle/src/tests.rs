@@ -25,6 +25,12 @@ mod vhe {
         core_fft64: crate::FFT64Oracle, n = 64, base2k = 12;
         core_ntt4x30: crate::NTT4x30Oracle, n = 64, base2k = 50;
     }
+
+    #[cfg(feature = "enable-ckks")]
+    poulpy_ckks::ckks_capture_test_suite! {
+        ckks_fft64: crate::FFT64Oracle, n = 64, base2k = 12;
+        ckks_ntt4x30: crate::NTT4x30Oracle, n = 64, base2k = 50;
+    }
 }
 
 mod prng_parity {

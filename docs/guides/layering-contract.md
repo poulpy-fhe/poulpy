@@ -76,7 +76,8 @@ per family and ring:
 A macro and a hand-written implementation of the same family and ring exclude
 each other, so a backend that replaces one family lists the macros of the other
 families instead of the umbrella. Trait bounds and imports never select an
-implementation.
+implementation of a backend. The capturing wrapper is the one exception: the
+marker above selects its reference families.
 
 A family serving both rings takes the ring last on its API, reference and OEP
 traits (`GLWEKeyswitch<BE, Rg>`, `GLWEKeyswitchReference<BE, Rg>`,

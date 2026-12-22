@@ -27,6 +27,16 @@ mod vhe {
         #[cfg(feature = "enable-rayon")]
         ntt4x30_rayon: crate::NTT4x30AvxRayon, n = 1 << 13, base2k = 50;
     }
+
+    #[cfg(feature = "enable-ckks")]
+    poulpy_ckks::ckks_capture_test_suite! {
+        ckks_fft64: crate::FFT64Avx, n = 64, base2k = 17;
+        ckks_ntt4x30: crate::NTT4x30Avx, n = 64, base2k = 50;
+        #[cfg(feature = "enable-rayon")]
+        ckks_fft64_rayon: crate::FFT64AvxRayon, n = 1 << 13, base2k = 17;
+        #[cfg(feature = "enable-rayon")]
+        ckks_ntt4x30_rayon: crate::NTT4x30AvxRayon, n = 1 << 13, base2k = 50;
+    }
 }
 
 #[test]

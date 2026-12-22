@@ -34,14 +34,15 @@ use crate::{
     api::{GGLWEPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     capture::{CaptureBase, Captured, CapturedSecret, captured_key},
     layouts::{
-        GGLWE, GGLWEAlloc, GGLWEToBackendRef, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc,
+        GGLWE, GGLWEAlloc, GGLWELayout, GGLWEToBackendRef, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc,
         GLWEAutomorphismKeyLayout, GLWEInfos, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc,
         GLWESecretToBackendRef, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWETensorKey,
         GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos, SetK,
-        prepared::{GLWESecretPrepared, GLWESecretPreparedToBackendRef},
+        prepared::{GGLWEPreparedToBackendRef, GLWESecretPrepared, GLWESecretPreparedToBackendRef},
     },
     test_suite::{
-        capture::{Ct, cases, layouts, operands},
+        capture::{Column, Ct, bytes, cases, layouts, operands},
+        refusal::assert_refusal,
         with_scratch,
     },
     vhe::{
@@ -247,7 +248,8 @@ where
 }
 
 /// The proof of a secret-key encryption: of a public plaintext and of one the prover hides within a bound, at ranks
-/// 1 and 2, into a ciphertext at a precision of whole limbs or not, and into one allocated past its precision.
+/// 1 and 2, into a ciphertext at a precision of whole limbs or not, and into one allocated past its precision. The
+/// plaintext can be more precise than the ciphertext, or be allocated past the limbs of both precisions.
 pub fn test_glwe_encrypt_sk_proven<P: CoreTestProver<BE, Rg>, BE, Rg: Ring>(
     module: &Module<BE>,
     base2k: usize,
@@ -266,6 +268,7 @@ pub fn test_glwe_encrypt_sk_proven<P: CoreTestProver<BE, Rg>, BE, Rg: Ring>(
             (3 * base2k, 3 * base2k),
             (3 * base2k + 1, 3 * base2k + 1),
             (2 * base2k + 1, 4 * base2k),
+            (2 * base2k, 4 * base2k),
         ] {
             for (k_pt, bound) in [(2 * base2k, None), (base2k + base2k / 2, Some(1)), (3 * base2k, Some(1))] {
                 let case = format!("rank {rank}, k {k} of {capacity}, plaintext at {k_pt} within {bound:?}");
@@ -283,11 +286,11 @@ pub fn test_glwe_encrypt_sk_proven<P: CoreTestProver<BE, Rg>, BE, Rg: Ring>(
 
                 let circuit: Circuit<Rg> = glwe_encrypt_sk_circuit(&ct, &pt, bound, module.prng());
                 let trace = traced::<P, BE, Rg>(module, &circuit, |captured| {
-                    with_scratch::<BE, _>(captured.glwe_encrypt_sk_tmp_bytes(&ct), |scratch| {
+                    with_scratch::<BE, _>(captured.glwe_encrypt_sk_with_plaintext_tmp_bytes(&ct, &pt), |scratch| {
                         captured.glwe_encrypt_sk(
                             &mut Captured::new(&mut ct),
                             &Captured::new(&pt),
-                            &CapturedSecret(GLWESecretPreparedToBackendRef::<BE, Rg>::to_backend_ref(&sk_prepared)),
+                            &CapturedSecret::new(GLWESecretPreparedToBackendRef::<BE, Rg>::to_backend_ref(&sk_prepared)),
                             &mut module.source([2; 32]),
                             &mut module.source([3; 32]),
                             &mut scratch.borrow().into_backend::<Capturing<BE>>(),
@@ -585,6 +588,104 @@ where
     }
 }
 
+/// What the operands of a proof refuse on the key switch of
+/// [`test_glwe_keyswitch_proven`], before any write: the session still waits for what it waited for, the instance and
+/// the keys hold what they held, and the proof is accepted.
+pub fn test_core_operands_refused<P: CoreTestProver<BE, Rg>, BE, Rg: Ring>(module: &Module<BE>, base2k: usize, params: &P::Params)
+where
+    BE: CaptureBase<Rg>,
+    Module<BE>: GGLWEPreparedFactory<BE, Rg> + GLWEFill<BE, Rg>,
+    Module<Capturing<BE>>: GLWEKeyswitch<Capturing<BE>, Rg>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let (a_infos, res_infos, key_infos, read) = layouts(module.n(), module.log_n(), base2k, &cases(base2k)[0]);
+    let (a, key, key_prepared) = operands::<BE, Rg>(module, &a_infos, &key_infos);
+    let mut res: Ct<BE, Rg> = module.glwe_alloc_from_infos(&res_infos);
+    let circuit: Circuit<Rg> = glwe_keyswitch_circuit(&res, &a, &key_infos, read, false);
+    let trace = traced::<P, BE, Rg>(module, &circuit, |captured| {
+        with_scratch::<BE, _>(captured.glwe_keyswitch_tmp_bytes(&res, &a, &key_infos), |scratch| {
+            captured.glwe_keyswitch(
+                &mut Captured::new(&mut res),
+                &Captured::new(&a),
+                &captured_key(&GGLWEPreparedToBackendRef::<BE, Rg>::to_backend_ref(&key_prepared)),
+                &mut scratch.borrow().into_backend::<Capturing<BE>>(),
+            )
+        })
+    });
+
+    // A limb wider than the operands of the circuit, then an input whose digits are not canonical.
+    let wide: Ct<BE, Rg> = module.glwe_alloc(a_infos.base2k, (a_infos.k.as_usize() + base2k).into(), a_infos.rank);
+    let wide_key: Key<BE, Rg> = module.gglwe_alloc_from_infos(&GGLWELayout {
+        k_aux: (key_infos.k_aux.as_usize() + base2k).into(),
+        ..key_infos
+    });
+    let mut lazy: Ct<BE, Rg> = module.glwe_alloc_from_infos(&a_infos);
+    lazy.set_canonical(false);
+
+    let accepted = verdict::<P, BE, Rg>(
+        module,
+        params,
+        &circuit,
+        &trace,
+        &[],
+        None,
+        &|value| (value <= a_infos.rank.as_usize()).then(|| (vec_znx_backend_ref::<BE, Rg>(a.data()), value)),
+        &|prover, session| {
+            let mut refuse = |message: &str, feed: &dyn Fn(&mut ProverSession<'_, P, Rg>)| {
+                let state =
+                    |s: &ProverSession<'_, P, Rg>| (s.block(), s.pending(), s.pending_accumulators(), s.pending_carries());
+                assert_refusal(message, session, |s| state(s), |s| feed(s));
+            };
+            for (role, index, ct) in [
+                (CircuitOperandRole::Input, 1, &a),
+                (CircuitOperandRole::Input, 0, &wide),
+                (CircuitOperandRole::Output, 0, &a),
+            ] {
+                refuse(
+                    "the circuit of the block in progress has no such operand at the layout of this ciphertext",
+                    &|s| module.glwe_session_feed(prover, s, role, index, ct),
+                );
+            }
+            refuse("a ciphertext the circuit reads as it is fed is not canonical", &|s| {
+                module.glwe_session_feed(prover, s, CircuitOperandRole::Input, 0, &lazy)
+            });
+            const KEY: &str = "the session does not wait for the columns of this evaluation key";
+            refuse(KEY, &|s| module.gglwe_session_feed(prover, s, 1, &key));
+            refuse(KEY, &|s| module.gglwe_session_feed(prover, s, 0, &wide_key));
+            module.gglwe_session_feed(prover, session, 0, &key);
+            module.glwe_session_feed(prover, session, CircuitOperandRole::Input, 0, &a);
+            module.glwe_session_feed(prover, session, CircuitOperandRole::Output, 0, &res);
+        },
+        &|instance, keys| {
+            let bytes = |columns: &[Column<BE, Rg>]| -> Vec<Vec<u8>> { columns.iter().map(bytes::<BE, Rg>).collect() };
+            module.glwe_instance(instance, CircuitOperandRole::Input, 0, &a);
+            module.glwe_instance(instance, CircuitOperandRole::Output, 0, &res);
+            module.gglwe_verifier_key(keys, 0, &key);
+            for (message, ct) in [
+                (
+                    "the instance does not hold this operand at the layout of this ciphertext",
+                    &wide,
+                ),
+                ("a ciphertext the circuit reads as it is held is not canonical", &lazy),
+            ] {
+                assert_refusal(
+                    message,
+                    instance,
+                    |instance| bytes(instance.input(0)),
+                    |instance| module.glwe_instance(instance, CircuitOperandRole::Input, 0, ct),
+                );
+            }
+            assert_refusal(
+                "the verifier keys do not hold this evaluation key",
+                keys,
+                |keys| bytes(keys.key(0)),
+                |keys| module.gglwe_verifier_key(keys, 0, &wide_key),
+            );
+        },
+    );
+    assert!(accepted.is_ok(), "the proof of the run is refused, {accepted:?}");
+}
+
 /// Registers the proofs of the operations of the crate by `prover` on the values of `backend`, on `ring`.
 ///
 /// `base2k` is at least 8, and a product of two digits at that radix and degree `n` is exact on `backend`.
@@ -630,6 +731,11 @@ macro_rules! core_vhe_test_suite {
             #[test]
             fn test_glwe_keyswitch_proven() {
                 proof::test_glwe_keyswitch_proven::<$prover, $backend, $ring>(&Module::new($n), $base2k, &$params);
+            }
+
+            #[test]
+            fn test_core_operands_refused() {
+                proof::test_core_operands_refused::<$prover, $backend, $ring>(&Module::new($n), $base2k, &$params);
             }
         }
     };

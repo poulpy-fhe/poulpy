@@ -70,8 +70,8 @@ impl Values {
 ///
 /// # Panics
 ///
-/// Unless the plaintext has the degree and the `base2k` of the ciphertext, and at most its limbs, and `bound` is
-/// below `2^63`.
+/// Unless the plaintext has the degree and the `base2k` of the ciphertext, a limb and at most the limbs allocated
+/// for the ciphertext, and `bound` is below `2^63`.
 pub fn glwe_encrypt_sk_circuit<Rg: Ring, A: GLWEInfos, B: LWEInfos>(
     ct_infos: &A,
     pt_infos: &B,
@@ -81,8 +81,11 @@ pub fn glwe_encrypt_sk_circuit<Rg: Ring, A: GLWEInfos, B: LWEInfos>(
     let (n, base2k, size): (usize, usize, usize) = (ct_infos.n().into(), ct_infos.base2k().into(), ct_infos.size());
     let rank: usize = ct_infos.rank().into();
     assert!(
-        usize::from(pt_infos.n()) == n && usize::from(pt_infos.base2k()) == base2k && pt_infos.max_size() <= ct_infos.max_size(),
-        "the plaintext does not have the degree, the base2k and at most the limbs of the ciphertext"
+        usize::from(pt_infos.n()) == n
+            && usize::from(pt_infos.base2k()) == base2k
+            && (1..=ct_infos.max_size()).contains(&pt_infos.max_size())
+            && pt_infos.size() != 0,
+        "the plaintext does not have the degree and the base2k of the ciphertext, a limb and at most its limbs"
     );
     let Noise::CenteredBinomial { eta } = Noise::ENCRYPTION else {
         unreachable!("the encryption noise is a centered binomial")
@@ -106,8 +109,9 @@ pub fn glwe_encrypt_sk_circuit<Rg: Ring, A: GLWEInfos, B: LWEInfos>(
         k: ct_infos.k().into(),
     };
     let secret = (0..rank).map(|col| value(1, CircuitValueKind::Anchored { anchor: 0, col }));
+    // The noise is drawn into the sum, on the limbs of its products and of the plaintext.
     let circuit_values: Vec<CircuitValue> = secret
-        .chain([value(size, noise), value(pt_infos.max_size(), plaintext)])
+        .chain([value(size.max(pt_infos.size()), noise), value(pt_infos.max_size(), plaintext)])
         .chain((0..=rank).map(|_| value(ct_infos.max_size(), CircuitValueKind::Public)))
         .collect();
 
@@ -124,7 +128,7 @@ pub fn glwe_encrypt_sk_circuit<Rg: Ring, A: GLWEInfos, B: LWEInfos>(
         ct_infos.k().into(),
         values.body(),
         values.noise(),
-        values.plaintext(),
+        CircuitFactor::new(values.plaintext()).limbs(0, pt_infos.size()),
         (0..rank).map(|i| (values.mask(i), CircuitFactor::new(values.secret(i)))),
     );
     let mask = |i: usize| CircuitMask {
@@ -135,20 +139,21 @@ pub fn glwe_encrypt_sk_circuit<Rg: Ring, A: GLWEInfos, B: LWEInfos>(
 }
 
 /// One wide sum per ciphertext, including those of a generated key. Each secret is one limb of
-/// weight `2^-base2k`, so the product has a shift of `base2k`.
+/// weight `2^-base2k`, so the product has a shift of `base2k`. The sum reads the limbs the precisions cover:
+/// `message` names those of the plaintext.
 pub(super) fn encryption_body(
     base2k: usize,
     k: usize,
     out: usize,
     noise: usize,
-    message: usize,
+    message: CircuitFactor,
     masks: impl Iterator<Item = (usize, CircuitFactor)>,
 ) -> CircuitNode {
-    let addends = [noise, message].into_iter().map(|value| CircuitTerm {
+    let addends = [CircuitFactor::new(noise), message].map(|factor| CircuitTerm {
         coeff: 1,
         shift: 0,
         rotate: 0,
-        factors: vec![CircuitFactor::new(value)],
+        factors: vec![factor],
     });
     let products = masks.map(|(mask, secret)| CircuitTerm {
         coeff: -1,
@@ -157,7 +162,7 @@ pub(super) fn encryption_body(
         factors: vec![CircuitFactor::new(mask).limbs(0, k.div_ceil(base2k)), secret],
     });
     CircuitNode {
-        terms: addends.chain(products).collect(),
+        terms: addends.into_iter().chain(products).collect(),
         k,
         out: CircuitOutput::Value(out),
     }

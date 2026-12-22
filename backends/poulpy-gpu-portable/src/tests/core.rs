@@ -158,32 +158,16 @@ fn conjugate_invariant_core_parity_n8192() {
 mod vhe {
     use super::*;
 
-    /// The key switch on the capturing backend of the device, under taps that take nothing, the sums or the carries
-    /// of its roundings, and into a trace of each kind: at a degree whose inverse transform is one launch, where the
-    /// product step is its reference, and at one where the product runs the first launch of the inverse transform,
-    /// where a witness is taken by the fused step of the device.
-    #[test]
-    fn glwe_keyswitch_captured_and_traced() {
-        for log_n in [8, 14] {
-            let module = Module::<Gpu>::new(1 << log_n);
-            poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<Gpu, Standard>(&module, 50);
-            poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<Gpu, Standard>(&module, 50);
-            poulpy_core::test_suite::capture::test_glwe_keyswitch_captured::<Gpu, ConjugateInvariant>(&module, 50);
-            poulpy_core::test_suite::vhe::test_glwe_keyswitch_traced::<Gpu, ConjugateInvariant>(&module, 50);
-        }
+    // At the first degree the inverse transform is one launch, and the product step is its reference. At the second
+    // the product runs the first launch of the inverse transform, and the fused step of the device takes a witness.
+    poulpy_core::core_capture_test_suite! {
+        captured_reference_step: crate::tests::Gpu, n = 1 << 8, base2k = 50;
+        captured_fused_step: crate::tests::Gpu, n = 1 << 14, base2k = 50;
     }
 
-    /// The refusals of the product step, at the degrees of
-    /// [`glwe_keyswitch_captured_and_traced`]: by its reference and by the fused step of the device.
-    #[test]
-    fn gglwe_product_idft_normalize_captured_refusals() {
-        use poulpy_core::test_suite::capture::test_gglwe_product_idft_normalize_captured_refusals as refusals;
-
-        for log_n in [8, 14] {
-            let module = Module::<Gpu>::new(1 << log_n);
-            refusals::<Gpu, Standard>(&module, 50);
-            refusals::<Gpu, ConjugateInvariant>(&module, 50);
-        }
+    #[cfg(feature = "enable-ckks")]
+    poulpy_ckks::ckks_capture_test_suite! {
+        captured_ckks: crate::tests::Gpu, n = 1 << 8, base2k = 50;
     }
 
     /// The launches and the device allocations of a key switch of rank 1 at degree `2^14`: plain, then under a trace

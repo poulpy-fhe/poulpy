@@ -23,9 +23,10 @@
 //! A capturing module is a view of a module of `B`, [`Module::reinterpret`], and scratch and prepared operands
 //! are retagged in place ([`ScratchArena::into_backend`](poulpy_hal::layouts::ScratchArena::into_backend) and the
 //! layout-compatibility markers of [`Capturing<B>`]): none is built, copied or prepared again. The markers go from
-//! [`Capturing<B>`] to `B` only, as the orphan rule forbids the other direction: allocate, prepare or compute the
-//! wide, transformed and prepared operands of a run on the capturing module, outside capture when they are not part
-//! of the run, and `B` reads them through the markers.
+//! [`Capturing<B>`] to `B` only, as the orphan rule forbids the other direction: allocate or compute the wide and
+//! transformed operands of a run on the capturing module, outside capture when they are not part of the run, and
+//! `B` reads them through the markers. A secret or a key prepared on `B` is read as it is through the views of
+//! [`retag`], which `poulpy-core` wraps for its own containers.
 //!
 //! Operations and queries dispatch to `B`. While a matching tap is active, shift-add and shift-sub expose the
 //! shifted column before accumulating it, and filling all columns reports each fill before drawing the next

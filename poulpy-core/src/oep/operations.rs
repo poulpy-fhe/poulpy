@@ -1597,17 +1597,17 @@ macro_rules! impl_operations_reference_full {
         $crate::impl_operations_reference_full!($be, ::poulpy_hal::layouts::Standard);
         $crate::impl_operations_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
     };
-    ($be:ty, $ring:ty $(, [$($generics:tt)+])?) => {
-        $crate::impl_glwe_mul_plain_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_mul_prepared_plain_sum_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_add_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_sub_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_negate_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_zero_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_copy_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_gglwe_copy_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_ggsw_copy_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_shift_reference_full!($be, $ring $(, [$($generics)+])?);
-        $crate::impl_glwe_normalize_reference_full!($be, $ring $(, [$($generics)+])?);
+    ($be:ty, $ring:ty) => {
+        $crate::impl_glwe_mul_plain_reference_full!($be, $ring);
+        $crate::impl_glwe_mul_prepared_plain_sum_reference_full!($be, $ring);
+        $crate::impl_glwe_add_reference_full!($be, $ring);
+        $crate::impl_glwe_sub_reference_full!($be, $ring);
+        $crate::impl_glwe_negate_reference_full!($be, $ring);
+        $crate::impl_glwe_zero_reference_full!($be, $ring);
+        $crate::impl_glwe_copy_reference_full!($be, $ring);
+        $crate::impl_gglwe_copy_reference_full!($be, $ring);
+        $crate::impl_ggsw_copy_reference_full!($be, $ring);
+        $crate::impl_glwe_shift_reference_full!($be, $ring);
+        $crate::impl_glwe_normalize_reference_full!($be, $ring);
     };
 }

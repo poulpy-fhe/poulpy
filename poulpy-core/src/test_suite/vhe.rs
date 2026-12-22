@@ -200,3 +200,44 @@ where
         }
     }
 }
+
+/// Registers the captured runs of a backend on both rings at the given degree and radix: encryption, key switching,
+/// the refusals of its product step and the traces it leaves.
+#[macro_export]
+macro_rules! core_capture_test_suite {
+    ($($(#[$attr:meta])* $name:ident: $be:ty, n = $n:expr, base2k = $base2k:expr;)+) => {$(
+        $(#[$attr])*
+        mod $name {
+            use ::poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
+            use $crate::test_suite::{capture, vhe};
+
+            #[test]
+            fn test_glwe_encrypt_sk_captured() {
+                let module = Module::<$be>::new($n);
+                capture::test_glwe_encrypt_sk_captured::<$be, Standard>(&module, $base2k);
+                capture::test_glwe_encrypt_sk_captured::<$be, ConjugateInvariant>(&module, $base2k);
+            }
+
+            #[test]
+            fn test_glwe_keyswitch_captured() {
+                let module = Module::<$be>::new($n);
+                capture::test_glwe_keyswitch_captured::<$be, Standard>(&module, $base2k);
+                capture::test_glwe_keyswitch_captured::<$be, ConjugateInvariant>(&module, $base2k);
+            }
+
+            #[test]
+            fn test_glwe_keyswitch_traced() {
+                let module = Module::<$be>::new($n);
+                vhe::test_glwe_keyswitch_traced::<$be, Standard>(&module, $base2k);
+                vhe::test_glwe_keyswitch_traced::<$be, ConjugateInvariant>(&module, $base2k);
+            }
+
+            #[test]
+            fn test_gglwe_product_idft_normalize_captured_refusals() {
+                let module = Module::<$be>::new($n);
+                capture::test_gglwe_product_idft_normalize_captured_refusals::<$be, Standard>(&module, $base2k);
+                capture::test_gglwe_product_idft_normalize_captured_refusals::<$be, ConjugateInvariant>(&module, $base2k);
+            }
+        }
+    )+};
+}

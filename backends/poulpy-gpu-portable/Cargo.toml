@@ -27,7 +27,7 @@ enable-ckks = ["enable-core", "dep:poulpy-ckks", "dep:anyhow", "poulpy-cpu-porta
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
 # Run the capture suite of poulpy-vhe on the GPU types.
-enable-capture-tests = ["dep:poulpy-vhe", "poulpy-vhe/test-utils", "poulpy-core/vhe", "enable-core"]
+enable-capture-tests = ["dep:poulpy-vhe", "poulpy-vhe/test-utils", "poulpy-core/vhe", "enable-core", "poulpy-ckks?/capture"]
 
 [dependencies]
 poulpy-hal = {workspace = true}

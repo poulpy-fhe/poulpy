@@ -46,6 +46,42 @@ enum Take {
     Carries,
 }
 
+/// The carry a tap takes of a rounding, on its own arena.
+struct TakenCarry<BE: Backend<ZnxWord = i64>, Rg: Ring> {
+    columns: [Column<BE, Rg>; 2],
+    remainder: usize,
+    bytes: usize,
+    arena: ScratchOwned<BE>,
+}
+
+impl<BE: CaptureBase<Rg>, Rg: Ring> TakenCarry<BE, Rg>
+where
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    fn new(module: &Module<BE>, rounding: &RoundingShape) -> Self {
+        let remainder: usize = rounding.remainder_size();
+        let bytes: usize = rounding.carry_tmp_bytes::<BE, Rg>(module, QUOTIENT, remainder != 0);
+        Self {
+            columns: [QUOTIENT, remainder.max(1)].map(|size| vec_znx_alloc_zeroed::<BE, Rg>(rounding.n, 1, size)),
+            remainder,
+            bytes,
+            arena: ScratchOwned::alloc(bytes),
+        }
+    }
+
+    /// The witness, on an arena `missing` bytes short of its query.
+    fn witness(&mut self, missing: usize) -> TapWitness<'_, BE, Rg> {
+        let [quotient, remainder] = &mut self.columns;
+        TapWitness::Carry(
+            RoundingCarry {
+                quotient: (vec_znx_backend_mut::<BE, Rg>(quotient), 0),
+                remainder: (self.remainder != 0).then(|| (vec_znx_backend_mut::<BE, Rg>(remainder), 0)),
+            },
+            self.arena.borrow().split_at(self.bytes - missing).0,
+        )
+    }
+}
+
 /// A tap that keeps what a run reports: the column each rounding wrote, and of each rounding it is asked about,
 /// its shape and what it takes of it, the sum or the carry.
 struct Probe<'a, BE: Backend<ZnxWord = i64>, Rg: Ring> {
@@ -53,8 +89,7 @@ struct Probe<'a, BE: Backend<ZnxWord = i64>, Rg: Ring> {
     take: Take,
     shapes: Vec<RoundingShape>,
     sums: Vec<VecZnxBigOwned<BE, Rg>>,
-    carries: Vec<[Column<BE, Rg>; 2]>,
-    arenas: Vec<ScratchOwned<BE>>,
+    carries: Vec<TakenCarry<BE, Rg>>,
     rounded: Vec<Column<BE, Rg>>,
     seeds: usize,
 }
@@ -67,7 +102,6 @@ impl<'a, BE: Backend<ZnxWord = i64>, Rg: Ring> Probe<'a, BE, Rg> {
             shapes: Vec::new(),
             sums: Vec::new(),
             carries: Vec::new(),
-            arenas: Vec::new(),
             rounded: Vec::new(),
             seeds: 0,
         }
@@ -96,24 +130,8 @@ where
                 Some(TapWitness::Sum(self.sums.last_mut()?.to_backend_mut(), 0))
             }
             Take::Carries => {
-                let remainder: usize = rounding.remainder_size();
-                self.carries.push([
-                    vec_znx_alloc_zeroed::<BE, Rg>(rounding.n, 1, QUOTIENT),
-                    vec_znx_alloc_zeroed::<BE, Rg>(rounding.n, 1, remainder.max(1)),
-                ]);
-                self.arenas.push(ScratchOwned::alloc(rounding.carry_tmp_bytes::<BE, Rg>(
-                    module,
-                    QUOTIENT,
-                    remainder != 0,
-                )));
-                let [quotient, kept] = self.carries.last_mut()?;
-                Some(TapWitness::Carry(
-                    RoundingCarry {
-                        quotient: (vec_znx_backend_mut::<BE, Rg>(quotient), 0),
-                        remainder: (remainder != 0).then(|| (vec_znx_backend_mut::<BE, Rg>(kept), 0)),
-                    },
-                    self.arenas.last_mut()?.borrow(),
-                ))
+                self.carries.push(TakenCarry::new(module, rounding));
+                Some(self.carries.last_mut()?.witness(0))
             }
         }
     }
@@ -231,7 +249,7 @@ where
             "rounding {i}: the carrying normalization writes another output"
         );
         assert!(
-            carry.each_ref().map(bytes::<BE, Rg>) == carries.carries[i].each_ref().map(bytes::<BE, Rg>),
+            carry.each_ref().map(bytes::<BE, Rg>) == carries.carries[i].columns.each_ref().map(bytes::<BE, Rg>),
             "rounding {i}: the carry a tap took is not the one of the sum"
         );
     }
@@ -341,12 +359,10 @@ where
 /// of its key and at another, and an output at another radix than the key.
 ///
 /// It writes the ciphertext `glwe_keyswitch` of `BE` writes on the scratch its own query names, under a tap that
-/// takes nothing of its roundings, which runs the fused step of `BE`, and under one that takes their sums or their
-/// carries, which runs them one by one. A tap that takes carries adds the scratch the carrying normalization of
-/// `BE` asks for beyond its plain one: none on a backend whose walk writes the carry. The three runs report the
-/// same roundings, one or more per column of the output, and what the taps took is what the kernels of `BE`
-/// define: each sum, normalized as its rounding was, is the column the run wrote, and each carry is the one
-/// `vec_znx_big_normalize` writes of that sum.
+/// takes nothing of its roundings and under one that takes their sums or their carries, a carry on the arena of the
+/// tap. The three runs report the same roundings, one or more per column of the output, and what the taps took is
+/// what the kernels of `BE` define: each sum, normalized as its rounding was, is the column the run wrote, and each
+/// carry is the one `vec_znx_big_normalize` writes of that sum.
 ///
 /// The operands are filled through the backend, so a device backend runs the suite.
 pub fn test_glwe_keyswitch_captured<BE, Rg: Ring>(module: &Module<BE>, base2k: usize)
@@ -367,16 +383,11 @@ where
             ScratchOwned::alloc(module.glwe_keyswitch_tmp_bytes(&res_infos, &a_infos, &view_infos));
         module.glwe_keyswitch(&mut plain, &a, &view, &mut scratch.borrow());
 
-        // What a carry asks of the scratch beyond a plain rounding, on limbs no rounding of the run exceeds.
-        let limbs: usize = a_infos.max_size() + res_infos.max_size() + key_infos.max_size();
-        let carried: usize = <BE as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes(module, limbs, QUOTIENT, limbs)
-            .saturating_sub(<BE as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_tmp_bytes(module));
         let probes: [Probe<'_, BE, Rg>; 3] = [Take::Nothing, Take::Sums, Take::Carries].map(|take| {
             let mut res: Ct<BE, Rg> = module.glwe_alloc_from_infos(&res_infos);
             let probe: Probe<'_, BE, Rg> = probed(module, take, |captured| {
-                let extra: usize = if take == Take::Carries { carried } else { 0 };
                 let mut scratch: ScratchOwned<BE> =
-                    ScratchOwned::alloc(captured.glwe_keyswitch_tmp_bytes(&res_infos, &a_infos, &view_infos) + extra);
+                    ScratchOwned::alloc(captured.glwe_keyswitch_tmp_bytes(&res_infos, &a_infos, &view_infos));
                 captured.glwe_keyswitch(
                     &mut Captured::new(&mut res),
                     &Captured::new(&a),
@@ -439,7 +450,7 @@ where
                 captured.glwe_encrypt_sk(
                     &mut Captured::new(&mut res),
                     &Captured::new(&pt),
-                    &CapturedSecret(GLWESecretPreparedToBackendRef::<BE, Rg>::to_backend_ref(&sk_prepared)),
+                    &CapturedSecret::new(GLWESecretPreparedToBackendRef::<BE, Rg>::to_backend_ref(&sk_prepared)),
                     &mut module.source([2; 32]),
                     &mut module.source([3; 32]),
                     &mut scratch.borrow().into_backend::<Capturing<BE>>(),
@@ -462,7 +473,7 @@ where
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(captured.glwe_encrypt_sk_tmp_bytes(&infos));
             captured.glwe_encrypt_zero_sk(
                 &mut Captured::new(&mut zero),
-                &CapturedSecret(GLWESecretPreparedToBackendRef::<BE, Rg>::to_backend_ref(&sk_prepared)),
+                &CapturedSecret::new(GLWESecretPreparedToBackendRef::<BE, Rg>::to_backend_ref(&sk_prepared)),
                 &mut module.source([2; 32]),
                 &mut module.source([3; 32]),
                 &mut scratch.borrow().into_backend::<Capturing<BE>>(),
@@ -474,25 +485,43 @@ where
     }
 }
 
-/// A tap that takes the sum of each rounding, over a limb it lacks for the first `short` requests, and announces it
-/// or not. It counts what it is asked and told.
+/// What is wrong with the first witness of a [`Faulty`] tap.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    Nothing,
+    /// It is a sum the tap did not announce.
+    Unannounced,
+    /// It is a sum over a limb it lacks.
+    ShortSum,
+    /// It is a carry whose arena is one byte short.
+    ShortArena,
+}
+
+/// A tap that takes a witness of each rounding, the first with a fault. It counts what it is asked and told.
 struct Faulty<'a, BE: Backend<ZnxWord = i64>, Rg: Ring> {
     module: &'a Module<BE>,
-    announces: bool,
-    short: usize,
+    fault: Fault,
     sum: Option<VecZnxBigOwned<BE, Rg>>,
+    carry: Option<TakenCarry<BE, Rg>>,
     /// Requests, refusals and columns reported.
     told: [usize; 3],
 }
 
-impl<BE: Backend<ZnxWord = i64>, Rg: Ring> Tap<BE, Rg> for Faulty<'_, BE, Rg> {
+impl<BE: CaptureBase<Rg>, Rg: Ring> Tap<BE, Rg> for Faulty<'_, BE, Rg>
+where
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
     fn witnesses(&self) -> bool {
-        self.announces
+        self.fault != Fault::Unannounced || self.told[0] != 0
     }
 
-    fn witness(&mut self, _module: &Module<BE>, rounding: &RoundingShape) -> Option<TapWitness<'_, BE, Rg>> {
-        let size: usize = rounding.a_size - usize::from(self.told[0] < self.short);
+    fn witness(&mut self, module: &Module<BE>, rounding: &RoundingShape) -> Option<TapWitness<'_, BE, Rg>> {
+        let missing: usize = usize::from(self.told[0] == 0);
         self.told[0] += 1;
+        if self.fault == Fault::ShortArena {
+            return Some(self.carry.insert(TakenCarry::new(module, rounding)).witness(missing));
+        }
+        let size: usize = rounding.a_size - if self.fault == Fault::ShortSum { missing } else { 0 };
         let sum = self.sum.insert(self.module.vec_znx_big_alloc::<Rg>(rounding.n, 1, size));
         Some(TapWitness::Sum(sum.to_backend_mut(), 0))
     }
@@ -520,9 +549,9 @@ impl<BE: Backend, Rg: Ring> GGLWEProductRoundings<BE, Rg> for Unasked {
 ///
 /// - A precision past the destination is refused with the message of `BE`, before the scratch check, before the tap
 ///   or the caller's witness is asked and before the output or the transform is written.
-/// - A witness of the tap at another limb count than the sum is refused, the tap is told once, and the same step run
-///   again under that tap asks for each column and writes the output of `BE`.
-/// - A witness the tap does not announce is refused and the tap is told.
+/// - A sum of the tap at another limb count than the one rounded, a carry on an arena short of its query and a
+///   witness the tap does not announce are refused, the tap is told once, and the same step run again under that tap
+///   asks for each column and writes the output of `BE`.
 pub fn test_gglwe_product_idft_normalize_captured_refusals<BE, Rg: Ring>(module: &Module<BE>, base2k: usize)
 where
     BE: CaptureBase<Rg>,
@@ -604,11 +633,11 @@ where
         );
     };
     let snapshot = |(res, res_dft): &State<BE, Rg>| (BE::to_host_bytes(res.data()), BE::to_host_bytes(res_dft.data()));
-    let tap = |announces: bool, short: usize| Faulty::<BE, Rg> {
+    let tap = |fault: Fault| Faulty::<BE, Rg> {
         module,
-        announces,
-        short,
+        fault,
         sum: None,
+        carry: None,
         told: [0; 3],
     };
     let (exact, past): (usize, usize) = (size * base2k, size * base2k + 1);
@@ -618,7 +647,7 @@ where
     // The precision, on the steps of both backends, with and without a witness of the caller.
     const PRECISION: &str = "normalize: precision exceeds the destination";
     let mut state: State<BE, Rg> = fresh();
-    let mut asked = tap(true, 0);
+    let mut asked = tap(Fault::Nothing);
     assert_refusal(PRECISION, &mut state, snapshot, |state| {
         capture_ring::<BE, Rg, _>(&mut asked, || {
             with_scratch::<BE, _>(0, |scratch| step(state, past, None, scratch))
@@ -642,7 +671,7 @@ where
     }
     // One byte below its query, a valid call asks nothing either.
     if bytes > 0 {
-        let mut asked = tap(true, 0);
+        let mut asked = tap(Fault::Nothing);
         assert_refuses_before_scratch::<BE>(
             bytes - 1,
             "gglwe_product_idft_normalize: scratch below its query",
@@ -651,25 +680,43 @@ where
         assert_eq!(asked.told, [0; 3]);
     }
 
+    let rounding = RoundingShape {
+        n,
+        res_size: size,
+        res_base2k: base2k,
+        res_k: exact,
+        res_offset: 0,
+        a_size: key_infos.size(),
+        a_base2k: base2k,
+        idft: true,
+    };
+    let carry_bytes: usize = rounding.carry_tmp_bytes::<BE, Rg>(module, QUOTIENT, rounding.remainder_size() != 0);
+
     // The witness of the tap: the product is computed by then, and the output is not written.
     let output = |(res, _): &State<BE, Rg>| BE::to_host_bytes(res.data());
-    for (announces, short, message) in [
+    for (fault, message) in [
         (
-            true,
-            1,
+            Fault::ShortSum,
             "vec_znx_idft_normalize: the witness has another limb count than the source",
         ),
-        (false, 0, "a tap takes the witness of a rounding it does not announce"),
+        (Fault::ShortArena, "vec_znx_idft_normalize: insufficient scratch"),
+        (
+            Fault::Unannounced,
+            "a tap takes the witness of a rounding it does not announce",
+        ),
     ] {
+        // A backend whose carry takes no scratch has no arena to cut short.
+        if fault == Fault::ShortArena && carry_bytes == 0 {
+            continue;
+        }
         let mut state: State<BE, Rg> = fresh();
-        let mut tap = tap(announces, short);
+        let mut tap = tap(fault);
         assert_refusal(message, &mut state, output, |state| {
             capture_ring::<BE, Rg, _>(&mut tap, || {
                 with_scratch::<BE, _>(bytes, |scratch| step(state, exact, None, scratch))
             })
         });
         assert_eq!(tap.told, [1, 1, 0], "a tap is told once that its rounding was refused");
-        tap.announces = true;
         capture_ring::<BE, Rg, _>(&mut tap, || {
             with_scratch::<BE, _>(bytes, |scratch| step(&mut state, exact, None, scratch))
         });
@@ -679,26 +726,4 @@ where
             "a product step retried under its tap is not the step"
         );
     }
-}
-
-/// Registers captured encryption, key switching and the refusals of its product step on both rings at the given
-/// degree and radix.
-#[macro_export]
-macro_rules! core_capture_test_suite {
-    ($($(#[$attr:meta])* $name:ident: $be:ty, n = $n:expr, base2k = $base2k:expr;)+) => {$(
-        $(#[$attr])*
-        #[test]
-        fn $name() {
-            use ::poulpy_hal::layouts::{ConjugateInvariant, Module, Standard};
-            let module = Module::<$be>::new($n as u64);
-            $crate::test_suite::capture::test_glwe_keyswitch_captured::<$be, Standard>(&module, $base2k);
-            $crate::test_suite::capture::test_glwe_encrypt_sk_captured::<$be, Standard>(&module, $base2k);
-            $crate::test_suite::capture::test_gglwe_product_idft_normalize_captured_refusals::<$be, Standard>(&module, $base2k);
-            $crate::test_suite::capture::test_glwe_keyswitch_captured::<$be, ConjugateInvariant>(&module, $base2k);
-            $crate::test_suite::capture::test_glwe_encrypt_sk_captured::<$be, ConjugateInvariant>(&module, $base2k);
-            $crate::test_suite::capture::test_gglwe_product_idft_normalize_captured_refusals::<$be, ConjugateInvariant>(
-                &module, $base2k,
-            );
-        }
-    )+};
 }

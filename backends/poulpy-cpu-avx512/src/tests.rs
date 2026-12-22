@@ -40,6 +40,20 @@ mod vhe {
         #[cfg(all(feature = "enable-ifma", feature = "enable-rayon"))]
         ntt3x42_ifma_rayon: crate::NTT3x42IfmaRayon, n = 1 << 13, base2k = 50;
     }
+
+    #[cfg(feature = "enable-ckks")]
+    poulpy_ckks::ckks_capture_test_suite! {
+        ckks_fft64: crate::FFT64Avx512, n = 64, base2k = 17;
+        ckks_ntt4x30: crate::NTT4x30Avx512, n = 64, base2k = 50;
+        #[cfg(feature = "enable-ifma")]
+        ckks_ntt3x42_ifma: crate::NTT3x42Ifma, n = 64, base2k = 50;
+        #[cfg(feature = "enable-rayon")]
+        ckks_fft64_rayon: crate::FFT64Avx512Rayon, n = 1 << 13, base2k = 17;
+        #[cfg(feature = "enable-rayon")]
+        ckks_ntt4x30_rayon: crate::NTT4x30Avx512Rayon, n = 1 << 13, base2k = 50;
+        #[cfg(all(feature = "enable-ifma", feature = "enable-rayon"))]
+        ckks_ntt3x42_ifma_rayon: crate::NTT3x42IfmaRayon, n = 1 << 13, base2k = 50;
+    }
 }
 
 #[test]

@@ -44,7 +44,8 @@ use crate::{
         },
     },
     oep::{
-        GGLWEProductDigitsStridedImpl, GGLWEProductRound, GGLWEProductRoundings, gglwe_product_idft_normalize_witnessed_derived,
+        GGLWEProductDigitsStridedImpl, GGLWEProductRound, GGLWEProductRoundings, ReferenceProducts,
+        gglwe_product_idft_normalize_witnessed_derived,
     },
     reference::keyswitching::GGLWEProductDigitsStridedReference,
 };
@@ -71,7 +72,7 @@ pub trait CaptureBase<Rg: Ring>:
     + HalScalarZnxImpl<Rg>
     + HalMatZnxImpl<Rg>
     + HalSvpImpl<Rg>
-    + crate::oep::ReferenceProducts<Rg>
+    + ReferenceProducts<Rg>
     + HalCnvImpl<Rg>
     + HalScalarZnxImpl
     + HalMatZnxImpl
@@ -90,7 +91,7 @@ impl<B, Rg: Ring> CaptureBase<Rg> for B where
         + HalScalarZnxImpl<Rg>
         + HalMatZnxImpl<Rg>
         + HalSvpImpl<Rg>
-        + crate::oep::ReferenceProducts<Rg>
+        + ReferenceProducts<Rg>
         + HalCnvImpl<Rg>
         + HalScalarZnxImpl
         + HalMatZnxImpl
@@ -467,7 +468,13 @@ capture_view!(Captured, BE, Capturing<BE>);
 capture_view!(BaseOperand, Capturing<BE>, BE);
 
 /// A prepared secret of `BE`, as [`Capturing<BE>`] reads it.
-pub struct CapturedSecret<'a, BE: Backend + 'static, Rg: Ring>(pub GLWESecretPreparedBackendRef<'a, BE, Rg>);
+pub struct CapturedSecret<'a, BE: Backend + 'static, Rg: Ring>(GLWESecretPreparedBackendRef<'a, BE, Rg>);
+
+impl<'a, BE: Backend + 'static, Rg: Ring> CapturedSecret<'a, BE, Rg> {
+    pub fn new(secret: GLWESecretPreparedBackendRef<'a, BE, Rg>) -> Self {
+        Self(secret)
+    }
+}
 
 impl<BE: Backend + 'static, Rg: Ring> GLWESecretPreparedToBackendRef<Capturing<BE>, Rg> for CapturedSecret<'_, BE, Rg> {
     fn to_backend_ref(&self) -> GLWESecretPreparedBackendRef<'_, Capturing<BE>, Rg> {

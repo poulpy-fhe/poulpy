@@ -135,7 +135,8 @@ fn read_at<K: GGLWEInfos>(key_infos: &K, k_digit: TorusPrecision) -> GGLWELayout
     key_infos
         .gglwe_layout()
         .at_k_digit(k_digit)
-        .expect("the key is not read at this digit width")
+        // The error formats the layout of the key.
+        .unwrap_or_else(|_| panic!("the key is not read at this digit width"))
 }
 
 /// The circuit of the key switch of a ciphertext of layout `a_infos` into one of layout `res_infos` under a key
@@ -145,8 +146,8 @@ fn read_at<K: GGLWEInfos>(key_infos: &K, k_digit: TorusPrecision) -> GGLWELayout
 /// is the key as it is stored either way, so one anchor serves every width the key is read at. With `key_anchored`
 /// the key is the one anchor of the circuit, and the verifier holds its columns otherwise.
 ///
-/// An input at the radix of a key with no row offset is canonical: a key switch normalizes another one first, which
-/// this circuit does not state. Any other input is rebuilt by the circuit, whatever its limbs.
+/// The input is canonical, whatever its radix, as a public value no node writes: a session and an instance refuse
+/// another. A key switch takes a lazy input too, but its run cannot be proven.
 ///
 /// # Panics
 ///

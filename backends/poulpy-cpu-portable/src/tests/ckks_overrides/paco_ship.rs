@@ -122,7 +122,7 @@ unsafe impl poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for OverrideBackend {
         Self: CKKSEncodingImpl<F>,
         A: GLWEInfos,
     {
-        Ok(PACO_ENCODING_EXTRA.load(Relaxed) + crate::ckks_paco::paco_coeff_encodings_staged_tmp_bytes(module, input))
+        Ok(PACO_ENCODING_EXTRA.load(Relaxed) + poulpy_ckks::encoding::paco_coeff_encodings_staged_tmp_bytes(module, input))
     }
 
     fn ckks_paco_coeff_encodings<F, Src>(
@@ -138,7 +138,7 @@ unsafe impl poulpy_ckks::oep::CKKSPaCoCoeffEncodingImpl for OverrideBackend {
     {
         PACO_ENCODING_CALLS.fetch_add(1, Relaxed);
         with_marked_bytes(PACO_ENCODING_EXTRA.load(Relaxed), scratch, |scratch| {
-            crate::ckks_paco::paco_coeff_encodings_staged_host::<Self, F, Src>(
+            poulpy_ckks::encoding::paco_coeff_encodings_staged_host::<Self, F, Src>(
                 module,
                 context.base2k(),
                 ciphertext,

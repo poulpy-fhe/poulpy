@@ -272,7 +272,7 @@ fn generated_key_circuit<Rg: Ring, A: GGLWEInfos>(key_infos: &A, generated: Gene
             k,
             values.key(row, col_in, 0),
             values.noise(col_in, row),
-            values.gadget(col_in, row),
+            CircuitFactor::new(values.gadget(col_in, row)),
             (0..rank_out).map(|col| {
                 (
                     values.key(row, col_in, col + 1),

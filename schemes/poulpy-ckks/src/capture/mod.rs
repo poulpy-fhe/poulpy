@@ -1,18 +1,23 @@
 //! CKKS kernel adapters and metadata on the two core operand views.
-use poulpy_core::{capture::BaseOperand, layouts::IntPolyInfos};
+use std::ops::Deref;
+
+use poulpy_core::{
+    capture::{BaseOperand, Captured},
+    layouts::IntPolyInfos,
+};
 use poulpy_hal::layouts::{Backend, Module, ModulePlanCache, Ring, VecZnxBackendMut, VecZnxBackendRef};
-use poulpy_vhe::capture::Capturing;
+use poulpy_vhe::capture::{Capturing, ColumnEvent, report, report_constant};
 
 use crate::{
-    CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult as Result, SetCKKSInfos,
+    CKKSInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult as Result, SetCKKSInfos,
     api::CKKSEncodingScalar,
     layouts::{CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef},
     oep::{CKKSEncodingImpl, CKKSShapedRoundingImpl, CKKSShapedRoundingObserveImpl},
     shaping::ShapingProfile,
 };
 
-impl<T: std::ops::Deref<Target: crate::CKKSInfos>, B> crate::CKKSInfos for poulpy_core::capture::Captured<T, B> {}
-impl<T: std::ops::Deref<Target: crate::CKKSInfos>, B> crate::CKKSInfos for BaseOperand<T, B> {}
+impl<T: Deref<Target: CKKSInfos>, B> CKKSInfos for Captured<T, B> {}
+impl<T: Deref<Target: CKKSInfos>, B> CKKSInfos for BaseOperand<T, B> {}
 
 // SAFETY: the base kernel receives the original module and views.
 unsafe impl<B: Backend<ZnxWord = i64> + CKKSShapedRoundingObserveImpl<Rg> + 'static, Rg: Ring> CKKSShapedRoundingImpl<Rg>
@@ -26,7 +31,6 @@ unsafe impl<B: Backend<ZnxWord = i64> + CKKSShapedRoundingObserveImpl<Rg> + 'sta
         profile: &ShapingProfile<Rg>,
         lambda: usize,
     ) {
-        use poulpy_vhe::capture::{ColumnEvent, report, report_constant};
         let base = module.reinterpret::<B>();
         report_constant::<B, Rg>(base, lambda, profile.polynomial());
         if report::<B, Rg, _>(|tap| {

@@ -3,7 +3,7 @@ use poulpy_hal::{
     api::ScratchArenaTakeVecZnxBig,
     layouts::{
         MaxBase2k, Module, PrimeSet, Ring, RoundingWitness, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
-        VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, assert_rounding_witness, check_degree,
+        VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, check_degree,
         vec_znx_big_backend_ref_from_mut,
     },
     oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize},
@@ -89,17 +89,24 @@ pub(crate) fn idft_normalize_after_tail<RT: GpuRuntime, R: Ring>(
     witness: Option<RoundingWitness<'_, NTT4x30Gpu<RT>, R>>,
     scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) {
-    check_degree::<NTT4x30Gpu<RT>>(module.n(), a.n());
-    assert!(res.n() == a.n(), "vec_znx_idft_normalize: res.n() != a.n()");
-    if let Some(witness) = &witness {
-        assert_rounding_witness(witness, a.n(), a.size());
-        assert!(res_col < res.cols(), "vec_znx_idft_normalize: res_col out of range");
-    }
+    check_idft_normalize::<NTT4x30Gpu<RT>, R>(
+        module,
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        res_col,
+        a,
+        a_col,
+        a_base2k,
+        addend,
+        witness.as_ref(),
+        <NTT4x30Gpu<RT> as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_tmp_bytes,
+        <NTT4x30Gpu<RT> as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_carry_tmp_bytes,
+        scratch,
+    );
     let a = dft_column_mut(a, a_col).expect("vec_znx_idft_normalize: a holds no storage");
-    let addend = addend.and_then(|(addend, col)| {
-        assert!(addend.n() == a.n, "vec_znx_idft_normalize: addend.n() != a.n()");
-        column_ref(addend, col)
-    });
+    let addend = addend.and_then(|(addend, col)| column_ref(addend, col));
     match witness {
         None => {
             let Some(res) = column_mut(res, res_col) else { return };
