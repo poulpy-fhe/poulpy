@@ -331,8 +331,11 @@ impl Drop for QuantizationBlock {
     }
 }
 
-/// Integer conversion shared by ordinary plaintexts and private selector preflight.
-pub(super) fn quantize_coefficient<F: CKKSScalar>(x: F, log_delta: usize, k: usize) -> Option<i128> {
+/// Largest number of magnitude bits of the signed integer codec.
+pub(crate) const MAX_DECODE_BITS: usize = i128::BITS as usize - 1;
+
+/// Integer conversion shared by ordinary plaintexts, the checked encoder and private selector preflight.
+pub(crate) fn quantize_coefficient<F: CKKSScalar>(x: F, log_delta: usize, k: usize) -> Option<i128> {
     if k <= 63 {
         x.ckks_quantize_i64(log_delta).map(i128::from)
     } else {
@@ -437,8 +440,8 @@ where
     D: HostDataRef,
 {
     anyhow::ensure!(
-        log_delta + log_budget <= 127,
-        "CKKS host decoding supports at most 127 torus bits, got {}",
+        log_delta + log_budget <= MAX_DECODE_BITS,
+        "CKKS host decoding supports at most {MAX_DECODE_BITS} torus bits, got {}",
         log_delta + log_budget,
     );
     if log_delta + log_budget <= 63 {

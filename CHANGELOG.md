@@ -257,6 +257,7 @@
 
 ### `poulpy-hal`
 
+- `source::rounding_thresholds_host` generates reproducible rows of public thresholds for deterministic rounding. The rows provide no entropy.
 - `test_convolution`, `test_convolution_pairwise` and `test_convolution_sum` of the convolution suites also sweep the shapes on both sides of the SIMD kernels' gates, against the naive convolution from a dirty destination: operands of 32 and 33 limbs, offsets on either side of the last limb of the product, pairwise products of two columns and of one, sums of one to four one-limb terms over several limbs, sums of more than 16 terms, Galois reads and right operands of half the degree. The terms of a sum are pairwise distinct, on operands of three columns.
 
 ### `poulpy-core`
@@ -323,6 +324,8 @@
 - PaCo coefficient encoders validate the input before staging it. Backends can share `oep::validate_paco_input`. Host slot and masked-constant encoders report operand errors under the called method.
 - `impl_ckks_reference_full!(@evaluation $be, $ring)` selects every family but encryption, for a backend that supplies its own. `oep::validate_slots`, `oep::validate_coefficients` and `encoding::paco_beta_plaintext` are exported, hidden.
 - **Behaviour:** The raise with the first `CoeffsToSlots` factor now uses `glwe_keyswitch_dft_sum` and rounds once as before. Recompute `ckks_mod_up_first_factor_tmp_bytes` for the selected backend. A joint batch keeps up to 16 small ciphertexts and their transformed operands. A streaming backend reuses the raise buffer for a single group. A prepared first-factor key layout that differs from the reported layout now returns `InvalidOperand` before changing either ciphertext. The AVX2 and AVX-512 bootstrap parity suites also exercise two-limb digits.
+- `CKKSEncodingHostOps::ckks_encode_slots_checked_host_into`, with `ckks_encode_slots_checked_host_tmp_bytes`, checks all slots of a full-layout plaintext in scratch. On success each component has measured error at most `sqrt(R·ln(4n)/2) / Δ` at degree `n`, with `R = n/2` on the standard ring and `R = 2n - 1` on the conjugate-invariant ring. Changes within that tolerance can round away.
+  A passing nearest rounding gives the same bytes as `ckks_encode_all_slots_host_into`. Otherwise the encoder tries up to 64 fixed rounding sequences, skipping retries that exceed the available limbs. All can miss. Errors leave the plaintext unchanged. Allocations wider than 127 bits are supported with `log_delta <= 127` and representable coefficients.
 - **Breaking:** Replace `n16_d35_k685_p19_s2c_ffr_ci` with `n16_d35_k685_p19_s2c_ffr_ci_subring` and `n16_d20_k763_p22_s2c_ffr_factored` with `n16_d20_k763_p22_s2c_ffr_factored_subring`.
   Regenerate evaluation keys and recompile contexts for both presets.
 - `BootstrappingPlan::with_log_subring_gap` and `BootstrappingPreset::with_log_subring_gap` group return switches on full slots and project trace levels on factored replicated slots.

@@ -7,10 +7,11 @@ use crate::{
     api::{CKKSEncodingScalar, CKKSModuleInfos},
     ckks_ensure_operand,
     layouts::{
-        CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef,
-        CKKSEncodingBufferViewMut, slot_coeff_count,
+        CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, encoding_buffer_prefix,
+        slot_coeff_count,
     },
     oep::CKKSEncodingImpl,
+    slots_of_degree,
 };
 
 /// Plan-cache key of the encoding plans at precision `F` on ring `Rg`.
@@ -58,21 +59,15 @@ fn validate_transform(op: &'static str, max_n: usize, len: usize) -> Result<()> 
 
 /// Checks a slot encoder destination and returns its coefficient count.
 pub fn validate_slots<BE: Backend, Rg: Ring>(module: &Module<BE>, pt: &impl GLWEInfos, len: usize) -> Result<usize> {
-    validate_transform("ckks_encode_slots_into", 2 * module.ckks_max_slots::<Rg>(), len)?;
-    let count = slot_coeff_count::<Rg>(len);
-    validate_coefficients("ckks_encode_slots_into", module.max_n(), pt, count)?;
-    Ok(count)
+    validate_slot_encoding::<Rg>("ckks_encode_slots_into", module.max_n(), pt, len)
 }
 
-fn prefix<'a, BE: Backend + 'a, F>(
-    buf: &'a mut CKKSEncodingBufferBackendMut<'_, BE, F>,
-    len: usize,
-) -> CKKSEncodingBufferViewMut<'a, BE, F> {
-    let bytes = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
-    CKKSEncodingBufferViewMut::from_inner(CKKSEncodingBuffer::from_data(
-        BE::region_mut_ref(&mut buf.data, 0, bytes),
-        len,
-    ))
+/// The independent coefficients in a slot transform that exactly fills `pt`.
+pub(crate) fn validate_slot_encoding<Rg: Ring>(op: &'static str, max_n: usize, pt: &impl GLWEInfos, len: usize) -> Result<usize> {
+    validate_transform(op, 2 * slots_of_degree::<Rg>(max_n), len)?;
+    let count = slot_coeff_count::<Rg>(len);
+    validate_coefficients(op, max_n, pt, count)?;
+    Ok(count)
 }
 
 pub(crate) fn ckks_encode_slots_into_derived<BE, F, P, C, Rg: Ring>(module: &Module<BE>, pt: &mut P, slots: &mut C) -> Result<()>
@@ -89,7 +84,7 @@ where
         BE::copy_view_to_host(&slots.to_backend_ref().data, bytes);
     }
     let result = BE::ckks_encoding_buffer_slots_to_coeffs_assign(module, slots).and_then(|()| {
-        BE::ckks_materialize_coeffs_into(module, pt, &prefix(&mut slots.to_backend_mut(), count))
+        BE::ckks_materialize_coeffs_into(module, pt, &encoding_buffer_prefix(&mut slots.to_backend_mut(), count))
             .map_err(|e| e.at_operand_call("ckks_encode_coeffs_into", "ckks_encode_slots_into"))
     });
     if let Some(mut bytes) = saved {
@@ -110,10 +105,8 @@ where
     P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     C: CKKSEncodingBufferToBackendMut<BE, F>,
 {
-    validate_transform("ckks_decode_slots_into", 2 * module.ckks_max_slots::<Rg>(), slots.len())?;
-    let count = slot_coeff_count::<Rg>(slots.len());
-    validate_coefficients("ckks_decode_slots_into", module.max_n(), pt, count)?;
-    BE::ckks_decode_coeffs_into(module, pt, &mut prefix(&mut slots.to_backend_mut(), count))?;
+    let count = validate_slot_encoding::<Rg>("ckks_decode_slots_into", module.max_n(), pt, slots.len())?;
+    BE::ckks_decode_coeffs_into(module, pt, &mut encoding_buffer_prefix(&mut slots.to_backend_mut(), count))?;
     BE::ckks_encoding_buffer_coeffs_to_slots_assign(module, slots)
 }
 

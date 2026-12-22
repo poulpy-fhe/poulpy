@@ -572,6 +572,7 @@ macro_rules! ckks_backend_test_suite {
                 encode_host_constants_fewest_limbs,
                 $crate::test_suite::encoding::test_encode_host_constants_fewest_limbs
             );
+            run_ring_test_result!(checked_encoding, $crate::test_suite::encoding::test_checked_encoding);
             run_test!(
                 slots_kind_composition,
                 $crate::test_suite::slots_kind::test_slots_kind_composition

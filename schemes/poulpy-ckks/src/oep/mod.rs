@@ -87,6 +87,7 @@ pub use conjugate::CKKSConjugateImpl;
 pub use conjugate::impl_ckks_conjugate_reference_full;
 pub use copy::CKKSCopyImpl;
 pub use copy::impl_ckks_copy_reference_full;
+pub(crate) use derived::encoding::validate_slot_encoding;
 #[doc(hidden)]
 pub use derived::encoding::{validate_coefficients, validate_slots, with_encoding_plans};
 #[doc(hidden)]
