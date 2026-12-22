@@ -27,7 +27,7 @@ use poulpy_vhe::{
 };
 
 use super::*;
-use crate::{tests::refusal, tfhe};
+use crate::{BinFheTracing, CoreTracing, tests::refusal};
 
 const N: usize = 16;
 const DIM: usize = 4;
@@ -206,7 +206,7 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
     let tr = Module::<Tracer>::new(N as u64);
     let mut raw = BlindRotationKey::<AlignedBuf, CGGI, i64>::alloc(&tr, &rotation_layout());
     raw.set_distribution(distribution);
-    rotation_rows(&mut raw, |a| declare_vec_znx(&tr, Role::Key, Holder::Public, RADIX, a, 0..2));
+    rotation_rows(&mut raw, |a| tr.declare_vec_znx(Role::Key, Holder::Public, RADIX, a, 0..2));
     let mut table = Lut::alloc(
         &tr,
         &LookUpTableLayout {
@@ -218,8 +218,7 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
     );
     table.set_rotation_direction(direction);
     for poly in table.polynomials_mut() {
-        declare_vec_znx(
-            &tr,
+        tr.declare_vec_znx(
             Role::Constant,
             Holder::Public,
             RADIX,
@@ -240,25 +239,12 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
         k_aux: 8usize.into(),
     });
     let inputs = if extracted {
-        declare_vec_znx(
-            &tr,
-            Role::Input,
-            Holder::Public,
-            RADIX,
-            &mut vec_znx_backend_mut::<Tracer, _>(packed.data_mut()),
-            0..2,
-        );
-        crate::declare_mat_znx(
-            &tr,
-            Role::Key,
-            Holder::Public,
-            RADIX,
-            GGLWEToBackendMut::<Tracer>::to_backend_mut(&mut ks).data_mut(),
-        );
+        tr.declare_glwe(Role::Input, Holder::Public, &mut packed);
+        tr.declare_gglwe(Role::Key, Holder::Public, &mut ks);
         Vec::from(extract(&tr, &packed, &ks, |acc, i, out| sample_extract(&tr, acc, i, out)))
     } else {
         let mut input = public_lwe(&tr, &source, &[]);
-        tfhe::public_input(&tr, &mut input);
+        tr.declare_public_lwe(&mut input);
         vec![input]
     };
     let br = prepare(&tr, &raw);
@@ -278,15 +264,15 @@ fn bootstrap(direction: Direction, distribution: Distribution, extracted: bool, 
             let run = || rotate(&tr, input, &table, &br);
             let acc = if extension_factor > 1 {
                 let public = public_lwe(&tr, &source, &fine);
-                tfhe::with_public_route(&tr, &public, &table, run)
+                tr.with_public_route(&public, &table, run)
             } else {
                 run()
             };
-            output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(acc.data()), RADIX, 0..2)
+            Output::glwe(&acc)
         })
         .collect::<Vec<_>>();
     assert!(crate::backend::state(&tr).rotations.is_none());
-    let traced = crate::end_chain(&tr, &outputs);
+    let traced = tr.end_chain(&outputs);
     let m = Module::<BE>::new(N as u64);
     let mut bindings = ChainBindings::alloc(&traced.chain);
     let mut next = operand_cursor(&traced);
@@ -552,13 +538,12 @@ mod circuit {
     fn bootstrap_then_complement_byte() {
         let tr = Module::<Tracer>::new(N as u64);
         let mut raw = raw_key(&tr);
-        rows(&mut raw, |a| declare_vec_znx(&tr, Role::Key, Holder::Public, RADIX, a, 0..2));
+        rows(&mut raw, |a| tr.declare_vec_znx(Role::Key, Holder::Public, RADIX, a, 0..2));
         let source = lwe_layout(DIM);
         let mut input = public_lwe(&tr, &source, &[]);
-        tfhe::public_input(&tr, &mut input);
+        tr.declare_public_lwe(&mut input);
         let out = evaluate(&tr, &prepare(&tr, &raw), &input);
-        let result = GLWEToBackendRef::<Tracer>::to_backend_ref(&out);
-        let traced = crate::end_chain(&tr, &[output_vec_znx(result.data(), RADIX, 0..2)]);
+        let traced = tr.end_chain(&[Output::glwe(&out)]);
         let m = Module::<BE>::new(N as u64);
         let mut bindings = ChainBindings::alloc(&traced.chain);
         let mut next = operand_cursor(&traced);
@@ -645,8 +630,7 @@ fn compressed_rows_share_a_private_key_and_public_seed_schedule() {
     let tr = Module::<Tracer>::new(N as u64);
     let mut lwe: LWESecret<AlignedBuf, i64> = tr.lwe_secret_alloc(DIM.into());
     *lwe.dist_mut() = Distribution::BinaryBlock(2);
-    crate::declare_scalar_znx(
-        &tr,
+    tr.declare_scalar_znx(
         Role::Plaintext,
         Holder::Private {
             k: RADIX,
@@ -658,7 +642,7 @@ fn compressed_rows_share_a_private_key_and_public_seed_schedule() {
     );
     let keys = generate(&tr, &layout, &lwe);
     let body = keys.keys()[0].at(0, 0);
-    let traced = crate::end_chain(&tr, &[output_vec_znx(body.data(), RADIX, 0..1)]);
+    let traced = tr.end_chain(&[Output::vec_znx(body.data(), RADIX, 0..1)]);
     let (block, value) = traced.locations[0];
     let ByRing::Standard(circuit) = traced.chain.circuit(block) else {
         unreachable!()
@@ -834,11 +818,11 @@ fn test_lwe_columns_below_the_ring_degree() {
         let tr = Module::<Tracer>::new(N as u64);
         let mut lwe: Lwe = tr.lwe_alloc_from_infos(&lwe_layout(dim));
         if padded {
-            tfhe::public_input(&tr, &mut lwe);
+            tr.declare_public_lwe(&mut lwe);
         } else {
             let declare = |column: &mut VecZnx<AlignedBuf, i64>| {
                 let view = &mut vec_znx_backend_mut::<Tracer, Standard>(column);
-                declare_vec_znx(&tr, Role::Input, Holder::Public, RADIX, view, 0..1);
+                tr.declare_vec_znx(Role::Input, Holder::Public, RADIX, view, 0..1);
             };
             declare(lwe.body_mut());
             declare(lwe.mask_mut());
@@ -849,24 +833,20 @@ fn test_lwe_columns_below_the_ring_degree() {
             k: 16usize.into(),
             rank: 1usize.into(),
         });
-        let view = &mut vec_znx_backend_mut::<Tracer, _>(ct.data_mut());
-        declare_vec_znx(&tr, Role::Input, Holder::Public, RADIX, view, 0..2);
+        tr.declare_glwe(Role::Input, Holder::Public, &mut ct);
         let mut ks = tr.lwe_switching_key_alloc_from_infos(&LWESwitchingKeyLayout {
             n: N.into(),
             base2k: RADIX.into(),
             dnum: 2usize.into(),
             k_aux: 8usize.into(),
         });
-        let mut view = GGLWEToBackendMut::<Tracer>::to_backend_mut(&mut ks);
-        crate::declare_mat_znx(&tr, Role::Key, Holder::Public, RADIX, view.data_mut());
-        drop(view);
+        tr.declare_gglwe(Role::Key, Holder::Public, &mut ks);
         if let Some(message) = refused {
             assert_eq!(refusal(|| converted(&tr, route, &lwe, &ct, &ks)), message, "{dim} {route:?}");
             continue;
         }
         let res = converted(&tr, route, &lwe, &ct, &ks);
-        let output = output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(res.data()), RADIX, 0..2);
-        let traced = crate::end_chain(&tr, &[output]);
+        let traced = tr.end_chain(&[Output::glwe(&res)]);
 
         let m = Module::<BE>::new(N as u64);
         let mut source = m.source([17; 32]);
@@ -935,10 +915,10 @@ mod allocation_probe {
     fn test_switch_replay_allocations() {
         let t = Module::<Tracer>::new(N as u64);
         let mut lwe = t.lwe_alloc_from_infos(&lwe_layout(DIM));
-        tfhe::public_input(&t, &mut lwe);
+        t.declare_public_lwe(&mut lwe);
         let columns = [lwe.body(), lwe.mask()].map(|c| crate::limbs::kept_column(c, 0));
         crate::backend::state(&t).switch(N, 2 * N, DIM, RADIX, 1, columns).unwrap();
-        let (traced, plan) = crate::end_with_replay::<Standard>(&t, &[]);
+        let (traced, plan) = t.end_with_replay::<Standard>(&[]);
         let m = Module::<BE>::new(N as u64);
         let input = m.lwe_alloc_from_infos(&lwe_layout(DIM));
         let mut trace = plan.prepare(&traced.circuit, Rounding::Values, &[]).unwrap().allocate(&m);

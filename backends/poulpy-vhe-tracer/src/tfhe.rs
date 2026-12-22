@@ -2,7 +2,7 @@
 //! of labels and resolves each label to a switched coefficient before any
 //! arithmetic. Extended tables use a verifier-known route constrained to the same digits.
 //!
-//! Declare public body and mask columns with [`public_input`] or pass the
+//! Declare public body and mask columns with [`BinFheTracing::declare_public_lwe`] or pass the
 //! LWE written by a traced key switch. Declare the key rows and LUT, use
 //! the ordinary key factory and call the ordinary blind rotation for a single polynomial.
 //! Single-polynomial execution keeps both centered digits. Extended execution checks the public route directly.
@@ -109,25 +109,63 @@ unsafe impl BlindRotationModSwitchImpl for Tracer {
     }
 }
 
-/// Trace an extended rotation using the verifier's numeric input and public table metadata.
-/// The body must execute the rotation with the corresponding symbolic input. The circuit
-/// checks every chosen digit against that input, including zero and wraparound cases.
-pub fn with_public_route<T>(
-    module: &Module<Tracer>,
-    input: &LWE<AlignedBuf, i64>,
-    table: &LookupTable<AlignedBuf, i64>,
-    run: impl FnOnce() -> T,
-) -> T {
-    struct Restore<'a>(&'a Module<Tracer>, Option<Vec<i64>>);
-    impl Drop for Restore<'_> {
-        fn drop(&mut self) {
-            restore_state(self.0).route = self.1.take();
-        }
+/// The operands of a traced binary FHE run that the verifier holds as LWE ciphertexts.
+pub trait BinFheTracing {
+    /// Declares the body and the mask of `lwe` two public input columns of the ring degree, padded with zeros.
+    ///
+    /// # Panics
+    ///
+    /// If the dimension of `lwe` exceeds the ring degree.
+    fn declare_public_lwe(&self, lwe: &mut LWE<AlignedBuf, i64>);
+
+    /// Traces an extended rotation using the verifier's numeric `input` and the public metadata of `table`. `run`
+    /// executes the rotation on the corresponding symbolic input. The circuit checks every chosen digit against that
+    /// input, including zero and wraparound cases.
+    fn with_public_route<T>(
+        &self,
+        input: &LWE<AlignedBuf, i64>,
+        table: &LookupTable<AlignedBuf, i64>,
+        run: impl FnOnce() -> T,
+    ) -> T;
+}
+
+impl BinFheTracing for Module<Tracer> {
+    fn declare_public_lwe(&self, lwe: &mut LWE<AlignedBuf, i64>) {
+        let n = self.n();
+        assert!(lwe.n().as_usize() <= n);
+        let mut s = state(self);
+        let inputs = s.operand::<Standard>(
+            CircuitOperandRole::Input,
+            Holder::Public,
+            CircuitValueLayout {
+                n,
+                base2k: lwe.base2k().as_usize(),
+                size: lwe.size(),
+            },
+            2,
+        );
+        s.padded.extend([(inputs[0], 1), (inputs[1], lwe.n().as_usize())]);
+        limbs::write(&mut s, lwe.body_mut(), 0, Some(inputs[0]));
+        limbs::write(&mut s, lwe.mask_mut(), 0, Some(inputs[1]));
     }
-    let mut route = vec![0; input.n().as_usize() + 1];
-    blind_rotation_mod_switch_reference(module, 2 * table.domain_size(), table.rotation_direction(), &mut route, input);
-    let _guard = Restore(module, state(module).route.replace(route));
-    run()
+
+    fn with_public_route<T>(
+        &self,
+        input: &LWE<AlignedBuf, i64>,
+        table: &LookupTable<AlignedBuf, i64>,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        struct Restore<'a>(&'a Module<Tracer>, Option<Vec<i64>>);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                restore_state(self.0).route = self.1.take();
+            }
+        }
+        let mut route = vec![0; input.n().as_usize() + 1];
+        blind_rotation_mod_switch_reference(self, 2 * table.domain_size(), table.rotation_direction(), &mut route, input);
+        let _guard = Restore(self, state(self).route.replace(route));
+        run()
+    }
 }
 
 struct Scope<'a>(&'a Module<Tracer>, Option<Rotations>, bool);
@@ -208,26 +246,6 @@ pub(crate) fn rotate(s: &mut State, label: i64, mut words: Vec<usize>, action: A
         };
     }
     words
-}
-
-/// Declare two zero-padded public LWE columns for a public computation.
-pub fn public_input(module: &Module<Tracer>, lwe: &mut LWE<AlignedBuf, i64>) {
-    let n = module.n();
-    assert!(lwe.n().as_usize() <= n);
-    let mut s = state(module);
-    let inputs = s.operand::<Standard>(
-        CircuitOperandRole::Input,
-        Holder::Public,
-        CircuitValueLayout {
-            n,
-            base2k: lwe.base2k().as_usize(),
-            size: lwe.size(),
-        },
-        2,
-    );
-    s.padded.extend([(inputs[0], 1), (inputs[1], lwe.n().as_usize())]);
-    limbs::write(&mut s, lwe.body_mut(), 0, Some(inputs[0]));
-    limbs::write(&mut s, lwe.mask_mut(), 0, Some(inputs[1]));
 }
 
 #[cfg(test)]

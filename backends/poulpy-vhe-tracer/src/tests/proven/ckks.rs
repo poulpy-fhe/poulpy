@@ -460,13 +460,11 @@ macro_rules! check_program {
         let tracer = <Tracer as HalModuleImpl>::new(n as u64);
         let mut inputs = traced_inputs::<$ring>(&tracer, [$degree, $rhs], base2k, k);
         $(let $keys = self::$keys(&tracer, base2k, k, |role, holder, row| {
-            declare_vec_znx::<$key_ring>(&tracer, role, holder, base2k, row, 0..row.cols());
+            tracer.declare_vec_znx::<$key_ring>(role, holder, base2k, row, 0..row.cols());
         });)?
         let outputs = run_program!($program, Tracer, $ring, &tracer, &inputs[0], &inputs[1] $(, &$keys)?);
-        let outputs = outputs.iter().map(|ct| {
-            output_vec_znx(&vec_znx_backend_ref::<Tracer, $ring>(ct.data()), base2k, 0..ct.data().cols())
-        }).collect::<Vec<_>>();
-        let traced = crate::end_chain(&tracer, &outputs);
+        let outputs = outputs.iter().map(Output::glwe::<$ring, _>).collect::<Vec<_>>();
+        let traced = tracer.end_chain(&outputs);
         let mut source = tracer.source([12; 32]);
         for ct in &mut inputs {
             fill_input(ct, base2k, k, &mut source);
@@ -616,7 +614,7 @@ fn fresh_encryption_is_refused_immediately() {
         Ok(ct)
     }
     let t = Module::<Tracer>::new(16);
-    let raw = secret::<Standard>(&t, 8, 15, |role, holder, row| declare_vec_znx(&t, role, holder, 8, row, 0..1));
+    let raw = secret::<Standard>(&t, 8, 15, |role, holder, row| t.declare_vec_znx(role, holder, 8, row, 0..1));
     let err = encrypt(&t, &raw).err().expect("encryption must fail before finalization");
     assert!(err.to_string().contains("uniform mask"), "{err}");
     let mut random = t.source([1; 32]);
@@ -1226,10 +1224,7 @@ fn public_paco_branch_plaintexts() {
     let tracer = Module::<Tracer>::new(16);
     let mut input = traced_input::<Standard>(&tracer, 16, 8, 16);
     let output = consume_first_beta(&tracer, &input);
-    let traced = crate::end_chain(
-        &tracer,
-        &[output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&output), 8, 0..1)],
-    );
+    let traced = tracer.end_chain(&[Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&output), 8, 0..1)]);
     let beta_count = traced
         .operands
         .iter()
@@ -1321,10 +1316,7 @@ fn symbolic_encoding_boundaries() {
         m.ckks_encode_coeffs_with_role(&mut pt, &values, role).unwrap();
         m.ckks_encode_slots_with_role(&mut pt, &mut values, role).unwrap();
     }
-    let trace = crate::end_chain(
-        &m,
-        &[output_vec_znx(&vec_znx_backend_ref::<Tracer, Standard>(pt.data()), 8, 0..1)],
-    );
+    let trace = m.end_chain(&[Output::glwe(&pt)]);
     let events = trace.replay.plans[0].events.iter().map(|e| e.kind).collect::<Vec<_>>();
     use EncodedRole::{Constant, Plaintext};
     assert_eq!(

@@ -19,7 +19,7 @@ use poulpy_hal::{
 };
 use poulpy_vhe::CircuitOperandRole;
 
-use super::tracer::{Holder, Tracer, declare_vec_znx};
+use crate::{CoreTracing, Holder, Tracer};
 
 pub(super) type Cipher<R> = CKKSCiphertext<AlignedBuf, i64, R>;
 
@@ -154,8 +154,6 @@ pub(super) fn traced_input<R: Ring>(tracer: &Module<Tracer>, n: usize, radix: us
         rank: 1usize.into(),
     };
     let mut input = tracer.ckks_ciphertext_alloc_from_glwe_infos(&layout);
-    let mut data = vec_znx_backend_mut::<Tracer, R>(input.data_mut());
-    let cols = data.cols();
-    declare_vec_znx(tracer, CircuitOperandRole::Input, Holder::Public, radix, &mut data, 0..cols);
+    tracer.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut input);
     input
 }

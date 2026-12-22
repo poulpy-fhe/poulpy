@@ -10,10 +10,9 @@ use poulpy_core::{
     GetDistributionMut,
     api::{GGLWEPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
-        GGLWE, GGLWEAlloc, GGLWEInfos, GGLWELayout, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey,
-        GLWEAutomorphismKeyAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecret,
-        GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWETensorKey,
-        GLWETensorKeyAlloc, TorusPrecision,
+        GGLWE, GGLWEAlloc, GGLWEInfos, GGLWELayout, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWELayout,
+        GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecret, GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKey,
+        GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWETensorKey, GLWETensorKeyAlloc, TorusPrecision,
         prepared::{GGLWEPrepared, GLWESecretPrepared},
     },
     vhe::{
@@ -28,9 +27,9 @@ use poulpy_hal::{
         VecZnxDftZero, VecZnxZero,
     },
     layouts::{
-        ConjugateInvariant, MatZnx, MatZnxToBackendMut, Module, Ring, ScalarZnx, ScalarZnxToBackendMut, ScratchOwned, Standard,
-        VecZnx, VecZnxBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxOwned, VecZnxToBackendMut,
-        VecZnxToBackendRef, ZnxView, vec_znx_backend_mut, vec_znx_backend_ref,
+        ConjugateInvariant, Module, Ring, ScalarZnx, ScalarZnxToBackendMut, ScratchOwned, Standard, VecZnxBackendRef,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxOwned, VecZnxToBackendMut, VecZnxToBackendRef, ZnxView,
+        vec_znx_backend_mut, vec_znx_backend_ref,
     },
     oep::{HalModuleImpl, HalVecZnxImpl},
     prng::PRNGId,
@@ -44,10 +43,7 @@ use poulpy_vhe::{
     },
 };
 
-use crate::{
-    Holder, Output, Traced, Tracer, begin, declare_mat_znx, declare_scalar_znx, declare_vec_znx, end, output_mat_znx,
-    output_vec_znx, state::State,
-};
+use crate::{CoreTracing, Holder, Output, Traced, Tracer, Tracing, state::State};
 
 mod proven;
 
@@ -220,9 +216,8 @@ fn traced_encryption_as(
     // The anchored secret is an input to the run.
     let mut sk: GLWESecret<AlignedBuf, i64, Rg> = module.glwe_secret_alloc_from_infos(glwe_infos);
     *GetDistributionMut::dist_mut(&mut sk) = Distribution::TernaryFixed(n / 2);
-    begin(module);
-    declare_scalar_znx(
-        module,
+    module.begin();
+    module.declare_scalar_znx(
         CircuitOperandRole::Secret,
         Holder::Anchored,
         base2k,
@@ -240,25 +235,11 @@ fn traced_encryption_as(
         },
         None => Holder::Public,
     };
-    declare_vec_znx(
-        module,
-        CircuitOperandRole::Plaintext,
-        holder,
-        base2k,
-        &mut <VecZnx<AlignedBuf, i64, Rg> as VecZnxToBackendMut<Tracer, Rg>>::to_backend_mut(pt.data_mut()),
-        0..1,
-    );
+    module.declare_glwe(CircuitOperandRole::Plaintext, holder, &mut pt);
 
     let mut ct: GLWE<AlignedBuf, i64, Rg> = module.glwe_alloc_from_infos(glwe_infos);
     encrypt(&mut ct, &pt, &sk_prepared);
-    end(
-        module,
-        &[output_vec_znx(
-            &<VecZnx<AlignedBuf, i64, Rg> as VecZnxToBackendRef<Tracer, Rg>>::to_backend_ref(ct.data()),
-            base2k,
-            0..rank + 1,
-        )],
-    )
+    module.end(&[Output::glwe(&ct)])
 }
 
 /// The reference secret-key encryption on symbols matches the handwritten circuit at ranks 1 through 3,
@@ -366,25 +347,13 @@ pub(crate) fn traced_key_switch(
 ) -> Traced<Standard> {
     type Rg = Standard;
     let view: GGLWELayout = key_infos.gglwe_layout().at_k_digit(*read).unwrap();
-    begin(module);
+    module.begin();
     let mut a: GLWE<AlignedBuf, i64, Rg> = module.glwe_alloc_from_infos(a_infos);
-    declare_vec_znx(
-        module,
-        CircuitOperandRole::Input,
-        Holder::Public,
-        a_infos.base2k.into(),
-        &mut <VecZnx<AlignedBuf, i64, Rg> as VecZnxToBackendMut<Tracer, Rg>>::to_backend_mut(a.data_mut()),
-        0..usize::from(a_infos.rank) + 1,
-    );
+    module.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut a);
     a.set_canonical(true);
     let mut key: GGLWE<AlignedBuf, i64, Rg> = module.gglwe_alloc_from_infos(key_infos);
-    declare_mat_znx(
-        module,
-        CircuitOperandRole::Key,
-        if *key_anchored { Holder::Anchored } else { Holder::Public },
-        key_infos.base2k.into(),
-        &mut <MatZnx<AlignedBuf, i64, Rg> as MatZnxToBackendMut<Tracer, Rg>>::to_backend_mut(key.data_mut()),
-    );
+    let holder: Holder = if *key_anchored { Holder::Anchored } else { Holder::Public };
+    module.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
     let mut key_prepared: GGLWEPrepared<AlignedBuf, Tracer, Rg> = module.gglwe_prepared_alloc_from_infos(key_infos);
     let mut scratch: ScratchOwned<Tracer> =
         ScratchOwned::alloc(GGLWEPreparedFactory::<Tracer, Rg>::gglwe_prepare_tmp_bytes(module, key_infos));
@@ -400,14 +369,7 @@ pub(crate) fn traced_key_switch(
         &key_prepared.with_k_digit(*read).unwrap(),
         &mut scratch.borrow(),
     );
-    end(
-        module,
-        &[output_vec_znx(
-            &<VecZnx<AlignedBuf, i64, Rg> as VecZnxToBackendRef<Tracer, Rg>>::to_backend_ref(res.data()),
-            res_infos.base2k.into(),
-            0..usize::from(res_infos.rank) + 1,
-        )],
-    )
+    module.end(&[Output::glwe(&res)])
 }
 
 /// The reference key switch, run on symbols, renders the circuit written by hand for it, on every layout of
@@ -430,7 +392,7 @@ fn the_traced_key_switch_is_the_written_circuit() {
 #[test]
 fn zero_overwrites_arbitrary_scratch_without_reading_handles() {
     let module = Module::<Tracer>::new(16);
-    begin(&module);
+    module.begin();
     let mut scratch = ScratchOwned::<Tracer>::alloc(module.vec_znx_bytes_of(16, 1, 2).max(module.vec_znx_dft_bytes_of(16, 1, 2)));
     scratch.data.fill(0xa5);
     let (mut value, _) = scratch.borrow().take_vec_znx_scratch::<Standard>(16, 1, 2);
@@ -478,7 +440,7 @@ fn test_replay_event_ring() {
         None,
         None,
     );
-    crate::end_with_replay::<Standard>(&t, &[]);
+    t.end_with_replay::<Standard>(&[]);
 }
 
 #[test]
@@ -517,7 +479,7 @@ fn copy_coeffs(t: &Module<Tracer>, res: &mut VecZnxOwned<i64>, res_at: usize, a:
 fn declared(t: &Module<Tracer>, n: usize) -> VecZnxOwned<i64> {
     let mut column: VecZnxOwned<i64> = t.vec_znx_alloc(n, 1, 2);
     let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut column);
-    declare_vec_znx(t, CircuitOperandRole::Input, Holder::Public, 8, view, 0..1);
+    t.declare_vec_znx(CircuitOperandRole::Input, Holder::Public, 8, view, 0..1);
     column
 }
 
@@ -539,7 +501,7 @@ fn test_window_copy_refusals() {
         ((1, 0), (0, 16, 1), written),
         ((1, 0), (16, 16, 0), written),
     ] {
-        begin(&t);
+        t.begin();
         let a = declared(&t, n_a);
         let mut res = if n_held == 0 { zero(n_res) } else { declared(&t, n_held) };
         let before = res.raw().to_vec();
@@ -547,7 +509,7 @@ fn test_window_copy_refusals() {
         assert_eq!(res.raw(), before, "a refused copy writes nothing");
     }
 
-    begin(&t);
+    t.begin();
     let (short, mut embedded) = (declared(&t, 8), zero(16));
     let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut embedded);
     Tracer::vec_znx_add_assign(&t, view, 0, &vec_znx_backend_ref::<Tracer, Standard>(&short), 0);
@@ -559,7 +521,7 @@ fn test_window_copy_refusals() {
 #[test]
 fn test_window_copies() {
     let t = Module::<Tracer>::new(16);
-    begin(&t);
+    t.begin();
     let zero = |n: usize| -> VecZnxOwned<i64> { t.vec_znx_alloc(n, 1, 2) };
     let (long, constant) = (declared(&t, 16), declared(&t, 1));
     let (mut padded, mut tail, mut prefix) = (zero(16), zero(8), zero(8));
@@ -577,7 +539,7 @@ fn test_window_copies() {
         negate(&vec_znx_backend_ref::<Tracer, Standard>(&prefix)),
         "a kernel reads the first coefficients of a longer column: only a copy or a blind rotation takes them"
     );
-    begin(&t);
+    t.begin();
     assert_eq!(
         negate(&vec_znx_backend_ref::<Tracer, Standard>(&long).window_coeffs(0, 8)),
         "the tracer takes a window of coefficients in a copy only"
@@ -590,7 +552,7 @@ fn test_begin_drops_a_refused_run() {
     let t = Module::<Tracer>::new(16);
     let mut scratch = ScratchOwned::<Tracer>::alloc(0);
     for base2k in [9, 8] {
-        begin(&t);
+        t.begin();
         let (a, mut res): (_, VecZnxOwned<i64>) = (declared(&t, 16), t.vec_znx_alloc(16, 1, 2));
         let a = vec_znx_backend_ref::<Tracer, Standard>(&a);
         let view = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut res);
@@ -598,12 +560,12 @@ fn test_begin_drops_a_refused_run() {
         if base2k == 9 {
             let message = "a normalization reads a value of several limbs at another radix width than its own";
             assert_eq!(refusal(normalize), message);
-            assert_eq!(refusal(|| end::<Standard>(&t, &[])), "a traced run panicked");
+            assert_eq!(refusal(|| t.end::<Standard>(&[])), "a traced run panicked");
             continue;
         }
         normalize();
-        let output = output_vec_znx(&vec_znx_backend_ref::<Tracer, Standard>(&res), 8, 0..1);
-        assert_eq!(end::<Standard>(&t, &[output]).circuit.nodes().len(), 1);
+        let output = Output::vec_znx(&vec_znx_backend_ref::<Tracer, Standard>(&res), 8, 0..1);
+        assert_eq!(t.end::<Standard>(&[output]).circuit.nodes().len(), 1);
     }
 }
 
@@ -654,11 +616,6 @@ pub(crate) fn written_key_generation(generated: GeneratedKey, key_infos: &GGLWEL
     }
 }
 
-/// The key `key` as the output operand of a traced run.
-fn key_output<K: GGLWEToBackendRef<Tracer, Standard>>(key: &K, base2k: usize) -> Output {
-    output_mat_znx(key.to_backend_ref().data(), base2k)
-}
-
 /// The circuit of the reference generation of the key `generated` of layout `key_infos` under secret keys, traced:
 /// its secret keys are anchored, the one a switching key switches from first, and its output is the key as it is
 /// stored.
@@ -693,10 +650,9 @@ pub(crate) fn traced_key_generation_at(
         sk
     };
     let (mut sk_in, mut sk_out) = (secret(rank_in, 1), secret(rank_out, 2));
-    begin(module);
+    module.begin();
     let declare = |sk: &mut GLWESecret<AlignedBuf, i64, Rg>, rank: usize| {
-        declare_scalar_znx(
-            module,
+        module.declare_scalar_znx(
             CircuitOperandRole::Secret,
             Holder::Anchored,
             base2k,
@@ -716,7 +672,7 @@ pub(crate) fn traced_key_generation_at(
                 GLWESwitchingKeyEncryptSk::<Tracer, Rg>::glwe_switching_key_encrypt_sk_tmp_bytes(module, key_infos),
             );
             module.glwe_switching_key_encrypt_sk(&mut key, &sk_in, &sk_out, source_xe, source_xa, &mut scratch.borrow());
-            key_output(&key, base2k)
+            Output::gglwe(&key)
         }
         GeneratedKey::Automorphism(p) => {
             let mut key: GLWEAutomorphismKey<AlignedBuf, i64, Rg> = module.glwe_automorphism_key_alloc_from_infos(key_infos);
@@ -724,7 +680,7 @@ pub(crate) fn traced_key_generation_at(
                 GLWEAutomorphismKeyEncryptSk::<Tracer, Rg>::glwe_automorphism_key_encrypt_sk_tmp_bytes(module, key_infos),
             );
             module.glwe_automorphism_key_encrypt_sk(&mut key, p, &sk_out, source_xe, source_xa, &mut scratch.borrow());
-            key_output(&key, base2k)
+            Output::gglwe(&key)
         }
         GeneratedKey::Tensor => {
             let mut key: GLWETensorKey<AlignedBuf, i64, Rg> = module.glwe_tensor_key_alloc_from_infos(key_infos);
@@ -732,10 +688,10 @@ pub(crate) fn traced_key_generation_at(
                 GLWETensorKeyEncryptSk::<Tracer, Rg>::glwe_tensor_key_encrypt_sk_tmp_bytes(module, key_infos),
             );
             module.glwe_tensor_key_encrypt_sk(&mut key, &sk_out, source_xe, source_xa, &mut scratch.borrow());
-            key_output(&key, base2k)
+            Output::gglwe(&key)
         }
     };
-    end(module, &[output])
+    module.end(&[output])
 }
 
 /// The reference generations of a switching key, of an automorphism key and of a tensor key under secret keys, run

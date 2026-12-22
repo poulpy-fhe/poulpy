@@ -228,7 +228,7 @@ impl Program {
         for (index, Column { data, base2k, .. }) in self.pool.columns.iter_mut().enumerate() {
             let (role, holder) = match (index, self.secret) {
                 (PADDED, _) => {
-                    // `tfhe::public_input` of one column, whatever the features.
+                    // `BinFheTracing::declare_public_lwe` of one column, whatever the features.
                     let layout = CircuitValueLayout {
                         n: N,
                         base2k: *base2k,
@@ -245,7 +245,7 @@ impl Program {
                 _ => (CircuitOperandRole::Input, Holder::Public),
             };
             let view = &mut vec_znx_backend_mut::<Tracer, Standard>(data);
-            declare_vec_znx(t, role, holder, *base2k, view, 0..1);
+            t.declare_vec_znx(role, holder, *base2k, view, 0..1);
         }
         declare_shared(t, &mut self.pool);
         self.pool.columns.len() + 2
@@ -288,7 +288,7 @@ fn test_random_operand_programs() {
         let program = Program::new(&m, &mut choices(STEPS));
         let mut steps: Vec<usize> = (0..STEPS).collect();
         let run = |steps: &[usize], at: &mut usize| {
-            begin(&t);
+            t.begin();
             let mut program: Program = program.clone();
             let declared: usize = program.declare(&t);
             program.run(&t, choices, steps, at);
@@ -298,7 +298,7 @@ fn test_random_operand_programs() {
             let mut at: usize = 0;
             let traced = catch_unwind(AssertUnwindSafe(|| {
                 let (outputs, declared) = run(&steps, &mut at);
-                (tracer::end_chain(&t, &outputs), declared)
+                (t.end_chain(&outputs), declared)
             }));
             match traced {
                 Ok(traced) => break traced,
@@ -314,7 +314,7 @@ fn test_random_operand_programs() {
         kept += steps.len();
         if trace.chain.blocks().len() == 1 {
             let (outputs, _) = run(&steps, &mut 0);
-            let (traced, plan) = tracer::end_with_replay::<Standard>(&t, &outputs);
+            let (traced, plan) = t.end_with_replay::<Standard>(&outputs);
             assert_single(&trace, &traced, &plan, declared);
             single += 1;
         }

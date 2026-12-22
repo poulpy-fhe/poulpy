@@ -25,15 +25,16 @@ Optional operations use the default HAL implementations, so the tracer records e
 ## A run
 
 ```rust
-begin(&module);
-declare_vec_znx(&module, CircuitOperandRole::Input, Holder::Public, base2k, &mut a, 0..cols);
-// ... the computation, on `module` ...
-let outputs = [output_vec_znx(&res, base2k, 0..cols)];
-let (traced, plan) = end_with_replay::<Standard>(&module, &outputs);
+let tracer = Module::<Tracer>::new(n);
+tracer.begin();
+tracer.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut input);
+// ... the computation, on `tracer` ...
+let (traced, plan) = tracer.end_with_replay::<Standard>(&[Output::glwe(&result)]);
 ```
 
-- Use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat` to register each operand, its role and its holder. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
-- `output_vec_znx` and `output_mat_znx` name output columns. Matrix outputs follow the column order of `declare_mat_znx`.
+- The methods of a run are those of the trait `Tracing`, on the module.
+- Declare each operand with its role and its holder. With `enable-core`, `CoreTracing` adds `declare_glwe` and `declare_gglwe`, which read the radix width and the columns from the operand. For the vectors, scalars, matrices and prepared operands of `poulpy-hal`, use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat`. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
+- `Output::glwe`, `Output::gglwe`, `Output::vec_znx` and `Output::mat_znx` name output columns. Matrix outputs follow the column order of `declare_mat_znx`.
 - `end` returns the circuit. Its values are declared operands, masks that are no output, sampled noise, intermediates and outputs, in that order. Nodes follow normalization order and masks follow the order of uniform draws.
 - `end_with_replay` also returns a `ReplayPlan`. Check the schedule once against the circuit, select the witness retention mode and allocate a trace for each numeric run that must remain available.
 
@@ -64,7 +65,7 @@ cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
 - Reading a value at another radix requires a single limb. In a product, that limb must be a secret-key column with coefficients in `{-1, 0, 1}`, read at two bits or more.
 - Only `vec_znx_copy` takes a window of coefficients. It reads the first coefficients of a whole column, and writes a constant or a zero-padded column over zeros. Any other window causes a panic, unless it reads zeros.
 - An LWE that a kernel wrote holds the first coefficients of a GLWE column. Only a blind rotation takes them, so `lwe_keyswitch` and `glwe_from_lwe` refuse such an LWE.
-- Declare an LWE below the ring degree with `tfhe::public_input`, which pads its columns with zeros.
+- Declare an LWE below the ring degree with `BinFheTracing::declare_public_lwe`, which pads its columns with zeros.
 - `glwe_expand_lwe` past its first sample and `glwe_expand_lwe_matrix` read later coefficients, so the tracer refuses them.
 - Each module traces one run at a time. After a panic, call `begin` to trace again.
 
@@ -96,10 +97,10 @@ Fresh CKKS encryption and key generation require randomness relations beyond det
 ## Binary FHE
 
 The `enable-bin-fhe` feature selects the ordinary CGGI, circuit bootstrap and BDD references with symbolic switch and rotation dispatch.
-Declare key rows, prepare them through the ordinary factories, and supply public LWE operands with `tfhe::public_input`.
+Declare key rows, prepare them through the ordinary factories, and supply public LWE operands with `declare_public_lwe` of the trait `BinFheTracing`.
 CGGI switching is scoped to rotation and consumes the actual source limbs, including internal key-switch results.
 The LWE dimension must fit the ring degree and its radix must be in 1 through 62.
-For extended tables use `tfhe::with_public_route` with the verifier's numeric ciphertext.
+For extended tables use `with_public_route` with the verifier's numeric ciphertext.
 The circuit fixes each routed digit, including skips, to the signed switch of the symbolic input.
 Reproduce `blind_rotation_switch_unit` once for every extended switch and every switch dropping precision.
 For compressed keys, pass the same private LWE column to each row through coefficient selection.

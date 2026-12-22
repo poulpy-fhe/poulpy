@@ -728,24 +728,24 @@ where
 /// Declares the key and the constant of `pool`, after its columns.
 fn declare_shared<R: Ring>(t: &Module<Tracer>, pool: &mut Pool<R>) {
     let key = &mut MatZnxToBackendMut::<Tracer, R>::to_backend_mut(&mut pool.key);
-    tracer::declare_mat_znx(t, CircuitOperandRole::Key, Holder::Public, pool.base2k, key);
+    t.declare_mat_znx(CircuitOperandRole::Key, Holder::Public, pool.base2k, key);
     let constant = &mut vec_znx_backend_mut::<Tracer, R>(&mut pool.constant);
-    declare_vec_znx(t, CircuitOperandRole::Constant, Holder::Public, pool.base2k, constant, 0..1);
+    t.declare_vec_znx(CircuitOperandRole::Constant, Holder::Public, pool.base2k, constant, 0..1);
 }
 
 /// The outputs of `pool`, as the run left them.
 fn outputs_of<R: Ring>(pool: &Pool<R>) -> impl Iterator<Item = Output> + '_ {
-    let output = |c: &Column<R>| output_vec_znx(&vec_znx_backend_ref::<Tracer, R>(&c.data), c.base2k, 0..1);
+    let output = |c: &Column<R>| Output::vec_znx(&vec_znx_backend_ref::<Tracer, R>(&c.data), c.base2k, 0..1);
     pool.written().iter().map(output)
 }
 
 /// The program of `choose` on the symbols of columns laid out as those of `pools`, and how many operands it declares.
 fn traced(t: &Module<Tracer>, choose: Choices, family: Family, mut pools: Pools) -> (TracedChain, usize) {
-    begin(t);
+    t.begin();
     fn declare<R: Ring>(t: &Module<Tracer>, pool: &mut Pool<R>) -> usize {
         for Column { data, base2k, .. } in &mut pool.columns {
             let view = &mut vec_znx_backend_mut::<Tracer, R>(data);
-            declare_vec_znx(t, CircuitOperandRole::Input, Holder::Public, *base2k, view, 0..1);
+            t.declare_vec_znx(CircuitOperandRole::Input, Holder::Public, *base2k, view, 0..1);
         }
         declare_shared(t, pool);
         pool.columns.len() + 2
@@ -753,7 +753,7 @@ fn traced(t: &Module<Tracer>, choose: Choices, family: Family, mut pools: Pools)
     let declared: usize = declare(t, &mut pools.standard) + declare(t, &mut pools.invariant);
     run(t, choose, family, &mut pools);
     let outputs: Vec<_> = outputs_of(&pools.standard).chain(outputs_of(&pools.invariant)).collect();
-    (tracer::end_chain(t, &outputs), declared)
+    (t.end_chain(&outputs), declared)
 }
 
 /// A column of a numeric run, with its radix width.

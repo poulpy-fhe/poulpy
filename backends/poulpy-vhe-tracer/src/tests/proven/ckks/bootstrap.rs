@@ -247,13 +247,12 @@ fn check(plan: BootstrappingPlan) {
     keys.rows(&mut |row| {
         let (role, holder) = (CircuitOperandRole::Key, Holder::Public);
         match row {
-            ByRing::Standard(row) => declare_vec_znx(&t, role, holder, RADIX, row, 0..2),
-            ByRing::Invariant(row) => declare_vec_znx(&t, role, holder, RADIX, row, 0..2),
+            ByRing::Standard(row) => t.declare_vec_znx(role, holder, RADIX, row, 0..2),
+            ByRing::Invariant(row) => t.declare_vec_znx(role, holder, RADIX, row, 0..2),
         }
     });
     let output = bootstrap!(Tracer, &t, &input, &keys);
-    let output = output_vec_znx(&vec_znx_backend_ref::<Tracer, Standard>(output.data()), RADIX, 0..2);
-    let traced = crate::end_chain(&t, &[output]);
+    let traced = t.end_chain(&[Output::glwe(&output)]);
     assert_eq!(traced.chain.blocks().len() == 1, one_ring);
 
     let mut source = t.source([12; 32]);

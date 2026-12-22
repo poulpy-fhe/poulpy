@@ -766,7 +766,8 @@ The suite feeds sessions and fills instances with values an arithmetic backend c
 
 Use [`poulpy-vhe-tracer`](../../backends/poulpy-vhe-tracer) to derive a circuit from backend-generic code.
 The computation must follow the same path on symbols and on numeric data.
-Declare the inputs and their roles after `begin`, run the computation on a `Module<Tracer>`, and name its outputs.
+The trait `Tracing` holds the methods of a run on a `Module<Tracer>`, and `CoreTracing` those that declare the ciphertexts and keys of core.
+Declare the inputs and their roles after `begin`, run the computation on that module, and name its outputs.
 Call `end` for the circuit or `end_with_replay` for the circuit and a `ReplayPlan`.
 Prepare the plan against that circuit, allocate a trace on the numeric module and replay the same computation.
 The symbolic run determines which columns to capture. Only the numeric run supplies their values.

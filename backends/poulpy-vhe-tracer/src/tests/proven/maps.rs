@@ -16,7 +16,7 @@ type Column<R = Standard> = VecZnxOwned<i64, R>;
 
 fn declare(tracer: &Module<Tracer>, n: usize, size: usize, role: CircuitOperandRole, holder: Holder) -> Column {
     let mut col = vec_znx_alloc_zeroed::<Tracer, Standard>(n, 1, size);
-    declare_vec_znx(tracer, role, holder, 8, &mut vec_znx_backend_mut::<Tracer, _>(&mut col), 0..1);
+    tracer.declare_vec_znx(role, holder, 8, &mut vec_znx_backend_mut::<Tracer, _>(&mut col), 0..1);
     col
 }
 
@@ -63,13 +63,10 @@ fn mapped_chain() {
     let t = Module::<Tracer>::new(16);
     let mut a = declare(&t, 8, 2, CircuitOperandRole::Input, Holder::Public);
     let (ci, out) = map_run(&t, &a);
-    let traced = tracer::end_chain(
-        &t,
-        &[
-            output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&ci), 8, 0..1),
-            output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1),
-        ],
-    );
+    let traced = t.end_chain(&[
+        Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&ci), 8, 0..1),
+        Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1),
+    ]);
     // The first switch embeds `a`, which its block includes in place: the maps between blocks are the other three.
     assert_eq!(traced.chain.blocks().len(), 4);
     let mut blocks = traced.chain.blocks().to_vec();
@@ -242,7 +239,7 @@ fn switched_sum(n_input: usize, n_private: usize, blocks: usize) {
         Holder::Private { k: 8, bound: None },
     );
     let output = add_after_switch(&t, &a, &b);
-    let traced = tracer::end_chain(&t, &[output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&output), 8, 0..1)]);
+    let traced = t.end_chain(&[Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&output), 8, 0..1)]);
     assert_eq!(traced.chain.blocks().len(), blocks);
     a.raw_mut().fill(17);
     b.raw_mut().fill(-9);
@@ -288,13 +285,10 @@ fn a_map_between_blocks_names_its_destination() {
     let t = Module::<Tracer>::new(16);
     let a = declare(&t, 8, 2, CircuitOperandRole::Input, Holder::Public);
     let (ci, out) = map_run(&t, &a);
-    let traced = tracer::end_chain(
-        &t,
-        &[
-            output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&ci), 8, 0..1),
-            output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1),
-        ],
-    );
+    let traced = t.end_chain(&[
+        Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&ci), 8, 0..1),
+        Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1),
+    ]);
     let m = Module::<BE>::new(16);
     traced.replay.allocate(&m, &traced.chain, Rounding::Values);
     let mut unnamed = traced.replay.clone();
@@ -352,9 +346,9 @@ fn test_secret_read_on_both_sides_of_a_map() {
     let mut a = declare(&t, 16, 2, CircuitOperandRole::Input, Holder::Public);
     let mut secret = vec_znx_alloc_zeroed::<Tracer, Standard>(16, 1, 1);
     let view = &mut vec_znx_backend_mut::<Tracer, _>(&mut secret);
-    declare_vec_znx(&t, CircuitOperandRole::Secret, Holder::Anchored, 12, view, 0..1);
-    let outputs = run(&t, &a, &secret).map(|out| output_vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1));
-    let traced = tracer::end_chain(&t, &outputs);
+    t.declare_vec_znx(CircuitOperandRole::Secret, Holder::Anchored, 12, view, 0..1);
+    let outputs = run(&t, &a, &secret).map(|out| Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1));
+    let traced = t.end_chain(&outputs);
     assert_eq!(traced.chain.blocks().len(), 2);
 
     let m = Module::<BE>::new(16);
@@ -400,7 +394,7 @@ fn test_secret_read_at_one_bit_refusal() {
             (CircuitOperandRole::Input, Holder::Public, base2k),
             (CircuitOperandRole::Secret, Holder::Anchored, own),
         ]) {
-            declare_vec_znx(&t, role, holder, base2k, &mut vec_znx_backend_mut::<Tracer, _>(column), 0..1);
+            t.declare_vec_znx(role, holder, base2k, &mut vec_znx_backend_mut::<Tracer, _>(column), 0..1);
         }
         let [a, secret] = &columns;
         let mut out = vec_znx_alloc_zeroed::<Tracer, Standard>(16, 1, 2);

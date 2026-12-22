@@ -60,7 +60,7 @@ use super::{
     GeneratedKey, KeySwitch, generated_keys, key_switches, refusal, traced_encryption, traced_key_generation,
     traced_key_generation_at, traced_key_switch, written_key_generation,
 };
-use crate::{self as tracer, Holder, Traced, TracedChain, Tracer, begin, declare_vec_znx, end, output_vec_znx};
+use crate::{Holder, Output, Traced, TracedChain, Tracer, Tracing};
 
 #[cfg(feature = "enable-ckks")]
 use poulpy_core::layouts::{GLWEInfos, GLWEPlaintextInfos, GLWEToBackendRef};
@@ -1913,19 +1913,19 @@ where
 fn a_computation_written_once_is_traced_then_proven() {
     let (n, base2k): (usize, usize) = (64, 12);
     let tracer: Module<Tracer> = <Tracer as HalModuleImpl>::new(n as u64);
-    begin(&tracer);
+    tracer.begin();
     let mut symbols: Vec<VecZnx<<Tracer as Backend>::OwnedBuf, i64, Rg>> =
         SIZES.iter().map(|&size| tracer.vec_znx_alloc(n, 1, size)).collect();
     for input in &mut symbols[..INPUTS] {
         let mut view = vec_znx_backend_mut::<Tracer, Rg>(input);
-        declare_vec_znx(&tracer, CircuitOperandRole::Input, Holder::Public, base2k, &mut view, 0..1);
+        tracer.declare_vec_znx(CircuitOperandRole::Input, Holder::Public, base2k, &mut view, 0..1);
     }
     program(&tracer, base2k, &mut symbols);
     let outputs: Vec<_> = symbols[INPUTS..]
         .iter()
-        .map(|output| output_vec_znx(&vec_znx_backend_ref::<Tracer, Rg>(output), base2k, 0..1))
+        .map(|output| Output::vec_znx(&vec_znx_backend_ref::<Tracer, Rg>(output), base2k, 0..1))
         .collect();
-    let Traced { circuit, rounds } = end::<Rg>(&tracer, &outputs);
+    let Traced { circuit, rounds } = tracer.end::<Rg>(&outputs);
     // The sum without a product has no place in a trace, and the product the first.
     assert_eq!(rounds, [None, Some(0)]);
     assert_eq!((circuit.nodes().len(), circuit.products().len()), (4, 1));
@@ -2050,8 +2050,7 @@ fn a_traced_convolution_is_proven_on_a_run() {
         .zip([CircuitOperandRole::Input; 2])
         .chain([(&mut constant, CircuitOperandRole::Constant)])
     {
-        declare_vec_znx(
-            &tracer,
+        tracer.declare_vec_znx(
             role,
             Holder::Public,
             base2k,
@@ -2062,9 +2061,9 @@ fn a_traced_convolution_is_proven_on_a_run() {
     convolution_program(&tracer, base2k, &mut symbols, &constant);
     let outputs = symbols[2..]
         .iter()
-        .map(|x| output_vec_znx(&vec_znx_backend_ref::<Tracer, Rg>(x), base2k, 0..1))
+        .map(|x| Output::vec_znx(&vec_znx_backend_ref::<Tracer, Rg>(x), base2k, 0..1))
         .collect::<Vec<_>>();
-    let (Traced { circuit, rounds }, plan) = crate::end_with_replay::<Rg>(&tracer, &outputs);
+    let (Traced { circuit, rounds }, plan) = tracer.end_with_replay::<Rg>(&outputs);
     assert_eq!(rounds, [Some(0), Some(1)]);
 
     let module = Module::<BE>::new(n as u64);
@@ -2154,8 +2153,7 @@ fn test_replay_discarded_product() {
         let mut c = t.vec_znx_alloc(1, 1, 1);
         let mut out = t.vec_znx_alloc(16, 1, 1);
         for x in [&mut a, &mut c] {
-            declare_vec_znx(
-                &t,
+            t.declare_vec_znx(
                 CircuitOperandRole::Constant,
                 Holder::Public,
                 8,
@@ -2165,7 +2163,7 @@ fn test_replay_discarded_product() {
         }
         run(&t, &a, &c, &mut out, offset);
         let (Traced { circuit, .. }, plan) =
-            crate::end_with_replay::<Rg>(&t, &[output_vec_znx(&vec_znx_backend_ref::<Tracer, Rg>(&out), 8, 0..1)]);
+            t.end_with_replay::<Rg>(&[Output::vec_znx(&vec_znx_backend_ref::<Tracer, Rg>(&out), 8, 0..1)]);
         assert_eq!(circuit.products(), [0]);
         a.raw_mut().fill(2);
         c.raw_mut().fill(3);
@@ -2194,7 +2192,7 @@ fn test_replay_binding_destinations() {
     for role in [EncodedRole::Constant, EncodedRole::Constant, EncodedRole::Plaintext] {
         Tracer::declare_encoded(&t, role, 8, &mut vec_znx_backend_mut::<Tracer, Rg>(&mut col), 0);
     }
-    let traced = crate::end_chain(&t, &[]);
+    let traced = t.end_chain(&[]);
     let mut bindings = ChainBindings::alloc(&traced.chain);
     for dest in [0, 2] {
         let mut bad = traced.replay.clone();
@@ -2236,7 +2234,7 @@ fn test_replay_uniform_precision() {
         0,
         &mut t.source([1; 32]),
     );
-    let traced = crate::end_chain(&t, &[]);
+    let traced = t.end_chain(&[]);
     let mut bindings = ChainBindings::alloc(&traced.chain);
     let mut bad = traced.replay.clone();
     bad.plans[0].events[0].kind = ColumnEvent::Uniform { base2k: 8, k: 9 };

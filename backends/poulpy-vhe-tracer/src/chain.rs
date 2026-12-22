@@ -5,12 +5,8 @@ use std::{
     iter,
 };
 
-use crate::{
-    Output, Tracer,
-    backend::take,
-    state::{BlockId, RunGraph},
-};
-use poulpy_hal::layouts::{Module, Ring, Standard};
+use crate::state::{BlockId, RunGraph};
+use poulpy_hal::layouts::{Ring, Standard};
 use poulpy_vhe::{
     capture::{ChainReplayPlan, ColumnEvent, ColumnMap, ReplayPlan},
     layouts::{
@@ -34,11 +30,6 @@ pub struct TracedChain {
     pub locations: Vec<(usize, usize)>,
 }
 
-/// Ends the run and connects its typed circuits in dependency order.
-pub fn end_chain(module: &Module<Tracer>, outputs: &[Output]) -> TracedChain {
-    partition(take(module).finish(outputs))
-}
-
 #[derive(Default)]
 struct Part {
     values: BTreeSet<usize>,
@@ -48,7 +39,8 @@ struct Part {
     exports: BTreeSet<usize>,
 }
 
-fn partition(graph: RunGraph) -> TracedChain {
+/// Connects the typed circuits of a run in dependency order.
+pub(crate) fn partition(graph: RunGraph) -> TracedChain {
     let ids: BTreeSet<_> = graph.blocks.iter().chain(&graph.events).copied().collect();
     let ids: BTreeMap<_, _> = ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
     let mut parts = (0..ids.len()).map(|_| Part::default()).collect::<Vec<_>>();
