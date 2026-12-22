@@ -576,8 +576,8 @@ pub fn test_glwe_keyswitch_parity<BR, BT, Rg: Ring>(
                      k_in={k_in} a_base2k={a_base2k}"
                     );
 
-                    // Digits no normalization gives, under the canonical flag. An input the switch rebuilds, at
-                    // another radix or lowered by an offset, gives the switch of its normalized digits.
+                    // Digits no normalization gives, under the canonical flag. An input at another radix gives the
+                    // switch of its normalized digits, unless an offset lowers it: its digits are then read as they are.
                     set_boundary_digits::<BR, Rg>(&mut a_ref);
                     a_ref.transfer_into(&mut a_test);
                     let switch_ref = |a: &BackendGLWE<BR, Rg>, res: &mut BackendGLWE<BR, Rg>| {
@@ -597,7 +597,7 @@ pub fn test_glwe_keyswitch_parity<BR, BT, Rg: Ring>(
                         "rank_in={rank_in} rank_out={rank_out} k_digit={k_digit} k_offset={k_offset} k_in={k_in} a_base2k={a_base2k}"
                     );
                     assert_glwe_eq!(res_ref, have, "glwe_keyswitch, boundary digits: {case}");
-                    if k_offset > 0 || a_base2k != base2k {
+                    if k_offset == 0 && a_base2k != base2k {
                         let mut a_norm = module_ref.glwe_alloc_from_infos(&a_infos);
                         let bytes = module_ref.glwe_normalize_tmp_bytes();
                         module_ref.glwe_normalize(&mut a_norm, &a_ref, &mut poisoned_scratch::<BR>(bytes).borrow());

@@ -7,7 +7,7 @@ use poulpy_hal::{
         ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAddAssign, VecZnxDftAlloc, VecZnxFillUniformSource, VecZnxIdftNormalize,
         VecZnxIdftNormalizeTmpBytes, VecZnxNormalize, VecZnxNormalizeTmpBytes,
     },
-    layouts::{Module, Ring, ScratchOwned, VecZnxDftToBackendMut},
+    layouts::{Module, Ring, ScratchOwned, VecZnxDftToBackendMut, ZnxViewMut},
     source::Source,
     test_suite::{TestParams, vec_znx_backend_mut, vec_znx_backend_ref},
 };
@@ -57,7 +57,8 @@ fn cases(base2k: usize, k_in: usize) -> Vec<Case> {
 
 /// A switch with an offset key equals the input lowered by `k_offset` bits with
 /// `glwe_rsh_assign` and switched with an offset-free key: both read the input digits as
-/// balanced integers, so their phases differ only by the two keys' noise.
+/// balanced integers, so their phases differ only by the two keys' noise. The body holds the digit
+/// `+2^(base2k - 1)` on top of some coefficients, whose integer part a normalization would change.
 pub fn test_glwe_keyswitch_row_offset<BE: crate::test_suite::noise::TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module: &Module<BE>,
@@ -181,6 +182,9 @@ pub fn test_glwe_keyswitch_row_offset<BE: crate::test_suite::noise::TestBackend<
             &mut source_xa,
             &mut scratch.borrow(),
         );
+        for digit in glwe_in.data.at_mut(0, 0).iter_mut().step_by(3) {
+            *digit = 1 << (in_base2k - 1);
+        }
 
         let mut glwe_out: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&out_infos);
         module.glwe_keyswitch(
