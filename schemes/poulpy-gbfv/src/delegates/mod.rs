@@ -10,4 +10,5 @@ mod mod_switch;
 mod mul;
 mod noise;
 mod polynomial_evaluation;
+mod raise_ptxt_mod;
 mod scaled_trace;

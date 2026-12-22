@@ -3,7 +3,7 @@
 
 use dashu_int::{
     IBig, UBig,
-    ops::{BitTest, RemEuclid, UnsignedAbs},
+    ops::{BitTest, DivEuclid, RemEuclid, UnsignedAbs},
 };
 use poulpy_core::{
     api::GLWESwitchingKeyPreparedFactory,
@@ -44,7 +44,24 @@ where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
-    let p: &GBFVPlaintextModulus = boot.moduli.p();
+    encrypt_under(module, boot, boot.moduli.p(), layout, message, seed)
+}
+
+/// A fresh encryption of the coefficients `message` under the plaintext modulus `p` (any of the
+/// moduli of `boot`), of the layout `layout`, from the sources of `seed`, and the coefficients it
+/// encrypts.
+fn encrypt_under<BE>(
+    module: &Module<BE>,
+    boot: &TestBootstrapping<BE>,
+    p: &GBFVPlaintextModulus,
+    layout: &GLWELayout,
+    message: &[IBig],
+    seed: u8,
+) -> (GBFVCiphertextOwned<BE>, Vec<IBig>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
     let (pt, flat) = module.flattened_plaintext_at(p, message, layout.base2k.as_usize());
     let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(layout);
     module.encrypt(
@@ -104,9 +121,48 @@ where
     }
 }
 
+/// The mod raise of a field setup, to `M = p`, of a ciphertext of `x` under `p^2`, the input of
+/// lifted field bootstrapping, decrypts under `p` to `x / p + e'`: the message divided by `p`,
+/// its fractional part joining the error, so `|e'| <= h / 2 + 3` for the sparse secret of `h`
+/// non-zero coefficients. At `p = 2^16 + 1`, an input at the setup's precision and one at the
+/// sparse precision; the result records `p` and no noise estimate.
+pub fn test_gbfv_mod_raise_from_p_square<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let n: usize = module.n();
+    let bound: UBig = UBig::from(PRESET.sparse_hamming_weight() / 2 + 3);
+    let boot: TestBootstrapping<BE> =
+        TestBootstrapping::new(module, PRESET, Host::field_variant(LutSymmetry::None, &FIELD_LUT), 0x95);
+    let layout: GLWELayout = boot.layout;
+    let p: IBig = IBig::from(boot.p());
+    let modulus: &GBFVPlaintextModulus = boot.prepared.mod_raise().modulus();
+    assert_eq!(modulus, boot.moduli.p(), "the mod raise of a field setup is to p");
+    let message: Vec<IBig> = Host::pseudo_random(n, 97, 52);
+    for a_layout in [layout, layout_at(&layout, boot.prepared.levels().sparse_k)] {
+        let context: String = format!("p^2 -> p, k={}", a_layout.k.as_usize());
+        let (ct, flat) = encrypt_under(module, &boot, boot.moduli.p_square(), &a_layout, &message, 0x96);
+        let mut dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        HostCiphertext::dirty::<BE>(&mut dst, 0x5B);
+        boot.mod_raise(module, &mut dst, &ct, None).unwrap();
+        assert!(dst.ptxt_mod_id() == Some(modulus.id()), "{context}: must record p");
+        assert!(dst.noise().is_none(), "{context}: no noise estimate");
+        let prepared = module.prepare_ptxt_mod(modulus, &layout, TorusPrecision((p.bit_len() + 2) as u32));
+        let decrypted: Vec<IBig> = decrypt(module, &dst, &prepared, boot.sk(), layout.base2k.as_usize());
+        let half: IBig = &p >> 1;
+        for (i, (got, x)) in decrypted.iter().zip(&flat).enumerate() {
+            // `x / p` rounded, against which the fractional part counts at most 1/2.
+            let want: IBig = (x + &half).div_euclid(&p);
+            let error: IBig = IBig::from((got - &want + &half).rem_euclid(&p)) - &half;
+            assert!((&error).unsigned_abs() <= bound, "{context}: coefficient {i} off by {error}");
+        }
+    }
+}
+
 /// `gbfv_mod_raise` refuses, before writing the destination, on a ring setup: a ciphertext that
 /// records no plaintext modulus, one whose plaintext modulus is not an integer (the setup's `t`)
-/// or an integer whose powers do not give the mod raise's modulus, a destination of another rank
+/// or an integer `c` that is none of `sqrt(M)`, `M` and `M^2` (`97`, and `p^3` for `M = p^2`), a destination of another rank
 /// than the ciphertext, a ciphertext of another `base2k` than the setup, a destination more
 /// precise than the setup, a dense-to-sparse key that does not cover the sparse ciphertext and a
 /// sparse-to-dense key that does not cover the destination, either key of another degree,
@@ -141,8 +197,9 @@ where
 
     let fresh: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     refused(&boot, &layout, &fresh, 0, "the ciphertext records no plaintext modulus");
-    let powers: &str = "the mod raise's modulus must be p or p^2, p the integer plaintext modulus of the ciphertext";
-    for other in [boot.moduli.t().clone(), GBFVPlaintextModulus::new(&[97]).unwrap()] {
+    let powers: &str = "the ciphertext's plaintext modulus must be the integer sqrt(M), M or M^2, M the mod raise's modulus";
+    let p_cube: GBFVPlaintextModulus = GBFVPlaintextModulus::from_coeffs(vec![IBig::from(boot.p().pow(3))]).unwrap();
+    for other in [boot.moduli.t().clone(), GBFVPlaintextModulus::new(&[97]).unwrap(), p_cube] {
         let mut relabeled: GBFVCiphertextOwned<BE> = module.copy_ciphertext(&ct);
         relabeled.set_ptxt_mod_id(other.id());
         refused(&boot, &layout, &relabeled, 0, powers);

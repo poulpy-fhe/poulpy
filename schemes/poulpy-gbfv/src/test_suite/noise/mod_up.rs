@@ -2,7 +2,7 @@
 
 use dashu_int::{
     IBig, UBig,
-    ops::{BitTest, DivEuclid, RemEuclid, UnsignedAbs},
+    ops::{BitTest, RemEuclid, UnsignedAbs},
 };
 use poulpy_core::{
     layouts::{Base2K, GLWELayout, GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, TorusPrecision},
@@ -40,32 +40,19 @@ fn mod_up_model(
     let a_size: usize = a.len() / cols;
     let n: usize = a[0].len();
     let m: IBig = IBig::from(m.clone());
-    let round = |num: IBig, den: &IBig| -> IBig {
-        let quotient: IBig = (&num).div_euclid(den);
-        let twice: IBig = (num - &quotient * den) << 1;
-        if twice > *den || (twice == *den && quotient.bit(0)) {
-            quotient + IBig::ONE
-        } else {
-            quotient
-        }
-    };
     let in_scale: IBig = IBig::ONE << (a_base2k * a_size);
     let mut res: Vec<Vec<i64>> = vec![vec![0; n]; cols * res_size];
     for col in 0..cols {
         for i in 0..n {
             let x: IBig = (0..a_size).fold(IBig::ZERO, |acc, l| (acc << a_base2k) + IBig::from(a[col * a_size + l][i]));
-            let mut y: IBig = round(&m * x, &in_scale);
+            let mut y: IBig = Host::round_half_even(&m * x, &in_scale);
             y = IBig::from(y.rem_euclid(&m));
             if IBig::from(2) * &y >= m {
                 y -= &m;
             }
-            let mut value: IBig = round(y << res_k, &m) << (res_base2k * res_size - res_k);
-            for l in (0..res_size).rev() {
-                let base: IBig = IBig::ONE << res_base2k;
-                let half: IBig = IBig::ONE << (res_base2k - 1);
-                let digit: IBig = IBig::from((&value + &half).rem_euclid(&base)) - &half;
-                value = (value - &digit) >> res_base2k;
-                res[col * res_size + l][i] = i64::try_from(digit).unwrap();
+            let value: IBig = Host::round_half_even(y << res_k, &m) << (res_base2k * res_size - res_k);
+            for (l, digit) in Host::balanced_digits(value, res_base2k, res_size).into_iter().enumerate() {
+                res[col * res_size + l][i] = digit;
             }
         }
     }

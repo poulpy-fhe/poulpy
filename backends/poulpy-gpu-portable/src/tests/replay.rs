@@ -75,8 +75,7 @@ fn a_replay_redoes_the_closure() {
         let before = crate::launch_counters().replays;
         replay.replay();
         replay.replay();
-        // Other tests may replay meanwhile.
-        assert!(crate::launch_counters().replays >= before + 2);
+        assert_eq!(crate::launch_counters().replays, before + 2);
     }
     let want: Vec<i64> = (0..2 * N).map(|i| 1 + 3 * i as i64).collect();
     assert_eq!(read(&res), want);

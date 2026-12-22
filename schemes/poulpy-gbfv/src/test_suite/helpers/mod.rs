@@ -13,6 +13,7 @@ pub(crate) mod mod_up;
 pub(crate) mod mul;
 pub(crate) mod noise_model;
 pub(crate) mod polynomial_evaluation;
+pub(crate) mod raise_ptxt_mod;
 pub(crate) mod scaled_trace;
 
 /// Plaintext digit widths the tests run at.

@@ -16,7 +16,8 @@ use crate::{
     },
 };
 
-/// Ring and field bootstrapping give the same bits on two backends, at small parameters (4
+/// Ring and field bootstrapping, field bootstrapping also lifted, give the same bits on two
+/// backends, at small parameters (4
 /// slots in the subring of degree 64, ring bootstrapping with deferred SlotToCoeff stages and
 /// with every stage first), without a precision schedule and on the schedule of the
 /// small-parameter tests (the polynomial with its precision drop included), and the reference's
@@ -58,6 +59,7 @@ where
         GBFVBootstrappingVariant::Ring { stc_first: false },
         GBFVBootstrappingVariant::Ring { stc_first: true },
         Host::field_variant(LutSymmetry::None, &FIELD_LUT),
+        Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT),
     ] {
         let mut boot_ref: TestBootstrapping<BR> = TestBootstrapping::without_keys(module_ref, preset, variant.clone());
         let set_ref = boot_ref.key_set(module_ref, 0x2B);

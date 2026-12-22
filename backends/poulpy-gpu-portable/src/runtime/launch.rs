@@ -7,12 +7,12 @@
 //! buffers bound, the scalar arguments and the compile-time arguments.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -225,21 +225,28 @@ impl Label {
 }
 
 struct Totals {
-    launches: AtomicU64,
-    bytes: AtomicU64,
+    launches: Cell<u64>,
+    bytes: Cell<u64>,
 }
 
-static TOTALS: [Totals; LABELS.len()] = [const {
-    Totals {
-        launches: AtomicU64::new(0),
-        bytes: AtomicU64::new(0),
-    }
-}; LABELS.len()];
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static REPLAYS: AtomicU64 = AtomicU64::new(0);
-/// The buffers the launches of each kernel bound.
+// Per thread, so that a test reads its own launches only.
+thread_local! {
+    static TOTALS: [Totals; LABELS.len()] = const {
+        [const {
+            Totals {
+                launches: Cell::new(0),
+                bytes: Cell::new(0),
+            }
+        }; LABELS.len()]
+    };
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    static REPLAYS: Cell<u64> = const { Cell::new(0) };
+}
+// The buffers the launches of each kernel bound.
 #[cfg(test)]
-static BUFFERS: [AtomicU64; LABELS.len()] = [const { AtomicU64::new(0) }; LABELS.len()];
+thread_local! {
+    static BUFFERS: [Cell<u64>; LABELS.len()] = const { [const { Cell::new(0) }; LABELS.len()] };
+}
 
 #[cfg(test)]
 #[allow(dead_code, reason = "read by the tests of an enabled runtime")]
@@ -271,17 +278,19 @@ pub struct KernelCounters {
 
 #[cfg(test)]
 #[allow(dead_code, reason = "read by the tests of an enabled runtime")]
-/// Launches issued by every backend type of this crate since the last reset.
+/// Launches this thread issued through every backend type of this crate since its last reset.
 pub fn launch_counters() -> LaunchCounters {
     let mut counters = LaunchCounters {
-        allocations: ALLOCATIONS.load(Ordering::Relaxed),
-        replays: REPLAYS.load(Ordering::Relaxed),
+        allocations: ALLOCATIONS.get(),
+        replays: REPLAYS.get(),
         ..Default::default()
     };
-    for totals in &TOTALS {
-        counters.launches += totals.launches.load(Ordering::Relaxed);
-        counters.bytes += totals.bytes.load(Ordering::Relaxed);
-    }
+    TOTALS.with(|all| {
+        for totals in all {
+            counters.launches += totals.launches.get();
+            counters.bytes += totals.bytes.get();
+        }
+    });
     counters
 }
 
@@ -290,18 +299,21 @@ pub fn launch_counters() -> LaunchCounters {
 /// [`launch_counters`] per kernel, for the kernels launched at least once,
 /// largest byte count first.
 pub fn launch_breakdown() -> Vec<KernelCounters> {
-    let mut breakdown: Vec<KernelCounters> = TOTALS
-        .iter()
-        .zip(LABELS)
-        .zip(&BUFFERS)
-        .map(|((totals, &label), buffers)| KernelCounters {
-            label,
-            launches: totals.launches.load(Ordering::Relaxed),
-            bytes: totals.bytes.load(Ordering::Relaxed),
-            buffers: buffers.load(Ordering::Relaxed),
+    let mut breakdown: Vec<KernelCounters> = TOTALS.with(|all| {
+        BUFFERS.with(|bound| {
+            all.iter()
+                .zip(LABELS)
+                .zip(bound)
+                .map(|((totals, &label), buffers)| KernelCounters {
+                    label,
+                    launches: totals.launches.get(),
+                    bytes: totals.bytes.get(),
+                    buffers: buffers.get(),
+                })
+                .filter(|kernel| kernel.launches != 0)
+                .collect()
         })
-        .filter(|kernel| kernel.launches != 0)
-        .collect();
+    });
     breakdown.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.label.cmp(b.label)));
     breakdown
 }
@@ -364,17 +376,17 @@ pub(crate) mod profile {
 
 #[cfg(test)]
 #[allow(dead_code, reason = "read by the tests of an enabled runtime")]
-/// Resets [`launch_counters`] and [`launch_breakdown`].
+/// Resets [`launch_counters`] and [`launch_breakdown`] on this thread.
 pub fn reset_launch_counters() {
-    for totals in &TOTALS {
-        totals.launches.store(0, Ordering::Relaxed);
-        totals.bytes.store(0, Ordering::Relaxed);
-    }
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    REPLAYS.store(0, Ordering::Relaxed);
-    for buffers in &BUFFERS {
-        buffers.store(0, Ordering::Relaxed);
-    }
+    TOTALS.with(|all| {
+        for totals in all {
+            totals.launches.set(0);
+            totals.bytes.set(0);
+        }
+    });
+    ALLOCATIONS.set(0);
+    REPLAYS.set(0);
+    BUFFERS.with(|bound| bound.iter().for_each(|buffers| buffers.set(0)));
 }
 
 /// What a body did to the device besides launching kernels. None of it can
@@ -501,20 +513,25 @@ pub(crate) fn tracing() -> bool {
 
 /// Counts one graph replay.
 pub(crate) fn replayed() {
-    REPLAYS.fetch_add(1, Ordering::Relaxed);
+    REPLAYS.set(REPLAYS.get() + 1);
 }
 
 /// Counts one launch of `label` moving `bytes` of device memory.
 pub(crate) fn launched(label: Label, bytes: usize) {
-    let totals = &TOTALS[label as usize];
-    totals.launches.fetch_add(1, Ordering::Relaxed);
-    totals.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+    TOTALS.with(|all| {
+        let totals = &all[label as usize];
+        totals.launches.set(totals.launches.get() + 1);
+        totals.bytes.set(totals.bytes.get() + bytes as u64);
+    });
 }
 
 /// Counts the `buffers` one launch of `label` bound.
 #[cfg(test)]
 pub(crate) fn bound(label: Label, buffers: usize) {
-    BUFFERS[label as usize].fetch_add(buffers as u64, Ordering::Relaxed);
+    BUFFERS.with(|bound| {
+        let count = &bound[label as usize];
+        count.set(count.get() + buffers as u64);
+    });
 }
 
 /// Adds a launch to the trace open on this thread, if any: its label and a
@@ -552,7 +569,7 @@ pub(crate) fn trace_launch(label: Label, units: usize, dim: u32, bindings: &[&Bi
 /// Records a host-side action on the device; `id` is the allocation concerned.
 pub(crate) fn host_event(event: HostEvent, id: u64) {
     if matches!(event, HostEvent::Allocation) {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        ALLOCATIONS.set(ALLOCATIONS.get() + 1);
     }
     if tracing() {
         TRACE.with_borrow_mut(|open| {

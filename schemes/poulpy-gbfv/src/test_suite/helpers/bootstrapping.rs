@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use dashu_int::{IBig, UBig};
+use dashu_int::{IBig, UBig, ops::RemEuclid};
 use poulpy_core::{
     Distribution,
     api::{GLWESecretPreparedFactory, GLWESecretSampling},
@@ -25,8 +25,9 @@ use crate::{
         GBFVBootstrappingKeys, GBFVBootstrappingKeysLayout, GBFVBootstrappingKeysPrepared, GBFVBootstrappingLevels,
         GBFVBootstrappingModuli, GBFVBootstrappingModulus, GBFVBootstrappingParams, GBFVBootstrappingSetup,
         GBFVBootstrappingSetupPrepared, GBFVBootstrappingVariant, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextAlloc,
-        GBFVPlaintextModulusPrepared, SetGBFVInfos,
+        GBFVPlaintextModulus, GBFVPlaintextModulusPrepared, SetGBFVInfos,
     },
+    numerics::negacyclic_mul,
     oep::{GBFVBootstrappingImpl, GBFVEncodingImpl, GBFVEncryptionImpl},
     presets::GBFVBootstrappingPreset,
     test_suite::helpers::{
@@ -244,6 +245,16 @@ impl Host {
         GBFVBootstrappingVariant::Field {
             lut: lut.iter().map(|&v| UBig::from(v)).collect(),
             symmetry,
+            lifting: false,
+        }
+    }
+
+    /// [`Self::field_variant`] with `lifting`: SlotToCoeff modulo `p^2`, on inputs under `t_sq`.
+    pub(crate) fn lifted_field_variant(symmetry: LutSymmetry, lut: &[u64]) -> GBFVBootstrappingVariant {
+        GBFVBootstrappingVariant::Field {
+            lut: lut.iter().map(|&v| UBig::from(v)).collect(),
+            symmetry,
+            lifting: true,
         }
     }
 
@@ -269,6 +280,16 @@ impl Host {
 /// pin is a floor.
 pub(crate) const WORST_CASE_FLOOR_BITS: f64 = 2.0;
 
+/// `t^2 (1 + X + X^2)` at degree `n`, `n >= 4` a power of two at least the degree of `t`: the
+/// square times the cyclotomic unit `(1 - X^3) / (1 - X)`, a generator of `(t^2)` other than
+/// `t^2`, in the subring of degree `n`.
+pub(crate) fn square_times_unit(t: &GBFVPlaintextModulus, n: usize) -> GBFVPlaintextModulus {
+    let mut unit: Vec<IBig> = vec![IBig::ZERO; n];
+    unit[..3].fill(IBig::ONE);
+    GBFVPlaintextModulus::from_coeffs(negacyclic_mul(&unit, t.square().expect("t^2").ptxt_mod()))
+        .expect("valid plaintext modulus")
+}
+
 /// A bootstrapping of the tests at a parameter set of [`crate::presets`]: its moduli, setup prepared
 /// for the ciphertexts of the set, keys and secret.
 pub(crate) struct TestBootstrapping<BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl> {
@@ -293,13 +314,24 @@ where
     /// The moduli, setup, layouts and setup prepared on the full schedule of `variant` on the
     /// parameter set `preset`, with neither keys nor secret.
     pub(crate) fn without_keys(module: &Module<BE>, preset: &GBFVBootstrappingPreset, variant: GBFVBootstrappingVariant) -> Self {
+        Self::without_keys_with_moduli(module, preset, variant, module.bootstrapping_moduli(preset))
+    }
+
+    /// [`Self::without_keys`] on the moduli `moduli` of the set's `t`, for instance with another
+    /// generator of `(t^2)`.
+    pub(crate) fn without_keys_with_moduli(
+        module: &Module<BE>,
+        preset: &GBFVBootstrappingPreset,
+        variant: GBFVBootstrappingVariant,
+        moduli: Arc<GBFVBootstrappingModuli<BE>>,
+    ) -> Self {
         assert_eq!(
             module.n(),
             1 << preset.log_n(),
             "{}: the module degree of the set",
             preset.name()
         );
-        let moduli: Arc<GBFVBootstrappingModuli<BE>> = module.bootstrapping_moduli(preset);
+        assert_eq!(*moduli.t(), preset.ptxt_mod(), "{}: the moduli of the set's t", preset.name());
         let setup: GBFVBootstrappingSetup<BE> = module.bootstrapping_setup(&moduli, preset.params(variant)).unwrap();
         let layout: GLWELayout = preset.layout();
         let levels: GBFVBootstrappingLevels = setup.full_levels(layout.k, preset.sparse_k());
@@ -386,23 +418,63 @@ where
     }
 
     /// Random slots the bootstrapping takes, from `seed`: in `[0, p)` for ring bootstrapping, in
-    /// `[0, aux)` for field bootstrapping.
+    /// `[0, aux)` for field bootstrapping, and `m + aux v` modulo `p^2` for lifted field
+    /// bootstrapping, `m` in `[0, aux)` and the overflow `v` in `[-LIFTED_OVERFLOW,
+    /// LIFTED_OVERFLOW]`.
     pub(crate) fn input(&self, seed: u64) -> Vec<UBig> {
-        let modulus: UBig = match &self.setup.params().variant {
-            GBFVBootstrappingVariant::Ring { .. } => self.p(),
-            GBFVBootstrappingVariant::Field { lut, .. } => UBig::from(lut.len()),
+        let nb_slots: usize = self.setup.nb_slots();
+        match &self.setup.params().variant {
+            GBFVBootstrappingVariant::Ring { .. } => Host::reduced(&Host::pseudo_random(nb_slots, seed, 20), &self.p()),
+            GBFVBootstrappingVariant::Field { lut, lifting, .. } => {
+                let aux: UBig = UBig::from(lut.len());
+                let messages: Vec<UBig> = Host::reduced(&Host::pseudo_random(nb_slots, seed, 20), &aux);
+                if !lifting {
+                    return messages;
+                }
+                let span: UBig = UBig::from(2 * LIFTED_OVERFLOW + 1);
+                let overflows: Vec<UBig> = Host::reduced(&Host::pseudo_random(nb_slots, seed ^ 0x0F10, 20), &span);
+                let p: UBig = self.p();
+                let p_square: IBig = IBig::from(&p * &p);
+                messages
+                    .into_iter()
+                    .zip(overflows)
+                    .map(|(m, v)| {
+                        let v: IBig = IBig::from(v) - IBig::from(LIFTED_OVERFLOW);
+                        (IBig::from(m) + IBig::from(aux.clone()) * v).rem_euclid(&p_square)
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// The message `m` in `[0, aux)` of a slot of [`Self::input`] of field bootstrapping, without
+    /// its overflow: lifted, the slot centered modulo `p^2`, taken modulo `aux`; else the slot.
+    fn message_of(&self, slot: &UBig) -> usize {
+        let GBFVBootstrappingVariant::Field { lut, lifting, .. } = &self.setup.params().variant else {
+            panic!("a message of field bootstrapping");
         };
-        Host::reduced(&Host::pseudo_random(self.setup.nb_slots(), seed, 20), &modulus)
+        if !lifting {
+            return usize::try_from(slot).unwrap();
+        }
+        let p: UBig = self.p();
+        let p_square: UBig = &p * &p;
+        let centered: IBig = if slot > &(&p_square >> 1) {
+            IBig::from(slot.clone()) - IBig::from(p_square)
+        } else {
+            IBig::from(slot.clone())
+        };
+        usize::try_from(&centered.rem_euclid(IBig::from(lut.len()))).unwrap()
     }
 
     /// The slots the bootstrapping of the slots `vector` decrypts to: `lut[m]` for field
-    /// bootstrapping, `vector` for ring bootstrapping.
+    /// bootstrapping, `m` the message of a slot without its overflow, `vector` for ring
+    /// bootstrapping.
     pub(crate) fn expected(&self, vector: &[UBig]) -> Vec<UBig> {
         match &self.setup.params().variant {
             GBFVBootstrappingVariant::Ring { .. } => vector.to_vec(),
             GBFVBootstrappingVariant::Field { lut, .. } => {
                 let p: UBig = self.p();
-                vector.iter().map(|m| lut[usize::try_from(m).unwrap()].clone() % &p).collect()
+                vector.iter().map(|slot| lut[self.message_of(slot)].clone() % &p).collect()
             }
         }
     }
@@ -421,24 +493,35 @@ where
         Host::embedded(&poly, module.n())
     }
 
-    /// `t` prepared for the ciphertexts of the setup's layout and plaintexts of `pt_k` bits.
-    pub(crate) fn t_prepared(&self, module: &Module<BE>, pt_k: TorusPrecision) -> GBFVPlaintextModulusPrepared<BE> {
-        module.prepare_ptxt_mod(self.moduli.t(), &self.layout, pt_k)
+    /// The plaintext modulus the bootstrapping takes: `t`, or `t_sq` for lifted field
+    /// bootstrapping.
+    pub(crate) fn input_modulus(&self) -> &GBFVPlaintextModulus {
+        self.moduli.get(self.setup.params().variant.input_modulus())
     }
 
-    /// A fresh encryption under `t` of the slots `vector`, from the sources of `seed`.
+    /// The input modulus prepared for the ciphertexts of the setup's layout and plaintexts of
+    /// `pt_k` bits.
+    fn input_prepared(&self, module: &Module<BE>, pt_k: TorusPrecision) -> GBFVPlaintextModulusPrepared<BE> {
+        module.prepare_ptxt_mod(self.input_modulus(), &self.layout, pt_k)
+    }
+
+    /// A fresh encryption under the input modulus (`t`, or `t_sq` for lifted field
+    /// bootstrapping) of the slots `vector`, from the sources of `seed`.
     pub(crate) fn encrypt(&self, module: &Module<BE>, vector: &[UBig], seed: u8) -> GBFVCiphertextOwned<BE> {
-        let (pt, _) =
-            module.flattened_plaintext_at(self.moduli.t(), &self.message(module, vector), self.layout.base2k.as_usize());
+        let (pt, _) = module.flattened_plaintext_at(
+            self.input_modulus(),
+            &self.message(module, vector),
+            self.layout.base2k.as_usize(),
+        );
         let mut ct: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&self.layout);
         module.encrypt(
             &mut ct,
             &pt,
-            &self.t_prepared(module, pt.encoded_k()),
+            &self.input_prepared(module, pt.encoded_k()),
             self.sk(),
             &mut EncryptionSources::new(module, seed),
         );
-        ct.set_ptxt_mod_id(self.moduli.t().id());
+        ct.set_ptxt_mod_id(self.input_modulus().id());
         ct
     }
 
@@ -510,7 +593,9 @@ where
     ) -> (Vec<ReplayedStep<BE>>, GBFVCiphertextOwned<BE>) {
         let levels: &GBFVBootstrappingLevels = self.prepared.levels();
         let mut cur: GBFVCiphertextOwned<BE> = self.switch(module, a, levels.leading_k);
-        self.moduli.switch_ptxt_mod(&mut cur, GBFVBootstrappingModulus::P).unwrap();
+        self.moduli
+            .switch_ptxt_mod(&mut cur, self.setup.params().variant.slot_to_coeff_modulus())
+            .unwrap();
         let mut replayed: Vec<ReplayedStep<BE>> = Vec::new();
         let mut previous: Option<GBFVBootstrappingStep> = None;
         for step in self.steps() {
@@ -744,6 +829,10 @@ impl GBFVBootstrappingStep {
 /// The lookup table of the field bootstrapping tests: the auxiliary modulus 4, so slots in
 /// `[0, 4)`, mapped by the cyclic shift `m -> m - 1 mod 4`.
 pub(crate) const FIELD_LUT: [u64; 4] = [3, 0, 1, 2];
+
+/// The largest overflow `|v|` of the slots `m + aux v` of the inputs of lifted field
+/// bootstrapping, as the Magma reference tests it.
+const LIFTED_OVERFLOW: u64 = 3;
 
 /// The ring or field bootstrapping of the `N = 2^14` tests
 /// ([`test_gbfv_bootstrap_ring`], [`test_gbfv_bootstrap_field`]), built once for a benchmark: the

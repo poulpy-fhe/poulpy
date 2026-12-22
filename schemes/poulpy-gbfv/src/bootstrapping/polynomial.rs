@@ -5,7 +5,10 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
-use dashu_int::{IBig, UBig, ops::RemEuclid};
+use dashu_int::{
+    IBig, UBig,
+    ops::{DivEuclid, RemEuclid},
+};
 
 use crate::numerics::{is_prime, poly_div_monic, poly_interpolate, poly_mul, poly_pow_mod, trimmed};
 
@@ -96,10 +99,55 @@ pub enum LutSymmetry {
     Even,
 }
 
+/// The scale of the lookup table polynomial, the rational `num / den`: the interval of a message
+/// `m` is centered at `scale m`. Field bootstrapping takes the integer `floor(p / aux)`, and
+/// lifted field bootstrapping `round(p^2 / aux) / p`, the scale its inner product leaves after
+/// dividing by `p`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LutScale {
+    num: UBig,
+    den: UBig,
+}
+
+impl LutScale {
+    /// The integer scale `scale`.
+    pub(crate) fn integer(scale: UBig) -> Self {
+        Self {
+            num: scale,
+            den: UBig::ONE,
+        }
+    }
+
+    /// The scale `num / den`.
+    ///
+    /// # Errors
+    ///
+    /// When `den` is zero.
+    pub(crate) fn fraction(num: UBig, den: UBig) -> Result<Self> {
+        ensure!(
+            den != UBig::ZERO,
+            "lut polynomial: the denominator of the scale must be positive"
+        );
+        Ok(Self { num, den })
+    }
+
+    /// `ceil(scale m - b)` and `floor(scale m + b)`, the integer inputs of the interval of `m`.
+    fn interval(&self, m: usize, b: usize) -> (IBig, IBig) {
+        let den: IBig = IBig::from(self.den.clone());
+        let center: IBig = IBig::from(&self.num * UBig::from(m));
+        let radius: IBig = IBig::from(b) * &den;
+        let low: IBig = -(-(&center - &radius)).div_euclid(&den);
+        let high: IBig = (&center + &radius).div_euclid(&den);
+        (low, high)
+    }
+}
+
 /// The noise removal polynomial modulo `p` with a folded lookup table, for inputs with noise in
-/// `[-B, B]`: an integer polynomial `f` with `f(scale m + e) = lut[m]` modulo `p` for every
-/// message `m` in `[0, lut.len())` and every `e` in `[-B, B]`. Its coefficients, lowest degree first, lie in `[0, p)`, without
-/// trailing zeros: none for a table of zeros modulo `p`.
+/// `[-B, B]`: an integer polynomial `f` with `f(x) = lut[m]` modulo `p` for every message `m` in
+/// `[0, lut.len())` and every integer `x` in `[scale m - B, scale m + B]`, `scale` the rational
+/// [`LutScale`]. For an integer scale these are the inputs `scale m + e`, `e` in `[-B, B]`. Its
+/// coefficients, lowest degree first, lie in `[0, p)`, without trailing zeros: none for a table
+/// of zeros modulo `p`.
 ///
 /// The auxiliary modulus is `lut.len()`. Field bootstrapping takes `scale = floor(p / lut.len())`,
 /// and the identity table `lut[m] = m`, which removes the noise only; the table entries are taken
@@ -115,16 +163,19 @@ pub enum LutSymmetry {
 /// # Errors
 ///
 /// When `p` is not an odd prime, `B` is zero, the table has fewer than two entries, `scale` is
-/// zero, `2B + 1 > scale`, so that the noise intervals of different messages overlap, all before any computation, or, under a
-/// symmetry, two inputs are congruent modulo `p` with different outputs: an input is its own
-/// negation with a non-zero odd output or meets the negation of another message's interval.
-pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Result<Vec<UBig>> {
+/// zero, `2B + 1 > scale`, so that the noise intervals of different messages overlap, all before
+/// any computation, or two inputs are congruent modulo `p` with different outputs: under a
+/// symmetry, an input is its own negation with a non-zero odd output or meets the negation of
+/// another message's interval, and for a scale above `p / lut.len()` the last interval wraps onto
+/// the first.
+pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &LutScale, lut: &[UBig], symmetry: LutSymmetry) -> Result<Vec<UBig>> {
     ensure!(*p != UBig::from(2u8) && is_prime(p), "lut polynomial: p must be an odd prime");
     ensure!(b >= 1, "lut polynomial: the noise bound must be positive");
     ensure!(lut.len() >= 2, "lut polynomial: the table must have at least two entries");
-    ensure!(*scale != UBig::ZERO, "lut polynomial: the scale must be positive");
+    ensure!(scale.num != UBig::ZERO, "lut polynomial: the scale must be positive");
+    // `2B + 1 <= num / den`, so that the integer inputs of consecutive intervals differ.
     ensure!(
-        UBig::from(b) * 2u8 < *scale,
+        (UBig::from(b) * 2u8 + UBig::ONE) * &scale.den <= scale.num,
         "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
     );
 
@@ -146,12 +197,10 @@ pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], sym
         }
         Ok(())
     };
-    let bound: IBig = IBig::from(b);
     for (m, entry) in lut.iter().enumerate() {
         let y: UBig = entry % p;
-        let center: IBig = IBig::from(scale * UBig::from(m));
-        let mut input: IBig = &center - &bound;
-        while input <= &center + &bound {
+        let (mut input, high) = scale.interval(m, b);
+        while input <= high {
             add(reduce(input.clone()), y.clone())?;
             match symmetry {
                 LutSymmetry::None => {}
@@ -233,24 +282,35 @@ mod tests {
             .collect()
     }
 
-    /// Checks `f(scale m + e) = lut[m]` modulo `p` for every message and every `e` in `[-B, B]`,
-    /// and under a symmetry `f(-x) = -+lut[m]` there too; returns `f`.
-    fn assert_lut(p: &UBig, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry) -> Vec<UBig> {
+    /// Checks `f(x) = lut[m]` modulo `p` for every message and every integer `x` in
+    /// `[scale m - B, scale m + B]`, and under a symmetry `f(-x) = -+lut[m]` there too; returns
+    /// `f`.
+    fn assert_lut(p: &UBig, b: usize, scale: &LutScale, lut: &[UBig], symmetry: LutSymmetry) -> Vec<UBig> {
         let f: Vec<UBig> = lut_polynomial(p, b, scale, lut, symmetry).unwrap();
         assert!(f.iter().all(|c| c < p), "p={p}: a coefficient is not reduced modulo p");
         let points: usize = lut.len() * (2 * b + 1) * if symmetry == LutSymmetry::None { 1 } else { 2 };
         assert!(f.len() <= points, "p={p}, B={b}: degree {} not below {points}", f.len() - 1);
         for (m, entry) in lut.iter().enumerate() {
             let y: UBig = entry % p;
-            for e in -(b as i64)..=(b as i64) {
-                let x: IBig = IBig::from(scale * UBig::from(m)) + IBig::from(e);
-                assert_eq!(evaluate(&f, &x, p), y, "p={p}, B={b}, m={m}, e={e}");
-                let negated: UBig = match symmetry {
-                    LutSymmetry::None => continue,
-                    LutSymmetry::Odd => (p - &y) % p,
-                    LutSymmetry::Even => y.clone(),
+            let (low, high) = scale.interval(m, b);
+            // `2B + 1` inputs for an integer scale, `2B` or `2B + 1` for a fraction.
+            let count: IBig = &high - &low + IBig::ONE;
+            assert!(
+                count == IBig::from(2 * b + 1) || (scale.den != UBig::ONE && count == IBig::from(2 * b)),
+                "p={p}, B={b}, m={m}: {count} inputs"
+            );
+            let mut x: IBig = low;
+            while x <= high {
+                assert_eq!(evaluate(&f, &x, p), y, "p={p}, B={b}, m={m}, x={x}");
+                let negated: Option<UBig> = match symmetry {
+                    LutSymmetry::None => None,
+                    LutSymmetry::Odd => Some((p - &y) % p),
+                    LutSymmetry::Even => Some(y.clone()),
                 };
-                assert_eq!(evaluate(&f, &-x, p), negated, "p={p}, B={b}, m={m}, e={e}, negated");
+                if let Some(negated) = negated {
+                    assert_eq!(evaluate(&f, &-&x, p), negated, "p={p}, B={b}, m={m}, x={x}, negated");
+                }
+                x += IBig::ONE;
             }
         }
         f
@@ -264,7 +324,7 @@ mod tests {
             let p: UBig = UBig::from(p);
             for (aux, b) in [(2, 1), (3, 7), (5, 32)] {
                 let lut: Vec<UBig> = pseudo_random(aux, seed as u64 * 31 + aux as u64, &p);
-                assert_lut(&p, b, &(&p / UBig::from(aux)), &lut, LutSymmetry::None);
+                assert_lut(&p, b, &LutScale::integer(&p / UBig::from(aux)), &lut, LutSymmetry::None);
             }
         }
     }
@@ -274,19 +334,20 @@ mod tests {
         // The default table `lut[m] = m` maps `scale m + e` to `m`.
         let p: UBig = UBig::from(65_537u32);
         let lut: Vec<UBig> = (0..4u8).map(UBig::from).collect();
-        assert_lut(&p, 10, &(&p / UBig::from(4u8)), &lut, LutSymmetry::None);
+        assert_lut(&p, 10, &LutScale::integer(&p / UBig::from(4u8)), &lut, LutSymmetry::None);
         // Table entries are taken modulo `p`.
         let wrapped: Vec<UBig> = lut.iter().map(|y| y + &p).collect();
+        let scale: LutScale = LutScale::integer(UBig::from(1000u16));
         assert_eq!(
-            lut_polynomial(&p, 10, &UBig::from(1000u16), &wrapped, LutSymmetry::None).unwrap(),
-            lut_polynomial(&p, 10, &UBig::from(1000u16), &lut, LutSymmetry::None).unwrap()
+            lut_polynomial(&p, 10, &scale, &wrapped, LutSymmetry::None).unwrap(),
+            lut_polynomial(&p, 10, &scale, &lut, LutSymmetry::None).unwrap()
         );
     }
 
     #[test]
     fn lut_polynomial_symmetric_tables_give_odd_and_even_polynomials() {
         let p: UBig = UBig::from(1_000_003u32);
-        let scale: UBig = &p / UBig::from(8u8);
+        let scale: LutScale = LutScale::integer(&p / UBig::from(8u8));
         // An odd table vanishes at `0`, around which the first interval is centered.
         let mut odd: Vec<UBig> = pseudo_random(4, 5, &p);
         odd[0] = UBig::ZERO;
@@ -302,11 +363,66 @@ mod tests {
     }
 
     #[test]
+    fn lut_polynomial_fraction_of_an_integer_is_the_integer_scale() {
+        let p: UBig = UBig::from(1_000_003u32);
+        let lut: Vec<UBig> = pseudo_random(3, 7, &p);
+        let scale: UBig = &p / UBig::from(3u8);
+        let fraction: LutScale = LutScale::fraction(&scale * UBig::from(7u8), UBig::from(7u8)).unwrap();
+        assert_eq!(
+            lut_polynomial(&p, 5, &fraction, &lut, LutSymmetry::None).unwrap(),
+            lut_polynomial(&p, 5, &LutScale::integer(scale), &lut, LutSymmetry::None).unwrap()
+        );
+    }
+
+    /// At the scale of lifted field bootstrapping, `round(p^2 / aux) / p`, the table is
+    /// interpolated on every integer of each interval, and evaluates to `lut[m]` on the input the
+    /// inner product leaves: `round(x / p) + e`, `x = round(p^2 / aux) (m + aux v) mod p^2` the
+    /// scaled slot with an overflow `v` in `[-3, 3]`, which `round(x / p)` keeps within one of
+    /// `scale m`, so for every `e` in `[-(B - 1), B - 1]`. Without a symmetry and with an even
+    /// table (`lut[m] = lut[aux - m]`).
+    #[test]
+    fn lut_polynomial_at_the_lifted_scale() {
+        for p in [65_537u64, 1_000_003, 4_294_967_311] {
+            let p: UBig = UBig::from(p);
+            let q: UBig = &p * &p;
+            for (aux, b) in [(2usize, 3usize), (3, 7), (4, 2), (5, 32)] {
+                let lifted: UBig = (&q + UBig::from(aux / 2)) / UBig::from(aux);
+                let scale: LutScale = LutScale::fraction(lifted.clone(), p.clone()).unwrap();
+                for symmetry in [LutSymmetry::None, LutSymmetry::Even] {
+                    let random: Vec<UBig> = pseudo_random(aux, (aux * 13 + b) as u64, &p);
+                    // At a scale near `p / aux`, the negation of the interval of `m` meets that of
+                    // `aux - m`, so an even table has `lut[m] = lut[aux - m]`, as the table
+                    // `[0, 1]` of the reduction modulo 2.
+                    let lut: Vec<UBig> = match symmetry {
+                        LutSymmetry::Even => (0..aux).map(|m| random[m.min(aux - m)].clone()).collect(),
+                        _ => random,
+                    };
+                    let f: Vec<UBig> = assert_lut(&p, b, &scale, &lut, symmetry);
+                    for (m, entry) in lut.iter().enumerate() {
+                        for v in -3i64..=3 {
+                            let slot: IBig = IBig::from(m) + IBig::from(aux) * IBig::from(v);
+                            let x: UBig = (IBig::from(lifted.clone()) * slot).rem_euclid(&IBig::from(q.clone()));
+                            let divided: IBig = IBig::from((x + (&p >> 1)) / &p);
+                            for e in -(b as i64 - 1)..=(b as i64 - 1) {
+                                assert_eq!(
+                                    evaluate(&f, &(&divided + IBig::from(e)), &p),
+                                    entry % &p,
+                                    "p={p}, aux={aux}, B={b}, m={m}, v={v}, e={e}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn lut_polynomial_rejects_invalid_parameters() {
         let p: UBig = UBig::from(65_537u32);
         let lut: Vec<UBig> = vec![UBig::ONE, UBig::from(2u8)];
-        let scale: UBig = UBig::from(100u8);
-        let error = |p: u64, b: usize, scale: &UBig, lut: &[UBig], symmetry: LutSymmetry| -> String {
+        let scale: LutScale = LutScale::integer(UBig::from(100u8));
+        let error = |p: u64, b: usize, scale: &LutScale, lut: &[UBig], symmetry: LutSymmetry| -> String {
             lut_polynomial(&UBig::from(p), b, scale, lut, symmetry)
                 .unwrap_err()
                 .to_string()
@@ -328,7 +444,7 @@ mod tests {
             "lut polynomial: the table must have at least two entries"
         );
         assert_eq!(
-            error(65_537, 1, &UBig::ZERO, &lut, LutSymmetry::None),
+            error(65_537, 1, &LutScale::integer(UBig::ZERO), &lut, LutSymmetry::None),
             "lut polynomial: the scale must be positive"
         );
         // Intervals of different messages overlap, `2B + 1 > scale`, whatever the outputs, and a
@@ -338,7 +454,15 @@ mod tests {
         let constant: Vec<UBig> = vec![UBig::ONE, UBig::ONE];
         assert_eq!(error(65_537, 50, &scale, &constant, LutSymmetry::None), overlap);
         assert_eq!(error(65_537, usize::MAX, &scale, &lut, LutSymmetry::None), overlap);
-        assert!(lut_polynomial(&p, 49, &UBig::from(99u8), &constant, LutSymmetry::None).is_ok());
+        assert!(lut_polynomial(&p, 49, &LutScale::integer(UBig::from(99u8)), &constant, LutSymmetry::None).is_ok());
+        // A fractional scale: `2B + 1 = 3 > 5 / 2` overlaps, `3 <= 6 / 2` does not.
+        let fraction = |num: u8, den: u8| LutScale::fraction(UBig::from(num), UBig::from(den)).unwrap();
+        assert_eq!(error(65_537, 1, &fraction(5, 2), &lut, LutSymmetry::None), overlap);
+        assert!(lut_polynomial(&p, 1, &fraction(6, 2), &lut, LutSymmetry::None).is_ok());
+        assert_eq!(
+            LutScale::fraction(UBig::ONE, UBig::ZERO).unwrap_err().to_string(),
+            "lut polynomial: the denominator of the scale must be positive"
+        );
         // An odd table with a non-zero output at `0`.
         assert_eq!(
             error(65_537, 1, &scale, &lut, LutSymmetry::Odd),
