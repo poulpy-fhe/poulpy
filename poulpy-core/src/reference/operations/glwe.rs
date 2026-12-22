@@ -46,23 +46,6 @@ where
     a.is_canonical() && res.base2k() == a.base2k() && res.k() >= a.k()
 }
 
-fn normalize_glwe_assign<BE, M, R, Rg: Ring>(module: &M, res: &mut R, scratch: &mut ScratchArena<'_, BE>)
-where
-    BE: Backend,
-    M: VecZnxNormalizeAssign<BE, Rg>,
-    R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
-{
-    let base2k = res.base2k().as_usize();
-    let k = res.k().as_usize();
-    let mut res = res.to_backend_mut();
-    // `GLWEToBackendMut` is also implemented by `GLWETensor`, whose backing
-    // `VecZnx` has one column per triangular tensor term rather than `rank + 1`.
-    let cols = res.data.cols();
-    for col in 0..cols {
-        module.vec_znx_normalize_assign(base2k, k, 0, &mut res.data, col, &mut scratch.borrow());
-    }
-}
-
 impl<BE: Backend, Rg: Ring> GLWEMulPlainReference<BE, Rg> for Module<BE>
 where
     Self: Sized
@@ -959,7 +942,6 @@ where
         + VecZnxAddAssign<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
         + VecZnxNormalize<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
         + VecZnxDftApply<BE, Rg>
         + VecZnxCopy<BE, Rg>
         + VecZnxNegate<BE, Rg>
@@ -990,8 +972,7 @@ where
         let terms = cnv_product_terms::<Rg>(n, a_size, a_size);
         let dft_size =
             normalize_input_limb_bound_worst_case(2 * a_size, res_size, res.base2k().as_usize(), a.base2k().as_usize(), terms);
-        let lvl_2: usize =
-            glwe_tensor_columns_tmp_bytes(self, res, dft_size, a_size, a_size).max(self.vec_znx_normalize_tmp_bytes());
+        let lvl_2: usize = glwe_tensor_columns_tmp_bytes(self, res, dft_size, a_size, a_size);
 
         BE::scratch_aligned(self.glwe_bytes_of_from_infos(a)) + (lvl_0 + lvl_1.max(lvl_2)).max(self.glwe_normalize_tmp_bytes())
     }
@@ -1253,7 +1234,7 @@ where
             cnv_product_terms::<Rg>(res.n().as_usize(), a_size, a_size),
         );
 
-        glwe_tensor_square_apply_symmetric(
+        glwe_tensor_columns(
             self,
             res,
             &a_prep,
@@ -2658,49 +2639,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
     );
 }
 
-/// General symmetric square for every rank: the columns of [`glwe_tensor_columns`] on the operand prepared against
-/// itself, then rounded to `res.k()`.
-#[allow(clippy::too_many_arguments)]
-fn glwe_tensor_square_apply_symmetric<BE, M, R, AP, BP, Rg: Ring>(
-    module: &M,
-    res: &mut R,
-    a_prep: &AP,
-    b_prep: &BP,
-    cnv_offset_hi: usize,
-    cnv_offset_lo: i64,
-    dft_size: usize,
-    a_base2k: usize,
-    scratch: &mut ScratchArena<'_, BE>,
-) where
-    BE: Backend,
-    M: ModuleN
-        + VecZnxDftBytesOf
-        + VecZnxBigBytesOf
-        + VecZnxIdftApply<BE, Rg>
-        + VecZnxIdftApplyTmpBytes
-        + VecZnxBigNormalize<BE, Rg>
-        + VecZnxDftSubAssign<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
-        + CnvOps<BE, Rg>,
-    R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
-    AP: CnvPVecLToBackendRef<BE, Rg>,
-    BP: CnvPVecRToBackendRef<BE, Rg>,
-{
-    glwe_tensor_columns(
-        module,
-        res,
-        a_prep,
-        b_prep,
-        cnv_offset_hi,
-        cnv_offset_lo,
-        dft_size,
-        a_base2k,
-        scratch,
-    );
-    normalize_glwe_assign(module, res, scratch);
-}
-
-/// The columns of a tensor product of prepared operands, each normalized once into `res` at its limbs: the diagonal
+/// The columns of a tensor product of prepared operands, each normalized once into `res` at `res.k()`: the diagonal
 /// `a_i * b_i`, and the cross column `a_i * b_j + a_j * b_i` as `(a_i + a_j) * (b_i + b_j) - a_i * b_i - a_j * b_j`,
 /// formed in the transform domain before its inverse transform, as the one-pass product forms it. Every column is then
 /// rounded once from its convolution window of `dft_size` limbs.
@@ -2731,7 +2670,7 @@ fn glwe_tensor_columns<BE, M, R, AP, BP, Rg: Ring>(
 {
     let n: usize = res.n().as_usize();
     let res_base2k: usize = res.base2k().as_usize();
-    let res_k: usize = res.size() * res_base2k;
+    let res_k: usize = res.k().as_usize();
     let cols: usize = res.rank().as_usize() + 1;
     let (mut diag, scratch) = scratch.borrow().take_vec_znx_dft_scratch(n, cols, dft_size);
     let (mut cross, mut scratch) = scratch.take_vec_znx_dft_scratch(n, 1, dft_size);
@@ -2850,8 +2789,7 @@ pub(crate) fn glwe_tensor_apply_loop<BE, M, R, AP, BP, Rg: Ring>(
         + VecZnxIdftApplyTmpBytes
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftSubAssign<BE, Rg>
-        + CnvOps<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>,
+        + CnvOps<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
     AP: CnvPVecLToBackendRef<BE, Rg>,
     BP: CnvPVecRToBackendRef<BE, Rg>,
@@ -2882,7 +2820,6 @@ pub(crate) fn glwe_tensor_apply_loop<BE, M, R, AP, BP, Rg: Ring>(
         ab_base2k,
         scratch,
     );
-    normalize_glwe_assign(module, res, scratch);
 }
 
 /// Scratch bytes of [`glwe_tensor_apply_loop`] at any offset, on prepared operands of `a_size` and `b_size` limbs at
@@ -2896,12 +2833,7 @@ fn glwe_tensor_apply_loop_tmp_bytes<BE, M, R, Rg: Ring>(
 ) -> usize
 where
     BE: Backend,
-    M: VecZnxDftBytesOf
-        + VecZnxBigBytesOf
-        + CnvOps<BE, Rg>
-        + VecZnxBigNormalizeTmpBytes
-        + VecZnxIdftApplyTmpBytes
-        + VecZnxNormalizeTmpBytes,
+    M: VecZnxDftBytesOf + VecZnxBigBytesOf + CnvOps<BE, Rg> + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes,
     R: GLWEInfos,
 {
     let n: usize = res.n().as_usize();
@@ -2913,7 +2845,7 @@ where
         ab_base2k,
         cnv_product_terms::<Rg>(n, a_size, b_size),
     );
-    glwe_tensor_columns_tmp_bytes(module, res, dft_size, a_size, b_size).max(module.vec_znx_normalize_tmp_bytes())
+    glwe_tensor_columns_tmp_bytes(module, res, dft_size, a_size, b_size)
 }
 
 /// Scratch bytes for [`glwe_tensor_apply_prepared_right_reference`].
@@ -2936,7 +2868,6 @@ where
         + CnvOps<BE, Rg>
         + VecZnxBigNormalizeTmpBytes
         + VecZnxIdftApplyTmpBytes
-        + VecZnxNormalizeTmpBytes
         + GLWENormalize<BE, Rg>
         + GLWEBytesOf<BE>,
     R: GLWEInfos,
@@ -2952,8 +2883,7 @@ where
     let terms = cnv_product_terms::<Rg>(module.n(), a_size, b_size);
     let diag_dft_size =
         normalize_input_limb_bound_worst_case(a_size + b_size, res_size, res.base2k().as_usize(), ab_base2k, terms);
-    let lvl_2: usize =
-        glwe_tensor_columns_tmp_bytes(module, res, diag_dft_size, a_size, b_size).max(module.vec_znx_normalize_tmp_bytes());
+    let lvl_2: usize = glwe_tensor_columns_tmp_bytes(module, res, diag_dft_size, a_size, b_size);
 
     BE::scratch_aligned(module.glwe_bytes_of_from_infos(a)) + (lvl_0 + lvl_1.max(lvl_2)).max(module.glwe_normalize_tmp_bytes())
 }
@@ -2989,8 +2919,6 @@ pub fn glwe_tensor_apply_prepared_right_reference<BE, M, R, A, BP, Rg: Ring>(
         + VecZnxBigNormalizeTmpBytes
         + VecZnxCopy<BE, Rg>
         + VecZnxNegate<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
-        + VecZnxNormalizeTmpBytes
         + GLWENormalize<BE, Rg>
         + GLWEBytesOf<BE>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
@@ -3719,14 +3647,12 @@ where
         + VecZnxLshTmpBytes
         + VecZnxLshAssign<BE, Rg>
         + VecZnxNormalize<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>
         + VecZnxNormalizeTmpBytes
         + VecZnxCopy<BE, Rg>,
 {
     fn glwe_shift_tmp_bytes_reference(&self, res_size: usize) -> usize {
-        // The partial-width `glwe_rsh_assign` path normalizes into a one-column
-        // temporary, and `glwe_lsh_assign` normalizes in place after the
-        // kernel; both need the normalization scratch on top of the kernels'.
+        // The partial-width paths of `glwe_rsh_assign` and `glwe_lsh_assign`
+        // normalize into a one-column temporary.
         // The arena aligns the allocation after the temporary, so its size is
         // rounded to the scratch alignment before the normalization scratch.
         let normalize: usize =
@@ -3798,19 +3724,34 @@ where
         );
 
         let base2k: usize = res.base2k().into();
-        let cols: usize = res.rank().as_usize() + 1;
-        for i in 0..cols {
-            let mut scratch_iter = scratch.borrow();
-            self.vec_znx_lsh_assign(base2k, k, &mut res.data, i, &mut scratch_iter);
-        }
-        // The fused kernel works at the full buffer width: round again at `res_k`
-        // for pad bits, or for digits a flag-clear input may hold past `k`.
         let res_k: usize = res.k().as_usize();
-        if res_k != res.size() * base2k || (!was_canonical && res_k != res.data.size() * base2k) {
+        let cols: usize = res.rank().as_usize() + 1;
+        // The in-place kernel shifts at the full buffer width, which rounds at `res_k` when `res_k` fills its limbs
+        // and no digit lies past them, as a flag-clear input may have.
+        if res_k == res.size() * base2k && (was_canonical || res_k == res.data.size() * base2k) {
             for i in 0..cols {
                 let mut scratch_iter = scratch.borrow();
-                self.vec_znx_normalize_assign(base2k, res_k, 0, &mut res.data, i, &mut scratch_iter);
+                self.vec_znx_lsh_assign(base2k, k, &mut res.data, i, &mut scratch_iter);
             }
+            return;
+        }
+        // Otherwise one normalization at `res_k` with offset `k`, through a temporary, as `glwe_rsh_assign`.
+        let n: usize = res.n().as_usize();
+        let offset: i64 = shift_offset(k, res.data.size() * base2k);
+        for i in 0..cols {
+            let (mut tmp, mut scratch_iter) = scratch.borrow().take_vec_znx_scratch(n, 1, res.size());
+            self.vec_znx_normalize(
+                &mut tmp,
+                base2k,
+                res_k,
+                offset,
+                0,
+                &vec_znx_backend_ref_from_mut::<BE, Rg>(&res.data),
+                base2k,
+                i,
+                &mut scratch_iter,
+            );
+            self.vec_znx_copy(&mut res.data, i, &tmp.to_backend_ref(), 0);
         }
     }
 

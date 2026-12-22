@@ -19,7 +19,7 @@ use poulpy_hal::{
 use crate::layouts::operand_degree;
 use crate::{
     ScratchArenaTakeGLWE,
-    gadget::{gglwe_gadget_dft_apply_tmp_bytes, gglwe_gadget_input_size, gglwe_product_output_size},
+    gadget::{gglwe_gadget_dft_apply_tmp_bytes, gglwe_gadget_input_size, gglwe_product_output_size, precision_limbs},
     layouts::{
         Dnum, GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetGaloisElement, LWEInfos, TorusPrecision,
         digits_aligned,
@@ -30,7 +30,7 @@ use crate::{
         automorphism::GLWEAutomorphismReference,
         keyswitching::{
             GLWEKeyswitchInternal,
-            glwe::{glwe_keyswitch_from_operand, glwe_keyswitch_operand, glwe_keyswitch_operand_size},
+            glwe::{glwe_canonical_at_radix, glwe_keyswitch_from_operand, glwe_keyswitch_operand, glwe_keyswitch_operand_size},
         },
     },
 };
@@ -66,8 +66,8 @@ where
         .glwe_keyswitch_tmp_bytes(res_infos, a_infos, key_infos)
         .max(module.vec_znx_automorphism_assign_tmp_bytes());
 
-    // The accumulating variants never call glwe_keyswitch: they normalize into a
-    // conv buffer at the key radix and drive glwe_keyswitch_internal themselves, so
+    // The accumulating variants never call glwe_keyswitch: they normalize an operand not
+    // canonical at the key radix into a conv buffer at that radix and drive glwe_keyswitch_internal themselves, so
     // their scratch is sized here rather than read off any keyswitch implementation.
     // Layout: res_dft | a_conv | max(normalize, ks_internal, res_big + compute).
     let cols: usize = res_infos.rank().as_usize() + 1;
@@ -200,12 +200,12 @@ pub fn glwe_automorphism_add_reference<BE, M, R, A, Rg: Ring>(
         .borrow()
         .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
     let (mut a_conv, mut scratch_2) = scratch_1.take_glwe_scratch(&a_layout);
-    module.glwe_normalize(&mut a_conv, a, &mut scratch_2);
-    let a_norm = a_conv.to_backend_ref();
+    let a_norm = glwe_canonical_at_radix(module, &mut a_conv, a, &mut scratch_2);
+    let live = precision_limbs::<BE, Rg>(&a_norm.data, a_norm.base2k(), a_norm.k());
 
     {
         let mut scratch = scratch_2;
-        module.glwe_keyswitch_internal(&mut res_dft, &a_conv, &key, &mut scratch);
+        module.glwe_keyswitch_internal(&mut res_dft, &&a_norm, &key, &mut scratch);
         let (mut res_big, mut scratch) = scratch
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
@@ -213,11 +213,15 @@ pub fn glwe_automorphism_add_reference<BE, M, R, A, Rg: Ring>(
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
-        module.vec_znx_big_add_small_assign(&mut res_big, 0, &a_norm.data, 0);
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
 
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
-            module.vec_znx_big_add_small_assign(&mut res_big, i, &a_norm.data, i);
+            if let Some(live) = &live {
+                module.vec_znx_big_add_small_assign(&mut res_big, i, live, i);
+            }
         }
 
         let res_big_ref = res_big.to_backend_ref();
@@ -281,11 +285,11 @@ pub fn glwe_automorphism_add_assign_reference<BE, M, R, Rg: Ring>(
         .borrow()
         .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
     let (mut res_conv, mut scratch_2) = scratch_1.take_glwe_scratch(&res_layout);
-    module.glwe_normalize(&mut res_conv, res, &mut scratch_2);
-    module.glwe_keyswitch_internal(&mut res_dft, &res_conv, &key, &mut scratch_2);
+    let res_norm = glwe_canonical_at_radix(module, &mut res_conv, res, &mut scratch_2);
+    let live = precision_limbs::<BE, Rg>(&res_norm.data, res_norm.base2k(), res_norm.k());
+    module.glwe_keyswitch_internal(&mut res_dft, &&res_norm, &key, &mut scratch_2);
 
     {
-        let res_norm = res_conv.to_backend_ref();
         let (mut res_big, mut scratch) = scratch_2
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
@@ -293,12 +297,18 @@ pub fn glwe_automorphism_add_assign_reference<BE, M, R, Rg: Ring>(
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
-        module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_norm.data, 0);
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
 
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
-            module.vec_znx_big_add_small_assign(&mut res_big, i, &res_norm.data, i);
+            if let Some(live) = &live {
+                module.vec_znx_big_add_small_assign(&mut res_big, i, live, i);
+            }
         }
+        drop(live);
+        drop(res_norm);
 
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
@@ -335,6 +345,7 @@ pub fn glwe_automorphism_sub_reference<BE, M, R, A, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -363,12 +374,12 @@ pub fn glwe_automorphism_sub_reference<BE, M, R, A, Rg: Ring>(
         .borrow()
         .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
     let (mut a_conv, mut scratch_2) = scratch_1.take_glwe_scratch(&a_layout);
-    module.glwe_normalize(&mut a_conv, a, &mut scratch_2);
-    let a_norm = a_conv.to_backend_ref();
+    let a_norm = glwe_canonical_at_radix(module, &mut a_conv, a, &mut scratch_2);
+    let live = precision_limbs::<BE, Rg>(&a_norm.data, a_norm.base2k(), a_norm.k());
 
     {
         let mut scratch = scratch_2;
-        module.glwe_keyswitch_internal(&mut res_dft, &a_conv, &key, &mut scratch);
+        module.glwe_keyswitch_internal(&mut res_dft, &&a_norm, &key, &mut scratch);
         let (mut res_big, mut scratch) = scratch
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
@@ -377,9 +388,14 @@ pub fn glwe_automorphism_sub_reference<BE, M, R, A, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
-            module.vec_znx_big_sub_small_assign(&mut res_big, i, &a_norm.data, i);
+            if let Some(live) = &live {
+                module.vec_znx_big_sub_small_assign(&mut res_big, i, live, i);
+            }
         }
 
         let res_big_ref = res_big.to_backend_ref();
@@ -417,6 +433,7 @@ pub fn glwe_automorphism_sub_negate_reference<BE, M, R, A, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallNegateAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -445,12 +462,12 @@ pub fn glwe_automorphism_sub_negate_reference<BE, M, R, A, Rg: Ring>(
         .borrow()
         .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
     let (mut a_conv, mut scratch_2) = scratch_1.take_glwe_scratch(&a_layout);
-    module.glwe_normalize(&mut a_conv, a, &mut scratch_2);
-    let a_norm = a_conv.to_backend_ref();
+    let a_norm = glwe_canonical_at_radix(module, &mut a_conv, a, &mut scratch_2);
+    let live = precision_limbs::<BE, Rg>(&a_norm.data, a_norm.base2k(), a_norm.k());
 
     {
         let mut scratch = scratch_2;
-        module.glwe_keyswitch_internal(&mut res_dft, &a_conv, &key, &mut scratch);
+        module.glwe_keyswitch_internal(&mut res_dft, &&a_norm, &key, &mut scratch);
         let (mut res_big, mut scratch) = scratch
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
@@ -459,9 +476,14 @@ pub fn glwe_automorphism_sub_negate_reference<BE, M, R, A, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
-            module.vec_znx_big_sub_small_negate_assign(&mut res_big, i, &a_norm.data, i);
+            if let Some(live) = &live {
+                module.vec_znx_big_sub_small_negate_assign(&mut res_big, i, live, i);
+            }
         }
 
         let res_big_ref = res_big.to_backend_ref();
@@ -498,6 +520,7 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -525,11 +548,11 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
         .borrow()
         .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
     let (mut res_conv, mut scratch_2) = scratch_1.take_glwe_scratch(&res_layout);
-    module.glwe_normalize(&mut res_conv, res, &mut scratch_2);
-    module.glwe_keyswitch_internal(&mut res_dft, &res_conv, &key, &mut scratch_2);
+    let res_norm = glwe_canonical_at_radix(module, &mut res_conv, res, &mut scratch_2);
+    let live = precision_limbs::<BE, Rg>(&res_norm.data, res_norm.base2k(), res_norm.k());
+    module.glwe_keyswitch_internal(&mut res_dft, &&res_norm, &key, &mut scratch_2);
 
     {
-        let res_norm = res_conv.to_backend_ref();
         let (mut res_big, mut scratch) = scratch_2
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
@@ -538,10 +561,17 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
-            module.vec_znx_big_sub_small_assign(&mut res_big, i, &res_norm.data, i);
+            if let Some(live) = &live {
+                module.vec_znx_big_sub_small_assign(&mut res_big, i, live, i);
+            }
         }
+        drop(live);
+        drop(res_norm);
 
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
@@ -577,6 +607,7 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
         + GLWENormalize<BE, Rg>
         + VecZnxBigAutomorphismAssign<BE, Rg>
         + VecZnxBigSubSmallNegateAssign<BE, Rg>
+        + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigBytesOf
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
@@ -604,11 +635,11 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
         .borrow()
         .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
     let (mut res_conv, mut scratch_2) = scratch_1.take_glwe_scratch(&res_layout);
-    module.glwe_normalize(&mut res_conv, res, &mut scratch_2);
-    module.glwe_keyswitch_internal(&mut res_dft, &res_conv, &key, &mut scratch_2);
+    let res_norm = glwe_canonical_at_radix(module, &mut res_conv, res, &mut scratch_2);
+    let live = precision_limbs::<BE, Rg>(&res_norm.data, res_norm.base2k(), res_norm.k());
+    module.glwe_keyswitch_internal(&mut res_dft, &&res_norm, &key, &mut scratch_2);
 
     {
-        let res_norm = res_conv.to_backend_ref();
         let (mut res_big, mut scratch) = scratch_2
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
@@ -617,10 +648,17 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
             scratch = scratch.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, scratch));
         }
 
+        if let Some(live) = &live {
+            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+        }
         for i in 0..cols {
             scratch = scratch.apply_mut(|scratch| module.vec_znx_big_automorphism_assign(p, &mut res_big, i, scratch));
-            module.vec_znx_big_sub_small_negate_assign(&mut res_big, i, &res_norm.data, i);
+            if let Some(live) = &live {
+                module.vec_znx_big_sub_small_negate_assign(&mut res_big, i, live, i);
+            }
         }
+        drop(live);
+        drop(res_norm);
 
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);

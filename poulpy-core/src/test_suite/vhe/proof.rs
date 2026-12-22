@@ -533,12 +533,16 @@ where
         let view_infos = key_infos.at_k_digit(read).unwrap();
         let (tight, key, key_prepared) = operands::<BE, Rg>(module, &a_infos, &key_infos);
         let view = key_prepared.with_k_digit(read).unwrap();
-        for (spare, anchored) in [(0, false), (0, true), (base2k, false)] {
+        // A negated input holds the digit `+2^(base2k - 1)`, canonical but no output of a normalization.
+        for (spare, anchored, negated) in [(0, false, false), (0, true, false), (base2k, false, false), (0, false, true)] {
             let mut a: Ct<BE, Rg> = module.glwe_alloc(a_infos.base2k, (a_infos.k.as_usize() + spare).into(), a_infos.rank);
             a.set_k(a_infos.k);
             for col in 0..=a_infos.rank.as_usize() {
                 let tight = vec_znx_backend_ref::<BE, Rg>(tight.data());
                 BE::vec_znx_copy(module, &mut vec_znx_backend_mut::<BE, Rg>(&mut a.data), col, &tight, col);
+                if negated {
+                    BE::vec_znx_negate_assign(module, &mut vec_znx_backend_mut::<BE, Rg>(&mut a.data), col);
+                }
             }
             a.set_canonical(true);
             let mut res: Ct<BE, Rg> =
@@ -555,7 +559,7 @@ where
                     )
                 })
             });
-            let case = format!("case {index}, {spare} spare bits, key anchored: {anchored}");
+            let case = format!("case {index}, {spare} spare bits, key anchored: {anchored}, input negated: {negated}");
             assert_verdicts(&case, &res, altered_glwe::<BE, Rg>(module, &res), |res| {
                 verdict::<P, BE, Rg>(
                     module,
