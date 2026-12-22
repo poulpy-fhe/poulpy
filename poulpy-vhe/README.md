@@ -123,8 +123,9 @@ typed errors. Invalid commitment or session arguments panic.
 ## Capture
 
 Use [`Capturing<BE>`](src/capture.rs) for a computation expressed in
-HAL calls. The wrapper implements HAL families only. The caller supplies
-the circuit and schedule. Keep the reporting calls on the thread that
+HAL calls. This crate implements the HAL families for the wrapper. The
+core and scheme crates implement theirs under their `capture` feature.
+The caller supplies the circuit and schedule. Keep the reporting calls on the thread that
 installed the tap, away from work-stealing pools.
 
 For a generated `ReplayPlan`, check the schedule before allocating backend

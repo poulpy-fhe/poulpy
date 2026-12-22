@@ -29,3 +29,23 @@ fn test_vhe_session_derive_mixed_prngs() {
     let module = Module::<FFT64Portable>::with_prngs(64, PRNGId::ChaCha8, sampling);
     derive_mixed_prngs(&module);
 }
+
+poulpy_core::core_capture_test_suite! {
+    captured_core_fft64: crate::FFT64Portable, n = 64, base2k = 12;
+    captured_core_ntt4x30: crate::NTT4x30Portable, n = 64, base2k = 50;
+}
+
+poulpy_ckks::ckks_capture_test_suite! {
+    captured_ckks_fft64: crate::FFT64Portable, n = 64, base2k = 12;
+    captured_ckks_ntt4x30: crate::NTT4x30Portable, n = 64, base2k = 50;
+}
+
+// The captured mod switch is one host kernel, which every CPU type shares.
+#[test]
+fn captured_blind_rotation_mod_switch() {
+    use poulpy_bin_fhe::test_suite::capture::test_blind_rotation_mod_switch_captured;
+    use poulpy_hal::layouts::Module;
+
+    test_blind_rotation_mod_switch_captured(&Module::<crate::FFT64Portable>::new(32));
+    test_blind_rotation_mod_switch_captured(&Module::<crate::NTT4x30Portable>::new(32));
+}

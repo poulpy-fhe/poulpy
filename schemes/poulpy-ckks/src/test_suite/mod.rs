@@ -1546,6 +1546,8 @@ pub mod add;
 pub mod add_many;
 pub mod affine;
 pub mod bootstrapping;
+#[cfg(feature = "capture")]
+pub mod capture;
 pub mod composition;
 pub mod conjugate;
 pub mod copy;

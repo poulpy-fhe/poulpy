@@ -99,15 +99,14 @@ pub unsafe trait CKKSRotateImpl<Rg: Ring = Standard>: Backend + super::CKKSCopyI
     }
 }
 
-/// Selects the reference implementation of `CKKSRotateImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_rotate_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_rotate_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_rotate_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSRotateImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSRotateImpl` for `$be`.
+    crate::impl_ckks_rotate_reference_full<Rg>
+    [
+        + crate::oep::CKKSRoundImpl<Rg> + poulpy_core::oep::GLWEShiftImpl<Rg> + poulpy_core::oep::AutomorphismImpl<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSRotateImpl<$ring> for $be {
             fn ckks_rotate_with_key_tmp_bytes<C: $crate::CKKSCtBounds, K: ::poulpy_core::layouts::GGLWEInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 ct_infos: &C,
@@ -158,4 +157,3 @@ macro_rules! impl_ckks_rotate_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_rotate_reference_full;

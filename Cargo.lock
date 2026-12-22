@@ -3454,6 +3454,7 @@ dependencies = [
  "poulpy-gbfv",
  "poulpy-hal",
  "poulpy-libm",
+ "poulpy-vhe",
  "rand 0.10.3",
  "serde",
 ]
@@ -3467,6 +3468,7 @@ dependencies = [
  "paste",
  "poulpy-core",
  "poulpy-hal",
+ "poulpy-vhe",
  "rand 0.10.3",
 ]
 
@@ -3497,6 +3499,7 @@ dependencies = [
  "paste",
  "poulpy-core",
  "poulpy-hal",
+ "poulpy-vhe",
  "rand_chacha 0.10.0",
 ]
 
@@ -3513,6 +3516,7 @@ dependencies = [
  "itertools 0.15.0",
  "num-traits",
  "poulpy-hal",
+ "poulpy-vhe",
  "rand 0.10.3",
  "rand_distr",
  "serde_json",
@@ -3816,6 +3820,7 @@ name = "poulpy-vhe-oracle"
 version = "0.11.0"
 dependencies = [
  "dashu-int",
+ "poulpy-core",
  "poulpy-cpu-oracle",
  "poulpy-cpu-portable",
  "poulpy-hal",

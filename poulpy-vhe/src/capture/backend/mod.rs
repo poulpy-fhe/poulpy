@@ -16,8 +16,10 @@ use poulpy_hal::{
 };
 
 mod forward;
-mod retag;
+pub mod retag;
 mod tapped;
+
+pub use tapped::report_rounding;
 
 /// The backend `B`, with the kernels the module documentation names reporting to the installed [`Tap`].
 ///

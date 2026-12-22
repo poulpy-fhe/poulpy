@@ -591,6 +591,17 @@ mod vhe {
     poulpy_vhe::vhe_capture_test_suite!(mod fft, backend = crate::FFT64PortableRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
     poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30PortableRayon, prng = poulpy_cpu_portable::ChaCha8, n = 64, base2k = 12);
 
+    poulpy_core::core_capture_test_suite! {
+        core_fft64: crate::FFT64PortableRayon, n = 1 << 13, base2k = 17;
+        core_ntt4x30: crate::NTT4x30PortableRayon, n = 1 << 13, base2k = 50;
+    }
+
+    #[cfg(feature = "enable-ckks")]
+    poulpy_ckks::ckks_capture_test_suite! {
+        ckks_fft64: crate::FFT64PortableRayon, n = 1 << 13, base2k = 17;
+        ckks_ntt4x30: crate::NTT4x30PortableRayon, n = 1 << 13, base2k = 50;
+    }
+
     // The suites stay below the floor at which a normalization splits: these runs are at the first degree that does.
     macro_rules! test_capture_split {
         ($name:ident, $twin:ty) => {

@@ -10,10 +10,12 @@ homepage.workspace = true
 documentation = "https://docs.rs/poulpy-cpu-portable"
 
 [features]
+# Enable the tracing benchmarks independently of the capture test suite.
+enable-vhe-bench = ["enable-core", "poulpy-bench/vhe"]
 # Build the standalone capture example without the test suites.
 enable-vhe = ["enable-core", "dep:poulpy-vhe"]
 # Run the capture suite of poulpy-vhe, and the declaration checks of CKKS and binary FHE, on the portable types.
-enable-capture-tests = ["enable-vhe", "poulpy-vhe/test-utils", "enable-ckks", "enable-bin-fhe", "poulpy-ckks/capture", "poulpy-bin-fhe/capture"]
+enable-capture-tests = ["enable-vhe", "poulpy-vhe/test-utils", "enable-ckks", "enable-bin-fhe", "poulpy-ckks/capture", "poulpy-bin-fhe/capture", "poulpy-core/vhe"]
 enable-poseidon2 = ["dep:p3-field", "dep:p3-goldilocks", "dep:p3-poseidon2", "dep:p3-symmetric", "poulpy-cpu-oracle/enable-poseidon2"]
 enable-bin-fhe = ["dep:poulpy-bin-fhe", "enable-core"]
 enable-core = []
@@ -158,3 +160,8 @@ harness = false
 name = "gbfv_bootstrapping"
 harness = false
 required-features = ["enable-gbfv"]
+
+[[bench]]
+name = "captured"
+harness = false
+required-features = ["enable-vhe-bench"]

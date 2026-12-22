@@ -20,6 +20,17 @@ mod dft_embedding;
 mod vhe {
     poulpy_vhe::vhe_capture_test_suite!(mod fft, backend = crate::FFT64Oracle, prng = crate::ChaCha8, n = 64, base2k = 12);
     poulpy_vhe::vhe_capture_test_suite!(mod ntt, backend = crate::NTT4x30Oracle, prng = crate::ChaCha8, n = 64, base2k = 12);
+
+    poulpy_core::core_capture_test_suite! {
+        core_fft64: crate::FFT64Oracle, n = 64, base2k = 12;
+        core_ntt4x30: crate::NTT4x30Oracle, n = 64, base2k = 50;
+    }
+
+    #[cfg(feature = "enable-ckks")]
+    poulpy_ckks::ckks_capture_test_suite! {
+        ckks_fft64: crate::FFT64Oracle, n = 64, base2k = 12;
+        ckks_ntt4x30: crate::NTT4x30Oracle, n = 64, base2k = 50;
+    }
 }
 
 mod prng_parity {

@@ -176,6 +176,16 @@ module.ggsw_automorphism(...);
 * Noise analysis for `GLWE`, `GGLWE`, `GGSW`
 * Basic operations over `GLWE` ciphertexts and plaintexts
 
+### Capture and proof operands
+
+The `capture` feature lets operations run on `poulpy_vhe::capture::Capturing<B>` and report normalizations
+and sampling to a tap. The sealed `oep::ReferenceCompositions` marker selects reference families on the
+wrapper when their prerequisites hold. Ordinary backends keep their explicit macros and overrides.
+
+The `vhe` feature enables `capture` and adds circuit definitions for GLWE encryption, key switching and
+evaluation key generation. The [operand helpers](src/vhe/operands.rs) supply GLWE ciphertexts and
+GGLWE evaluation keys to a prover session or verifier.
+
 ---
 
 ## Tests
@@ -187,6 +197,7 @@ Concrete backend crates instantiate the noise suite through
 `core_encryption_parity_test_suite!`. Both parity macros accept explicit
 `backend_ref` and `backend_test` types, and `core_parity_test_suite!` runs on
 the conjugate-invariant ring with `ring = ::poulpy_hal::layouts::ConjugateInvariant`.
+With `vhe`, a proof system registers `core_vhe_test_suite!` to prove and verify the operations that have a circuit.
 The [backend guide](docs/core-contracts.md) describes the implementation and
 testing requirements.
 

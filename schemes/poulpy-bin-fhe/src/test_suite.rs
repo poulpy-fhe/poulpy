@@ -7,6 +7,8 @@
 
 pub mod bdd_arithmetic;
 pub mod blind_rotation;
+#[cfg(feature = "capture")]
+pub mod capture;
 pub mod circuit_bootstrapping;
 pub mod parity;
 

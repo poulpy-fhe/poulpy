@@ -246,15 +246,15 @@ pub unsafe trait CKKSLinearTransformationImpl<Rg: Ring = Standard>:
     }
 }
 
-/// Selects the reference implementation of `CKKSLinearTransformationImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_linear_transformation_reference_full {
-    ($be:ty) => {
-        $crate::impl_ckks_linear_transformation_reference_full!($be, ::poulpy_hal::layouts::Standard);
-        $crate::impl_ckks_linear_transformation_reference_full!($be, ::poulpy_hal::layouts::ConjugateInvariant);
-    };
-    ($be:ty, $ring:ty) => {
-        unsafe impl $crate::oep::CKKSLinearTransformationImpl<$ring> for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSLinearTransformationImpl` for `$be`.
+    crate::impl_ckks_linear_transformation_reference_full<Rg>
+    [
+        + crate::oep::CKKSCopyImpl<Rg> + crate::oep::CKKSRoundImpl<Rg>
+        + poulpy_core::oep::GLWELinearTransformationImpl<Rg>
+    ]
+    ($be:ty, $ring:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSLinearTransformationImpl<$ring> for $be {
             fn ckks_linear_transformation_rhs_prepare_tmp_bytes<P: ::poulpy_core::layouts::GLWEInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 pt_infos: &P,
@@ -418,4 +418,3 @@ macro_rules! impl_ckks_linear_transformation_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_linear_transformation_reference_full;

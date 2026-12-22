@@ -109,11 +109,12 @@ pub unsafe trait CKKSConjugateImpl: Backend {
         Dst: GLWEToBackendMut<Self> + CKKSCtBounds + SetCKKSInfos;
 }
 
-/// Selects the reference implementation of `CKKSConjugateImpl` for `$be`.
-#[macro_export]
-macro_rules! impl_ckks_conjugate_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSConjugateImpl for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSConjugateImpl` for `$be`.
+    impl_ckks_conjugate_reference_full
+    [+ crate::oep::CKKSRoundImpl + poulpy_core::oep::GLWEShiftImpl + poulpy_core::oep::AutomorphismImpl]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSConjugateImpl for $be {
             fn ckks_conjugate_with_key_tmp_bytes<C: $crate::CKKSCtBounds, K: ::poulpy_core::layouts::GGLWEInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 ct_infos: &C,
@@ -159,4 +160,3 @@ macro_rules! impl_ckks_conjugate_reference_full {
         }
     };
 }
-pub use crate::impl_ckks_conjugate_reference_full;

@@ -35,12 +35,14 @@
 
 ### CPU backends
 
+- The portable, Rayon, AVX, AVX-512, NEON and oracle crates run `core_capture_test_suite!` of `poulpy-core` on both rings under `enable-capture-tests`, and `ckks_capture_test_suite!` of `poulpy-ckks` with `enable-ckks` as well. Select the SIMD backend with `enable-avx`, `enable-avx512f` or `enable-neon` alongside the test feature.
 - **Behaviour:** the `vec_znx_big_normalize` of every CPU backend type (portable FFT64 and NTT4x30, the Rayon types, AVX, AVX-512, IFMA and NEON) and of `poulpy-cpu-oracle` starts with `oep::check_big_normalize` of `poulpy-hal` without a witness as with one, so an invalid call without a witness is refused before any write with its messages: a destination of another degree with "normalize: operand degree differs from the result degree", where the portable kernels said "big normalize: degree mismatch", and, on 64-bit big words, a radix above 62, which the portable kernels, the Rayon FFT64 kernel and the oracle accepted. Valid calls write the same bits.
 - **Fix:** portable addition and subtraction accept a coefficient window of the result width beside a dense operand whose degree divides that width, including a non-power-of-two width. A narrower operand must be dense: every portable embedding slot, the in-place forms, `vec_znx_big_from_small` and the small-operand forms of `VecZnxBig` included, refuses a window of another width than the result with the message of `layouts::check_embedded_operand` of `poulpy-hal` before any write, where the in-place and from-small kernels embedded it as a dense operand. The Rayon, AVX, AVX-512 and NEON types reach the same kernels.
 - Each CPU crate has a feature `enable-capture-tests`, which registers `vhe_capture_test_suite!` of `poulpy-vhe` on every arithmetic backend type of the crate, Rayon variants included, through an optional dependency on `poulpy-vhe`. In `poulpy-cpu-portable` it replaces the unreleased `test-capture` feature and also runs the declaration checks for CKKS and binary FHE with both scheme features enabled. Its observer is compiled only in unit tests. With `enable-poseidon2` as well, `poulpy-cpu-portable` runs `test_vhe_session_derive_mixed_prngs` on a module that draws its noise under Poseidon2.
 - **Behaviour:** the portable kernels with an embedding slot, and the AVX, AVX-512 and NEON convolutions that share them, refuse an operand degree that does not embed into the result degree with the message of `layouts::check_embedded_degree` of `poulpy-hal`, in place of a message formatting both degrees.
 - `poulpy-cpu-oracle` exports `round_ties_even` and `centered_digits`, the rounding and the centered limbs of its normalization. A shift beyond the magnitude returns zero without constructing a power of two.
 - The CPU types and the oracle implement `CKKSShapedRoundingObserveImpl` (`impl_cpu_ckks_shaped_rounding!` of `poulpy-cpu-portable`, and `poulpy_cpu_portable::ckks_round::observed`).
+- **Breaking:** `paco_coeff_encodings_staged` and `ship_coeff_encodings_staged` of `poulpy_cpu_portable::{ckks_paco, ckks_ship}` are `paco_coeff_encodings_staged_host` and `ship_coeff_encodings_staged_host` of `poulpy_ckks::encoding`, which return a `CKKSResult`. Their `_tmp_bytes` queries move there under the same names.
 - `ZnxNormalize::znx_normalize_big_carry` writes the quotient while normalizing on portable, ARM, AVX, AVX-512 and IFMA. A different radix or a sufficiently far shift can require a second walk for the remainder. Sign extension stops at the requested remainder length even at `i64::MIN`. Rayon divides the coefficients among workers. `vec_znx_big_normalize_carry_tmp_bytes` is zero, and an in-place IDFT with a carry needs no column beyond its transform. Each Rayon variant checks its carry against the serial backend on both rings in a two-worker pool.
 - **Breaking:** `hal_impl_scalar_znx!`, `hal_impl_vec_znx!`, `hal_impl_vec_znx_big!` and their sampling variants require `HalSamplingImpl<P, Rg>` on each ring for ChaCha8 and, when `enable-poseidon2` is enabled on `poulpy-cpu-portable`, for `poulpy_cpu_portable::Poseidon2`. Use `impl_sampling_host!(Backend, fft64)` or `impl_sampling_host!(Backend, ntt4x30)` as appropriate, or implement restricted dispatch directly.
 - Enable `enable-poseidon2` on a CPU backend to add `poulpy_cpu_portable::Poseidon2`. Default builds omit Plonky3. The CPU and oracle backends prepare the permutation when a module selects Poseidon2 or a caller opens a Poseidon2 stream. The portable, oracle, ARM, AVX, AVX-512 and applicable Rayon types register direct carry tests, and check scalar, narrow and wide draws under ChaCha8 and, when enabled, Poseidon2 against the oracle's (`oracle_prng_test_suite!` with `samples`). The carry suite checks the output, quotient and remainder of every case against an exact model of the contract as well as comparing backends.
@@ -199,6 +201,7 @@
 
 ### `poulpy-vhe`
 
+- `capture::retag` exposes borrowed DFT and prepared operand views for adapters that run on `Capturing<B>`. The views share the original backend storage. `capture::report_rounding` runs one rounding of a fused step under the installed tap, as the kernels of `Capturing<B>` run theirs.
 - New crate `poulpy-vhe` at the root, for verifiable homomorphic encryption. Its only Poulpy dependency is `poulpy-hal`, with `capture` enabled. Verification and replay bindings return `VHEError`. Replay plan preparation returns `ReplayPlanError`. Other caller contract violations panic. The root README, `docs/README.md`, the getting-started guide and the layering contract list the crate.
 - The unreleased `VHEProofImpl` splits into `VHECommitImpl`, `VHESessionFeedImpl` and `VHEVerifyImpl`. Public handle calls stay the same. `ProverSession::record_feed` sequences recording and block completion. `oep::vhe_verify_preflight` performs the shared checks before payload verification.
 - `Circuit::product_slots` relates slots, nodes and optional outputs in statement order. `ReplayPlan::prepare` and `prepare_for_block` check a schedule before allocation. Each `CheckedReplayPlan` can allocate independent traces that refill with `Trace::replay`.
@@ -210,7 +213,7 @@
 - Logical product capture uses offset zero in all three retention modes and accepts shifts already applied to the limbs. Raw replay checks the signed offset against every term.
 - Derivation requires the HAL numeric bounds on automatic reads. The manual replay list can also name narrow normalization and digit outputs so callers can supply them when their inputs exceed those bounds.
 - `Proof` and `Anchor` implement `WriterTo` and `ReaderFrom` of `poulpy-hal`. Every header field, the claims and the tags of a proof included, precedes the payload, and a refused read leaves the receiver unchanged.
-- The unpublished `poulpy-vhe-oracle` crate provides three transparent proof systems for tests. `VHEOracle`, `VHEOracle<Sums>` and `VHEOracle<Carries>` reveal private values and verify circuits using `poulpy-cpu-oracle`. The crate runs `vhe_backend_test_suite!` and `vhe_backend_transfer_test_suite!` on `FFT64Portable` and `NTT4x30Portable` on both rings, and repeats noise tests under Poseidon2.
+- The unpublished `poulpy-vhe-oracle` crate provides three transparent proof systems for tests. `VHEOracle`, `VHEOracle<Sums>` and `VHEOracle<Carries>` reveal private values and verify circuits using `poulpy-cpu-oracle`. The crate runs `vhe_backend_test_suite!` and `vhe_backend_transfer_test_suite!` on `FFT64Portable` and `NTT4x30Portable` on both rings, repeats noise tests under Poseidon2, and runs `core_vhe_test_suite!` of `poulpy-core`.
 - `CircuitChain::last_taken` and `MixedChain::last_taken` give the last reader of each wired column of a block. The proof oracle uses this to release columns as it verifies the chain.
 - `CircuitTerm::rotation` resolves a term's monomial exponent from its selected digits, for proof systems and test fixtures.
 - Every proof system checks the masks of the blocks with coins through `oep::vhe_verify_masks_host`, sized by `oep::vhe_verify_masks_host_tmp_bytes`, before it reads the payload of a proof. A block with coins needs a ChaCha8 mask source only when it has masks.
@@ -219,10 +222,12 @@
 
 ### `poulpy-gpu-portable`
 
+- The GPU type implements `CKKSShapedRoundingObserveImpl`, so shaped CKKS rounding runs on its capturing backend.
+- The fused inverse transform and normalization can write the requested rounding witnesses into the trace. The capture tests compare the key switch output and device launch counts with an ordinary run.
 - **Behaviour:** `vec_znx_big_normalize` without a witness starts with `oep::check_big_normalize` of `poulpy-hal`, as with one, so it refuses a destination of another degree with "normalize: operand degree differs from the result degree" in place of "normalization between different degrees", before any write. Valid calls write the same bits.
 - **Fix:** `vec_znx_add`, `vec_znx_sub`, their in-place forms, the `VecZnxBig` add and sub families and `vec_znx_big_from_small` accept a dense operand in a result window whose width is any multiple of the operand degree, where they refused a quotient that is not a power of two.
 - **Behaviour:** `cnv_pvec_right_prepare` refuses an input degree that does not embed into the prepared degree with the message of `layouts::check_embedded_degree` of `poulpy-hal`, in place of its own.
-- `enable-capture-tests` registers `vhe_capture_test_suite!` of `poulpy-vhe` on the GPU type.
+- `enable-capture-tests` registers `vhe_capture_test_suite!` of `poulpy-vhe` and `core_capture_test_suite!` of `poulpy-core` on the GPU type, and `ckks_capture_test_suite!` of `poulpy-ckks` with `enable-ckks` as well.
 - At kernel radices, `vec_znx_big_normalize` and `vec_znx_idft_normalize` write the carry or the unrounded sum as they normalize. `vec_znx_big_normalize_carry_tmp_bytes` is zero. Long streams continue in bounded launches using a device temporary for the live state. Short streams use one normalization launch. Above the kernel radices, wide normalization uses the portable host path. The inverse lands in the caller's sum column or, for a carry, in one column of caller scratch counted by `vec_znx_idft_normalize_carry_tmp_bytes`. The plain IDFT query remains zero. A residue launch binds the basis change only on the conjugate-invariant ring. The native single-launch replay tests change inputs and check for zero device allocation requests, host transfers and synchronizations.
 - The GPU registers ChaCha8 parity through `poulpy_cpu_oracle::oracle_prng_test_suite!`. Its typed sampling implementation accepts only ChaCha8. Until Poseidon2 has device kernels, the dispatch refuses it with `prng::refuse_prng`.
 - **Fix:** Empty operands still undergo logical validation before any destination write. Zero-limb columns need no device address, including DFT views backed by a live allocation. Fused products skip empty addends and use the reference for an empty product. Pairwise convolution preserves the degree of an empty right operand.
@@ -234,6 +239,7 @@
 
 ### `poulpy-bench`
 
+- The `vhe` feature adds GLWE key switch benchmarks with and without tracing. Use `--bench captured --features enable-vhe-bench` on the portable, AVX-512 or GPU backend and select a runtime on GPU.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.
 
 - Add `bench_gbfv_bootstrapping_replayed_with_client::<BE, BC, S>(c, record)`: the ring and field bootstrappings of `bench_gbfv_bootstrapping_with_client`, without and on the set's schedule, timing replays of a bootstrapping `record` recorded once, in the group `<backend>/gbfv/gbfv_bootstrap_replayed`, the plain group's name with `_replayed` and its ids, through the body of the plain bootstrappings, its first replay checked on the client, as `bench_ckks_bootstrapping_replayed_with_client` does for CKKS.
@@ -247,6 +253,9 @@
 
 ### `poulpy-core`
 
+- **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
+- Enable `capture` to run reference compositions on `Capturing<B>`. The wrapper borrows the base backend's operands and preserves its interleaved product and eligible fused normalization steps.
+- Enable `vhe` for [circuits and proof operands](docs/guides/verifiable-encryption.md#core-operations) for GLWE encryption, key switching and evaluation key generation. This feature enables `capture`. `GGLWECommit`, `GGLWESessionFeed` and `GLWESessionFeed` are operations of `Prover<P>` that take the module first, `GGLWEVerifierKey` and `GLWEInstance` of `Module<BE>`. `core_vhe_test_suite!` registers the proof and the verification of each of them for a proof system, and what their operands refuse. `core_capture_test_suite!` registers captured encryption and key switching for an arithmetic backend.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.
 - **Behaviour:** Ordinary and compressed GGSW encryption reuse a row transform across mask columns. Refresh both scratch queries for ranks above one.
 - `impl_encryption_reference_full!(@other BE, Rg)` selects the reference methods for a backend that supplies ordinary secret-key GLWE encryption, encryption with an existing mask, encryption of zero and their queries. `EncryptionImpl` no longer requires `GLWENormalizeImpl`.
@@ -280,6 +289,8 @@
 
 ### `poulpy-ckks`
 
+- `capture` adds adapters for CKKS operations on the capturing backend, which `ckks_capture_test_suite!` tests. The shared staged PaCo and SHIP coefficient encoders now live in `poulpy_ckks::encoding`. `impl_ckks_paco_coeff_encoding_reference_full!` and `impl_ckks_ship_coeff_encoding_reference_full!` select them for a backend.
+- **Behaviour:** on the CPU backends, `ckks_ship_coeff_encodings` refuses an arena below its query for a canonical ciphertext too, which it encodes in place.
 - **Breaking, behaviour:** Align the plaintext before GLWE encryption. Refresh the scratch size with `ckks_encrypt_sk_tmp_bytes`.
   Replicated encryption still applies its shaped rounding to the wider ciphertext.
 - **Fix:** CKKS encryption rejects unsupported mask parameters before staging the plaintext or changing metadata.
@@ -320,6 +331,7 @@
 
 ### `poulpy-bin-fhe`
 
+- `capture` selects reference compositions on the capturing backend and reports the numeric CGGI switch and its public unit column when needed. The mask of an LWE sample of more coefficients than the module takes one column per `N` of them.
 - **Breaking:** Add `oep::BlindRotationDeclare` for secret projections and monomials. `impl_blind_rotation_reference_full!` selects the no-op defaults. Backends selecting key families individually implement the trait themselves (`impl BlindRotationDeclare for B {}`).
   Both key-encryption reference implementations and the `test_blind_rotation_key_lifecycle` suite now require `Module<BE>: VecZnxSwitchRing<BE>`. Refresh ordinary, compressed and enclosing setup scratch queries. The projection uses a reusable backend scalar and the operation wipes its scratch budget on return or unwind.
 - **Breaking:** Generic callers of `FheUint::encrypt_sk`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` must pass the module directly or add `M: Borrow<Module<BE>>` to their module wrapper bounds.

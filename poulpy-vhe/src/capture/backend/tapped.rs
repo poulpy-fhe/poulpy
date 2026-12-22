@@ -279,6 +279,43 @@ impl<B: Backend + 'static, Rg: Ring> Drop for Request<'_, B, Rg> {
     }
 }
 
+/// Runs `run`, one rounding of a fused step of `B`, into column `col` of `res` under the installed tap, as a kernel
+/// of [`Capturing<B>`] runs its own: with the witness the tap takes of `rounding` and the arena it hands over with a
+/// carry, then reports the column. A refusal that unwinds out of `run` reports [`Tap::refused`]. Without a tap,
+/// `run` is handed nothing.
+///
+/// The step passes the checks of its whole call before its first rounding, so that an invalid call asks nothing of
+/// the tap.
+///
+/// # Panics
+///
+/// When the tap takes a witness without announcing it through [`Tap::witnesses`].
+#[allow(clippy::type_complexity)]
+pub fn report_rounding<B: Backend + 'static, Rg: Ring>(
+    module: &Module<B>,
+    rounding: &RoundingShape,
+    res: &mut VecZnxBackendMut<'_, B, Rg>,
+    col: usize,
+    run: &mut dyn FnMut(&mut VecZnxBackendMut<'_, B, Rg>, Option<RoundingWitness<'_, B, Rg>>, Option<ScratchArena<'_, B>>),
+) {
+    let request: Request<'_, B, Rg> = Request::new(module, rounding);
+    let reported: Option<()> = report::<B, Rg, _>(|tap| {
+        request.pending.set(true);
+        let (witness, arena) = taken(tap, module, rounding, None);
+        run(res, witness, arena);
+        request.pending.set(false);
+        tap.column(
+            module,
+            ColumnEvent::Round(*rounding),
+            &vec_znx_backend_ref_from_mut::<B, Rg>(res),
+            col,
+        );
+    });
+    if reported.is_none() {
+        run(res, None, None);
+    }
+}
+
 /// The kernel of `B`, with the witness the tap takes of the rounding, or the one of its caller: the operand,
 /// copied to the column of a sum, or the carry of the rounding.
 #[allow(clippy::too_many_arguments)]

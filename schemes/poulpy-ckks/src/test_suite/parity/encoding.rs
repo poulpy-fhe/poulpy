@@ -13,7 +13,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard, ZnxView};
 
 use crate::{
-    CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, SlotLayout, SlotsKind,
+    CKKSError, CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, SlotLayout, SlotsKind,
     api::{CKKSEncodingOps, CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_tmp_bytes},
     layouts::{
@@ -522,6 +522,16 @@ where
         })
         .unwrap();
         compare_plaintexts::<BR, BT, F, Standard>(&pr.pt0, &pt.pt0);
+        // The input is canonical, and one byte below the query is refused all the same.
+        if let Some(short) = bytes_t.checked_sub(1) {
+            let refused = with_scratch::<BT, _>(short, |s| {
+                BT::ckks_ship_coeff_encodings::<F, _>(module_test, base2k.into(), complex, &ct, &plan, s)
+            });
+            assert!(
+                matches!(refused, Err(CKKSError::Internal(_))),
+                "SHIP encoding ran below its scratch query"
+            );
+        }
         assert!(pr.pt0.k().as_usize() == plan.raised_k(base2k), "SHIP width differs");
         assert!(pr.pt0.log_delta() == plan.log_delta_work(), "SHIP scale differs");
         assert!(pr.pt0_2.is_some() == complex && pt.pt0_2.is_some() == complex);

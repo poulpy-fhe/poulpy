@@ -43,7 +43,7 @@ pub unsafe trait CKKSShipCoeffEncodingImpl: Backend {
         F: CKKSShipScalar,
         Self: CKKSEncodingImpl<F>;
 
-    /// No reference body is wired: this crate carries no implementation. Builds the input-dependent SHIP plaintext
+    /// Builds the input-dependent SHIP plaintext
     /// material from the bottom ciphertext's public coefficients, byte-identical with the host definition
     /// [`ckks_ship_coeff_encodings_host`](crate::reference::encoding::ckks_ship_coeff_encodings_host) on every backend and
     /// platform, within [`Self::ckks_ship_coeff_encodings_tmp_bytes`]. Preserves the plan's degree, radix, scales and
@@ -144,11 +144,20 @@ pub unsafe trait CKKSShipImpl: Backend {
         Self: HalVecZnxDftImpl;
 }
 
-/// Selects the reference implementation of `CKKSShipImpl` for `$be`, on the standard ring.
-#[macro_export]
-macro_rules! impl_ckks_ship_reference_full {
-    ($be:ty) => {
-        unsafe impl $crate::oep::CKKSShipImpl for $be {
+poulpy_core::reference_family! {
+    /// Selects the reference implementation of `CKKSShipImpl` for `$be`, on the standard ring.
+    impl_ckks_ship_reference_full
+    [
+        + crate::oep::CKKSConjugateImpl + crate::oep::CKKSMulImpl + crate::oep::CKKSImagImpl
+        + poulpy_core::oep::GGLWEProductDigitsStridedImpl + poulpy_core::oep::GLWEKeyswitchImpl
+        + poulpy_hal::oep::HalCnvImpl + poulpy_hal::oep::HalVecZnxImpl + poulpy_hal::oep::HalVmpImpl
+        + crate::oep::CKKSDotProductImpl
+    ]
+    ($be:ty $(, [$($bounds:tt)*])?) => {
+        unsafe impl $(<$($bounds)*>)? $crate::oep::CKKSShipImpl for $be
+        where
+            $be: ::poulpy_hal::layouts::Backend<ZnxWord = i64> + $crate::oep::CKKSShipCoeffEncodingImpl,
+        {
             fn ckks_ship_bootstrap_tmp_bytes<F, Src>(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 output: &$crate::layouts::CKKSCiphertextOwned<Self>,
@@ -227,5 +236,3 @@ macro_rules! impl_ckks_ship_reference_full {
         }
     };
 }
-
-pub use crate::impl_ckks_ship_reference_full;

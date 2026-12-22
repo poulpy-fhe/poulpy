@@ -86,6 +86,17 @@ fn shaped_correction_matches_reference() {
 }
 
 #[test]
+fn shaped_correction_observed() {
+    use poulpy_ckks::test_suite::round::test_shaping_observer;
+
+    for n in [64, 1 << 12] {
+        let module = Module::<BE>::new(n);
+        test_shaping_observer::<BE, Standard>(&module);
+        test_shaping_observer::<BE, ConjugateInvariant>(&module);
+    }
+}
+
+#[test]
 fn shaped_correction_replays_without_host_transfers() {
     let module = Module::<BE>::new(64);
     let profile = ShapingProfile::<ConjugateInvariant>::try_new(&ShapingUnit::U16_40.layout(1).unwrap()).unwrap();

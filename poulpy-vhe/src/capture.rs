@@ -6,10 +6,12 @@
 //! execution order. Fixed-weight fills do not emit a ternary event. Wide roundings ask the tap
 //! for an optional sum or carry destination before the kernel writes its result.
 //!
-//! Capture covers HAL operations. It does not implement core or scheme families. A computation that fuses
-//! several HAL operations can call [`report`] to expose their boundaries and [`Tap::witness`] to obtain
-//! destinations for requested witnesses. Reports must run on the installing thread, in execution order.
-//! A fused rounding follows the protocol of the capturing ones. It first checks the call as its caller gives it, as
+//! Capture covers HAL operations. The crates that own the core and scheme families implement them for the wrapper
+//! under their own `capture` feature. A computation that fuses several HAL operations can call [`report`] to expose
+//! their boundaries and [`Tap::witness`] to obtain destinations for requested witnesses. Reports must run on the
+//! installing thread, in execution order.
+//! A fused rounding follows the protocol of the capturing ones, which [`report_rounding`] runs for a step that has
+//! checked its call. It first checks the call as its caller gives it, as
 //! the kernels it fuses check it, and asks nothing of the tap for a call they refuse. It then reads
 //! [`Tap::witnesses`] and asks [`Tap::witness`] once, and it refuses a witness the tap takes unannounced, and one the
 //! tap takes when its caller gives one. When the tap takes a carry, it checks the call against the arena of the tap,
@@ -21,9 +23,10 @@
 //! A capturing module is a view of a module of `B`, [`Module::reinterpret`], and scratch and prepared operands
 //! are retagged in place ([`ScratchArena::into_backend`](poulpy_hal::layouts::ScratchArena::into_backend) and the
 //! layout-compatibility markers of [`Capturing<B>`]): none is built, copied or prepared again. The markers go from
-//! [`Capturing<B>`] to `B` only, as the orphan rule forbids the other direction: allocate, prepare or compute the
-//! wide, transformed and prepared operands of a run on the capturing module, outside capture when they are not part
-//! of the run, and `B` reads them through the markers.
+//! [`Capturing<B>`] to `B` only, as the orphan rule forbids the other direction: allocate or compute the wide and
+//! transformed operands of a run on the capturing module, outside capture when they are not part of the run, and
+//! `B` reads them through the markers. A secret or a key prepared on `B` is read as it is through the views of
+//! [`retag`], which `poulpy-core` wraps for its own containers.
 //!
 //! Operations and queries dispatch to `B`. While a matching tap is active, shift-add and shift-sub expose the
 //! shifted column before accumulating it, and filling all columns reports each fill before drawing the next

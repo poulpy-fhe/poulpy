@@ -15,15 +15,16 @@ use crate::oep::CKKSShapedRoundingObserveImpl;
 use anyhow::Result;
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendRef, LWEInfos};
 use poulpy_hal::{
-    AlignedBuf,
-    layouts::{Backend, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref},
-};
-use poulpy_hal::{
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxNormalize, VecZnxNormalizeTmpBytes},
     layouts::{
         ConjugateInvariant, HostBytesBackend, HostDataMut, HostDataRef, Module, Ring, ScratchOwned, VecZnxToBackendMut,
         VecZnxToBackendRef, ZnxView,
     },
+};
+use poulpy_hal::{
+    layouts::{Backend, VecZnx, VecZnxBackendRef, ZnxViewMut, vec_znx_alloc_zeroed, vec_znx_backend_mut, vec_znx_backend_ref},
+    oep::HalVecZnxImpl,
+    test_suite::{download_vec_znx, upload_vec_znx},
 };
 
 use super::helpers::{
@@ -461,27 +462,33 @@ where
     Ok(())
 }
 
-/// Compare both correction paths and inspect both scratch columns before reuse.
+/// The observed correction against the plain one and against the host arithmetic of the profile: `observe` runs once,
+/// on the centered preimage and its exact product, and the outputs are those of the plain correction.
 pub fn test_shaping_observer<B, R>(module: &Module<B>)
 where
-    B: CKKSShapedRoundingObserveImpl<R> + Backend<ZnxWord = i64, OwnedBuf = AlignedBuf>,
+    B: CKKSShapedRoundingObserveImpl<R> + HalVecZnxImpl<R> + Backend<ZnxWord = i64>,
     R: Ring,
-    for<'a> B::BufRef<'a>: HostDataRef,
 {
     let profile = ShapingProfile::<R>::try_new(&ShapingUnit::U4_10.layout(2).unwrap()).unwrap();
     let n = module.n();
-    let alloc = |size| vec_znx_alloc_zeroed::<B, R>(n, 1, size);
-    let mut low = alloc(1);
-    for (i, x) in low.at_mut(0, 0).iter_mut().enumerate() {
-        *x = (i as i64 * 29) % 127 - 64;
-    }
-    low.at_mut(0, 0)[0] = i64::MAX;
-    let input = low.raw().to_vec();
+    let dirty =
+        |size| VecZnx::<_, i64, R>::from_data(B::from_host_bytes(&vec![0xA5; B::vec_znx_bytes_of(n, 1, size)]), n, 1, size);
+    let mut input: Vec<i64> = (0..n).map(|i| (i as i64 * 29) % 127 - 64).collect();
+    input[0] = i64::MAX;
+    let mut low = vec_znx_alloc_zeroed::<HostBytesBackend, R>(n, 1, 1);
+    low.at_mut(0, 0).copy_from_slice(&input);
+    let low = upload_vec_znx::<B, R>(&low);
+    let words = |a: &VecZnx<B::OwnedBuf, i64, R>| download_vec_znx::<B, R>(a).raw().to_vec();
+    let read = |column: &VecZnxBackendRef<'_, B, R>| {
+        let mut copy = dirty(1);
+        B::vec_znx_copy(module, &mut vec_znx_backend_mut::<B, R>(&mut copy), 0, column, 0);
+        words(&copy)
+    };
     for lambda in [1, 8, profile.max_pass_bits()] {
         let mut h = vec![0; n];
         let mut gh = vec![0; n];
         profile.shaped_multiple_host(lambda, &input, &mut h, &mut gh);
-        let [(mut plain, mut tmp), (mut observed, mut scratch)] = [(); 2].map(|()| (alloc(2), alloc(1)));
+        let [(mut plain, mut tmp), (mut observed, mut scratch)] = [(); 2].map(|()| (dirty(2), dirty(1)));
         B::ckks_shaped_round_correction(
             module,
             &mut vec_znx_backend_mut::<B, R>(&mut plain),
@@ -490,8 +497,8 @@ where
             &profile,
             lambda,
         );
-        assert_eq!(low.raw(), input);
-        let mut count = 0;
+        assert_eq!(words(&low), input);
+        let mut seen = Vec::new();
         B::ckks_shaped_round_observe(
             module,
             &mut vec_znx_backend_mut::<B, R>(&mut observed),
@@ -499,18 +506,14 @@ where
             &vec_znx_backend_ref::<B, R>(&low),
             &profile,
             lambda,
-            |a, b| {
-                count += 1;
-                assert_eq!(a.at(0, 0), h);
-                assert_eq!(b.at(0, 0), gh);
-            },
+            |preimage, product| seen.extend([read(&preimage), read(&product)]),
         );
-        assert_eq!(count, 1);
-        assert_eq!(low.raw(), input);
-        assert_eq!(observed.raw(), plain.raw());
-        for ((&c, &product), &out) in input.iter().zip(&gh).zip(observed.at(0, 0)) {
+        assert_eq!(seen, [h, gh.clone()]);
+        assert_eq!(words(&low), input);
+        assert_eq!(words(&observed), words(&plain));
+        assert_eq!(words(&scratch), words(&tmp));
+        for ((&c, &product), &out) in input.iter().zip(&gh).zip(&words(&observed)[..n]) {
             assert_eq!(i128::from(out), (i128::from(c) - i128::from(product)) >> lambda);
         }
-        assert_eq!(scratch.raw(), tmp.raw());
     }
 }
