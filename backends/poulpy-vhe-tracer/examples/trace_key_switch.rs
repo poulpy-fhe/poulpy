@@ -23,7 +23,8 @@ use poulpy_vhe::{
 };
 use poulpy_vhe_tracer::{CoreTracing, Holder, Output, Tracer, Tracing};
 
-type Numeric = NTT4x30Portable;
+/// The backend that computes the values, any numeric one. `Tracer` is the one that computes on symbols.
+type BackendImpl = NTT4x30Portable;
 type Ciphertext = GLWE<AlignedBuf, i64>;
 type Key = GLWESwitchingKey<AlignedBuf, i64>;
 
@@ -94,14 +95,15 @@ fn main() -> Result<(), ReplayPlanError> {
 
     // One plan serves every numeric run of the same layouts.
     let plan = plan.prepare(&circuit, Rounding::Carry, &[])?;
-    let module = Module::<Numeric>::new(N as u64);
+    let module = Module::<BackendImpl>::new(N as u64);
     let mut trace = plan.allocate(&module);
 
     let mut client = Client::new(&module);
     for message in [3, -5] {
         let input = client.encrypt(message);
-        // The replay writes what the ordinary run writes, and fills the trace on the way.
+        // This is the key switch itself: the kernels of the backend write the output and fill the trace on the way.
         let output = trace.replay(&module, |captured| key_switch(captured, &input, &client.key));
+        // A run without a trace gives the same output.
         assert_eq!(output.data(), key_switch(&module, &input, &client.key).data());
         assert!((0..products).all(|product| trace.carry(product).is_some()));
         assert!(client.decrypts_to(&output, message));
@@ -112,17 +114,17 @@ fn main() -> Result<(), ReplayPlanError> {
 
 /// Holds the secret the inputs are under, the one the outputs are under, and the key between them.
 struct Client<'a> {
-    module: &'a Module<Numeric>,
-    from: GLWESecretPrepared<AlignedBuf, Numeric>,
-    to: GLWESecretPrepared<AlignedBuf, Numeric>,
+    module: &'a Module<BackendImpl>,
+    from: GLWESecretPrepared<AlignedBuf, BackendImpl>,
+    to: GLWESecretPrepared<AlignedBuf, BackendImpl>,
     key: Key,
     noise: Source,
     masks: Source,
-    scratch: ScratchOwned<Numeric>,
+    scratch: ScratchOwned<BackendImpl>,
 }
 
 impl<'a> Client<'a> {
-    fn new(module: &'a Module<Numeric>) -> Self {
+    fn new(module: &'a Module<BackendImpl>) -> Self {
         let [mut secrets, mut noise, mut masks] = [0, 1, 2].map(|seed| module.source([seed; 32]));
         let mut scratch = ScratchOwned::alloc(
             GLWEEncryptSk::<_, Standard>::glwe_encrypt_sk_tmp_bytes(module, &ciphertext_layout())
