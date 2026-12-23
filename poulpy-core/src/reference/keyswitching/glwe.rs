@@ -816,7 +816,7 @@ use poulpy_hal::{
         VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VecZnxNormalize, VecZnxNormalizeAssign,
         VecZnxNormalizeTmpBytes,
     },
-    layouts::{VecZnxBigToBackendRef, VecZnxToBackendRef},
+    layouts::{VecZnxBigToBackendRef, VecZnxToBackendRef, vec_znx_backend_ref_from_ref},
 };
 
 use crate::layouts::operand_degree;
@@ -940,7 +940,7 @@ where
         };
         let lvl_2_0: usize = module.glwe_bytes_of_from_infos(&a_conv_infos);
         let lvl_2_1: usize = module
-            .glwe_normalize_tmp_bytes()
+            .vec_znx_normalize_tmp_bytes()
             .max(module.glwe_keyswitch_internal_from_sizes_tmp_bytes(mask_cols, output_size, a_dft_size, key_infos));
         let lvl_2_2: usize = small_term_tmp
             + consume_tmp.max(
@@ -1029,43 +1029,65 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
         .borrow()
         .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
 
-    // The body goes back at its own place, `k_offset` bits below the input: it
-    // is rebuilt at the key radix, lowered, when the key has an offset.
     if a_base2k != key_base2k || k_offset > 0 {
+        let canonical: bool = a.is_canonical();
+        let a = a.to_backend_ref();
+        let a_k: usize = a.k().into();
         let (mut a_tmp, mut scratch_2) = scratch_1.take_glwe_scratch(&GLWELayout {
             n: a.n(),
             base2k: key.base2k(),
             k: a.k(),
             rank: a.rank(),
         });
-        // A normalization also fixes the integer part of the body, which lowering makes visible: a canonical input may
-        // hold the digit `+2^(base2k - 1)`, another integer part for the same value modulo 1.
-        module.glwe_normalize(&mut a_tmp, a, &mut scratch_2.borrow());
-        let a_conv = a_tmp.to_backend_ref();
-        glwe_keyswitch_dft_fill(module, &mut res_dft, &&a_conv, key, &mut scratch_2.borrow());
+        // One normalization brings a mask column to the radix of the key, canonical.
+        if canonical && a_base2k == key_base2k {
+            glwe_keyswitch_dft_fill(module, &mut res_dft, &&a, key, &mut scratch_2.borrow());
+        } else {
+            for col in 1..a.rank().as_usize() + 1 {
+                module.vec_znx_normalize(
+                    &mut a_tmp.data,
+                    key_base2k,
+                    a_k,
+                    0,
+                    col,
+                    &a.data,
+                    a_base2k,
+                    col,
+                    &mut scratch_2.borrow(),
+                );
+            }
+            glwe_keyswitch_dft_fill(module, &mut res_dft, &&a_tmp.to_backend_ref(), key, &mut scratch_2.borrow());
+        }
 
-        res.set_canonical(true);
-        let mut res_ref = res.to_backend_mut();
-        let (mut res_small, mut scratch_3) = scratch_2.take_vec_znx_scratch(a.n().as_usize(), 1, output_size);
-        let mut body = precision_limbs::<BE, Rg>(&a_conv.data, a_conv.base2k(), a.k());
-        // Lowered, or with limbs under the product, the body is rounded onto the limbs of the product.
-        let rounded = body.as_ref().is_some_and(|body| k_offset > 0 || body.size() > output_size);
-        if let Some(body) = body.as_ref().filter(|_| rounded) {
+        let (mut a_body, scratch_3) = scratch_2.take_vec_znx_scratch(a.n().as_usize(), 1, a.size());
+        let (mut res_small, mut scratch_4) =
+            scratch_3.take_vec_znx_scratch(a.n().as_usize(), 1, (a_k + k_offset).div_ceil(key_base2k));
+        // An input of precision 0 has no limb.
+        let mut body = (a_k > 0).then(|| vec_znx_backend_ref_from_ref::<BE, Rg>(&a.data));
+        // Lowering keeps the integer part of the digits it reads, so a body that is not canonical is normalized first.
+        if let Some(lazy) = body.as_ref().filter(|_| k_offset > 0 && !canonical) {
+            module.vec_znx_normalize(&mut a_body, a_base2k, a_k, 0, 0, lazy, a_base2k, 0, &mut scratch_4.borrow());
+            body = Some(a_body.to_backend_ref());
+        }
+        // One normalization brings the body to the radix of the key at its own place, `k_offset` bits below the input,
+        // on limbs the product has, see `gglwe_product_output_size`.
+        if let Some(source) = &body {
             module.vec_znx_normalize(
                 &mut res_small,
                 key_base2k,
-                output_size * key_base2k,
+                a_k + k_offset,
                 -(k_offset as i64),
                 0,
-                body,
-                key_base2k,
+                source,
+                a_base2k,
                 0,
-                &mut scratch_3.borrow(),
+                &mut scratch_4.borrow(),
             );
-        }
-        if rounded {
             body = Some(res_small.to_backend_ref());
         }
+
+        res.set_canonical(true);
+        let mut res_ref = res.to_backend_mut();
         for i in 0..cols {
             let addend = body.as_ref().filter(|_| i == 0).map(|body| (body, 0));
             module.vec_znx_idft_normalize(
@@ -1079,7 +1101,7 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
                 key_base2k,
                 addend,
                 None,
-                &mut scratch_3.borrow(),
+                &mut scratch_4.borrow(),
             );
         }
     } else {
@@ -1154,7 +1176,6 @@ pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
         + VecZnxBigNormalize<BE, Rg>
         + VecZnxDftBytesOf
         + VecZnxIdftApply<BE, Rg>
-        + VecZnxNormalize<BE, Rg>
         + VecZnxNormalizeAssign<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
 {
@@ -1212,26 +1233,8 @@ pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
         for i in 0..cols {
             module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, &mut scratch);
         }
-        let (mut res_small, mut scratch_2) = scratch.take_vec_znx_scratch(res.n().as_usize(), 1, output_size);
-        let res_conv_ref = res_conv.to_backend_ref();
-        if res_conv_ref.size() <= output_size {
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_conv_ref.data, 0);
-        } else {
-            // Limbs of the body under the product are rounded in.
-            module.vec_znx_normalize(
-                &mut res_small,
-                key_base2k,
-                output_size * key_base2k,
-                0,
-                0,
-                &res_conv_ref.data,
-                key_base2k,
-                0,
-                &mut scratch_2.borrow(),
-            );
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_small.to_backend_ref(), 0);
-        }
-        (res_big, scratch_2)
+        module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_conv.to_backend_ref().data, 0);
+        (res_big, scratch)
     } else {
         {
             let mut ks_scratch = scratch_1.borrow();
