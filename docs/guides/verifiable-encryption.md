@@ -606,6 +606,10 @@ The caller supplies the expected law, including a secret key's distribution and 
 The proof carries the anchor's digest. The verifier obtains and checks the anchor independently.
 The owner of a public evaluation key can make the anchor itself: it and the prover each commit to their own copy from an agreed seed, and obtain the same anchor.
 
+A computation can sample a secret of its own, as the generation of bootstrapping keys does.
+The prover then runs the computation first, commits to the column its trace kept and opens the session.
+That anchor comes with the proof. The verifier checks its law, and the proof is about some secret of that law.
+
 A proof system that commits and opens within one proof keeps the opening inside its prover.
 An anchor can outlive a proof. Commit a key once and use its opening in subsequent sessions.
 The caller keeps the opening and lends it to `vhe_session_open` for the duration of that call.
@@ -829,6 +833,7 @@ It returns a `CircuitChain`, a `ChainReplayPlan` and the operand locations in ea
 Its methods write the ciphertexts, the keys and the encoded constants of the verifier into the `ChainBindings`: see [verifier bindings](../../backends/poulpy-vhe-tracer/README.md#verifier-bindings).
 The tracer declares a ciphertext or a key from its layout and returns the placeholder the computation reads, with `declare_ciphertext` or `declare_evaluation_key`: see [a run](../../backends/poulpy-vhe-tracer/README.md#a-run).
 For a CKKS bootstrap, `declare_bootstrapping_keys` declares the whole key set and `bind_bootstrapping_keys` binds it.
+To prove a key generation, declare its secrets with `declare_secret` and commit to those it samples after the run: see [key generation](../../backends/poulpy-vhe-tracer/README.md#key-generation).
 To commit to the constants of a setup once, such as the matrices of a bootstrap or the weights of a model, run the setup inside [`with_constants`](../../backends/poulpy-vhe-tracer/README.md#committed-constants) with `Holder::Anchored`.
 Keep the verified anchors in chain order and retain the corresponding openings and numeric columns for every proof. The verifier pins the expected anchor identities to select a specific setup. Each replay must still report the declarations in its schedule, including those for cached encodings.
 The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
@@ -864,4 +869,5 @@ The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what
 - The coins of a block derive from one secret key it reads. Its masks must be held by the verifier, so no wire can carry one. The verifier must track the sequence numbers it expects.
 - A private value's bound must be below `2^63` in units of its precision.
 - The probability of a `TernaryProb`, `BinaryProb` or `BinaryBlock` key is not proven, only its support.
+- A secret the computation samples is proven to follow its law, not to be random.
 - The API specifies one proof per chain. The proof backend decides how to combine blocks internally.

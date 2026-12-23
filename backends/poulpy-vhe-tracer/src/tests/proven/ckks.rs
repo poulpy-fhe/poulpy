@@ -867,14 +867,6 @@ fn test_encryption() {
 }
 
 #[test]
-#[should_panic(expected = "fresh secret sampling")]
-fn discarded_secret_is_refused_immediately() {
-    let m = Module::<Tracer>::new(16);
-    let mut sk: GLWESecret<AlignedBuf, i64, Standard> = m.glwe_secret_alloc(1usize.into());
-    m.glwe_secret_fill_ternary_hw(&mut sk, 8, &mut m.source([1; 32]));
-}
-
-#[test]
 fn different_product_layouts_in_one_block() {
     check_program!(product_layouts, Standard, 8 => sums);
 }

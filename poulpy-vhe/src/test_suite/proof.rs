@@ -106,7 +106,8 @@ fn commit_columns<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     commit_views(module, prover, law, &views, layouts)
 }
 
-fn commit_views<P, BE: Backend, Rg: Ring>(
+/// Commit borrowed test vectors, whose columns are those of one operand.
+pub fn commit_views<P, BE: Backend, Rg: Ring>(
     module: &Module<BE>,
     prover: &Prover<P>,
     law: AnchorLaw,

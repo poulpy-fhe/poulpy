@@ -29,7 +29,7 @@ use poulpy_hal::{
     },
     oep::{HalModuleImpl, HalSamplingImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl},
     prng::{PRNG, PRNGId},
-    sampling::Noise,
+    sampling::{Distribution, Noise},
     test_suite::TestParams,
 };
 
@@ -1187,6 +1187,7 @@ where
 
     // Each retained value names a value of the circuit, once, at its layout and of its kind.
     let retained = |kind, value| event(kind, Some(value), None);
+    let sampled = ColumnEvent::Secret(Distribution::TernaryFixed(2));
     let kind = ColumnEvent::Private { base2k, k: base2k };
     for (events, error) in [
         (vec![retained(ColumnEvent::Ternary, 0)], "invalid ternary scalar"),
@@ -1215,6 +1216,8 @@ where
         ),
         (vec![event(kind, None, None)], "missing private operand"),
         (vec![event(ColumnEvent::Ternary, None, None)], "missing private scalar"),
+        (vec![retained(sampled, 0)], "invalid sampled secret"),
+        (vec![event(sampled, None, None)], "missing sampled secret"),
         (
             vec![retained(ColumnEvent::Limbs { base2k }, 0)],
             "missing replay column writer",
@@ -1257,6 +1260,36 @@ where
     };
     assert_refusal("duplicate replay declaration", || {
         Trace::alloc_for_replay(&m, &constant, Rounding::Values, &declared)
+    });
+    // A sampled secret is an anchored secret key. The trace keeps it, and refuses a draw from another distribution.
+    let anchored = |role, base2k| {
+        let secret = value(n, base2k, 1, Kind::Anchored { anchor: 0, col: 0 });
+        Circuit::<Standard>::new(vec![secret], vec![operand(role, 0, 1)], vec![])
+    };
+    let draws = ReplayPlan {
+        events: vec![retained(sampled, 0)],
+        copies: vec![],
+    };
+    for circuit in [anchored(Role::Constant, base2k), anchored(Role::Secret, 1)] {
+        assert_refusal("invalid sampled secret", || {
+            Trace::alloc_for_replay(&m, &circuit, Rounding::Values, &draws)
+        });
+    }
+    let mut trace = Trace::alloc_for_replay(&m, &anchored(Role::Secret, base2k), Rounding::Values, &draws);
+    let mut secret = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
+    let words = vec![1; B::vec_znx_bytes_of(n, 1, 1)];
+    B::copy_host_to_view(&mut B::view_mut(secret.data_mut()), &words);
+    let mut draw = |kind| {
+        trace.replay(&m, |_| {
+            report::<B, Standard, _>(|tap| tap.column(&m, kind, &vec_znx_backend_ref::<B, _>(&secret), 0)).unwrap()
+        });
+        let mut kept = vec![0; words.len()];
+        B::copy_view_to_host(trace.saved(0).unwrap().data(), &mut kept);
+        assert!(kept == words, "the trace holds another secret");
+    };
+    draw(sampled);
+    assert_refusal("misordered or mismatched replay event", || {
+        draw(ColumnEvent::Secret(Distribution::TernaryFixed(3)))
     });
     // A product output is neither limbs nor digits, and an input has no writer to round.
     let decompose = event(ColumnEvent::DecomposeInput { base2k, k: base2k }, None, None);

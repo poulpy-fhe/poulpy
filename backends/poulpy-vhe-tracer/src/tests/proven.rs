@@ -52,7 +52,11 @@ use poulpy_vhe::{
         Anchor, AnchorLaw, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitValue, CircuitValueKind,
         CircuitValueLayout, CircuitWire, Opening, Proof, ProofArena, Prover, Rounding, Trace, Verifier,
     },
-    test_suite::{VHETestProver, proof::commit_view as commit, replay::corrupt_saved},
+    test_suite::{
+        VHETestProver,
+        proof::{commit_view as commit, commit_views},
+        replay::corrupt_saved,
+    },
 };
 use poulpy_vhe_oracle::{Carries, OracleRounding, Sums, VHEOracle, Values};
 
@@ -2192,6 +2196,7 @@ mod bindings;
 mod coins;
 mod maps;
 mod programs;
+mod secrets;
 
 #[cfg(feature = "enable-ckks")]
 mod paco;

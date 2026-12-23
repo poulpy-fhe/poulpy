@@ -10,7 +10,7 @@ use poulpy_hal::{
     },
     oep::HalVecZnxDftImpl,
     prng::PRNGId,
-    sampling::Noise,
+    sampling::{Distribution, Noise},
     source::{PrivateSeed, Source},
     wipe_bytes,
 };
@@ -232,6 +232,9 @@ pub enum TapWitness<'a, B: Backend + 'a, Rg: Ring = Standard> {
 pub enum ColumnEvent {
     /// One private scalar column supported on {-1, 0, 1}. No seed is disclosed.
     Ternary,
+    /// A column of a secret drawn from this distribution, which its [anchor](crate::layouts::AnchorLaw::Secret) states.
+    /// No seed is disclosed.
+    Secret(Distribution),
     /// Public mask, either returned directly or regenerated from the agreed public source.
     Uniform {
         /// Radix in bits.
@@ -372,6 +375,7 @@ pub trait Tap<B: Backend, Rg: Ring> {
             ColumnEvent::Round(_) => self.rounded(module, column, col),
             ColumnEvent::Encoded { .. }
             | ColumnEvent::Ternary
+            | ColumnEvent::Secret(_)
             | ColumnEvent::Uniform { .. }
             | ColumnEvent::MapInput(_)
             | ColumnEvent::MapOutput(_)

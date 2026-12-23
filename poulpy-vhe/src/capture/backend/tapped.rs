@@ -191,16 +191,14 @@ pub(super) fn scalar_znx_fill_distribution<B: Backend + 'static, Rg: Ring>(
     col: usize,
     dist: Distribution,
 ) {
-    if matches!(dist, Distribution::TernaryProb(_)) {
-        report::<B, Rg, _>(|tap| {
-            tap.column(
-                module,
-                ColumnEvent::Ternary,
-                &scalar_znx_as_vec_znx_backend_ref_from_mut::<B, Rg>(res),
-                col,
-            );
-        });
-    }
+    let event = match dist {
+        // Its law states the support alone, which the bound of a private value does too.
+        Distribution::TernaryProb(_) => ColumnEvent::Ternary,
+        dist => ColumnEvent::Secret(dist),
+    };
+    report::<B, Rg, _>(|tap| {
+        tap.column(module, event, &scalar_znx_as_vec_znx_backend_ref_from_mut::<B, Rg>(res), col);
+    });
 }
 
 pub(super) fn vec_znx_fill_uniform_source<B: Backend + 'static, Rg: Ring>(

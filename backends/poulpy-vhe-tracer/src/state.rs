@@ -15,6 +15,7 @@ use std::{
 use poulpy_hal::{
     layouts::{EncodedRole, Ring},
     prng::PRNGId,
+    sampling::Distribution,
 };
 use poulpy_vhe::{
     capture::{ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape},
@@ -147,12 +148,16 @@ struct Value {
     origin: Origin,
 }
 
-struct Operand {
+pub(crate) struct Operand {
     mapped: bool,
     role: CircuitOperandRole,
     holder: Holder,
     /// The values of its columns, in order.
     values: Vec<usize>,
+    /// Whether a map wrote it from a column with coefficients in `{-1, 0, 1}` and kept them there.
+    image: bool,
+    /// The distribution of a secret, when the run knows it.
+    pub(crate) dist: Option<Distribution>,
 }
 
 /// A ring at one level of the map dependency graph.
@@ -175,6 +180,8 @@ pub(crate) struct RunGraph {
     pub(crate) constants: Vec<(usize, Option<Vec<i64>>)>,
     /// The uniform columns the run wrote, in the order it wrote them, with their precision.
     pub(crate) masks: Vec<CircuitMask>,
+    /// The distribution of each secret, in the order of the operands, `None` for one the run does not know.
+    pub(crate) secrets: Vec<Option<Distribution>>,
 }
 
 /// The symbolic state of a traced run.
@@ -188,7 +195,7 @@ pub(crate) struct State {
     /// The nodes, over the values of the run.
     nodes: Vec<CircuitNode>,
     assertion_degrees: BTreeMap<usize, usize>,
-    operands: Vec<Operand>,
+    pub(crate) operands: Vec<Operand>,
     /// The digits of the constants the run encoded, limb after limb, `None` for a column that held symbols.
     constants: Vec<(usize, Option<Vec<i64>>)>,
     pub(crate) scope: Option<ConstantScope>,
@@ -563,6 +570,8 @@ impl State {
             role,
             holder,
             values: values.clone(),
+            image: false,
+            dist: None,
         });
         values
     }
@@ -635,6 +644,39 @@ impl State {
         self.leaf(v, 0)
     }
 
+    /// Column `col` of a secret the run draws from `dist`, which the prover commits to after the run. The columns of one
+    /// secret, drawn in a row, are one operand.
+    pub(crate) fn secret<Rg: Ring>(&mut self, n: usize, col: usize, dist: Distribution) -> Handle {
+        assert!(
+            n.is_power_of_two(),
+            "the tracer states a sampled secret of a power-of-two degree"
+        );
+        let layout = CircuitValueLayout { n, base2k: 2, size: 1 };
+        let block = BlockId {
+            ring: Rg::WIRE_TAG,
+            level: self.levels[Rg::WIRE_TAG as usize],
+        };
+        let drawn = self.operands.last().filter(|operand| {
+            let first = operand.values[0];
+            (operand.dist, operand.values.len()) == (Some(dist), col)
+                && self.pending_scalars.contains(&first)
+                && (self.values[first].layout, self.values[first].block) == (layout, block)
+        });
+        let v = if drawn.is_some() {
+            let operand = self.operands.len() - 1;
+            let v = self.value(Rg::WIRE_TAG, layout, Origin::Operand { operand, col });
+            self.operands[operand].values.push(v);
+            v
+        } else {
+            let v = self.operand::<Rg>(CircuitOperandRole::Secret, Holder::Anchored, layout, 1)[0];
+            self.operands.last_mut().unwrap().dist = Some(dist);
+            v
+        };
+        self.pending_scalars.push(v);
+        self.report::<Rg>(ColumnEvent::Secret(dist), layout, Some(v), None);
+        self.leaf(v, 0)
+    }
+
     /// A uniform column of layout `layout` a source kernel wrote at precision `k`.
     pub(crate) fn uniform<Rg: Ring>(&mut self, layout: CircuitValueLayout, k: usize) -> usize {
         let v = self.value(Rg::WIRE_TAG, layout, Origin::Uniform { k });
@@ -697,23 +739,24 @@ impl State {
     /// If the limbs read a value of another radix width than `base2k` that has several limbs, or in a product:
     /// [`normalize`](Self::normalize) reads the secret key columns of a product at `base2k` before.
     fn terms(&mut self, limbs: &[Handle], base2k: usize, offset: i64, n: usize) -> Vec<CircuitTerm> {
-        for i in (0..self.pending_scalars.len()).rev() {
-            let v = self.pending_scalars[i];
-            if limbs.iter().any(|&h| {
-                self.content(h)
-                    .iter()
-                    .any(|m| m.a.value == v || m.b.is_some_and(|b| b.value == v))
-            }) {
-                assert!(base2k >= 2, "ternary scalar requires a signed radix");
-                self.pending_scalars.swap_remove(i);
-                let Origin::Operand { operand, .. } = self.values[v].origin else {
-                    unreachable!()
-                };
+        let reads = |v: &usize| {
+            let mut read = limbs.iter().flat_map(|&h| self.content(h));
+            read.any(|m| m.a.value == *v || m.b.is_some_and(|b| b.value == *v))
+        };
+        let read: Vec<usize> = self.pending_scalars.iter().copied().filter(reads).collect();
+        for v in read {
+            assert!(base2k >= 2, "a sampled scalar requires a signed radix");
+            let Origin::Operand { operand, .. } = self.values[v].origin else {
+                unreachable!()
+            };
+            // An anchor to a secret is to columns of one radix.
+            let Operand { values, holder, .. } = &mut self.operands[operand];
+            for &v in &*values {
                 self.values[v].layout.base2k = base2k;
-                self.operands[operand].holder = Holder::Private {
-                    k: base2k,
-                    bound: Some(1),
-                };
+            }
+            self.pending_scalars.retain(|v| !values.contains(v));
+            if let Holder::Private { k, .. } = holder {
+                *k = base2k;
             }
         }
         // Monomials of one factor, by what they read and by the limbs between the one read and the one written,
@@ -859,29 +902,38 @@ impl State {
         }
     }
 
-    /// Whether value `value` is a column of a secret key the run declared.
-    fn is_secret(&self, value: usize) -> bool {
-        match self.values[value].origin {
-            Origin::Operand { operand, .. } => self.operands[operand].role == CircuitOperandRole::Secret,
-            _ => false,
-        }
+    /// Whether the statement bounds the coefficients of value `value` by one: a column of a secret key, a scalar the run
+    /// samples, or the image of one by a map that keeps the bound.
+    fn is_ternary(&self, value: usize) -> bool {
+        let Origin::Operand { operand, .. } = self.values[value].origin else {
+            return false;
+        };
+        let Operand { role, holder, image, .. } = self.operands[operand];
+        let CircuitValueLayout { base2k, size, .. } = self.values[value].layout;
+        let scalar = size == 1
+            && holder
+                == Holder::Private {
+                    k: base2k,
+                    bound: Some(1),
+                };
+        role == CircuitOperandRole::Secret || image || scalar
     }
 
     /// `limb`, or, when its value is of another radix width than `base2k`, the limb of the value that is it there:
-    /// `canon` of it on one limb at `base2k`, which a node states the first time a block reads it. The value is a
-    /// column of a secret key, whose coefficients are in `{-1, 0, 1}`: it has the same limb at any radix width of
-    /// two bits or more.
+    /// `canon` of it on one limb at `base2k`, which a node states the first time a block reads it. The value
+    /// [has its coefficients](Self::is_ternary) in `{-1, 0, 1}`: it has the same limb at any radix width of two bits or
+    /// more.
     ///
     /// # Panics
     ///
-    /// If the value is of another radix width and no column of a secret key, or if `base2k` is 1.
+    /// If the value is of another radix width and may have other coefficients, or if `base2k` is 1.
     fn at_radix(&mut self, limb: Limb, base2k: usize) -> Limb {
         let own: CircuitValueLayout = self.values[limb.value].layout;
         if own.base2k == base2k {
             return limb;
         }
         assert!(
-            self.is_secret(limb.value),
+            self.is_ternary(limb.value),
             "a product reads a value of another radix width than the one it is told, which is no secret key"
         );
         assert!(
@@ -1062,6 +1114,13 @@ impl State {
         size: usize,
     ) -> Option<usize> {
         assert!(map.applies((Src::WIRE_TAG, n), (Dst::WIRE_TAG, m)), "incompatible ring map");
+        // The relative trace doubles coefficients. The other maps move them, up to their sign.
+        let source = match limbs {
+            [h] => self.content(*h),
+            _ => &[],
+        };
+        let ternary = |mono: &Mono| mono.coeff.abs() == 1 && mono.b.is_none() && self.is_ternary(mono.a.value);
+        let image = map != ColumnMap::RelativeTrace && matches!(source, [mono] if ternary(mono));
         let factor = limbs.iter().flat_map(|&h| self.content(h)).next();
         // A symbolically zero map has zero coefficients at every radix.
         let radix = factor.map_or(1, |mono| self.values[mono.a.value].layout.base2k);
@@ -1098,7 +1157,8 @@ impl State {
         let dest = &mut self.levels[Dst::WIRE_TAG as usize];
         *dest = (*dest).max(level);
         let destination = self.operand::<Dst>(CircuitOperandRole::Input, Holder::Public, output, 1)[0];
-        self.operands.last_mut().unwrap().mapped = true;
+        let operand = self.operands.last_mut().unwrap();
+        (operand.mapped, operand.image) = (true, image);
         self.maps.push((source, destination, map));
         self.report::<Dst>(ColumnEvent::MapOutput(map), output, Some(destination), None);
         (!zero).then_some(destination)
@@ -1277,6 +1337,8 @@ impl State {
                     role: CircuitOperandRole::Plaintext,
                     holder: Holder::Public,
                     values: vec![v],
+                    image: false,
+                    dist: None,
                 });
             }
         }
@@ -1374,7 +1436,10 @@ impl State {
                 .filter(|&value| !claimed[value] || matches!(event.kind, ColumnEvent::MapInput(_) | ColumnEvent::MapOutput(_)))
                 .map(|value| index[value]);
         }
+        let secrets = self.operands.iter().filter(|op| op.role == CircuitOperandRole::Secret);
+        let secrets = secrets.map(|op| op.dist).collect();
         RunGraph {
+            secrets,
             values,
             operands,
             nodes,

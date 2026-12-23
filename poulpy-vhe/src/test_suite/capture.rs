@@ -415,7 +415,12 @@ where
     let seed = PrivateSeed::from([9; 32]);
     let mut start = host_scalar(n, 2);
     start.at_mut(1, 0).fill(-7);
-    for dist in [Distribution::TernaryProb(0.5), Distribution::TernaryFixed(2)] {
+    let (fixed, binary) = (Distribution::TernaryFixed(2), Distribution::BinaryProb(0.5));
+    for (dist, kind) in [
+        (Distribution::TernaryProb(0.5), ColumnEvent::Ternary),
+        (fixed, ColumnEvent::Secret(fixed)),
+        (binary, ColumnEvent::Secret(binary)),
+    ] {
         let mut want = upload_scalar_znx::<B, Rg>(&start);
         <B as HalScalarZnxImpl<Rg>>::scalar_znx_fill_distribution(
             module,
@@ -435,11 +440,7 @@ where
                 fill(marker, &mut scalar_znx_backend_mut::<B, _>(&mut have), 1, dist, &seed);
             });
             assert_eq!(B::to_host_bytes(have.data()), want);
-            if matches!(dist, Distribution::TernaryProb(_)) {
-                assert_eq!(columns.0, [(Rg::WIRE_TAG, ColumnEvent::Ternary, 1, want.clone())]);
-            } else {
-                assert!(columns.0.is_empty());
-            }
+            assert_eq!(columns.0, [(Rg::WIRE_TAG, kind, 1, want.clone())]);
         }
     }
 }

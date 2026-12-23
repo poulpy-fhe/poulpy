@@ -67,7 +67,8 @@ impl AnchorLaw {
 ///
 /// An anchor is to a secret key, each column one limb of one [`Distribution`], or to an evaluation key or a
 /// constant, each column canonical. Every statement about those columns names the anchor by its digest. A verifier
-/// trusts an anchor it obtained and checked itself, never one a proof came with.
+/// trusts an anchor it obtained and checked itself, never one a proof came with. The exception is a secret the
+/// computation samples: its anchor comes with the proof, which is then about some secret of the law the verifier checks.
 ///
 /// An anchor outlives a proof. A key is committed once, and every later proof about it names the
 /// same anchor. A law states what the columns are. Their disclosure is given by

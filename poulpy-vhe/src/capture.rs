@@ -2,8 +2,9 @@
 //!
 //! [`Capturing<B>`] uses the storage, words and module handle of `B`. Its kernels and their reporting
 //! compositions write the same bits as the base operations. The installed [`Tap`] receives normalizations,
-//! decompositions, uniform masks, probabilistic ternary fills, noise, encoded columns and coefficient maps in
-//! execution order. Fixed-weight fills do not emit a ternary event. Wide roundings ask the tap
+//! decompositions, uniform masks, sampled secrets, noise, encoded columns and coefficient maps in
+//! execution order. A probabilistic ternary fill is a private scalar, and a fill of another distribution a column of a
+//! secret, which the prover commits to before it opens a session. Wide roundings ask the tap
 //! for an optional sum or carry destination before the kernel writes its result.
 //!
 //! Capture covers HAL operations. The crates that own the core and scheme families implement them for the wrapper

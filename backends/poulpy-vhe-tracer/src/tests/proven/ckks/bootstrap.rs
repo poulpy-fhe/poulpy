@@ -11,10 +11,19 @@ use poulpy_ckks::{
     },
     presets::first_factor::first_factor_work,
 };
-use poulpy_core::layouts::{GLWEAutomorphismKeyLayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout};
+use poulpy_core::{
+    GLWECIKeyEncryptSk,
+    layouts::{Degree, GLWEAutomorphismKeyLayout, GLWESwitchingKeyLayout, GLWETensorKeyLayout, ModuleCoreAlloc, Rank},
+};
+use poulpy_hal::{
+    api::{VecZnxAutomorphism, VecZnxSwitchRing},
+    layouts::CyclotomicOrder,
+};
 
 use super::*;
 use crate::CKKSTracing;
+
+mod key_generation;
 
 const LOG_N: usize = 4;
 const N: usize = 1 << LOG_N;
@@ -131,17 +140,51 @@ fn keys_layout(plan: &BootstrappingPlan) -> BootstrappingKeysLayout {
     }
 }
 
-fn generate_keys(m: &Module<BE>, plan: &BootstrappingPlan, layout: &BootstrappingKeysLayout) -> KeySet {
-    let [mut secrets, mut noise, mut masks] = [1, 2, 3].map(|seed| m.source([seed; 32]));
-    let mut secret: GLWESecret<AlignedBuf, i64> = m.glwe_secret_alloc_from_infos(&GLWESecretLayout {
-        n: N.into(),
-        rank: 1usize.into(),
-    });
-    m.glwe_secret_fill_ternary_hw(&mut secret, N / 2, &mut secrets);
-    let mut scratch = ScratchOwned::<BE>::alloc(layout.generate_tmp_bytes(m));
+const SECRET: GLWESecretLayout = GLWESecretLayout {
+    n: Degree(N as u32),
+    rank: Rank(1),
+};
+
+fn dense_secret(m: &Module<BE>, seed: u8) -> GLWESecret<AlignedBuf, i64> {
+    let mut secret = m.glwe_secret_alloc_from_infos(&SECRET);
+    m.glwe_secret_fill_ternary_hw(&mut secret, N / 2, &mut m.source([seed; 32]));
+    secret
+}
+
+/// The sources of the secrets a generation samples, of its noise and of its masks.
+fn sources<B: Backend>(m: &Module<B>) -> [Source; 3] {
+    [2, 3, 4].map(|seed| m.source([seed; 32]))
+}
+
+fn generate<B>(
+    m: &Module<B>,
+    plan: &BootstrappingPlan,
+    layout: &BootstrappingKeysLayout,
+    secret: &GLWESecret<AlignedBuf, i64>,
+    [mut secrets, mut noise, mut masks]: [Source; 3],
+) -> KeySet
+where
+    B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
+    Module<B>: ModuleCoreAlloc<OwnedBuf = AlignedBuf, ZnxWord = i64>
+        + CyclotomicOrder
+        + GLWEAutomorphismKeyEncryptSk<B>
+        + GLWETensorKeyEncryptSk<B>
+        + GLWESwitchingKeyEncryptSk<B>
+        + GLWESecretSampling<B>
+        + VecZnxAutomorphism<B>
+        + VecZnxSwitchRing<B>
+        + GLWECIKeyEncryptSk<B>
+        + GLWETensorKeyEncryptSk<B, ConjugateInvariant>
+        + GLWESecretSampling<B, ConjugateInvariant>,
+{
+    let mut scratch = ScratchOwned::<B>::alloc(layout.generate_tmp_bytes(m));
     let scratch = &mut scratch.borrow();
-    plan.generate_keys(m, &secret, layout, &mut secrets, &mut noise, &mut masks, scratch)
+    plan.generate_keys(m, secret, layout, &mut secrets, &mut noise, &mut masks, scratch)
         .unwrap()
+}
+
+fn generate_keys(m: &Module<BE>, plan: &BootstrappingPlan, layout: &BootstrappingKeysLayout) -> KeySet {
+    generate(m, plan, layout, &dense_secret(m, 1), sources(m))
 }
 
 /// The setup of a bootstrap, which encodes its matrices and its polynomials.
@@ -206,7 +249,9 @@ fn check(plan: BootstrappingPlan, holder: Option<Holder>) {
     traced
         .bind_glwe(&m, &mut bindings, CircuitOperandRole::Input, 0, &input)
         .unwrap();
-    traced.bind_bootstrapping_keys(&m, &mut bindings, 0, &keys).unwrap();
+    traced
+        .bind_bootstrapping_keys(&m, &mut bindings, CircuitOperandRole::Key, 0, &keys)
+        .unwrap();
     traced
         .bind_glwe(&m, &mut bindings, CircuitOperandRole::Output, 0, &output)
         .unwrap();
@@ -265,9 +310,10 @@ fn test_keys_that_do_not_fit_the_plan_are_refused() {
 
     let keys = generate_keys(&m, &plan, &layout);
     let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
-    traced.bind_bootstrapping_keys(&m, &mut bindings, 0, &keys).unwrap();
+    let key = CircuitOperandRole::Key;
+    traced.bind_bootstrapping_keys(&m, &mut bindings, key, 0, &keys).unwrap();
     assert_eq!(
-        traced.bind_bootstrapping_keys(&m, &mut bindings, 1, &keys),
+        traced.bind_bootstrapping_keys(&m, &mut bindings, key, 1, &keys),
         Err(VHEError::Circuit)
     );
 }

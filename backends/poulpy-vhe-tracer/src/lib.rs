@@ -7,7 +7,7 @@
 
 mod backend;
 mod chain;
-pub use chain::TracedChain;
+pub use chain::{SampledSecret, TracedChain};
 mod hal;
 mod limbs;
 mod state;

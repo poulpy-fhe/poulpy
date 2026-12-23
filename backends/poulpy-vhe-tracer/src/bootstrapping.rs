@@ -19,7 +19,7 @@ use poulpy_vhe::{
 };
 
 use crate::{
-    CoreTracing, Holder, TracedChain, Tracer,
+    CoreTracing, Holder, Output, TracedChain, Tracer,
     core_impl::{ciphertext_placeholder, set_degrees},
 };
 
@@ -145,8 +145,9 @@ impl CKKSTracing for Module<Tracer> {
 
 impl TracedChain {
     /// Writes into `bindings` the keys of a bootstrap that
-    /// [`declare_bootstrapping_keys`](CKKSTracing::declare_bootstrapping_keys) declared. `index` is the number of
-    /// operands of role [`Key`](CircuitOperandRole::Key) declared before them.
+    /// [`declare_bootstrapping_keys`](CKKSTracing::declare_bootstrapping_keys) declared, of role
+    /// [`Key`](CircuitOperandRole::Key), or that the run generated, the outputs of [`Output::bootstrapping_keys`]. `index` is the
+    /// number of operands of `role` before them.
     ///
     /// The keys are those of the declared plan and layout. Others are bound in the same order when their layouts agree,
     /// and the verifier then rejects the proof.
@@ -158,6 +159,7 @@ impl TracedChain {
         &self,
         module: &Module<BE>,
         bindings: &mut ChainBindings<'_, BE>,
+        role: CircuitOperandRole,
         index: usize,
         keys: &BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>,
     ) -> Result<()>
@@ -167,8 +169,18 @@ impl TracedChain {
         let mut indices = index..;
         for_each_key!(keys, |key| {
             let index = indices.next().ok_or(VHEError::Circuit)?;
-            self.bind_gglwe(module, bindings, CircuitOperandRole::Key, index, key)?
+            self.bind_gglwe(module, bindings, role, index, key)?
         });
         Ok(())
+    }
+}
+
+impl Output {
+    /// The keys of a bootstrap the run generated, an output operand each. [`TracedChain::bind_bootstrapping_keys`] binds the
+    /// numeric ones.
+    pub fn bootstrapping_keys(keys: &BootstrappingKeySet<AlignedBuf, i64>) -> Vec<Self> {
+        let mut outputs = Vec::new();
+        for_each_key!(keys, |key| outputs.push(Self::gglwe(key)));
+        outputs
     }
 }

@@ -3,7 +3,9 @@
 use super::{ChainReplayPlan, ReplayEvent, ReplayPlan};
 use crate::capture::{ColumnEvent, ColumnMap, RoundingShape};
 use crate::derived::can_derive;
-use crate::layouts::{ByRing, Circuit, CircuitChain, CircuitOperandRole, CircuitOutput, CircuitValueKind, Rounding};
+use crate::layouts::{
+    ByRing, Circuit, CircuitChain, CircuitOperand, CircuitOperandRole, CircuitOutput, CircuitValueKind, Rounding,
+};
 use poulpy_hal::layouts::{EncodedRole, MAX_RING_DEGREE, Ring};
 use std::{collections::BTreeSet, fmt, mem::replace, panic::panic_any};
 
@@ -387,6 +389,15 @@ impl<'a, Rg: Ring> EventChecks<'a, Rg> {
                                 bound: Some(1),
                             },
                     "invalid ternary scalar",
+                )?;
+            }
+            ColumnEvent::Secret(_) => {
+                let (v, value) = target.ok_or("missing sampled secret")?;
+                let secret =
+                    |op: &CircuitOperand| op.role == CircuitOperandRole::Secret && (op.start..op.start + op.cols).contains(&v);
+                require(
+                    value.layout.base2k >= 2 && c.operands().iter().any(secret),
+                    "invalid sampled secret",
                 )?;
             }
             ColumnEvent::Private { base2k, k } => {

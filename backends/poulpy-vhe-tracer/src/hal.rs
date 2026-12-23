@@ -145,11 +145,14 @@ unsafe impl<Rg: Ring> HalScalarZnxImpl<Rg> for Tracer {
         dist: Distribution,
         seed: &PrivateSeed,
     ) {
-        // Only the ternary support is certified. The private seed never enters the graph.
-        if !matches!(dist, Distribution::TernaryProb(_)) {
-            panic!("the tracer has no symbolic definition of fresh secret sampling");
-        }
-        let h = state(module).ternary::<Rg>(res.n());
+        dist.check_fill(res, res_col);
+        // The private seed never enters the graph.
+        let mut state = state(module);
+        let h = match dist {
+            // Its law states the support alone, which the bound of a private value does too.
+            Distribution::TernaryProb(_) => state.ternary::<Rg>(res.n()),
+            dist => state.secret::<Rg>(res.n(), res_col, dist),
+        };
         limbs::put(res.at_mut(res_col, 0), h);
     }
 }

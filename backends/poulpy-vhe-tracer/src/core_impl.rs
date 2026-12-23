@@ -1,16 +1,17 @@
 //! The tracer uses both rings of the supplied core operations and declares their containers.
 
 use poulpy_core::{
+    GetDistributionMut,
     api::{
         GGLWEPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWECIKeyPreparedFactory, GLWESwitchingKeyPreparedFactory,
         GLWETensorKeyPreparedFactory, GLWEToLWEKeyPreparedFactory, LWESwitchingKeyPreparedFactory, LWEToGLWEKeyPreparedFactory,
     },
     layouts::{
-        GGLWE, GGLWEAlloc, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey,
+        Base2K, GGLWE, GGLWEAlloc, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey,
         GLWEAutomorphismKeyAlloc, GLWECIEmbedKey, GLWECIEmbedKeyAlloc, GLWECITraceKey, GLWECITraceKeyAlloc, GLWEInfos,
-        GLWELayout, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWETensorKeyAlloc,
-        GLWEToBackendMut, GLWEToBackendRef, GLWEToLWEKey, GLWEToLWEKeyAlloc, LWEInfos, LWESwitchingKey, LWESwitchingKeyAlloc,
-        LWEToGLWEKey, LWEToGLWEKeyAlloc, SetGaloisElement, SetK,
+        GLWELayout, GLWESecret, GLWESecretAlloc, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyDegreesMut,
+        GLWETensorKey, GLWETensorKeyAlloc, GLWEToBackendMut, GLWEToBackendRef, GLWEToLWEKey, GLWEToLWEKeyAlloc, LWEInfos,
+        LWESwitchingKey, LWESwitchingKeyAlloc, LWEToGLWEKey, LWEToGLWEKeyAlloc, SetGaloisElement, SetK,
         prepared::{
             GGLWEPrepared, GLWEAutomorphismKeyPrepared, GLWECIEmbedKeyPrepared, GLWECITraceKeyPrepared, GLWESwitchingKeyPrepared,
             GLWETensorKeyPrepared, GLWEToLWEKeyPrepared, LWESwitchingKeyPrepared, LWEToGLWEKeyPrepared,
@@ -21,10 +22,11 @@ use poulpy_hal::{
     AlignedBuf,
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{
-        Backend, Module, Ring, ScratchOwned, Standard, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref,
+        Backend, Module, Ring, ScalarZnxToBackendMut, ScratchOwned, Standard, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref,
         vec_znx_backend_ref_from_ref,
     },
     oep::HalVecZnxImpl,
+    sampling::Distribution,
 };
 use poulpy_vhe::{
     ChainBindings,
@@ -32,7 +34,7 @@ use poulpy_vhe::{
     layouts::{CircuitOperand, CircuitOperandRole},
 };
 
-use crate::{Holder, Output, TracedChain, Tracer, Tracing};
+use crate::{Holder, Output, TracedChain, Tracer, Tracing, backend::state};
 
 poulpy_core::impl_core_reference_full!(Tracer);
 poulpy_core::impl_conversion_reference_full!(Tracer);
@@ -62,6 +64,16 @@ pub trait CoreTracing {
         holder: Holder,
         infos: &A,
     ) -> GLWE<AlignedBuf, i64, Rg>;
+
+    /// A secret of the degree and the rank of `infos`, drawn from `dist` and committed to at the radix width `base2k`: an
+    /// anchored operand of role [`Secret`](CircuitOperandRole::Secret), whose law [`TracedChain::anchor_law`] gives. Do not
+    /// declare a secret the run samples itself.
+    fn declare_secret<Rg: Ring, A: GLWEInfos>(
+        &self,
+        dist: Distribution,
+        base2k: Base2K,
+        infos: &A,
+    ) -> GLWESecret<AlignedBuf, i64, Rg>;
 
     /// An evaluation key of stored layout `infos`, of the type `K` the computation reads, prepared or not.
     /// [`TracedChain::bind_gglwe`] binds the key before preparation. Apply a coarser digit width to the prepared
@@ -242,6 +254,21 @@ impl CoreTracing for Module<Tracer> {
         let mut a = ciphertext_placeholder(infos, |layout| self.glwe_alloc_from_infos(&layout));
         self.declare_glwe(role, holder, &mut a);
         a
+    }
+
+    fn declare_secret<Rg: Ring, A: GLWEInfos>(
+        &self,
+        dist: Distribution,
+        base2k: Base2K,
+        infos: &A,
+    ) -> GLWESecret<AlignedBuf, i64, Rg> {
+        let mut secret = self.glwe_secret_alloc_from_infos(infos);
+        let rank = secret.rank().as_usize();
+        let data = &mut ScalarZnxToBackendMut::<Tracer, Rg>::to_backend_mut(secret.data_mut());
+        self.declare_scalar_znx(CircuitOperandRole::Secret, Holder::Anchored, base2k.as_usize(), data, 0..rank);
+        state(self).operands.last_mut().unwrap().dist = Some(dist);
+        *secret.dist_mut() = dist;
+        secret
     }
 
     fn declare_evaluation_key<Rg: Ring, K: EvaluationKey<Rg>>(&self, holder: Holder, infos: &impl GGLWEInfos) -> K {

@@ -8,17 +8,18 @@ use std::{
 use crate::state::{BlockId, RunGraph};
 use bytemuck::cast_slice;
 use poulpy_hal::{
-    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnx, VecZnxShape, vec_znx_backend_ref},
+    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnx, VecZnxBackendRef, VecZnxShape, vec_znx_backend_ref},
     oep::HalVecZnxImpl,
+    sampling::Distribution,
 };
 use poulpy_vhe::{
     ChainBindings, RingColumn,
-    capture::{ChainReplayPlan, ColumnEvent, ColumnMap, ReplayPlan},
+    capture::{BlockTrace, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayPlan},
     error::{Result, VHEError},
     layouts::{
-        ByRing, Circuit, CircuitChain, CircuitChainBlock, CircuitChainOperand, CircuitFactor, CircuitMask, CircuitNode,
-        CircuitOperand, CircuitOperandRole as Role, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind,
-        CircuitValueLayout, CircuitWire, RingCircuit,
+        AnchorLaw, ByRing, Circuit, CircuitChain, CircuitChainBlock, CircuitChainOperand, CircuitFactor, CircuitMask,
+        CircuitNode, CircuitOperand, CircuitOperandRole as Role, CircuitOutput, CircuitTerm, CircuitValue,
+        CircuitValueKind as Kind, CircuitValueLayout, CircuitWire, RingCircuit,
     },
 };
 
@@ -39,7 +40,13 @@ pub struct TracedChain {
     pub locations: Vec<(usize, usize)>,
     /// The digits of the constants the run encoded, by value of the run, `None` for a column that held symbols.
     constants: Vec<(usize, Option<Vec<i64>>)>,
+    /// The distribution of each secret of the chain, `None` for one declared without it.
+    secrets: Vec<Option<Distribution>>,
 }
+
+/// The columns of a secret a run sampled, one per vector, borrowed from the trace of the run.
+pub type SampledSecret<'a, BE> =
+    ByRing<Vec<VecZnxBackendRef<'a, BE, Standard>>, Vec<VecZnxBackendRef<'a, BE, ConjugateInvariant>>>;
 
 impl TracedChain {
     /// Writes into `bindings` the constants the run encoded: the diagonals, coefficients and units of its setup and of
@@ -169,6 +176,58 @@ impl TracedChain {
             true => ByRing::Standard(VecZnx::from_data(data, n, cols, size)),
             false => ByRing::Invariant(VecZnx::from_data(data, n, cols, size)),
         })
+    }
+
+    /// The law of anchor `anchor` of the chain, which [`vhe_commit`](poulpy_vhe::VHECommit::vhe_commit) states and the
+    /// verifier expects of it: canonical columns for a key or a constant, and the distribution of a secret. `None` for an
+    /// anchor the chain does not have, or to a secret the run declared without its distribution.
+    pub fn anchor_law(&self, anchor: usize) -> Option<AnchorLaw> {
+        match self.chain.anchors().get(anchor)?.role {
+            Role::Secret => self.secrets[self.secret(anchor)?].map(AnchorLaw::Secret),
+            _ => Some(AnchorLaw::Canonical),
+        }
+    }
+
+    /// The columns of the secret the run sampled that anchor `anchor` of the chain commits to, from the `traces` its
+    /// [`replay`](Self::replay) filled. The prover commits to them under [`Self::anchor_law`] after the run and before it
+    /// opens a session, and the traces hold them for the replay of that session.
+    ///
+    /// The anchor comes with the proof, and the verifier checks its law: the proof is then to a secret of that
+    /// distribution, of which the verifier knows nothing else.
+    ///
+    /// # Errors
+    ///
+    /// [`VHEError::Circuit`] for an anchor the chain does not have or that is not to a secret the run sampled, or traces
+    /// of another number of blocks.
+    ///
+    /// # Panics
+    ///
+    /// If the trace of the block that samples the secret is of another circuit.
+    pub fn sampled_secret<'a, BE: Backend>(&self, traces: &'a [BlockTrace<BE>], anchor: usize) -> Result<SampledSecret<'a, BE>> {
+        let index = self.secret(anchor).ok_or(VHEError::Circuit)?;
+        let (block, start) = self.chain.first_use(Role::Secret, index).ok_or(VHEError::Circuit)?;
+        if traces.len() != self.chain.blocks().len() {
+            return Err(VHEError::Circuit);
+        }
+        let columns = start..start + self.chain.secrets()[index].layouts.len();
+        macro_rules! saved {
+            ($ring:ident, $circuit:expr, $trace:expr) => {{
+                $trace.assert_circuit($circuit);
+                let columns = columns.map(|value| $trace.saved(value).ok_or(VHEError::Circuit));
+                Ok(ByRing::$ring(columns.collect::<Result<_>>()?))
+            }};
+        }
+        match (self.chain.circuit(block), &traces[block]) {
+            (ByRing::Standard(circuit), ByRing::Standard(trace)) => saved!(Standard, circuit, trace),
+            (ByRing::Invariant(circuit), ByRing::Invariant(trace)) => saved!(Invariant, circuit, trace),
+            _ => Err(VHEError::Circuit),
+        }
+    }
+
+    /// The secret of the chain that anchor `anchor` commits to.
+    fn secret(&self, anchor: usize) -> Option<usize> {
+        let mut secrets = self.chain.secrets().iter();
+        secrets.position(|secret| secret.anchor == Some(anchor))
     }
 
     pub(crate) fn check<BE: Backend>(&self, bindings: &ChainBindings<'_, BE>) -> Result<()> {
@@ -415,5 +474,6 @@ pub(crate) fn partition(graph: RunGraph) -> TracedChain {
         operands: graph.operands,
         locations,
         constants: graph.constants,
+        secrets: graph.secrets,
     }
 }
