@@ -1,4 +1,5 @@
-//! The packed transform of the AVX2 backend, a fast path beside [`split`](super::split) at degrees `2^16` and `2^17`.
+//! The packed transform of the AVX2 backend, beside [`split`](super::split), at every degree from [`MIN_DEGREE`] to
+//! [`MAX_DEGREE`].
 //!
 //! A register holds two coefficients for each of the four primes, the pair in the two 32-bit halves of a 64-bit lane,
 //! so each butterfly instruction serves twice the coefficients of the split transform. Montgomery products by twiddles
@@ -6,8 +7,9 @@
 //! full degree and its last stage writes the packed `VecZnxDft` limb, four canonical residues per coefficient; the
 //! inverse reads that limb in its first stage, and [`reconstruct`] lifts each coefficient from the CRT of its residues.
 //! On the conjugate-invariant ring the forward transform folds `a_j - i a_(n-j)` on the way in, `i` the square root of
-//! -1 of each prime, and [`reconstruct`] undoes it. The outputs are those of the split transform. Other degrees,
-//! embedded inputs and the strided and canonical outputs of the prepares stay on the split transform.
+//! -1 of each prime, and [`reconstruct`] undoes it. The outputs are those of the split transform. The twiddle of a
+//! butterfly block does not depend on the degree, so one table per ring, of the module's degree, serves every smaller
+//! one. Embedded inputs and the strided and canonical outputs of the prepares stay on the split transform.
 use core::arch::x86_64::*;
 
 use poulpy_cpu_portable::kernels::ntt4x30::{
@@ -25,8 +27,10 @@ const LOG_ROOT_ORDER: u32 = 19;
 const CRT: [u32; 4] = Primes30::CRT_CST;
 const P: u128 = TOTAL_Q;
 
-/// The degrees the packed transform takes.
-pub(super) const DEGREES: [usize; 2] = [1 << 16, 1 << 17];
+/// The smallest and largest degrees the packed transform takes: eight coefficients fill the four registers `finish`
+/// reads at once, and the root has the order the conjugate-invariant ring needs up to the largest.
+pub(super) const MIN_DEGREE: usize = 8;
+pub(super) const MAX_DEGREE: usize = 1 << 17;
 
 /// Coefficients per cache-local subtree, two per 32-byte register: 1024 registers fill a 32 KiB L1 data cache.
 const BLOCK: usize = 2048;
@@ -42,7 +46,7 @@ const _: () = {
         i += 1;
     }
     assert!(P < 1 << 120 && P > 23 * (1 << 120) / 25);
-    assert!(4 * DEGREES[1] <= 1 << LOG_ROOT_ORDER && DEGREES[0].is_multiple_of(2 * BLOCK));
+    assert!(4 * MAX_DEGREE <= 1 << LOG_ROOT_ORDER && BLOCK.is_power_of_two() && MIN_DEGREE.is_power_of_two());
 };
 
 /// A twiddle per prime: its Montgomery form `w = t * 2^32 mod q` in the low half of a lane and `w * (q - 2) mod 2^32`
@@ -60,25 +64,26 @@ impl W {
     }
 }
 
-/// The twiddles of one degree and ring.
+/// The twiddles of one ring, for every degree up to the largest it was built for.
 pub(crate) struct PackedTable {
-    n: usize,
     ci: bool,
-    /// Entry `m + b`, for `m` a power of two below `n`, belongs to block `b` of the layer of `m` blocks: the forward
-    /// roots, and their inverses in `inv`.
+    /// Entry `m + b`, for `m` a power of two below the largest degree, belongs to block `b` of the layer of `m` blocks,
+    /// whatever the degree: the forward roots, and their inverses in `inv`. Degree `n` reads the first `n`.
     fwd: Vec<W>,
     inv: Vec<W>,
     /// The square root of -1.
     imag: W,
-    /// `n^-1` (`(2n)^-1` on the conjugate-invariant ring) times the CRT weight, and `n^-1` times it for the constant
-    /// coefficient of the conjugate-invariant ring.
-    finish: W,
-    constant: W,
+    /// By `log2(n)`: `n^-1` (`(2n)^-1` on the conjugate-invariant ring) times the CRT weight, and `n^-1` times it for
+    /// the constant coefficient of the conjugate-invariant ring.
+    scales: Vec<(W, W)>,
 }
 
 impl PackedTable {
     pub(crate) fn new(n: usize, ci: bool) -> Self {
-        assert!(DEGREES.contains(&n), "packed transform: degree {n} is not one of {DEGREES:?}");
+        assert!(
+            n.is_power_of_two() && (MIN_DEGREE..=MAX_DEGREE).contains(&n),
+            "packed transform: degree {n} outside {MIN_DEGREE}..={MAX_DEGREE}"
+        );
         // Block b of the layer of m blocks reduces modulo X^(n/m) - z, z of phase (1/order + bitrev(b)) / m: the odd
         // powers of a root of order 2n for the standard ring, of order 4n for the conjugate-invariant one.
         let order = if ci { 4 } else { 2 };
@@ -94,15 +99,27 @@ impl PackedTable {
             }
         }
         let scale = |den: usize| W::new(|i| ((pow(den as u32, -1, Q[i]) as u64 * CRT[i] as u64) % Q[i] as u64) as u32);
+        let scales = (0..=n.ilog2())
+            .map(|log| {
+                let d = 1usize << log;
+                (scale(if ci { 2 * d } else { d }), scale(d))
+            })
+            .collect();
         Self {
-            n,
             ci,
             fwd,
             inv,
             imag: W::new(|i| pow(ROOT[i], 1 << (LOG_ROOT_ORDER - 2), Q[i])),
-            finish: scale(if ci { 2 * n } else { n }),
-            constant: scale(n),
+            scales,
         }
+    }
+
+    /// Panics unless the table serves degree `n`.
+    fn check(&self, n: usize) {
+        assert!(
+            n.is_power_of_two() && MIN_DEGREE <= n && n <= self.fwd.len(),
+            "packed transform: no table of degree {n}"
+        );
     }
 }
 
@@ -329,44 +346,46 @@ unsafe fn edge<const INV: bool>(dst: *mut V, src: *const V, tw: *const W, len: u
 }
 
 /// The transform of the `n / 2` registers at `data`: forward in place, or inverse from the packed limb at `src`.
-/// The wide layers run over all of `data`, the others subtree by subtree of [`BLOCK`] coefficients.
+/// The wide layers run over all of `data`, the others subtree by subtree of [`BLOCK`] coefficients, or of `n` below.
 ///
 /// # Safety
 ///
-/// `data` and `src` hold `n / 2` registers and `tw` `n` entries, `n` one of [`DEGREES`].
+/// `data` and `src` hold `n / 2` registers and `tw` `n` entries, `n` a power of two from [`MIN_DEGREE`].
 unsafe fn ntt<const INV: bool>(data: *mut V, src: *const V, n: usize, tw: *const W) {
+    let block_n = BLOCK.min(n);
+    let blocks = n / block_n;
     unsafe {
         if !INV {
             let mut m = 1;
-            while 4 * m <= n / BLOCK {
+            while 4 * m <= blocks {
                 pair_layer::<false>(data, tw, m, n / (8 * m));
                 m *= 4;
             }
-            if m < n / BLOCK {
+            if m < blocks {
                 layer::<false>(data, tw, m, m, n / (4 * m));
             }
         }
-        for block in 0..n / BLOCK {
-            let offset = block * BLOCK / 2;
+        for block in 0..blocks {
+            let offset = block * block_n / 2;
             let at = data.add(offset);
             if INV {
-                edge::<true>(at, src.add(offset), tw.add(n / 2 + offset), BLOCK / 2);
-                let mut m = BLOCK / 4;
+                edge::<true>(at, src.add(offset), tw.add(n / 2 + offset), block_n / 2);
+                let mut m = block_n / 4;
                 while m > 0 {
-                    layer::<true>(at, tw, (n / BLOCK + block) * m, m, BLOCK / (4 * m));
+                    layer::<true>(at, tw, (blocks + block) * m, m, block_n / (4 * m));
                     m /= 2;
                 }
             } else {
                 let mut m = 1;
-                while m < BLOCK / 2 {
-                    layer::<false>(at, tw, (n / BLOCK + block) * m, m, BLOCK / (4 * m));
+                while m < block_n / 2 {
+                    layer::<false>(at, tw, (blocks + block) * m, m, block_n / (4 * m));
                     m *= 2;
                 }
-                edge::<false>(at, at, tw.add(n / 2 + offset), BLOCK / 2);
+                edge::<false>(at, at, tw.add(n / 2 + offset), block_n / 2);
             }
         }
         if INV {
-            let mut m = n / BLOCK / 2;
+            let mut m = blocks / 2;
             while m >= 2 {
                 pair_layer::<true>(data, tw, m / 2, n / (4 * m));
                 m /= 4;
@@ -378,10 +397,9 @@ unsafe fn ntt<const INV: bool>(data: *mut V, src: *const V, n: usize, tw: *const
     }
 }
 
-/// The forward transform of the `t.n` coefficients of `src` into the packed limb `dst`, as the split transform writes
-/// it.
-pub(super) fn forward(t: &PackedTable, src: &[i64], dst: &mut [u32]) {
-    let n = t.n;
+/// The forward transform of the `n` coefficients of `src` into the packed limb `dst`, as the split transform writes it.
+pub(super) fn forward(t: &PackedTable, n: usize, src: &[i64], dst: &mut [u32]) {
+    t.check(n);
     assert!(
         src.len() == n && dst.len() >= 4 * n,
         "packed transform: a limb of degree {n} required"
@@ -398,10 +416,10 @@ pub(super) fn forward(t: &PackedTable, src: &[i64], dst: &mut [u32]) {
     }
 }
 
-/// The inverse transform of the packed limb `src` of canonical residues into the `2 * t.n` words of `tmp`, each residue
+/// The inverse transform of the packed limb `src` of canonical residues into the `2 * n` words of `tmp`, each residue
 /// below `2q`, for [`reconstruct`].
-pub(super) fn inverse(t: &PackedTable, src: &[u32], tmp: &mut [u64]) {
-    let n = t.n;
+pub(super) fn inverse(t: &PackedTable, n: usize, src: &[u32], tmp: &mut [u64]) {
+    t.check(n);
     assert!(
         src.len() == 4 * n && tmp.len() >= 2 * n,
         "packed transform: a limb of degree {n} and 2n words required"
@@ -483,9 +501,10 @@ unsafe fn reconstruct4(dst: *mut i128, v: [V; 4]) {
 unsafe fn finish<const CI: bool>(dst: *mut i128, src: *const V, n: usize, t: &PackedTable) {
     unsafe {
         let q = prime();
-        let w = load(t.finish.0.as_ptr().cast());
+        let (finish, constant) = &t.scales[n.ilog2() as usize];
+        let w = load(finish.0.as_ptr().cast());
         let imag = load(t.imag.0.as_ptr().cast());
-        let constant = load(t.constant.0.as_ptr().cast());
+        let constant = load(constant.0.as_ptr().cast());
         for i in (0..n / 2).step_by(4) {
             let mut u = [_mm256_setzero_si256(); 4];
             for (j, uj) in u.iter_mut().enumerate() {
@@ -515,9 +534,9 @@ unsafe fn finish<const CI: bool>(dst: *mut i128, src: *const V, n: usize, t: &Pa
     }
 }
 
-/// The `t.n` centred coefficients of the inverse output `tmp` of [`inverse`], into `dst`.
-pub(super) fn reconstruct(t: &PackedTable, tmp: &[u64], dst: &mut [i128]) {
-    let n = t.n;
+/// The `n` centred coefficients of the inverse output `tmp` of [`inverse`], into `dst`.
+pub(super) fn reconstruct(t: &PackedTable, n: usize, tmp: &[u64], dst: &mut [i128]) {
+    t.check(n);
     assert!(
         tmp.len() >= 2 * n && dst.len() >= n,
         "packed transform: 2n words and n coefficients required"
@@ -541,42 +560,42 @@ mod tests {
 
     const EDGES: [i64; 8] = [0, 1, -1, i64::MIN, i64::MAX, 1 << 51, -(1 << 51), (1 << 32) - 1];
 
-    fn parity<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, ci: bool) {
-        let t = PackedTable::new(n, ci);
+    fn parity<R: Ring>(module: &Module<NTT4x30Avx>, t: &PackedTable, n: usize, ci: bool) {
         let tables = split_tables(module);
         let mut rng = module.source([29; 32]);
         let mut a: Vec<i64> = (0..n).map(|_| rng.next_i64()).collect();
-        for (k, &e) in EDGES.iter().enumerate() {
+        for (k, &e) in EDGES.iter().enumerate().take(n / 2) {
             a[k] = e;
             a[n / 2 + k] = e;
             a[n - 1 - k] = e;
         }
         let (mut have, mut want) = (vec![0u32; 4 * n], vec![0u32; 4 * n]);
         let mut tmp = vec![0u64; 4 * n];
-        forward(&t, &a, &mut have);
+        forward(t, n, &a, &mut have);
         fused::dft_limb_with::<NTT4x30Avx, R>(tables, n, &mut want, &a, &mut tmp);
         assert!(have == want, "forward at n = {n}, ci = {ci}");
 
         let mut r: Vec<u32> = (0..4 * n).map(|i| (rng.next_i64() as u64 % Q[i % 4] as u64) as u32).collect();
-        for k in 0..8 {
+        for k in 0..8.min(n) {
             r[4 * k..4 * k + 4].copy_from_slice(&if k % 2 == 0 { [0; 4] } else { Q.map(|q| q - 1) });
             r[4 * (n - 1 - k)..4 * (n - k)].copy_from_slice(&Q.map(|q| q - 1));
         }
         let (mut have, mut want) = (vec![0i128; n], vec![0i128; n]);
-        inverse(&t, &r, &mut tmp);
-        reconstruct(&t, &tmp, &mut have);
+        inverse(t, n, &r, &mut tmp);
+        reconstruct(t, n, &tmp, &mut have);
         fused::idft_limb::<NTT4x30Avx, R>(tables, n, &mut want, &r, &mut tmp);
         assert!(have == want, "inverse at n = {n}, ci = {ci}");
     }
 
-    /// Forward and inverse against the split transform at both degrees on both rings, on every i64 input and on
-    /// canonical residues at both ends of their range.
+    /// Forward and inverse against the split transform at every degree on both rings, from one table of the largest
+    /// degree, on every i64 input and on canonical residues at both ends of their range.
     #[test]
     fn packed_parity_full_degree() {
-        let module = Module::<NTT4x30Avx>::new(DEGREES[1] as _);
-        for n in DEGREES {
-            parity::<Standard>(&module, n, false);
-            parity::<ConjugateInvariant>(&module, n, true);
+        let module = Module::<NTT4x30Avx>::new(MAX_DEGREE as _);
+        let (standard, invariant) = (PackedTable::new(MAX_DEGREE, false), PackedTable::new(MAX_DEGREE, true));
+        for log_n in MIN_DEGREE.ilog2()..=MAX_DEGREE.ilog2() {
+            parity::<Standard>(&module, &standard, 1 << log_n, false);
+            parity::<ConjugateInvariant>(&module, &invariant, 1 << log_n, true);
         }
     }
 
