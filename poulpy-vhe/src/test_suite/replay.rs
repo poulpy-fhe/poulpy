@@ -1735,6 +1735,124 @@ where
     }
 }
 
+/// A declaration of a constant, or of a plaintext the computation fixes, can land on a constant the chain has an anchor
+/// to. The encoder still declares it at its place, and the bindings hold nothing for it. One column takes one
+/// declaration, whichever block reads it. A declaration on another anchored operand, or of a constant on a plaintext,
+/// is refused at allocation and at binding.
+pub fn test_replay_committed_constants<B, P: PRNG>(params: &TestParams)
+where
+    B: Backend<ZnxWord = i64>
+        + HalModuleImpl
+        + HalVecZnxImpl
+        + HalVecZnxDftImpl
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxDftImpl<ConjugateInvariant>
+        + HalSamplingImpl<P>
+        + 'static,
+{
+    let (n, base2k) = (params.size / 2, params.base2k);
+    let module = Module::<B>::with_prng::<P>(n as u64);
+    let public = value(n, base2k, 1, Kind::Public);
+    let anchored = |anchor, col| value(n, base2k, 1, Kind::Anchored { anchor, col });
+    let first = Circuit::<Standard>::new(
+        vec![public, anchored(0, 0), anchored(0, 1), public, anchored(1, 0)],
+        vec![
+            operand(Role::Constant, 0, 1),
+            operand(Role::Constant, 1, 2),
+            operand(Role::Plaintext, 3, 1),
+            operand(Role::Key, 4, 1),
+        ],
+        vec![],
+    );
+    let second = Circuit::<Standard>::new(
+        vec![anchored(0, 0), anchored(0, 1)],
+        vec![operand(Role::Constant, 0, 2)],
+        vec![],
+    );
+    let blocks = vec![
+        CircuitChainBlock::in_order(0, &first, vec![]),
+        CircuitChainBlock::new(1, vec![]).with_constants(vec![1]),
+    ];
+    let chain = CircuitChain::new(vec![ByRing::Standard(first), ByRing::Standard(second)], blocks);
+    let event = events_at(n);
+    let [constant, plaintext] = [EncodedRole::Constant, EncodedRole::Plaintext].map(|role| ColumnEvent::Encoded { role, base2k });
+    let plan = |events: [Vec<ReplayEvent>; 2]| ChainReplayPlan {
+        order: events
+            .iter()
+            .enumerate()
+            .flat_map(|(block, events)| vec![block; events.len()])
+            .collect(),
+        plans: events.map(|events| ReplayPlan { events, copies: vec![] }).into(),
+    };
+    let declared = vec![
+        event(constant, Some(0), None),
+        event(plaintext, Some(1), None),
+        event(constant, Some(2), None),
+        event(plaintext, Some(3), None),
+    ];
+    let valid = plan([declared.clone(), vec![]]);
+    let column = |word: i64, size: usize| {
+        let mut a = vec_znx_alloc_zeroed::<B, Standard>(n, 1, size);
+        B::copy_from_host(a.data_mut(), &word.to_ne_bytes().repeat(n * size));
+        a
+    };
+    let encode = |kinds: &[ColumnEvent], size: usize| {
+        for (word, &kind) in kinds.iter().enumerate() {
+            let a = column(word as i64 + 1, size);
+            report::<B, Standard, _>(|tap| tap.column(&module, kind, &vec_znx_backend_ref::<B, _>(&a), 0)).unwrap();
+        }
+    };
+    let kinds = [constant, plaintext, constant, plaintext];
+    let mut traces = valid.allocate(&module, &chain, Rounding::Values);
+    valid.run(&module, &mut traces, |_| encode(&kinds, 1));
+
+    let mut bindings = ChainBindings::alloc(&chain);
+    bindings.write_encodings(&module, &valid, |_, _| encode(&kinds, 1)).unwrap();
+    for (value, word) in [(0, 1), (3, 4)] {
+        let Some(ByRing::Standard(held)) = bindings.get(0, value) else {
+            panic!("the binding of a public column is missing")
+        };
+        assert_eq!(B::to_host_bytes(held.data()), B::to_host_bytes(column(word, 1).data()));
+    }
+    for (block, value) in [(0, 1), (0, 2), (0, 4), (1, 0), (1, 1)] {
+        assert!(bindings.get(block, value).is_none());
+    }
+    // A committed column is not written, and its declaration is still checked: its kind, its layout and its presence.
+    for (kinds, size) in [
+        (&[constant, constant, constant, plaintext][..], 1),
+        (&[constant, constant, plaintext][..], 1),
+        (&kinds[..1], 1),
+        (&kinds[..], 2),
+    ] {
+        let verdict = bindings.write_encodings(&module, &valid, |_, _| encode(kinds, size));
+        assert_eq!(verdict, Err(VHEError::Circuit));
+    }
+
+    let refused = [
+        // The second block names the constant of the first.
+        (
+            plan([declared, vec![event(plaintext, Some(0), None)]]),
+            "invalid chain replay declarations",
+        ),
+        (
+            plan([vec![event(constant, Some(3), None)], vec![]]),
+            "invalid replay declaration",
+        ),
+        (
+            plan([vec![event(constant, Some(4), None)], vec![]]),
+            "invalid replay declaration",
+        ),
+    ];
+    for (bad, message) in refused {
+        assert_refusal(message, || bad.allocate(&module, &chain, Rounding::Values));
+        assert_eq!(
+            ChainBindings::alloc(&chain)
+                .write_encodings(&module, &bad, |_, _| { panic!("an invalid declaration reached the encoder") }),
+            Err(VHEError::Circuit)
+        );
+    }
+}
+
 /// Mutates a retained column for a negative proof test.
 pub fn corrupt_saved<BE: Backend, Rg: Ring>(
     trace: &mut Trace<BE, Rg>,

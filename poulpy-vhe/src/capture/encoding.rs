@@ -43,9 +43,11 @@ where
         };
         let accepted = self.next.get().is_some_and(|(block, event)| {
             (Rg::WIRE_TAG, kind, a.n(), a.size()) == (event.ring, event.kind, event.n, event.size)
-                && event
-                    .value
-                    .is_some_and(|v| self.bindings.write(m, block, v, base2k, a, col).is_ok())
+                && event.value.is_some_and(|v| {
+                    // The verifier holds an anchor to a committed constant, not its columns.
+                    self.bindings.chain().anchored_column(block, v).is_some()
+                        || self.bindings.write(m, block, v, base2k, a, col).is_ok()
+                })
         });
         self.invalid |= !accepted;
         self.advance();
@@ -72,6 +74,7 @@ where
     BE: Backend + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant> + 'static,
 {
     /// Writes the encoded columns in declaration order from the verifier's own public setup and encoders.
+    /// The encoder also declares the constants the chain has an anchor to, at their places, and nothing is written for them.
     /// Regenerate internal masks in key order from the original public seed, omitting masks exported as outputs.
     /// For a ciphertext-dependent encoding the callback supplies the verifier-held ciphertext to the agreed encoder.
     /// The callback can inspect the next expected declaration until it returns.

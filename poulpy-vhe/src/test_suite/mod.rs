@@ -309,6 +309,11 @@ macro_rules! vhe_capture_test_suite {
             }
 
             #[test]
+            fn test_replay_committed_constants() {
+                replay::test_replay_committed_constants::<$backend, $prng>(&params());
+            }
+
+            #[test]
             fn test_vhe_session_derive_reads_once_and_erases() {
                 let params = params();
                 derive::test_vhe_session_derive_reads_once_and_erases::<$backend, $prng, Standard>(&params);

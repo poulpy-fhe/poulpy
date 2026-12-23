@@ -206,7 +206,8 @@ to `ChainBindings::write_encodings`. Verifier setup can return `VHEError::Circui
 the supplied declarations or columns disagree with the statement.
 `ChainBindings::write` leaves its destination unchanged on mismatch.
 Discard the bindings after a failed `write_encodings` call because earlier
-declarations may already have been written.
+declarations may already have been written. The encoder also declares the
+constants the chain has an anchor to, which are not written.
 
 ## Testing
 

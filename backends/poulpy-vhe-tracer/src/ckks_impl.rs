@@ -59,17 +59,7 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
         {
             *g
         } else {
-            let g = state.operand::<Rg>(CircuitOperandRole::Constant, Holder::Public, fixed, 1)[0];
-            state.report::<Rg>(
-                ColumnEvent::Encoded {
-                    role: EncodedRole::Constant,
-                    base2k: lambda,
-                },
-                fixed,
-                Some(g),
-                None,
-            );
-            state.constants.push((g, Some(profile.polynomial().to_vec())));
+            let g = state.encoded::<Rg>(EncodedRole::Constant, fixed, || Some(profile.polynomial().to_vec()));
             state.shaping.insert((Rg::WIRE_TAG, lambda, profile.polynomial().to_vec()), g);
             g
         };

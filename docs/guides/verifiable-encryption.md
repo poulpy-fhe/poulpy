@@ -642,7 +642,7 @@ They hold the public inputs and exposed outputs of each block, forwarded externa
 Pass an anchored key's anchor in `anchors`, in the chain's anchor order.
 
 `write` returns `VHEError::Circuit` if the ring, layout, index or storage of a column does not match and leaves the binding unchanged.
-`write_encodings` writes the encodings and uniform masks that the verifier regenerates, in declaration order.
+`write_encodings` writes the encodings and uniform masks that the verifier regenerates, in declaration order. It writes nothing for an anchored constant.
 Discard the bindings if it returns an error, because earlier writes can remain.
 
 Bindings can serve every proof of their chain. A write replaces the value held, so a public key or constant is written once and the ciphertexts before each verification.
@@ -829,6 +829,7 @@ It returns a `CircuitChain`, a `ChainReplayPlan` and the operand locations in ea
 Its methods write the ciphertexts, the keys and the encoded constants of the verifier into the `ChainBindings`: see [verifier bindings](../../backends/poulpy-vhe-tracer/README.md#verifier-bindings).
 The tracer declares a ciphertext or a key from its layout and returns the placeholder the computation reads, with `declare_ciphertext` or `declare_evaluation_key`: see [a run](../../backends/poulpy-vhe-tracer/README.md#a-run).
 For a CKKS bootstrap, `declare_bootstrapping_keys` declares the whole key set and `bind_bootstrapping_keys` binds it.
+To commit to the constants of a setup once, such as the matrices of a bootstrap or the weights of a model, run the setup inside [`with_constants`](../../backends/poulpy-vhe-tracer/README.md#committed-constants) with `Holder::Anchored`.
 The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
 See [tracer limits](../../backends/poulpy-vhe-tracer/README.md#limits) before choosing a computation.
 

@@ -136,6 +136,8 @@ Verifier setup reports binding and declaration errors as `VHEError::Circuit`.
 `ChainBindings::write` checks the endpoint, source and physical storage before copying.
 `write_encodings` validates the schedule and destinations before invoking the encoder. A later
 declaration can fail after earlier writes. Discard the bindings on error.
+A declaration of an encoded constant, or of a plaintext the computation fixes, can name a column of an anchored constant.
+The encoder declares it at its place, and nothing is written for it. A column takes one declaration.
 
 The evaluation keys, the constants and the secret keys are the chain's. A block names those its circuit reads,
 one per operand of that role and none twice (`CircuitChainBlock::with_keys`, `with_constants`, `with_secrets`): a block
@@ -143,7 +145,8 @@ has only the operands it uses, and two blocks read one key wherever it is among 
 operand agree on its layouts and on whether it is anchored, and every operand of the chain is named. The anchors
 of the chain are its anchored evaluation keys, then its anchored constants, then its secret keys, each in the
 order of the chain: anchors and openings are passed in that order, and `CircuitChain::block_anchors` gives, per
-anchor of a block's circuit, the anchor of the chain it is. What a block names is part of
+anchor of a block's circuit, the anchor of the chain it is, and `CircuitChain::anchored_column` the anchor and the column
+of a value. What a block names is part of
 `CircuitChain::encoding`, by a digest of which a proof names its chain.
 
 A block has coins or not (`CircuitCoins`, `CircuitChainBlock::with_coins`). One that has some names a secret key it

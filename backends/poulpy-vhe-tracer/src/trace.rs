@@ -12,10 +12,10 @@ use poulpy_vhe::{
 };
 
 use crate::{
-    backend::{Tracer, reset, state, take},
+    backend::{Tracer, reset, restore_state, state, take},
     chain::{TracedChain, partition},
     limbs,
-    state::{Handle, Holder, State},
+    state::{ConstantScope, Handle, Holder, State},
 };
 
 /// The columns of an output operand of a traced run, as the run left them.
@@ -133,6 +133,18 @@ pub trait Tracing {
         base2k: usize,
         a: &mut VmpPMatBackendMut<'_, Tracer, Rg>,
     );
+
+    /// Runs `encode`, the setup of the run, and makes every column encoded inside it a constant that `holder` holds: the
+    /// matrices of a homomorphic transform, the coefficients of a polynomial, the weights of a model encoded as
+    /// plaintexts. What it encodes must not change from run to run. Consecutive columns of one ring and layout are one
+    /// operand, so an anchor commits to all of them. An operand the caller declares inside keeps its own holder.
+    ///
+    /// Under [`Holder::Anchored`], [`TracedChain::anchored_constant`] gives the columns to commit to.
+    ///
+    /// # Panics
+    ///
+    /// If `holder` is [`Holder::Private`], before running `encode`.
+    fn with_constants<T>(&self, holder: Holder, encode: impl FnOnce() -> T) -> T;
 
     /// Ends the run traced since the module was built, since [`begin`](Self::begin) or since the last call, with `outputs` its
     /// output operands, in order, and renders it. The module then traces a new run.
@@ -253,6 +265,23 @@ impl Tracing for Module<Tracer> {
                 limbs::put(&mut a.raw_mut()[at..at + n], handle);
             }
         }
+    }
+
+    fn with_constants<T>(&self, holder: Holder, encode: impl FnOnce() -> T) -> T {
+        assert!(
+            !matches!(holder, Holder::Private { .. }),
+            "the verifier holds a constant or an anchor to it"
+        );
+        /// Restores the scope around the call when it returns or unwinds.
+        struct Scope<'a>(&'a Module<Tracer>, Option<ConstantScope>);
+        impl Drop for Scope<'_> {
+            fn drop(&mut self) {
+                restore_state(self.0).scope = self.1;
+            }
+        }
+        let outer = state(self).scope.replace(ConstantScope { holder, last: None });
+        let _scope = Scope(self, outer);
+        encode()
     }
 
     fn end<Rg: Ring>(&self, outputs: &[Output]) -> Traced<Rg> {

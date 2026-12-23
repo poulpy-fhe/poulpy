@@ -11,13 +11,13 @@ use poulpy_hal::{
     oep::HalVecZnxImpl,
 };
 use poulpy_vhe::{
-    ChainBindings,
+    ChainBindings, RingColumn,
     capture::{ChainReplayPlan, ColumnEvent, ColumnMap, ReplayPlan},
     error::{Result, VHEError},
     layouts::{
-        ByRing, Circuit, CircuitChain, CircuitChainBlock, CircuitFactor, CircuitMask, CircuitNode, CircuitOperand,
-        CircuitOperandRole as Role, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind, CircuitValueLayout,
-        CircuitWire, RingCircuit,
+        ByRing, Circuit, CircuitChain, CircuitChainBlock, CircuitChainOperand, CircuitFactor, CircuitMask, CircuitNode,
+        CircuitOperand, CircuitOperandRole as Role, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind as Kind,
+        CircuitValueLayout, CircuitWire, RingCircuit,
     },
 };
 
@@ -44,8 +44,8 @@ impl TracedChain {
     /// Writes into `bindings` the constants the run encoded: the diagonals, coefficients and units of its setup and of
     /// its operations. A verifier that traced the computation itself needs no other source for them.
     ///
-    /// A plaintext of the run is not a constant, and a constant declared with [`Tracing`](crate::Tracing) has no digits
-    /// here: the caller binds both.
+    /// The verifier holds an anchor to an anchored constant, so nothing is written for it. A plaintext of the run is not a
+    /// constant, and a constant declared with [`Tracing`](crate::Tracing) has no digits here: the caller binds both.
     ///
     /// # Errors
     ///
@@ -58,9 +58,12 @@ impl TracedChain {
     {
         self.check(bindings)?;
         for (constant, words) in &self.constants {
-            let words = words.as_deref().ok_or(VHEError::Circuit)?;
             let (block, value) = self.locations[*constant];
             let circuit = self.chain.circuit(block);
+            if matches!(circuit.values()[value].kind, Kind::Anchored { .. }) {
+                continue;
+            }
+            let words = words.as_deref().ok_or(VHEError::Circuit)?;
             let CircuitValueLayout { n, base2k, size } = circuit.values()[value].layout;
             let data = BE::from_host_bytes(bytemuck::cast_slice(words));
             macro_rules! write {
@@ -82,6 +85,51 @@ impl TracedChain {
             }
         }
         Ok(())
+    }
+
+    /// The columns anchor `anchor` of the chain commits to, a constant the run encoded inside
+    /// [`with_constants`](crate::Tracing::with_constants): what [`vhe_commit`](poulpy_vhe::VHECommit::vhe_commit) reads
+    /// under [`AnchorLaw::Canonical`](poulpy_vhe::AnchorLaw::Canonical), at the layouts of
+    /// [`CircuitChain::anchors`], and what a session reads at [`CircuitChain::anchored_column`].
+    ///
+    /// They are the digits of this run. A prover whose constants are private traces the run on others of the same
+    /// layouts, and commits to its own columns, in the order it encodes them. A verifier that must know what an anchor
+    /// commits to makes the anchor itself.
+    ///
+    /// # Errors
+    ///
+    /// [`VHEError::Circuit`] for an anchor the chain does not have or that is not to an encoded constant, a module below the
+    /// degree of the constant, or a constant the tracer computed before the run declared it.
+    pub fn anchored_constant<BE: Backend<ZnxWord = i64>>(&self, module: &Module<BE>, anchor: usize) -> Result<RingColumn<BE>> {
+        let of_anchor = |constant: &CircuitChainOperand| constant.anchor == Some(anchor);
+        let index = self.chain.constants().iter().position(of_anchor).ok_or(VHEError::Circuit)?;
+        let (block, start) = self.chain.first_use(Role::Constant, index).ok_or(VHEError::Circuit)?;
+        let constant = &self.chain.constants()[index];
+        let CircuitValueLayout { n, size, .. } = constant.layouts[0];
+        let cols: usize = constant.layouts.len();
+        let mut words: Vec<i64> = vec![0; n * cols * size];
+        let mut found: usize = 0;
+        for (value, digits) in &self.constants {
+            let (home, value) = self.locations[*value];
+            if home != block || !(start..start + cols).contains(&value) {
+                continue;
+            }
+            let digits = digits.as_deref().ok_or(VHEError::Circuit)?;
+            // A vector stores limb, column.
+            for (j, limb) in digits.chunks_exact(n).enumerate() {
+                let at: usize = (j * cols + value - start) * n;
+                words[at..at + n].copy_from_slice(limb);
+            }
+            found += 1;
+        }
+        if found != cols || n > module.n() {
+            return Err(VHEError::Circuit);
+        }
+        let data = BE::from_host_bytes(bytemuck::cast_slice(&words));
+        Ok(match constant.ring == Standard::WIRE_TAG {
+            true => ByRing::Standard(VecZnx::from_data(data, n, cols, size)),
+            false => ByRing::Invariant(VecZnx::from_data(data, n, cols, size)),
+        })
     }
 
     pub(crate) fn check<BE: Backend>(&self, bindings: &ChainBindings<'_, BE>) -> Result<()> {

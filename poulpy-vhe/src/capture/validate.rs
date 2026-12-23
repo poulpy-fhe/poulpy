@@ -77,11 +77,13 @@ impl ReplayEvent {
     }
 
     fn valid_declaration<Rg: Ring>(&self, c: &Circuit<Rg>) -> bool {
-        let (role, base2k) = match self.kind {
+        use CircuitOperandRole::{Constant, Plaintext};
+        // A computation can fix the plaintexts it encodes, which are then constants of its circuit.
+        let (roles, base2k): (&[CircuitOperandRole], usize) = match self.kind {
             ColumnEvent::Encoded { role, base2k } => (
                 match role {
-                    EncodedRole::Constant => CircuitOperandRole::Constant,
-                    EncodedRole::Plaintext => CircuitOperandRole::Plaintext,
+                    EncodedRole::Constant => &[Constant],
+                    EncodedRole::Plaintext => &[Plaintext, Constant],
                 },
                 base2k,
             ),
@@ -92,7 +94,7 @@ impl ReplayEvent {
                 if self.value.is_none() {
                     return true;
                 }
-                (CircuitOperandRole::Plaintext, base2k)
+                (&[Plaintext], base2k)
             }
             _ => return false,
         };
@@ -100,11 +102,19 @@ impl ReplayEvent {
         self.ring == Rg::WIRE_TAG
             && self.product.is_none()
             && c.values().get(i).is_some_and(|v| {
-                v.kind == CircuitValueKind::Public && (v.layout.n, v.layout.size, v.layout.base2k) == (self.n, self.size, base2k)
+                (v.layout.n, v.layout.size, v.layout.base2k) == (self.n, self.size, base2k)
+                    && c.operands()
+                        .iter()
+                        .find(|op| (op.start..op.start + op.cols).contains(&i))
+                        .is_some_and(|op| {
+                            let held = match v.kind {
+                                CircuitValueKind::Public => true,
+                                CircuitValueKind::Anchored { .. } => op.role == Constant,
+                                _ => false,
+                            };
+                            held && roles.contains(&op.role)
+                        })
             })
-            && c.operands()
-                .iter()
-                .any(|op| op.role == role && (op.start..op.start + op.cols).contains(&i))
     }
 }
 
@@ -509,6 +519,8 @@ impl ChainReplayPlan {
         max_degree: usize,
     ) -> bool {
         declared.fill(false);
+        // The verifier has no slot for a committed column.
+        let mut committed = BTreeSet::new();
         self.plans.len() == chain.blocks().len()
             && self.plans.iter().enumerate().all(|(i, plan)| {
                 plan.events.iter().filter(|e| e.declaration()).all(|e| {
@@ -518,9 +530,10 @@ impl ChainReplayPlan {
                     };
                     valid
                         && e.n <= max_degree
-                        && e.value
-                            .and_then(|v| slots[i][v])
-                            .is_some_and(|slot| !replace(&mut declared[slot], true))
+                        && e.value.is_some_and(|v| match chain.anchored_column(i, v) {
+                            Some(column) => committed.insert(column),
+                            None => slots[i][v].is_some_and(|slot| !replace(&mut declared[slot], true)),
+                        })
                 })
             })
     }

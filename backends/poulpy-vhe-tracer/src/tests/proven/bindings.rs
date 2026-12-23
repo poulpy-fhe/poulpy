@@ -446,3 +446,120 @@ fn test_bindings_of_another_run_are_refused() {
     };
     assert_eq!(bound.raw(), [5; 16]);
 }
+
+/// Encodes a column of `words`, limb after limb, on the ring `R`, and gives it.
+fn encoded<R: poulpy_hal::layouts::Ring>(t: &Module<Tracer>, role: EncodedRole, words: &[i64]) -> VecZnx<AlignedBuf, i64, R> {
+    let mut a = VecZnx::from_data(AlignedBuf::from(bytemuck::cast_slice(words)), 16, 1, words.len() / 16);
+    Tracer::declare_encoded(t, role, RADIX, &mut vec_znx_backend_mut::<Tracer, R>(&mut a), 0);
+    a
+}
+
+/// Consecutive columns of one layout and ring are one operand of a scope, whatever their role, and each scope starts its
+/// own. The digits of an anchored one are those of its columns, and the verifier is given none.
+#[test]
+fn test_constants_of_a_scope_are_grouped() {
+    use CircuitOperandRole as Role;
+    use EncodedRole::{Constant, Plaintext};
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let words = |seed: i64, size: i64| (0..16 * size).map(|i| (seed * 31 + i * 7) % 100 - 50).collect::<Vec<i64>>();
+    let standard = |role, seed, size| {
+        encoded::<Standard>(&t, role, &words(seed, size));
+    };
+    let returned = t.with_constants(Holder::Anchored, || {
+        standard(Constant, 0, 2);
+        standard(Plaintext, 1, 2);
+        standard(Constant, 2, 2);
+        standard(Constant, 3, 1);
+        // A scope inside another keeps its own holder, and breaks the group around it.
+        t.with_constants(Holder::Public, || {
+            standard(Constant, 4, 1);
+            standard(Plaintext, 5, 1);
+        });
+        standard(Constant, 6, 1);
+        encoded::<ConjugateInvariant>(&t, Constant, &words(7, 1));
+        3
+    });
+    assert_eq!(returned, 3);
+    t.with_constants(Holder::Anchored, || encoded::<ConjugateInvariant>(&t, Constant, &words(8, 1)));
+    // Outside, a plaintext is one again, and a constant is an operand of its own.
+    standard(Constant, 9, 1);
+    standard(Constant, 10, 1);
+    standard(Plaintext, 11, 1);
+    let traced = t.end_chain(&[]);
+    let operands: Vec<_> = traced.operands.iter().map(|op| (op.role, op.cols)).collect();
+    let constants = [3, 1, 2, 1, 1, 1, 1, 1].map(|cols| (Role::Constant, cols));
+    assert_eq!(operands, [&constants[..], &[(Role::Plaintext, 1)]].concat());
+
+    // The anchors follow the constants of the chain, which are in the order of the run.
+    let groups: [&[(i64, i64)]; 5] = [&[(0, 2), (1, 2), (2, 2)], &[(3, 1)], &[(6, 1)], &[(7, 1)], &[(8, 1)]];
+    assert_eq!(traced.chain.anchors().len(), groups.len());
+    for (anchor, group) in groups.into_iter().enumerate() {
+        let columns = traced.anchored_constant(&m, anchor).unwrap();
+        for (col, &(seed, size)) in group.iter().enumerate() {
+            let limbs = |j: usize| match &columns {
+                ByRing::Standard(a) => a.at(col, j),
+                ByRing::Invariant(a) => a.at(col, j),
+            };
+            let have = (0..size as usize)
+                .flat_map(|j| limbs(j).iter().copied())
+                .collect::<Vec<i64>>();
+            assert_eq!(have, words(seed, size), "anchor {anchor}, column {col}");
+        }
+    }
+    let refused = |m: &Module<BE>, anchor| assert_eq!(traced.anchored_constant(m, anchor).err(), Some(VHEError::Circuit));
+    refused(&m, groups.len());
+    refused(&Module::new(8), 0);
+
+    let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
+    traced.bind_constants(&m, &mut bindings).unwrap();
+    let mut bound = 0;
+    for op in &traced.operands {
+        for (block, value) in (op.start..op.start + op.cols).map(|value| traced.locations[value]) {
+            let anchored = traced.chain.anchored_column(block, value).is_some();
+            assert_eq!(bindings.get(block, value).is_none(), anchored);
+            if let Some(ByRing::Standard(a)) = bindings.get(block, value) {
+                bound += usize::from(a.raw().iter().any(|&word| word != 0));
+            }
+        }
+    }
+    // The two of the inner scope and the two outside. The caller binds the plaintext.
+    assert_eq!(bound, 4);
+}
+
+#[test]
+fn test_anchored_constants_are_refused() {
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let private = Holder::Private { k: RADIX, bound: None };
+    let ran = std::cell::Cell::new(false);
+    let refused = refusal(|| t.with_constants(private, || ran.set(true)));
+    assert_eq!(refused, "the verifier holds a constant or an anchor to it");
+    assert!(!ran.get());
+
+    // A setup that panics leaves its scope.
+    let encode = || encoded::<Standard>(&t, EncodedRole::Plaintext, &[1; 16]);
+    assert!(
+        catch_unwind(AssertUnwindSafe(
+            || t.with_constants(Holder::Anchored, || panic!("refused setup"))
+        ))
+        .is_err()
+    );
+    encode();
+    // A column that already held symbols has no digits, and an anchored key is no constant.
+    let mut symbols = encode();
+    t.with_constants(Holder::Anchored, || {
+        let column = &mut vec_znx_backend_mut::<Tracer, Rg>(&mut symbols);
+        Tracer::declare_encoded(&t, EncodedRole::Constant, RADIX, column, 0);
+    });
+    let mut key = t.vec_znx_alloc(16, 1, 1);
+    let column = &mut vec_znx_backend_mut::<Tracer, Rg>(&mut key);
+    t.declare_vec_znx(CircuitOperandRole::Key, Holder::Anchored, RADIX, column, 0..1);
+    let traced = t.end_chain(&[]);
+    let roles: Vec<_> = traced.operands.iter().map(|op| op.role).collect();
+    use CircuitOperandRole::{Constant, Key, Plaintext};
+    assert_eq!(roles, [Plaintext, Plaintext, Constant, Key]);
+    let anchors: Vec<_> = traced.chain.anchors().iter().map(|anchor| anchor.role).collect();
+    assert_eq!(anchors, [Key, Constant]);
+    for anchor in 0..2 {
+        assert_eq!(traced.anchored_constant(&m, anchor).err(), Some(VHEError::Circuit));
+    }
+}

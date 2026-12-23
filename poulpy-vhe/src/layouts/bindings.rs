@@ -16,7 +16,7 @@ use poulpy_hal::oep::HalVecZnxImpl;
 
 use super::{chain::FeedSources, trace::TraceFeeds};
 
-/// A column in backend storage, with its ring.
+/// Columns of one layout in backend storage, with their ring.
 pub type RingColumn<BE> = ByRing<OwnedColumn<BE, Standard>, OwnedColumn<BE, ConjugateInvariant>>;
 type OwnedColumn<BE, Rg> = VecZnx<<BE as Backend>::OwnedBuf, <BE as Backend>::ZnxWord, Rg>;
 
@@ -36,6 +36,16 @@ impl<D: Data, W: ZnxWord> ByRing<(VecZnx<D, W, Standard>, usize), (VecZnx<D, W, 
         match self {
             ByRing::Standard((a, col)) => Some((retag(a)?, col)),
             ByRing::Invariant((a, col)) => Some((retag(a)?, col)),
+        }
+    }
+}
+
+impl<D: Data, W: ZnxWord> ByRing<VecZnx<D, W, Standard>, VecZnx<D, W, ConjugateInvariant>> {
+    /// Column `col`, as a session and its replay read it.
+    pub fn feed<BE: Backend<OwnedBuf = D, ZnxWord = W>>(&self, col: usize) -> RingFeed<'_, BE> {
+        match self {
+            ByRing::Standard(a) => ByRing::Standard((vec_znx_backend_ref::<BE, Standard>(a), col)),
+            ByRing::Invariant(a) => ByRing::Invariant((vec_znx_backend_ref::<BE, ConjugateInvariant>(a), col)),
         }
     }
 }
@@ -177,10 +187,7 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
     /// Borrow the verifier-held column until these bindings are mutated or dropped.
     /// Returns `None` for unknown endpoints and values supplied by the prover or a wire.
     pub fn feed(&self, block: usize, value: usize) -> Option<RingFeed<'_, BE>> {
-        Some(match self.get(block, value)? {
-            ByRing::Standard(v) => ByRing::Standard((vec_znx_backend_ref::<BE, Standard>(v), 0)),
-            ByRing::Invariant(v) => ByRing::Invariant((vec_znx_backend_ref::<BE, ConjugateInvariant>(v), 0)),
-        })
+        Some(self.get(block, value)?.feed::<BE>(0))
     }
 }
 

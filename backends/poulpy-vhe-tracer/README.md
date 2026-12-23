@@ -77,8 +77,27 @@ traced.bind_glwe(&module, &mut bindings, CircuitOperandRole::Output, 0, &numeric
 
 - The index counts the operands of a role in the order the run declared them. `bind_gglwe` binds a single key.
 - Bindings can serve every proof of the chain: bind the keys and the constants once, and every ciphertext before each proof. A key declared `Holder::Anchored` is not bound. The verifier passes its anchor to `vhe_verify`.
-- `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace. The call refuses a constant whose column already held symbols when the run declared it.
+- `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace. The call refuses a constant whose column already held symbols when the run declared it, and writes nothing for a [committed](#committed-constants) one.
 - For a run with encoded plaintexts or internal masks, use `ChainBindings::write_encodings`, which regenerates these columns and the constants. A constant declared with `Tracing` is bound by the caller.
+
+## Committed constants
+
+By default every encoded constant is an operand of its own that the verifier holds. Run the setup inside `with_constants` to commit to its constants once and reuse the anchors in every proof:
+
+```rust
+let context = tracer.with_constants(Holder::Anchored, || compile_setup(&tracer));
+// ... declare the operands and run the computation, on `tracer`, with `context` ...
+let traced = tracer.end_chain(&[Output::glwe(&output)]);
+
+// The columns behind anchor `i` of `traced.chain.anchors()`, to give to `vhe_commit` under `AnchorLaw::Canonical`.
+let columns = traced.anchored_constant(&module, i)?;
+```
+
+- Everything encoded inside is a constant with that holder, plaintexts included: the matrices and polynomials of a bootstrap, or the weights of a model. It must not change from run to run. An operand declared inside keeps its own holder.
+- Consecutive columns of one ring and layout form one operand, so one anchor commits to all of them. A block that reads one column of a group names the whole group. Use one call per setup to keep two setups apart.
+- An anchor states that its columns are canonical, not which constants they are. A verifier that knows the constants makes the anchors itself from `anchored_constant`.
+- Private constants need a computation whose shape does not depend on them. Trace it on others of the same layouts, then commit to the prover's own columns, in the order the setup encodes them.
+- A replay asks its callback for the anchored columns a derivation reads. `CircuitChain::anchored_column` gives the anchor and the column of a value.
 
 ## Core operations
 

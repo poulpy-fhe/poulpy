@@ -15,15 +15,9 @@ use poulpy_hal::{
     source::Source,
     wipe_bytes,
 };
-use poulpy_vhe::{
-    capture::ColumnEvent,
-    layouts::{CircuitOperandRole, CircuitValueLayout},
-};
+use poulpy_vhe::layouts::CircuitValueLayout;
 
-use crate::{
-    limbs,
-    state::{Holder, State},
-};
+use crate::{limbs, state::State};
 
 #[cfg(feature = "enable-ckks")]
 use poulpy_hal::layouts::ModulePlanCache;
@@ -52,7 +46,6 @@ pub(crate) fn state(module: &Module<Tracer>) -> MutexGuard<'_, State> {
 }
 
 /// Restore scoped metadata even when a traced kernel poisoned the run.
-#[cfg(feature = "enable-bin-fhe")]
 pub(crate) fn restore_state(module: &Module<Tracer>) -> MutexGuard<'_, State> {
     handle(module).state.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -111,26 +104,19 @@ impl Backend for Tracer {
         a: &mut VecZnxBackendMut<'_, Self, Rg>,
         col: usize,
     ) {
-        let operand = match role {
-            EncodedRole::Constant => CircuitOperandRole::Constant,
-            EncodedRole::Plaintext => CircuitOperandRole::Plaintext,
-        };
         let layout = CircuitValueLayout {
             n: a.n(),
             base2k,
             size: a.size(),
         };
         let mut state = state(module);
-        let value = state.operand::<Rg>(operand, Holder::Public, layout, 1)[0];
-        // The column holds its digits until the symbols replace them. A plaintext changes from run to run.
-        if role == EncodedRole::Constant {
+        // The column holds its digits until the symbols replace them.
+        let value = state.encoded::<Rg>(role, layout, || {
             let limbs = || (0..a.size()).map(|j| a.at(col, j));
             let digits = !limbs().any(limbs::is_symbolic);
-            let words = digits.then(|| limbs().flatten().copied().collect());
-            state.constants.push((value, words));
-        }
+            digits.then(|| limbs().flatten().copied().collect())
+        });
         limbs::write(&mut state, a, col, Some(value));
-        state.report::<Rg>(ColumnEvent::Encoded { role, base2k }, layout, Some(value), None);
     }
 
     fn alloc_bytes(len: usize) -> AlignedBuf {

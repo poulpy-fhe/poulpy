@@ -800,6 +800,20 @@ impl CircuitChain {
             .collect()
     }
 
+    /// The anchor of the chain that commits to value `value` of block `block`, and its column there. `None` for a value
+    /// that is not anchored. The callback that gives a replay its operands finds a committed column by it, and one the
+    /// verifier holds by [`ChainBindings::feed`](crate::layouts::ChainBindings::feed).
+    ///
+    /// # Panics
+    ///
+    /// If `block` is not a block of the chain or `value` is not a value of its circuit.
+    pub fn anchored_column(&self, block: usize, value: usize) -> Option<(usize, usize)> {
+        match self.circuit(block).values()[value].kind {
+            CircuitValueKind::Anchored { anchor, col } => Some((self.block_anchors(block)[anchor], col)),
+            _ => None,
+        }
+    }
+
     /// The blocks with coins, in order.
     pub fn coined(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.blocks.len()).filter(|block| self.blocks[*block].coins.is_some())
@@ -1245,6 +1259,18 @@ mod tests {
         assert_eq!(chain.shared_columns(1), [None, Some(0), Some(3), None]);
         assert_eq!(chain.block_anchors(0), [1, 3, 0]);
         assert_eq!(chain.block_anchors(1), [0, 2]);
+        let anchored = |block: usize| -> Vec<Option<(usize, usize)>> {
+            let values = 0..chain.circuit(block).values().len();
+            values.map(|value| chain.anchored_column(block, value)).collect()
+        };
+        assert_eq!(
+            anchored(0).into_iter().flatten().collect::<Vec<_>>(),
+            [1, 3, 0].map(|anchor| (anchor, 0))
+        );
+        assert_eq!(
+            anchored(1).into_iter().flatten().collect::<Vec<_>>(),
+            [0, 2].map(|anchor| (anchor, 0))
+        );
 
         // A block in the order of its circuit names its `j`-th operand of a role as the `j`-th of the chain.
         let in_order: CircuitChainBlock = CircuitChainBlock::in_order(0, &circuits()[0], Vec::new());

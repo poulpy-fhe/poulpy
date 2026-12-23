@@ -66,6 +66,8 @@ use crate::{Holder, Output, Traced, TracedChain, Tracer, Tracing};
 use poulpy_core::layouts::{GLWEInfos, GLWEPlaintextInfos, GLWEToBackendRef};
 #[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 use poulpy_hal::layouts::Ring;
+#[cfg(feature = "enable-ckks")]
+use poulpy_vhe::RingColumn;
 #[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 use poulpy_vhe::capture::Tap;
 
@@ -140,45 +142,84 @@ fn prove_chain<W: OracleRounding>(
             ByRing::Invariant((key, _)) => commit(&prover, m, layout, key, law),
         }
     });
-    let anchors = committed.as_ref().map(|(a, _)| a).into_iter().collect::<Vec<_>>();
-    let openings = committed.as_ref().map(|(_, o)| o).into_iter().collect::<Vec<_>>();
-    let prepared: Vec<_> = chain
-        .circuits()
-        .iter()
-        .map(|c| prover.vhe_prover_circuit_prepare(c))
-        .collect();
-    let circuits: Vec<_> = prepared.iter().collect();
-    let prove = |bindings: &ChainBindings<BE>| {
-        let anchored = |b: usize, v: usize| matches!(chain.circuit(b).values()[v].kind, CircuitValueKind::Anchored { .. });
-        let read = |b, v| {
-            secret
-                .filter(|(pos, _)| *pos == (b, v) || anchored(b, v))
-                .map(|(_, col)| match col {
-                    ByRing::Standard((a, c)) => {
-                        ByRing::Standard((poulpy_hal::layouts::vec_znx_backend_ref_from_ref::<BE, _>(a), *c))
-                    }
-                    ByRing::Invariant((a, c)) => {
-                        ByRing::Invariant((poulpy_hal::layouts::vec_znx_backend_ref_from_ref::<BE, _>(a), *c))
-                    }
-                })
-                .or_else(|| bindings.feed(b, v))
-        };
-        let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, chain));
-        let mut source = m.source([3; 32]);
-        let mut session = prover.vhe_session_open(&circuits, chain, &anchors, &openings, &mut source, &mut arena);
-        let mut scratch = ScratchOwned::alloc(prover.vhe_session_replay_tmp_bytes(m, chain, traces));
-        prover.vhe_session_replay(m, &mut session, traces, &read, &mut scratch.borrow());
-        let mut proof = Proof::default();
-        prover.vhe_session_finish(&mut proof, session);
-        proof
+    let read = |b, v| {
+        secret
+            .filter(|(pos, _)| *pos == (b, v) || chain.anchored_column(b, v).is_some())
+            .map(|(_, col)| match col {
+                ByRing::Standard((a, c)) => ByRing::Standard((poulpy_hal::layouts::vec_znx_backend_ref_from_ref::<BE, _>(a), *c)),
+                ByRing::Invariant((a, c)) => {
+                    ByRing::Invariant((poulpy_hal::layouts::vec_znx_backend_ref_from_ref::<BE, _>(a), *c))
+                }
+            })
+            .or_else(|| bindings.feed(b, v))
     };
-    let proof = prove(bindings);
+    let committed: Vec<_> = committed.into_iter().collect();
+    let proof = replay_proof(m, &prover, traces, chain, &committed, &read);
+    let anchors: Vec<_> = committed.iter().map(|(a, _)| a).collect();
     verify_chain::<W>(m, bindings, &anchors, &proof)?;
     for wrong in wrong_chains {
         let verdict = verify_chain::<W>(m, &ChainBindings::alloc(wrong), &anchors, &proof);
         assert_eq!(verdict, Err(VHEError::Circuit));
     }
     Ok(())
+}
+
+/// The proof of `traces` under `committed`, the anchors of `chain` and their openings, from the operands `read` gives.
+fn replay_proof<'a, W: OracleRounding>(
+    m: &Module<BE>,
+    prover: &Prover<VHEOracle<W>>,
+    traces: &'a [BlockTrace<BE>],
+    chain: &CircuitChain,
+    committed: &[(Anchor, Opening<VHEOracle<W>>)],
+    read: &'a dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
+) -> Proof {
+    let (anchors, openings): (Vec<_>, Vec<_>) = committed.iter().map(|(a, o)| (a, o)).unzip();
+    let circuits = chain.circuits().iter();
+    let prepared: Vec<_> = circuits.map(|c| prover.vhe_prover_circuit_prepare(c)).collect();
+    let circuits: Vec<_> = prepared.iter().collect();
+    let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, chain));
+    let mut source = m.source([3; 32]);
+    let mut session = prover.vhe_session_open(&circuits, chain, &anchors, &openings, &mut source, &mut arena);
+    let mut scratch = ScratchOwned::alloc(prover.vhe_session_replay_tmp_bytes(m, chain, traces));
+    prover.vhe_session_replay(m, &mut session, traces, read, &mut scratch.borrow());
+    let mut proof = Proof::default();
+    prover.vhe_session_finish(&mut proof, session);
+    proof
+}
+
+/// The verdict on a chain whose anchors are to constants alone, `constants` the columns of each in anchor order. The
+/// verifier accepts every anchor first.
+#[cfg(feature = "enable-ckks")]
+fn prove_committed<W: OracleRounding>(
+    m: &Module<BE>,
+    traces: &[BlockTrace<BE>],
+    bindings: &ChainBindings<BE>,
+    constants: &[RingColumn<BE>],
+) -> Result<(), VHEError> {
+    let chain = bindings.chain();
+    let (prover, verifier) = (Prover::<VHEOracle<W>>::new(&()), Verifier::<VHEOracle<W>>::new(&()));
+    assert_eq!(chain.anchors().len(), constants.len());
+    let law = AnchorLaw::Canonical;
+    let anchored = chain.anchors().iter().zip(constants);
+    let committed: Vec<_> = anchored
+        .map(|(operand, columns)| {
+            let layouts = &operand.layouts;
+            let (anchor, opening) = match columns {
+                ByRing::Standard(a) => commit(&prover, m, layouts, &vec_znx_backend_ref::<BE, _>(a), law),
+                ByRing::Invariant(a) => commit(&prover, m, layouts, &vec_znx_backend_ref::<BE, _>(a), law),
+            };
+            let mut arena = ProofArena::alloc(verifier.vhe_anchor_verify_arena_bytes(layouts));
+            verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena).unwrap();
+            (anchor, opening)
+        })
+        .collect();
+    let read = |block, value| match chain.anchored_column(block, value) {
+        Some((anchor, col)) => Some(constants[anchor].feed::<BE>(col)),
+        None => bindings.feed(block, value),
+    };
+    let proof = replay_proof(m, &prover, traces, chain, &committed, &read);
+    let anchors: Vec<_> = committed.iter().map(|(a, _)| a).collect();
+    verify_chain::<W>(m, bindings, &anchors, &proof)
 }
 
 fn verify_chain<W: OracleRounding>(

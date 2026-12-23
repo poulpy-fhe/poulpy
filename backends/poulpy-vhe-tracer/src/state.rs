@@ -11,7 +11,10 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use poulpy_hal::{layouts::Ring, prng::PRNGId};
+use poulpy_hal::{
+    layouts::{EncodedRole, Ring},
+    prng::PRNGId,
+};
 use poulpy_vhe::{
     capture::{ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan, RoundingShape},
     layouts::{
@@ -24,7 +27,7 @@ use crate::Output;
 #[cfg(feature = "enable-bin-fhe")]
 use crate::tfhe::Rotations;
 #[cfg(feature = "enable-bin-fhe")]
-use poulpy_hal::layouts::{EncodedRole, Standard};
+use poulpy_hal::layouts::Standard;
 #[cfg(feature = "enable-ckks")]
 use std::collections::HashMap;
 
@@ -112,6 +115,14 @@ pub enum Holder {
     Private { k: usize, bound: Option<u64> },
 }
 
+/// Who holds the columns encoded inside a call of [`with_constants`](crate::Tracing::with_constants), and the last
+/// operand they made, which the next column can join.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstantScope {
+    pub(crate) holder: Holder,
+    pub(crate) last: Option<usize>,
+}
+
 /// Where a value comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Origin {
@@ -174,7 +185,8 @@ pub(crate) struct State {
     assertion_degrees: BTreeMap<usize, usize>,
     operands: Vec<Operand>,
     /// The digits of the constants the run encoded, limb after limb, `None` for a column that held symbols.
-    pub(crate) constants: Vec<(usize, Option<Vec<i64>>)>,
+    constants: Vec<(usize, Option<Vec<i64>>)>,
+    pub(crate) scope: Option<ConstantScope>,
     /// The values the verifier pads with zeros, with the coefficients before the padding.
     pub(crate) padded: Vec<(usize, usize)>,
     // Scalar sampling has no radix argument. Its first arithmetic use supplies the radix.
@@ -238,18 +250,7 @@ impl State {
         let digit = CircuitValueLayout { n, base2k: k, size: 1 };
         let unit = (precision > k || extended).then(|| {
             let layout = CircuitValueLayout { base2k: radix, ..digit };
-            let v = self.operand::<Standard>(CircuitOperandRole::Constant, Holder::Public, layout, 1)[0];
-            self.report::<Standard>(
-                ColumnEvent::Encoded {
-                    role: EncodedRole::Constant,
-                    base2k: radix,
-                },
-                layout,
-                Some(v),
-                None,
-            );
-            self.constants.push((v, Some(vec![1; n])));
-            v
+            self.encoded::<Standard>(EncodedRole::Constant, layout, || Some(vec![1; n]))
         });
         let mut digits = [0; 2];
         for (col, id) in digits.iter_mut().enumerate() {
@@ -555,6 +556,57 @@ impl State {
             values: values.clone(),
         });
         values
+    }
+
+    /// Declares a column of layout `layout` the run encoded, and gives its value. Inside a scope of constants it is one,
+    /// whatever its role, and joins the operand before it when that is a constant of the scope of the same layout and
+    /// block. Outside, a constant or a plaintext the verifier holds, an operand of its own.
+    ///
+    /// `words` gives the digits of a constant, limb after limb, `None` for a column that held symbols.
+    pub(crate) fn encoded<Rg: Ring>(
+        &mut self,
+        role: EncodedRole,
+        layout: CircuitValueLayout,
+        words: impl FnOnce() -> Option<Vec<i64>>,
+    ) -> usize {
+        let constant: bool = role == EncodedRole::Constant || self.scope.is_some();
+        let operand_role = match constant {
+            true => CircuitOperandRole::Constant,
+            false => CircuitOperandRole::Plaintext,
+        };
+        let block = BlockId {
+            ring: Rg::WIRE_TAG,
+            level: self.levels[Rg::WIRE_TAG as usize],
+        };
+        let last = self.scope.and_then(|scope| scope.last).filter(|&operand| {
+            let first = &self.values[self.operands[operand].values[0]];
+            operand + 1 == self.operands.len() && (first.layout, first.block) == (layout, block)
+        });
+        let value: usize = match last {
+            Some(operand) => {
+                let col: usize = self.operands[operand].values.len();
+                let value: usize = self.value(Rg::WIRE_TAG, layout, Origin::Operand { operand, col });
+                self.operands[operand].values.push(value);
+                value
+            }
+            None => {
+                let holder: Holder = self.scope.map_or(Holder::Public, |scope| scope.holder);
+                let value: usize = self.operand::<Rg>(operand_role, holder, layout, 1)[0];
+                if let Some(scope) = &mut self.scope {
+                    scope.last = Some(self.operands.len() - 1);
+                }
+                value
+            }
+        };
+        if constant {
+            self.constants.push((value, words()));
+        }
+        let kind = ColumnEvent::Encoded {
+            role,
+            base2k: layout.base2k,
+        };
+        self.report::<Rg>(kind, layout, Some(value), None);
+        value
     }
 
     pub(crate) fn ternary<Rg: Ring>(&mut self, n: usize) -> Handle {

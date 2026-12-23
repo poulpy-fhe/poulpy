@@ -107,6 +107,64 @@ where
     pt
 }
 
+/// The product of a ciphertext by private weights: the run is traced on others of the same layout, and the proof holds
+/// under an anchor to the prover's own. The weights are encoded as plaintexts, which the scope makes constants.
+#[test]
+fn test_private_weights_are_committed_to() {
+    fn encode<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(m: &Module<B>, step: f64) -> CKKSPlaintextOwned<B>
+    where
+        Module<B>: CKKSEncodingOps<B, f64>,
+    {
+        let mut weights = m.ckks_plaintext_alloc::<Standard>(N.into(), RADIX.into(), 7usize.into());
+        weights.set_scale(Scale::Log(2));
+        let coeffs = (0..N).map(|i| (i % 5) as f64 * step - 0.5).collect::<Vec<_>>();
+        let bytes = <Module<B> as CKKSEncodingHostOps<B, f64>>::ckks_encoding_host_tmp_bytes(m, N);
+        m.ckks_encode_coeffs_host_into(&mut weights, &coeffs, &mut ScratchOwned::<B>::alloc(bytes).borrow())
+            .unwrap();
+        weights
+    }
+    fn product<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(
+        m: &Module<B>,
+        a: &Cipher<Standard>,
+        weights: &CKKSPlaintextOwned<B>,
+    ) -> Cipher<Standard>
+    where
+        Module<B>: CKKSMulOps<B>,
+    {
+        let mut out = a.clone();
+        let mut scratch = ScratchOwned::alloc(m.ckks_mul_pt_tmp_bytes(&out, a, weights));
+        m.ckks_mul_pt_into(&mut out, a, weights, &mut scratch.borrow()).unwrap();
+        out
+    }
+    const N: usize = 16;
+    const RADIX: usize = 8;
+    const K: usize = 15;
+    let (t, m) = (Module::<Tracer>::new(N as u64), Module::<BE>::new(N as u64));
+    let mut a = traced_input::<Standard>(&t, N, RADIX, K);
+    let weights = t.with_constants(Holder::Anchored, || encode(&t, 0.0));
+    let traced = t.end_chain(&[Output::glwe(&product(&t, &a, &weights))]);
+
+    fill_input(&mut a, RADIX, K, &mut t.source([12; 32]));
+    let weights = encode(&m, 0.25);
+    let out = product(&m, &a, &weights);
+    let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
+    traced.bind_constants(&m, &mut bindings).unwrap();
+    traced.bind_glwe(&m, &mut bindings, CircuitOperandRole::Input, 0, &a).unwrap();
+    traced
+        .bind_glwe(&m, &mut bindings, CircuitOperandRole::Output, 0, &out)
+        .unwrap();
+    let mut traces = traced.replay.allocate(&m, &traced.chain, Rounding::Values);
+    traced.replay.run(&m, &mut traces, |m| {
+        same_cipher(&out, &product(m, &a, &encode(m, 0.25)));
+    });
+    let private = ByRing::Standard(weights.data().clone());
+    prove_committed::<Values>(&m, &traces, &bindings, &[private]).unwrap();
+    // The digits of the traced run are not the prover's weights.
+    let other = traced.anchored_constant(&m, 0).unwrap();
+    let verdict = prove_committed::<Values>(&m, &traces, &bindings, &[other]);
+    assert_eq!(verdict, Err(VHEError::Rejected));
+}
+
 fn plaintext_products<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>, R: Ring>(
     m: &Module<B>,
     a: &Cipher<R>,
