@@ -240,8 +240,14 @@ A run of the computation a circuit states leaves a `Trace` beside its operands: 
 order of the values (`Circuit::sampled`), and of each node that rounds a product, in the order of the nodes
 (`Circuit::products`), what the `Rounding` it was allocated with names (`Trace::alloc(module, circuit, kept)`).
 
-A trace records whether the last run into it finished. Derivation refuses, before any write, a trace left by a run that
-unwound or by a replay refused once it started, and a run or a replay that finishes clears the refusal.
+A trace records whether the last run into it finished. `Trace::try_run`, `Trace::try_replay`, `Trace::try_run_plan`
+and `ChainReplayPlan::try_run` accept a computation returning `Result<T, E>`. They check events as they occur.
+On `Ok` they check the full schedule before returning the value. On `Err` they return the original error
+without checking for missing events. Every started trace remains unfinished, even after the last scheduled event.
+The caller's writes remain in place. The ordinary methods treat any normal return as success, including a returned `Result`.
+
+Derivation refuses an unfinished trace before any write. The same rule applies after an unwind or a replay
+refused once it started. A successful refill clears the refusal.
 
 `ChainReplayPlan::is_complete` checks that every block in one allocation finished the same routed run
 of the given chain and schedule. A new allocation or a separate refill of one block fails this check.

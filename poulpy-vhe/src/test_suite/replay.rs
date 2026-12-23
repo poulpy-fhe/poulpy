@@ -1433,7 +1433,8 @@ where
 
 /// A schedule, block or route mismatch fails before reset. A wrong first event leaves the
 /// saved columns unchanged. A failure at a later event can leave earlier writes in place, and derivation refuses
-/// the trace until a run into it finishes.
+/// the trace until a run into it finishes. A computation returning an error through fallible capture leaves
+/// every started trace unfinished, even after the last scheduled event.
 pub fn test_replay_refusals<B, P: PRNG>(params: &TestParams)
 where
     B: Backend<ZnxWord = i64>
@@ -1534,6 +1535,14 @@ where
     });
     assert_eq!(derivable(&scheduled, &c).as_deref(), Some(UNFINISHED));
 
+    // The error needs no trait bounds and wins over the missing steps of a failed computation.
+    struct Stopped(usize);
+    let mut failed = Trace::alloc(&m, &c, Rounding::Sum);
+    assert_eq!(derivable(&failed, &c), None);
+    let result = failed.try_run(&m, &rounds, |_| Err::<(), _>(Stopped(0)));
+    assert!(matches!(result, Err(Stopped(0))));
+    assert_eq!(derivable(&failed, &c).as_deref(), Some(UNFINISHED));
+
     // The rounding schedule names no shape, so the tap checks each rounding against its node and its request.
     let output = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
     let wide = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 2);
@@ -1633,14 +1642,19 @@ where
     }
     assert_refusal("missing chain replay event", || plan.run(&m, &mut traces, |_| ()));
     // Neither block of an unfinished chain is derivable or available to feed readers.
-    assert_refusal(UNFINISHED, || chain.checkpoints(&traces));
-    assert_refusal(UNFINISHED, || {
-        let _ = chain.resolve_feeds(&traces, &|_, _| None);
-    });
-    for trace in &traces {
-        let ByRing::Standard(t) = trace else { unreachable!() };
-        assert_eq!(derivable(t, &local).as_deref(), Some(UNFINISHED));
-    }
+    let unfinished = |traces: &[BlockTrace<B>]| {
+        assert!(!plan.is_complete(&chain, traces));
+        assert_refusal(UNFINISHED, || chain.checkpoints(traces));
+        assert_refusal(UNFINISHED, || {
+            let _ = chain.resolve_feeds(traces, &|_, _| None);
+        });
+        assert_refusal(UNFINISHED, || crate::CapturedChain::new(&chain, traces, &|_, _| None));
+        for trace in traces {
+            let ByRing::Standard(t) = trace else { unreachable!() };
+            assert_eq!(derivable(t, &local).as_deref(), Some(UNFINISHED));
+        }
+    };
+    unfinished(&traces);
     let ci = vec_znx_alloc_zeroed::<B, ConjugateInvariant>(n, 1, 1);
     let ci = vec_znx_backend_ref::<B, _>(&ci);
     let seed = m.source([0x17; 32]).new_private_seed();
@@ -1661,6 +1675,44 @@ where
         })
     });
     assert!(kept(&traces));
+
+    // Interrupt a refill before, between and after its two events. A fresh success is required each time.
+    let emit = || report::<B, Standard, _>(|tap| tap.column(&m, kind, &output, 0)).unwrap();
+    for stop in 0..=2 {
+        let result = plan.try_run(&m, &mut traces, |_| {
+            for _ in 0..stop {
+                emit();
+            }
+            Err::<(), _>(Stopped(stop))
+        });
+        assert!(matches!(result, Err(Stopped(at)) if at == stop));
+        unfinished(&traces);
+        let result = plan.try_run(&m, &mut traces, |_| {
+            emit();
+            emit();
+            Ok::<_, Stopped>(stop)
+        });
+        assert!(matches!(result, Ok(value) if value == stop));
+        assert!(plan.is_complete(&chain, &traces));
+        for trace in &traces {
+            let ByRing::Standard(t) = trace else { unreachable!() };
+            assert_eq!(derivable(t, &local), None);
+        }
+    }
+    let one_event = |_: &Module<Capturing<B>>| {
+        emit();
+        Ok::<_, Stopped>(())
+    };
+    assert_refusal("missing chain replay event", || plan.try_run(&m, &mut traces, one_event));
+    unfinished(&traces);
+    // A mismatch as an event arrives still panics before the closure can return its error.
+    assert_refusal("wrong replay ring", || {
+        plan.try_run(&m, &mut traces, |_| {
+            report::<B, ConjugateInvariant, _>(|tap| tap.column(&m, kind, &ci, 0)).unwrap();
+            Err::<(), _>(Stopped(1))
+        })
+    });
+    unfinished(&traces);
 
     // A run that reports past the end of its schedule is refused at the first extra report.
     let mut plain = Trace::alloc(&m, &local, Rounding::Sum);
@@ -1688,9 +1740,20 @@ where
     extra("missing rounding witness", &|tap| tap.rounded(&m, &output, 0));
     // A replay refused after its first event leaves a trace derivation refuses, until a replay into it finishes.
     assert_eq!(derivable(&trace, &local).as_deref(), Some(UNFINISHED));
-    trace.run_plan(&m, &single, |_| {
-        report::<B, Standard, _>(|tap| tap.column(&m, kind, &output, 0)).unwrap()
+    trace.run_plan(&m, &single, |_| emit());
+    assert_eq!(derivable(&trace, &local), None);
+    let result = trace.try_replay(&m, |_| Err::<(), _>(Stopped(0)));
+    assert!(matches!(result, Err(Stopped(0))));
+    assert_eq!(derivable(&trace, &local).as_deref(), Some(UNFINISHED));
+    assert!(trace.try_run_plan(&m, &single, one_event).is_ok());
+    assert_eq!(derivable(&trace, &local), None);
+    let result = trace.try_run_plan(&m, &single, |_| {
+        emit();
+        Err::<(), _>(Stopped(1))
     });
+    assert!(matches!(result, Err(Stopped(1))));
+    assert_eq!(derivable(&trace, &local).as_deref(), Some(UNFINISHED));
+    assert!(trace.try_replay(&m, one_event).is_ok());
     assert_eq!(derivable(&trace, &local), None);
     assert_refusal("unexpected chain replay event", || {
         plan.run(&m, &mut traces, |_| {

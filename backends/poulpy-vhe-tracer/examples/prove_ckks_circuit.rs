@@ -242,7 +242,7 @@ fn compute_and_capture(
     let mut traces = traced.replay.allocate(module, &traced.chain, ProofSystem::ROUNDING);
     let res = traced
         .replay
-        .run(module, &mut traces, |captured| circuit(captured, a, b, key))?;
+        .try_run(module, &mut traces, |captured| circuit(captured, a, b, key))?;
     Ok((res, traces))
 }
 
@@ -409,8 +409,34 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn test_example_runs() {
-        super::main().unwrap();
+        main().unwrap();
+    }
+
+    #[test]
+    fn test_capture_preserves_invalid_operand() {
+        let module = Module::<BE>::new(N as u64);
+        let traced = derive_statement().unwrap();
+        let mut client = Client::new(10);
+        let key = prepare_key(&module, &client.trace_key);
+        let a = client.encrypt(&[0.0; SLOTS]).unwrap();
+        let mut b = a.clone();
+        b.set_slot_layout(SlotLayout::Replicated(ReplicatedLayout::new(1, 1, &[3, 0, 2, 0]).unwrap()));
+
+        let direct = circuit(module.reinterpret::<Capturing<BE>>(), &a, &b, &key)
+            .err()
+            .expect("addition must reject different slot layouts");
+        assert!(matches!(
+            direct.composition(),
+            Some(CKKSCompositionError::InvalidOperand { op: "ckks_add_into", .. })
+        ));
+
+        let captured = compute_and_capture(&module, &traced, &a, &b, &key)
+            .err()
+            .expect("capture must return the addition error");
+        assert_eq!(captured.composition(), direct.composition());
     }
 }

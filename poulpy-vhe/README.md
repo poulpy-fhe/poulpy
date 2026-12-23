@@ -167,8 +167,10 @@ roundings report in statement order. Swapping distinct nodes changes the
 encoding. This schedule uses logical sums at offset zero. The caller supplies ordinary operation scratch. For `Rounding::Carry`, the tap
 supplies the carry columns and the backend's carrying normalization arena.
 
-A run that unwinds leaves a trace that `vhe_session_derive` refuses until
-a run into it finishes.
+For computations returning `Result`, use `Trace::try_run`, `Trace::try_replay`
+or `Trace::try_run_plan`. They return the computation's error unchanged.
+After an error or unwind, `vhe_session_derive` refuses the trace until a
+successful refill.
 
 Shifted sums require a replay plan. The lower-level `Trace::alloc_for_replay`
 and `Trace::run_plan` also accept a raw schedule and panic on mismatches. Derivation uses each raw sum at its signed offset and also
@@ -190,7 +192,8 @@ degrees. A wire between them can apply a coefficient map, added with
 `CircuitChainBlock::mapped`.
 
 Allocate the traces of a chain with `ChainReplayPlan::allocate` and fill
-them with `ChainReplayPlan::run`. The module must use the PRNG of every
+them with `ChainReplayPlan::run` or [`try_run`](../docs/guides/verifiable-encryption.md#replay-a-whole-chain)
+for a computation returning `Result`. The module must use the PRNG of every
 sampled operand. Replay checks all blocks before starting the computation.
 
 For a completed run, [`vhe_prove_chain`](../docs/guides/verifiable-encryption.md#prove-a-captured-chain)

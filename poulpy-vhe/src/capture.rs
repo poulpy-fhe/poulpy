@@ -50,7 +50,7 @@
 //! A replay plan also lists each narrow normalization, decomposition, declaration and map. The tap checks each
 //! against the plan as it is reported, and copies a column the plan retains before the run can reuse its scratch.
 
-use std::{ptr, sync::Arc};
+use std::{convert::Infallible, ptr, sync::Arc};
 
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
@@ -575,6 +575,7 @@ where
 {
     /// Executes the caller's HAL computation on the capturing backend of `module`, fills this trace according to
     /// `rounds` and returns the computation's result. The caller supplies the operands of the agreed circuit.
+    /// Use [`try_run`](Self::try_run) when the computation returns `Result`.
     ///
     /// `rounds` names the products in the order of [`Circuit::products`](crate::layouts::Circuit::products), each once
     /// ([`TraceTap`]). A run that unwinds, or is refused once it started, leaves a trace that
@@ -584,24 +585,64 @@ where
     ///
     /// As [`TraceTap::new`] and [`TraceTap::finish`], and as [`TraceTap`] states for the roundings and samples of the run.
     pub fn run<R>(&mut self, module: &Module<BE>, rounds: &[Option<usize>], run: impl FnOnce(&Module<Capturing<BE>>) -> R) -> R {
+        let Ok(value) = self.try_run(module, rounds, |captured| Ok::<_, Infallible>(run(captured)));
+        value
+    }
+
+    /// Like [`run`](Self::run) for a fallible computation with a logical rounding schedule.
+    ///
+    /// # Errors
+    ///
+    /// Returns the computation's error unchanged and leaves the trace unfinished until a successful refill.
+    /// Writes to caller buffers remain in place.
+    ///
+    /// # Panics
+    ///
+    /// As [`run`](Self::run). Missing steps are checked only on `Ok`.
+    pub fn try_run<T, E>(
+        &mut self,
+        module: &Module<BE>,
+        rounds: &[Option<usize>],
+        run: impl FnOnce(&Module<Capturing<BE>>) -> Result<T, E>,
+    ) -> Result<T, E> {
         let mut tap: TraceTap<'_, BE, Rg> = TraceTap::new(module, self, rounds);
-        let res: R = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret::<Capturing<BE>>()));
+        let res = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret()))?;
         tap.finish();
-        res
+        Ok(res)
     }
 
     /// Run or refill this trace using the schedule bound at allocation.
     /// Drop any checkpoints holding its feeds first.
+    /// Use [`try_replay`](Self::try_replay) when the computation returns `Result`.
     ///
     /// # Panics
     ///
     /// If allocated without a replay plan or if a check in [`run_plan`](Self::run_plan) fails.
     pub fn replay<R>(&mut self, module: &Module<BE>, run: impl FnOnce(&Module<Capturing<BE>>) -> R) -> R {
+        let Ok(value) = self.try_replay(module, |captured| Ok::<_, Infallible>(run(captured)));
+        value
+    }
+
+    /// Like [`replay`](Self::replay) for a fallible computation using the bound schedule.
+    ///
+    /// # Errors
+    ///
+    /// As [`try_run_plan`](Self::try_run_plan).
+    ///
+    /// # Panics
+    ///
+    /// As [`replay`](Self::replay). Missing events are checked only on `Ok`.
+    pub fn try_replay<T, E>(
+        &mut self,
+        module: &Module<BE>,
+        run: impl FnOnce(&Module<Capturing<BE>>) -> Result<T, E>,
+    ) -> Result<T, E> {
         let plan = Arc::clone(self.replay.as_ref().expect("trace has no replay plan"));
-        self.run_plan(module, &plan, run)
+        self.try_run_plan(module, &plan, run)
     }
 
     /// Runs the agreed computation and records the columns and rounding witnesses named by its replay plan.
+    /// Use [`try_run_plan`](Self::try_run_plan) when the computation returns `Result`.
     /// Drop any checkpoints holding the feeds of this trace before replay. A replay refused once it started leaves a
     /// trace that [`vhe_session_derive`](crate::api::VHESessionDerive::vhe_session_derive) refuses until a replay
     /// finishes.
@@ -612,13 +653,33 @@ where
     /// chain must pair all maps locally to run alone. The events
     /// reported by `run` must match the plan.
     pub fn run_plan<R>(&mut self, module: &Module<BE>, plan: &ReplayPlan, run: impl FnOnce(&Module<Capturing<BE>>) -> R) -> R {
+        let Ok(value) = self.try_run_plan(module, plan, |captured| Ok::<_, Infallible>(run(captured)));
+        value
+    }
+
+    /// Like [`run_plan`](Self::run_plan) for a fallible computation with an explicit schedule.
+    ///
+    /// # Errors
+    ///
+    /// Returns the computation's error unchanged. The trace remains unfinished until a successful
+    /// refill, even if the last event was reported. Writes to caller buffers remain in place.
+    ///
+    /// # Panics
+    ///
+    /// As [`run_plan`](Self::run_plan). Missing events are checked only on `Ok`.
+    pub fn try_run_plan<T, E>(
+        &mut self,
+        module: &Module<BE>,
+        plan: &ReplayPlan,
+        run: impl FnOnce(&Module<Capturing<BE>>) -> Result<T, E>,
+    ) -> Result<T, E> {
         TraceTap::check_replay(module, self, plan);
         if self.route.is_some() {
             plan.validate_local_maps();
         }
         let mut tap = TraceTap::for_replay(module, self, plan);
-        let result = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret::<Capturing<BE>>()));
+        let result = capture_ring::<BE, Rg, _>(&mut tap, || run(module.reinterpret()))?;
         tap.finish();
-        result
+        Ok(result)
     }
 }

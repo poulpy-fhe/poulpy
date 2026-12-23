@@ -366,7 +366,7 @@ List each unsaved internal value with no derivation kernel exactly once. You may
 outputs of narrow normalization or digit decomposition. The plan check rejects duplicates, retained
 values, product results and values outside the internal set.
 
-A run that unwinds, or a replay refused after it started, leaves a trace that mixes two runs.
+A run that returns an error through a fallible capture method, unwinds or fails a check after it starts can leave a partial trace.
 Until a run into that trace finishes, `vhe_session_derive` refuses it before feeding anything.
 `CircuitChain::resolve_feeds` and `CircuitChain::checkpoints` also refuse the interrupted traces.
 
@@ -400,15 +400,20 @@ One run fills one trace per block, and one call feeds all of them to a session.
 
 ```rust
 let mut traces = plan.allocate(&module, &chain, P::ROUNDING);
-let output = plan.run(&module, &mut traces, |captured| computation(captured, &input));
+let output = plan.try_run(&module, &mut traces, |captured| computation(captured, &input))?;
 prover.vhe_session_replay(&module, &mut session, &traces, &read, &mut scratch);
 prover.vhe_session_finish(&mut proof, session);
 ```
 
+Use `try_run` when the computation returns a `Result`, as in the [CKKS example](../../backends/poulpy-vhe-tracer/examples/prove_ckks_circuit.rs).
+If the computation returns `Err`, you get the original error even if the run stopped before its first event.
+Refill the entire set of traces before proving. The caller's output buffers may already have changed.
+Use `run` for an infallible computation. Both methods check each event as it occurs and require a complete schedule on success.
+
 `read(block, value)` returns the operands that no trace keeps, such as the inputs, the keys and the outputs.
 Size the scratch with `prover.vhe_session_replay_tmp_bytes(&module, &chain, &traces)`.
 Keep the traces of one allocation together and in block order, even for blocks that share a circuit.
-A block with a map to or from another block needs `ChainReplayPlan::run` to check both ends.
+A block with a map to or from another block needs `ChainReplayPlan::run` or `try_run` to check both ends.
 
 If the first block has coins, open the session before the run that supplies the evidence, feed it the private values of that block and call `vhe_session_coins`.
 The run then draws its masks from the tag and its noise from the seed. Replay into that same session.

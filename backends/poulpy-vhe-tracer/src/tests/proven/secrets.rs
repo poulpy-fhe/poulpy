@@ -374,6 +374,14 @@ fn test_sampled_secret_refill() {
     assert_eq!(refusal(partial), "interrupted after one column");
     refused(&sampled, &traces);
     run(&mut traces, 9);
+    // A failure after the last draw must not make the new columns available for commitment.
+    let result = sampled.replay.try_run(&m, &mut traces, |m| {
+        let _ = draw(m, 3);
+        Err::<(), _>("generation failed")
+    });
+    assert_eq!(result, Err("generation failed"));
+    refused(&sampled, &traces);
+    run(&mut traces, 9);
     let ByRing::Standard(trace) = &mut traces[0] else { panic!() };
     trace.replay(&m, |m| draw(m, 2));
     refused(&sampled, &traces);

@@ -126,7 +126,7 @@ let keys = plan.generate_keys(&tracer, &secret, &layout, /* sources, scratch */)
 let traced = tracer.end_chain(&Output::bootstrapping_keys(&keys));
 
 // The prover runs the generation, which leaves the secrets it samples in the traces.
-let numeric_keys = traced.replay.run(&module, &mut traces, |captured| {
+let numeric_keys = traced.replay.try_run(&module, &mut traces, |captured| {
     plan.generate_keys(captured, &numeric_secret, &layout, /* sources, scratch */)
 })?;
 

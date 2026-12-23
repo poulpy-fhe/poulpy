@@ -1,6 +1,6 @@
 //! Replay of a computation that reports columns in both rings.
 
-use std::{panic::panic_any, sync::Arc};
+use std::{convert::Infallible, panic::panic_any, sync::Arc};
 
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
@@ -254,6 +254,7 @@ impl ChainReplayPlan {
     /// Runs one program on the capturing module, checking the interleaved event order across both rings.
     /// Supply the entire set of traces from one [allocation](Self::allocate) in block order.
     /// Drop any checkpoints holding the feeds of these traces before replay.
+    /// Use [`try_run`](Self::try_run) for a computation returning `Result`.
     ///
     /// # Panics
     ///
@@ -265,6 +266,38 @@ impl ChainReplayPlan {
         traces: &mut [BlockTrace<BE>],
         run: impl FnOnce(&Module<Capturing<BE>>) -> R,
     ) -> R
+    where
+        BE: Backend
+            + HalVecZnxImpl<Standard>
+            + HalVecZnxDftImpl<Standard>
+            + HalVecZnxImpl<ConjugateInvariant>
+            + HalVecZnxDftImpl<ConjugateInvariant>
+            + 'static,
+        Module<BE>: VecZnxBigAlloc<BE>,
+        ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+    {
+        let Ok(value) = self.try_run(module, traces, |captured| Ok::<_, Infallible>(run(captured)));
+        value
+    }
+
+    /// Like [`run`](Self::run) for a fallible computation. Only a successful computation can
+    /// complete the traces. The caller can reuse the allocation for another run.
+    ///
+    /// # Errors
+    ///
+    /// Returns the computation's error unchanged, without checking for missing events. Every block
+    /// remains unfinished, even if the last event was reported. Writes to caller buffers remain in place.
+    ///
+    /// # Panics
+    ///
+    /// As [`run`](Self::run) for invalid inputs or an event that disagrees with the schedule.
+    /// A computation that returns `Ok` must have reported every scheduled event.
+    pub fn try_run<BE, T, E>(
+        &self,
+        module: &Module<BE>,
+        traces: &mut [BlockTrace<BE>],
+        run: impl FnOnce(&Module<Capturing<BE>>) -> Result<T, E>,
+    ) -> Result<T, E>
     where
         BE: Backend
             + HalVecZnxImpl<Standard>
@@ -302,7 +335,7 @@ impl ChainReplayPlan {
             plan: self,
             position: 0,
         };
-        let result = capture::<BE, _>(&mut routed, || run(module.reinterpret()));
+        let result = capture::<BE, _>(&mut routed, || run(module.reinterpret()))?;
         assert!(routed.position == self.order.len(), "missing chain replay event");
         for (trace, local) in traces.iter_mut().zip(&self.plans) {
             match trace {
@@ -316,6 +349,6 @@ impl ChainReplayPlan {
                 }
             }
         }
-        result
+        Ok(result)
     }
 }

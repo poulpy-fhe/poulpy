@@ -220,6 +220,7 @@
 
 ### `poulpy-vhe`
 
+- `ChainReplayPlan::try_run`, `Trace::try_run`, `Trace::try_replay` and `Trace::try_run_plan` preserve the computation's error and leave the traces unfinished until a successful refill.
 - `VHEProveChain` proves a completed `CapturedChain` from borrowed or owned traces. Proof backends can opt into the session-based default or read wire endpoints across blocks before proving the first block. Chains with coins still use an open session.
 - **Breaking:** Handle `ColumnEvent::Secret(dist)` in exhaustive matches on `ColumnEvent`. Capture retains a sampled anchored column for commitment. Replay plans check that all draws for one anchor agree on a valid distribution. `TernaryProb` fills still report `ColumnEvent::Ternary`.
 - `ChainReplayPlan::is_complete` checks that a set of traces holds a completed run of the given chain and schedule.
