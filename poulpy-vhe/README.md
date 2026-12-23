@@ -25,6 +25,8 @@ and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
   blocks of either ring and multiple degrees. Each block assigns a circuit.
   An identity wire aliases its original source. A wire that changes ring or
   degree produces a new value that can supply later wires.
+  [`CircuitChain::column_routes`](docs/vhe-contracts.md#column-routes) gives the source
+  and final wire reader of each value in a block without allocating.
   `CircuitChain::live` lists the wire sources needed after each block.
   It leaves out shared public keys and constants, which the session
   retains through their last reader. `vhe_session_arena_bytes` accounts

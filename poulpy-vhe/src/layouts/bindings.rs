@@ -6,7 +6,7 @@ use crate::{
     VHEError,
     capture::{BlockTrace, ChainReplayPlan, DeclarationMarkers, checked_route},
     error::Result,
-    layouts::{ByRing, CircuitChain, CircuitChainBlock, CircuitValueLayout, RingCircuit, validation::column_fits},
+    layouts::{ByRing, CircuitChain, CircuitChainBlock, CircuitValueLayout, ColumnSource, RingCircuit, validation::column_fits},
 };
 use poulpy_hal::layouts::{
     Backend, ConjugateInvariant, Data, Module, Ring, Standard, VecZnx, VecZnxBackendRef, ZnxWord, vec_znx_alloc_zeroed,
@@ -77,16 +77,16 @@ impl CircuitChain {
         let mut slots: Vec<Vec<Option<usize>>> = Vec::with_capacity(self.blocks().len());
         for i in 0..self.blocks().len() {
             let c = self.circuit(i);
-            let mut reused = self.reused_columns(i).peekable();
             let local = self
-                .public_layouts(i)
-                .enumerate()
-                .map(|(v, layout)| {
-                    if let Some((_, (source, from))) = reused.next_if(|&(value, _)| value == v) {
-                        return slots[source][from];
+                .column_routes(i)
+                .map(|route| {
+                    let ColumnSource::Binding { block, value } = route.source else {
+                        return None;
+                    };
+                    if block != i {
+                        return slots[block][value];
                     }
-                    let layout = layout?;
-                    allocate(c, layout);
+                    allocate(c, c.values()[value].layout);
                     let pos = next;
                     next += 1;
                     Some(pos)

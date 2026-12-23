@@ -14,7 +14,7 @@ use poulpy_hal::{
 };
 use poulpy_vhe::{
     Anchor, CapturedChain, Circuit, CircuitChain, CircuitChainBlock, CircuitOperand, CircuitOperandRole, CircuitValue,
-    CircuitValueKind, CircuitValueLayout, CircuitWire, Digest, Opening, Proof, ProofArena, Prover, ProverBackend,
+    CircuitValueKind, CircuitValueLayout, CircuitWire, ColumnSource, Digest, Opening, Proof, ProofArena, Prover, ProverBackend,
     ProverCircuitPrepared, Result, RingCircuit, RingFeed, Rounding, VHEError, VHEProveChain, Wipe,
     capture::{Capturing, ChainReplayPlan, ColumnEvent, ColumnMap, ReplayEvent, ReplayPlan},
     oep::{VHEProveChainImpl, assert_column_storage, vhe_prove_chain_preflight},
@@ -108,9 +108,28 @@ unsafe impl VHEProveChainImpl<BE> for Recording {
         scratch.with_wipe(TMP_BYTES, |_| {
             let mut visits = prover.handle().lock().unwrap();
             let fail_early = visits.is_empty();
-            let word = first::<ConjugateInvariant>(capture.feed(2, 0).unwrap());
-            assert_eq!(word, 14);
-            guard.0.word.copy_from_slice(&word.to_ne_bytes());
+            // Read both ends of each wire before block zero, with no caller-supplied columns.
+            let chain = capture.chain();
+            let mut expected = [(1, 2, ColumnMap::RelativeTrace), (2, 3, ColumnMap::Identity)].into_iter();
+            for block in 0..chain.blocks().len() {
+                for route in chain.column_routes(block) {
+                    let ColumnSource::Wire { wire, map } = route.source else {
+                        continue;
+                    };
+                    assert_eq!(expected.next(), Some((wire.block, block, map)));
+                    assert_eq!((wire.from, wire.to, route.value), (0, 0, 0));
+                    let source = capture.feed(wire.block, wire.from).unwrap();
+                    match map {
+                        ColumnMap::RelativeTrace => assert_eq!(first::<Standard>(source), 7),
+                        ColumnMap::Identity => assert_eq!(first::<ConjugateInvariant>(source), 14),
+                        _ => unreachable!(),
+                    }
+                    let word = first::<ConjugateInvariant>(capture.feed(block, route.value).unwrap());
+                    assert_eq!(word, 14);
+                    guard.0.word.copy_from_slice(&word.to_ne_bytes());
+                }
+            }
+            assert_eq!(expected.next(), None);
             visits.push(Visit::Mapped);
             capture.try_for_each_block(|block, _, feed| {
                 visits.push(Visit::Block(block));
@@ -119,8 +138,8 @@ unsafe impl VHEProveChainImpl<BE> for Recording {
                 }
                 if block == 3 {
                     // In the consuming run both preceding nonempty traces have now been released.
-                    assert_eq!(2 * first::<Standard>(feed(1, 0).unwrap()), word);
-                    assert_eq!(first::<ConjugateInvariant>(feed(3, 0).unwrap()), word);
+                    assert_eq!(first::<Standard>(feed(1, 0).unwrap()), 7);
+                    assert_eq!(first::<ConjugateInvariant>(feed(3, 0).unwrap()), 14);
                 }
                 Ok(())
             })?;

@@ -46,7 +46,7 @@ pub use layouts::{
     Anchor, AnchorDisclosure, AnchorLaw, ByRing, CapturedChain, ChainBindings, ChainCheckpoints, Circuit, CircuitChain,
     CircuitChainBlock, CircuitChainOperand, CircuitCoins, CircuitFactor, CircuitLimbs, CircuitMask, CircuitNode, CircuitOperand,
     CircuitOperandRole, CircuitOutput, CircuitProduct, CircuitProof, CircuitTerm, CircuitValue, CircuitValueKind,
-    CircuitValueLayout, CircuitWire, Claim, Digest, Opening, Proof, ProofArena, ProofKind, Prover, ProverBackend,
-    ProverCircuitPrepared, ProverSession, RingCircuit, RingColumn, RingFeed, Rounding, Trace, Verifier, VerifierCircuitPrepared,
-    Wipe,
+    CircuitValueLayout, CircuitWire, Claim, ColumnRoute, ColumnSource, Digest, Opening, Proof, ProofArena, ProofKind, Prover,
+    ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, RingColumn, RingFeed, Rounding, Trace, Verifier,
+    VerifierCircuitPrepared, Wipe,
 };

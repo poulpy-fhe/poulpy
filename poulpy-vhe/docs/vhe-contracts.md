@@ -164,6 +164,24 @@ of a block with coins is a value its verifier holds. No wire starts or ends at o
 A block with coins and no masks still has a tag. Its verifier needs no public mask source for that block. The masks of a block without
 coins constrain nothing.
 
+### Column routes
+
+`CircuitChain::column_routes(block)` borrows the chain and yields one `ColumnRoute` per local value in
+increasing index order. Iteration uses the chain's stored indices and allocates no buffers.
+`CircuitChainBlock::incoming()` continues to list wires in statement order, which can differ from destination order.
+
+| `ColumnSource` | How the block obtains the value |
+|---|---|
+| `Binding { block, value }` | The verifier supplies the column at this endpoint. A shared key or constant always names its first use. |
+| `Anchor { anchor, col }` | The column belongs to this anchor in chain order, even when the circuit numbers its anchors differently. |
+| `Wire { wire, map }` | The value is the exact image of an earlier column. The destination is absent from the bindings. |
+| `Witness` | The prover supplies a private, sampled or internal value, or a computed output forwarded without exposure. |
+
+`route.value` identifies the local column. `route.last_taken` gives the last block that reads it through
+a wire, independently of its source. For example, an exposed output is a binding and can still have later
+readers. A mapped image can supply another wire. Retain the source through all its uses in the last
+reading block. Shared operand uses are separate from wire uses.
+
 ## Proving a completed capture
 
 `VHEProveChainImpl<BE>` is optional and covers both rings. A backend can select

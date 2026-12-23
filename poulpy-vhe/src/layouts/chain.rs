@@ -140,6 +140,13 @@ struct FeedSource {
 pub(super) struct FeedSources(Arc<[Box<[FeedSource]>]>);
 
 impl FeedSources {
+    /// Walk the same aliases as `resolve` in local value order, without a search per column.
+    fn aliases(&self, block: usize) -> impl Iterator<Item = (usize, (usize, usize))> + '_ {
+        self.0[block]
+            .iter()
+            .flat_map(|range| (0..range.cols).map(move |col| (range.start + col, (range.block, range.from + col))))
+    }
+
     pub(super) fn resolve(&self, block: usize, value: usize) -> (usize, usize) {
         let ranges = self.0.get(block).expect("a circuit chain has no such block");
         let end = ranges.partition_point(|range| range.start <= value);
@@ -163,6 +170,53 @@ pub struct CircuitWire {
     pub from: usize,
     /// The value it supplies, among the values of the circuit of the block the wire comes in.
     pub to: usize,
+}
+
+/// Where a column of a block comes from in the statement of a chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColumnSource {
+    /// A column the verifier supplies. For a shared key or constant, this is its first use.
+    Binding {
+        /// Block that first supplies the column.
+        block: usize,
+        /// Value in that block.
+        value: usize,
+    },
+    /// A column of a committed operand.
+    Anchor {
+        /// Index in [`CircuitChain::anchors`], in chain order.
+        anchor: usize,
+        /// Column within that operand.
+        col: usize,
+    },
+    /// An earlier block supplies the source. The proof must establish the exact map, even
+    /// when a capture retains the destination.
+    Wire {
+        /// Source and destination of the connection.
+        wire: CircuitWire,
+        /// Coefficient map, including [`ColumnMap::Identity`] for an alias.
+        map: ColumnMap,
+    },
+    /// A private, sampled or internal value, or a computed output kept between blocks.
+    Witness,
+}
+
+/// One local value in [`CircuitChain::column_routes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ColumnRoute {
+    /// Index in the block's [`Circuit::values`].
+    pub value: usize,
+    /// How this block obtains the column.
+    pub source: ColumnSource,
+    /// Last block that takes this column through a wire. Excludes shared operand uses.
+    pub last_taken: Option<usize>,
+}
+
+/// Indices in local order. The statement retains the original wire order.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct BlockRoutes {
+    wires: Box<[usize]>,
+    anchors: Box<[usize]>,
 }
 
 /// A block's public randomness parameters.
@@ -355,8 +409,7 @@ pub struct CircuitChain {
     pub(super) feed_sources: FeedSources,
     /// The anchored shared operands, in anchor order.
     anchors: Vec<CircuitChainOperand>,
-    /// Per block, sorted public values supplied by wires or hidden by a later use.
-    hidden: Vec<Box<[usize]>>,
+    routes: Vec<BlockRoutes>,
     /// Per source block, the last use of each wired column.
     last: Vec<BTreeMap<usize, usize>>,
 }
@@ -604,20 +657,16 @@ impl CircuitChain {
                 anchors.push(operand.clone());
             }
         }
-        // Store only exceptions to public visibility, so a long chain does not need a full value table per
-        // occurrence of a circuit.
-        let hidden = blocks
+        // Keep one index per wire and anchored operand, without a value table per use of a circuit.
+        let routes = blocks
             .iter()
-            .zip(&last)
-            .map(|(block, outgoing)| {
-                let mut values: Vec<_> = block
-                    .incoming()
-                    .map(|(wire, _)| wire.to)
-                    .chain(outgoing.keys().copied().filter(|&v| !block.is_external(v)))
+            .map(|block| {
+                let mut wires: Box<[_]> = (0..block.wires.len()).collect();
+                wires.sort_unstable_by_key(|&i| block.wires[i].0.to);
+                let anchors = Self::named(&circuits[block.circuit], block)
+                    .filter_map(|(_, role, name)| shared[role][name].anchor)
                     .collect();
-                values.sort_unstable();
-                values.dedup();
-                values.into_boxed_slice()
+                BlockRoutes { wires, anchors }
             })
             .collect();
         Self {
@@ -628,7 +677,7 @@ impl CircuitChain {
             shared_origins,
             feed_sources: FeedSources(feed_sources.into()),
             anchors,
-            hidden,
+            routes,
             last,
         }
     }
@@ -648,10 +697,13 @@ impl CircuitChain {
 
     /// Per shared operand of the circuit of block `block`, in the order of its operands, its role as an index of
     /// [`Self::SHARED`] and the operand of the chain the block names for it.
-    fn named(&self, block: usize) -> impl Iterator<Item = (&CircuitOperand, usize, usize)> {
-        let names: [&[usize]; 3] = self.block(block).shared();
+    fn named<'a>(
+        circuit: &'a RingCircuit,
+        block: &'a CircuitChainBlock,
+    ) -> impl Iterator<Item = (&'a CircuitOperand, usize, usize)> {
+        let names = block.shared();
         let mut next: [usize; 3] = [0; 3];
-        self.circuit(block).operands().iter().filter_map(move |operand| {
+        circuit.operands().iter().filter_map(move |operand| {
             let role: usize = Self::SHARED.iter().position(|role| *role == operand.role)?;
             let name: usize = names[role][next[role]];
             next[role] += 1;
@@ -702,14 +754,58 @@ impl CircuitChain {
         self.circuit(block).quotient_with_widths(node, self.widths(block))
     }
 
-    /// Public columns held by the verifier, including shared operands.
-    pub(super) fn public_layouts(&self, block: usize) -> impl Iterator<Item = Option<CircuitValueLayout>> {
+    /// One route per value of `block` in local value order, without allocating. The wire order
+    /// of [`CircuitChainBlock::incoming`] still determines the encoding.
+    ///
+    /// A wire destination can itself supply a later block after a nonidentity map. For a captured
+    /// run, read the endpoints with [`CapturedChain::feed`](crate::CapturedChain::feed) at
+    /// `(wire.block, wire.from)` and `(block, wire.to)`. An identity destination aliases its source.
+    ///
+    /// # Panics
+    ///
+    /// If `block` is not a block of the chain.
+    pub fn column_routes(&self, block: usize) -> impl ExactSizeIterator<Item = ColumnRoute> + '_ {
         let values = self.circuit(block).values();
-        let mut hidden = self.hidden[block].iter().copied().peekable();
-        values.iter().enumerate().map(move |(v, value)| {
-            let wired = hidden.next_if_eq(&v).is_some();
-            (value.kind == CircuitValueKind::Public && !wired).then_some(value.layout)
+        let descriptor = &self.blocks[block];
+        let routes = &self.routes[block];
+        let mut incoming = routes.wires.iter().map(|&i| descriptor.wires[i]).peekable();
+        let mut outgoing = self.last[block].iter().peekable();
+        let mut external = descriptor.external.iter().copied().peekable();
+        let mut aliases = self.feed_sources.aliases(block).peekable();
+        values.iter().enumerate().map(move |(value, column)| {
+            let last_taken = outgoing.next_if(|&(&v, _)| v == value).map(|(_, &last)| last);
+            let exposed = external.next_if_eq(&value).is_some();
+            // Advance aliases even for identity wires and repeated anchors. Their statement source
+            // remains the wire or anchor, regardless of which column supplies the captured value.
+            let origin = aliases.next_if(|&(v, _)| v == value);
+            let source = if let Some((wire, map)) = incoming.next_if(|(wire, _)| wire.to == value) {
+                ColumnSource::Wire { wire, map }
+            } else {
+                match column.kind {
+                    CircuitValueKind::Anchored { anchor, col } => ColumnSource::Anchor {
+                        anchor: routes.anchors[anchor],
+                        col,
+                    },
+                    CircuitValueKind::Public if last_taken.is_none() || exposed => {
+                        let (block, value) = origin.map_or((block, value), |(_, first)| first);
+                        ColumnSource::Binding { block, value }
+                    }
+                    _ => ColumnSource::Witness,
+                }
+            };
+            ColumnRoute {
+                value,
+                source,
+                last_taken,
+            }
         })
+    }
+
+    pub(crate) fn incoming_wire(&self, block: usize, value: usize) -> Option<(CircuitWire, ColumnMap)> {
+        let wires = &self.blocks[block].wires;
+        let order = &self.routes[block].wires;
+        let index = order.binary_search_by_key(&value, |&i| wires[i].0.to).ok()?;
+        Some(wires[order[index]])
     }
 
     /// For each value in `block`, the source block and source value of its incoming wire, if any.
@@ -789,8 +885,8 @@ impl CircuitChain {
         &self.anchors
     }
 
-    fn anchor_indices(&self, block: usize) -> impl Iterator<Item = usize> + '_ {
-        self.named(block).filter_map(|(_, role, name)| self.shared[role][name].anchor)
+    pub(crate) fn anchor_indices(&self, block: usize) -> &[usize] {
+        &self.routes.get(block).expect("a circuit chain has no such block").anchors
     }
 
     /// Per anchor of the circuit of block `block`, the anchor of the chain it is.
@@ -799,7 +895,7 @@ impl CircuitChain {
     ///
     /// If `block` is not a block of the chain.
     pub fn block_anchors(&self, block: usize) -> Vec<usize> {
-        self.anchor_indices(block).collect()
+        self.anchor_indices(block).to_vec()
     }
 
     /// The anchor of the chain that commits to value `value` of block `block`, and its column there. `None` for a value
@@ -811,13 +907,7 @@ impl CircuitChain {
     /// If `block` is not a block of the chain or `value` is not a value of its circuit.
     pub fn anchored_column(&self, block: usize, value: usize) -> Option<(usize, usize)> {
         match self.circuit(block).values()[value].kind {
-            CircuitValueKind::Anchored { anchor, col } => {
-                let index = self
-                    .anchor_indices(block)
-                    .nth(anchor)
-                    .expect("a block names each anchored operand");
-                Some((index, col))
-            }
+            CircuitValueKind::Anchored { anchor, col } => Some((self.anchor_indices(block)[anchor], col)),
             _ => None,
         }
     }
@@ -834,39 +924,14 @@ impl CircuitChain {
     ///
     /// If `block` is not a block of the chain.
     pub fn shared_columns(&self, block: usize) -> Vec<Option<usize>> {
-        let mut columns = Vec::with_capacity(self.circuit(block).values().len());
-        self.fill_shared_columns(block, &mut columns);
-        columns
-    }
-
-    fn named_columns(&self, block: usize) -> impl Iterator<Item = (usize, SharedOrigin)> + '_ {
-        self.named(block).flat_map(|(operand, role, name)| {
-            let origin = self.shared_origins[role][name];
-            (0..operand.cols).map(move |col| {
-                (
-                    operand.start + col,
-                    SharedOrigin {
-                        slot: origin.slot + col,
-                        block: origin.block,
-                        value: origin.value + col,
-                    },
-                )
-            })
-        })
-    }
-
-    /// Shared values already given in earlier blocks, in increasing local value order.
-    pub(super) fn reused_columns(&self, block: usize) -> impl Iterator<Item = (usize, (usize, usize))> + '_ {
-        self.named_columns(block)
-            .filter_map(move |(value, origin)| (origin.block < block).then_some((value, (origin.block, origin.value))))
-    }
-
-    pub(super) fn fill_shared_columns(&self, block: usize, columns: &mut Vec<Option<usize>>) {
-        columns.clear();
-        columns.resize(self.circuit(block).values().len(), None);
-        for (value, origin) in self.named_columns(block) {
-            columns[value] = Some(origin.slot);
+        let mut columns = vec![None; self.circuit(block).values().len()];
+        for (operand, role, name) in Self::named(self.circuit(block), self.block(block)) {
+            let start = self.shared_origins[role][name].slot;
+            for col in 0..operand.cols {
+                columns[operand.start + col] = Some(start + col);
+            }
         }
+        columns
     }
 
     /// [`ProofKind::Encryption`] when the chain has a secret key, [`ProofKind::Circuit`] otherwise.
@@ -996,7 +1061,26 @@ mod tests {
         let bytes = chain.encoding();
         assert_eq!(&bytes[..8], b"VHECHAI4");
         assert_eq!(chain.encoding_len(), bytes.len());
-        assert_ne!(bytes, build([1, 0]).encoding());
+        let reversed = build([1, 0]);
+        assert_ne!(bytes, reversed.encoding());
+        // The encoded order differs, but both iterations visit the same local destinations.
+        assert!(chain.column_routes(1).eq(reversed.column_routes(1)));
+        for (value, route) in reversed.column_routes(1).enumerate() {
+            let wire = CircuitWire {
+                block: 0,
+                from: value,
+                to: value,
+            };
+            assert_eq!(route.value, value);
+            assert_eq!(
+                route.source,
+                ColumnSource::Wire {
+                    wire,
+                    map: ColumnMap::Identity
+                }
+            );
+            assert_eq!(reversed.incoming_wire(1, value), Some((wire, ColumnMap::Identity)));
+        }
         let words = |fields: &[u64]| fields.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
         let mut blocks = words(&[0, 0, 2, 0, 1, 0, 0, 0, 0]); // Both sources are external.
         blocks.extend(words(&[0, 2, 0]));
@@ -1215,7 +1299,7 @@ mod tests {
         let chain = CircuitChain::new(vec![c], blocks.to_vec());
         assert!(chain.live(0).is_empty());
         assert!(chain.live(1).is_empty());
-        assert_eq!(chain.reused_columns(2).collect::<Vec<_>>(), [(1, (0, 1)), (2, (0, 2))]);
+        assert_eq!(chain.feed_sources.aliases(2).collect::<Vec<_>>(), [(1, (0, 1)), (2, (0, 2))]);
         assert_eq!(chain.shared_columns(0), chain.shared_columns(2));
     }
 
@@ -1267,6 +1351,13 @@ mod tests {
         assert_eq!(chain.shared_columns(1), [None, Some(0), Some(3), None]);
         assert_eq!(chain.block_anchors(0), [1, 3, 0]);
         assert_eq!(chain.block_anchors(1), [0, 2]);
+        for block in 0..2 {
+            let routes = chain.column_routes(block).filter_map(|route| match route.source {
+                ColumnSource::Anchor { anchor, col } => Some((anchor, col)),
+                _ => None,
+            });
+            assert!(routes.eq(chain.block_anchors(block).into_iter().map(|anchor| (anchor, 0))));
+        }
         let anchored = |block: usize| -> Vec<Option<(usize, usize)>> {
             let values = 0..chain.circuit(block).values().len();
             values.map(|value| chain.anchored_column(block, value)).collect()
@@ -1519,7 +1610,7 @@ mod tests {
         assert_eq!(slots[0], [0, 1, 2, 3, 4].map(Some));
         assert_eq!(slots[1], [3, 4, 5, 0, 1].map(Some));
         assert_eq!(
-            chain.reused_columns(1).collect::<Vec<_>>(),
+            chain.feed_sources.aliases(1).collect::<Vec<_>>(),
             [(0, (0, 3)), (1, (0, 4)), (3, (0, 0)), (4, (0, 1))]
         );
         // The middle column is a local input between two repeated keys.
@@ -1527,6 +1618,10 @@ mod tests {
             [0, 1, 2, 3, 4].map(|value| chain.feed_sources.resolve(1, value)),
             [(0, 3), (0, 4), (1, 2), (0, 0), (0, 1)]
         );
+        for route in chain.column_routes(1) {
+            let (block, value) = chain.feed_sources.resolve(1, route.value);
+            assert_eq!(route.source, ColumnSource::Binding { block, value });
+        }
         // Key 0 of the chain is the second of the first block.
         let first_use = |role, index| chain.first_use(role, index);
         assert_eq!(first_use(CircuitOperandRole::Key, 0), Some((0, 3)));
@@ -1632,6 +1727,7 @@ mod tests {
         let chain = CircuitChain::new(vec![circuit(1)], vec![block(&[])]);
         let missing = "a circuit chain has no such block";
         assert_refusal(missing, || chain.circuit(1));
+        assert_refusal(missing, || chain.column_routes(1));
         assert_refusal(missing, || chain.block_anchors(1));
         assert_refusal(missing, || chain.live(1));
         assert_refusal(missing, || chain.shared_columns(1));

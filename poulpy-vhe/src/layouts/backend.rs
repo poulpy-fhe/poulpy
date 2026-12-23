@@ -2,7 +2,7 @@ use poulpy_hal::layouts::{Backend, BigWord, Data, Ring, VecZnx, VecZnxBig, ZnxWo
 
 use crate::{
     api::{ProofArenaAlloc, ProverNew, VerifierNew},
-    layouts::{CircuitChain, CircuitChainBlock, CircuitChainOperand, CircuitValue, CircuitValueKind, Digest, RingCircuit},
+    layouts::{CircuitChain, CircuitChainBlock, CircuitValue, CircuitValueKind, ColumnSource, Digest, RingCircuit},
 };
 
 /// A value that holds secrets and erases them on request.
@@ -346,12 +346,6 @@ pub struct ProverSession<'a, P: ProverBackend> {
     /// Per node of the block in progress, whether the session holds what its proof system asks of it, its
     /// accumulator or its carry, or waits for neither.
     summed: Vec<bool>,
-    /// Per value of the block in progress the blocks share, its index in `shared`, as
-    /// [`CircuitChain::shared_columns`] gives it.
-    slots: Vec<Option<usize>>,
-    /// Per column of the keys of the chain, then of its constants, then of its secrets, whether the session was
-    /// fed it.
-    shared: Vec<bool>,
     data: P::Session,
 }
 
@@ -384,7 +378,6 @@ impl<'a, P: ProverBackend> ProverSession<'a, P> {
 
         let mut guard = Guard(Some(data));
         assert_zero_knowledge::<P>(chain);
-        let columns = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
         let values = chain.circuits().iter().map(|c| c.values().len()).max().unwrap_or(0);
         let nodes = chain.circuits().iter().map(|c| c.nodes().len()).max().unwrap_or(0);
         let mut session = Self {
@@ -395,8 +388,6 @@ impl<'a, P: ProverBackend> ProverSession<'a, P> {
             fed: Vec::with_capacity(values),
             remaining: 0,
             summed: Vec::with_capacity(nodes),
-            slots: Vec::with_capacity(values),
-            shared: vec![false; columns(chain.keys()) + columns(chain.constants()) + columns(chain.secrets())],
             data: guard.0.take().expect("missing session state"),
         };
         session.begin();
@@ -409,7 +400,6 @@ impl<'a, P: ProverBackend> ProverSession<'a, P> {
     fn begin(&mut self) {
         self.fed.clear();
         self.summed.clear();
-        self.slots.clear();
         if self.block == self.chain.blocks().len() {
             return;
         }
@@ -420,13 +410,13 @@ impl<'a, P: ProverBackend> ProverSession<'a, P> {
                 .iter()
                 .map(|node| !P::ROUNDING.needs_witness() || !node.has_product()),
         );
-        self.chain.fill_shared_columns(self.block, &mut self.slots);
-        self.fed.extend(circuit.values().iter().zip(&self.slots).map(|(value, slot)| {
-            matches!(value.kind, CircuitValueKind::Anchored { .. }) || slot.is_some_and(|s| self.shared[s])
-        }));
-        for (wire, _) in self.chain.blocks()[self.block].incoming() {
-            self.fed[wire.to] = true;
-        }
+        // All earlier blocks have completed, including the first use of each repeated binding.
+        self.fed
+            .extend(self.chain.column_routes(self.block).map(|route| match route.source {
+                ColumnSource::Binding { block, .. } => block != self.block,
+                ColumnSource::Anchor { .. } | ColumnSource::Wire { .. } => true,
+                ColumnSource::Witness => false,
+            }));
         self.remaining = self.fed.iter().chain(&self.summed).filter(|held| !**held).count();
     }
 
@@ -703,9 +693,6 @@ impl<'a, P: ProverBackend> ProverSession<'a, P> {
             "a session is fed a column that is not at the layout of its value"
         );
         self.fed[value] = true;
-        if let Some(slot) = self.slots[value] {
-            self.shared[slot] = true;
-        }
         self.advance()
     }
 

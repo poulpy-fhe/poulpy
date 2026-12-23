@@ -20,6 +20,8 @@ Call `vhe_anchor_verify` once for each anchor to check its digest, the expected 
 
 `vhe_verify` checks the proof against those anchors. For each block the verifier reconstructs the assignment from the bindings, anchors, earlier blocks and proof, then evaluates the circuit using the ring operations and coefficient rounding of `poulpy-cpu-oracle`.
 
+The prover and verifier both use [column routes](../../poulpy-vhe/docs/vhe-contracts.md#column-routes) to select witnesses in local order. Each public key or constant contributes to the digest of supplied columns at its first use. The verifier retains a wire source until it has built the assignment of the last block that reads it.
+
 The proof must agree with the session's openings and feeds. Public inputs must meet their digit bounds, and sampled values must match the draws from their seeds under the circuit's PRNG. For a block with coins, the verifier also checks the tag, the sequence of sample seeds and the masks drawn from the tag.
 
 A block can be of either ring. The verifier computes the destination of each wire from the checked source, by the coefficient map of the wire, and rejects a source whose exact image does not fit a word.

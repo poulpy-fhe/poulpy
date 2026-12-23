@@ -834,6 +834,25 @@ Call `oep::vhe_prove_chain_preflight` before reading witnesses, drawing randomne
 An identity wire resolves to its source. A mapped destination has its own saved value and the proof must establish its map.
 `CapturedChain::try_for_each_block` visits blocks in order and drops each owned trace after its visit.
 
+Use [column routes](../../poulpy-vhe/docs/vhe-contracts.md#column-routes) to inspect a block in local value order.
+For example, a backend can locate and read both ends of a connection before processing any block.
+
+```rust
+use poulpy_vhe::ColumnSource;
+
+for block in 0..capture.chain().blocks().len() {
+    for route in capture.chain().column_routes(block) {
+        if let ColumnSource::Wire { wire, map } = route.source {
+            let source = capture.feed(wire.block, wire.from);
+            let destination = capture.feed(block, route.value);
+            // Check both views against their layouts before using them to prove the map.
+        }
+    }
+}
+```
+
+For a pass over only the connections in statement order, use `chain.blocks()[block].incoming()`.
+
 At session opening, drain initial blocks with no pending inputs. For each feed, check the module and
 storage before accepting the input. Use the block number passed to each callback. Acceptance can
 advance the session before the backend records the final column.

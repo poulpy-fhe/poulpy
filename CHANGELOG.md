@@ -220,6 +220,7 @@
 
 ### `poulpy-vhe`
 
+- `CircuitChain::column_routes` visits a block's columns in local value order without allocating. Each route identifies the binding, anchor, wire and map, or witness that supplies it, along with its last reader through a wire. Bindings, sessions and the transparent oracle share these routing decisions.
 - `ChainReplayPlan::try_run`, `Trace::try_run`, `Trace::try_replay` and `Trace::try_run_plan` preserve the computation's error and leave the traces unfinished until a successful refill.
 - `VHEProveChain` proves a completed `CapturedChain` from borrowed or owned traces. Proof backends can opt into the session-based default or read wire endpoints across blocks before proving the first block. Chains with coins still use an open session.
 - **Breaking:** Handle `ColumnEvent::Secret(dist)` in exhaustive matches on `ColumnEvent`. Capture retains a sampled anchored column for commitment. Replay plans check that all draws for one anchor agree on a valid distribution. `TernaryProb` fills still report `ColumnEvent::Ternary`.

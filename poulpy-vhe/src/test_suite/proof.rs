@@ -1857,6 +1857,7 @@ pub fn test_vhe_session_feed_wired_blocks<P: VHETestProver<BE, Rg>, BE: TestBack
 ///
 /// A verifier given another output for the third block refuses it, and so is a proof whose third block was computed
 /// on another plaintext than the output of the first block, or on another input than the output of the second.
+/// With both inputs grouped into one operand, the verifier also checks an explicitly exposed intermediate.
 pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     base2k: usize,
@@ -1864,6 +1865,8 @@ pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
 ) where
     Module<BE>: VHETestModule<BE, Rg>,
 {
+    use crate::layouts::ColumnSource::{Binding, Wire, Witness};
+
     let (prover, verifier) = (Prover::<P>::new(params), Verifier::<P>::new(params));
     let chain: CircuitChain = evaluation_graph::<Rg>(module.n(), base2k);
     let circuit = chain.circuit(0).typed::<Rg>().expect("a chain of one ring");
@@ -1880,8 +1883,8 @@ pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         (vec![(0, g)], vec![(0, g), (1, g)], Vec::new())
     );
 
-    let first: Assignment<BE, Rg> = evaluation_values(module, base2k, [4; 32]);
-    let second: Assignment<BE, Rg> = evaluation_values_after(module, base2k, &first, [5; 32]);
+    let mut first: Assignment<BE, Rg> = evaluation_values(module, base2k, [4; 32]);
+    let mut second: Assignment<BE, Rg> = evaluation_values_after(module, base2k, &first, [5; 32]);
     let mut third: Assignment<BE, Rg> = evaluation_values_from(module, base2k, &second, &first, &first);
 
     let mut arena: ProofArena<P> = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &chain));
@@ -1933,6 +1936,45 @@ pub fn test_vhe_session_feed_graph<P: VHETestProver<BE, Rg>, BE: TestBackend<Rg>
         let forged: Proof = prove(module, &prover, &circuits, &chain, &[&first, &second, &unwired], &[], &[]);
         assert_eq!(verdict(&forged, [&first, &second, &unwired]), Err(VHEError::Rejected));
     }
+
+    // Group a and b into one input and expose the first block's output. Only a is wired in the second block.
+    let mut operands = circuit.operands().to_vec();
+    operands.splice(..2, [operand(Input, a, 2)]);
+    let grouped = Circuit::<Rg>::new(circuit.values().to_vec(), operands, circuit.nodes().to_vec());
+    let mut blocks = chain.blocks().to_vec();
+    blocks[0] = blocks[0].clone().external_inputs(vec![g]);
+    let exposed = CircuitChain::new(vec![grouped], blocks);
+    let route = |block, value| {
+        let route = exposed.column_routes(block).nth(value).unwrap();
+        assert_eq!(route.value, value);
+        route
+    };
+    let (wire, map) = chain.blocks()[1].incoming().next().unwrap();
+    assert_eq!(route(1, a).source, Wire { wire, map });
+    assert_eq!(route(1, b).source, Binding { block: 1, value: b });
+    assert_eq!(route(0, g).source, Binding { block: 0, value: g });
+    assert_eq!(route(1, g).source, Witness);
+    for block in 0..2 {
+        assert_eq!(route(block, g).last_taken, Some(2));
+    }
+    for block in 0..3 {
+        assert_eq!(route(block, u).source, Binding { block: 0, value: u });
+    }
+
+    let pc = prover.vhe_prover_circuit_prepare(exposed.circuit(0));
+    let vc = verifier.vhe_verifier_circuit_prepare(exposed.circuit(0));
+    let proof = prove(module, &prover, &[&pc], &exposed, &[&first, &second, &third], &[], &[]);
+    let verdict = |first: &Assignment<BE, Rg>, second: &Assignment<BE, Rg>| {
+        let held = bindings::<BE, Rg>(module, &exposed, &[first, second, &third]);
+        verify::<P, BE, Rg>(module, &verifier, &[&vc], &held, &[], &proof)
+    };
+    assert_eq!(verdict(&first, &second), Ok(()));
+    // Both the unwired half of the input and the exposed source must match their bindings.
+    nudge::<BE, Rg>(&mut second[b], SIZE - 1, 1);
+    assert_eq!(verdict(&first, &second), Err(VHEError::Rejected));
+    nudge::<BE, Rg>(&mut second[b], SIZE - 1, -1);
+    nudge::<BE, Rg>(&mut first[g], SIZE - 1, 1);
+    assert_eq!(verdict(&first, &second), Err(VHEError::Rejected));
 }
 
 /// The accumulators of a block: a session waits for one per node that rounds a product when its proof system asks for

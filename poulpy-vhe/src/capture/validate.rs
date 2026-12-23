@@ -626,7 +626,7 @@ impl ChainReplayPlan {
             }
             .unwrap_or_else(|e| panic_any(e.message));
             if !local.is_empty() {
-                let anchors = chain.block_anchors(i);
+                let anchors = chain.anchor_indices(i);
                 for (anchor, dist) in local {
                     record_secret(&mut secrets, anchors[anchor], dist).unwrap_or_else(|message| panic_any(message));
                 }
@@ -658,10 +658,9 @@ impl ChainReplayPlan {
                 assert!(
                     event.kind == ColumnEvent::MapOutput(map)
                         && destinations.insert((block, v))
-                        && chain.blocks()[block].incoming().any(|(wire, m)| {
+                        && chain.incoming_wire(block, v).is_some_and(|(wire, m)| {
                             let l = chain.circuit(wire.block).values()[wire.from].layout;
-                            wire.to == v
-                                && wire.block == source
+                            wire.block == source
                                 && m == map
                                 && l.n == input.n
                                 && l.size == input.size

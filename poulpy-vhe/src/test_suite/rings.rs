@@ -32,8 +32,8 @@ use crate::{
     error::{Result, VHEError},
     layouts::{
         Anchor, ByRing, CapturedChain, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole,
-        CircuitOutput, CircuitProof, CircuitValueKind, CircuitValueLayout, CircuitWire, Opening, Proof, ProofArena, Prover,
-        ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Rounding, Trace, Verifier,
+        CircuitOutput, CircuitProof, CircuitValueKind, CircuitValueLayout, CircuitWire, ColumnRoute, ColumnSource, Opening,
+        Proof, ProofArena, Prover, ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Rounding, Trace, Verifier,
     },
     oep::VHEProveChainImpl,
 };
@@ -304,6 +304,31 @@ where
         verifier: Verifier::new(params),
     };
     let chain = chain(module.n(), base2k);
+    // Both columns of block 1 fan out. Its mapped input remains a source in its own right.
+    let wire = |block, from, map| ColumnSource::Wire {
+        wire: CircuitWire { block, from, to: X },
+        map,
+    };
+    assert!(chain.column_routes(1).eq([
+        ColumnRoute {
+            value: X,
+            source: wire(0, Y, ColumnMap::RelativeTrace),
+            last_taken: Some(6),
+        },
+        ColumnRoute {
+            value: Y,
+            source: ColumnSource::Witness,
+            last_taken: Some(4),
+        },
+    ]));
+    for (block, from, map) in [
+        (2, Y, ColumnMap::EmbedCI),
+        (4, Y, ColumnMap::SwitchDegree),
+        (5, X, ColumnMap::EmbedCI),
+        (6, X, ColumnMap::Identity),
+    ] {
+        assert_eq!(chain.column_routes(block).next().unwrap().source, wire(1, from, map));
+    }
     let blocks = run(module, &chain, None);
     let proof = parties.prove(&chain, |session| {
         for values in &blocks {

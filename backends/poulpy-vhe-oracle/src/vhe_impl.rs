@@ -18,13 +18,12 @@ use poulpy_hal::{
     wipe_bytes,
 };
 use poulpy_vhe::{
-    capture::ColumnMap,
     error::{Result, VHEError},
     layouts::{
-        Anchor, AnchorLaw, ByRing, ChainBindings, Circuit, CircuitChain, CircuitChainOperand, CircuitOperandRole, CircuitProof,
-        CircuitValue, CircuitValueKind, CircuitValueLayout, Claim, Digest, Opening, Proof, ProofArena, ProofKind, Prover,
-        ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Rounding, Verifier, VerifierCircuitPrepared,
-        Wipe,
+        Anchor, AnchorLaw, ByRing, ChainBindings, Circuit, CircuitChain, CircuitOperandRole, CircuitProof, CircuitValue,
+        CircuitValueKind, CircuitValueLayout, Claim, ColumnRoute, ColumnSource, Digest, Opening, Proof, ProofArena, ProofKind,
+        Prover, ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Rounding, Verifier,
+        VerifierCircuitPrepared, Wipe,
     },
     oep::{
         VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHEOpeningTransferImpl, VHEProveChainImpl,
@@ -241,24 +240,9 @@ fn session_coins(
     Some(coins(&state.chain, block, anchors, &state.keys[anchor].0, private, res_seed))
 }
 
-/// Per value of block `block` of `chain`, whether it travels in the proof: the verifier has neither it nor an
-/// anchor to it, and no wire brings it from a block before.
-fn in_payload(chain: &CircuitChain, block: usize, last: &[Option<usize>]) -> Vec<bool> {
-    let wired_in = chain.wired_in(block);
-    chain
-        .circuit(block)
-        .values()
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            let hidden = matches!(
-                value.kind,
-                CircuitValueKind::Private { .. } | CircuitValueKind::Sampled { .. } | CircuitValueKind::Internal
-            );
-            // Only public columns can be wired. The destination of a mapped wire can itself start one.
-            hidden || (last[index].is_some() && wired_in[index].is_none() && !chain.blocks()[block].is_external(index))
-        })
-        .collect()
+/// A session receives each verifier-held column at its first use, including a shared key or constant.
+fn supplied_by_verifier(block: usize, source: ColumnSource) -> bool {
+    matches!(source, ColumnSource::Binding { block: first, .. } if first == block)
 }
 
 /// The digest of an anchor to columns of `layouts`, each of `law`, whose distribution has a wire form.
@@ -910,13 +894,14 @@ fn verify_payload<BE: Backend<ZnxWord = i64>, W: OracleRounding>(
     let (bound, mut payload): (&[u8], &[u8]) = payload.split_at_checked(32 * blocks).ok_or(VHEError::Malformed)?;
     // The values, then the accumulators or the carries, each of a size the chain fixes.
     let layouts = (0..blocks).flat_map(|block| {
-        let values = chain
-            .circuit(block)
-            .values()
-            .iter()
-            .zip(in_payload(chain, block, &chain.last_taken(block)));
-        let sampled = |kind| matches!(kind, CircuitValueKind::Sampled { .. });
-        values.filter_map(move |(value, in_payload)| in_payload.then_some((value.layout, sampled(value.kind))))
+        let values = chain.circuit(block).values();
+        chain
+            .column_routes(block)
+            .filter(|route| matches!(route.source, ColumnSource::Witness))
+            .map(move |route| {
+                let CircuitValue { layout, kind } = values[route.value];
+                (layout, matches!(kind, CircuitValueKind::Sampled { .. }))
+            })
     });
     let mut proven = values_from_bytes(&mut payload, layouts)
         .ok_or(VHEError::Malformed)?
@@ -940,9 +925,6 @@ fn verify_payload<BE: Backend<ZnxWord = i64>, W: OracleRounding>(
     // The two ends of a wire can be of any degree of the chain, so its map runs on the widest module.
     let widest = circuits.iter().map(|circuit| circuit.data()).max_by_key(|module| module.n());
     let widest: &Module<Arith> = widest.expect("a chain has a circuit");
-    // A session is fed a column of a key or of a constant by the first block that names it.
-    let shared = |operands: &[CircuitChainOperand]| operands.iter().map(|operand| operand.layouts.len()).sum::<usize>();
-    let mut fed: Vec<bool> = vec![false; shared(chain.keys()) + shared(chain.constants()) + shared(chain.secrets())];
     // Keep a column only until the last block reading it has built its assignment.
     let mut wired: HashMap<(usize, usize), (usize, Column)> = HashMap::new();
     // The header check found one tag per block with coins.
@@ -950,71 +932,56 @@ fn verify_payload<BE: Backend<ZnxWord = i64>, W: OracleRounding>(
     for block in 0..blocks {
         let circuit = chain.circuit(block);
         let module: &Module<Arith> = circuits[chain.blocks()[block].circuit].data();
-        let last = chain.last_taken(block);
-        let (wired_in, in_payload, slots) = (
-            chain.wired_in(block),
-            in_payload(chain, block, &last),
-            chain.shared_columns(block),
-        );
-        let mut maps = vec![ColumnMap::Identity; circuit.values().len()];
-        for (wire, map) in chain.blocks()[block].incoming() {
-            maps[wire.to] = map;
-        }
-        let block_anchors: Vec<usize> = chain.block_anchors(block);
-        let value = |index: usize| -> Result<Read> {
-            let CircuitValue { layout, kind } = circuit.values()[index];
-            if let Some(source) = wired_in[index] {
-                let ring = chain.circuit(source.0).ring();
-                return Ok((mapped(widest, &wired[&source].1, ring, maps[index], layout)?, None));
+        let value = |route: ColumnRoute| -> Result<Read> {
+            match route.source {
+                ColumnSource::Binding { block, value } => {
+                    let held = bindings.feed(block, value).expect("the verifier holds every binding");
+                    Ok((held_column::<BE>(held), None))
+                }
+                ColumnSource::Anchor { anchor, col } => Ok(anchored[anchor][col].clone()),
+                ColumnSource::Wire { wire, map } => {
+                    let source = &wired[&(wire.block, wire.from)].1;
+                    let ring = chain.circuit(wire.block).ring();
+                    let layout = circuit.values()[route.value].layout;
+                    Ok((mapped(widest, source, ring, map, layout)?, None))
+                }
+                ColumnSource::Witness => Ok(proven.next().expect("one value per value in the proof")),
             }
-            if let CircuitValueKind::Anchored { anchor, col } = kind {
-                return Ok(anchored[block_anchors[anchor]][col].clone());
-            }
-            if in_payload[index] {
-                return Ok(proven.next().expect("one value per value in the proof"));
-            }
-            let held = bindings.feed(block, index).expect("the verifier holds every other value");
-            Ok((held_column::<BE>(held), None))
         };
         let (assignment, seeds): (Vec<Column>, Vec<Option<Seed>>) =
-            (0..circuit.values().len()).map(value).collect::<Result<_>>()?;
-        for source in wired_in.iter().flatten() {
-            if wired.get(source).is_some_and(|(reader, _)| *reader == block) {
-                wired.remove(source);
+            chain.column_routes(block).map(value).collect::<Result<_>>()?;
+        for (wire, _) in chain.blocks()[block].incoming() {
+            let source = (wire.block, wire.from);
+            if wired.get(&source).is_some_and(|(reader, _)| *reader == block) {
+                wired.remove(&source);
             }
         }
 
         // A public input holds digits. The nodes check what they write, a wire brings the image of a column its
         // source block checked, and a constant may hold any word.
-        let mut bounded: Vec<bool> = circuit.written().iter().map(|written| !written).collect();
+        let mut exempt = circuit.written();
         for operand in circuit.operands() {
             if operand.role == CircuitOperandRole::Constant {
-                bounded[operand.start..operand.start + operand.cols].fill(false);
+                exempt[operand.start..operand.start + operand.cols].fill(true);
             }
         }
-        let holds_digits = |(index, column): (usize, &Column)| {
-            let value = circuit.values()[index];
+        let holds_digits = |(route, column): (ColumnRoute, &Column)| {
+            let value = circuit.values()[route.value];
             let half: u64 = 1 << (value.layout.base2k - 1);
-            !bounded[index]
+            exempt[route.value]
                 || value.kind != CircuitValueKind::Public
-                || wired_in[index].is_some()
+                || matches!(route.source, ColumnSource::Wire { .. })
                 || (0..column.size()).all(|j| column.at(0, j).iter().all(|word| word.unsigned_abs() <= half))
         };
-        if !assignment.iter().enumerate().all(holds_digits) {
+        if !chain.column_routes(block).zip(&assignment).all(holds_digits) {
             return Err(VHEError::Rejected);
         }
 
         // The values the verifier supplied are those the session was fed.
-        let supplied = assignment
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| {
-                wired_in[*index].is_none()
-                    && !in_payload[*index]
-                    && !matches!(circuit.values()[*index].kind, CircuitValueKind::Anchored { .. })
-                    && slots[*index].is_none_or(|slot| !mem::replace(&mut fed[slot], true))
-            })
-            .flat_map(|(_, column)| column_bytes(column));
+        let supplied = chain
+            .column_routes(block)
+            .filter(|route| supplied_by_verifier(block, route.source))
+            .flat_map(|route| column_bytes(&assignment[route.value]));
         if digest(Domain::Supplied, supplied).as_bytes().as_slice() != &bound[32 * block..32 * (block + 1)] {
             return Err(VHEError::Rejected);
         }
@@ -1045,9 +1012,9 @@ fn verify_payload<BE: Backend<ZnxWord = i64>, W: OracleRounding>(
             }
         }
 
-        for (value, (column, reader)) in assignment.into_iter().zip(last).enumerate() {
-            if let Some(reader) = reader {
-                wired.insert((block, value), (reader, column));
+        for (route, column) in chain.column_routes(block).zip(assignment) {
+            if let Some(reader) = route.last_taken {
+                wired.insert((block, route.value), (reader, column));
             }
         }
     }
@@ -1094,17 +1061,16 @@ fn complete_block<W: OracleRounding>(session: &mut ProverSession<'_, VHEOracle<W
         ..
     } = state;
     sums.extend(summed.drain(..).filter(|words| !words.0.is_empty()));
-    let private = in_payload(chain, block, &chain.last_taken(block));
     let supplied = fed
         .iter()
-        .zip(&private)
-        .filter(|(_, included)| !**included)
+        .zip(chain.column_routes(block))
+        .filter(|(_, route)| supplied_by_verifier(block, route.source))
         .flat_map(|(words, _)| words.0.iter().copied());
     bound.0.extend_from_slice(digest(Domain::Supplied, supplied).as_bytes());
     payload.extend(
         fed.drain(..)
-            .zip(private)
-            .filter_map(|(words, included)| included.then_some(words)),
+            .zip(chain.column_routes(block))
+            .filter_map(|(words, route)| matches!(route.source, ColumnSource::Witness).then_some(words)),
     );
 }
 
