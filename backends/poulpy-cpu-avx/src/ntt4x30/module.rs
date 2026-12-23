@@ -24,7 +24,7 @@ use poulpy_hal::{
 
 use super::{
     NTT4x30Avx,
-    packed::{DEGREES, PackedTable},
+    packed::{MIN_DEGREE as PACKED_MIN_DEGREE, PackedTable},
 };
 
 /// Opaque handle for the [`NTT4x30Avx`](super::NTT4x30Avx) backend.
@@ -37,8 +37,8 @@ use super::{
 #[repr(C)]
 pub struct NTT4x30AvxHandle {
     split: SplitTables,
-    /// The packed transform's tables, by degree of [`DEGREES`] then ring, standard first, built on first use.
-    packed: [OnceLock<PackedTable>; 4],
+    /// The packed transform's tables of the module's degree, standard ring first, built on first use.
+    packed: [OnceLock<PackedTable>; 2],
     meta_bbc: BbcMeta<Primes30>,
     meta_bbb: BbbMeta<Primes30>,
     table_cache: ::poulpy_cpu_portable::table_cache::ModuleTableCache,
@@ -236,14 +236,16 @@ unsafe impl ::poulpy_cpu_portable::table_cache::ModuleTableCacheProvider for NTT
     }
 }
 
-/// The packed transform's tables of `module` at degree `n` on ring `R`, built on first use; `None` at the degrees the
-/// packed transform does not take.
+/// The packed transform's tables of `module` on ring `R`, built on first use, which serve degree `n`; `None` at the
+/// degrees the packed transform does not take.
 pub(crate) fn packed_table<R: Ring>(module: &Module<NTT4x30Avx>, n: usize) -> Option<&PackedTable> {
-    let degree = DEGREES.iter().position(|&d| d == n)?;
+    if !(n.is_power_of_two() && PACKED_MIN_DEGREE <= n && n <= module.n()) {
+        return None;
+    }
     let ci = TypeId::of::<R>() == TypeId::of::<ConjugateInvariant>();
     // SAFETY: `ptr()` points to the handle `create_ntt_handle` built, which lives as long as `module`.
     let handle = unsafe { &*module.ptr() };
-    Some(handle.packed[2 * degree + ci as usize].get_or_init(|| PackedTable::new(n, ci)))
+    Some(handle.packed[ci as usize].get_or_init(|| PackedTable::new(module.n(), ci)))
 }
 
 /// The split transform's tables of `module`, built with it.

@@ -79,7 +79,7 @@ pub(crate) unsafe fn unpack_limb_q120(n: usize, dst: &mut [u64], src: &[u32]) {
 pub(crate) fn dft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u32], src: Option<&[i64]>) {
     match src {
         Some(src) => match super::packed_table::<R>(module, n) {
-            Some(table) if src.len() == n => packed::forward(table, src, dst),
+            Some(table) if src.len() == n => packed::forward(table, n, src, dst),
             _ => fused::dft_limb::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src),
         },
         None => dst.fill(0),
@@ -89,7 +89,7 @@ pub(crate) fn dft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut
 /// [`dft_limb`] of a source, with the split transform's `4 * n` words of scratch in `tmp`.
 pub(crate) fn dft_limb_with<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [u32], src: &[i64], tmp: &mut [u64]) {
     match super::packed_table::<R>(module, n) {
-        Some(table) if src.len() == n => packed::forward(table, src, dst),
+        Some(table) if src.len() == n => packed::forward(table, n, src, dst),
         _ => fused::dft_limb_with::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src, tmp),
     }
 }
@@ -98,8 +98,8 @@ pub(crate) fn dft_limb_with<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst:
 pub(crate) fn idft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mut [i128], src: &[u32], tmp: &mut [u64]) {
     match super::packed_table::<R>(module, n) {
         Some(table) => {
-            packed::inverse(table, src, tmp);
-            packed::reconstruct(table, tmp, dst);
+            packed::inverse(table, n, src, tmp);
+            packed::reconstruct(table, n, tmp, dst);
         }
         None => fused::idft_limb::<NTT4x30Avx, R>(super::split_tables(module), n, dst, src, tmp),
     }
@@ -109,8 +109,8 @@ pub(crate) fn idft_limb<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, dst: &mu
 pub(crate) fn idft_limb_compact<R: Ring>(module: &Module<NTT4x30Avx>, n: usize, slot: &mut [u32], tmp: &mut [u64]) {
     match super::packed_table::<R>(module, n) {
         Some(table) => {
-            packed::inverse(table, slot, tmp);
-            packed::reconstruct(table, tmp, cast_slice_mut(slot));
+            packed::inverse(table, n, slot, tmp);
+            packed::reconstruct(table, n, tmp, cast_slice_mut(slot));
         }
         None => fused::idft_limb_compact::<NTT4x30Avx, R>(super::split_tables(module), n, slot, tmp),
     }
