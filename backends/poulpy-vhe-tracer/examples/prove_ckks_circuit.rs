@@ -204,7 +204,7 @@ fn derive_statement() -> CKKSResult<TracedChain> {
     let tracer = Module::<Tracer>::new(N as u64);
     let a = tracer.declare_ckks_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
     let b = tracer.declare_ckks_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
-    let key = tracer.declare_ci_trace_key(Holder::Anchored, &trace_key_layout());
+    let key = tracer.declare_evaluation_key(Holder::Anchored, &trace_key_layout());
     let res = circuit(&tracer, &a, &b, &prepare_key(&tracer, &key))?;
     Ok(tracer.end_chain(&[Output::glwe(&res)]))
 }

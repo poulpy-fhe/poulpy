@@ -4,7 +4,7 @@ use super::*;
 use crate::CoreTracing;
 use poulpy_core::layouts::{
     GGLWEToBackendMut, GLWEAutomorphismKey, GLWECIEmbedKeyAlloc, GLWECITraceKeyAlloc, GLWEInfos, GLWESwitchingKeyDegreesMut,
-    GLWETensorKey, GLWEToBackendMut, LWEInfos, SetGaloisElement,
+    GLWETensorKey, GLWEToBackendMut, GLWEToLWEKeyAlloc, LWEInfos, LWESwitchingKeyAlloc, LWEToGLWEKeyAlloc, SetGaloisElement,
 };
 
 const RADIX: usize = 8;
@@ -164,12 +164,24 @@ fn test_operands_are_declared_from_their_layouts() {
     let mut trace = t.glwe_ci_trace_key_alloc_from_infos(&gglwe(1));
     degrees(&mut trace);
     t.declare_gglwe(Key, public, &mut trace);
+    let mut lwe = t.lwe_switching_key_alloc_from_infos(&gglwe(1));
+    degrees(&mut lwe);
+    t.declare_gglwe(Key, public, &mut lwe);
+    let mut lwe_to_glwe = t.lwe_to_glwe_key_alloc_from_infos(&gglwe(1));
+    degrees(&mut lwe_to_glwe);
+    t.declare_gglwe(Key, public, &mut lwe_to_glwe);
+    let mut glwe_to_lwe = t.glwe_to_lwe_key_alloc_from_infos(&gglwe(1));
+    degrees(&mut glwe_to_lwe);
+    t.declare_gglwe(Key, public, &mut glwe_to_lwe);
+    let mut plain: GGLWE<Buf, i64, ConjugateInvariant> = t.gglwe_alloc_from_infos(&gglwe(2));
+    t.declare_gglwe(Key, public, &mut plain);
     let by_hand = t.end_chain(&[]);
 
     macro_rules! same {
         ($trait:ident, $declared:expr, $by_hand:ident) => {{
             let mut declared = $declared;
-            for operand in [&mut declared, &mut $by_hand] {
+            // The array gives the declared operand the type of the other.
+            for operand in [&mut $by_hand, &mut declared] {
                 forget_run($trait::<Tracer, _>::to_backend_mut(operand).data_mut().raw_mut());
             }
             assert!(declared == $by_hand, stringify!($by_hand));
@@ -179,19 +191,19 @@ fn test_operands_are_declared_from_their_layouts() {
     assert!(declared.is_canonical());
     same!(GLWEToBackendMut, declared, ciphertext);
     let anchored = Holder::Anchored;
-    same!(
-        GGLWEToBackendMut,
-        t.declare_switching_key::<Rg, _>(anchored, &gglwe(2)),
-        switching
-    );
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(anchored, &gglwe(2)), switching);
     same!(
         GGLWEToBackendMut,
         t.declare_automorphism_key::<Rg, _>(public, P, &gglwe(1)),
         automorphism
     );
-    same!(GGLWEToBackendMut, t.declare_tensor_key::<Rg, _>(public, &gglwe(1)), tensor);
-    same!(GGLWEToBackendMut, t.declare_ci_embed_key(public, &gglwe(1)), embed);
-    same!(GGLWEToBackendMut, t.declare_ci_trace_key(public, &gglwe(1)), trace);
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), tensor);
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), embed);
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), trace);
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), lwe);
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), lwe_to_glwe);
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), glwe_to_lwe);
+    same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(2)), plain);
     let traced = t.end_chain(&[]);
     assert_eq!(traced.operands, by_hand.operands);
     assert_eq!(traced.locations, by_hand.locations);

@@ -10,7 +10,7 @@ use poulpy_core::{
     GetDistributionMut,
     api::{GGLWEPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling},
     layouts::{
-        GGLWE, GGLWEAlloc, GGLWEInfos, GGLWELayout, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWELayout,
+        GGLWE, GGLWEInfos, GGLWELayout, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWELayout,
         GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecret, GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKey,
         GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWETensorKey, GLWETensorKeyAlloc, TorusPrecision,
         prepared::{GGLWEPrepared, GLWESecretPrepared},
@@ -349,9 +349,8 @@ pub(crate) fn traced_key_switch(
     let view: GGLWELayout = key_infos.gglwe_layout().at_k_digit(*read).unwrap();
     module.begin();
     let a = module.declare_ciphertext::<Rg, _>(CircuitOperandRole::Input, Holder::Public, a_infos);
-    let mut key: GGLWE<AlignedBuf, i64, Rg> = module.gglwe_alloc_from_infos(key_infos);
     let holder: Holder = if *key_anchored { Holder::Anchored } else { Holder::Public };
-    module.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
+    let key: GGLWE<AlignedBuf, i64, Rg> = module.declare_evaluation_key(holder, key_infos);
     let mut key_prepared: GGLWEPrepared<AlignedBuf, Tracer, Rg> = module.gglwe_prepared_alloc_from_infos(key_infos);
     let mut scratch: ScratchOwned<Tracer> =
         ScratchOwned::alloc(GGLWEPreparedFactory::<Tracer, Rg>::gglwe_prepare_tmp_bytes(module, key_infos));

@@ -820,7 +820,7 @@ Enable `enable-core` for core operations, `enable-ckks` for CKKS evaluation and 
 Both scheme features include `enable-core`. Use `end_chain` for computations with coefficient maps between rings.
 It returns a `CircuitChain`, a `ChainReplayPlan` and the operand locations in each block.
 Its methods write the ciphertexts, the keys and the encoded constants of the verifier into the `ChainBindings`: see [verifier bindings](../../backends/poulpy-vhe-tracer/README.md#verifier-bindings).
-The tracer declares a ciphertext or a key from its layout and returns the placeholder the computation reads, for example `declare_ciphertext` or `declare_switching_key`: see [a run](../../backends/poulpy-vhe-tracer/README.md#a-run).
+The tracer declares a ciphertext or a key from its layout and returns the placeholder the computation reads, with `declare_ciphertext` or `declare_evaluation_key`: see [a run](../../backends/poulpy-vhe-tracer/README.md#a-run).
 For a CKKS bootstrap, `declare_bootstrapping_keys` declares the whole key set and `bind_bootstrapping_keys` binds it.
 The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
 See [tracer limits](../../backends/poulpy-vhe-tracer/README.md#limits) before choosing a computation.

@@ -76,7 +76,7 @@ fn trace() -> (Circuit<Standard>, ReplayPlan) {
     let tracer = Module::<Tracer>::new(N as u64);
     tracer.begin();
     let input = tracer.declare_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
-    let key = tracer.declare_switching_key(Holder::Public, &key_layout());
+    let key = tracer.declare_evaluation_key(Holder::Public, &key_layout());
     let output = key_switch(&tracer, &input, &key);
     let (traced, plan) = tracer.end_with_replay(&[Output::glwe(&output)]);
     (traced.circuit, plan)
