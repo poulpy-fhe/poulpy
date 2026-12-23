@@ -809,6 +809,8 @@ The [key switch example](../../backends/poulpy-vhe-tracer/examples/trace_key_swi
 cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
 ```
 
+The [end-to-end example](../../backends/poulpy-vhe-tracer/examples/prove_ckks_circuit.rs) continues to a proof: a client encrypts, a server computes and proves, and the client verifies and decrypts.
+
 Enable `enable-core` for core operations, `enable-ckks` for CKKS evaluation and secret-key encryption, or `enable-bin-fhe` for blind rotation.
 Both scheme features include `enable-core`. Use `end_chain` for computations with coefficient maps between rings.
 It returns a `CircuitChain`, a `ChainReplayPlan` and the operand locations in each block.

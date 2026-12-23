@@ -40,3 +40,9 @@ name = "trace_key_switch"
 required-features = ["enable-core"]
 # Runs the example under `cargo test`.
 test = true
+
+[[example]]
+name = "prove_ckks_circuit"
+required-features = ["enable-ckks"]
+# Runs the example under `cargo test`.
+test = true

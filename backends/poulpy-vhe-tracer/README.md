@@ -50,6 +50,14 @@ The third argument to `prepare` lists manually supplied intermediate values. The
 
 For a run with logical accumulators at offset zero, `end` returns the circuit and a simpler `Traced::rounds` schedule. Each wide normalization names the product slot it writes, or `None` when it writes no product. Pass this schedule to `Trace::run` of `poulpy-vhe`. Shifted accumulators require a replay plan.
 
+## A proof from end to end
+
+The [end-to-end example](examples/prove_ckks_circuit.rs) goes from the keys to a verified and decrypted result, with one function per step: write the circuit, derive the statement, compute and capture, bind the public values, prove, verify.
+
+```sh
+cargo run -p poulpy-vhe-tracer --features enable-ckks --example prove_ckks_circuit
+```
+
 ## Verifier bindings
 
 `end_chain` returns a `TracedChain`, whose methods write what the verifier holds into the `ChainBindings` of the chain. A bootstrap needs four calls:
