@@ -4,19 +4,22 @@
 //! cargo run -p poulpy-vhe-tracer --features enable-ckks --example prove_ckks_circuit
 //! ```
 //!
-//! A client encrypts two vectors of complex numbers. A server adds them and moves the sum to the conjugate-invariant
-//! ring, which keeps the real parts. The server returns the result with a proof, and the client checks the proof before
-//! it decrypts.
+//! A client sends pairs of encrypted vectors to a server. The server adds each pair and moves the sum to the
+//! conjugate-invariant ring, which keeps the real parts. It returns each result with a proof, and the client checks the
+//! proof before it decrypts.
+//!
+//! The evaluation key is committed to once. After that, a proof is about the ciphertexts alone.
 //!
 //! | Step | Who | When |
 //! |---|---|---|
-//! | 0. Make the keys and the ciphertexts (end of the file) | client | before any proof |
+//! | 0. Make the keys (end of the file) | client | once |
 //! | 1. Write the circuit | agreed by both | once |
 //! | 2. Derive the statement | client and server, each on its own | once per circuit |
-//! | 3. Compute and capture | server | once per proof |
-//! | 4. Bind the public values | client and server, each on its own | once per proof |
-//! | 5. Prove | server | once per proof |
-//! | 6. Verify | client | once per proof |
+//! | 3. Commit to the evaluation key | client and server, each on its own | once per key |
+//! | 4. Compute and capture | server | once per proof |
+//! | 5. Bind the ciphertexts | client and server, each on its own | once per proof |
+//! | 6. Prove | server | once per proof |
+//! | 7. Verify | client | once per proof |
 //!
 //! The proof system is the transparent oracle, which is for tests: its proofs disclose the witness. The parameters are
 //! not secure either, and the seeds are fixed so that every run is the same.
@@ -34,6 +37,7 @@ use poulpy_core::{
         GLWECITraceKey, GLWECITraceKeyAlloc, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyLayout,
         prepared::{GLWECITraceKeyPrepared, GLWESecretPrepared},
     },
+    vhe::{GGLWECommit, GGLWECommitSize},
 };
 use poulpy_cpu_portable::NTT4x30Portable;
 use poulpy_hal::{
@@ -43,8 +47,8 @@ use poulpy_hal::{
     source::Source,
 };
 use poulpy_vhe::{
-    ChainBindings, CircuitOperandRole, Proof, ProofArena, Prover, ProverBackend, VHEError, VHEProverCircuitPrepare, VHESession,
-    VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify, Verifier,
+    Anchor, ChainBindings, CircuitOperandRole, Opening, Proof, ProofArena, Prover, ProverBackend, VHEError,
+    VHEProverCircuitPrepare, VHESession, VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify, Verifier,
     capture::{BlockTrace, Capturing},
 };
 use poulpy_vhe_oracle::{VHEOracle, Values};
@@ -99,44 +103,61 @@ fn trace_key_layout() -> GLWESwitchingKeyLayout {
 fn main() -> Result<(), Box<dyn Error>> {
     let module = Module::<BE>::new(N as u64);
 
-    // ── Step 0, client: it sends `key`, `a` and `b` to the server ───────────
-    let mut client = Client::new();
-    let ramp = |offset: f64| (0..SLOTS).map(|i| offset + i as f64 / SLOTS as f64).collect::<Vec<_>>();
-    let (x, y) = (ramp(-0.5), ramp(0.25));
-    let (a, b) = (client.encrypt(&x)?, client.encrypt(&y)?);
-    let key = &client.trace_key;
+    // ── Step 0, client: it sends a copy of its evaluation key to the server ──
+    let mut client = Client::new(10);
+    let server_key = client.trace_key.clone();
 
-    // ── Step 2, both: neither takes the statement from the other ────────────
+    // ── Step 2, both, once per circuit: neither takes the statement from the other ──
     let server_statement = derive_statement()?;
     let client_statement = derive_statement()?;
 
-    // ── Steps 3 to 5, server: it sends `res` and `proof` to the client ──────
-    let (res, traces) = compute_and_capture(&module, &server_statement, &a, &b, key)?;
-    let bindings = bind_public_values(&module, &server_statement, &a, &b, key, &res)?;
-    let proof = prove(&module, &bindings, &traces);
+    // ── Step 3, both, once per key: neither takes the anchor from the other ──
+    let (server_anchor, opening) = commit_to_key(&module, &server_key);
+    let (client_anchor, _) = commit_to_key(&module, &client.trace_key);
 
-    // ── Steps 4 and 6, client: it binds its own `a`, `b` and `key`, and the `res` it received ──
-    let bindings = bind_public_values(&module, &client_statement, &a, &b, key, &res)?;
-    verify(&module, &bindings, &proof)?;
-    println!("The proof holds: `res` is the output of the circuit on `a`, `b` and `key`");
+    // What each party keeps from one proof to the next.
+    let prepared_key = prepare_key(module.reinterpret::<Capturing<BE>>(), &server_key);
+    let mut server_bindings = ChainBindings::alloc(&server_statement.chain);
+    let mut client_bindings = ChainBindings::alloc(&client_statement.chain);
 
-    let sum = client.decrypt(&res)?;
-    let error = (0..SLOTS).map(|i| (sum[i] - (x[i] + y[i])).abs()).fold(0.0, f64::max);
-    assert!(error < 1e-9, "the result is off by {error:.1e}");
-    println!("It decrypts to the real parts of the sum, within {error:.1e}");
+    let mut proofs = Vec::new();
+    for offset in [0.25, -0.75] {
+        // The client sends two ciphertexts.
+        let ramp = |offset: f64| (0..SLOTS).map(|i| offset + i as f64 / SLOTS as f64).collect::<Vec<_>>();
+        let (x, y) = (ramp(-0.5), ramp(offset));
+        let (a, b) = (client.encrypt(&x)?, client.encrypt(&y)?);
 
-    // The proof is for that result alone: the client refuses it with another ciphertext as the result.
-    let (other, _) = compute_and_capture(&module, &server_statement, &b, &b, key)?;
-    let bindings = bind_public_values(&module, &client_statement, &a, &b, key, &other)?;
-    assert_eq!(verify(&module, &bindings, &proof), Err(VHEError::Rejected));
-    println!("The same proof is refused for another result");
+        // ── Steps 4 to 6, server: it returns `res` and `proof` ──
+        let (res, traces) = compute_and_capture(&module, &server_statement, &a, &b, &prepared_key)?;
+        bind_ciphertexts(&module, &server_statement, &mut server_bindings, &a, &b, &res)?;
+        let proof = prove(&module, &server_bindings, &traces, &server_anchor, &opening);
+
+        // ── Steps 5 and 7, client: it binds the `a` and `b` it sent and the `res` it received ──
+        bind_ciphertexts(&module, &client_statement, &mut client_bindings, &a, &b, &res)?;
+        verify(&module, &client_bindings, &client_anchor, &proof)?;
+
+        let sum = client.decrypt(&res)?;
+        let error = (0..SLOTS).map(|i| (sum[i] - (x[i] + y[i])).abs()).fold(0.0, f64::max);
+        assert!(error < 1e-9, "the result is off by {error:.1e}");
+        println!("The proof holds, and the result decrypts to the real parts of the sum");
+        proofs.push(proof);
+    }
+
+    // A proof is for its own ciphertexts and its own key. The bindings now hold the second pair.
+    let refused = verify(&module, &client_bindings, &client_anchor, &proofs[0]);
+    assert_eq!(refused, Err(VHEError::Rejected));
+    println!("The first proof is refused for the second pair");
+    let (other_anchor, _) = commit_to_key(&module, &Client::new(20).trace_key);
+    let refused = verify(&module, &client_bindings, &other_anchor, &proofs[1]);
+    assert_eq!(refused, Err(VHEError::Anchor));
+    println!("The second proof is refused for another key");
     Ok(())
 }
 
 // ── Step 1. Write the circuit ───────────────────────────────────────────────
 
 /// Adds two ciphertexts and moves the sum to the conjugate-invariant ring. It is written once, for every backend `B`:
-/// the tracer runs it in step 2, and the backend that computes and captures runs it in step 3.
+/// the tracer runs it in step 2, and the backend that computes and captures runs it in step 4.
 fn circuit<B>(
     module: &Module<B>,
     a: &Ciphertext,
@@ -161,7 +182,8 @@ where
     Ok(res)
 }
 
-/// A prepared key is for one backend, so each run of the circuit prepares the key on its own module.
+/// A prepared key is for one backend: step 2 prepares a placeholder on the tracer, and the server prepares its key once
+/// for the backend of step 4.
 fn prepare_key<B>(module: &Module<B>, key: &TraceKey) -> GLWECITraceKeyPrepared<AlignedBuf, B>
 where
     B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -175,19 +197,42 @@ where
 
 // ── Step 2. Derive the statement ────────────────────────────────────────────
 
-/// Runs the circuit on symbols. Only layouts go in: each operand is a placeholder of its layout, with its role and who
-/// holds it. The result has the statement, `chain`, and the schedule that step 3 follows, `replay`. They serve every
-/// proof of this circuit.
+/// Runs the circuit on symbols. Only layouts go in: each operand is a placeholder of its layout, with its role and what
+/// the verifier holds of it, the ciphertexts themselves and an anchor to the key. The result has the statement, `chain`,
+/// and the schedule that step 4 follows, `replay`. They serve every proof of this circuit.
 fn derive_statement() -> CKKSResult<TracedChain> {
     let tracer = Module::<Tracer>::new(N as u64);
     let a = tracer.declare_ckks_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
     let b = tracer.declare_ckks_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
-    let key = tracer.declare_ci_trace_key(Holder::Public, &trace_key_layout());
+    let key = tracer.declare_ci_trace_key(Holder::Anchored, &trace_key_layout());
     let res = circuit(&tracer, &a, &b, &prepare_key(&tracer, &key))?;
     Ok(tracer.end_chain(&[Output::glwe(&res)]))
 }
 
-// ── Step 3. Compute and capture ─────────────────────────────────────────────
+// ── Step 3. Commit to the evaluation key ────────────────────────────────────
+
+/// Makes the anchor that stands for the key in every proof, and the opening the prover keeps with it. An anchor does not
+/// tell whose key it is, so the client makes its own from the key it generated. The key is public, so both commit from a
+/// seed they agree on and obtain the same anchor. A party given an anchor checks it once with `vhe_anchor_verify`.
+fn commit_to_key(module: &Module<BE>, key: &TraceKey) -> (Anchor, Opening<ProofSystem>) {
+    const AGREED_SEED: [u8; 32] = [7; 32];
+    let prover = Prover::<ProofSystem>::new(&());
+    let mut arena = ProofArena::alloc(prover.gglwe_commit_arena_bytes(module, key));
+    let mut scratch = ScratchOwned::alloc(prover.gglwe_commit_tmp_bytes(module, key));
+    let (mut anchor, mut opening) = (Anchor::default(), Opening::default());
+    prover.gglwe_commit(
+        module,
+        &mut anchor,
+        &mut opening,
+        key,
+        &mut module.source(AGREED_SEED),
+        &mut arena,
+        &mut scratch.borrow(),
+    );
+    (anchor, opening)
+}
+
+// ── Step 4. Compute and capture ─────────────────────────────────────────────
 
 /// Runs the circuit on the ciphertexts. This is the computation itself, on the kernels of `BE`: it returns the result,
 /// and fills a trace per block of the chain with what the proof needs.
@@ -196,41 +241,43 @@ fn compute_and_capture(
     traced: &TracedChain,
     a: &Ciphertext,
     b: &Ciphertext,
-    key: &TraceKey,
+    key: &GLWECITraceKeyPrepared<AlignedBuf, Capturing<BE>>,
 ) -> CKKSResult<(RealCiphertext, Vec<BlockTrace<BE>>)> {
-    let key = prepare_key(module.reinterpret::<Capturing<BE>>(), key);
     let mut traces = traced.replay.allocate(module, &traced.chain, ProofSystem::ROUNDING);
     let res = traced
         .replay
-        .run(module, &mut traces, |captured| circuit(captured, a, b, &key))?;
+        .run(module, &mut traces, |captured| circuit(captured, a, b, key))?;
     Ok((res, traces))
 }
 
-// ── Step 4. Bind the public values ──────────────────────────────────────────
+// ── Step 5. Bind the ciphertexts ────────────────────────────────────────────
 
-/// Attaches the values both parties hold to the statement. An index counts the operands of a role in the order step 2
-/// declared them. The client passes its own inputs and key, so a proof about others is refused.
-fn bind_public_values<'a>(
+/// Writes the ciphertexts of one proof over those of the last. An index counts the operands of a role in the order step 2
+/// declared them. Write every one of them each time: one left out keeps its last value, and the proof is then about that.
+fn bind_ciphertexts(
     module: &Module<BE>,
-    traced: &'a TracedChain,
+    traced: &TracedChain,
+    bindings: &mut ChainBindings<'_, BE>,
     a: &Ciphertext,
     b: &Ciphertext,
-    key: &TraceKey,
     res: &RealCiphertext,
-) -> Result<ChainBindings<'a, BE>, VHEError> {
-    let mut bindings = ChainBindings::alloc(&traced.chain);
-    traced.bind_glwe(module, &mut bindings, CircuitOperandRole::Input, 0, a)?;
-    traced.bind_glwe(module, &mut bindings, CircuitOperandRole::Input, 1, b)?;
-    traced.bind_gglwe(module, &mut bindings, CircuitOperandRole::Key, 0, key)?;
-    traced.bind_glwe(module, &mut bindings, CircuitOperandRole::Output, 0, res)?;
-    Ok(bindings)
+) -> Result<(), VHEError> {
+    traced.bind_glwe(module, bindings, CircuitOperandRole::Input, 0, a)?;
+    traced.bind_glwe(module, bindings, CircuitOperandRole::Input, 1, b)?;
+    traced.bind_glwe(module, bindings, CircuitOperandRole::Output, 0, res)
 }
 
-// ── Step 5. Prove ───────────────────────────────────────────────────────────
+// ── Step 6. Prove ───────────────────────────────────────────────────────────
 
-/// Proves every block of the chain in one session, from the traces of step 3 and the public values of step 4. The two
-/// empty lists are the anchors and their openings: no operand of this circuit is committed to.
-fn prove(module: &Module<BE>, bindings: &ChainBindings<'_, BE>, traces: &[BlockTrace<BE>]) -> Proof {
+/// Proves every block of the chain in one session, from the traces of step 4, the ciphertexts of step 5 and the key
+/// committed to in step 3. A server that proves often also keeps the prepared circuits, the arena and the scratch.
+fn prove(
+    module: &Module<BE>,
+    bindings: &ChainBindings<'_, BE>,
+    traces: &[BlockTrace<BE>],
+    anchor: &Anchor,
+    opening: &Opening<ProofSystem>,
+) -> Proof {
     let (prover, chain) = (Prover::<ProofSystem>::new(&()), bindings.chain());
     let prepared: Vec<_> = chain
         .circuits()
@@ -242,7 +289,7 @@ fn prove(module: &Module<BE>, bindings: &ChainBindings<'_, BE>, traces: &[BlockT
     let mut scratch = ScratchOwned::alloc(prover.vhe_session_replay_tmp_bytes(module, chain, traces));
     let mut randomness = module.source([3; 32]);
 
-    let mut session = prover.vhe_session_open(&circuits, chain, &[], &[], &mut randomness, &mut arena);
+    let mut session = prover.vhe_session_open(&circuits, chain, &[anchor], &[opening], &mut randomness, &mut arena);
     let read = |block, value| bindings.feed(block, value);
     prover.vhe_session_replay(module, &mut session, traces, &read, &mut scratch.borrow());
     let mut proof = Proof::default();
@@ -250,10 +297,11 @@ fn prove(module: &Module<BE>, bindings: &ChainBindings<'_, BE>, traces: &[BlockT
     proof
 }
 
-// ── Step 6. Verify ──────────────────────────────────────────────────────────
+// ── Step 7. Verify ──────────────────────────────────────────────────────────
 
-/// Checks the proof against the statement and the public values of the client. It never runs the circuit on ciphertexts.
-fn verify(module: &Module<BE>, bindings: &ChainBindings<'_, BE>, proof: &Proof) -> Result<(), VHEError> {
+/// Checks the proof against the statement, the ciphertexts and the anchor of the client. The key enters through its
+/// anchor alone, and the circuit does not run on ciphertexts.
+fn verify(module: &Module<BE>, bindings: &ChainBindings<'_, BE>, anchor: &Anchor, proof: &Proof) -> Result<(), VHEError> {
     let (verifier, chain) = (Verifier::<ProofSystem>::new(&()), bindings.chain());
     let prepared: Vec<_> = chain
         .circuits()
@@ -263,10 +311,18 @@ fn verify(module: &Module<BE>, bindings: &ChainBindings<'_, BE>, proof: &Proof) 
     let circuits: Vec<_> = prepared.iter().collect();
     let mut arena = ProofArena::alloc(verifier.vhe_verify_arena_bytes(module, &circuits, chain));
     let mut scratch = ScratchOwned::alloc(verifier.vhe_verify_tmp_bytes(module, &circuits, chain));
-    verifier.vhe_verify(module, &circuits, bindings, &[], proof, &mut arena, &mut scratch.borrow())
+    verifier.vhe_verify(
+        module,
+        &circuits,
+        bindings,
+        &[anchor],
+        proof,
+        &mut arena,
+        &mut scratch.borrow(),
+    )
 }
 
-// ── Step 0. Make the keys and the ciphertexts ───────────────────────────────
+// ── Step 0. Make the keys ───────────────────────────────────────────────────
 
 /// Encrypts on the standard ring and decrypts on the conjugate-invariant ring. It keeps both secrets.
 struct Client {
@@ -280,9 +336,9 @@ struct Client {
 }
 
 impl Client {
-    fn new() -> Self {
+    fn new(seed: u8) -> Self {
         let (module, real_module) = (Module::<BE>::new(N as u64), Module::<BE>::new(N as u64 / 2));
-        let [mut secrets, mut noise, mut masks] = [10, 11, 12].map(|seed| module.source([seed; 32]));
+        let [mut secrets, mut noise, mut masks] = [0, 1, 2].map(|stream| module.source([seed + stream; 32]));
 
         let mut raw = module.glwe_secret_alloc::<Standard>(1usize.into());
         module.glwe_secret_fill_ternary_prob(&mut raw, 0.5, &mut secrets);

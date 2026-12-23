@@ -152,7 +152,8 @@ pub trait VHECommit<P: ProverBackend, BE: Backend, Rg: Ring = Standard>: VHEComm
     ///
     /// The caller keeps `res_opening` secret and publishes `res`. What `res_opening` held is erased as it is
     /// overwritten. `source_xr` is a private stream of its own, never
-    /// seeded from another source.
+    /// seeded from another source. Columns both parties hold, such as a public evaluation key, are the exception: there
+    /// is nothing to hide, so each can commit to its own copy from an agreed seed and obtain the same anchor.
     ///
     /// # Panics
     ///

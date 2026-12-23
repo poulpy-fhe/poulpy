@@ -52,7 +52,7 @@ For a run with logical accumulators at offset zero, `end` returns the circuit an
 
 ## A proof from end to end
 
-The [end-to-end example](examples/prove_ckks_circuit.rs) goes from the keys to a verified and decrypted result, with one function per step: write the circuit, derive the statement, compute and capture, bind the public values, prove, verify.
+The [end-to-end example](examples/prove_ckks_circuit.rs) goes from the keys to verified and decrypted results, with one function per step: write the circuit, derive the statement, commit to the evaluation key, compute and capture, bind the ciphertexts, prove, verify. The statement serves every proof and the anchor every proof under its key, so only the last four steps repeat.
 
 ```sh
 cargo run -p poulpy-vhe-tracer --features enable-ckks --example prove_ckks_circuit
@@ -75,6 +75,7 @@ traced.bind_glwe(&module, &mut bindings, CircuitOperandRole::Output, 0, &numeric
 ```
 
 - The index counts the operands of a role in the order the run declared them. `bind_gglwe` binds a single key.
+- Bindings can serve every proof of the chain: bind the keys and the constants once, and every ciphertext before each proof. A key declared `Holder::Anchored` is not bound. The verifier passes its anchor to `vhe_verify`.
 - `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace. The call refuses a constant whose column already held symbols when the run declared it.
 - For a run with encoded plaintexts or internal masks, use `ChainBindings::write_encodings`, which regenerates these columns and the constants. A constant declared with `Tracing` is bound by the caller.
 

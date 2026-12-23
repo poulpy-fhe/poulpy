@@ -601,6 +601,7 @@ A verifier checks an anchor once with
 `verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena)?` and can then verify multiple proofs against it.
 The caller supplies the expected law, including a secret key's distribution and any fixed weight.
 The proof carries the anchor's digest. The verifier obtains and checks the anchor independently.
+The owner of a public evaluation key can make the anchor itself: it and the prover each commit to their own copy from an agreed seed, and obtain the same anchor.
 
 A proof system that commits and opens within one proof keeps the opening inside its prover.
 An anchor can outlive a proof. Commit a key once and use its opening in subsequent sessions.
@@ -638,6 +639,10 @@ Pass an anchored key's anchor in `anchors`, in the chain's anchor order.
 `write` returns `VHEError::Circuit` if the ring, layout, index or storage of a column does not match and leaves the binding unchanged.
 `write_encodings` writes the encodings and uniform masks that the verifier regenerates, in declaration order.
 Discard the bindings if it returns an error, because earlier writes can remain.
+
+Bindings can serve every proof of their chain. A write replaces the value held, so a public key or constant is written once and the ciphertexts before each verification.
+Write every ciphertext each time: one left out keeps its last value, and the proof is then checked against it.
+With the keys anchored, the bindings hold the ciphertexts and any public constant. The verifier needs the anchors and not the keys.
 
 `vhe_verify` returns `Ok(())` on success or a `VHEError` on failure.
 The [`VHEVerifyImpl` safety contract](../../poulpy-vhe/src/oep.rs) defines the check order and the error returned for each proof failure.
@@ -809,7 +814,7 @@ The [key switch example](../../backends/poulpy-vhe-tracer/examples/trace_key_swi
 cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
 ```
 
-The [end-to-end example](../../backends/poulpy-vhe-tracer/examples/prove_ckks_circuit.rs) continues to a proof: a client encrypts, a server computes and proves, and the client verifies and decrypts.
+The [end-to-end example](../../backends/poulpy-vhe-tracer/examples/prove_ckks_circuit.rs) continues to a proof: the parties commit to the evaluation key once, then a client encrypts, a server computes and proves, and the client verifies and decrypts, for several inputs.
 
 Enable `enable-core` for core operations, `enable-ckks` for CKKS evaluation and secret-key encryption, or `enable-bin-fhe` for blind rotation.
 Both scheme features include `enable-core`. Use `end_chain` for computations with coefficient maps between rings.
