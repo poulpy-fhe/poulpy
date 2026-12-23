@@ -201,7 +201,7 @@ pub(crate) struct State {
     pub(crate) scope: Option<ConstantScope>,
     /// The values the verifier pads with zeros, with the coefficients before the padding.
     pub(crate) padded: Vec<(usize, usize)>,
-    // Scalar sampling has no radix argument. Its first arithmetic use supplies the radix.
+    // The first arithmetic use supplies a signed radix for a draw, at least two bits even for a one-bit gadget read.
     pending_scalars: Vec<usize>,
     #[cfg(feature = "enable-ckks")]
     pub(crate) shaping: HashMap<(u8, usize, Vec<i64>), usize>,
@@ -1012,15 +1012,16 @@ impl State {
         let limbs: &[Handle] = &limbs;
         // A single narrow limb is an integer at any radix. A scalar view can
         // change its weight without changing the source column. Compensate in
-        // the equation, retaining the actual kernel shape for replay.
+        // the equation, retaining the actual kernel shape for replay. A gadget
+        // row reads at one bit, but a fresh scalar still needs a signed digit.
         let source_bits = match limbs {
-            [h] if !wide => self
+            [h] if !wide && *h != 0 => self
                 .content(*h)
                 .iter()
                 .flat_map(|m| [Some(m.a), m.b].into_iter().flatten())
                 .find(|f| !self.pending_scalars.contains(&f.value))
                 .map(|f| self.values[f.value].layout.base2k)
-                .unwrap_or(base2k),
+                .unwrap_or(base2k.max(2)),
             _ => base2k,
         };
         let shift = offset

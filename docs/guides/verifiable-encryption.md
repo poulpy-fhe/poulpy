@@ -1,7 +1,7 @@
 # Verifiable Homomorphic Encryption
 
 `poulpy-vhe` defines how to state and prove the arithmetic of a Poulpy computation.
-A proof can state that a ciphertext is a well-formed encryption under a committed secret key, that a key was generated honestly, or that a ciphertext is the result of evaluating a circuit on other ciphertexts.
+A proof can state that a ciphertext is a well-formed encryption under a committed secret key, that a key satisfies its generation circuit, or that a ciphertext is the result of evaluating a circuit on other ciphertexts.
 A single API covers all three cases.
 
 The only Poulpy dependency is `poulpy-hal`.
@@ -295,10 +295,11 @@ prover.vhe_session_feed(&module, &mut session, ct0, &ct0_data, 0);
 prover.vhe_session_finish(&mut proof, session);
 ```
 
-### The computation runs once
+### One run supplies the evidence
 
-A session receives the inputs, intermediate values and outputs of the computation.
-The computation is never run again for its proof.
+For each block, a session receives the inputs, intermediate values and outputs of one numeric run.
+Key generation with [coins](#coins) may need a preliminary run to obtain the secrets used to open and feed the session.
+Use the run with the session's coins for the proof.
 
 That the fed values satisfy the chain is the caller's obligation.
 If they do not, the verifier refuses the resulting proof.
@@ -307,7 +308,7 @@ If they do not, the verifier refuses the resulting proof.
 
 Most intermediate values need not be kept.
 Once a product's sum is known, one normalization gives the value the node writes.
-A value a computation samples follows from its seed, and a value rebuilt at another radix, lowered or laid out in digits follows from the value it reads.
+A `Sampled` noise column follows from its seed, and a value rebuilt at another radix, lowered or laid out in digits follows from the value it reads.
 
 So a run leaves a `Trace` beside its operands.
 The trace holds one seed per sampled value in `Circuit::sampled` order. The `Rounding` mode determines what it keeps for each product in `Circuit::products` order.
@@ -407,8 +408,9 @@ Size the scratch with `prover.vhe_session_replay_tmp_bytes(&module, &chain, &tra
 Keep the traces of one allocation together and in block order, even for blocks that share a circuit.
 A block with a map to or from another block needs `ChainReplayPlan::run` to check both ends.
 
-If the first block has coins, open the session before the run, feed it the private values of that block and call `vhe_session_coins`.
-The run then draws its masks from the tag and its noise from the seed.
+If the first block has coins, open the session before the run that supplies the evidence, feed it the private values of that block and call `vhe_session_coins`.
+The run then draws its masks from the tag and its noise from the seed. Replay into that same session.
+See [key generation with coins](../../backends/poulpy-vhe-tracer/README.md#key-generation-with-coins) when the block draws secrets of its own.
 A session states the coins of a later block only once the blocks before it are complete, so that block needs a run of its own.
 
 To feed the blocks yourself, `chain.resolve_feeds` borrows the columns of the traces and `chain.checkpoints` keeps them after the traces are dropped.
@@ -593,7 +595,7 @@ An anchored constant can represent private model weights. A proof binds the comp
 Check `ProverBackend::ANCHOR_DISCLOSURE` separately from zero knowledge of the proof.
 `Hiding` hides equality across fresh commitments, `DeterministicHash` makes them linkable and permits testing guesses, and `PublicColumns` permits disclosure of the columns themselves.
 
-A verifier that wants to know which model was evaluated gets its anchor from a source it trusts, as it does any anchor.
+A verifier that wants to know which model was evaluated gets its anchor from a source it trusts.
 The anchor is to the encoded weights, the columns the circuit reads at their `base2k`, not to the weights before their encoding.
 
 A secret key carries a `poulpy_hal::sampling::Distribution` tag.
@@ -603,12 +605,13 @@ Probabilistic laws prove support. Choose a fixed-weight law for an exact Hamming
 A verifier checks an anchor once with
 `verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena)?` and can then verify multiple proofs against it.
 The caller supplies the expected law, including a secret key's distribution and any fixed weight.
-The proof carries the anchor's digest. The verifier obtains and checks the anchor independently.
+The proof carries the anchor's digest. For a specific key or constant agreed in advance, the verifier obtains the anchor independently.
 The owner of a public evaluation key can make the anchor itself: it and the prover each commit to their own copy from an agreed seed, and obtain the same anchor.
 
-A computation can sample a secret of its own, as the generation of bootstrapping keys does.
-The prover then runs the computation first, commits to the column its trace kept and opens the session.
-That anchor comes with the proof. The verifier checks its law, and the proof is about some secret of that law.
+For a fresh anchored secret, such as the sparse secret of a bootstrap, the prover commits to the columns retained by capture before opening the session.
+The prover sends the anchor alongside the proof. The verifier checks it against the expected law and layouts before calling `vhe_verify`.
+The claim is about some secret satisfying that law. The proof makes no claim about how the secret was chosen.
+The tracer represents a fresh `TernaryProb` draw as private columns bounded by one. These have no anchor.
 
 A proof system that commits and opens within one proof keeps the opening inside its prover.
 An anchor can outlive a proof. Commit a key once and use its opening in subsequent sessions.
@@ -833,7 +836,7 @@ It returns a `CircuitChain`, a `ChainReplayPlan` and the operand locations in ea
 Its methods write the ciphertexts, the keys and the encoded constants of the verifier into the `ChainBindings`: see [verifier bindings](../../backends/poulpy-vhe-tracer/README.md#verifier-bindings).
 The tracer declares a ciphertext or a key from its layout and returns the placeholder the computation reads, with `declare_ciphertext` or `declare_evaluation_key`: see [a run](../../backends/poulpy-vhe-tracer/README.md#a-run).
 For a CKKS bootstrap, `declare_bootstrapping_keys` declares the whole key set and `bind_bootstrapping_keys` binds it.
-To prove a key generation, declare its secrets with `declare_secret` and commit to those it samples after the run: see [key generation](../../backends/poulpy-vhe-tracer/README.md#key-generation).
+Use `declare_secret` for the caller's secrets, including `TernaryProb`. See [key generation](../../backends/poulpy-vhe-tracer/README.md#key-generation) for fresh draws and binding the generated keys as outputs.
 To commit to the constants of a setup once, such as the matrices of a bootstrap or the weights of a model, run the setup inside [`with_constants`](../../backends/poulpy-vhe-tracer/README.md#committed-constants) with `Holder::Anchored`.
 Keep the verified anchors in chain order and retain the corresponding openings and numeric columns for every proof. The verifier pins the expected anchor identities to select a specific setup. Each replay must still report the declarations in its schedule, including those for cached encodings.
 The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
@@ -842,7 +845,7 @@ See [tracer limits](../../backends/poulpy-vhe-tracer/README.md#limits) before ch
 ## The oracle
 
 `poulpy-vhe-oracle` is the reference proof system, for tests only.
-Its proofs reveal every value the verifier does not have. Its verifier evaluates each circuit of the chain in the exact arithmetic of `poulpy-cpu-oracle`.
+Its anchors disclose the committed columns (`PublicColumns`) and its proofs reveal every value the verifier does not have. Its verifier evaluates each circuit of the chain in the exact arithmetic of `poulpy-cpu-oracle`.
 The shared suites of `poulpy-vhe` and `poulpy-core` fix the verdict on each of their statements, and the oracle checks those verdicts by direct evaluation.
 
 `VHEOracle` is fed the values alone, `VHEOracle<Sums>` accumulators as well and `VHEOracle<Carries>` carries, so an operation that feeds any of them can be tested without another proof system.
@@ -863,11 +866,10 @@ The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what
 - A trace stays in the process that captured it. A backend's `VecZnxBig` limbs have no wire format. Treat an encryption trace as carefully as the key.
 - The session derives values only for the block currently in progress.
 - Derivation covers the eligible kernels listed above. An internal value of another form, a sum of several terms without a product, a value through an automorphism or a monomial, is fed by hand.
-- Each anchor used in a chain binds one operand, whose columns share one `base2k`. A key used at two radix widths has two anchors. Standalone commitments accept a layout per column.
+- Each anchor used in a chain binds one operand, whose columns share one `base2k`. Separately stored key representations at different radices need separate anchors. Reading one anchored secret column at another radix through a normalization node keeps its anchor. Standalone commitments accept a layout per column.
 - Commit once per anchored constant operand. A scope groups consecutive columns of the same holder, block, ring and layout. Each digit must fit its signed radix. Keep unnormalized constants public.
 - A sampled value uses the centered binomial law. Without coins, the prover chooses the seed and the proof binds the draw to that seed.
 - The coins of a block derive from one secret key it reads. Its masks must be held by the verifier, so no wire can carry one. The verifier must track the sequence numbers it expects.
 - A private value's bound must be below `2^63` in units of its precision.
 - The probability of a `TernaryProb`, `BinaryProb` or `BinaryBlock` key is not proven, only its support.
-- A secret the computation samples is proven to follow its law, not to be random.
 - The API specifies one proof per chain. The proof backend decides how to combine blocks internally.

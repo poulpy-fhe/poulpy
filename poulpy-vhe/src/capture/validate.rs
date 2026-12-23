@@ -4,10 +4,19 @@ use super::{ChainReplayPlan, ReplayEvent, ReplayPlan};
 use crate::capture::{ColumnEvent, ColumnMap, RoundingShape};
 use crate::derived::can_derive;
 use crate::layouts::{
-    ByRing, Circuit, CircuitChain, CircuitOperand, CircuitOperandRole, CircuitOutput, CircuitValueKind, Rounding,
+    AnchorLaw, ByRing, Circuit, CircuitChain, CircuitOperandRole, CircuitOutput, CircuitValueKind, Rounding,
+    validation::validate_anchor_law,
 };
-use poulpy_hal::layouts::{EncodedRole, MAX_RING_DEGREE, Ring};
-use std::{collections::BTreeSet, fmt, mem::replace, panic::panic_any};
+use poulpy_hal::{
+    layouts::{EncodedRole, MAX_RING_DEGREE, Ring},
+    sampling::Distribution,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    mem::replace,
+    panic::panic_any,
+};
 
 /// A structural error in a replay schedule. The message is static. The optional
 /// indices refer only to public schedule and circuit metadata.
@@ -227,8 +236,13 @@ impl ReplayPlan {
         Ok(())
     }
 
-    // A chain pairs map boundaries in global execution order, across block schedules.
-    fn check_events<Rg: Ring>(&self, c: &Circuit<Rg>, kept: Rounding, manual: &[usize]) -> Result<(), ReplayPlanError> {
+    // A chain pairs maps and checks the laws of shared secrets across block schedules.
+    fn check_events<Rg: Ring>(
+        &self,
+        c: &Circuit<Rg>,
+        kept: Rounding,
+        manual: &[usize],
+    ) -> Result<BTreeMap<usize, Distribution>, ReplayPlanError> {
         let mut checks = EventChecks::new(c, kept);
         for (index, event) in self.events.iter().enumerate() {
             checks
@@ -296,8 +310,16 @@ impl ReplayPlan {
             )
             .map_err(|message| ReplayPlanError::for_value(Some(to), message))?;
         }
-        Ok(())
+        Ok(checks.secrets)
     }
+}
+
+// One anchor states one distribution for all of its columns, including across uses of the same secret.
+fn record_secret(secrets: &mut BTreeMap<usize, Distribution>, anchor: usize, dist: Distribution) -> Result<(), &'static str> {
+    require(
+        *secrets.entry(anchor).or_insert(dist) == dist,
+        "inconsistent sampled secret distributions",
+    )
 }
 
 // One pass over a block. Keep the event checks independent of local and routed map pairing.
@@ -307,6 +329,7 @@ struct EventChecks<'a, Rg: Ring> {
     products: Vec<usize>,
     next: usize,
     sample: std::vec::IntoIter<usize>,
+    secrets: BTreeMap<usize, Distribution>,
     declared: BTreeSet<usize>,
     saved: Vec<bool>,
     writers: Vec<Option<usize>>,
@@ -328,6 +351,7 @@ impl<'a, Rg: Ring> EventChecks<'a, Rg> {
             products: circuit.products(),
             next: 0,
             sample: circuit.sampled().into_iter(),
+            secrets: BTreeMap::new(),
             declared: BTreeSet::new(),
             saved: vec![false; writers.len()],
             writers,
@@ -391,14 +415,21 @@ impl<'a, Rg: Ring> EventChecks<'a, Rg> {
                     "invalid ternary scalar",
                 )?;
             }
-            ColumnEvent::Secret(_) => {
-                let (v, value) = target.ok_or("missing sampled secret")?;
-                let secret =
-                    |op: &CircuitOperand| op.role == CircuitOperandRole::Secret && (op.start..op.start + op.cols).contains(&v);
+            ColumnEvent::Secret(dist) => {
+                let (_, value) = target.ok_or("missing sampled secret")?;
+                let CircuitValueKind::Anchored { anchor, .. } = value.kind else {
+                    return Err("invalid sampled secret");
+                };
                 require(
-                    value.layout.base2k >= 2 && c.operands().iter().any(secret),
+                    value.layout.base2k >= 2 && c.anchors()[anchor].role == CircuitOperandRole::Secret,
                     "invalid sampled secret",
                 )?;
+                validate_anchor_law(AnchorLaw::Secret(dist), &[value.layout])?;
+                require(
+                    !matches!(dist, Distribution::TernaryProb(_)),
+                    "a probabilistic ternary fill is a private scalar",
+                )?;
+                record_secret(&mut self.secrets, anchor, dist)?;
             }
             ColumnEvent::Private { base2k, k } => {
                 let (_, v) = target.ok_or("missing private operand")?;
@@ -586,13 +617,20 @@ impl ChainReplayPlan {
             "wrong manual replay block count"
         );
         assert!(self.plans.len() == chain.blocks().len(), "wrong replay block count");
+        let mut secrets = BTreeMap::new();
         for (i, plan) in self.plans.iter().enumerate() {
             let values = manual.map_or(&[][..], |lists| lists[i]);
-            match chain.circuit(i) {
+            let local = match chain.circuit(i) {
                 ByRing::Standard(c) => plan.check_events(c, kept, values),
                 ByRing::Invariant(c) => plan.check_events(c, kept, values),
             }
             .unwrap_or_else(|e| panic_any(e.message));
+            if !local.is_empty() {
+                let anchors = chain.block_anchors(i);
+                for (anchor, dist) in local {
+                    record_secret(&mut secrets, anchors[anchor], dist).unwrap_or_else(|message| panic_any(message));
+                }
+            }
         }
         let mut public = 0;
         let slots = chain.binding_slots(|_, _| public += 1);

@@ -250,6 +250,8 @@ pub struct TraceTap<'a, BE: Backend, Rg: Ring = Standard> {
 
 #[derive(Default)]
 pub(crate) struct Progress {
+    /// Only a complete routed run sets this. Starting any refill clears it.
+    chain_complete: bool,
     cursor: usize,
     pub(crate) remaining: usize,
     rounded: usize,
@@ -293,13 +295,7 @@ impl<'a, BE: Backend, Rg: Ring> TraceTap<'a, BE, Rg> {
 
     fn check_replay(module: &Module<BE>, trace: &mut Trace<BE, Rg>, plan: &ReplayPlan) {
         trace.assert_capture_ready(module);
-        assert!(
-            trace
-                .replay
-                .as_deref()
-                .is_some_and(|bound| ptr::eq(bound, plan) || bound == plan),
-            "replay plan differs from allocated trace"
-        );
+        assert!(trace.matches_plan(plan), "replay plan differs from allocated trace");
     }
 
     fn for_replay(module: &'a Module<BE>, trace: &'a mut Trace<BE, Rg>, plan: &'a ReplayPlan) -> Self
@@ -560,6 +556,14 @@ where
             .expect("the run samples a value the traced run did not")
             .copy_from(seed);
         self.trace.progress.noised += 1;
+    }
+}
+
+impl<BE: Backend, Rg: Ring> Trace<BE, Rg> {
+    fn matches_plan(&self, plan: &ReplayPlan) -> bool {
+        self.replay
+            .as_deref()
+            .is_some_and(|bound| ptr::eq(bound, plan) || bound == plan)
     }
 }
 

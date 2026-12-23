@@ -31,7 +31,8 @@ use poulpy_hal::{
 use poulpy_vhe::{
     ChainBindings,
     error::{Result, VHEError},
-    layouts::{CircuitOperand, CircuitOperandRole},
+    layouts::{AnchorLaw, CircuitOperand, CircuitOperandRole, CircuitValueLayout},
+    oep::assert_anchor_law,
 };
 
 use crate::{Holder, Output, TracedChain, Tracer, Tracing, backend::state};
@@ -51,8 +52,8 @@ poulpy_core::impl_glwe_ci_conversion_reference_full!(Tracer);
 /// Declares the containers of `poulpy-core` as operands of a traced run. Each knows its radix width and its columns.
 ///
 /// The methods that take a layout allocate the container and return it: a placeholder that holds symbols, which the
-/// computation reads as it does a ciphertext or a key. Those of a key declare it an operand of role
-/// [`Key`](CircuitOperandRole::Key).
+/// computation reads as it does a ciphertext or a key. Evaluation keys take role [`Key`](CircuitOperandRole::Key)
+/// and secret keys take role [`Secret`](CircuitOperandRole::Secret).
 /// [`declare_glwe`](Self::declare_glwe) and [`declare_gglwe`](Self::declare_gglwe) take any other container.
 pub trait CoreTracing {
     /// A ciphertext with the precision and allocated limb count of `infos`, declared as [`Self::declare_glwe`]
@@ -68,6 +69,10 @@ pub trait CoreTracing {
     /// A secret of the degree and the rank of `infos`, drawn from `dist` and committed to at the radix width `base2k`: an
     /// anchored operand of role [`Secret`](CircuitOperandRole::Secret), whose law [`TracedChain::anchor_law`] gives. Do not
     /// declare a secret the run samples itself.
+    ///
+    /// # Panics
+    ///
+    /// Before declaring any column if the rank is zero or [`assert_anchor_law`] refuses the layout or distribution.
     fn declare_secret<Rg: Ring, A: GLWEInfos>(
         &self,
         dist: Distribution,
@@ -262,11 +267,19 @@ impl CoreTracing for Module<Tracer> {
         base2k: Base2K,
         infos: &A,
     ) -> GLWESecret<AlignedBuf, i64, Rg> {
+        let rank = infos.rank().as_usize();
+        assert!(rank != 0, "a declared secret requires a positive rank");
+        let column = CircuitValueLayout {
+            n: infos.n().as_usize(),
+            base2k: base2k.as_usize(),
+            size: 1,
+        };
+        assert_anchor_law(AnchorLaw::Secret(dist), &[column]);
         let mut secret = self.glwe_secret_alloc_from_infos(infos);
-        let rank = secret.rank().as_usize();
         let data = &mut ScalarZnxToBackendMut::<Tracer, Rg>::to_backend_mut(secret.data_mut());
-        self.declare_scalar_znx(CircuitOperandRole::Secret, Holder::Anchored, base2k.as_usize(), data, 0..rank);
-        state(self).operands.last_mut().unwrap().dist = Some(dist);
+        let mut state = state(self);
+        state.declare_scalar(CircuitOperandRole::Secret, Holder::Anchored, column.base2k, data, 0..rank);
+        state.operands.last_mut().unwrap().dist = Some(dist);
         *secret.dist_mut() = dist;
         secret
     }

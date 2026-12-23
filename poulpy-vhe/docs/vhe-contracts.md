@@ -173,8 +173,8 @@ On refusal the constructor wipes the incoming backend state and leaves the calle
 The session proves the blocks in order and waits only for
 what the block in progress lacks: its values, those the nodes write included, less the ones a wire brings from a block before,
 the anchored ones, and the columns of the public keys and constants the session already holds. An anchored value
-is never fed: the opening the session was opened with carries its columns. The computation runs once, on the
-arithmetic backend, and the prover session evaluates no circuit. `vhe_session_feed` gives the session one value, column
+is never fed: the opening the session was opened with carries its columns. One execution on the arithmetic backend
+supplies the evidence for a block. The prover session evaluates no circuit. `vhe_session_feed` gives the session one value, column
 `a_col` of a `VecZnx` of the arithmetic backend, in any order within the block, and `vhe_session_feed_sampled` a
 sampled value with the seed it was drawn from. `vhe_session_coins` states the tag and the seed of a block with
 coins once the session holds its private values, for the caller to draw the masks and the noise of the block
@@ -218,6 +218,14 @@ order of the values (`Circuit::sampled`), and of each node that rounds a product
 
 A trace records whether the last run into it finished. Derivation refuses, before any write, a trace left by a run that
 unwound or by a replay refused once it started, and a run or a replay that finishes clears the refusal.
+
+`ChainReplayPlan::is_complete` checks that every block in one allocation finished the same routed run
+of the given chain and schedule. A new allocation or a separate refill of one block fails this check.
+
+During planned replay, the trace retains the columns reported by `scalar_znx_fill_distribution` without their seeds.
+`ColumnEvent::Secret(dist)` names an anchored secret column. All such events for one operand must have
+the same distribution, admissible at the operand's degree. A `TernaryProb` fill reports `ColumnEvent::Ternary`
+instead and supplies a private scalar bounded by one. These draws are distinct from `Sampled` noise.
 
 | `kept` | Per node that rounds a product | Feeds a session that waits for |
 |---|---|---|
@@ -322,8 +330,9 @@ and `Trace::saved` share one column. Drop checkpoints holding that column before
 The default `vhe_session_derive_tmp_bytes` omits both the columns and the kernel workspace for values retained by the trace.
 It still counts the workspace to derive any requested carries from sums.
 
-Treat every trace as secret, including shared columns held by checkpoints. It has no `Debug`, does not serialize and is
-erased when it is dropped. `vhe_session_derive` leaves scratch unchanged if a precondition fails.
+Treat every trace as secret, including shared columns held by checkpoints. It has no `Debug` and does not serialize.
+Dropping a trace erases its owned data. The last owner of a saved column erases it on drop.
+`vhe_session_derive` leaves scratch unchanged if a precondition fails.
 Once derivation starts, it erases the workspace on return or unwind, including in blocks that
 read committed keys, committed constants or values carried by wires.
 
@@ -359,13 +368,22 @@ carries an anchor, only its digest.
 
 ## Secret inputs
 
-A proof states of a secret input what the computation did to get it.
+A proof states the constraint chosen for each secret input.
 
 | Secret input | Kind | Stated |
 |---|---|---|
-| A secret key | `Anchored` | its distribution and its Hamming weight, by its anchor |
+| A declared or freshly drawn `Secret` operand | `Anchored` | its support and any fixed Hamming weight, by its anchor |
+| A private ternary draw | `Private` | one limb per column with coefficients in `{-1, 0, 1}` |
 | A noise | `Sampled` | its sampling, from a seed to its limbs |
 | A hidden plaintext | `Private` | its precision and its bound |
+
+For a newly drawn anchored operand the prover commits to the retained columns after capture and before session opening.
+The verifier may receive this anchor alongside the proof and checks it against the expected law and layouts.
+The law constrains the columns without certifying the choice of randomness.
+
+If a block needs these inputs to derive coins, a preliminary run supplies the columns for commitment and any
+private values to feed before `vhe_session_coins`. Repeat the secret draws from the same initial source state.
+The run with the resulting coins supplies the outputs and trace for replay in that session.
 
 All sampled values of a circuit share one PRNG, even in a block without coins.
 A sampled column holds the centered binomial draw that `vec_znx_add_noise` adds to a zero column.

@@ -40,13 +40,24 @@ pub struct TracedChain {
     pub locations: Vec<(usize, usize)>,
     /// The digits of the constants the run encoded, by value of the run, `None` for a column that held symbols.
     constants: Vec<(usize, Option<Vec<i64>>)>,
-    /// The distribution of each secret of the chain, `None` for one declared without it.
-    secrets: Vec<Option<Distribution>>,
+    /// Secret columns with known laws, by block and local value. A chain may rename the shared operands.
+    secrets: HashMap<(usize, usize), SecretColumn>,
+}
+
+struct SecretColumn {
+    dist: Distribution,
+    /// Position in the block's replay schedule, absent for a declared column.
+    draw: Option<usize>,
 }
 
 /// The columns of a secret a run sampled, one per vector, borrowed from the trace of the run.
-pub type SampledSecret<'a, BE> =
-    ByRing<Vec<VecZnxBackendRef<'a, BE, Standard>>, Vec<VecZnxBackendRef<'a, BE, ConjugateInvariant>>>;
+/// The views borrow secret data. Keep them out of diagnostics.
+pub enum SampledSecret<'a, BE: Backend + 'a> {
+    /// Columns in the standard ring, in commitment order.
+    Standard(Vec<VecZnxBackendRef<'a, BE, Standard>>),
+    /// Columns in the conjugate-invariant ring, in commitment order.
+    Invariant(Vec<VecZnxBackendRef<'a, BE, ConjugateInvariant>>),
+}
 
 impl TracedChain {
     /// Writes into `bindings` the constants the run encoded: the diagonals, coefficients and units of its setup and of
@@ -183,7 +194,7 @@ impl TracedChain {
     /// anchor the chain does not have, or to a secret the run declared without its distribution.
     pub fn anchor_law(&self, anchor: usize) -> Option<AnchorLaw> {
         match self.chain.anchors().get(anchor)?.role {
-            Role::Secret => self.secrets[self.secret(anchor)?].map(AnchorLaw::Secret),
+            Role::Secret => Some(AnchorLaw::Secret(self.secrets.get(&self.secret(anchor)?)?.dist)),
             _ => Some(AnchorLaw::Canonical),
         }
     }
@@ -192,29 +203,41 @@ impl TracedChain {
     /// [`replay`](Self::replay) filled. The prover commits to them under [`Self::anchor_law`] after the run and before it
     /// opens a session, and the traces hold them for the replay of that session.
     ///
-    /// The anchor comes with the proof, and the verifier checks its law: the proof is then to a secret of that
-    /// distribution, of which the verifier knows nothing else.
+    /// An anchor supplied with the proof lets the verifier check the law without knowing which secret to expect
+    /// in advance. The law constrains the columns without certifying how their randomness was chosen. Disclosure
+    /// depends on [the anchor](poulpy_vhe::ProverBackend::ANCHOR_DISCLOSURE) and independently on
+    /// [the proof](poulpy_vhe::ProverBackend::ZERO_KNOWLEDGE).
     ///
     /// # Errors
     ///
     /// [`VHEError::Circuit`] for an anchor the chain does not have or that is not to a secret the run sampled, or traces
-    /// of another number of blocks.
+    /// that do not hold a complete run of this chain and plan.
     ///
     /// # Panics
     ///
     /// If the trace of the block that samples the secret is of another circuit.
     pub fn sampled_secret<'a, BE: Backend>(&self, traces: &'a [BlockTrace<BE>], anchor: usize) -> Result<SampledSecret<'a, BE>> {
-        let index = self.secret(anchor).ok_or(VHEError::Circuit)?;
-        let (block, start) = self.chain.first_use(Role::Secret, index).ok_or(VHEError::Circuit)?;
+        let (block, start) = self.secret(anchor).ok_or(VHEError::Circuit)?;
         if traces.len() != self.chain.blocks().len() {
             return Err(VHEError::Circuit);
         }
-        let columns = start..start + self.chain.secrets()[index].layouts.len();
+        let columns = start..start + self.chain.anchors()[anchor].layouts.len();
+        let plan = self.replay.plans.get(block).ok_or(VHEError::Circuit)?;
+        for value in columns.clone() {
+            let column = self.secrets.get(&(block, value)).ok_or(VHEError::Circuit)?;
+            let event = column.draw.and_then(|i| plan.events.get(i)).ok_or(VHEError::Circuit)?;
+            if event.value != Some(value) || event.kind != ColumnEvent::Secret(column.dist) {
+                return Err(VHEError::Circuit);
+            }
+        }
         macro_rules! saved {
             ($ring:ident, $circuit:expr, $trace:expr) => {{
                 $trace.assert_circuit($circuit);
+                if !self.replay.is_complete(&self.chain, traces) {
+                    return Err(VHEError::Circuit);
+                }
                 let columns = columns.map(|value| $trace.saved(value).ok_or(VHEError::Circuit));
-                Ok(ByRing::$ring(columns.collect::<Result<_>>()?))
+                Ok(SampledSecret::$ring(columns.collect::<Result<_>>()?))
             }};
         }
         match (self.chain.circuit(block), &traces[block]) {
@@ -224,10 +247,10 @@ impl TracedChain {
         }
     }
 
-    /// The secret of the chain that anchor `anchor` commits to.
-    fn secret(&self, anchor: usize) -> Option<usize> {
-        let mut secrets = self.chain.secrets().iter();
-        secrets.position(|secret| secret.anchor == Some(anchor))
+    /// The first use of the secret that anchor `anchor` commits to.
+    fn secret(&self, anchor: usize) -> Option<(usize, usize)> {
+        let index = self.chain.secrets().iter().position(|secret| secret.anchor == Some(anchor))?;
+        self.chain.first_use(Role::Secret, index)
     }
 
     pub(crate) fn check<BE: Backend>(&self, bindings: &ChainBindings<'_, BE>) -> Result<()> {
@@ -446,6 +469,16 @@ pub(crate) fn partition(graph: RunGraph) -> TracedChain {
         blocks.push(descriptor.external_inputs(external));
         local.push(index);
     }
+    let locations: Vec<_> = (0..graph.values.len()).map(|v| (home(v), local[home(v)][&v])).collect();
+    let mut secrets = HashMap::new();
+    let operands = graph.operands.iter().filter(|op| op.role == Role::Secret);
+    for (op, dist) in operands.zip(graph.secrets) {
+        if let Some(dist) = dist {
+            for &place in &locations[op.start..op.start + op.cols] {
+                secrets.insert(place, SecretColumn { dist, draw: None });
+            }
+        }
+    }
     let mut order = Vec::new();
     let mut retained = HashSet::new();
     for ((mut event, id), available) in graph.replay.events.into_iter().zip(graph.events).zip(graph.available) {
@@ -461,10 +494,12 @@ pub(crate) fn partition(graph: RunGraph) -> TracedChain {
                 _ => retained.insert(v),
             })
             .map(|v| local[block][&v]);
+        if let (ColumnEvent::Secret(_), Some(value)) = (event.kind, event.value) {
+            secrets.get_mut(&(block, value)).unwrap().draw = Some(plans[block].events.len());
+        }
         plans[block].events.push(event);
         order.push(block);
     }
-    let locations = (0..graph.values.len()).map(|v| (home(v), local[home(v)][&v])).collect();
     let mut circuits: Vec<_> = distinct.into_iter().collect();
     circuits.sort_unstable_by_key(|(_, index)| *index);
     let circuits = circuits.into_iter().map(|(circuit, _)| circuit).collect();
@@ -474,6 +509,6 @@ pub(crate) fn partition(graph: RunGraph) -> TracedChain {
         operands: graph.operands,
         locations,
         constants: graph.constants,
-        secrets: graph.secrets,
+        secrets,
     }
 }

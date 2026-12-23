@@ -131,7 +131,7 @@ pub fn assert_anchor_law(law: AnchorLaw, layouts: &[CircuitValueLayout]) {
     }
 }
 
-pub(super) fn validate_anchor_law(law: AnchorLaw, layouts: &[CircuitValueLayout]) -> std::result::Result<(), &'static str> {
+pub(crate) fn validate_anchor_law(law: AnchorLaw, layouts: &[CircuitValueLayout]) -> std::result::Result<(), &'static str> {
     if layouts.is_empty() {
         return Err("an anchor needs at least one column");
     }

@@ -149,8 +149,8 @@ impl TracedChain {
     /// [`Key`](CircuitOperandRole::Key), or that the run generated, the outputs of [`Output::bootstrapping_keys`]. `index` is the
     /// number of operands of `role` before them.
     ///
-    /// The keys are those of the declared plan and layout. Others are bound in the same order when their layouts agree,
-    /// and the verifier then rejects the proof.
+    /// The bindings cover the ordered GGLWE columns. The caller checks that the key set and its metadata,
+    /// including the Galois elements, agree with the plan and layout.
     ///
     /// # Errors
     ///

@@ -145,9 +145,13 @@ const SECRET: GLWESecretLayout = GLWESecretLayout {
     rank: Rank(1),
 };
 
-fn dense_secret(m: &Module<BE>, seed: u8) -> GLWESecret<AlignedBuf, i64> {
+fn dense_secret<B>(m: &Module<B>, secrets: &mut Source) -> GLWESecret<AlignedBuf, i64>
+where
+    B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
+    Module<B>: GLWESecretSampling<B>,
+{
     let mut secret = m.glwe_secret_alloc_from_infos(&SECRET);
-    m.glwe_secret_fill_ternary_hw(&mut secret, N / 2, &mut m.source([seed; 32]));
+    m.glwe_secret_fill_ternary_hw(&mut secret, N / 2, secrets);
     secret
 }
 
@@ -160,8 +164,8 @@ fn generate<B>(
     m: &Module<B>,
     plan: &BootstrappingPlan,
     layout: &BootstrappingKeysLayout,
-    secret: &GLWESecret<AlignedBuf, i64>,
-    [mut secrets, mut noise, mut masks]: [Source; 3],
+    secret: Option<&GLWESecret<AlignedBuf, i64>>,
+    [secrets, noise, masks]: &mut [Source; 3],
 ) -> KeySet
 where
     B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
@@ -177,14 +181,22 @@ where
         + GLWETensorKeyEncryptSk<B, ConjugateInvariant>
         + GLWESecretSampling<B, ConjugateInvariant>,
 {
+    let drawn;
+    let secret = match secret {
+        Some(secret) => secret,
+        None => {
+            drawn = dense_secret(m, secrets);
+            &drawn
+        }
+    };
     let mut scratch = ScratchOwned::<B>::alloc(layout.generate_tmp_bytes(m));
-    let scratch = &mut scratch.borrow();
-    plan.generate_keys(m, secret, layout, &mut secrets, &mut noise, &mut masks, scratch)
+    plan.generate_keys(m, secret, layout, secrets, noise, masks, &mut scratch.borrow())
         .unwrap()
 }
 
 fn generate_keys(m: &Module<BE>, plan: &BootstrappingPlan, layout: &BootstrappingKeysLayout) -> KeySet {
-    generate(m, plan, layout, &dense_secret(m, 1), sources(m))
+    let dense = dense_secret(m, &mut m.source([1; 32]));
+    generate(m, plan, layout, Some(&dense), &mut sources(m))
 }
 
 /// The setup of a bootstrap, which encodes its matrices and its polynomials.

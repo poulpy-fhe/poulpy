@@ -192,6 +192,22 @@ pub trait Tracing {
     fn end_chain(&self, outputs: &[Output]) -> TracedChain;
 }
 
+impl State {
+    pub(crate) fn declare_scalar<Rg: Ring>(
+        &mut self,
+        role: CircuitOperandRole,
+        holder: Holder,
+        base2k: usize,
+        a: &mut ScalarZnxBackendMut<'_, Tracer, Rg>,
+        cols: Range<usize>,
+    ) {
+        let values = self.operand::<Rg>(role, holder, layout(a.n(), base2k, 1), cols.len());
+        for (col, value) in cols.zip(values) {
+            limbs::put(a.at_mut(col, 0), self.leaf(value, 0));
+        }
+    }
+}
+
 impl Tracing for Module<Tracer> {
     fn begin(&self) {
         reset(self);
@@ -220,12 +236,7 @@ impl Tracing for Module<Tracer> {
         a: &mut ScalarZnxBackendMut<'_, Tracer, Rg>,
         cols: Range<usize>,
     ) {
-        let mut state = state(self);
-        let values: Vec<usize> = state.operand::<Rg>(role, holder, layout(a.n(), base2k, 1), cols.len());
-        for (col, value) in cols.zip(values) {
-            let handle: Handle = state.leaf(value, 0);
-            limbs::put(a.at_mut(col, 0), handle);
-        }
+        state(self).declare_scalar(role, holder, base2k, a, cols);
     }
 
     fn declare_mat_znx<Rg: Ring>(

@@ -2,7 +2,7 @@
 
 `poulpy-vhe-tracer` runs a computation symbolically and produces the circuit and capture schedule for `poulpy-vhe`. It is an unpublished arithmetic backend for `poulpy-hal`. A separate numeric run supplies the values for a proof.
 
-Run the same backend-generic function twice. On `Tracer`, the first word of each limb holds a handle to a symbolic sum. Each term contains an integer coefficient, a power of `X` and up to two circuit limbs, possibly transformed by an automorphism. On a numeric backend, capture supplies the corresponding concrete columns.
+Run the same backend-generic function on `Tracer` and on a numeric backend. On `Tracer`, the first word of each limb holds a handle to a symbolic sum. Each term contains an integer coefficient, a power of `X` and up to two circuit limbs, possibly transformed by an automorphism. On a numeric backend, capture supplies the corresponding concrete columns.
 
 | operation of `poulpy-hal` | on the tracer |
 |---|---|
@@ -36,8 +36,8 @@ let (traced, plan) = tracer.end_with_replay::<Standard>(&[Output::glwe(&result)]
 
 - The methods of a run are those of the trait `Tracing`, on the module.
 - With `enable-core`, `CoreTracing::declare_ciphertext` takes a role, a holder and either a layout or a numeric ciphertext. The placeholder preserves the stored limb count even if the ciphertext's current precision is lower. With `enable-ckks`, `CKKSTracing::declare_ckks_ciphertext` also copies the CKKS metadata from the ciphertext or `CKKSLayout`.
-- `declare_evaluation_key` returns the key in the form the computation reads, prepared or unprepared. `declare_automorphism_key` also takes the Galois element. Pass the stored layout with stride one to either method. To read coarser digits, apply `with_k_digit` to the prepared key after declaration. Bind or commit to the original unprepared key.
-- `CoreTracing::declare_secret` declares an anchored secret with its distribution. The run can also draw a new secret during key generation.
+- `declare_evaluation_key` returns the key in the form the computation reads, prepared or unprepared. `declare_automorphism_key` also takes the Galois element. Pass the stored layout with stride one to either method. To read coarser digits, apply `GGLWEPrepared::with_k_digit` to the prepared key after declaration. Bind or commit to the original unprepared key.
+- `CoreTracing::declare_secret` declares an anchored `GLWESecret` with its distribution and radix width. The run can also draw a new secret during key generation.
 - `declare_glwe` and `declare_gglwe` declare any other container of `poulpy-core`, such as a plaintext, which the caller allocates. For the vectors, scalars, matrices and prepared operands of `poulpy-hal`, use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat`. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
 - `Output::glwe`, `Output::gglwe`, `Output::vec_znx` and `Output::mat_znx` name output columns. Matrix outputs follow the column order of `declare_mat_znx`.
 - `end` returns the circuit. Its values are declared operands, masks that are no output, sampled noise, intermediates and outputs, in that order. Nodes follow normalization order and masks follow the order of uniform draws.
@@ -109,7 +109,15 @@ For raw, full-width public words with a leading coefficient at least `2^62`, use
 
 ## Key generation
 
-Declare the secrets a generation is given with `declare_secret`. Those it samples itself, such as the sparse secret of a bootstrap, need no declaration: each becomes an anchored operand with the distribution it is drawn from.
+Use `declare_secret` for each secret the caller supplies. Capture records the secrets that generation draws itself.
+
+| Secret | What the prover supplies |
+|---|---|
+| Declared, including `TernaryProb` | Commit to the caller's columns as one `Secret` operand. Keep them available for derivation. |
+| Fresh `TernaryProb` | Each column is a private `Plaintext` bounded by one, with no anchor. Replay can feed it from the trace. |
+| Any other fresh draw, including the sparse secret of a bootstrap | Commit to the retained columns in order under one anchor per secret, even for an unused draw. |
+
+For direct HAL fills, draw each secret's columns consecutively in order from zero, with one distribution, degree and ring. The tracer groups anchored columns by this order. Interleaving fills of different keys is unsupported.
 
 ```rust
 // Once per layout: the statement.
@@ -122,16 +130,26 @@ let numeric_keys = traced.replay.run(&module, &mut traces, |captured| {
     plan.generate_keys(captured, &numeric_secret, &layout, /* sources, scratch */)
 })?;
 
-// For anchor `i` to a sampled secret, what to give to `vhe_commit`.
-let law = traced.anchor_law(i);
+// For anchor `i` to a freshly drawn, anchored secret.
+let law = traced.anchor_law(i).unwrap();
 let columns = traced.sampled_secret(&traces, i)?;
 ```
 
-- `anchor_law` gives the law of each anchor of the chain. The prover commits under it with `vhe_commit`, and the verifier checks the anchor against it with `vhe_anchor_verify`.
-- `sampled_secret` gives the columns to commit to, by ring. The prover opens the session once it has every anchor, and the replay reads the sampled secrets from the traces.
-- The verifier has the anchor to a given secret beforehand. The one to a sampled secret comes with the proof. The proof states that the keys come from some secret of that law, not that it is random.
-- The coins of a block follow from its anchors. For a block with coins that samples a secret, run the generation once, commit, open the session, then run it again on the coins, from the same source of secrets.
-- `Output::bootstrapping_keys` names the generated keys. `bind_bootstrapping_keys` binds them under the role `Output`.
+`sampled_secret` borrows the columns from a completed replay of the matching plan. Match `SampledSecret::Standard` or `SampledSecret::Invariant` and pass the views to `vhe_commit` with the law and layouts of anchor `i`. A raw `declare_scalar_znx` declaration leaves the secret's law to the caller, so `anchor_law` returns `None` for it.
+
+Open the session with all anchors and openings in `traced.chain.anchors()` order. Bind the generated keys with `bind_bootstrapping_keys` under `CircuitOperandRole::Output`.
+
+The verifier already has the agreed anchor for a declared secret. For a fresh anchored draw the prover sends the anchor alongside the proof. Check the expected law and layouts with `vhe_anchor_verify`. The law constrains support and any fixed weight. It makes no claim about how the randomness was chosen. Check [anchor disclosure and proof privacy](../../poulpy-vhe/docs/vhe-contracts.md#what-holds-across-proof-systems) before committing.
+
+### Key generation with coins
+
+When a block needs its own draws to obtain [coins](../../docs/guides/verifiable-encryption.md#coins), use a preliminary numeric run to obtain those columns.
+
+1. Commit to the anchored draws and open the session. Feed every private input of the block with `vhe_session_feed` before calling `vhe_session_coins`. For each fresh `TernaryProb` column, use `Trace::saved` at its block-local value index and feed column zero of the returned view.
+2. Restart the secret source at its original position. Keep the declared secrets and draw order fixed. Run generation again with noise from `module.source(*seed.as_bytes())` and masks from `module.public_mask_source(tag)`.
+3. Bind the second run's keys and replay its traces into the session that issued the coins. Finish that session. A different draw that makes the keys inconsistent with the committed or private inputs causes verification to reject the proof.
+
+See the [switching-key tests](src/tests/proven/secrets.rs) for both kinds of draw.
 
 ## Core operations
 
@@ -147,6 +165,7 @@ cargo run -p poulpy-vhe-tracer --features enable-core --example trace_key_switch
 - Use backend-generic code with a fixed execution path. A data-dependent branch would inspect a symbolic handle. Declare values computed outside the HAL as operands.
 - Normalize between successive products. A term with more than two factors causes a panic.
 - A sampled secret has a power-of-two degree. Noise is centered binomial.
+- All factors read by one circuit node must share a radix. A gadget row can read a fresh scalar alone at one bit. A sum with a declared one-bit input needs a common signed radix of at least two bits before adding the scalar.
 - Reading a carry column written by a normalization causes a panic.
 - The tracer does not implement `vec_znx_big_inner_sum`, `vec_znx_big_col_weighted_sum` or `vec_znx_big_scalar_product`.
 - Reading a value at another radix requires a single limb. In a product, that limb must be a column of a secret with coefficients in `{-1, 0, 1}`, or its image by a map other than the relative trace, read at two bits or more.

@@ -1,6 +1,6 @@
 //! Replay of a computation that reports columns in both rings.
 
-use std::sync::Arc;
+use std::{panic::panic_any, sync::Arc};
 
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxBigAlloc},
@@ -25,6 +25,10 @@ pub(crate) struct ReplayRoute {
 }
 
 pub(crate) fn checked_route<BE: Backend>(traces: &[BlockTrace<BE>]) -> Option<&ReplayRoute> {
+    try_route(traces).unwrap_or_else(|message| panic_any(message))
+}
+
+fn try_route<BE: Backend>(traces: &[BlockTrace<BE>]) -> Result<Option<&ReplayRoute>, &'static str> {
     let mut shared = None;
     for (i, trace) in traces.iter().enumerate() {
         let route = match trace {
@@ -32,25 +36,48 @@ pub(crate) fn checked_route<BE: Backend>(traces: &[BlockTrace<BE>]) -> Option<&R
             ByRing::Invariant(t) => &t.route,
         };
         if let Some((block, route)) = route {
-            assert!(
-                *block == i && route.blocks.len() == traces.len(),
-                "wrong replay block position"
-            );
+            if *block != i || route.blocks.len() != traces.len() {
+                return Err("wrong replay block position");
+            }
             if i == 0 {
                 shared = Some(route);
             }
-            assert!(
-                shared.is_some_and(|first| Arc::ptr_eq(first, route)),
-                "mixed replay allocations"
-            );
-        } else {
-            assert!(shared.is_none(), "mixed replay allocations");
+            if !shared.is_some_and(|first| Arc::ptr_eq(first, route)) {
+                return Err("mixed replay allocations");
+            }
+        } else if shared.is_some() {
+            return Err("mixed replay allocations");
         }
     }
-    shared.map(Arc::as_ref)
+    Ok(shared.map(Arc::as_ref))
 }
 
 impl ChainReplayPlan {
+    /// Whether `traces` hold a completed [run](Self::run) of this plan on `chain`. The traces must be in block
+    /// order from one allocation. An interrupted run or refilling even one block separately invalidates the set
+    /// until the next complete run. Input values remain the caller's responsibility.
+    pub fn is_complete<BE: Backend>(&self, chain: &CircuitChain, traces: &[BlockTrace<BE>]) -> bool {
+        let Ok(Some(route)) = try_route(traces) else {
+            return false;
+        };
+        if self.plans.len() != traces.len() || &route.blocks != chain.block_schedule() || route.order != self.order {
+            return false;
+        }
+        traces
+            .iter()
+            .zip(&self.plans)
+            .enumerate()
+            .all(|(i, (trace, plan))| match (chain.circuit(i), trace) {
+                (ByRing::Standard(c), ByRing::Standard(t)) => {
+                    t.progress.chain_complete && &t.circuit == c && t.matches_plan(plan)
+                }
+                (ByRing::Invariant(c), ByRing::Invariant(t)) => {
+                    t.progress.chain_complete && &t.circuit == c && t.matches_plan(plan)
+                }
+                _ => false,
+            })
+    }
+
     fn allocate_checked<BE: Backend + HalVecZnxDftImpl<Standard> + HalVecZnxDftImpl<ConjugateInvariant>>(
         &self,
         module: &Module<BE>,
@@ -279,8 +306,14 @@ impl ChainReplayPlan {
         assert!(routed.position == self.order.len(), "missing chain replay event");
         for (trace, local) in traces.iter_mut().zip(&self.plans) {
             match trace {
-                ByRing::Standard(t) => TraceTap::resume(module, t, local).finish(),
-                ByRing::Invariant(t) => TraceTap::resume(module, t, local).finish(),
+                ByRing::Standard(t) => {
+                    TraceTap::resume(module, t, local).finish();
+                    t.progress.chain_complete = true;
+                }
+                ByRing::Invariant(t) => {
+                    TraceTap::resume(module, t, local).finish();
+                    t.progress.chain_complete = true;
+                }
             }
         }
         result

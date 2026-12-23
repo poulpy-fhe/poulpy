@@ -128,6 +128,7 @@ where
         partial.allocate(&module, &chain, Rounding::Values)
     });
     let mut expected = plan.allocate(&module, &chain, Rounding::Values);
+    assert!(!plan.is_complete(&chain, &expected));
     let columns = [5i64, 7, 11].map(|word| {
         let mut col = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
         B::copy_from_host(col.data_mut(), &word.to_ne_bytes().repeat(n));
@@ -183,6 +184,9 @@ where
     let endpoints = [(0, 0), (0, 1), (0, 3), (1, 0), (1, 1)];
     for (index, first) in [5i64, 7].into_iter().enumerate() {
         plan.run(&module, &mut expected, |_| run(index));
+        assert!(plan.is_complete(&chain, &expected));
+        assert!(!bad.is_complete(&chain, &expected));
+        assert!(!partial.is_complete(&chain, &expected[..1]));
         let ByRing::Standard(trace) = &mut expected[0] else {
             unreachable!()
         };
@@ -204,8 +208,18 @@ where
         assert_refusal("drop the chain checkpoints before capturing into the trace again", || {
             plan.run(&module, &mut expected, |_| run(1 - index));
         });
+        assert!(plan.is_complete(&chain, &expected));
         check(checkpoints.feed(1, 0, &|_, _| None).unwrap(), first);
     }
+    let mut other = plan.allocate(&module, &chain, Rounding::Values);
+    plan.run(&module, &mut other, |_| run(0));
+    swap(&mut expected[1], &mut other[1]);
+    assert!(!plan.is_complete(&chain, &expected));
+    swap(&mut expected[1], &mut other[1]);
+    expected.swap(0, 1);
+    assert!(!plan.is_complete(&chain, &expected));
+    expected.swap(0, 1);
+    assert!(plan.is_complete(&chain, &expected));
     let checkpoints: ChainCheckpoints<B> = chain.checkpoints(&expected);
     assert_refusal("a circuit chain has no such block", || checkpoints.feed(2, 0, &|_, _| None));
     drop(expected);
@@ -1291,6 +1305,58 @@ where
     assert_refusal("misordered or mismatched replay event", || {
         draw(ColumnEvent::Secret(Distribution::TernaryFixed(3)))
     });
+
+    // Both columns of a secret must admit the same anchor, even when two blocks share it.
+    let columns = (0..2)
+        .map(|col| value(n, base2k, 1, Kind::Anchored { anchor: 0, col }))
+        .collect();
+    let secret = Circuit::<Standard>::new(columns, vec![operand(Role::Secret, 0, 2)], vec![]);
+    let block = CircuitChainBlock::in_order(0, &secret, vec![]);
+    let shared = CircuitChain::new(vec![ByRing::Standard(secret.clone())], vec![block; 2]);
+    let invalid = "an anchor is to a distribution that has no law at the degree of its columns";
+    let inconsistent = "inconsistent sampled secret distributions";
+    let heavier = Distribution::TernaryFixed(3);
+    for (dist, message) in [
+        (Distribution::NONE, invalid),
+        (Distribution::ENCAPSULATED("test"), invalid),
+        (Distribution::TernaryFixed(n + 1), invalid),
+        (Distribution::BinaryBlock(0), invalid),
+        (Distribution::BinaryProb(f64::NAN), invalid),
+        (
+            Distribution::TernaryProb(0.5),
+            "a probabilistic ternary fill is a private scalar",
+        ),
+        (heavier, inconsistent),
+    ] {
+        let bad = ReplayPlan {
+            events: vec![retained(sampled, 0), retained(ColumnEvent::Secret(dist), 1)],
+            copies: vec![],
+        };
+        for error in [
+            bad.clone().prepare(&secret, Rounding::Values, &[]).unwrap_err(),
+            bad.clone()
+                .prepare_for_block::<Standard>(&shared, 0, Rounding::Values, &[])
+                .unwrap_err(),
+        ] {
+            assert_eq!((error.event(), error.value(), error.message()), (Some(1), Some(1), message));
+        }
+        assert_refusal(message, || Trace::alloc_for_replay(&m, &secret, Rounding::Values, &bad));
+    }
+    let routed = |second| ChainReplayPlan {
+        plans: vec![
+            draws.clone(),
+            ReplayPlan {
+                events: vec![retained(second, 1)],
+                copies: vec![],
+            },
+        ],
+        order: vec![0, 1],
+    };
+    routed(sampled).allocate(&m, &shared, Rounding::Values);
+    assert_refusal(inconsistent, || {
+        routed(ColumnEvent::Secret(heavier)).allocate(&m, &shared, Rounding::Values)
+    });
+
     // A product output is neither limbs nor digits, and an input has no writer to round.
     let decompose = event(ColumnEvent::DecomposeInput { base2k, k: base2k }, None, None);
     for (events, error) in [
