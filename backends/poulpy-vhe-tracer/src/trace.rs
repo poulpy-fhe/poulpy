@@ -1,6 +1,6 @@
 //! What a caller says about a traced run: which containers hold its operands, and which its outputs.
 
-use std::ops::Range;
+use std::{ops::Range, thread};
 
 use poulpy_hal::layouts::{
     MatZnxBackendMut, MatZnxBackendRef, Module, Ring, ScalarZnxBackendMut, SvpPPolBackendMut, VecZnxBackendMut, VecZnxBackendRef,
@@ -70,10 +70,15 @@ pub struct Traced<Rg: Ring> {
 }
 
 /// A traced run, on the module that traces it. [`begin`](Self::begin) it, declare its operands, run the computation on
-/// the module and end it with its outputs.
+/// the module and end it with its outputs. While [`with_constants`](Self::with_constants) is active, tracing on this
+/// module from another thread panics.
 pub trait Tracing {
     /// Begins a run: what it traced so far is dropped, whether or not a kernel refused it, and a limb
     /// written before is one the run did not write.
+    ///
+    /// # Panics
+    ///
+    /// If [`with_constants`](Self::with_constants) is active. The run is left unchanged.
     fn begin(&self);
 
     /// Declares the columns `cols` of `a` one operand of the run, of role `role` and held as `holder`
@@ -140,10 +145,19 @@ pub trait Tracing {
     /// operand, so an anchor commits to all of them. An operand the caller declares inside keeps its own holder.
     ///
     /// Under [`Holder::Anchored`], [`TracedChain::anchored_constant`] gives the columns to commit to.
+    /// Supply only encodings with every digit in `[-2^(base2k - 1), 2^(base2k - 1))`. The tracer does
+    /// not check caller-supplied digits. Use [`Holder::Public`] for unnormalized constants.
+    /// A CKKS shaping polynomial is declared only on first use in a ring at a given radix. Later
+    /// uses share that declaration and its holder, even in a different scope.
+    ///
+    /// Scopes may nest on the same thread within one run. Returning or unwinding restores the outer scope.
+    /// Finish all scopes before beginning or ending a run on this module.
     ///
     /// # Panics
     ///
-    /// If `holder` is [`Holder::Private`], before running `encode`.
+    /// If `holder` is [`Holder::Private`] or another thread is running `with_constants` on this module, before
+    /// running `encode`. During `encode`, if an anchored CKKS shaping polynomial does not fit the
+    /// rounding radix. Begin a new run after a kernel panics.
     fn with_constants<T>(&self, holder: Holder, encode: impl FnOnce() -> T) -> T;
 
     /// Ends the run traced since the module was built, since [`begin`](Self::begin) or since the last call, with `outputs` its
@@ -156,7 +170,8 @@ pub trait Tracing {
     ///
     /// # Panics
     ///
-    /// If a column of an output holds a product that was not normalized, or the run does not make a circuit: [`Circuit::new`] says when.
+    /// If [`with_constants`](Self::with_constants) is active, leaving the run unchanged. Also if a column of an
+    /// output holds a product that was not normalized or the run does not make a circuit, as [`Circuit::new`] specifies.
     fn end<Rg: Ring>(&self, outputs: &[Output]) -> Traced<Rg>;
 
     /// Renders the circuit and the reporting boundaries of the run in execution order.
@@ -169,6 +184,10 @@ pub trait Tracing {
     fn end_with_replay<Rg: Ring>(&self, outputs: &[Output]) -> (Traced<Rg>, ReplayPlan);
 
     /// Ends the run and connects its typed circuits in dependency order.
+    ///
+    /// # Panics
+    ///
+    /// As [`end`](Self::end).
     fn end_chain(&self, outputs: &[Output]) -> TracedChain;
 }
 
@@ -279,7 +298,11 @@ impl Tracing for Module<Tracer> {
                 restore_state(self.0).scope = self.1;
             }
         }
-        let outer = state(self).scope.replace(ConstantScope { holder, last: None });
+        let outer = state(self).scope.replace(ConstantScope {
+            owner: thread::current().id(),
+            holder,
+            last: None,
+        });
         let _scope = Scope(self, outer);
         encode()
     }

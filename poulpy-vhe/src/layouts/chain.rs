@@ -789,15 +789,17 @@ impl CircuitChain {
         &self.anchors
     }
 
+    fn anchor_indices(&self, block: usize) -> impl Iterator<Item = usize> + '_ {
+        self.named(block).filter_map(|(_, role, name)| self.shared[role][name].anchor)
+    }
+
     /// Per anchor of the circuit of block `block`, the anchor of the chain it is.
     ///
     /// # Panics
     ///
     /// If `block` is not a block of the chain.
     pub fn block_anchors(&self, block: usize) -> Vec<usize> {
-        self.named(block)
-            .filter_map(|(_, role, name)| self.shared[role][name].anchor)
-            .collect()
+        self.anchor_indices(block).collect()
     }
 
     /// The anchor of the chain that commits to value `value` of block `block`, and its column there. `None` for a value
@@ -809,7 +811,13 @@ impl CircuitChain {
     /// If `block` is not a block of the chain or `value` is not a value of its circuit.
     pub fn anchored_column(&self, block: usize, value: usize) -> Option<(usize, usize)> {
         match self.circuit(block).values()[value].kind {
-            CircuitValueKind::Anchored { anchor, col } => Some((self.block_anchors(block)[anchor], col)),
+            CircuitValueKind::Anchored { anchor, col } => {
+                let index = self
+                    .anchor_indices(block)
+                    .nth(anchor)
+                    .expect("a block names each anchored operand");
+                Some((index, col))
+            }
             _ => None,
         }
     }

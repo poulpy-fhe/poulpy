@@ -830,6 +830,7 @@ Its methods write the ciphertexts, the keys and the encoded constants of the ver
 The tracer declares a ciphertext or a key from its layout and returns the placeholder the computation reads, with `declare_ciphertext` or `declare_evaluation_key`: see [a run](../../backends/poulpy-vhe-tracer/README.md#a-run).
 For a CKKS bootstrap, `declare_bootstrapping_keys` declares the whole key set and `bind_bootstrapping_keys` binds it.
 To commit to the constants of a setup once, such as the matrices of a bootstrap or the weights of a model, run the setup inside [`with_constants`](../../backends/poulpy-vhe-tracer/README.md#committed-constants) with `Holder::Anchored`.
+Keep the verified anchors in chain order and retain the corresponding openings and numeric columns for every proof. The verifier pins the expected anchor identities to select a specific setup. Each replay must still report the declarations in its schedule, including those for cached encodings.
 The tracer supports products of at most two symbolic factors per term. Normalize before multiplying again.
 See [tracer limits](../../backends/poulpy-vhe-tracer/README.md#limits) before choosing a computation.
 
@@ -858,7 +859,7 @@ The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what
 - The session derives values only for the block currently in progress.
 - Derivation covers the eligible kernels listed above. An internal value of another form, a sum of several terms without a product, a value through an automorphism or a monomial, is fed by hand.
 - Each anchor used in a chain binds one operand, whose columns share one `base2k`. A key used at two radix widths has two anchors. Standalone commitments accept a layout per column.
-- Commit each constant of a model separately.
+- Commit once per anchored constant operand. A scope groups consecutive columns of the same block, ring and layout. Each digit must fit its signed radix. Keep unnormalized constants public.
 - A sampled value uses the centered binomial law. Without coins, the prover chooses the seed and the proof binds the draw to that seed.
 - The coins of a block derive from one secret key it reads. Its masks must be held by the verifier, so no wire can carry one. The verifier must track the sequence numbers it expects.
 - A private value's bound must be below `2^63` in units of its precision.

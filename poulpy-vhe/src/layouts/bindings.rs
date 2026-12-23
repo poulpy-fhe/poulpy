@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::{
     VHEError,
-    capture::{BlockTrace, ChainReplayPlan, checked_route},
+    capture::{BlockTrace, ChainReplayPlan, DeclarationMarkers, checked_route},
     error::Result,
     layouts::{ByRing, CircuitChain, CircuitValueLayout, RingCircuit, validation::column_fits},
 };
@@ -67,7 +67,7 @@ pub struct ChainBindings<'a, BE: Backend> {
     slots: Vec<Vec<Option<usize>>>,
     /// Reused by the encoder, one cursor per block and one marker per distinct column.
     pub(crate) positions: Vec<usize>,
-    declared: Vec<bool>,
+    declared: DeclarationMarkers,
 }
 
 impl CircuitChain {
@@ -113,7 +113,7 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
         Self {
             chain,
             positions: vec![0; slots.len()],
-            declared: vec![false; columns.len()],
+            declared: DeclarationMarkers::new(chain, columns.len()),
             columns,
             slots,
         }

@@ -4,6 +4,7 @@ use std::{
     mem,
     ptr::NonNull,
     sync::{Mutex, MutexGuard, PoisonError},
+    thread,
 };
 
 use poulpy_hal::{
@@ -41,8 +42,16 @@ pub(crate) fn handle(module: &Module<Tracer>) -> &Handle {
 
 /// The run `module` traces.
 pub(crate) fn state(module: &Module<Tracer>) -> MutexGuard<'_, State> {
-    let state = handle(module).state.lock();
-    state.unwrap_or_else(|_| panic!("a traced run panicked"))
+    let state = handle(module)
+        .state
+        .lock()
+        .unwrap_or_else(|_| panic!("a traced run panicked"));
+    if state.scope.is_some_and(|scope| scope.owner != thread::current().id()) {
+        // A refused call must leave the owner's run usable.
+        drop(state);
+        panic!("only the thread running with_constants may trace on this module");
+    }
+    state
 }
 
 /// Restore scoped metadata even when a traced kernel poisoned the run.
@@ -50,16 +59,25 @@ pub(crate) fn restore_state(module: &Module<Tracer>) -> MutexGuard<'_, State> {
     handle(module).state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A scope saves operand indices of the current run.
+fn outside_scope(state: MutexGuard<'_, State>) -> MutexGuard<'_, State> {
+    if state.scope.is_some() {
+        drop(state);
+        panic!("a traced run cannot begin or end inside with_constants");
+    }
+    state
+}
+
 /// Drops the run `module` traces, one a refused kernel left half written included.
 pub(crate) fn reset(module: &Module<Tracer>) {
-    let state = &handle(module).state;
-    *state.lock().unwrap_or_else(PoisonError::into_inner) = State::new();
-    state.clear_poison();
+    let mut state = outside_scope(restore_state(module));
+    *state = State::new();
+    handle(module).state.clear_poison();
 }
 
 /// The run `module` traced, which then traces a new one.
 pub(crate) fn take(module: &Module<Tracer>) -> State {
-    mem::replace(&mut *state(module), State::new())
+    mem::replace(&mut *outside_scope(state(module)), State::new())
 }
 
 // SAFETY: both rings share one synchronized symbolic state. Symbolic transforms

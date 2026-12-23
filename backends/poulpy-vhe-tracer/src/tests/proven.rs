@@ -66,7 +66,7 @@ use crate::{Holder, Output, Traced, TracedChain, Tracer, Tracing};
 use poulpy_core::layouts::{GLWEInfos, GLWEPlaintextInfos, GLWEToBackendRef};
 #[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 use poulpy_hal::layouts::Ring;
-#[cfg(feature = "enable-ckks")]
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 use poulpy_vhe::RingColumn;
 #[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 use poulpy_vhe::capture::Tap;
@@ -187,6 +187,25 @@ fn replay_proof<'a, W: OracleRounding>(
     proof
 }
 
+/// Commit one group of constants and check the anchor against the expected layouts.
+#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
+fn commit_constant<W: OracleRounding>(
+    m: &Module<BE>,
+    prover: &Prover<VHEOracle<W>>,
+    layouts: &[CircuitValueLayout],
+    columns: &RingColumn<BE>,
+) -> Result<(Anchor, Opening<VHEOracle<W>>), VHEError> {
+    let law = AnchorLaw::Canonical;
+    let (anchor, opening) = match columns {
+        ByRing::Standard(a) => commit(prover, m, layouts, &vec_znx_backend_ref::<BE, _>(a), law),
+        ByRing::Invariant(a) => commit(prover, m, layouts, &vec_znx_backend_ref::<BE, _>(a), law),
+    };
+    let verifier = Verifier::<VHEOracle<W>>::new(&());
+    let mut arena = ProofArena::alloc(verifier.vhe_anchor_verify_arena_bytes(layouts));
+    verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena)?;
+    Ok((anchor, opening))
+}
+
 /// The verdict on a chain whose anchors are to constants alone, `constants` the columns of each in anchor order. The
 /// verifier accepts every anchor first.
 #[cfg(feature = "enable-ckks")]
@@ -197,21 +216,11 @@ fn prove_committed<W: OracleRounding>(
     constants: &[RingColumn<BE>],
 ) -> Result<(), VHEError> {
     let chain = bindings.chain();
-    let (prover, verifier) = (Prover::<VHEOracle<W>>::new(&()), Verifier::<VHEOracle<W>>::new(&()));
+    let prover = Prover::<VHEOracle<W>>::new(&());
     assert_eq!(chain.anchors().len(), constants.len());
-    let law = AnchorLaw::Canonical;
     let anchored = chain.anchors().iter().zip(constants);
     let committed: Vec<_> = anchored
-        .map(|(operand, columns)| {
-            let layouts = &operand.layouts;
-            let (anchor, opening) = match columns {
-                ByRing::Standard(a) => commit(&prover, m, layouts, &vec_znx_backend_ref::<BE, _>(a), law),
-                ByRing::Invariant(a) => commit(&prover, m, layouts, &vec_znx_backend_ref::<BE, _>(a), law),
-            };
-            let mut arena = ProofArena::alloc(verifier.vhe_anchor_verify_arena_bytes(layouts));
-            verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena).unwrap();
-            (anchor, opening)
-        })
+        .map(|(operand, columns)| commit_constant(m, &prover, &operand.layouts, columns).unwrap())
         .collect();
     let read = |block, value| match chain.anchored_column(block, value) {
         Some((anchor, col)) => Some(constants[anchor].feed::<BE>(col)),

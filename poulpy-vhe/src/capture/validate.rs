@@ -509,18 +509,46 @@ impl<'a, Rg: Ring> EventChecks<'a, Rg> {
     }
 }
 
+/// Committed constants have no binding slot. Give each column a marker after the public slots,
+/// shared by every block that names its anchor.
+pub(crate) struct DeclarationMarkers {
+    marked: Vec<bool>,
+    anchor_starts: Vec<usize>,
+}
+
+impl DeclarationMarkers {
+    pub(crate) fn new(chain: &CircuitChain, public: usize) -> Self {
+        let mut count = public;
+        let anchor_starts = chain
+            .anchors()
+            .iter()
+            .map(|operand| {
+                let start = count;
+                if operand.role == CircuitOperandRole::Constant {
+                    count = count
+                        .checked_add(operand.layouts.len())
+                        .expect("too many declaration markers");
+                }
+                start
+            })
+            .collect();
+        Self {
+            marked: vec![false; count],
+            anchor_starts,
+        }
+    }
+}
+
 impl ChainReplayPlan {
     /// Resolve aliases before running an encoder or allocating a replay trace.
     pub(crate) fn valid_declarations(
         &self,
         chain: &CircuitChain,
         slots: &[Vec<Option<usize>>],
-        declared: &mut [bool],
+        declared: &mut DeclarationMarkers,
         max_degree: usize,
     ) -> bool {
-        declared.fill(false);
-        // The verifier has no slot for a committed column.
-        let mut committed = BTreeSet::new();
+        declared.marked.fill(false);
         self.plans.len() == chain.blocks().len()
             && self.plans.iter().enumerate().all(|(i, plan)| {
                 plan.events.iter().filter(|e| e.declaration()).all(|e| {
@@ -530,9 +558,12 @@ impl ChainReplayPlan {
                     };
                     valid
                         && e.n <= max_degree
-                        && e.value.is_some_and(|v| match chain.anchored_column(i, v) {
-                            Some(column) => committed.insert(column),
-                            None => slots[i][v].is_some_and(|slot| !replace(&mut declared[slot], true)),
+                        && e.value.is_some_and(|v| {
+                            let slot = slots[i][v].or_else(|| {
+                                let (anchor, col) = chain.anchored_column(i, v)?;
+                                Some(declared.anchor_starts[anchor] + col)
+                            });
+                            slot.is_some_and(|slot| !replace(&mut declared.marked[slot], true))
                         })
                 })
             })
@@ -552,8 +583,9 @@ impl ChainReplayPlan {
             }
             .unwrap_or_else(|e| panic_any(e.message));
         }
-        let mut declared = Vec::new();
-        let slots = chain.binding_slots(|_, _| declared.push(false));
+        let mut public = 0;
+        let slots = chain.binding_slots(|_, _| public += 1);
+        let mut declared = DeclarationMarkers::new(chain, public);
         assert!(
             self.valid_declarations(chain, &slots, &mut declared, MAX_RING_DEGREE as usize),
             "invalid chain replay declarations"

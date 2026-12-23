@@ -77,7 +77,7 @@ traced.bind_glwe(&module, &mut bindings, CircuitOperandRole::Output, 0, &numeric
 
 - The index counts the operands of a role in the order the run declared them. `bind_gglwe` binds a single key.
 - Bindings can serve every proof of the chain: bind the keys and the constants once, and every ciphertext before each proof. A key declared `Holder::Anchored` is not bound. The verifier passes its anchor to `vhe_verify`.
-- `bind_constants` writes the constants the run encoded, such as diagonals and polynomial coefficients. They are part of the statement, so the verifier takes them from its own trace. The call refuses a constant whose column already held symbols when the run declared it, and writes nothing for a [committed](#committed-constants) one.
+- `bind_constants` writes the public constants the run encoded, such as diagonals and polynomial coefficients. The verifier takes these values from its own trace. The call refuses a public encoding whose column already held symbols and skips [committed constants](#committed-constants).
 - For a run with encoded plaintexts or internal masks, use `ChainBindings::write_encodings`, which regenerates these columns and the constants. A constant declared with `Tracing` is bound by the caller.
 
 ## Committed constants
@@ -93,11 +93,14 @@ let traced = tracer.end_chain(&[Output::glwe(&output)]);
 let columns = traced.anchored_constant(&module, i)?;
 ```
 
-- Everything encoded inside is a constant with that holder, plaintexts included: the matrices and polynomials of a bootstrap, or the weights of a model. It must not change from run to run. An operand declared inside keeps its own holder.
-- Consecutive columns of one ring and layout form one operand, so one anchor commits to all of them. A block that reads one column of a group names the whole group. Use one call per setup to keep two setups apart.
-- An anchor states that its columns are canonical, not which constants they are. A verifier that knows the constants makes the anchors itself from `anchored_constant`.
-- Private constants need a computation whose shape does not depend on them. Trace it on others of the same layouts, then commit to the prover's own columns, in the order the setup encodes them.
-- A replay asks its callback for the anchored columns a derivation reads. `CircuitChain::anchored_column` gives the anchor and the column of a value.
+1. Trace the setup and computation. Each encoding inside the scope becomes a constant, including a plaintext. Explicitly declared operands keep their own holders. Consecutive encodings in one scope, block, ring and layout form one operand. A block reading any column names the whole group. Use separate calls for independent setups. Scopes may nest on one thread. Finish them before beginning or ending a run.
+2. Commit once per anchored operand in `traced.chain.anchors()` order. Anchored evaluation keys come first, then constants, then secrets. For private weights, trace with placeholders of the same layouts and execution path. Commit to the prover's actual columns in encoding order. Keep the matching openings secret.
+3. Check each anchor against the expected law and layouts with `vhe_anchor_verify`. The canonical law establishes the digit range. To identify a model, pin the expected anchor identities independently or reproduce the commitments to shared columns with agreed randomness. Check the proof backend's disclosure policy before using private weights.
+4. Bind public constants once and refresh the variable inputs and outputs for each proof. Open a fresh session with the same ordered anchors and openings. Keep the numeric columns, ring, layout and column order fixed. The derivation callback uses `CircuitChain::anchored_column` to find a committed column by global anchor and column index.
+
+Reusing commitments does not remove setup events from a replay plan. Every captured run must report all scheduled declarations in order. For cached CKKS weights, `transfer_to` on the capturing module reports the original plaintext declaration without re-encoding. A plan for a computation that starts with prepared data must describe just the events that computation reports. When using `write_encodings`, the verifier also reports the scheduled anchored declarations, using matching placeholders if needed. Only public destinations are written. Discard the bindings if the call fails.
+
+Every anchored digit must lie in `[-2^(base2k - 1), 2^(base2k - 1))`. Extraction preserves the words without checking this caller obligation. Keep unnormalized constants public. A numeric lookup table can acquire the positive endpoint when rotation negates the most negative digit. For example, an eight-bit table containing `+128` after rotation needs a public declaration.
 
 ## Core operations
 
@@ -146,6 +149,8 @@ Encoded plaintexts use the integer columns of the public encoder.
 CKKS setup explicitly declares fixed diagonals and other program constants, and ordinary encoders declare plaintexts.
 The encoders compute the digits a numeric backend does, and the tracer keeps those of the constants for `bind_constants`. It refuses to decode a plaintext.
 To regenerate the encodings, the verifier calls `write_encodings` with its agreed setup, including one declaration per shaping polynomial and radix in each ring of a capture.
+The first use fixes that polynomial's holder for the run, including later uses in other scopes.
+If the polynomial exceeds the signed range of the drop width, the tracer refuses an anchored first use. Put that rounding in a public scope. For example, `U4_10` has coefficient 577, which fits a twelve-bit drop and exceeds a six-bit drop.
 For direct PaCo the verifier uses its original input, the context's branch shifts and `paco_branch_encodings` at the agreed scalar precision, with scratch from `paco_branch_encodings_tmp_bytes`.
 The tracer rejects both SHIP coefficient methods, including calls with a public source, and accepts PaCo encodings only from the original verifier input.
 An encryption reads an anchored secret key. Its noise is a sampled value and its mask a uniform column that the verifier holds: from the ciphertext, or regenerated with `write_encodings` when a replicated layout rounds a wider encryption. Only a block with coins states how its masks were drawn.

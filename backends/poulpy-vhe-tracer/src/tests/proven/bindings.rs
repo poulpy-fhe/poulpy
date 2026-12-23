@@ -4,6 +4,7 @@ use super::*;
 #[cfg(feature = "enable-ckks")]
 use crate::CKKSTracing;
 use crate::CoreTracing;
+use bytemuck::cast_slice;
 #[cfg(feature = "enable-ckks")]
 use poulpy_ckks::{CKKSInfos, Scale, SetGLWEPlaintextInfos, layouts::CKKSCiphertextAlloc};
 use poulpy_core::GLWENormalize;
@@ -16,7 +17,12 @@ use poulpy_core::layouts::{
         GLWESwitchingKeyPrepared, GLWETensorKeyPrepared, GLWEToLWEKeyPrepared, LWESwitchingKeyPrepared, LWEToGLWEKeyPrepared,
     },
 };
-use poulpy_hal::layouts::Ring;
+use poulpy_hal::layouts::{
+    EncodedRole::{Constant, Plaintext},
+    Ring,
+};
+use poulpy_vhe::layouts::CircuitOperandRole::{self as Role, Input, Key};
+use std::{cell::Cell, thread};
 
 const RADIX: usize = 8;
 
@@ -80,7 +86,6 @@ where
 /// The second input is declared after a map wrote columns, which are operands of the chain that no caller declared.
 #[test]
 fn test_ciphertexts_are_bound_by_role_and_order() {
-    use CircuitOperandRole::{Input, Key, Output as Result, Plaintext};
     let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
     let mut a = cipher(&t, 16, RADIX);
     t.declare_glwe(Input, Holder::Public, &mut a);
@@ -96,7 +101,7 @@ fn test_ciphertexts_are_bound_by_role_and_order() {
     let mut bindings = ChainBindings::alloc(&traced.chain);
     traced.bind_glwe(&m, &mut bindings, Input, 0, &a).unwrap();
     traced.bind_glwe(&m, &mut bindings, Input, 1, &b).unwrap();
-    traced.bind_glwe(&m, &mut bindings, Result, 0, &out).unwrap();
+    traced.bind_glwe(&m, &mut bindings, Role::Output, 0, &out).unwrap();
     check_chain(&m, &traced, &bindings, None, &[], |m| {
         sum(m, &halved(m, &a), &b);
     });
@@ -108,7 +113,7 @@ fn test_ciphertexts_are_bound_by_role_and_order() {
     // No such operand.
     refuses(Input, 2, &b);
     refuses(Key, 0, &b);
-    refuses(Plaintext, 0, &b);
+    refuses(Role::Plaintext, 0, &b);
     // Another degree, then another radix.
     refuses(Input, 0, &b);
     refuses(Input, 1, &a);
@@ -127,7 +132,7 @@ fn test_ciphertexts_are_bound_by_role_and_order() {
     loose.set_canonical(false);
     written.set_canonical(false);
     refuses(Input, 1, &loose);
-    traced.bind_glwe(&m, &mut bindings, Result, 0, &written).unwrap();
+    traced.bind_glwe(&m, &mut bindings, Role::Output, 0, &written).unwrap();
 }
 
 /// A narrower precision leaves the original limbs in the operand the verifier binds.
@@ -257,7 +262,6 @@ fn test_keys_are_declared_at_their_stored_stride() {
 /// A placeholder declared from its layout is the one a caller allocates, completes as key generation does and declares.
 #[test]
 fn test_operands_are_declared_from_their_layouts() {
-    use CircuitOperandRole::{Input, Key};
     const P: i64 = 5;
     let t = Module::<Tracer>::new(16);
     let glwe = GLWELayout {
@@ -392,7 +396,6 @@ fn test_operands_are_declared_from_their_layouts() {
 
 #[test]
 fn test_keys_are_bound_unless_the_prover_holds_them() {
-    use CircuitOperandRole::Key;
     let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
     let layout = GGLWELayout {
         n: 16usize.into(),
@@ -426,7 +429,7 @@ fn test_bindings_of_another_run_are_refused() {
         for _ in 0..cols {
             one.at_mut(0, 0).fill(word);
             let column = &mut vec_znx_backend_mut::<Tracer, Rg>(&mut one);
-            Tracer::declare_encoded(&t, EncodedRole::Constant, RADIX, column, 0);
+            Tracer::declare_encoded(&t, Constant, RADIX, column, 0);
         }
         t.end_chain(&[])
     };
@@ -448,8 +451,8 @@ fn test_bindings_of_another_run_are_refused() {
 }
 
 /// Encodes a column of `words`, limb after limb, on the ring `R`, and gives it.
-fn encoded<R: poulpy_hal::layouts::Ring>(t: &Module<Tracer>, role: EncodedRole, words: &[i64]) -> VecZnx<AlignedBuf, i64, R> {
-    let mut a = VecZnx::from_data(AlignedBuf::from(bytemuck::cast_slice(words)), 16, 1, words.len() / 16);
+fn encoded<R: Ring>(t: &Module<Tracer>, role: EncodedRole, words: &[i64]) -> VecZnx<AlignedBuf, i64, R> {
+    let mut a = VecZnx::from_data(AlignedBuf::from(cast_slice(words)), 16, 1, words.len() / 16);
     Tracer::declare_encoded(t, role, RADIX, &mut vec_znx_backend_mut::<Tracer, R>(&mut a), 0);
     a
 }
@@ -458,8 +461,6 @@ fn encoded<R: poulpy_hal::layouts::Ring>(t: &Module<Tracer>, role: EncodedRole, 
 /// own. The digits of an anchored one are those of its columns, and the verifier is given none.
 #[test]
 fn test_constants_of_a_scope_are_grouped() {
-    use CircuitOperandRole as Role;
-    use EncodedRole::{Constant, Plaintext};
     let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
     let words = |seed: i64, size: i64| (0..16 * size).map(|i| (seed * 31 + i * 7) % 100 - 50).collect::<Vec<i64>>();
     let standard = |role, seed, size| {
@@ -526,39 +527,109 @@ fn test_constants_of_a_scope_are_grouped() {
     assert_eq!(bound, 4);
 }
 
+/// A refused operation must leave the outer group intact and the next plaintext outside it.
+fn check_constant_scope(refuse: impl FnOnce(&Module<Tracer>)) {
+    let t = Module::<Tracer>::new(16);
+    t.with_constants(Holder::Anchored, || {
+        encoded::<Standard>(&t, Plaintext, &[1; 16]);
+        refuse(&t);
+        encoded::<Standard>(&t, Plaintext, &[2; 16]);
+    });
+    encoded::<Standard>(&t, Plaintext, &[3; 16]);
+    let traced = t.end_chain(&[]);
+    let operands: Vec<_> = traced.operands.iter().map(|op| (op.role, op.cols)).collect();
+    assert_eq!(operands, [(Role::Constant, 2), (Role::Plaintext, 1)]);
+    assert_eq!(traced.chain.anchors().len(), 1);
+    let ByRing::Standard(columns) = traced.anchored_constant(&Module::<BE>::new(16), 0).unwrap() else {
+        panic!()
+    };
+    assert_eq!(columns.at(0, 0), [1; 16]);
+    assert_eq!(columns.at(1, 0), [2; 16]);
+}
+
+#[test]
+fn test_constant_scope_cannot_cross_runs() {
+    check_constant_scope(|t| {
+        t.with_constants(Holder::Public, || {
+            let message = "a traced run cannot begin or end inside with_constants";
+            assert_eq!(refusal(|| t.begin()), message);
+            assert_eq!(refusal(|| t.end::<Standard>(&[])), message);
+            assert_eq!(refusal(|| t.end_with_replay::<Standard>(&[])), message);
+            assert_eq!(refusal(|| t.end_chain(&[])), message);
+        });
+    });
+}
+
+#[test]
+fn test_constant_scope_refuses_another_thread() {
+    check_constant_scope(|t| {
+        thread::scope(|threads| {
+            threads.spawn(|| {
+                let message = "only the thread running with_constants may trace on this module";
+                let ran = Cell::new(false);
+                assert_eq!(refusal(|| t.with_constants(Holder::Public, || ran.set(true))), message);
+                assert!(!ran.get());
+                assert_eq!(refusal(|| encoded::<Standard>(t, Plaintext, &[4; 16])), message);
+            });
+        });
+    });
+}
+
+#[test]
+fn test_constant_scope_unwinds() {
+    check_constant_scope(|t| {
+        let message = refusal(|| t.with_constants(Holder::Public, || panic!("refused setup")));
+        assert_eq!(message, "refused setup");
+    });
+
+    // A panic inside a traced kernel poisons the run. The guard must still leave the scope so begin can recover.
+    let t = Module::<Tracer>::new(16);
+    let mut a = t.vec_znx_alloc(16, 1, 1);
+    a.at_mut(0, 0).fill(7);
+    let column = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut a);
+    let message = refusal(|| {
+        t.with_constants(Holder::Anchored, || {
+            t.declare_vec_znx(Role::Output, Holder::Public, RADIX, column, 0..1)
+        })
+    });
+    assert_eq!(
+        message,
+        "an output is declared when the run ends, and noise by the kernel that draws it"
+    );
+    assert_eq!(column.at(0, 0), [7; 16]);
+    assert_eq!(refusal(|| t.end_chain(&[])), "a traced run panicked");
+    t.begin();
+    encoded::<Standard>(&t, Plaintext, &[1; 16]);
+    let traced = t.end_chain(&[]);
+    assert_eq!(traced.operands[0].role, Role::Plaintext);
+    assert!(traced.chain.anchors().is_empty());
+}
+
 #[test]
 fn test_anchored_constants_are_refused() {
     let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
     let private = Holder::Private { k: RADIX, bound: None };
-    let ran = std::cell::Cell::new(false);
+    let ran = Cell::new(false);
     let refused = refusal(|| t.with_constants(private, || ran.set(true)));
     assert_eq!(refused, "the verifier holds a constant or an anchor to it");
     assert!(!ran.get());
 
-    // A setup that panics leaves its scope.
-    let encode = || encoded::<Standard>(&t, EncodedRole::Plaintext, &[1; 16]);
-    assert!(
-        catch_unwind(AssertUnwindSafe(
-            || t.with_constants(Holder::Anchored, || panic!("refused setup"))
-        ))
-        .is_err()
-    );
-    encode();
+    let message = refusal(|| t.with_constants(Holder::Anchored, || panic!("refused setup")));
+    assert_eq!(message, "refused setup");
     // A column that already held symbols has no digits, and an anchored key is no constant.
-    let mut symbols = encode();
+    let mut symbols = encoded::<Standard>(&t, Plaintext, &[1; 16]);
     t.with_constants(Holder::Anchored, || {
         let column = &mut vec_znx_backend_mut::<Tracer, Rg>(&mut symbols);
-        Tracer::declare_encoded(&t, EncodedRole::Constant, RADIX, column, 0);
+        Tracer::declare_encoded(&t, Constant, RADIX, column, 0);
     });
     let mut key = t.vec_znx_alloc(16, 1, 1);
     let column = &mut vec_znx_backend_mut::<Tracer, Rg>(&mut key);
-    t.declare_vec_znx(CircuitOperandRole::Key, Holder::Anchored, RADIX, column, 0..1);
+    t.declare_vec_znx(Key, Holder::Anchored, RADIX, column, 0..1);
     let traced = t.end_chain(&[]);
     let roles: Vec<_> = traced.operands.iter().map(|op| op.role).collect();
-    use CircuitOperandRole::{Constant, Key, Plaintext};
-    assert_eq!(roles, [Plaintext, Plaintext, Constant, Key]);
+    assert_eq!(roles, [Role::Plaintext, Role::Constant, Key]);
     let anchors: Vec<_> = traced.chain.anchors().iter().map(|anchor| anchor.role).collect();
-    assert_eq!(anchors, [Key, Constant]);
+    assert_eq!(anchors, [Key, Role::Constant]);
     for anchor in 0..2 {
         assert_eq!(traced.anchored_constant(&m, anchor).err(), Some(VHEError::Circuit));
     }

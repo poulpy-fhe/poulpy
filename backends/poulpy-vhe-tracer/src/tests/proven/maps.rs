@@ -1,11 +1,13 @@
+use std::cell::Cell;
+
 use poulpy_hal::{
     api::{VecZnxCIEmbed, VecZnxCITrace, VecZnxSwitchRing},
     layouts::{Ring, VecZnxOwned, vec_znx_alloc_zeroed},
     sampling::Noise,
 };
 use poulpy_vhe::{
-    CircuitFactor, CircuitNode, CircuitOperand, CircuitOutput, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout,
-    CircuitWire,
+    CircuitFactor, CircuitNode, CircuitOperand, CircuitOperandRole as Role, CircuitOutput, CircuitTerm, CircuitValue,
+    CircuitValueKind, CircuitValueLayout, CircuitWire,
     capture::{ColumnEvent, ColumnMap},
 };
 
@@ -123,6 +125,105 @@ fn mapped_chain() {
     }
     assert_eq!(changed, 3);
     assert_eq!(replay_verdict(&m, &traces, &bindings), Err(VHEError::Rejected));
+}
+
+/// The second block reads only column one of the group. Its local anchor zero follows the key in chain order.
+#[test]
+fn test_reuse_committed_constants_across_a_map() {
+    fn encode<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(m: &Module<B>, n: usize, word: i64) -> Column {
+        let mut a = vec_znx_alloc_zeroed::<B, Standard>(n, 1, 1);
+        a.raw_mut().fill(word);
+        B::declare_encoded(m, EncodedRole::Constant, 8, &mut vec_znx_backend_mut::<B, _>(&mut a), 0);
+        a
+    }
+
+    fn run<B>(m: &Module<B>, input: &Column, key: &Column, public: &Column, mut second: Column) -> Column
+    where
+        B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HalVecZnxImpl<Standard>,
+    {
+        let add = |a: &mut Column, b: &Column| {
+            B::vec_znx_add_assign(m, &mut vec_znx_backend_mut::<B, _>(a), 0, &vec_znx_backend_ref::<B, _>(b), 0);
+        };
+        let mut sum = input.clone();
+        add(&mut sum, key);
+        add(&mut sum, public);
+        let mut out = switch(m, &sum, 8, 1);
+        // Derivation needs the original column to recover this internal normalization.
+        let mut scratch = ScratchOwned::<B>::alloc(B::vec_znx_normalize_tmp_bytes(m));
+        B::vec_znx_normalize_assign(
+            m,
+            8,
+            8,
+            0,
+            &mut vec_znx_backend_mut::<B, _>(&mut second),
+            0,
+            &mut scratch.borrow(),
+        );
+        add(&mut out, &second);
+        out
+    }
+
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let mut key = declare(&t, 16, 1, Role::Key, Holder::Anchored);
+    let mut input = declare(&t, 16, 1, Role::Input, Holder::Public);
+    let public = encode(&t, 16, 2);
+    let [_, second] = t.with_constants(Holder::Anchored, || [3, 7].map(|word| encode(&t, 8, word)));
+    let out = run(&t, &input, &key, &public, second);
+    let traced = t.end_chain(&[Output::vec_znx(&vec_znx_backend_ref::<Tracer, _>(&out), 8, 0..1)]);
+    let chain = &traced.chain;
+    assert_eq!(chain.block_anchors(0), [0, 1]);
+    assert_eq!(chain.block_anchors(1), [1]);
+    let source = chain.circuit(0).column(Role::Constant, 1, 1);
+    let local = chain.circuit(1).column(Role::Constant, 0, 1);
+    assert_eq!(chain.anchored_column(1, local), Some((1, 1)));
+    assert_eq!(traced.anchored_constant(&m, 0).err(), Some(VHEError::Circuit));
+    let ByRing::Standard(group) = traced.anchored_constant(&m, 1).unwrap() else {
+        panic!("wrong constant ring")
+    };
+    assert_eq!((group.at(0, 0), group.at(1, 0)), (&[3; 8][..], &[7; 8][..]));
+    key.raw_mut().fill(6);
+    let columns = [&key, &group];
+    let prover = Prover::<VHEOracle<Values>>::new(&());
+    let verifier = Verifier::<VHEOracle<Values>>::new(&());
+    let law = AnchorLaw::Canonical;
+    let committed = [0, 1].map(|i| {
+        let layouts = &chain.anchors()[i].layouts;
+        let pair = commit(&prover, &m, layouts, &vec_znx_backend_ref::<BE, _>(columns[i]), law);
+        let mut arena = ProofArena::alloc(verifier.vhe_anchor_verify_arena_bytes(layouts));
+        verifier.vhe_anchor_verify(law, &pair.0, layouts, &mut arena).unwrap();
+        pair
+    });
+    let anchors = committed.each_ref().map(|(anchor, _)| anchor);
+    let mut bindings = ChainBindings::alloc(chain);
+    traced.bind_constants(&m, &mut bindings).unwrap();
+    let mut traces = traced.replay.allocate(&m, chain, Rounding::Values);
+    for word in [10, 23] {
+        input.raw_mut().fill(word);
+        let out = traced.replay.run(&m, &mut traces, |m| {
+            let public = encode(m, 16, 2);
+            let [_, second] = [3, 7].map(|word| encode(m, 8, word));
+            run(m, &input, &key, &public, second)
+        });
+        assert_eq!(out.raw(), &[word + 6 + 2 + 7; 8]);
+        for (block, role, column) in [(0, Role::Input, &input), (1, Role::Output, &out)] {
+            let value = chain.circuit(block).column(role, 0, 0);
+            bindings
+                .write(&m, block, value, 8, &vec_znx_backend_ref::<BE, _>(column), 0)
+                .unwrap();
+        }
+        let requested = Cell::new(false);
+        let read = |block, value| match chain.anchored_column(block, value) {
+            Some((anchor, col)) => {
+                assert_eq!((block, value, anchor, col), (0, source, 1, 1));
+                requested.set(true);
+                Some(ByRing::Standard((vec_znx_backend_ref::<BE, _>(columns[anchor]), col)))
+            }
+            None => bindings.feed(block, value),
+        };
+        let proof = replay_proof(&m, &prover, &traces, chain, &committed, &read);
+        assert!(requested.get());
+        verify_chain::<Values>(&m, &bindings, &anchors, &proof).unwrap();
+    }
 }
 
 #[test]

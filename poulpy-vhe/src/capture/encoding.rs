@@ -8,7 +8,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    ChainBindings,
+    ChainBindings, CircuitValueKind,
     capture::{Capturing, ChainReplayPlan, ColumnEvent, ReplayEvent, Tap, capture},
     error::{Result, VHEError},
 };
@@ -45,7 +45,8 @@ where
             (Rg::WIRE_TAG, kind, a.n(), a.size()) == (event.ring, event.kind, event.n, event.size)
                 && event.value.is_some_and(|v| {
                     // The verifier holds an anchor to a committed constant, not its columns.
-                    self.bindings.chain().anchored_column(block, v).is_some()
+                    let target = self.bindings.chain().circuit(block).values()[v];
+                    matches!(target.kind, CircuitValueKind::Anchored { .. })
                         || self.bindings.write(m, block, v, base2k, a, col).is_ok()
                 })
         });

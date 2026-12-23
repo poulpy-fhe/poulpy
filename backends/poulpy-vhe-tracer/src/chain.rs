@@ -49,9 +49,9 @@ impl TracedChain {
     ///
     /// # Errors
     ///
-    /// [`VHEError::Circuit`] for bindings of another chain, a module below the degree of a constant, or a constant the
-    /// tracer computed before the run declared it, such as a lookup table built on the tracer: build it on a numeric
-    /// module. Discard the bindings on error.
+    /// [`VHEError::Circuit`] for bindings of another chain or a public encoding whose degree exceeds the module's
+    /// or whose column already held symbols. Build lookup tables on a numeric module before declaring them.
+    /// Discard the bindings on error.
     pub fn bind_constants<BE>(&self, module: &Module<BE>, bindings: &mut ChainBindings<'_, BE>) -> Result<()>
     where
         BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Standard> + HalVecZnxImpl<ConjugateInvariant>,
@@ -93,8 +93,12 @@ impl TracedChain {
     /// [`CircuitChain::anchors`], and what a session reads at [`CircuitChain::anchored_column`].
     ///
     /// They are the digits of this run. A prover whose constants are private traces the run on others of the same
-    /// layouts, and commits to its own columns, in the order it encodes them. A verifier that must know what an anchor
-    /// commits to makes the anchor itself.
+    /// layouts, and commits to its own columns, in the order it encodes them. The caller must ensure every digit
+    /// is in `[-2^(base2k - 1), 2^(base2k - 1))` at its column's radix. This method copies the words unchanged
+    /// without checking their range. Keep unnormalized constants public.
+    ///
+    /// The law establishes the range. To identify a specific setup, the verifier checks the expected anchor
+    /// identity or recomputes a shared commitment with agreed randomness.
     ///
     /// # Errors
     ///

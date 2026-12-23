@@ -7,8 +7,9 @@ use poulpy_hal::layouts::{ZnxView, ZnxViewMut};
 
 use crate::state::{Handle, State, degree, is_handle};
 
-/// A word that stands for nothing: the coefficients of a limb after the first, unless they are zero.
-const NONE: i64 = -1;
+/// Marks the tail of a symbolic limb. A leading digit can look like a handle, so this marker
+/// must lie outside the signed digit range of every supported radix (at most 62 bits).
+const NONE: i64 = i64::MIN;
 
 /// The symbolic content of a limb: its first word.
 pub(crate) fn get(limb: &[i64]) -> Handle {

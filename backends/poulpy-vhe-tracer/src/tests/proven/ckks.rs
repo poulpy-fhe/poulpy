@@ -107,6 +107,90 @@ where
     pt
 }
 
+/// The first word can reach the handle range and every other word can be -1.
+#[test]
+fn test_constant_with_wide_digits() {
+    fn encode<B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>>(m: &Module<B>) -> CKKSPlaintextOwned<B>
+    where
+        Module<B>: CKKSEncodingOps<B, f64>,
+    {
+        let mut pt = m.ckks_plaintext_alloc::<Standard>(16usize.into(), 42usize.into(), 42usize.into());
+        pt.set_scale(Scale::Log(41));
+        let mut coeffs = [-2.0_f64.powi(-41); 16];
+        coeffs[0] = 0.5;
+        let bytes = <Module<B> as CKKSEncodingHostOps<B, f64>>::ckks_encoding_host_tmp_bytes(m, 16);
+        m.ckks_encode_coeffs_host_into(&mut pt, &coeffs, &mut ScratchOwned::<B>::alloc(bytes).borrow())
+            .unwrap();
+        pt
+    }
+
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let numeric = encode(&m);
+    let mut expected = [-1; 16];
+    expected[0] = 1 << 40;
+    assert_eq!(numeric.data().raw(), expected);
+    for holder in [Holder::Public, Holder::Anchored] {
+        t.with_constants(holder, || {
+            encode(&t);
+            numeric.transfer_to(&t);
+        });
+    }
+    let traced = t.end_chain(&[]);
+    let mut bindings = ChainBindings::alloc(&traced.chain);
+    traced.bind_constants(&m, &mut bindings).unwrap();
+    let columns = traced.anchored_constant(&m, 0).unwrap();
+    let ByRing::Standard(a) = &columns else { panic!() };
+    for col in 0..2 {
+        let (block, value) = traced.locations[traced.operands[0].start + col];
+        let Some(ByRing::Standard(public)) = bindings.get(block, value) else {
+            panic!()
+        };
+        assert_eq!(public.raw(), expected);
+        assert_eq!(a.at(col, 0), expected);
+    }
+    let prover = Prover::<VHEOracle<Values>>::new(&());
+    commit_constant(&m, &prover, &traced.chain.anchors()[0].layouts, &columns).unwrap();
+}
+
+/// A shaping polynomial is declared once per ring and drop width. Its first use fixes its holder.
+#[test]
+fn test_constant_shaping_radix_and_holder() {
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let run = |bits, first, second| {
+        t.begin();
+        let [a, b] = traced_inputs::<Standard>(&t, [16; 2], 8, bits);
+        for holder in [first, second] {
+            t.with_constants(holder, || shaped(&t, &a, &b));
+        }
+        t.end_chain(&[])
+    };
+    let (public, anchored) = (Holder::Public, Holder::Anchored);
+    // At a six-bit drop, the fixed coefficient 577 requires a public constant.
+    assert_eq!(
+        refusal(|| run(15, anchored, public)),
+        "the shaping polynomial exceeds the rounding radix, declare it in a public scope"
+    );
+    for bits in [15, 21] {
+        let traced = run(bits, public, anchored);
+        assert!(traced.chain.anchors().is_empty());
+        assert_eq!(traced.chain.constants().len(), 1);
+        let mut bindings = ChainBindings::alloc(&traced.chain);
+        traced.bind_constants(&m, &mut bindings).unwrap();
+        let (block, value) = traced.chain.first_use(CircuitOperandRole::Constant, 0).unwrap();
+        let Some(ByRing::Standard(column)) = bindings.get(block, value) else {
+            panic!()
+        };
+        assert_eq!(column.raw(), [577, -408, 0, 408]);
+    }
+    let traced = run(21, anchored, public);
+    assert_eq!(traced.chain.constants().len(), 1);
+    let columns = traced.anchored_constant(&m, 0).unwrap();
+    let layouts = &traced.chain.anchors()[0].layouts;
+    assert_eq!(layouts[0].base2k, 12);
+    let prover = Prover::<VHEOracle<Values>>::new(&());
+    commit_constant(&m, &prover, layouts, &columns).unwrap();
+}
+
 /// The product of a ciphertext by private weights: the run is traced on others of the same layout, and the proof holds
 /// under an anchor to the prover's own. The weights are encoded as plaintexts, which the scope makes constants.
 #[test]
@@ -144,23 +228,40 @@ fn test_private_weights_are_committed_to() {
     let weights = t.with_constants(Holder::Anchored, || encode(&t, 0.0));
     let traced = t.end_chain(&[Output::glwe(&product(&t, &a, &weights))]);
 
-    fill_input(&mut a, RADIX, K, &mut t.source([12; 32]));
     let weights = encode(&m, 0.25);
-    let out = product(&m, &a, &weights);
+    let private = ByRing::Standard(weights.data().clone());
+    let prover = Prover::<VHEOracle<Values>>::new(&());
+    let layouts = &traced.chain.anchors()[0].layouts;
+    let committed = [commit_constant(&m, &prover, layouts, &private).unwrap()];
+    let other = traced.anchored_constant(&m, 0).unwrap();
+    let (placeholder, _) = commit_constant(&m, &prover, layouts, &other).unwrap();
     let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
     traced.bind_constants(&m, &mut bindings).unwrap();
-    traced.bind_glwe(&m, &mut bindings, CircuitOperandRole::Input, 0, &a).unwrap();
-    traced
-        .bind_glwe(&m, &mut bindings, CircuitOperandRole::Output, 0, &out)
-        .unwrap();
     let mut traces = traced.replay.allocate(&m, &traced.chain, Rounding::Values);
-    traced.replay.run(&m, &mut traces, |m| {
-        same_cipher(&out, &product(m, &a, &encode(m, 0.25)));
-    });
-    let private = ByRing::Standard(weights.data().clone());
-    prove_committed::<Values>(&m, &traces, &bindings, &[private]).unwrap();
-    // The digits of the traced run are not the prover's weights.
-    let other = traced.anchored_constant(&m, 0).unwrap();
+    let mut source = m.source([12; 32]);
+    for _ in 0..2 {
+        fill_input(&mut a, RADIX, K, &mut source);
+        let out = product(&m, &a, &weights);
+        traced.bind_glwe(&m, &mut bindings, CircuitOperandRole::Input, 0, &a).unwrap();
+        traced
+            .bind_glwe(&m, &mut bindings, CircuitOperandRole::Output, 0, &out)
+            .unwrap();
+        traced.replay.run(&m, &mut traces, |m| {
+            // Transfer the cached digits, reporting the original plaintext declaration on every run.
+            same_cipher(&out, &product(m, &a, &weights.transfer_to(m)));
+        });
+        let read = |b, v| match traced.chain.anchored_column(b, v) {
+            Some((0, col)) => Some(private.feed::<BE>(col)),
+            _ => bindings.feed(b, v),
+        };
+        let proof = replay_proof(&m, &prover, &traces, &traced.chain, &committed, &read);
+        verify_chain::<Values>(&m, &bindings, &[&committed[0].0], &proof).unwrap();
+        assert_eq!(
+            verify_chain::<Values>(&m, &bindings, &[&placeholder], &proof),
+            Err(VHEError::Anchor)
+        );
+    }
+    // A fresh proof with the placeholder weights cannot justify the actual output either.
     let verdict = prove_committed::<Values>(&m, &traces, &bindings, &[other]);
     assert_eq!(verdict, Err(VHEError::Rejected));
 }

@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     iter, mem,
     sync::atomic::{AtomicUsize, Ordering},
+    thread::ThreadId,
 };
 
 use poulpy_hal::{
@@ -119,6 +120,7 @@ pub enum Holder {
 /// operand they made, which the next column can join.
 #[derive(Clone, Copy)]
 pub(crate) struct ConstantScope {
+    pub(crate) owner: ThreadId,
     pub(crate) holder: Holder,
     pub(crate) last: Option<usize>,
 }

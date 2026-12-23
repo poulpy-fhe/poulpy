@@ -1755,12 +1755,12 @@ where
     let public = value(n, base2k, 1, Kind::Public);
     let anchored = |anchor, col| value(n, base2k, 1, Kind::Anchored { anchor, col });
     let first = Circuit::<Standard>::new(
-        vec![public, anchored(0, 0), anchored(0, 1), public, anchored(1, 0)],
+        vec![public, anchored(0, 0), anchored(1, 0), anchored(1, 1), public],
         vec![
             operand(Role::Constant, 0, 1),
-            operand(Role::Constant, 1, 2),
-            operand(Role::Plaintext, 3, 1),
-            operand(Role::Key, 4, 1),
+            operand(Role::Key, 1, 1),
+            operand(Role::Constant, 2, 2),
+            operand(Role::Plaintext, 4, 1),
         ],
         vec![],
     );
@@ -1774,6 +1774,12 @@ where
         CircuitChainBlock::new(1, vec![]).with_constants(vec![1]),
     ];
     let chain = CircuitChain::new(vec![ByRing::Standard(first), ByRing::Standard(second)], blocks);
+    // The local anchor changes when the second block omits the key.
+    assert_eq!(chain.anchored_column(0, 1), Some((0, 0)));
+    for col in 0..2 {
+        assert_eq!(chain.anchored_column(0, 2 + col), Some((1, col)));
+        assert_eq!(chain.anchored_column(1, col), Some((1, col)));
+    }
     let event = events_at(n);
     let [constant, plaintext] = [EncodedRole::Constant, EncodedRole::Plaintext].map(|role| ColumnEvent::Encoded { role, base2k });
     let plan = |events: [Vec<ReplayEvent>; 2]| ChainReplayPlan {
@@ -1786,9 +1792,9 @@ where
     };
     let declared = vec![
         event(constant, Some(0), None),
-        event(plaintext, Some(1), None),
-        event(constant, Some(2), None),
-        event(plaintext, Some(3), None),
+        event(plaintext, Some(2), None),
+        event(constant, Some(3), None),
+        event(plaintext, Some(4), None),
     ];
     let valid = plan([declared.clone(), vec![]]);
     let column = |word: i64, size: usize| {
@@ -1796,50 +1802,60 @@ where
         B::copy_from_host(a.data_mut(), &word.to_ne_bytes().repeat(n * size));
         a
     };
-    let encode = |kinds: &[ColumnEvent], size: usize| {
+    let encode = |kinds: &[ColumnEvent], wrong_size: Option<usize>| {
         for (word, &kind) in kinds.iter().enumerate() {
+            let size = 1 + usize::from(wrong_size == Some(word));
             let a = column(word as i64 + 1, size);
             report::<B, Standard, _>(|tap| tap.column(&module, kind, &vec_znx_backend_ref::<B, _>(&a), 0)).unwrap();
         }
     };
     let kinds = [constant, plaintext, constant, plaintext];
     let mut traces = valid.allocate(&module, &chain, Rounding::Values);
-    valid.run(&module, &mut traces, |_| encode(&kinds, 1));
+    valid.run(&module, &mut traces, |_| encode(&kinds, None));
 
-    let mut bindings = ChainBindings::alloc(&chain);
-    bindings.write_encodings(&module, &valid, |_, _| encode(&kinds, 1)).unwrap();
-    for (value, word) in [(0, 1), (3, 4)] {
+    let check = |bindings: &ChainBindings<'_, B>, value, word| {
         let Some(ByRing::Standard(held)) = bindings.get(0, value) else {
             panic!("the binding of a public column is missing")
         };
         assert_eq!(B::to_host_bytes(held.data()), B::to_host_bytes(column(word, 1).data()));
-    }
-    for (block, value) in [(0, 1), (0, 2), (0, 4), (1, 0), (1, 1)] {
-        assert!(bindings.get(block, value).is_none());
+    };
+    let mut bindings = ChainBindings::alloc(&chain);
+    for _ in 0..2 {
+        bindings
+            .write_encodings(&module, &valid, |_, _| encode(&kinds, None))
+            .unwrap();
+        check(&bindings, 0, 1);
+        check(&bindings, 4, 4);
+        for (block, value) in [(0, 1), (0, 2), (0, 3), (1, 0), (1, 1)] {
+            assert!(bindings.get(block, value).is_none());
+        }
     }
     // A committed column is not written, and its declaration is still checked: its kind, its layout and its presence.
-    for (kinds, size) in [
-        (&[constant, constant, constant, plaintext][..], 1),
-        (&[constant, constant, plaintext][..], 1),
-        (&kinds[..1], 1),
-        (&kinds[..], 2),
+    for (kinds, wrong_size) in [
+        (&[constant, constant, constant, plaintext][..], None),
+        (&[constant, constant, plaintext][..], None),
+        (&kinds[..1], None),
+        (&kinds[..], Some(2)),
     ] {
-        let verdict = bindings.write_encodings(&module, &valid, |_, _| encode(kinds, size));
+        let mut bindings = ChainBindings::alloc(&chain);
+        let verdict = bindings.write_encodings(&module, &valid, |_, _| encode(kinds, wrong_size));
         assert_eq!(verdict, Err(VHEError::Circuit));
+        // The first public write preceded the failed declaration. Discard these bindings.
+        check(&bindings, 0, 1);
     }
 
     let refused = [
-        // The second block names the constant of the first.
+        // Local anchor 0 in the second block and local anchor 1 in the first name the same column.
         (
-            plan([declared, vec![event(plaintext, Some(0), None)]]),
+            plan([declared, vec![event(constant, Some(1), None)]]),
             "invalid chain replay declarations",
         ),
         (
-            plan([vec![event(constant, Some(3), None)], vec![]]),
+            plan([vec![event(constant, Some(4), None)], vec![]]),
             "invalid replay declaration",
         ),
         (
-            plan([vec![event(constant, Some(4), None)], vec![]]),
+            plan([vec![event(constant, Some(1), None)], vec![]]),
             "invalid replay declaration",
         ),
     ];

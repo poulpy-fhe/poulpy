@@ -917,6 +917,33 @@ mod allocation_probe {
     }
 
     #[test]
+    fn test_constant_lookup_and_replay_allocations() {
+        let (t, m) = (Module::<Tracer>::new(N as u64), Module::<BE>::new(N as u64));
+        let layout = LookUpTableLayout {
+            n: N.into(),
+            extension_factor: 1,
+            k: RADIX.into(),
+            base2k: RADIX.into(),
+        };
+        let mut table = Lut::alloc(&m, &layout);
+        table.set(&m, 1, &[0, 1]);
+        t.with_constants(Holder::Anchored, || table.declare(&t));
+        let traced = t.end_chain(&[]);
+        let (block, value) = traced.chain.first_use(Role::Constant, 0).unwrap();
+        let mut bindings = ChainBindings::alloc(&traced.chain);
+        table.set(&m, 1, &[0, 1]);
+        let mut refill = || bindings.write_encodings(&m, &traced.replay, |m, _| table.declare(m)).unwrap();
+        refill();
+        COUNT.set(0);
+        for _ in 0..100 {
+            assert_eq!(traced.chain.anchored_column(block, value), Some((0, 0)));
+        }
+        assert_eq!(COUNT.replace(0), 0);
+        refill();
+        assert_eq!(COUNT.get(), 0);
+    }
+
+    #[test]
     fn test_switch_replay_allocations() {
         let t = Module::<Tracer>::new(N as u64);
         let mut lwe = t.lwe_alloc_from_infos(&lwe_layout(DIM));
@@ -934,6 +961,42 @@ mod allocation_probe {
         let ordinary = COUNT.replace(0);
         trace.replay(&m, run);
         assert_eq!(COUNT.get(), ordinary);
+    }
+}
+
+/// Rotation can negate the most negative digit. The resulting +128 fits a public word but has
+/// no canonical eight-bit commitment. The declaration must keep the actual rotated coefficients.
+#[test]
+fn test_rotated_table_constant() {
+    let (t, m) = (Module::<Tracer>::new(N as u64), Module::<BE>::new(N as u64));
+    let layout = LookUpTableLayout {
+        n: N.into(),
+        extension_factor: 1,
+        k: RADIX.into(),
+        base2k: RADIX.into(),
+    };
+    let prover = Prover::<VHEOracle<Values>>::new(&());
+    for (samples, verdict) in [([1, 0], Err(VHEError::Rejected)), ([0, 1], Ok(()))] {
+        let mut table = Lut::alloc(&m, &layout);
+        table.set(&m, 1, &samples);
+        let digits = table.polynomials()[0].data().raw().to_vec();
+        assert_eq!(digits.contains(&128), verdict.is_err());
+        t.with_constants(Holder::Public, || table.declare(&t));
+        table.set(&m, 1, &samples);
+        t.with_constants(Holder::Anchored, || table.declare(&t));
+        let traced = t.end_chain(&[]);
+        let mut bindings = ChainBindings::alloc(&traced.chain);
+        traced.bind_constants(&m, &mut bindings).unwrap();
+        let (block, value) = traced.chain.first_use(Role::Constant, 0).unwrap();
+        let Some(ByRing::Standard(public)) = bindings.get(block, value) else {
+            panic!()
+        };
+        assert_eq!(public.raw(), digits);
+        let columns = traced.anchored_constant(&m, 0).unwrap();
+        let ByRing::Standard(a) = &columns else { panic!() };
+        assert_eq!(a.raw(), digits);
+        let layouts = &traced.chain.anchors()[0].layouts;
+        assert_eq!(commit_constant(&m, &prover, layouts, &columns).map(|_| ()), verdict);
     }
 }
 

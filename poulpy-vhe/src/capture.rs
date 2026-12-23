@@ -73,6 +73,7 @@ use crate::{
 };
 pub use chain::BlockTrace;
 pub(crate) use chain::{ReplayRoute, checked_route};
+pub(crate) use validate::DeclarationMarkers;
 pub use validate::ReplayPlanError;
 
 /// A reporting kernel boundary in execution order.

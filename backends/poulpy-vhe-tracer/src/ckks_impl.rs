@@ -59,6 +59,15 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
         {
             *g
         } else {
+            // This fixed polynomial is an integer operand, even when a short drop gives it a
+            // narrower radix. Its coefficients cannot be reduced without changing the product.
+            if state.scope.is_some_and(|scope| scope.holder == Holder::Anchored) {
+                let half = 1_i64 << (lambda - 1);
+                assert!(
+                    profile.polynomial().iter().all(|c| (-half..half).contains(c)),
+                    "the shaping polynomial exceeds the rounding radix, declare it in a public scope"
+                );
+            }
             let g = state.encoded::<Rg>(EncodedRole::Constant, fixed, || Some(profile.polynomial().to_vec()));
             state.shaping.insert((Rg::WIRE_TAG, lambda, profile.polynomial().to_vec()), g);
             g
