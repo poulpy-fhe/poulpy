@@ -106,12 +106,7 @@ pub(crate) fn svp_ppol_copy<R: Ring>(
     dst[4 * n * res_col..][..4 * n].copy_from_slice(&src[4 * n * a_col..][..4 * n]);
 }
 
-/// Scratch of [`svp_apply_dft`]: the q120 form of one limb, twice the destination limb.
-pub(crate) fn svp_apply_dft_tmp_bytes(n: usize) -> usize {
-    4 * n * size_of::<u64>()
-}
-
-/// `res = a * dft(b)`: each limb of `b` is transformed into its destination through `tmp`, then multiplied there.
+/// `res = a * dft(b)`: each limb of `b` is transformed into its destination, then multiplied there.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn svp_apply_dft<R: Ring>(
     module: &Module<NTT4x30Avx>,
@@ -121,7 +116,6 @@ pub(crate) fn svp_apply_dft<R: Ring>(
     a_col: usize,
     b: &VecZnxBackendRef<'_, NTT4x30Avx, R>,
     b_col: usize,
-    tmp: &mut [u64],
 ) where
     NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
 {
@@ -131,8 +125,6 @@ pub(crate) fn svp_apply_dft<R: Ring>(
     check_degree::<NTT4x30Avx>(module.n(), n);
     check_operand(n, b, b_col);
     assert_eq!(a.n(), n, "svp_apply_dft: a.n() != res.n()");
-    assert!(tmp.len() >= 4 * n, "svp_apply_dft: scratch below its query");
-    let tmp = &mut tmp[..4 * n];
     let (res_cols, res_size) = (res.cols(), res.size());
     let min_size = res_size.min(b.size());
     let factor_data: &[u32] = cast_slice(a.data());
@@ -141,7 +133,7 @@ pub(crate) fn svp_apply_dft<R: Ring>(
     for limb in 0..res_size {
         let dst = packed_limb_mut(res_data, n, res_cols, res_col, limb);
         if limb < min_size {
-            super::vec_znx_dft::dft_limb_with::<R>(module, n, dst, b.at(b_col, limb), tmp);
+            super::vec_znx_dft::dft_limb::<R>(module, n, dst, Some(b.at(b_col, limb)));
             unsafe { mul_packed_limb_assign(n, dst, factor) };
         } else {
             dst.fill(0);

@@ -9,7 +9,7 @@
 //! On the conjugate-invariant ring the forward transform folds `a_j - i a_(n-j)` on the way in, `i` the square root of
 //! -1 of each prime, and [`reconstruct`] undoes it. The outputs are those of the split transform. The twiddle of a
 //! butterfly block does not depend on the degree, so one table per ring, of the module's degree, serves every smaller
-//! one. Embedded inputs and the strided and canonical outputs of the prepares stay on the split transform.
+//! one. The strided and canonical outputs of the prepares stay on the split transform.
 use core::arch::x86_64::*;
 
 use poulpy_cpu_portable::kernels::ntt4x30::{
@@ -82,7 +82,7 @@ impl PackedTable {
     pub(crate) fn new(n: usize, ci: bool) -> Self {
         assert!(
             n.is_power_of_two() && (MIN_DEGREE..=MAX_DEGREE).contains(&n),
-            "packed transform: degree {n} outside {MIN_DEGREE}..={MAX_DEGREE}"
+            "packed transform: degree outside the range it takes"
         );
         // Block b of the layer of m blocks reduces modulo X^(n/m) - z, z of phase (1/order + bitrev(b)) / m: the odd
         // powers of a root of order 2n for the standard ring, of order 4n for the conjugate-invariant one.
@@ -118,7 +118,7 @@ impl PackedTable {
     fn check(&self, n: usize) {
         assert!(
             n.is_power_of_two() && MIN_DEGREE <= n && n <= self.fwd.len(),
-            "packed transform: no table of degree {n}"
+            "packed transform: degree the table does not serve"
         );
     }
 }
@@ -402,7 +402,7 @@ pub(super) fn forward(t: &PackedTable, n: usize, src: &[i64], dst: &mut [u32]) {
     t.check(n);
     assert!(
         src.len() == n && dst.len() >= 4 * n,
-        "packed transform: a limb of degree {n} required"
+        "packed transform: a limb of the degree required"
     );
     let dst = dst.as_mut_ptr().cast();
     // SAFETY: `src` holds n words and `dst` 4n, the n / 2 registers of the transform; `t` has the n entries of degree n.
@@ -422,7 +422,7 @@ pub(super) fn inverse(t: &PackedTable, n: usize, src: &[u32], tmp: &mut [u64]) {
     t.check(n);
     assert!(
         src.len() == 4 * n && tmp.len() >= 2 * n,
-        "packed transform: a limb of degree {n} and 2n words required"
+        "packed transform: a limb of the degree and 2n words required"
     );
     // SAFETY: `src` holds 4n words and `tmp` at least 2n, the n / 2 registers of the transform; `t` has n entries.
     unsafe { ntt::<true>(tmp.as_mut_ptr().cast(), src.as_ptr().cast(), n, t.inv.as_ptr()) }
