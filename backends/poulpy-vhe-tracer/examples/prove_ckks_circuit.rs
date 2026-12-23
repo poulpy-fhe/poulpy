@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (client_anchor, _) = commit_to_key(&module, &client.trace_key);
 
     // What each party keeps from one proof to the next.
-    let prepared_key = prepare_key(module.reinterpret::<Capturing<BE>>(), &server_key);
+    let prepared_key = prepare_key(&module, &server_key);
     let mut server_bindings = ChainBindings::alloc(&server_statement.chain);
     let mut client_bindings = ChainBindings::alloc(&client_statement.chain);
 
@@ -182,19 +182,6 @@ where
     Ok(res)
 }
 
-/// A prepared key is for one backend: step 2 prepares a placeholder on the tracer, and the server prepares its key once
-/// for the backend of step 4.
-fn prepare_key<B>(module: &Module<B>, key: &TraceKey) -> GLWECITraceKeyPrepared<AlignedBuf, B>
-where
-    B: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
-    Module<B>: GLWECIKeyPreparedFactory<B>,
-{
-    let mut prepared = module.glwe_ci_trace_key_prepared_alloc_from_infos(key);
-    let mut scratch = ScratchOwned::<B>::alloc(module.glwe_ci_key_prepare_tmp_bytes(key));
-    module.glwe_ci_key_prepare(&mut prepared, key, &mut scratch.borrow());
-    prepared
-}
-
 // ── Step 2. Derive the statement ────────────────────────────────────────────
 
 /// Runs the circuit on symbols. Only layouts go in: each operand is a placeholder of its layout, with its role and what
@@ -205,7 +192,7 @@ fn derive_statement() -> CKKSResult<TracedChain> {
     let a = tracer.declare_ckks_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
     let b = tracer.declare_ckks_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
     let key = tracer.declare_evaluation_key(Holder::Anchored, &trace_key_layout());
-    let res = circuit(&tracer, &a, &b, &prepare_key(&tracer, &key))?;
+    let res = circuit(&tracer, &a, &b, &key)?;
     Ok(tracer.end_chain(&[Output::glwe(&res)]))
 }
 
@@ -233,6 +220,15 @@ fn commit_to_key(module: &Module<BE>, key: &TraceKey) -> (Anchor, Opening<ProofS
 }
 
 // ── Step 4. Compute and capture ─────────────────────────────────────────────
+
+/// Prepares the key for the backend that computes and captures. The server does it once per key.
+fn prepare_key(module: &Module<BE>, key: &TraceKey) -> GLWECITraceKeyPrepared<AlignedBuf, Capturing<BE>> {
+    let module = module.reinterpret::<Capturing<BE>>();
+    let mut prepared = module.glwe_ci_trace_key_prepared_alloc_from_infos(key);
+    let mut scratch = ScratchOwned::<Capturing<BE>>::alloc(module.glwe_ci_key_prepare_tmp_bytes(key));
+    module.glwe_ci_key_prepare(&mut prepared, key, &mut scratch.borrow());
+    prepared
+}
 
 /// Runs the circuit on the ciphertexts. This is the computation itself, on the kernels of `BE`: it returns the result,
 /// and fills a trace per block of the chain with what the proof needs.

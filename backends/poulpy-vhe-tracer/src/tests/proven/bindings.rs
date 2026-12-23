@@ -3,8 +3,13 @@
 use super::*;
 use crate::CoreTracing;
 use poulpy_core::layouts::{
-    GGLWEToBackendMut, GLWEAutomorphismKey, GLWECIEmbedKeyAlloc, GLWECITraceKeyAlloc, GLWEInfos, GLWESwitchingKeyDegreesMut,
-    GLWETensorKey, GLWEToBackendMut, GLWEToLWEKeyAlloc, LWEInfos, LWESwitchingKeyAlloc, LWEToGLWEKeyAlloc, SetGaloisElement,
+    Degree, GGLWEToBackendMut, GLWEAutomorphismKey, GLWECIEmbedKeyAlloc, GLWECITraceKeyAlloc, GLWEInfos,
+    GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWEToBackendMut, GLWEToLWEKeyAlloc, GetGaloisElement, LWEInfos,
+    LWESwitchingKeyAlloc, LWEToGLWEKeyAlloc, SetGaloisElement,
+    prepared::{
+        GGLWEPreparedToBackendRef, GLWEAutomorphismKeyPrepared, GLWECIEmbedKeyPrepared, GLWECITraceKeyPrepared,
+        GLWESwitchingKeyPrepared, GLWETensorKeyPrepared, GLWEToLWEKeyPrepared, LWESwitchingKeyPrepared, LWEToGLWEKeyPrepared,
+    },
 };
 
 const RADIX: usize = 8;
@@ -194,7 +199,7 @@ fn test_operands_are_declared_from_their_layouts() {
     same!(GGLWEToBackendMut, t.declare_evaluation_key(anchored, &gglwe(2)), switching);
     same!(
         GGLWEToBackendMut,
-        t.declare_automorphism_key::<Rg, _>(public, P, &gglwe(1)),
+        t.declare_automorphism_key(public, P, &gglwe(1)),
         automorphism
     );
     same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), tensor);
@@ -204,6 +209,51 @@ fn test_operands_are_declared_from_their_layouts() {
     same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), lwe_to_glwe);
     same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(1)), glwe_to_lwe);
     same!(GGLWEToBackendMut, t.declare_evaluation_key(public, &gglwe(2)), plain);
+    let traced = t.end_chain(&[]);
+    assert_eq!(traced.operands, by_hand.operands);
+    assert_eq!(traced.locations, by_hand.locations);
+    assert!(traced.chain == by_hand.chain);
+
+    // The prepared keys, in the same order. Each holds the symbols of its key and states the same operand.
+    fn words(a: &impl GGLWEPreparedToBackendRef<Tracer>) -> Vec<i64> {
+        let mut words = a.to_backend_ref().data().raw().to_vec();
+        forget_run(&mut words);
+        words
+    }
+    macro_rules! same_prepared {
+        ($declared:expr, $prepared:ty, $by_hand:ident $(, $check:ident)?) => {{
+            let declared: $prepared = $declared;
+            let mut prepared = t.gglwe_prepared_alloc_from_infos(&$by_hand);
+            let bytes = GGLWEPreparedFactory::<Tracer, Rg>::gglwe_prepare_tmp_bytes(&t, &$by_hand);
+            let mut scratch = ScratchOwned::<Tracer>::alloc(bytes);
+            t.gglwe_prepare(&mut prepared, &$by_hand, &mut scratch.borrow());
+            assert_eq!(declared.gglwe_layout(), $by_hand.gglwe_layout(), stringify!($by_hand));
+            assert!(words(&declared) == words(&prepared), stringify!($by_hand));
+            $($check(declared);)?
+        }};
+    }
+    fn has_degrees(mut key: impl GLWESwitchingKeyDegreesMut) {
+        assert_eq!([*key.input_degree(), *key.output_degree()], [Degree(16); 2]);
+    }
+    fn has_element(key: impl GetGaloisElement) {
+        assert_eq!(key.p(), P);
+    }
+    t.declare_ciphertext::<ConjugateInvariant, _>(Input, public, &glwe);
+    let [one, two] = [gglwe(1), gglwe(2)];
+    same_prepared!(t.declare_evaluation_key(anchored, &two), GLWESwitchingKeyPrepared<_, _>, switching, has_degrees);
+    same_prepared!(
+        t.declare_automorphism_key(public, P, &one),
+        GLWEAutomorphismKeyPrepared<_, _>,
+        automorphism,
+        has_element
+    );
+    same_prepared!(t.declare_evaluation_key(public, &one), GLWETensorKeyPrepared<_, _>, tensor);
+    same_prepared!(t.declare_evaluation_key(public, &one), GLWECIEmbedKeyPrepared<_, _>, embed, has_degrees);
+    same_prepared!(t.declare_evaluation_key(public, &one), GLWECITraceKeyPrepared<_, _>, trace, has_degrees);
+    same_prepared!(t.declare_evaluation_key(public, &one), LWESwitchingKeyPrepared<_, _>, lwe, has_degrees);
+    same_prepared!(t.declare_evaluation_key(public, &one), LWEToGLWEKeyPrepared<_, _>, lwe_to_glwe, has_degrees);
+    same_prepared!(t.declare_evaluation_key(public, &one), GLWEToLWEKeyPrepared<_, _>, glwe_to_lwe, has_degrees);
+    let _: GGLWEPrepared<Buf, Tracer, ConjugateInvariant> = t.declare_evaluation_key(public, &two);
     let traced = t.end_chain(&[]);
     assert_eq!(traced.operands, by_hand.operands);
     assert_eq!(traced.locations, by_hand.locations);

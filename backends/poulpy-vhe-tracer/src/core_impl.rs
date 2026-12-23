@@ -1,15 +1,29 @@
 //! The tracer uses both rings of the supplied core operations and declares their containers.
 
-use poulpy_core::layouts::{
-    GGLWE, GGLWEAlloc, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey,
-    GLWEAutomorphismKeyAlloc, GLWECIEmbedKey, GLWECIEmbedKeyAlloc, GLWECITraceKey, GLWECITraceKeyAlloc, GLWEInfos,
-    GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWETensorKeyAlloc, GLWEToBackendMut,
-    GLWEToBackendRef, GLWEToLWEKey, GLWEToLWEKeyAlloc, LWEInfos, LWESwitchingKey, LWESwitchingKeyAlloc, LWEToGLWEKey,
-    LWEToGLWEKeyAlloc, SetGaloisElement,
+use poulpy_core::{
+    api::{
+        GGLWEPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWECIKeyPreparedFactory, GLWESwitchingKeyPreparedFactory,
+        GLWETensorKeyPreparedFactory, GLWEToLWEKeyPreparedFactory, LWESwitchingKeyPreparedFactory, LWEToGLWEKeyPreparedFactory,
+    },
+    layouts::{
+        GGLWE, GGLWEAlloc, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey,
+        GLWEAutomorphismKeyAlloc, GLWECIEmbedKey, GLWECIEmbedKeyAlloc, GLWECITraceKey, GLWECITraceKeyAlloc, GLWEInfos,
+        GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWETensorKeyAlloc, GLWEToBackendMut,
+        GLWEToBackendRef, GLWEToLWEKey, GLWEToLWEKeyAlloc, LWEInfos, LWESwitchingKey, LWESwitchingKeyAlloc, LWEToGLWEKey,
+        LWEToGLWEKeyAlloc, SetGaloisElement,
+        prepared::{
+            GGLWEPrepared, GLWEAutomorphismKeyPrepared, GLWECIEmbedKeyPrepared, GLWECITraceKeyPrepared, GLWESwitchingKeyPrepared,
+            GLWETensorKeyPrepared, GLWEToLWEKeyPrepared, LWESwitchingKeyPrepared, LWEToGLWEKeyPrepared,
+        },
+    },
 };
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{Backend, Module, Ring, Standard, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref, vec_znx_backend_ref_from_ref},
+    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    layouts::{
+        Backend, Module, Ring, ScratchOwned, Standard, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref,
+        vec_znx_backend_ref_from_ref,
+    },
     oep::HalVecZnxImpl,
 };
 use poulpy_vhe::{
@@ -48,18 +62,12 @@ pub trait CoreTracing {
         infos: &A,
     ) -> GLWE<AlignedBuf, i64, Rg>;
 
-    /// An evaluation key of layout `infos`, of the type `K` the computation reads. [`TracedChain::bind_gglwe`] binds the
-    /// numeric one.
+    /// An evaluation key of layout `infos`, of the type `K` the computation reads, prepared or not. The operand is the key
+    /// before its preparation in both cases: [`TracedChain::bind_gglwe`] binds that numeric one.
     fn declare_evaluation_key<Rg: Ring, K: EvaluationKey<Rg>>(&self, holder: Holder, infos: &impl GGLWEInfos) -> K;
 
-    /// An automorphism key of layout `infos` for the Galois element `p`, which no layout holds.
-    /// [`TracedChain::bind_gglwe`] binds the numeric one.
-    fn declare_automorphism_key<Rg: Ring, A: GGLWEInfos>(
-        &self,
-        holder: Holder,
-        p: i64,
-        infos: &A,
-    ) -> GLWEAutomorphismKey<AlignedBuf, i64, Rg>;
+    /// As [`Self::declare_evaluation_key`], an automorphism key for the Galois element `p`, which no layout holds.
+    fn declare_automorphism_key<Rg: Ring, K: AutomorphismKey<Rg>>(&self, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> K;
 
     /// Declares the body and the masks of `a`, in this order, one operand of the run, as
     /// [`Tracing::declare_vec_znx`] does. A plaintext has its body only.
@@ -71,22 +79,29 @@ pub trait CoreTracing {
 }
 
 /// An evaluation key that [`CoreTracing::declare_evaluation_key`] declares from its layout alone. Every one is a GGLWE,
-/// and its type tells what it serves.
+/// or a prepared one, and its type tells what it serves.
 ///
 /// A key that records the degrees of its two secrets has them at its own degree. For a secret of a smaller degree, set
 /// [`input_degree`](GLWESwitchingKeyDegreesMut::input_degree) or
 /// [`output_degree`](GLWESwitchingKeyDegreesMut::output_degree) on the declared key.
-pub trait EvaluationKey<Rg: Ring = Standard>: GGLWEToBackendMut<Tracer, Rg> + Sized {
-    /// The container of layout `infos`, with what key generation records in it beside the rows.
-    fn alloc(module: &Module<Tracer>, infos: &impl GGLWEInfos) -> Self;
+pub trait EvaluationKey<Rg: Ring = Standard>: Sized {
+    /// The key of layout `infos`, declared, with what key generation records in it beside the rows.
+    fn declare(module: &Module<Tracer>, holder: Holder, infos: &impl GGLWEInfos) -> Self;
+}
+
+/// An automorphism key, prepared or not, that [`CoreTracing::declare_automorphism_key`] declares.
+pub trait AutomorphismKey<Rg: Ring = Standard>: Sized {
+    /// The key of layout `infos` for the Galois element `p`, declared.
+    fn declare(module: &Module<Tracer>, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> Self;
 }
 
 macro_rules! impl_evaluation_key {
     ($([$($generics:tt)*] $key:ty, $ring:ty, $alloc:ident, $record:expr;)*) => {$(
         impl<$($generics)*> EvaluationKey<$ring> for $key {
-            fn alloc(module: &Module<Tracer>, infos: &impl GGLWEInfos) -> Self {
+            fn declare(module: &Module<Tracer>, holder: Holder, infos: &impl GGLWEInfos) -> Self {
                 let mut key: Self = module.$alloc(infos);
                 $record(&mut key);
+                module.declare_gglwe::<$ring, _>(CircuitOperandRole::Key, holder, &mut key);
                 key
             }
         }
@@ -102,6 +117,74 @@ impl_evaluation_key! {
     [] LWESwitchingKey<AlignedBuf, i64>, Standard, lwe_switching_key_alloc_from_infos, set_degrees;
     [] LWEToGLWEKey<AlignedBuf, i64>, Standard, lwe_to_glwe_key_alloc_from_infos, set_degrees;
     [] GLWEToLWEKey<AlignedBuf, i64>, Standard, glwe_to_lwe_key_alloc_from_infos, set_degrees;
+}
+
+impl<Rg: Ring> AutomorphismKey<Rg> for GLWEAutomorphismKey<AlignedBuf, i64, Rg> {
+    fn declare(module: &Module<Tracer>, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> Self {
+        let mut key: Self = module.glwe_automorphism_key_alloc_from_infos(infos);
+        key.set_p(p);
+        module.declare_gglwe::<Rg, _>(CircuitOperandRole::Key, holder, &mut key);
+        key
+    }
+}
+
+/// Per prepared key: its key, its ring, then how `poulpy-core` allocates and prepares it. A key of either ring bounds its
+/// ring by the preparation, which each ring implements on its own.
+macro_rules! impl_prepared_evaluation_key {
+    ($([$($generics:tt)*] $prepared:ty, $key:ty, $ring:ty, $factory:path,
+        $alloc:ident, $tmp_bytes:ident, $prepare:ident $(, where $module:ty: $bound:path)?;)*) => {$(
+        impl<$($generics)*> EvaluationKey<$ring> for $prepared
+        $(where $module: $bound)?
+        {
+            fn declare(module: &Module<Tracer>, holder: Holder, infos: &impl GGLWEInfos) -> Self {
+                let key = <$key as EvaluationKey<$ring>>::declare(module, holder, infos);
+                let mut prepared: Self = <Module<Tracer> as $factory>::$alloc(module, &key);
+                let mut scratch = ScratchOwned::<Tracer>::alloc(<Module<Tracer> as $factory>::$tmp_bytes(module, &key));
+                <Module<Tracer> as $factory>::$prepare(module, &mut prepared, &key, &mut scratch.borrow());
+                prepared
+            }
+        }
+    )*};
+}
+
+impl_prepared_evaluation_key! {
+    [Rg: Ring] GGLWEPrepared<AlignedBuf, Tracer, Rg>, GGLWE<AlignedBuf, i64, Rg>, Rg, GGLWEPreparedFactory<Tracer, Rg>,
+        gglwe_prepared_alloc_from_infos, gglwe_prepare_tmp_bytes, gglwe_prepare,
+        where Module<Tracer>: GGLWEPreparedFactory<Tracer, Rg>;
+    [Rg: Ring] GLWETensorKeyPrepared<AlignedBuf, Tracer, Rg>, GLWETensorKey<AlignedBuf, i64, Rg>, Rg,
+        GLWETensorKeyPreparedFactory<Tracer, Rg>,
+        glwe_tensor_key_prepared_alloc_from_infos, glwe_tensor_key_prepare_tmp_bytes, glwe_tensor_key_prepare,
+        where Module<Tracer>: GLWETensorKeyPreparedFactory<Tracer, Rg>;
+    [Rg: Ring] GLWESwitchingKeyPrepared<AlignedBuf, Tracer, Rg>, GLWESwitchingKey<AlignedBuf, i64, Rg>, Rg,
+        GLWESwitchingKeyPreparedFactory<Tracer, Rg>,
+        glwe_switching_key_prepared_alloc_from_infos, glwe_switching_key_prepare_tmp_bytes, glwe_switching_key_prepare,
+        where Module<Tracer>: GLWESwitchingKeyPreparedFactory<Tracer, Rg>;
+    [] GLWECIEmbedKeyPrepared<AlignedBuf, Tracer>, GLWECIEmbedKey<AlignedBuf, i64>, Standard, GLWECIKeyPreparedFactory<Tracer>,
+        glwe_ci_embed_key_prepared_alloc_from_infos, glwe_ci_key_prepare_tmp_bytes, glwe_ci_key_prepare;
+    [] GLWECITraceKeyPrepared<AlignedBuf, Tracer>, GLWECITraceKey<AlignedBuf, i64>, Standard, GLWECIKeyPreparedFactory<Tracer>,
+        glwe_ci_trace_key_prepared_alloc_from_infos, glwe_ci_key_prepare_tmp_bytes, glwe_ci_key_prepare;
+    [] LWESwitchingKeyPrepared<AlignedBuf, Tracer>, LWESwitchingKey<AlignedBuf, i64>, Standard,
+        LWESwitchingKeyPreparedFactory<Tracer>,
+        lwe_switching_key_prepared_alloc_from_infos, lwe_switching_key_prepare_tmp_bytes, lwe_switching_key_prepare;
+    [] LWEToGLWEKeyPrepared<AlignedBuf, Tracer>, LWEToGLWEKey<AlignedBuf, i64>, Standard, LWEToGLWEKeyPreparedFactory<Tracer>,
+        lwe_to_glwe_key_prepared_alloc_from_infos, lwe_to_glwe_key_prepare_tmp_bytes, lwe_to_glwe_key_prepare;
+    [] GLWEToLWEKeyPrepared<AlignedBuf, Tracer>, GLWEToLWEKey<AlignedBuf, i64>, Standard, GLWEToLWEKeyPreparedFactory<Tracer>,
+        glwe_to_lwe_key_prepared_alloc_from_infos, glwe_to_lwe_key_prepare_tmp_bytes, glwe_to_lwe_key_prepare;
+}
+
+impl<Rg: Ring> AutomorphismKey<Rg> for GLWEAutomorphismKeyPrepared<AlignedBuf, Tracer, Rg>
+where
+    Module<Tracer>: GLWEAutomorphismKeyPreparedFactory<Tracer, Rg>,
+{
+    fn declare(module: &Module<Tracer>, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> Self {
+        type Key<Rg> = GLWEAutomorphismKey<AlignedBuf, i64, Rg>;
+        let key = <Key<Rg> as AutomorphismKey<Rg>>::declare(module, holder, p, infos);
+        let mut prepared: Self = module.glwe_automorphism_key_prepared_alloc_from_infos(&key);
+        let bytes = GLWEAutomorphismKeyPreparedFactory::<Tracer, Rg>::glwe_automorphism_key_prepare_tmp_bytes(module, &key);
+        let mut scratch = ScratchOwned::<Tracer>::alloc(bytes);
+        module.glwe_automorphism_key_prepare(&mut prepared, &key, &mut scratch.borrow());
+        prepared
+    }
 }
 
 /// Records in `key` what key generation does for secrets of its degree.
@@ -124,21 +207,11 @@ impl CoreTracing for Module<Tracer> {
     }
 
     fn declare_evaluation_key<Rg: Ring, K: EvaluationKey<Rg>>(&self, holder: Holder, infos: &impl GGLWEInfos) -> K {
-        let mut key = K::alloc(self, infos);
-        self.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
-        key
+        K::declare(self, holder, infos)
     }
 
-    fn declare_automorphism_key<Rg: Ring, A: GGLWEInfos>(
-        &self,
-        holder: Holder,
-        p: i64,
-        infos: &A,
-    ) -> GLWEAutomorphismKey<AlignedBuf, i64, Rg> {
-        let mut key = self.glwe_automorphism_key_alloc_from_infos(infos);
-        key.set_p(p);
-        self.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
-        key
+    fn declare_automorphism_key<Rg: Ring, K: AutomorphismKey<Rg>>(&self, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> K {
+        K::declare(self, holder, p, infos)
     }
 
     fn declare_glwe<Rg: Ring, A: GLWEToBackendMut<Tracer, Rg>>(&self, role: CircuitOperandRole, holder: Holder, a: &mut A) {

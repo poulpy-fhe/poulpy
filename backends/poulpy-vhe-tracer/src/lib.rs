@@ -28,7 +28,7 @@ pub use backend::{Handle, Tracer};
 #[cfg(feature = "enable-ckks")]
 pub use bootstrapping::CKKSTracing;
 #[cfg(any(test, feature = "enable-core"))]
-pub use core_impl::{CoreTracing, EvaluationKey};
+pub use core_impl::{AutomorphismKey, CoreTracing, EvaluationKey};
 pub use state::Holder;
 #[cfg(feature = "enable-bin-fhe")]
 pub use tfhe::BinFheTracing;
