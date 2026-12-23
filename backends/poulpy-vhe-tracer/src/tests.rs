@@ -348,9 +348,7 @@ pub(crate) fn traced_key_switch(
     type Rg = Standard;
     let view: GGLWELayout = key_infos.gglwe_layout().at_k_digit(*read).unwrap();
     module.begin();
-    let mut a: GLWE<AlignedBuf, i64, Rg> = module.glwe_alloc_from_infos(a_infos);
-    module.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut a);
-    a.set_canonical(true);
+    let a = module.declare_ciphertext::<Rg, _>(CircuitOperandRole::Input, Holder::Public, a_infos);
     let mut key: GGLWE<AlignedBuf, i64, Rg> = module.gglwe_alloc_from_infos(key_infos);
     let holder: Holder = if *key_anchored { Holder::Anchored } else { Holder::Public };
     module.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);

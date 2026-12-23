@@ -27,13 +27,15 @@ Optional operations use the default HAL implementations, so the tracer records e
 ```rust
 let tracer = Module::<Tracer>::new(n);
 tracer.begin();
-tracer.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut input);
-// ... the computation, on `tracer` ...
+let input = tracer.declare_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout);
+let key = tracer.declare_switching_key(Holder::Public, &key_layout);
+// ... the computation, on `tracer`, with these placeholders ...
 let (traced, plan) = tracer.end_with_replay::<Standard>(&[Output::glwe(&result)]);
 ```
 
 - The methods of a run are those of the trait `Tracing`, on the module.
-- Declare each operand with its role and its holder. With `enable-core`, `CoreTracing` adds `declare_glwe` and `declare_gglwe`, which read the radix width and the columns from the operand. For the vectors, scalars, matrices and prepared operands of `poulpy-hal`, use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat`. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
+- Declare each operand with its holder, and with its role unless it is a key. With `enable-core`, `CoreTracing` declares a ciphertext or a key from its layout and returns a placeholder: the container of that layout, filled with symbols, which the computation reads as it does the numeric one. The methods are `declare_ciphertext`, `declare_switching_key`, `declare_automorphism_key`, `declare_tensor_key`, `declare_ci_embed_key` and `declare_ci_trace_key`. With `enable-ckks`, `CKKSTracing::declare_ckks_ciphertext` takes a `CKKSLayout`, whose metadata the operations read.
+- `declare_glwe` and `declare_gglwe` declare any other container of `poulpy-core`, such as a plaintext or an LWE switching key, which the caller allocates. For the vectors, scalars, matrices and prepared operands of `poulpy-hal`, use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat`. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
 - `Output::glwe`, `Output::gglwe`, `Output::vec_znx` and `Output::mat_znx` name output columns. Matrix outputs follow the column order of `declare_mat_znx`.
 - `end` returns the circuit. Its values are declared operands, masks that are no output, sampled noise, intermediates and outputs, in that order. Nodes follow normalization order and masks follow the order of uniform draws.
 - `end_with_replay` also returns a `ReplayPlan`. Check the schedule once against the circuit, select the witness retention mode and allocate a trace for each numeric run that must remain available.

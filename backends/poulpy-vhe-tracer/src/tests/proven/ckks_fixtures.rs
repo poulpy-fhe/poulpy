@@ -1,7 +1,7 @@
 //! Shared CKKS computations run on the tracer and on numeric and capturing backends.
 
 use poulpy_ckks::{
-    Scale, SetGLWEPlaintextInfos, SlotLayout,
+    CKKSLayout, GLWEPlaintextMeta, Scale, SetGLWEPlaintextInfos, SlotLayout,
     api::CKKSRoundOps,
     layouts::{CKKSCiphertext, CKKSCiphertextAlloc},
     shaping::ShapingUnit,
@@ -19,7 +19,7 @@ use poulpy_hal::{
 };
 use poulpy_vhe::CircuitOperandRole;
 
-use crate::{CoreTracing, Holder, Tracer};
+use crate::{CKKSTracing, Holder, Tracer};
 
 pub(super) type Cipher<R> = CKKSCiphertext<AlignedBuf, i64, R>;
 
@@ -147,13 +147,12 @@ pub(super) fn traced_inputs<R: Ring>(tracer: &Module<Tracer>, degrees: [usize; 2
 }
 
 pub(super) fn traced_input<R: Ring>(tracer: &Module<Tracer>, n: usize, radix: usize, bits: usize) -> Cipher<R> {
-    let layout = GLWELayout {
+    let glwe_layout = GLWELayout {
         n: n.into(),
         base2k: radix.into(),
         k: bits.into(),
         rank: 1usize.into(),
     };
-    let mut input = tracer.ckks_ciphertext_alloc_from_glwe_infos(&layout);
-    tracer.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut input);
-    input
+    let meta = GLWEPlaintextMeta::default();
+    tracer.declare_ckks_ciphertext(CircuitOperandRole::Input, Holder::Public, &CKKSLayout { glwe_layout, meta })
 }

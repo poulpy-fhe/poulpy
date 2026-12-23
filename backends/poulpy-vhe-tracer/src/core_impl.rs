@@ -1,7 +1,13 @@
 //! The tracer uses both rings of the supplied core operations and declares their containers.
 
-use poulpy_core::layouts::{GGLWEToBackendMut, GGLWEToBackendRef, GLWEToBackendMut, GLWEToBackendRef, LWEInfos};
+use poulpy_core::layouts::{
+    GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc,
+    GLWECIEmbedKey, GLWECIEmbedKeyAlloc, GLWECITraceKey, GLWECITraceKeyAlloc, GLWEInfos, GLWESwitchingKey, GLWESwitchingKeyAlloc,
+    GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWETensorKeyAlloc, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+    SetGaloisElement,
+};
 use poulpy_hal::{
+    AlignedBuf,
     layouts::{Backend, Module, Ring, VecZnxBackendRef, mat_znx_at_backend_ref_from_ref, vec_znx_backend_ref_from_ref},
     oep::HalVecZnxImpl,
 };
@@ -26,7 +32,44 @@ poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(Tracer);
 poulpy_core::impl_glwe_ci_conversion_reference_full!(Tracer);
 
 /// Declares the containers of `poulpy-core` as operands of a traced run. Each knows its radix width and its columns.
+///
+/// The methods that take a layout allocate the container and return it: a placeholder that holds symbols, which the
+/// computation reads as it does a ciphertext or a key. Those of a key declare it an operand of role
+/// [`Key`](CircuitOperandRole::Key) and record in it what key generation does beside the rows.
+/// [`declare_glwe`](Self::declare_glwe) and [`declare_gglwe`](Self::declare_gglwe) take any other container.
 pub trait CoreTracing {
+    /// A ciphertext of layout `infos`, declared as [`Self::declare_glwe`] does, its canonical flag set.
+    /// [`TracedChain::bind_glwe`] binds the numeric one.
+    fn declare_ciphertext<Rg: Ring, A: GLWEInfos>(
+        &self,
+        role: CircuitOperandRole,
+        holder: Holder,
+        infos: &A,
+    ) -> GLWE<AlignedBuf, i64, Rg>;
+
+    /// A switching key of layout `infos` between secrets of its degree. For a secret of a smaller degree, set
+    /// [`input_degree`](GLWESwitchingKeyDegreesMut::input_degree) or
+    /// [`output_degree`](GLWESwitchingKeyDegreesMut::output_degree) on the result.
+    /// [`TracedChain::bind_gglwe`] binds the numeric one, as it does the other keys.
+    fn declare_switching_key<Rg: Ring, A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWESwitchingKey<AlignedBuf, i64, Rg>;
+
+    /// An automorphism key of layout `infos` for the Galois element `p`.
+    fn declare_automorphism_key<Rg: Ring, A: GGLWEInfos>(
+        &self,
+        holder: Holder,
+        p: i64,
+        infos: &A,
+    ) -> GLWEAutomorphismKey<AlignedBuf, i64, Rg>;
+
+    /// A tensor key of layout `infos`.
+    fn declare_tensor_key<Rg: Ring, A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWETensorKey<AlignedBuf, i64, Rg>;
+
+    /// The key of an embedding of the conjugate-invariant ring, of layout `infos`.
+    fn declare_ci_embed_key<A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWECIEmbedKey<AlignedBuf, i64>;
+
+    /// The key of a trace into the conjugate-invariant ring, of layout `infos`.
+    fn declare_ci_trace_key<A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWECITraceKey<AlignedBuf, i64>;
+
     /// Declares the body and the masks of `a`, in this order, one operand of the run, as
     /// [`Tracing::declare_vec_znx`] does. A plaintext has its body only.
     fn declare_glwe<Rg: Ring, A: GLWEToBackendMut<Tracer, Rg>>(&self, role: CircuitOperandRole, holder: Holder, a: &mut A);
@@ -36,7 +79,64 @@ pub trait CoreTracing {
     fn declare_gglwe<Rg: Ring, A: GGLWEToBackendMut<Tracer, Rg>>(&self, role: CircuitOperandRole, holder: Holder, a: &mut A);
 }
 
+/// Records in `key` what key generation does for secrets of its degree.
+pub(crate) fn set_degrees<K: GLWESwitchingKeyDegreesMut + LWEInfos>(key: &mut K) {
+    let n = key.n();
+    *key.input_degree() = n;
+    *key.output_degree() = n;
+}
+
 impl CoreTracing for Module<Tracer> {
+    fn declare_ciphertext<Rg: Ring, A: GLWEInfos>(
+        &self,
+        role: CircuitOperandRole,
+        holder: Holder,
+        infos: &A,
+    ) -> GLWE<AlignedBuf, i64, Rg> {
+        let mut a = self.glwe_alloc_from_infos(infos);
+        self.declare_glwe(role, holder, &mut a);
+        a
+    }
+
+    fn declare_switching_key<Rg: Ring, A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWESwitchingKey<AlignedBuf, i64, Rg> {
+        let mut key = self.glwe_switching_key_alloc_from_infos(infos);
+        set_degrees(&mut key);
+        self.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
+        key
+    }
+
+    fn declare_automorphism_key<Rg: Ring, A: GGLWEInfos>(
+        &self,
+        holder: Holder,
+        p: i64,
+        infos: &A,
+    ) -> GLWEAutomorphismKey<AlignedBuf, i64, Rg> {
+        let mut key = self.glwe_automorphism_key_alloc_from_infos(infos);
+        key.set_p(p);
+        self.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
+        key
+    }
+
+    fn declare_tensor_key<Rg: Ring, A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWETensorKey<AlignedBuf, i64, Rg> {
+        let mut key = self.glwe_tensor_key_alloc_from_infos(infos);
+        self.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
+        key
+    }
+
+    fn declare_ci_embed_key<A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWECIEmbedKey<AlignedBuf, i64> {
+        let mut key = self.glwe_ci_embed_key_alloc_from_infos(infos);
+        set_degrees(&mut key);
+        self.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
+        key
+    }
+
+    fn declare_ci_trace_key<A: GGLWEInfos>(&self, holder: Holder, infos: &A) -> GLWECITraceKey<AlignedBuf, i64> {
+        let mut key = self.glwe_ci_trace_key_alloc_from_infos(infos);
+        set_degrees(&mut key);
+        self.declare_gglwe(CircuitOperandRole::Key, holder, &mut key);
+        key
+    }
+
     fn declare_glwe<Rg: Ring, A: GLWEToBackendMut<Tracer, Rg>>(&self, role: CircuitOperandRole, holder: Holder, a: &mut A) {
         let mut a = a.to_backend_mut();
         let (base2k, cols) = (a.base2k().as_usize(), a.data().cols());

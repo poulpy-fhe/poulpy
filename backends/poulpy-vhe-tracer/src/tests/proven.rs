@@ -268,6 +268,11 @@ fn check_constants(m: &Module<BE>, traced: &TracedChain, bindings: &ChainBinding
     }
 }
 
+/// Drops the number of the run from the handles in `words`, which two runs of one computation then agree on.
+fn forget_run(words: &mut [i64]) {
+    words.iter_mut().for_each(|word| *word &= (1 << crate::state::INDEX_BITS) - 1);
+}
+
 #[cfg(feature = "enable-ckks")]
 fn same_cipher<R: Ring, C>(a: &C, b: &C)
 where

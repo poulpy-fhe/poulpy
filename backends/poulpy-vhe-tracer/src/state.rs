@@ -33,7 +33,7 @@ use std::collections::HashMap;
 pub(crate) type Handle = usize;
 
 /// Bits of a handle that index the contents of its run.
-const INDEX_BITS: u32 = 40;
+pub(crate) const INDEX_BITS: u32 = 40;
 
 /// CGGI reserves one tag bit for its public monomial table.
 const TAG_BITS: u32 = INDEX_BITS - cfg!(feature = "enable-bin-fhe") as u32;

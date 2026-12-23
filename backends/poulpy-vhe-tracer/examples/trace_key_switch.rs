@@ -74,12 +74,9 @@ where
 /// Runs the key switch on operands that hold symbols. The verifier holds the input and the key.
 fn trace() -> (Circuit<Standard>, ReplayPlan) {
     let tracer = Module::<Tracer>::new(N as u64);
-    let mut input: Ciphertext = tracer.glwe_alloc_from_infos(&ciphertext_layout());
-    let mut key: Key = tracer.glwe_switching_key_alloc_from_infos(&key_layout());
-
     tracer.begin();
-    tracer.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut input);
-    tracer.declare_gglwe(CircuitOperandRole::Key, Holder::Public, &mut key);
+    let input = tracer.declare_ciphertext(CircuitOperandRole::Input, Holder::Public, &ciphertext_layout());
+    let key = tracer.declare_switching_key(Holder::Public, &key_layout());
     let output = key_switch(&tracer, &input, &key);
     let (traced, plan) = tracer.end_with_replay(&[Output::glwe(&output)]);
     (traced.circuit, plan)

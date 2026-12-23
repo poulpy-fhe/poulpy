@@ -5,8 +5,8 @@ use std::{
 
 use ckks_fixtures::{Cipher, included, lazy_digits, product_layouts, shaped, traced_input, traced_inputs};
 use poulpy_ckks::{
-    CKKSCompositionError, CKKSError, CKKSModuleInfos, CKKSResult, CoeffsMeta, Scale, SetGLWEPlaintextInfos, SlotLayout,
-    SlotsKind,
+    CKKSCompositionError, CKKSError, CKKSInfos, CKKSLayout, CKKSModuleInfos, CKKSResult, CoeffsMeta, Scale,
+    SetGLWEPlaintextInfos, SlotLayout, SlotsKind,
     api::{
         CKKSCIRingMapOps, CKKSDotProductOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncryptOps,
         CKKSLeftOperandPreparedFactory, CKKSMulOps, CKKSRightOperandPreparedFactory, *,
@@ -46,6 +46,7 @@ use poulpy_vhe::{
 };
 
 use super::*;
+use crate::{CKKSTracing, CoreTracing};
 
 mod bootstrap;
 
@@ -1036,6 +1037,36 @@ fn public_encoding_and_verifier_decoding() {
 }
 
 type RingKeys = (GLWECITraceKey<AlignedBuf, i64>, GLWECIEmbedKey<AlignedBuf, i64>);
+
+/// A declared ciphertext has the metadata of its layout, which the operations read, and that of a numeric ciphertext.
+#[test]
+fn test_ciphertexts_are_declared_with_their_metadata() {
+    let t = Module::<Tracer>::new(16);
+    let glwe_layout = GLWELayout {
+        n: 16usize.into(),
+        base2k: 8usize.into(),
+        k: 24usize.into(),
+        rank: 1usize.into(),
+    };
+    let mut by_hand = t.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&glwe_layout);
+    by_hand.set_scale(Scale::Log(3));
+    let layout = CKKSLayout {
+        glwe_layout,
+        meta: by_hand.meta(),
+    };
+    t.declare_glwe(CircuitOperandRole::Input, Holder::Public, &mut by_hand);
+    forget_run(by_hand.data_mut().raw_mut());
+    let declared = |infos: &dyn Fn() -> Cipher<Standard>| {
+        t.begin();
+        let mut a = infos();
+        forget_run(a.data_mut().raw_mut());
+        same_cipher(&a, &by_hand);
+    };
+    let (role, holder) = (CircuitOperandRole::Input, Holder::Public);
+    declared(&|| t.declare_ckks_ciphertext(role, holder, &layout));
+    // The infos of a numeric ciphertext serve as well.
+    declared(&|| t.declare_ckks_ciphertext(role, holder, &by_hand));
+}
 
 fn ring_keys(
     m: &Module<Tracer>,

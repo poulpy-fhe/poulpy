@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::CoreTracing;
-use poulpy_core::layouts::{GLWEInfos, LWEInfos};
+use poulpy_core::layouts::{
+    GGLWEToBackendMut, GLWEAutomorphismKey, GLWECIEmbedKeyAlloc, GLWECITraceKeyAlloc, GLWEInfos, GLWESwitchingKeyDegreesMut,
+    GLWETensorKey, GLWEToBackendMut, LWEInfos, SetGaloisElement,
+};
 
 const RADIX: usize = 8;
 
@@ -114,6 +117,85 @@ fn test_ciphertexts_are_bound_by_role_and_order() {
     written.set_canonical(false);
     refuses(Input, 1, &loose);
     traced.bind_glwe(&m, &mut bindings, Result, 0, &written).unwrap();
+}
+
+/// A placeholder declared from its layout is the one a caller allocates, completes as key generation does and declares.
+#[test]
+fn test_operands_are_declared_from_their_layouts() {
+    use CircuitOperandRole::{Input, Key};
+    const P: i64 = 5;
+    let t = Module::<Tracer>::new(16);
+    let glwe = GLWELayout {
+        n: 16usize.into(),
+        base2k: RADIX.into(),
+        k: (2 * RADIX).into(),
+        rank: 2usize.into(),
+    };
+    let gglwe = |rank_in: usize| GGLWELayout {
+        n: 16usize.into(),
+        base2k: RADIX.into(),
+        dnum: 2usize.into(),
+        k_digit: RADIX.into(),
+        k_aux: (2 * RADIX).into(),
+        k_offset: 0usize.into(),
+        stride: 1,
+        rank_in: rank_in.into(),
+        rank_out: 1usize.into(),
+    };
+    fn degrees(key: &mut dyn GLWESwitchingKeyDegreesMut) {
+        *key.input_degree() = 16usize.into();
+        *key.output_degree() = 16usize.into();
+    }
+
+    let public = Holder::Public;
+    let mut ciphertext: GLWE<Buf, i64, ConjugateInvariant> = t.glwe_alloc_from_infos(&glwe);
+    t.declare_glwe(Input, public, &mut ciphertext);
+    let mut switching: GLWESwitchingKey<Buf, i64, Rg> = t.glwe_switching_key_alloc_from_infos(&gglwe(2));
+    degrees(&mut switching);
+    t.declare_gglwe(Key, Holder::Anchored, &mut switching);
+    let mut automorphism: GLWEAutomorphismKey<Buf, i64, Rg> = t.glwe_automorphism_key_alloc_from_infos(&gglwe(1));
+    automorphism.set_p(P);
+    t.declare_gglwe(Key, public, &mut automorphism);
+    let mut tensor: GLWETensorKey<Buf, i64, Rg> = t.glwe_tensor_key_alloc_from_infos(&gglwe(1));
+    t.declare_gglwe(Key, public, &mut tensor);
+    let mut embed = t.glwe_ci_embed_key_alloc_from_infos(&gglwe(1));
+    degrees(&mut embed);
+    t.declare_gglwe(Key, public, &mut embed);
+    let mut trace = t.glwe_ci_trace_key_alloc_from_infos(&gglwe(1));
+    degrees(&mut trace);
+    t.declare_gglwe(Key, public, &mut trace);
+    let by_hand = t.end_chain(&[]);
+
+    macro_rules! same {
+        ($trait:ident, $declared:expr, $by_hand:ident) => {{
+            let mut declared = $declared;
+            for operand in [&mut declared, &mut $by_hand] {
+                forget_run($trait::<Tracer, _>::to_backend_mut(operand).data_mut().raw_mut());
+            }
+            assert!(declared == $by_hand, stringify!($by_hand));
+        }};
+    }
+    let declared = t.declare_ciphertext::<ConjugateInvariant, _>(Input, public, &glwe);
+    assert!(declared.is_canonical());
+    same!(GLWEToBackendMut, declared, ciphertext);
+    let anchored = Holder::Anchored;
+    same!(
+        GGLWEToBackendMut,
+        t.declare_switching_key::<Rg, _>(anchored, &gglwe(2)),
+        switching
+    );
+    same!(
+        GGLWEToBackendMut,
+        t.declare_automorphism_key::<Rg, _>(public, P, &gglwe(1)),
+        automorphism
+    );
+    same!(GGLWEToBackendMut, t.declare_tensor_key::<Rg, _>(public, &gglwe(1)), tensor);
+    same!(GGLWEToBackendMut, t.declare_ci_embed_key(public, &gglwe(1)), embed);
+    same!(GGLWEToBackendMut, t.declare_ci_trace_key(public, &gglwe(1)), trace);
+    let traced = t.end_chain(&[]);
+    assert_eq!(traced.operands, by_hand.operands);
+    assert_eq!(traced.locations, by_hand.locations);
+    assert!(traced.chain == by_hand.chain);
 }
 
 #[test]

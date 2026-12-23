@@ -1,13 +1,15 @@
-//! The keys of a CKKS bootstrap as operands of a traced run.
+//! The ciphertexts of CKKS and the keys of its bootstrap as operands of a traced run.
 
 use poulpy_ckks::{
-    CKKSResult,
-    layouts::{BootstrappingKeySet, BootstrappingKeysLayout, BootstrappingPlan, EncapsulationKeys},
+    CKKSInfos, CKKSResult,
+    layouts::{
+        BootstrappingKeySet, BootstrappingKeysLayout, BootstrappingPlan, CKKSCiphertext, CKKSCiphertextAlloc, EncapsulationKeys,
+    },
 };
-use poulpy_core::layouts::{GLWESwitchingKeyDegreesMut, LWEInfos, SetGaloisElement};
+use poulpy_core::layouts::{GLWEInfos, SetGaloisElement};
 use poulpy_hal::{
     AlignedBuf,
-    layouts::{Backend, ConjugateInvariant, Module, Standard},
+    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard},
     oep::HalVecZnxImpl,
 };
 use poulpy_vhe::{
@@ -16,7 +18,7 @@ use poulpy_vhe::{
     layouts::CircuitOperandRole,
 };
 
-use crate::{CoreTracing, Holder, TracedChain, Tracer};
+use crate::{CoreTracing, Holder, TracedChain, Tracer, core_impl::set_degrees};
 
 /// Runs `$visit` on each key of a set in the order the run declares them: the rotation keys by Galois element, the
 /// tensor key, the encapsulation keys, the first-factor keys by Galois element and the conversion keys.
@@ -65,8 +67,22 @@ macro_rules! for_each_key {
     }};
 }
 
-/// Declares the operands of CKKS as operands of a traced run. [`CoreTracing::declare_glwe`] takes its ciphertexts.
+/// Declares the operands of CKKS as operands of a traced run. [`CoreTracing`] declares single keys, and
+/// [`CoreTracing::declare_glwe`] a ciphertext or a plaintext the caller allocated.
 pub trait CKKSTracing {
+    /// A ciphertext of the layout and the CKKS metadata of `infos`, declared as [`CoreTracing::declare_ciphertext`] does.
+    /// `infos` is a [`CKKSLayout`](poulpy_ckks::CKKSLayout) or a numeric ciphertext.
+    ///
+    /// # Panics
+    ///
+    /// For rank 0, before the declaration.
+    fn declare_ckks_ciphertext<Rg: Ring, A: GLWEInfos + CKKSInfos>(
+        &self,
+        role: CircuitOperandRole,
+        holder: Holder,
+        infos: &A,
+    ) -> CKKSCiphertext<AlignedBuf, i64, Rg>;
+
     /// The symbolic keys of a bootstrap along `plan`, of layout `layout`, each declared an operand of role
     /// [`Key`](CircuitOperandRole::Key) that `holder` holds. The run prepares and reads them as it does generated keys.
     /// [`TracedChain::bind_bootstrapping_keys`] binds the generated ones.
@@ -83,6 +99,17 @@ pub trait CKKSTracing {
 }
 
 impl CKKSTracing for Module<Tracer> {
+    fn declare_ckks_ciphertext<Rg: Ring, A: GLWEInfos + CKKSInfos>(
+        &self,
+        role: CircuitOperandRole,
+        holder: Holder,
+        infos: &A,
+    ) -> CKKSCiphertext<AlignedBuf, i64, Rg> {
+        let mut a = self.ckks_ciphertext_alloc_from_infos(infos);
+        self.declare_glwe(role, holder, &mut a);
+        a
+    }
+
     fn declare_bootstrapping_keys(
         &self,
         holder: Holder,
@@ -93,11 +120,6 @@ impl CKKSTracing for Module<Tracer> {
         // What key generation records beside the rows, which the operations check.
         for (p, key) in &mut keys.rotation_keys {
             key.set_p(*p);
-        }
-        fn set_degrees<K: GLWESwitchingKeyDegreesMut + LWEInfos>(key: &mut K) {
-            let n = key.n();
-            *key.input_degree() = n;
-            *key.output_degree() = n;
         }
         if let Some(encapsulation) = &mut keys.encapsulation_keys {
             set_degrees(&mut encapsulation.dense_to_sparse);
