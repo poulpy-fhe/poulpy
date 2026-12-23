@@ -143,6 +143,9 @@ pub fn gglwe_gadget_dft_apply<BE, M, Rg: Ring>(
 /// The retained window covers the live precision plus the worst-case norm
 /// growth of the signed polynomial products and VMP accumulation, on every
 /// backend; see `gadget_product_output_size`.
+///
+/// It holds every limb of an input the key covers ([`assert_key_covers`](crate::layouts::assert_key_covers)), so the
+/// body of a key switch is added back without a rounding.
 pub fn gglwe_product_output_size<R, A, K>(res_infos: &R, a_infos: &A, key_infos: &K) -> usize
 where
     R: LWEInfos,
@@ -427,7 +430,48 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{cnv_offset_to_limb_offset, cnv_offset_to_plaintext_shift};
+    use super::{cnv_offset_to_limb_offset, cnv_offset_to_plaintext_shift, gglwe_product_output_size};
+    use crate::layouts::{GGLWELayout, GLWELayout};
+
+    /// The product of a key switch has every limb of an input its key covers, lowered by the row offset of the key,
+    /// however narrow the output is: the body is added back without a rounding.
+    #[test]
+    fn test_gglwe_product_output_size_holds_the_input() {
+        let mut inputs: usize = 0;
+        for base2k in [7usize, 12, 17, 52] {
+            for k_digit in [base2k - 3, base2k, base2k + base2k / 2, 3 * base2k] {
+                for (dnum, k_offset) in [(1usize, 0usize), (2, 0), (5, 0), (1, 5), (3, base2k + 3)] {
+                    for k_aux in [k_digit, k_digit + 16] {
+                        let key = GGLWELayout {
+                            n: 256usize.into(),
+                            base2k: base2k.into(),
+                            k_aux: k_aux.into(),
+                            rank_in: 1usize.into(),
+                            rank_out: 1usize.into(),
+                            dnum: dnum.into(),
+                            k_digit: k_digit.into(),
+                            k_offset: k_offset.into(),
+                            stride: 1,
+                        };
+                        for k in 1..=key.max_input_k().as_usize() {
+                            let glwe = |k: usize| GLWELayout {
+                                n: 256usize.into(),
+                                base2k: base2k.into(),
+                                k: k.into(),
+                                rank: 1usize.into(),
+                            };
+                            assert!(
+                                gglwe_product_output_size(&glwe(1), &glwe(k), &key) >= (k_offset + k).div_ceil(base2k),
+                                "k={k} {key:?}"
+                            );
+                            inputs += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(inputs > 1000);
+    }
 
     #[test]
     fn plaintext_shift_scales_as_the_limb_offset() {
