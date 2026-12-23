@@ -129,7 +129,7 @@ impl Backend for Tracer {
         };
         let mut state = state(module);
         // The column holds its digits until the symbols replace them.
-        let value = state.encoded::<Rg>(role, layout, || {
+        let value = state.encoded::<Rg>(role, layout, true, || {
             let limbs = || (0..a.size()).map(|j| a.at(col, j));
             let digits = !limbs().any(limbs::is_symbolic);
             digits.then(|| limbs().flatten().copied().collect())

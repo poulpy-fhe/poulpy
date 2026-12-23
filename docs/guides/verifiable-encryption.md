@@ -859,7 +859,7 @@ The [README of the crate](../../backends/poulpy-vhe-oracle/README.md) lists what
 - The session derives values only for the block currently in progress.
 - Derivation covers the eligible kernels listed above. An internal value of another form, a sum of several terms without a product, a value through an automorphism or a monomial, is fed by hand.
 - Each anchor used in a chain binds one operand, whose columns share one `base2k`. A key used at two radix widths has two anchors. Standalone commitments accept a layout per column.
-- Commit once per anchored constant operand. A scope groups consecutive columns of the same block, ring and layout. Each digit must fit its signed radix. Keep unnormalized constants public.
+- Commit once per anchored constant operand. A scope groups consecutive columns of the same holder, block, ring and layout. Each digit must fit its signed radix. Keep unnormalized constants public.
 - A sampled value uses the centered binomial law. Without coins, the prover chooses the seed and the proof binds the draw to that seed.
 - The coins of a block derive from one secret key it reads. Its masks must be held by the verifier, so no wire can carry one. The verifier must track the sequence numbers it expects.
 - A private value's bound must be below `2^63` in units of its precision.

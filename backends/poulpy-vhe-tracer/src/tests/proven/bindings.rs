@@ -457,6 +457,42 @@ fn encoded<R: Ring>(t: &Module<Tracer>, role: EncodedRole, words: &[i64]) -> Vec
     a
 }
 
+/// Unnormalized public words can use both endpoints of i64, including throughout a limb's tail.
+#[test]
+fn test_full_width_public_constants() {
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    for tail in [i64::MIN, i64::MAX, -1] {
+        let mut words = [tail; 16];
+        words[0] = 1 << 40;
+        encoded::<Standard>(&t, Constant, &words);
+        t.with_constants(Holder::Public, || encoded::<Standard>(&t, Plaintext, &words));
+        let traced = t.end_chain(&[]);
+        let mut bindings = ChainBindings::alloc(&traced.chain);
+        traced.bind_constants(&m, &mut bindings).unwrap();
+        for &(block, value) in &traced.locations {
+            let Some(ByRing::Standard(column)) = bindings.get(block, value) else {
+                panic!()
+            };
+            assert_eq!(column.raw(), words);
+        }
+    }
+}
+
+#[test]
+fn test_symbolic_scalar_is_not_a_constant_encoding() {
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let mut scalar = t.vec_znx_alloc::<Standard>(1, 1, 1);
+    let column = &mut vec_znx_backend_mut::<Tracer, Standard>(&mut scalar);
+    Tracer::declare_encoded(&t, Plaintext, RADIX, column, 0);
+    for holder in [Holder::Public, Holder::Anchored] {
+        t.with_constants(holder, || Tracer::declare_encoded(&t, Constant, RADIX, column, 0));
+    }
+    let traced = t.end_chain(&[]);
+    let mut bindings = ChainBindings::alloc(&traced.chain);
+    assert_eq!(traced.bind_constants(&m, &mut bindings), Err(VHEError::Circuit));
+    assert_eq!(traced.anchored_constant(&m, 0).err(), Some(VHEError::Circuit));
+}
+
 /// Consecutive columns of one layout and ring are one operand of a scope, whatever their role, and each scope starts its
 /// own. The digits of an anchored one are those of its columns, and the verifier is given none.
 #[test]
@@ -525,6 +561,35 @@ fn test_constants_of_a_scope_are_grouped() {
     }
     // The two of the inner scope and the two outside. The caller binds the plaintext.
     assert_eq!(bound, 4);
+}
+
+/// A declared operand has no stored digits. Each encoded column must still occupy its own position in the group.
+#[test]
+fn test_anchored_constant_sources() {
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let mut declared = t.vec_znx_alloc::<Standard>(16, 1, 1);
+    t.declare_vec_znx(
+        Role::Constant,
+        Holder::Anchored,
+        RADIX,
+        &mut vec_znx_backend_mut::<Tracer, _>(&mut declared),
+        0..1,
+    );
+    t.with_constants(Holder::Anchored, || {
+        encoded::<Standard>(&t, Constant, &[3; 16]);
+        encoded::<Standard>(&t, Constant, &[7; 16]);
+    });
+    let mut traced = t.end_chain(&[]);
+    assert_eq!(traced.anchored_constant(&m, 0).err(), Some(VHEError::Circuit));
+    let ByRing::Standard(columns) = traced.anchored_constant(&m, 1).unwrap() else {
+        panic!()
+    };
+    assert_eq!(columns.at(0, 0), [3; 16]);
+    assert_eq!(columns.at(1, 0), [7; 16]);
+    traced.locations[2] = traced.locations[1];
+    assert_eq!(traced.anchored_constant(&m, 1).err(), Some(VHEError::Circuit));
+    traced.locations.truncate(2);
+    assert_eq!(traced.anchored_constant(&m, 1).err(), Some(VHEError::Circuit));
 }
 
 /// A refused operation must leave the outer group intact and the next plaintext outside it.

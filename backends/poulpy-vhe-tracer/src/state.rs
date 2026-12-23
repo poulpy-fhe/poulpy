@@ -36,8 +36,10 @@ use std::collections::HashMap;
 /// among the contents of that run. `0` is the zero polynomial, in every run.
 pub(crate) type Handle = usize;
 
-/// Bits of a handle that index the contents of its run.
-pub(crate) const INDEX_BITS: u32 = 40;
+/// A positive handle carries a tag above every canonical digit (radix at most 62 bits).
+/// The remaining bits hold the same 23-bit run number and its local index.
+const HANDLE_TAG: usize = 1 << 62;
+pub(crate) const INDEX_BITS: u32 = 39;
 
 /// CGGI reserves one tag bit for its public monomial table.
 const TAG_BITS: u32 = INDEX_BITS - cfg!(feature = "enable-bin-fhe") as u32;
@@ -50,9 +52,10 @@ pub(crate) fn degree(handle: Handle) -> usize {
     1 << (handle >> CONTENT_BITS & 31)
 }
 
-/// Whether `word` may be the handle of a content, which names its run. A digit reaches it past [`INDEX_BITS`] only.
+/// Whether `word` carries a symbolic run tag.
 pub(crate) fn is_handle(word: i64) -> bool {
-    word >> INDEX_BITS > 0
+    // Run zero is never issued.
+    word >= (HANDLE_TAG | (1 << INDEX_BITS)) as i64
 }
 
 /// The runs traced so far in this process, so that no two share a handle.
@@ -177,7 +180,7 @@ pub(crate) struct RunGraph {
 /// The symbolic state of a traced run.
 #[derive(Default)]
 pub(crate) struct State {
-    /// The run, among those of the process.
+    /// The tagged number of this run in the process.
     run: usize,
     /// The content of every handle of the run. The first is the zero polynomial.
     contents: Vec<Vec<Mono>>,
@@ -220,8 +223,11 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn new() -> Self {
+        let run = RUNS.fetch_add(1, Ordering::Relaxed);
+        let tag = HANDLE_TAG >> INDEX_BITS;
+        assert!(run < tag, "exhausted symbolic run numbers");
         Self {
-            run: RUNS.fetch_add(1, Ordering::Relaxed),
+            run: tag | run,
             contents: vec![Vec::new()],
             ..Self::default()
         }
@@ -252,7 +258,8 @@ impl State {
         let digit = CircuitValueLayout { n, base2k: k, size: 1 };
         let unit = (precision > k || extended).then(|| {
             let layout = CircuitValueLayout { base2k: radix, ..digit };
-            self.encoded::<Standard>(EncodedRole::Constant, layout, || Some(vec![1; n]))
+            // The all-ones switch unit is a public integer polynomial at radix one.
+            self.encoded::<Standard>(EncodedRole::Constant, layout, radix > 1, || Some(vec![1; n]))
         });
         let mut digits = [0; 2];
         for (col, id) in digits.iter_mut().enumerate() {
@@ -565,10 +572,12 @@ impl State {
     /// block. Outside, a constant or a plaintext the verifier holds, an operand of its own.
     ///
     /// `words` gives the digits of a constant, limb after limb, `None` for a column that held symbols.
+    /// An internal integer polynomial outside the signed radix sets `can_anchor` to false and stays public.
     pub(crate) fn encoded<Rg: Ring>(
         &mut self,
         role: EncodedRole,
         layout: CircuitValueLayout,
+        can_anchor: bool,
         words: impl FnOnce() -> Option<Vec<i64>>,
     ) -> usize {
         let constant: bool = role == EncodedRole::Constant || self.scope.is_some();
@@ -580,9 +589,12 @@ impl State {
             ring: Rg::WIRE_TAG,
             level: self.levels[Rg::WIRE_TAG as usize],
         };
+        let holder = self.scope.filter(|_| can_anchor).map_or(Holder::Public, |scope| scope.holder);
         let last = self.scope.and_then(|scope| scope.last).filter(|&operand| {
             let first = &self.values[self.operands[operand].values[0]];
-            operand + 1 == self.operands.len() && (first.layout, first.block) == (layout, block)
+            operand + 1 == self.operands.len()
+                && self.operands[operand].holder == holder
+                && (first.layout, first.block) == (layout, block)
         });
         let value: usize = match last {
             Some(operand) => {
@@ -592,7 +604,6 @@ impl State {
                 value
             }
             None => {
-                let holder: Holder = self.scope.map_or(Holder::Public, |scope| scope.holder);
                 let value: usize = self.operand::<Rg>(operand_role, holder, layout, 1)[0];
                 if let Some(scope) = &mut self.scope {
                     scope.last = Some(self.operands.len() - 1);

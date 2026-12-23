@@ -7,9 +7,8 @@ use poulpy_hal::layouts::{ZnxView, ZnxViewMut};
 
 use crate::state::{Handle, State, degree, is_handle};
 
-/// Marks the tail of a symbolic limb. A leading digit can look like a handle, so this marker
-/// must lie outside the signed digit range of every supported radix (at most 62 bits).
-const NONE: i64 = i64::MIN;
+/// A word that stands for nothing: the coefficients of a limb after the first, unless they are zero.
+const NONE: i64 = -1;
 
 /// The symbolic content of a limb: its first word.
 pub(crate) fn get(limb: &[i64]) -> Handle {
@@ -36,10 +35,14 @@ fn has_content(limb: &[i64]) -> bool {
     limb[0] > 0 || limb.iter().all(|&word| word == 0)
 }
 
-/// Whether a kernel wrote symbols in the limb, of a degree above one, in this run or an earlier one.
+/// Recognize the tagged words written by [`put`], including a scalar with no trailing coefficients.
 pub(crate) fn is_symbolic(limb: &[i64]) -> bool {
-    let (first, rest) = limb.split_at(1);
-    is_handle(first[0]) && !rest.is_empty() && rest.iter().all(|&word| word == NONE)
+    let (&first, rest) = limb.split_first().expect("a limb has at least one coefficient");
+    is_handle(first) && degree(first as Handle) <= limb.len() && rest.iter().all(|&word| word == tail(first as Handle))
+}
+
+fn tail(handle: Handle) -> i64 {
+    if degree(handle) == 1 { 0 } else { NONE }
 }
 
 /// Refuses a window of coefficients.
@@ -60,7 +63,7 @@ pub(crate) fn void<R: ZnxViewMut<Scalar = i64>>(res: &mut R, col: usize) {
 
 /// Writes the symbolic content of a limb. A constant has no coefficient after the first.
 pub(crate) fn put(limb: &mut [i64], handle: Handle) {
-    limb.fill(if degree(handle) == 1 { 0 } else { NONE });
+    limb.fill(tail(handle));
     limb[0] = handle as i64;
 }
 

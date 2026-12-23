@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use poulpy_bin_fhe::{
-    api::{BlindRotationKeyCompressedEncryptSk, BlindRotationKeyCompressedFactory, BlindRotationKeyDecompress},
+    api::{
+        BlindRotationKeyCompressedEncryptSk, BlindRotationKeyCompressedFactory, BlindRotationKeyDecompress,
+        BlindRotationModSwitch,
+    },
     bdd_arithmetic::encode_word_host,
     blind_rotation::{
         BlindRotationExecute, BlindRotationKey, BlindRotationKeyLayout, BlindRotationKeyPrepared,
@@ -884,13 +887,42 @@ fn test_lwe_columns_below_the_ring_degree() {
     }
 }
 
+/// Dropping from six bits to five needs a unit even when each input limb is a single bit.
+#[test]
+fn test_constant_switch_unit_at_one_bit() {
+    let (t, m) = (Module::<Tracer>::new(N as u64), Module::<BE>::new(N as u64));
+    let layout = LWELayout {
+        n: DIM.into(),
+        base2k: 1usize.into(),
+        k: 6usize.into(),
+    };
+    let mut lwe = t.lwe_alloc_from_infos(&layout);
+    t.declare_public_lwe(&mut lwe);
+    let columns = [lwe.body(), lwe.mask()].map(|c| crate::limbs::kept_column(c, 0));
+    t.with_constants(Holder::Anchored, || {
+        crate::backend::state(&t).switch(N, 2 * N, DIM, 1, 1, columns).unwrap();
+    });
+    let traced = t.end_chain(&[]);
+    assert!(traced.chain.anchors().is_empty());
+    let mut bindings = ChainBindings::alloc(&traced.chain);
+    traced.bind_constants(&m, &mut bindings).unwrap();
+    let (block, value) = traced.chain.first_use(Role::Constant, 0).unwrap();
+    let Some(ByRing::Standard(unit)) = bindings.get(block, value) else {
+        panic!()
+    };
+    assert_eq!(unit.raw(), [1; N]);
+    let input = public_lwe(&m, &layout, &[(-1, [0, -1, 0, -1]); 6]);
+    bind_lwe(&m, &traced, &mut bindings, traced.operands[0].start, &input);
+    check_chain(&m, &traced, &bindings, None, &[], |m| {
+        m.blind_rotation_mod_switch(2 * N, Direction::Right, &mut [0; DIM + 1], &input);
+    });
+}
+
 mod allocation_probe {
     use std::{
         alloc::{GlobalAlloc, Layout, System},
         cell::Cell,
     };
-
-    use poulpy_bin_fhe::api::BlindRotationModSwitch;
 
     use super::*;
 

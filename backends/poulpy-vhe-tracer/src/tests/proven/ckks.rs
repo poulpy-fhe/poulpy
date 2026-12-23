@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     convert::Infallible,
+    thread,
 };
 
 use ckks_fixtures::{Cipher, included, lazy_digits, product_layouts, shaped, traced_input, traced_inputs};
@@ -152,6 +153,25 @@ fn test_constant_with_wide_digits() {
     commit_constant(&m, &prover, &traced.chain.anchors()[0].layouts, &columns).unwrap();
 }
 
+#[test]
+fn test_constant_scope_refuses_before_ckks_encoding() {
+    let t = Module::<Tracer>::new(16);
+    let mut pt = public_polynomial::<Tracer, Standard>(&t, 16);
+    let before = pt.data().raw().to_vec();
+    t.with_constants(Holder::Anchored, || {
+        thread::scope(|threads| {
+            threads.spawn(|| {
+                let bytes = <Module<Tracer> as CKKSEncodingHostOps<Tracer, f64>>::ckks_encoding_host_tmp_bytes(&t, 16);
+                let mut scratch = ScratchOwned::alloc(bytes);
+                let message = refusal(|| t.ckks_encode_coeffs_host_into(&mut pt, &[0.0_f64; 16], &mut scratch.borrow()));
+                assert_eq!(message, "only the thread running with_constants may trace on this module");
+            });
+        });
+    });
+    assert_eq!(pt.data().raw(), before);
+    assert!(t.end_chain(&[]).chain.anchors().is_empty());
+}
+
 /// A shaping polynomial is declared once per ring and drop width. Its first use fixes its holder.
 #[test]
 fn test_constant_shaping_radix_and_holder() {
@@ -166,12 +186,8 @@ fn test_constant_shaping_radix_and_holder() {
     };
     let (public, anchored) = (Holder::Public, Holder::Anchored);
     // At a six-bit drop, the fixed coefficient 577 requires a public constant.
-    assert_eq!(
-        refusal(|| run(15, anchored, public)),
-        "the shaping polynomial exceeds the rounding radix, declare it in a public scope"
-    );
-    for bits in [15, 21] {
-        let traced = run(bits, public, anchored);
+    for (bits, first, second) in [(15, anchored, public), (15, public, anchored), (21, public, anchored)] {
+        let traced = run(bits, first, second);
         assert!(traced.chain.anchors().is_empty());
         assert_eq!(traced.chain.constants().len(), 1);
         let mut bindings = ChainBindings::alloc(&traced.chain);
@@ -1452,6 +1468,40 @@ where
         &mut scratch.borrow(),
     );
     output
+}
+
+#[test]
+fn test_constant_scope_refuses_paco_plaintexts() {
+    let run = |holder: Option<Holder>| {
+        let tracer = Module::<Tracer>::new(16);
+        let input = traced_input::<Standard>(&tracer, 16, 8, 16);
+        let (src, ctx, _) = branch_source(&tracer, &input);
+        let bytes = paco_branch_encodings_tmp_bytes(&tracer, &src, &ctx, true).unwrap();
+        let mut scratch = ScratchOwned::alloc(bytes);
+        if let Some(holder) = holder {
+            let before = src.data().raw().to_vec();
+            let result = tracer.with_constants(holder, || {
+                Tracer::ckks_paco_coeff_encodings(&tracer, &src, &ctx, &mut scratch.borrow())
+            });
+            refused(result.err().unwrap(), "ckks_paco_coeff_encodings");
+            for shift in ctx.branch_shifts(2).unwrap() {
+                let result = tracer.with_constants(holder, || {
+                    paco_branch_encodings(&tracer, &src, &ctx, shift, &mut scratch.borrow())
+                });
+                refused(result.err().unwrap(), "ckks_paco_branch_coeff_encodings");
+                assert_eq!(src.data().raw(), before);
+            }
+        }
+        paco_branch_encodings(&tracer, &src, &ctx, 0, &mut scratch.borrow()).unwrap();
+        tracer.end_chain(&[])
+    };
+    let clean = run(None);
+    for holder in [Holder::Public, Holder::Anchored] {
+        let recovered = run(Some(holder));
+        assert_eq!(recovered.chain, clean.chain);
+        assert_eq!(recovered.replay.plans, clean.replay.plans);
+        assert_eq!(recovered.replay.order, clean.replay.order);
+    }
 }
 
 #[test]

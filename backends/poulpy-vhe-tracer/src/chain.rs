@@ -6,8 +6,9 @@ use std::{
 };
 
 use crate::state::{BlockId, RunGraph};
+use bytemuck::cast_slice;
 use poulpy_hal::{
-    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnx, vec_znx_backend_ref},
+    layouts::{Backend, ConjugateInvariant, Module, Ring, Standard, VecZnx, VecZnxShape, vec_znx_backend_ref},
     oep::HalVecZnxImpl,
 };
 use poulpy_vhe::{
@@ -46,6 +47,9 @@ impl TracedChain {
     ///
     /// The verifier holds an anchor to an anchored constant, so nothing is written for it. A plaintext of the run is not a
     /// constant, and a constant declared with [`Tracing`](crate::Tracing) has no digits here: the caller binds both.
+    /// For an unnormalized public column whose first coefficient in any limb reaches `2^62`, use
+    /// [`declare_vec_znx`](crate::Tracing::declare_vec_znx) and [`ChainBindings::write`] directly. Tracing
+    /// reserves leading words in this range for symbolic handles.
     ///
     /// # Errors
     ///
@@ -65,7 +69,11 @@ impl TracedChain {
             }
             let words = words.as_deref().ok_or(VHEError::Circuit)?;
             let CircuitValueLayout { n, base2k, size } = circuit.values()[value].layout;
-            let data = BE::from_host_bytes(bytemuck::cast_slice(words));
+            if n > module.n() || n.checked_mul(size) != Some(words.len()) {
+                return Err(VHEError::Circuit);
+            }
+            let mut data = BE::alloc_bytes(BE::vec_znx_bytes_of(n, 1, size));
+            BE::copy_from_host(&mut data, cast_slice(words));
             macro_rules! write {
                 ($ring:ident) => {{
                     let column = VecZnx::<_, i64, $ring>::from_data(data, n, 1, size);
@@ -103,7 +111,7 @@ impl TracedChain {
     /// # Errors
     ///
     /// [`VHEError::Circuit`] for an anchor the chain does not have or that is not to an encoded constant, a module below the
-    /// degree of the constant, or a constant the tracer computed before the run declared it.
+    /// degree of the constant, missing or inconsistent columns, or a size overflow.
     pub fn anchored_constant<BE: Backend<ZnxWord = i64>>(&self, module: &Module<BE>, anchor: usize) -> Result<RingColumn<BE>> {
         let of_anchor = |constant: &CircuitChainOperand| constant.anchor == Some(anchor);
         let index = self.chain.constants().iter().position(of_anchor).ok_or(VHEError::Circuit)?;
@@ -111,25 +119,52 @@ impl TracedChain {
         let constant = &self.chain.constants()[index];
         let CircuitValueLayout { n, size, .. } = constant.layouts[0];
         let cols: usize = constant.layouts.len();
-        let mut words: Vec<i64> = vec![0; n * cols * size];
-        let mut found: usize = 0;
-        for (value, digits) in &self.constants {
-            let (home, value) = self.locations[*value];
-            if home != block || !(start..start + cols).contains(&value) {
-                continue;
-            }
-            let digits = digits.as_deref().ok_or(VHEError::Circuit)?;
-            // A vector stores limb, column.
-            for (j, limb) in digits.chunks_exact(n).enumerate() {
-                let at: usize = (j * cols + value - start) * n;
-                words[at..at + n].copy_from_slice(limb);
-            }
-            found += 1;
-        }
-        if found != cols || n > module.n() {
+        if n > module.n() {
             return Err(VHEError::Circuit);
         }
-        let data = BE::from_host_bytes(bytemuck::cast_slice(&words));
+        let words = n.checked_mul(size).ok_or(VHEError::Circuit)?;
+        let bytes = words
+            .checked_mul(cols)
+            .and_then(|len| len.checked_mul(size_of::<i64>()))
+            .ok_or(VHEError::Circuit)?;
+        // Encodings are in declaration order. An explicitly declared constant has no entry.
+        let operand = self
+            .operands
+            .iter()
+            .filter(|op| op.role == Role::Constant)
+            .nth(index)
+            .ok_or(VHEError::Circuit)?;
+        let first = self
+            .constants
+            .binary_search_by_key(&operand.start, |(value, _)| *value)
+            .map_err(|_| VHEError::Circuit)?;
+        let columns = self.constants[first..].get(..cols).ok_or(VHEError::Circuit)?;
+        if operand.cols != cols
+            || !columns.iter().enumerate().all(|(col, (value, digits))| {
+                operand.start.checked_add(col) == Some(*value)
+                    && self.locations.get(*value) == Some(&(block, start + col))
+                    && digits.as_ref().is_some_and(|d| d.len() == words)
+            })
+        {
+            return Err(VHEError::Circuit);
+        }
+        let shape = VecZnxShape::new(n, cols, size);
+        let mut data = BE::alloc_bytes(BE::vec_znx_bytes_of(n, cols, size));
+        // One column is already contiguous. Interleave wider groups directly in backend storage,
+        // including the padding in the final transfer so the backend clears it.
+        let chunk = if cols == 1 { words } else { n };
+        for (col, (_, digits)) in columns.iter().enumerate() {
+            let digits = digits.as_deref().expect("the encoded column has digits");
+            for (j, limb) in digits.chunks_exact(chunk).enumerate() {
+                let offset = shape.scalar_offset(col, j) * size_of::<i64>();
+                let len = if offset + size_of_val(limb) == bytes {
+                    BE::len_bytes(&data) - offset
+                } else {
+                    size_of_val(limb)
+                };
+                BE::copy_host_to_view(&mut BE::region_mut(&mut data, offset, len), cast_slice(limb));
+            }
+        }
         Ok(match constant.ring == Standard::WIRE_TAG {
             true => ByRing::Standard(VecZnx::from_data(data, n, cols, size)),
             false => ByRing::Invariant(VecZnx::from_data(data, n, cols, size)),

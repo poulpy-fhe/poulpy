@@ -61,14 +61,11 @@ unsafe impl<Rg: Ring> CKKSShapedRoundingImpl<Rg> for Tracer {
         } else {
             // This fixed polynomial is an integer operand, even when a short drop gives it a
             // narrower radix. Its coefficients cannot be reduced without changing the product.
-            if state.scope.is_some_and(|scope| scope.holder == Holder::Anchored) {
-                let half = 1_i64 << (lambda - 1);
-                assert!(
-                    profile.polynomial().iter().all(|c| (-half..half).contains(c)),
-                    "the shaping polynomial exceeds the rounding radix, declare it in a public scope"
-                );
-            }
-            let g = state.encoded::<Rg>(EncodedRole::Constant, fixed, || Some(profile.polynomial().to_vec()));
+            let half = 1_i64 << (lambda - 1);
+            let canonical = profile.polynomial().iter().all(|c| (-half..half).contains(c));
+            let g = state.encoded::<Rg>(EncodedRole::Constant, fixed, canonical, || {
+                Some(profile.polynomial().to_vec())
+            });
             state.shaping.insert((Rg::WIRE_TAG, lambda, profile.polynomial().to_vec()), g);
             g
         };
@@ -141,13 +138,15 @@ unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg
     }
 
     fn ckks_quantize_coeffs_into<P>(
-        _: &Module<Self>,
+        module: &Module<Self>,
         pt: &mut P,
         coeffs: &CKKSEncodingBufferBackendRef<'_, Self, F>,
     ) -> CKKSResult<()>
     where
         P: CKKSPlaintextToBackendMut<Self, Rg> + IntPolyInfos + SetCKKSInfos,
     {
+        // Check the active scope before replacing the destination's symbolic contents.
+        drop(state(module));
         Ok(ckks_quantize_coeffs_into_reference::<Self, F, P, Rg>(pt, coeffs)?)
     }
 
@@ -166,10 +165,11 @@ unsafe impl<F: CKKSEncodingScalar, Rg: CKKSSlotEmbedding> CKKSEncodingImpl<F, Rg
     }
 
     fn ckks_encoding_buffer_slots_to_coeffs_assign_with_plan(
-        _: &Module<Self>,
+        module: &Module<Self>,
         plans: &Self::Plans,
         values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
+        drop(state(module));
         let (map, fft) = plans.for_slots(values.len() / 2)?;
         Ok(Rg::slots_to_coeffs_assign(map, fft, values.as_mut_slice())?)
     }
@@ -237,7 +237,14 @@ unsafe impl CKKSPaCoCoeffEncodingImpl for Tracer {
         Self: CKKSEncodingImpl<F>,
         Src: GLWEToBackendRef<Self> + CKKSCtBounds,
     {
-        Self::ckks_paco_branch_coeff_encodings(module, input, context, 0, scratch)
+        Self::ckks_paco_branch_coeff_encodings(module, input, context, 0, scratch).map_err(|mut err| {
+            if let CKKSError::Composition(CKKSCompositionError::InvalidOperand { op, .. }) = &mut err
+                && *op == "ckks_paco_branch_coeff_encodings"
+            {
+                *op = "ckks_paco_coeff_encodings";
+            }
+            err
+        })
     }
 
     fn ckks_paco_branch_coeff_encodings<F, Src>(
@@ -261,11 +268,21 @@ unsafe impl CKKSPaCoCoeffEncodingImpl for Tracer {
             size: data.size(),
             base2k: source.base2k().as_usize(),
         };
-        if !state(module).public_input::<Standard>(layout, &columns) {
-            return Err(invalid(
-                "ckks_paco_coeff_encodings",
-                "PaCo requires an original verifier-held input ciphertext",
-            ));
+        {
+            let run = state(module);
+            if !run.public_input::<Standard>(layout, &columns) {
+                return Err(invalid(
+                    "ckks_paco_coeff_encodings",
+                    "PaCo requires an original verifier-held input ciphertext",
+                ));
+            }
+            // The tracer allocates empty beta placeholders. Reject before a branch rotation or normalization adds events.
+            if run.scope.is_some() {
+                return Err(invalid(
+                    "ckks_paco_branch_coeff_encodings",
+                    "PaCo branch plaintexts depend on the input and must be traced outside with_constants",
+                ));
+            }
         }
         with_paco_branch(module, source, context, shift, scratch, |ct, rest| {
             with_paco_coefficients(module, context.base2k(), ct, context.plan(), rest, |_| {

@@ -141,14 +141,16 @@ pub trait Tracing {
 
     /// Runs `encode`, the setup of the run, and makes every column encoded inside it a constant that `holder` holds: the
     /// matrices of a homomorphic transform, the coefficients of a polynomial, the weights of a model encoded as
-    /// plaintexts. What it encodes must not change from run to run. Consecutive columns of one ring and layout are one
+    /// plaintexts. What it encodes must not change from run to run. Consecutive columns of one holder, block, ring and layout are one
     /// operand, so an anchor commits to all of them. An operand the caller declares inside keeps its own holder.
     ///
     /// Under [`Holder::Anchored`], [`TracedChain::anchored_constant`] gives the columns to commit to.
     /// Supply only encodings with every digit in `[-2^(base2k - 1), 2^(base2k - 1))`. The tracer does
     /// not check caller-supplied digits. Use [`Holder::Public`] for unnormalized constants.
-    /// A CKKS shaping polynomial is declared only on first use in a ring at a given radix. Later
-    /// uses share that declaration and its holder, even in a different scope.
+    /// The CKKS shaping polynomial and CGGI switch unit stay public if their coefficients exceed
+    /// this range. A shaping polynomial is declared only on first
+    /// use in a ring at a given radix. Later uses share its holder, even in a different scope.
+    /// Encode input-dependent PaCo branches outside the scope. The tracer refuses them inside it.
     ///
     /// Scopes may nest on the same thread within one run. Returning or unwinding restores the outer scope.
     /// Finish all scopes before beginning or ending a run on this module.
@@ -156,8 +158,7 @@ pub trait Tracing {
     /// # Panics
     ///
     /// If `holder` is [`Holder::Private`] or another thread is running `with_constants` on this module, before
-    /// running `encode`. During `encode`, if an anchored CKKS shaping polynomial does not fit the
-    /// rounding radix. Begin a new run after a kernel panics.
+    /// running `encode`. Begin a new run after a kernel panics.
     fn with_constants<T>(&self, holder: Holder, encode: impl FnOnce() -> T) -> T;
 
     /// Ends the run traced since the module was built, since [`begin`](Self::begin) or since the last call, with `outputs` its
