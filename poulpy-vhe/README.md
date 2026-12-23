@@ -109,6 +109,7 @@ The [API traits](src/api.rs) dispatch through delegates to the
 | Feed values, seeds, accumulators and carries | `VHESessionFeed` |
 | Size and derive values from a trace | `VHESessionDerive` |
 | Size and feed a whole chain from the traces of one replay | `VHESessionReplay` |
+| Size and prove a complete capture in one call | `VHEProveChain` |
 | Size and verify a proof | `VHEVerify` |
 
 Commitment and anchor verification queries cover both rings and every
@@ -189,11 +190,21 @@ degrees. A wire between them can apply a coefficient map, added with
 `CircuitChainBlock::mapped`.
 
 Allocate the traces of a chain with `ChainReplayPlan::allocate` and fill
-them with `ChainReplayPlan::run`. `vhe_session_replay` then
-feeds a session from them. For manual intermediates use
+them with `ChainReplayPlan::run`. The module must use the PRNG of every
+sampled operand. Replay checks all blocks before starting the computation.
+
+For a completed run, [`vhe_prove_chain`](../docs/guides/verifiable-encryption.md#prove-a-captured-chain)
+produces one proof from a `CapturedChain`. Use `CapturedChain::new` to borrow
+traces for reuse or `CapturedChain::from_owned` with checkpoints to let the
+backend release traces block by block. The reader supplies operands the
+traces lack, including any anchored columns needed for derivation.
+Backends can opt into session-based replay or read across blocks before
+proving the first one.
+
+Use `vhe_session_replay` to feed an open session. A chain with coins
+requires a session to supply them to the computation. For manual intermediates use
 `ChainReplayPlan::allocate_with_manual` with a slice of value indices per
-block. The module must use the PRNG of every sampled operand. Replay checks
-all blocks before starting the computation.
+block.
 
 To feed the blocks yourself, pass the traces in block order to
 `CircuitChain::resolve_feeds` to borrow their columns or to

@@ -11,7 +11,7 @@ use poulpy_hal::{
         Backend, ConjugateInvariant, HostDataRef, Module, Ring, ScratchArena, Standard, VecZnx, VecZnxBackendRef, VecZnxBig,
         VecZnxBigBackendRef, VecZnxOwned, VecZnxShape, ZnxView, ZnxViewMut, vec_znx_alloc_zeroed,
     },
-    oep::HalVecZnxImpl,
+    oep::{HalVecZnxBigImpl, HalVecZnxImpl},
     prng::PRNGId,
     sampling::Distribution,
     source::{PrivateSeed, PublicSeed, Source},
@@ -27,9 +27,9 @@ use poulpy_vhe::{
         Wipe,
     },
     oep::{
-        VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHEOpeningTransferImpl, VHESessionFeedImpl,
-        VHESessionImpl, VHEVerifyImpl, accumulator_window, anchor_header_check, assert_anchor_law, assert_column_storage,
-        assert_commit_operands, assert_commit_scratch, assert_module_degree, assert_session_operands,
+        VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHEOpeningTransferImpl, VHEProveChainImpl,
+        VHESessionFeedImpl, VHESessionImpl, VHEVerifyImpl, accumulator_window, anchor_header_check, assert_anchor_law,
+        assert_column_storage, assert_commit_operands, assert_commit_scratch, assert_module_degree, assert_session_operands,
         vhe_verify_masks_host_tmp_bytes, vhe_verify_preflight,
     },
 };
@@ -679,6 +679,19 @@ unsafe impl<BE: Backend<ZnxWord = i64>, Rg: OracleRing, W: OracleRounding> VHECo
         });
         *res = Anchor::new(Self::WIRE_TAG, digest, law, layouts.to_vec(), payload.release());
     }
+}
+
+// SAFETY: all three methods use the selected session and replay implementations on both rings.
+unsafe impl<BE, W: OracleRounding> VHEProveChainImpl<BE> for VHEOracle<W>
+where
+    BE: Backend<ZnxWord = i64>
+        + HalVecZnxImpl<Standard>
+        + HalVecZnxBigImpl<Standard>
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxBigImpl<ConjugateInvariant>,
+    BE::BigWord: Into<i128>,
+{
+    poulpy_vhe::impl_vhe_prove_chain_derived!(BE);
 }
 
 unsafe impl<BE, Rg: OracleRing, W: OracleRounding> VHESessionFeedImpl<BE, Rg> for VHEOracle<W>

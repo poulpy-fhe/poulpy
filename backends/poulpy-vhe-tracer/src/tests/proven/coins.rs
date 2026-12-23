@@ -127,6 +127,25 @@ fn test_traced_chain_with_coins() {
             true => Some(ByRing::Standard((vec_znx_backend_ref::<BE, Standard>(pt.data()), 0))),
             false => bindings.feed(block, value),
         };
+        // A fresh proof cannot recover the coins drawn from the open session. Refuse it before
+        // drawing from a new source, then resume the session which supplied the coins.
+        let capture = CapturedChain::new(chain, &traces, &read);
+        let mut source = m.source([4; 32]);
+        let mut fresh = ProofArena::alloc(prover.vhe_prove_chain_arena_bytes(&m, &circuits, &capture));
+        let mut scratch = ScratchOwned::alloc(prover.vhe_prove_chain_tmp_bytes(&m, &circuits, &capture));
+        let result = prover.vhe_prove_chain(
+            &m,
+            &circuits,
+            capture,
+            &anchors,
+            &openings,
+            &mut source,
+            &mut fresh,
+            &mut scratch.borrow(),
+        );
+        assert_eq!(result.err(), Some(VHEError::SessionRequired));
+        assert!(source.new_private_seed().as_bytes() == m.source([4; 32]).new_private_seed().as_bytes());
+
         let mut scratch = ScratchOwned::alloc(prover.vhe_session_replay_tmp_bytes(&m, chain, &traces));
         prover.vhe_session_replay(&m, &mut session, &traces, &read, &mut scratch.borrow());
         let mut proof = Proof::default();

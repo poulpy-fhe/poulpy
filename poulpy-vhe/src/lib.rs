@@ -5,10 +5,10 @@
 //!
 //! A computation is proven as the `poulpy-hal` operations it runs: a [`Circuit`] states them as
 //! constraints over polynomials, a [`CircuitChain`] spreads a computation over circuits that follow one another,
-//! and a proof system proves that the values the computation produced satisfy it. A prover is fed those values
-//! through a [`ProverSession`], block by block, and never runs the computation: what lies between the operands of a
-//! block follows from the [`Trace`] its run left, the sum or the carry of each of its products and the seeds of its
-//! sampled values, which [`capture`] fills while the computation runs.
+//! and a proof system proves that the values the computation produced satisfy it. Give the prover the whole
+//! [`CapturedChain`] through [`VHEProveChain`] or feed a [`ProverSession`] block by block. The [`Trace`] of
+//! each block keeps evidence from the run, including the selected rounding witnesses and sampling seeds.
+//! A computation that draws session coins needs the incremental path.
 //! [`layouts`] holds the handles ([`Prover`], [`Verifier`]), the circuit, the chain, the session and
 //! what a proof is made of.
 //! [`api`] holds the operations, as traits on the handles; each dispatches, through the private `delegates`, to the
@@ -38,14 +38,15 @@ pub mod oep;
 pub mod test_suite;
 
 pub use api::{
-    ProofArenaAlloc, ProverNew, VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive,
-    VHESessionFeed, VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify, VerifierNew,
+    ProofArenaAlloc, ProverNew, VHEAnchorVerify, VHECommit, VHECommitSize, VHEProveChain, VHEProverCircuitPrepare, VHESession,
+    VHESessionDerive, VHESessionFeed, VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify, VerifierNew,
 };
 pub use error::{Result, VHEError};
 pub use layouts::{
-    Anchor, AnchorDisclosure, AnchorLaw, ByRing, ChainBindings, ChainCheckpoints, Circuit, CircuitChain, CircuitChainBlock,
-    CircuitChainOperand, CircuitCoins, CircuitFactor, CircuitLimbs, CircuitMask, CircuitNode, CircuitOperand, CircuitOperandRole,
-    CircuitOutput, CircuitProduct, CircuitProof, CircuitTerm, CircuitValue, CircuitValueKind, CircuitValueLayout, CircuitWire,
-    Claim, Digest, Opening, Proof, ProofArena, ProofKind, Prover, ProverBackend, ProverCircuitPrepared, ProverSession,
-    RingCircuit, RingColumn, RingFeed, Rounding, Trace, Verifier, VerifierCircuitPrepared, Wipe,
+    Anchor, AnchorDisclosure, AnchorLaw, ByRing, CapturedChain, ChainBindings, ChainCheckpoints, Circuit, CircuitChain,
+    CircuitChainBlock, CircuitChainOperand, CircuitCoins, CircuitFactor, CircuitLimbs, CircuitMask, CircuitNode, CircuitOperand,
+    CircuitOperandRole, CircuitOutput, CircuitProduct, CircuitProof, CircuitTerm, CircuitValue, CircuitValueKind,
+    CircuitValueLayout, CircuitWire, Claim, Digest, Opening, Proof, ProofArena, ProofKind, Prover, ProverBackend,
+    ProverCircuitPrepared, ProverSession, RingCircuit, RingColumn, RingFeed, Rounding, Trace, Verifier, VerifierCircuitPrepared,
+    Wipe,
 };

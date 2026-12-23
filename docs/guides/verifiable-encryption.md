@@ -274,8 +274,10 @@ A block with coins samples a value or has a mask, and one that samples no value 
 
 ## Proving
 
-A proof is made by a *session*. Use an arithmetic module large enough for each column you commit
-or feed. The verifier's module must cover the columns it holds, including public keys and masks.
+Use a *session* to feed values as the computation runs. A backend that implements `VHEProveChain`
+can also [prove a captured chain](#prove-a-captured-chain) in one call.
+Use an arithmetic module large enough for each column you commit or feed.
+The verifier's module must cover the columns it holds, including public keys and masks.
 
 ```rust
 // Prepare each distinct circuit once.
@@ -415,6 +417,47 @@ A session states the coins of a later block only once the blocks before it are c
 
 To feed the blocks yourself, `chain.resolve_feeds` borrows the columns of the traces and `chain.checkpoints` keeps them after the traces are dropped.
 Drop the checkpoints before reusing the traces for another run.
+
+### Prove a captured chain
+
+After a complete run, pass the chain, its traces in block order and an operand reader to `CapturedChain::new`.
+The [CKKS example](../../backends/poulpy-vhe-tracer/examples/prove_ckks_circuit.rs) uses one evaluation key anchor.
+The server has prepared the circuits in chain order and bound the input and output ciphertexts.
+
+```rust
+use poulpy_vhe::{CapturedChain, VHEProveChain};
+
+let chain = bindings.chain();
+let read = |block, value| bindings.feed(block, value);
+let capture = CapturedChain::new(chain, &traces, &read);
+let mut arena = ProofArena::alloc(prover.vhe_prove_chain_arena_bytes(module, &circuits, &capture));
+let mut scratch = ScratchOwned::alloc(prover.vhe_prove_chain_tmp_bytes(module, &circuits, &capture));
+let proof = prover.vhe_prove_chain(
+    module, &circuits, capture, &[anchor], &[opening], &mut randomness, &mut arena, &mut scratch.borrow(),
+)?;
+```
+
+The reader supplies any operand the prover needs that the traces did not retain.
+Repeated reads of the same `(block, value)` must return the same column from that run.
+If derivation needs a committed column, use `chain.anchored_column(block, value)` to find its anchor and column
+in the prover's own data. `bindings.feed` supplies only the columns the verifier holds.
+
+`CapturedChain::new` borrows the traces, so the caller can refill them after proving.
+To let the backend release each block's rounding data as it finishes, move the trace vector into the capture instead.
+Take checkpoints from that same allocation first.
+
+```rust
+let checkpoints = chain.checkpoints(&traces);
+let capture = CapturedChain::from_owned(chain, traces, &checkpoints, &read);
+```
+
+The queries and proving call are the same for both forms. The checkpoints keep saved columns alive across blocks.
+Treat them as secret and drop them when proving finishes. The owned form consumes the traces even on error.
+Borrow them if you need to retry. A backend failure returns `VHEError::Proving` without a proof and may consume randomness.
+
+Use an [incremental session](#replay-a-whole-chain) for manual feeds or to resume a proof in progress.
+If any block needs [coins](#coins), `vhe_prove_chain` returns `VHEError::SessionRequired` before drawing randomness.
+The computation needs the session to supply those coins.
 
 ### Accumulators
 
@@ -769,6 +812,7 @@ A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBacken
 | `VHECommitSizeImpl<BE>` | commitment scratch and arena queries, independent of the ring |
 | `VHECommitImpl<BE, Rg>` | commitment |
 | `VHESessionFeedImpl<BE, Rg>` | feeds including signed-offset sums, default derivation and its scratch query |
+| `VHEProveChainImpl<BE>` | optional proving of a captured chain and its scratch and arena queries |
 | `VHEVerifyImpl<BE>` | verification and its scratch and arena queries |
 | `VHEOpeningTransferImpl<Dst>` | moving an opening to another implementation of the system |
 
@@ -776,6 +820,14 @@ Choose commitment and feeding independently for each arithmetic backend and ring
 `VHESessionReplay` calls the selected derivation and feeds for each block. It requires both ring implementations.
 The shared `vhe_verify_preflight` helper also needs ordinary vector operations for both rings to check masks.
 Use the checks in `poulpy_vhe::oep` and the layout methods listed in each safety contract.
+
+For [captured chains](#prove-a-captured-chain), use `poulpy_vhe::impl_vhe_prove_chain_derived!(BE)`
+inside `VHEProveChainImpl<BE>` to open a session, replay each block and finish the proof.
+A backend with its own schedule can implement all three methods directly, without implementing incremental sessions.
+Call `oep::vhe_prove_chain_preflight` before reading witnesses, drawing randomness or writing workspace.
+`CapturedChain::feed` can read wire endpoints in any block before the first block is proven.
+An identity wire resolves to its source. A mapped destination has its own saved value and the proof must establish its map.
+`CapturedChain::try_for_each_block` visits blocks in order and drops each owned trace after its visit.
 
 At session opening, drain initial blocks with no pending inputs. For each feed, check the module and
 storage before accepting the input. Use the block number passed to each callback. Acceptance can

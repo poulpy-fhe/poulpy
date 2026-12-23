@@ -6,7 +6,7 @@ use crate::{
     VHEError,
     capture::{BlockTrace, ChainReplayPlan, DeclarationMarkers, checked_route},
     error::Result,
-    layouts::{ByRing, CircuitChain, CircuitValueLayout, RingCircuit, validation::column_fits},
+    layouts::{ByRing, CircuitChain, CircuitChainBlock, CircuitValueLayout, RingCircuit, validation::column_fits},
 };
 use poulpy_hal::layouts::{
     Backend, ConjugateInvariant, Data, Module, Ring, Standard, VecZnx, VecZnxBackendRef, ZnxWord, vec_znx_alloc_zeroed,
@@ -219,8 +219,141 @@ fn resolve_feed<'a, BE: Backend>(
 /// Treat checkpoints as secret and drop them when their feeds are no longer needed.
 /// They hold no rounding witnesses, seeds or capture workspaces, and the last owner erases each saved column on drop.
 pub struct ChainCheckpoints<BE: Backend> {
+    blocks: Arc<[CircuitChainBlock]>,
     feeds: Vec<SharedFeeds<BE>>,
     sources: FeedSources,
+}
+
+type Reader<'a, BE> = dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>> + 'a;
+
+fn trace_feed<'a, BE: Backend>(
+    traces: &'a [BlockTrace<BE>],
+    sources: &FeedSources,
+    block: usize,
+    value: usize,
+    read: &Reader<'a, BE>,
+) -> Option<RingFeed<'a, BE>> {
+    let feeds = |source: usize| match traces.get(source).expect("a circuit chain has no such block") {
+        ByRing::Standard(trace) => ByRing::Standard(trace.feeds.as_ref()),
+        ByRing::Invariant(trace) => ByRing::Invariant(trace.feeds.as_ref()),
+    };
+    resolve_feed(sources, feeds, block, value, read)
+}
+
+enum Traces<'a, BE: Backend> {
+    Borrowed(&'a [BlockTrace<BE>]),
+    Owned(Vec<BlockTrace<BE>>, &'a ChainCheckpoints<BE>),
+}
+
+/// One completed run for [whole-chain proving](crate::VHEProveChain).
+///
+/// The chain determines the order and ring of the traces. The operand reader supplies the values the run
+/// did not retain, including committed columns needed by derivation. It must give the same answer on every
+/// read of an operand. As with [replay](crate::VHESessionReplay), the caller must supply data from one run.
+/// Treat this view and the checkpoints it borrows as secret.
+pub struct CapturedChain<'a, BE: Backend> {
+    chain: &'a CircuitChain,
+    traces: Traces<'a, BE>,
+    read: &'a Reader<'a, BE>,
+}
+
+impl<'a, BE: Backend> CapturedChain<'a, BE> {
+    /// Borrow the traces so the caller can refill them after proving.
+    ///
+    /// # Panics
+    ///
+    /// As [`CircuitChain::resolve_feeds`] if the traces do not belong to this chain or a run was interrupted.
+    pub fn new(chain: &'a CircuitChain, traces: &'a [BlockTrace<BE>], read: &'a Reader<'a, BE>) -> Self {
+        chain.assert_traces(traces);
+        Self {
+            chain,
+            traces: Traces::Borrowed(traces),
+            read,
+        }
+    }
+
+    /// Take the traces so their rounding data can be released one block at a time.
+    /// Create `checkpoints` with [`CircuitChain::checkpoints`] on these traces before moving them here.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::new`], or if the checkpoints belong to another schedule or trace allocation.
+    pub fn from_owned(
+        chain: &'a CircuitChain,
+        traces: Vec<BlockTrace<BE>>,
+        checkpoints: &'a ChainCheckpoints<BE>,
+        read: &'a Reader<'a, BE>,
+    ) -> Self {
+        chain.assert_traces(&traces);
+        assert!(
+            checkpoints.blocks == *chain.block_schedule()
+                && checkpoints
+                    .feeds
+                    .iter()
+                    .zip(&traces)
+                    .all(|(saved, trace)| match (saved, trace) {
+                        (ByRing::Standard(a), ByRing::Standard(t)) => Arc::ptr_eq(a, &t.feeds),
+                        (ByRing::Invariant(a), ByRing::Invariant(t)) => Arc::ptr_eq(a, &t.feeds),
+                        _ => false,
+                    }),
+            "checkpoints do not belong to these traces"
+        );
+        Self {
+            chain,
+            traces: Traces::Owned(traces, checkpoints),
+            read,
+        }
+    }
+
+    /// The public statement of this run.
+    pub fn chain(&self) -> &'a CircuitChain {
+        self.chain
+    }
+
+    /// All traces in block order, before consumption.
+    pub fn traces(&self) -> &[BlockTrace<BE>] {
+        match &self.traces {
+            Traces::Borrowed(traces) => traces,
+            Traces::Owned(traces, _) => traces,
+        }
+    }
+
+    /// Read a value in any block, including before the first block is proven.
+    /// Identity wires resolve at their source. A mapped destination is a witness to the map,
+    /// which the proof still has to establish. Neither destination is a session feed.
+    pub fn feed(&self, block: usize, value: usize) -> Option<RingFeed<'a, BE>> {
+        match &self.traces {
+            Traces::Borrowed(traces) => trace_feed(traces, &self.chain.feed_sources, block, value, self.read),
+            Traces::Owned(_, checkpoints) => checkpoints.feed(block, value, self.read),
+        }
+    }
+
+    /// Visit blocks in order. The reader keeps the same resolution as [`Self::feed`] throughout.
+    /// An owned trace drops after its visit. On failure the remaining owned traces drop too.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error from `visit`.
+    pub fn try_for_each_block(
+        self,
+        mut visit: impl FnMut(usize, &BlockTrace<BE>, &dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>) -> Result<()>,
+    ) -> Result<()> {
+        match self.traces {
+            Traces::Borrowed(traces) => {
+                let feed = |block, value| self.feed(block, value);
+                for (i, trace) in traces.iter().enumerate() {
+                    visit(i, trace, &feed)?;
+                }
+            }
+            Traces::Owned(traces, checkpoints) => {
+                let feed = |block, value| checkpoints.feed(block, value, self.read);
+                for (i, trace) in traces.into_iter().enumerate() {
+                    visit(i, &trace, &feed)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<BE: Backend> ChainCheckpoints<BE> {
@@ -286,11 +419,7 @@ impl CircuitChain {
     ) -> impl Fn(usize, usize) -> Option<RingFeed<'a, BE>> + use<'a, BE> {
         self.assert_traces(traces);
         let sources = self.feed_sources.clone();
-        let feeds = |source: usize| match traces.get(source).expect("a circuit chain has no such block") {
-            ByRing::Standard(trace) => ByRing::Standard(trace.feeds.as_ref()),
-            ByRing::Invariant(trace) => ByRing::Invariant(trace.feeds.as_ref()),
-        };
-        move |block, value| resolve_feed(&sources, feeds, block, value, read)
+        move |block, value| trace_feed(traces, &sources, block, value, read)
     }
 
     /// Retains the saved feeds while a prover takes and drops each block trace in turn.
@@ -317,6 +446,7 @@ impl CircuitChain {
             })
             .collect();
         ChainCheckpoints {
+            blocks: Arc::clone(self.block_schedule()),
             feeds,
             sources: self.feed_sources.clone(),
         }

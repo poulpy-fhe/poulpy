@@ -9,18 +9,19 @@ use poulpy_hal::{
 
 use crate::{
     api::{
-        ProofArenaAlloc, ProverNew, VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession,
-        VHESessionDerive, VHESessionFeed, VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify, VerifierNew,
+        ProofArenaAlloc, ProverNew, VHEAnchorVerify, VHECommit, VHECommitSize, VHEProveChain, VHEProverCircuitPrepare,
+        VHESession, VHESessionDerive, VHESessionFeed, VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify, VerifierNew,
     },
     capture::BlockTrace,
     derived::{vhe_session_replay_derived, vhe_session_replay_tmp_bytes_derived},
     error::Result,
     layouts::{
-        Anchor, AnchorLaw, ChainBindings, Circuit, CircuitChain, CircuitValueLayout, Opening, Proof, ProofArena, Prover,
-        ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Trace, Verifier, VerifierCircuitPrepared,
+        Anchor, AnchorLaw, CapturedChain, ChainBindings, Circuit, CircuitChain, CircuitValueLayout, Opening, Proof, ProofArena,
+        Prover, ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Trace, Verifier, VerifierCircuitPrepared,
     },
     oep::{
-        VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHESessionFeedImpl, VHESessionImpl, VHEVerifyImpl,
+        VHECircuitPrepareImpl, VHECommitImpl, VHECommitSizeImpl, VHEHandleImpl, VHEProveChainImpl, VHESessionFeedImpl,
+        VHESessionImpl, VHEVerifyImpl,
     },
 };
 
@@ -225,6 +226,41 @@ where
         scratch: &mut ScratchArena<'_, BE>,
     ) {
         vhe_session_replay_derived(self, module, session, traces, read, scratch)
+    }
+}
+
+impl<P: VHEProveChainImpl<BE>, BE: Backend> VHEProveChain<P, BE> for Prover<P> {
+    fn vhe_prove_chain_tmp_bytes(
+        &self,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<P>],
+        capture: &CapturedChain<'_, BE>,
+    ) -> usize {
+        P::vhe_prove_chain_tmp_bytes(self, module, circuits, capture)
+    }
+
+    fn vhe_prove_chain_arena_bytes(
+        &self,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<P>],
+        capture: &CapturedChain<'_, BE>,
+    ) -> usize {
+        P::vhe_prove_chain_arena_bytes(self, module, circuits, capture)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn vhe_prove_chain(
+        &self,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<P>],
+        capture: CapturedChain<'_, BE>,
+        anchors: &[&Anchor],
+        openings: &[&Opening<P>],
+        source_xr: &mut Source,
+        arena: &mut ProofArena<P>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<Proof> {
+        P::vhe_prove_chain(self, module, circuits, capture, anchors, openings, source_xr, arena, scratch)
     }
 }
 

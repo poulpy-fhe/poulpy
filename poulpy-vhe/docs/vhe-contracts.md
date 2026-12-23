@@ -17,6 +17,7 @@ Each proof system defines its own bytes and proves the same arithmetic for the s
 | `VHECommit` | `Prover<P>` | `VHECommitImpl<BE, Rg>` |
 | `VHESessionFeed`, `VHESessionDerive` | `Prover<P>` | `VHESessionFeedImpl<BE, Rg>` |
 | `VHESessionReplay` | `Prover<P>` | `VHESessionFeedImpl<BE, Rg>` for both rings |
+| `VHEProveChain` | `Prover<P>` | `VHEProveChainImpl<BE>` |
 | `VHEVerify` | `Verifier<P>` | `VHEVerifyImpl<BE>` |
 | `TransferInto<Opening<Dst>>` of `poulpy-hal` | none | `VHEOpeningTransferImpl<Dst>` |
 
@@ -163,9 +164,32 @@ of a block with coins is a value its verifier holds. No wire starts or ends at o
 A block with coins and no masks still has a tag. Its verifier needs no public mask source for that block. The masks of a block without
 coins constrain nothing.
 
+## Proving a completed capture
+
+`VHEProveChainImpl<BE>` is optional and covers both rings. A backend can select
+`impl_vhe_prove_chain_derived!(BE)` inside its implementation to compose its session and replay operations.
+An independent implementation can read columns across blocks before processing the first block.
+Both prove the same statement with the same public bindings and anchor order. For identical inputs and seeds,
+the derived path gives the proof of the corresponding incremental session.
+
+`CapturedChain::new` borrows the ordered traces. `CapturedChain::from_owned` takes them by value and borrows
+checkpoints that match both the chain's block descriptions and each trace's saved columns. Both constructors
+apply the trace checks of `CircuitChain::resolve_feeds`. The operand reader supplies the remaining values on
+demand, including any anchored columns needed for derivation. It must supply a consistent view of one run.
+Reading a mapped destination gives evidence for the map. The proof still has to establish the map.
+`try_for_each_block` releases an owned trace after its visit. The saved columns remain available through
+the checkpoints until their last owner drops them.
+
+Size the scratch and arena with the two `vhe_prove_chain` queries. The derived path uses the scratch of replay
+and the arena of the session. A custom backend sizes its entire schedule, including any work before the first
+block and after the last. `vhe_prove_chain_preflight` returns `VHEError::SessionRequired` for chains with
+coins before drawing randomness. Otherwise it checks session operands, including the secret input policy,
+then arena and scratch capacity. A backend execution error returns `VHEError::Proving` without a proof.
+The operation consumes owned traces even on failure. Use borrowed traces for a retry.
+
 ## Sessions
 
-A proof is made by a `ProverSession`, opened on a chain, the prepared circuits of the chain, and the anchors and
+An incremental proof uses a `ProverSession`, opened on a chain, the prepared circuits of the chain, and the anchors and
 openings of its anchored operands. Opening runs `assert_session_operands`, then `ProofArena::assert_capacity`, before
 its first write. Both `assert_session_operands` and `ProverSession::from_data`, which builds every session, enforce
 the [rule for secret inputs](#what-holds-across-proof-systems). Only the circuits selected by blocks contribute inputs.
@@ -465,6 +489,8 @@ Enable `poulpy-vhe/test-utils` for the registration macros and fixtures.
 `vhe_backend_test_suite!` registers one proof system, arithmetic backend and ring.
 `vhe_backend_rings_test_suite!` registers the chains across both rings: every coefficient map on a wire, an image that
 leaves the word, and coins in blocks of both rings.
+Backends supporting both incremental and captured proving can also call `test_suite::rings::test_vhe_prove_chain`
+to check parity for borrowed and consumed captures at the queried workspace sizes.
 `vhe_backend_transfer_test_suite!` exercises opening transfers between implementations.
 These suites use secret inputs and require a zero-knowledge system or a transparent test system. Their modules draw
 under ChaCha8.

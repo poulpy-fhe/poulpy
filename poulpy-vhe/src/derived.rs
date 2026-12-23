@@ -14,16 +14,17 @@ use poulpy_hal::{
     },
     oep::{HalVecZnxBigImpl, HalVecZnxImpl},
     sampling::Noise,
-    source::PrivateSeed,
+    source::{PrivateSeed, Source},
 };
 
 use crate::{
     capture::BlockTrace,
     layouts::{
-        ByRing, Circuit, CircuitChain, CircuitFactor, CircuitLimbs, CircuitNode, CircuitOutput, CircuitValueKind,
-        CircuitValueLayout, Prover, ProverBackend, ProverSession, RingFeed, Rounding, Trace,
+        Anchor, ByRing, CapturedChain, Circuit, CircuitChain, CircuitFactor, CircuitLimbs, CircuitNode, CircuitOutput,
+        CircuitValueKind, CircuitValueLayout, Opening, Proof, ProofArena, Prover, ProverBackend, ProverCircuitPrepared,
+        ProverSession, RingFeed, Rounding, Trace,
     },
-    oep::{VHESessionFeedImpl, assert_column_storage},
+    oep::{VHEProveChainImpl, VHESessionFeedImpl, VHESessionImpl, assert_column_storage, vhe_prove_chain_preflight},
 };
 
 /// Writes the sampled operand independently of the column it was added to.
@@ -655,10 +656,69 @@ pub(crate) fn vhe_session_replay_derived<'a, P, BE>(
         "scratch.available() < vhe_session_replay_tmp_bytes"
     );
     for (block, trace) in traces.iter().enumerate().skip(session.block()) {
-        match trace {
-            ByRing::Standard(trace) => replay_block(prover, module, session, block, trace, &feed, scratch),
-            ByRing::Invariant(trace) => replay_block(prover, module, session, block, trace, &feed, scratch),
-        }
+        replay_trace(prover, module, session, block, trace, &feed, scratch);
+    }
+}
+
+/// Run the same block derivations and feeds as an incremental replay, starting with a fresh session.
+///
+/// # Errors
+///
+/// Returns [`crate::VHEError::SessionRequired`] for a chain with coins.
+///
+/// # Panics
+///
+/// As [`crate::VHEProveChain::vhe_prove_chain`].
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn vhe_prove_chain_derived<P, BE>(
+    prover: &Prover<P>,
+    module: &Module<BE>,
+    circuits: &[&ProverCircuitPrepared<P>],
+    capture: CapturedChain<'_, BE>,
+    anchors: &[&Anchor],
+    openings: &[&Opening<P>],
+    source_xr: &mut Source,
+    arena: &mut ProofArena<P>,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> crate::Result<Proof>
+where
+    P: VHEProveChainImpl<BE> + VHESessionImpl + VHESessionFeedImpl<BE, Standard> + VHESessionFeedImpl<BE, ConjugateInvariant>,
+    BE: HalVecZnxImpl<Standard>
+        + HalVecZnxBigImpl<Standard>
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxBigImpl<ConjugateInvariant>,
+{
+    vhe_prove_chain_preflight(prover, module, circuits, &capture, anchors, openings, arena, scratch)?;
+    let mut session = P::vhe_session_open(prover, circuits, capture.chain(), anchors, openings, source_xr, arena);
+    capture.try_for_each_block(|block, trace, feed| {
+        replay_trace(prover, module, &mut session, block, trace, feed, scratch);
+        Ok(())
+    })?;
+    let mut proof = Proof::default();
+    P::vhe_session_finish(prover, &mut proof, session);
+    Ok(proof)
+}
+
+fn replay_trace<'a, P, BE>(
+    prover: &Prover<P>,
+    module: &Module<BE>,
+    session: &mut ProverSession<'_, P>,
+    block: usize,
+    trace: &BlockTrace<BE>,
+    feed: &dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    P: VHESessionFeedImpl<BE, Standard> + VHESessionFeedImpl<BE, ConjugateInvariant>,
+    BE: HalVecZnxImpl<Standard>
+        + HalVecZnxBigImpl<Standard>
+        + HalVecZnxImpl<ConjugateInvariant>
+        + HalVecZnxBigImpl<ConjugateInvariant>
+        + 'a,
+{
+    match trace {
+        ByRing::Standard(trace) => replay_block(prover, module, session, block, trace, feed, scratch),
+        ByRing::Invariant(trace) => replay_block(prover, module, session, block, trace, feed, scratch),
     }
 }
 

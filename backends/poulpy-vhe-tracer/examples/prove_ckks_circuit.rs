@@ -47,8 +47,8 @@ use poulpy_hal::{
     source::Source,
 };
 use poulpy_vhe::{
-    Anchor, ChainBindings, CircuitOperandRole, Opening, Proof, ProofArena, Prover, ProverBackend, VHEError,
-    VHEProverCircuitPrepare, VHESession, VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify, Verifier,
+    Anchor, CapturedChain, ChainBindings, CircuitOperandRole, Opening, Proof, ProofArena, Prover, ProverBackend, VHEError,
+    VHEProveChain, VHEProverCircuitPrepare, VHEVerifierCircuitPrepare, VHEVerify, Verifier,
     capture::{BlockTrace, Capturing},
 };
 use poulpy_vhe_oracle::{VHEOracle, Values};
@@ -130,7 +130,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         // ── Steps 4 to 6, server: it returns `res` and `proof` ──
         let (res, traces) = compute_and_capture(&module, &server_statement, &a, &b, &prepared_key)?;
         bind_ciphertexts(&module, &server_statement, &mut server_bindings, &a, &b, &res)?;
-        let proof = prove(&module, &server_bindings, &traces, &server_anchor, &opening);
+        let proof = prove(&module, &server_bindings, &traces, &server_anchor, &opening)?;
 
         // ── Steps 5 and 7, client: it binds the `a` and `b` it sent and the `res` it received ──
         bind_ciphertexts(&module, &client_statement, &mut client_bindings, &a, &b, &res)?;
@@ -265,7 +265,7 @@ fn bind_ciphertexts(
 
 // ── Step 6. Prove ───────────────────────────────────────────────────────────
 
-/// Proves every block of the chain in one session, from the traces of step 4, the ciphertexts of step 5 and the key
+/// Proves the whole chain from the traces of step 4, the ciphertexts of step 5 and the key
 /// committed to in step 3. A server that proves often also keeps the prepared circuits, the arena and the scratch.
 fn prove(
     module: &Module<BE>,
@@ -273,7 +273,7 @@ fn prove(
     traces: &[BlockTrace<BE>],
     anchor: &Anchor,
     opening: &Opening<ProofSystem>,
-) -> Proof {
+) -> Result<Proof, VHEError> {
     let (prover, chain) = (Prover::<ProofSystem>::new(&()), bindings.chain());
     let prepared: Vec<_> = chain
         .circuits()
@@ -281,16 +281,21 @@ fn prove(
         .map(|c| prover.vhe_prover_circuit_prepare(c))
         .collect();
     let circuits: Vec<_> = prepared.iter().collect();
-    let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, chain));
-    let mut scratch = ScratchOwned::alloc(prover.vhe_session_replay_tmp_bytes(module, chain, traces));
-    let mut randomness = module.source([3; 32]);
-
-    let mut session = prover.vhe_session_open(&circuits, chain, &[anchor], &[opening], &mut randomness, &mut arena);
     let read = |block, value| bindings.feed(block, value);
-    prover.vhe_session_replay(module, &mut session, traces, &read, &mut scratch.borrow());
-    let mut proof = Proof::default();
-    prover.vhe_session_finish(&mut proof, session);
-    proof
+    let capture = CapturedChain::new(chain, traces, &read);
+    let mut arena = ProofArena::alloc(prover.vhe_prove_chain_arena_bytes(module, &circuits, &capture));
+    let mut scratch = ScratchOwned::alloc(prover.vhe_prove_chain_tmp_bytes(module, &circuits, &capture));
+    let mut randomness = module.source([3; 32]);
+    prover.vhe_prove_chain(
+        module,
+        &circuits,
+        capture,
+        &[anchor],
+        &[opening],
+        &mut randomness,
+        &mut arena,
+        &mut scratch.borrow(),
+    )
 }
 
 // ── Step 7. Verify ──────────────────────────────────────────────────────────

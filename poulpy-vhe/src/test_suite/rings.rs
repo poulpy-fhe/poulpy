@@ -23,15 +23,19 @@ use super::{
     proof::{SEED_XR, commit, feed, verify},
 };
 use crate::{
-    api::{VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed, VHESessionReplay, VHEVerifierCircuitPrepare},
+    api::{
+        VHEProveChain, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed, VHESessionReplay,
+        VHEVerifierCircuitPrepare,
+    },
     capture::{BlockTrace, ColumnMap},
     derived::vhe_session_derive_tmp_bytes_derived,
     error::{Result, VHEError},
     layouts::{
-        Anchor, ByRing, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitOutput, CircuitProof,
-        CircuitValueKind, CircuitValueLayout, CircuitWire, Opening, Proof, ProofArena, Prover, ProverSession, RingCircuit,
-        RingFeed, Rounding, Trace, Verifier,
+        Anchor, ByRing, CapturedChain, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole,
+        CircuitOutput, CircuitProof, CircuitValueKind, CircuitValueLayout, CircuitWire, Opening, Proof, ProofArena, Prover,
+        ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Rounding, Trace, Verifier,
     },
+    oep::VHEProveChainImpl,
 };
 
 /// The values of one block, in its ring.
@@ -64,6 +68,12 @@ fn column_of<BE: Backend>(block: &Block<BE>, value: usize) -> RingFeed<'_, BE> {
     }
 }
 
+fn reader<'a, BE: Backend>(blocks: &'a [Block<BE>]) -> impl Fn(usize, usize) -> Option<RingFeed<'a, BE>> + Copy {
+    move |block, value| {
+        assert_ne!(value, NORMALIZED, "replay must derive the internal column");
+        Some(column_of(&blocks[block], value))
+    }
+}
 /// `y = canon(x * x + x)` at degree `n`, optionally normalizing `x` first.
 fn square<Rg: Ring>(n: usize, base2k: usize, normalize_input: bool) -> Circuit<Rg> {
     let public = value(n, base2k, SIZE, CircuitValueKind::Public);
@@ -238,13 +248,17 @@ where
     BE: TestBackend<Standard> + TestBackend<ConjugateInvariant>,
     Module<BE>: VHETestModule<BE, Standard> + VHETestModule<BE, ConjugateInvariant>,
 {
-    /// The proof `fill` completes the session of.
-    fn prove(&self, chain: &CircuitChain, fill: impl FnOnce(&mut ProverSession<'_, P>)) -> Proof {
-        let prepared: Vec<_> = chain
+    fn prepare(&self, chain: &CircuitChain) -> Vec<ProverCircuitPrepared<P>> {
+        chain
             .circuits()
             .iter()
             .map(|circuit| self.prover.vhe_prover_circuit_prepare(circuit))
-            .collect();
+            .collect()
+    }
+
+    /// The proof `fill` completes the session of.
+    fn prove(&self, chain: &CircuitChain, fill: impl FnOnce(&mut ProverSession<'_, P>)) -> Proof {
+        let prepared = self.prepare(chain);
         let circuits: Vec<_> = prepared.iter().collect();
         let mut arena = ProofArena::alloc(self.prover.vhe_session_arena_bytes(&circuits, chain));
         let mut source = self.module.source(SEED_XR);
@@ -273,8 +287,98 @@ where
     }
 }
 
+/// Parity for backends that opt into whole-chain proving. The same run, borrowed or consumed, gives the
+/// proof produced by incremental feeds, using the exact workspace sizes of the selected implementation.
+pub fn test_vhe_prove_chain<P, BE>(module: &Module<BE>, base2k: usize, params: &P::Params)
+where
+    P: VHETestProver<BE, Standard> + VHETestProver<BE, ConjugateInvariant> + VHEProveChainImpl<BE>,
+    BE: TestBackend<Standard>
+        + TestBackend<ConjugateInvariant>
+        + HalVecZnxDftImpl<Standard>
+        + HalVecZnxDftImpl<ConjugateInvariant>,
+    Module<BE>: VHETestModule<BE, Standard> + VHETestModule<BE, ConjugateInvariant> + VecZnxCIEmbed<BE> + VecZnxCITrace<BE>,
+{
+    let parties = Parties::<P, BE> {
+        module,
+        prover: Prover::new(params),
+        verifier: Verifier::new(params),
+    };
+    let chain = chain(module.n(), base2k);
+    let blocks = run(module, &chain, None);
+    let proof = parties.prove(&chain, |session| {
+        for values in &blocks {
+            parties.feed(session, values);
+        }
+    });
+    let traces = mapped_traces::<P, BE>(module, &chain, &blocks);
+    let read = reader(&blocks);
+    // Both ways of supplying the traces use the workspace of the selected whole-chain implementation.
+    let prover = &parties.prover;
+    let prepared = parties.prepare(&chain);
+    let circuits: Vec<_> = prepared.iter().collect();
+    let check = |capture: CapturedChain<'_, BE>, short: bool| {
+        let bytes = prover.vhe_prove_chain_tmp_bytes(module, &circuits, &capture);
+        if short && bytes == 0 {
+            return;
+        }
+        let mut arena = ProofArena::alloc(prover.vhe_prove_chain_arena_bytes(module, &circuits, &capture));
+        let mut scratch = poisoned_scratch::<BE>(bytes);
+        let mut source = module.source(SEED_XR);
+        let prove = || {
+            let mut work = scratch.borrow().split_at(bytes - usize::from(short)).0;
+            prover.vhe_prove_chain(module, &circuits, capture, &[], &[], &mut source, &mut arena, &mut work)
+        };
+        if short {
+            assert_refusal("scratch.available() < vhe_prove_chain_tmp_bytes", prove);
+            assert!(source.new_private_seed().as_bytes() == module.source(SEED_XR).new_private_seed().as_bytes());
+            assert!(BE::to_host_bytes(&scratch.data).iter().all(|&b| b == 0xA5));
+        } else {
+            assert!(
+                prove().unwrap() == proof,
+                "a captured chain does not give the proof of its values"
+            );
+        }
+    };
+    check(CapturedChain::new(&chain, &traces, &read), true);
+    check(CapturedChain::new(&chain, &traces, &read), false);
+    let checkpoints = chain.checkpoints(&traces);
+    check(
+        CapturedChain::from_owned(&chain, traces, &checkpoints, &reader(&blocks)),
+        false,
+    );
+}
+
+fn mapped_traces<P, BE>(module: &Module<BE>, chain: &CircuitChain, blocks: &[Block<BE>]) -> Vec<BlockTrace<BE>>
+where
+    P: crate::ProverBackend,
+    BE: TestBackend<Standard>
+        + TestBackend<ConjugateInvariant>
+        + HalVecZnxDftImpl<Standard>
+        + HalVecZnxDftImpl<ConjugateInvariant>,
+    Module<BE>: VHETestModule<BE, Standard> + VHETestModule<BE, ConjugateInvariant>,
+{
+    (0..blocks.len())
+        .map(|block| {
+            let kept = P::ROUNDING;
+            match (chain.circuit(block), &blocks[block]) {
+                (ByRing::Standard(circuit), ByRing::Standard(values)) => {
+                    let mut trace = Trace::alloc_for_block(module, chain, block, kept, None);
+                    fill_trace(module, circuit, values, &mut trace);
+                    ByRing::Standard(trace)
+                }
+                (ByRing::Invariant(circuit), ByRing::Invariant(values)) => {
+                    let mut trace = Trace::alloc_for_block(module, chain, block, kept, None);
+                    fill_trace(module, circuit, values, &mut trace);
+                    ByRing::Invariant(trace)
+                }
+                _ => unreachable!("the values of a block are of its ring"),
+            }
+        })
+        .collect()
+}
+
 /// A chain of both rings and of two degrees, every map on one of its wires. A session waits for no mapped value, the
-/// verifier holds none, and the proof is accepted. The session fed from the traces of the blocks gives the same proof.
+/// verifier holds none, and the proof is accepted. Manual feeds, replay and resumed replay give the same proof.
 ///
 /// A block that reads anything else than the image of its source is refused, as is another public value. A session takes
 /// columns and traces of the ring of its block in progress alone.
@@ -316,24 +420,7 @@ where
     assert_eq!(parties.verify(&held, &[], &proof), Ok(()));
 
     // The traces of the blocks and the values between them give the proof again, on exactly the queried scratch.
-    let traces: Vec<BlockTrace<BE>> = (0..blocks.len())
-        .map(|block| {
-            let kept = P::ROUNDING;
-            match (chain.circuit(block), &blocks[block]) {
-                (ByRing::Standard(circuit), ByRing::Standard(values)) => {
-                    let mut trace = Trace::alloc_for_block(module, &chain, block, kept, None);
-                    fill_trace(module, circuit, values, &mut trace);
-                    ByRing::Standard(trace)
-                }
-                (ByRing::Invariant(circuit), ByRing::Invariant(values)) => {
-                    let mut trace = Trace::alloc_for_block(module, &chain, block, kept, None);
-                    fill_trace(module, circuit, values, &mut trace);
-                    ByRing::Invariant(trace)
-                }
-                _ => unreachable!("the values of a block are of its ring"),
-            }
-        })
-        .collect();
+    let traces = mapped_traces::<P, BE>(module, &chain, &blocks);
     // Only the later invariant block needs scratch under the default derivation, in every rounding mode.
     // A prover overriding derivation may use its own storage instead.
     let ByRing::Invariant(trace) = &traces[NORMALIZING_BLOCK] else {
@@ -341,10 +428,7 @@ where
     };
     let circuit = chain.circuit(NORMALIZING_BLOCK).typed::<ConjugateInvariant>().unwrap();
     assert!(vhe_session_derive_tmp_bytes_derived(module, circuit, trace, P::ROUNDING) > 0);
-    let read = |block: usize, value: usize| {
-        assert_ne!(value, NORMALIZED, "replay must derive the internal column");
-        Some(column_of(&blocks[block], value))
-    };
+    let read = reader(&blocks);
     let bytes = parties.prover.vhe_session_replay_tmp_bytes(module, &chain, &traces);
     assert!(bytes >= parties.prover.vhe_session_derive_tmp_bytes(module, circuit, trace));
     let mut scratch = poisoned_scratch::<BE>(bytes);
@@ -622,22 +706,12 @@ where
     };
 
     let statement = chain([5, 6]);
-    let prepared = statement
-        .circuits()
-        .iter()
-        .map(|circuit| prover.vhe_prover_circuit_prepare(circuit))
-        .collect::<Vec<_>>();
+    let prepared = parties.prepare(&statement);
     let circuits: Vec<_> = prepared.iter().collect();
     let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, &statement));
     let mut source = module.source(SEED_XR);
-    let mut session = prover.vhe_session_open(
-        &circuits,
-        &statement,
-        &anchors,
-        &[&opening0, &opening1],
-        &mut source,
-        &mut arena,
-    );
+    let openings = [&opening0, &opening1];
+    let mut session = prover.vhe_session_open(&circuits, &statement, &anchors, &openings, &mut source, &mut arena);
     assert_session_refusal(&mut session, RING, |session| {
         let zero = vec_znx_alloc_zeroed::<BE, ConjugateInvariant>(module.n(), 1, SIZE);
         let zero = vec_znx_backend_ref::<BE, ConjugateInvariant>(&zero);

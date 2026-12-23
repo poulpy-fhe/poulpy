@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// A verification failure or an invalid binding of a chain.
+/// An error binding, proving or verifying a chain.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VHEError {
@@ -17,6 +17,10 @@ pub enum VHEError {
     Malformed,
     /// The bytes the proof system read do not prove the statement.
     Rejected,
+    /// A block needs coins from an open session before its computation runs.
+    SessionRequired,
+    /// The prover could not finish the operation, for example because temporary storage failed.
+    Proving,
 }
 
 impl fmt::Display for VHEError {
@@ -28,11 +32,13 @@ impl fmt::Display for VHEError {
             Self::Anchor => "the anchor, law, layouts or claims do not match",
             Self::Malformed => "malformed proof or anchor",
             Self::Rejected => "the proof or anchor was rejected",
+            Self::SessionRequired => "a chain with coins needs an incremental session",
+            Self::Proving => "the prover could not complete the proof",
         })
     }
 }
 
 impl std::error::Error for VHEError {}
 
-/// Result of a verification or of its setup.
+/// Result of binding, proving or verifying a chain.
 pub type Result<T> = std::result::Result<T, VHEError>;

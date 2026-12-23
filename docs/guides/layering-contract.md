@@ -37,6 +37,8 @@ arithmetic backend and ring. Derivation defaults to the selected feeds.
 Whole-chain replay composes both rings' derivations and feeds in block order.
 Verification selects one implementation per arithmetic backend and reads each
 block's ring from the chain in the verifier's bindings.
+Optional whole-chain proving selects one implementation per arithmetic backend. It can
+compose session opening, replay and completion or use the backend's own schedule.
 The API contracts define the basis operations and each proof backend
 defines its own proof representation. The transparent `poulpy-vhe-oracle` evaluates the
 statements directly for use in correctness tests.

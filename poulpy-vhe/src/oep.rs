@@ -4,6 +4,7 @@
 //! per arithmetic backend. Commitment sizes cover both rings. Verification gets each block's ring from the chain.
 //! Session derivation composes the feeds by default. A proof system may override it together with its scratch query.
 //! [`crate::api::VHESessionReplay`] and its query compose these methods for both rings without a separate OEP.
+//! [`VHEProveChainImpl`] opts into proving completed captures per arithmetic backend.
 //!
 //! The contract blocks of [`crate::api`] state what every implementation guarantees. Enable `test-utils`
 //! for the generic tests in `crate::test_suite` that exercise these contracts against a concrete proof backend.
@@ -15,7 +16,7 @@ use poulpy_hal::{
 };
 
 pub use crate::derived::{
-    assert_derive_column, assert_derive_operands, assert_derive_scratch, vhe_session_derive_derived,
+    assert_derive_column, assert_derive_operands, assert_derive_scratch, vhe_prove_chain_derived, vhe_session_derive_derived,
     vhe_session_derive_tmp_bytes_derived,
 };
 pub use crate::layouts::validation::{
@@ -27,8 +28,9 @@ pub use crate::layouts::validation::{
 use crate::{
     error::Result,
     layouts::{
-        Anchor, AnchorLaw, ChainBindings, Circuit, CircuitChain, CircuitValueLayout, Digest, Opening, Proof, ProofArena, Prover,
-        ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, Trace, Verifier, VerifierCircuitPrepared,
+        Anchor, AnchorLaw, CapturedChain, ChainBindings, Circuit, CircuitChain, CircuitValueLayout, Digest, Opening, Proof,
+        ProofArena, Prover, ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, Trace, Verifier,
+        VerifierCircuitPrepared,
     },
 };
 
@@ -139,6 +141,124 @@ pub unsafe trait VHESessionImpl: ProverBackend {
     );
 
     fn vhe_session_finish(prover: &Prover<Self>, res: &mut Proof, session: ProverSession<'_, Self>);
+}
+
+/// Whole-chain proving for an arithmetic backend. The operation has no ring parameter.
+/// Implement the three methods together or use [`crate::impl_vhe_prove_chain_derived`] inside the impl
+/// to inherit session opening, replay and completion. A custom schedule can use [`CapturedChain::feed`]
+/// before it visits any block. It need not implement incremental sessions.
+///
+/// # Safety
+///
+/// Meet [`crate::VHEProveChain`]'s contracts. Call [`vhe_prove_chain_preflight`] before reading witnesses,
+/// drawing randomness or writing workspace. Validate every view before using its storage. The reader can
+/// give a different answer on a later call. A mapped destination is evidence, never authority for a wire.
+/// Prove every block and exact map against the same chain, public bindings and anchors as an incremental
+/// proof. Preserve the disclosure guarantees of [`ProverBackend`]. Keep temporaries within the queried
+/// workspace as for [`VHESessionImpl`], wipe secret copies on success, error and unwind, and complete all
+/// use of a trace before releasing it. Return no proof on execution failure.
+pub unsafe trait VHEProveChainImpl<BE: Backend>: ProverBackend {
+    fn vhe_prove_chain_tmp_bytes(
+        prover: &Prover<Self>,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<Self>],
+        capture: &CapturedChain<'_, BE>,
+    ) -> usize;
+
+    fn vhe_prove_chain_arena_bytes(
+        prover: &Prover<Self>,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<Self>],
+        capture: &CapturedChain<'_, BE>,
+    ) -> usize;
+
+    #[allow(clippy::too_many_arguments)]
+    fn vhe_prove_chain(
+        prover: &Prover<Self>,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<Self>],
+        capture: CapturedChain<'_, BE>,
+        anchors: &[&Anchor],
+        openings: &[&Opening<Self>],
+        source_xr: &mut Source,
+        arena: &mut ProofArena<Self>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<Proof>;
+}
+
+/// Checks shared operands and workspace for a captured proof before any effect.
+///
+/// # Errors
+///
+/// Returns [`crate::VHEError::SessionRequired`] before opening a fresh session for a chain with coins.
+///
+/// # Panics
+///
+/// For other chains, as [`assert_session_operands`], or on insufficient proof arena or scratch.
+#[allow(clippy::too_many_arguments)]
+pub fn vhe_prove_chain_preflight<P: VHEProveChainImpl<BE>, BE: Backend>(
+    prover: &Prover<P>,
+    module: &Module<BE>,
+    circuits: &[&ProverCircuitPrepared<P>],
+    capture: &CapturedChain<'_, BE>,
+    anchors: &[&Anchor],
+    openings: &[&Opening<P>],
+    arena: &ProofArena<P>,
+    scratch: &ScratchArena<'_, BE>,
+) -> Result<()> {
+    let chain = capture.chain();
+    if chain.coined().next().is_some() {
+        return Err(crate::VHEError::SessionRequired);
+    }
+    assert_session_operands(circuits, chain, anchors, openings);
+    arena.assert_capacity(P::vhe_prove_chain_arena_bytes(prover, module, circuits, capture));
+    assert!(
+        scratch.available() >= P::vhe_prove_chain_tmp_bytes(prover, module, circuits, capture),
+        "scratch.available() < vhe_prove_chain_tmp_bytes"
+    );
+    Ok(())
+}
+
+/// Select session-based whole-chain proving and both workspace queries inside a
+/// [`VHEProveChainImpl`] implementation. Pass the arithmetic backend type.
+#[macro_export]
+macro_rules! impl_vhe_prove_chain_derived {
+    ($be:ty) => {
+        fn vhe_prove_chain_tmp_bytes(
+            prover: &$crate::Prover<Self>,
+            module: &::poulpy_hal::layouts::Module<$be>,
+            _circuits: &[&$crate::ProverCircuitPrepared<Self>],
+            capture: &$crate::CapturedChain<'_, $be>,
+        ) -> usize {
+            $crate::VHESessionReplay::vhe_session_replay_tmp_bytes(prover, module, capture.chain(), capture.traces())
+        }
+
+        fn vhe_prove_chain_arena_bytes(
+            prover: &$crate::Prover<Self>,
+            _module: &::poulpy_hal::layouts::Module<$be>,
+            circuits: &[&$crate::ProverCircuitPrepared<Self>],
+            capture: &$crate::CapturedChain<'_, $be>,
+        ) -> usize {
+            $crate::VHESession::vhe_session_arena_bytes(prover, circuits, capture.chain())
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn vhe_prove_chain(
+            prover: &$crate::Prover<Self>,
+            module: &::poulpy_hal::layouts::Module<$be>,
+            circuits: &[&$crate::ProverCircuitPrepared<Self>],
+            capture: $crate::CapturedChain<'_, $be>,
+            anchors: &[&$crate::Anchor],
+            openings: &[&$crate::Opening<Self>],
+            source_xr: &mut ::poulpy_hal::source::Source,
+            arena: &mut $crate::ProofArena<Self>,
+            scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+        ) -> $crate::Result<$crate::Proof> {
+            $crate::oep::vhe_prove_chain_derived(
+                prover, module, circuits, capture, anchors, openings, source_xr, arena, scratch,
+            )
+        }
+    };
 }
 
 /// Workspace for commitments on an arithmetic backend, shared by both rings.

@@ -11,6 +11,7 @@
 //! An anchor commits to the columns of a secret key, or to those of an evaluation key or of a constant the verifier
 //! then does not hold. Each proof system defines its own bytes. [`VHESessionDerive`] composes the feeds by
 //! default. [`VHESessionReplay`] calls the selected derivation and feeds in the ring of each block.
+//! [`VHEProveChain`] lets a backend prove a completed capture using replay or its own schedule.
 
 use poulpy_hal::{
     layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendRef, VecZnxBigBackendRef},
@@ -21,8 +22,8 @@ use crate::{
     capture::BlockTrace,
     error::Result,
     layouts::{
-        Anchor, AnchorLaw, ChainBindings, Circuit, CircuitChain, CircuitValueLayout, Opening, Proof, ProofArena, ProverBackend,
-        ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Trace, VerifierCircuitPrepared,
+        Anchor, AnchorLaw, CapturedChain, ChainBindings, Circuit, CircuitChain, CircuitValueLayout, Opening, Proof, ProofArena,
+        ProverBackend, ProverCircuitPrepared, ProverSession, RingCircuit, RingFeed, Trace, VerifierCircuitPrepared,
     },
 };
 
@@ -591,6 +592,72 @@ pub trait VHESessionReplay<P: ProverBackend, BE: Backend> {
         read: &'a dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
         scratch: &mut ScratchArena<'_, BE>,
     );
+}
+
+/// Prove a complete capture in one call. A backend can read any wire endpoint before proving the first block.
+/// The default opens a session, replays the traces in order and finishes it. Use [`VHESession`] directly
+/// when the computation needs coins from that session or some values must be fed manually.
+///
+/// ```text
+/// op         vhe_prove_chain_tmp_bytes(module, circuits, capture), vhe_prove_chain_arena_bytes(module, circuits, capture)
+/// class      support
+/// mutation   none
+/// domain     circuits are the prover preparations of capture.chain().circuits() in order. module serves the chain
+/// ensures    bounds scratch and proof arena respectively for this capture's layouts and rounding modes and all admissible anchors and openings, without reading witness data
+/// test       test_vhe_prove_chain, test_vhe_prove_chain_override
+/// ```
+///
+/// ```text
+/// op         vhe_prove_chain(module, circuits, capture, anchors, openings, source_xr, arena, scratch)
+/// class      derived
+/// mutation   none
+/// definition a proof of capture.chain() as vhe_session_finish states, using the captured values and the openings of the anchors in chain order
+/// domain     as the queries, with anchors, openings and a private source as for vhe_session_open. The capture supplies all operands and witnesses of this run. The default requires traces suitable for vhe_session_replay from the start
+/// requires   arena.bytes() >= vhe_prove_chain_arena_bytes(module, circuits, capture), scratch >= vhe_prove_chain_tmp_bytes(module, circuits, capture)
+/// ensures    completes the proof or returns an error without a proof. Borrowing or consuming the same traces makes no difference to the result. The operation erases its secret temporaries on return and unwind
+/// test       test_vhe_prove_chain, test_vhe_prove_chain_override, test_traced_chain_with_coins
+/// ```
+pub trait VHEProveChain<P: ProverBackend, BE: Backend> {
+    /// Scratch for [`Self::vhe_prove_chain`].
+    fn vhe_prove_chain_tmp_bytes(
+        &self,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<P>],
+        capture: &CapturedChain<'_, BE>,
+    ) -> usize;
+
+    /// Proof workspace for [`Self::vhe_prove_chain`].
+    fn vhe_prove_chain_arena_bytes(
+        &self,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<P>],
+        capture: &CapturedChain<'_, BE>,
+    ) -> usize;
+
+    /// Prove the captured computation. The call consumes owned traces even on error.
+    /// A backend failure after proving starts can consume randomness.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionRequired`](crate::VHEError::SessionRequired) before drawing randomness for a chain with coins,
+    /// or [`Proving`](crate::VHEError::Proving) if the backend cannot complete the operation.
+    ///
+    /// # Panics
+    ///
+    /// On invalid preparations, anchors, opening count, disclosure policy or insufficient workspace.
+    /// The default also enforces the operand and trace requirements of [`VHESessionReplay`] during replay.
+    #[allow(clippy::too_many_arguments)]
+    fn vhe_prove_chain(
+        &self,
+        module: &Module<BE>,
+        circuits: &[&ProverCircuitPrepared<P>],
+        capture: CapturedChain<'_, BE>,
+        anchors: &[&Anchor],
+        openings: &[&Opening<P>],
+        source_xr: &mut Source,
+        arena: &mut ProofArena<P>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<Proof>;
 }
 
 /// Verification of a proof. The safety contract of [`VHEVerifyImpl`](crate::oep::VHEVerifyImpl)

@@ -41,10 +41,10 @@ use poulpy_hal::{
     source::{PrivateSeed, PublicSeed, Source},
 };
 use poulpy_vhe::{
-    ByRing, ChainBindings, RingFeed,
+    ByRing, CapturedChain, ChainBindings, RingFeed,
     api::{
-        VHEAnchorVerify, VHECommit, VHECommitSize, VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed,
-        VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify,
+        VHEAnchorVerify, VHECommit, VHECommitSize, VHEProveChain, VHEProverCircuitPrepare, VHESession, VHESessionDerive,
+        VHESessionFeed, VHESessionReplay, VHEVerifierCircuitPrepare, VHEVerify,
     },
     capture::{BlockTrace, Capturing, ColumnEvent, ReplayPlan},
     error::VHEError,
@@ -173,7 +173,7 @@ fn replay_proof<'a, W: OracleRounding>(
     m: &Module<BE>,
     prover: &Prover<VHEOracle<W>>,
     traces: &'a [BlockTrace<BE>],
-    chain: &CircuitChain,
+    chain: &'a CircuitChain,
     committed: &[(Anchor, Opening<VHEOracle<W>>)],
     read: &'a dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
 ) -> Proof {
@@ -181,14 +181,22 @@ fn replay_proof<'a, W: OracleRounding>(
     let circuits = chain.circuits().iter();
     let prepared: Vec<_> = circuits.map(|c| prover.vhe_prover_circuit_prepare(c)).collect();
     let circuits: Vec<_> = prepared.iter().collect();
-    let mut arena = ProofArena::alloc(prover.vhe_session_arena_bytes(&circuits, chain));
+    let capture = CapturedChain::new(chain, traces, read);
+    let mut arena = ProofArena::alloc(prover.vhe_prove_chain_arena_bytes(m, &circuits, &capture));
+    let mut scratch = ScratchOwned::alloc(prover.vhe_prove_chain_tmp_bytes(m, &circuits, &capture));
     let mut source = m.source([3; 32]);
-    let mut session = prover.vhe_session_open(&circuits, chain, &anchors, &openings, &mut source, &mut arena);
-    let mut scratch = ScratchOwned::alloc(prover.vhe_session_replay_tmp_bytes(m, chain, traces));
-    prover.vhe_session_replay(m, &mut session, traces, read, &mut scratch.borrow());
-    let mut proof = Proof::default();
-    prover.vhe_session_finish(&mut proof, session);
-    proof
+    prover
+        .vhe_prove_chain(
+            m,
+            &circuits,
+            capture,
+            &anchors,
+            &openings,
+            &mut source,
+            &mut arena,
+            &mut scratch.borrow(),
+        )
+        .unwrap()
 }
 
 /// Commit one group of constants and check the anchor against the expected layouts.

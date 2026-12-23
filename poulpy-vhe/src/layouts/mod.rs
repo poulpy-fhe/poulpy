@@ -11,7 +11,7 @@ pub(crate) mod validation;
 
 pub use anchor::*;
 pub use backend::*;
-pub use bindings::{ChainBindings, ChainCheckpoints, RingColumn, RingFeed};
+pub use bindings::{CapturedChain, ChainBindings, ChainCheckpoints, RingColumn, RingFeed};
 pub use chain::*;
 pub use circuit::*;
 pub use proof::{CircuitProof, Claim, Digest, Proof};

@@ -8,6 +8,8 @@ The shared suites of `poulpy-vhe` and `poulpy-core` fix the verdict on each of t
 
 ## Proving
 
+The oracle uses the session-based default for `vhe_prove_chain`. Under the same inputs and seeds, proving a borrowed or owned capture gives the same proof as feeding an incremental session.
+
 A session copies each fed column to the host. Once a block is complete, the session keeps the values the verifier cannot reconstruct and a digest of the other feeds. For each opening, the proof binds the column words and the anchor digest, which identifies the law and column layouts. Only the verifier evaluates the circuit.
 
 For a block with coins, the oracle derives the tag and seed from the anchored secret key, the chain, the block index, the anchor digests and the block's private inputs. This derivation is for tests only.

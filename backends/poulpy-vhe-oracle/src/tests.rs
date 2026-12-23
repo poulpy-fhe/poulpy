@@ -1,5 +1,7 @@
 //! The proof suites of `poulpy-vhe` and `poulpy-core` on each oracle, fed the values the portable backends compute.
 
+mod chain_proving;
+
 /// The suites and the opening transfer of the oracle fed `$rounding`, on both rings of `$backend`.
 macro_rules! oracle_test_suite {
     (mod $modname:ident, rounding = $rounding:ty, backend = $backend:ty, n = $n:expr, base2k = $base2k:expr $(,)?) => {
@@ -22,6 +24,12 @@ macro_rules! oracle_test_suite {
                 n = $n,
                 base2k = $base2k,
             );
+
+            #[test]
+            fn test_vhe_prove_chain() {
+                let module = poulpy_vhe::test_suite::proof_suite_module::<$backend>($n, $base2k);
+                poulpy_vhe::test_suite::rings::test_vhe_prove_chain::<crate::VHEOracle<$rounding>, $backend>(&module, $base2k, &());
+            }
 
             poulpy_vhe::vhe_backend_rings_test_suite!(
                 mod both_rings,
