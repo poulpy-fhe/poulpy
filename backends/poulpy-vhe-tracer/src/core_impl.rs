@@ -8,9 +8,9 @@ use poulpy_core::{
     layouts::{
         GGLWE, GGLWEAlloc, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GLWE, GLWEAlloc, GLWEAutomorphismKey,
         GLWEAutomorphismKeyAlloc, GLWECIEmbedKey, GLWECIEmbedKeyAlloc, GLWECITraceKey, GLWECITraceKeyAlloc, GLWEInfos,
-        GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWETensorKeyAlloc, GLWEToBackendMut,
-        GLWEToBackendRef, GLWEToLWEKey, GLWEToLWEKeyAlloc, LWEInfos, LWESwitchingKey, LWESwitchingKeyAlloc, LWEToGLWEKey,
-        LWEToGLWEKeyAlloc, SetGaloisElement,
+        GLWELayout, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWETensorKeyAlloc,
+        GLWEToBackendMut, GLWEToBackendRef, GLWEToLWEKey, GLWEToLWEKeyAlloc, LWEInfos, LWESwitchingKey, LWESwitchingKeyAlloc,
+        LWEToGLWEKey, LWEToGLWEKeyAlloc, SetGaloisElement, SetK,
         prepared::{
             GGLWEPrepared, GLWEAutomorphismKeyPrepared, GLWECIEmbedKeyPrepared, GLWECITraceKeyPrepared, GLWESwitchingKeyPrepared,
             GLWETensorKeyPrepared, GLWEToLWEKeyPrepared, LWESwitchingKeyPrepared, LWEToGLWEKeyPrepared,
@@ -53,7 +53,8 @@ poulpy_core::impl_glwe_ci_conversion_reference_full!(Tracer);
 /// [`Key`](CircuitOperandRole::Key).
 /// [`declare_glwe`](Self::declare_glwe) and [`declare_gglwe`](Self::declare_gglwe) take any other container.
 pub trait CoreTracing {
-    /// A ciphertext of layout `infos`, declared as [`Self::declare_glwe`] does, its canonical flag set.
+    /// A ciphertext with the precision and allocated limb count of `infos`, declared as [`Self::declare_glwe`]
+    /// does, its canonical flag set.
     /// [`TracedChain::bind_glwe`] binds the numeric one.
     fn declare_ciphertext<Rg: Ring, A: GLWEInfos>(
         &self,
@@ -62,11 +63,20 @@ pub trait CoreTracing {
         infos: &A,
     ) -> GLWE<AlignedBuf, i64, Rg>;
 
-    /// An evaluation key of layout `infos`, of the type `K` the computation reads, prepared or not. The operand is the key
-    /// before its preparation in both cases: [`TracedChain::bind_gglwe`] binds that numeric one.
+    /// An evaluation key of stored layout `infos`, of the type `K` the computation reads, prepared or not.
+    /// [`TracedChain::bind_gglwe`] binds the key before preparation. Apply a coarser digit width to the prepared
+    /// key with [`GGLWEPrepared::with_k_digit`].
+    ///
+    /// # Panics
+    ///
+    /// Before declaration if the layout has a stride other than one.
     fn declare_evaluation_key<Rg: Ring, K: EvaluationKey<Rg>>(&self, holder: Holder, infos: &impl GGLWEInfos) -> K;
 
     /// As [`Self::declare_evaluation_key`], an automorphism key for the Galois element `p`, which no layout holds.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::declare_evaluation_key`].
     fn declare_automorphism_key<Rg: Ring, K: AutomorphismKey<Rg>>(&self, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> K;
 
     /// Declares the body and the masks of `a`, in this order, one operand of the run, as
@@ -85,20 +95,33 @@ pub trait CoreTracing {
 /// [`input_degree`](GLWESwitchingKeyDegreesMut::input_degree) or
 /// [`output_degree`](GLWESwitchingKeyDegreesMut::output_degree) on the declared key.
 pub trait EvaluationKey<Rg: Ring = Standard>: Sized {
-    /// The key of layout `infos`, declared, with what key generation records in it beside the rows.
+    /// The key of stored layout `infos`, declared, with what key generation records in it beside the rows.
+    ///
+    /// # Panics
+    ///
+    /// As [`CoreTracing::declare_evaluation_key`].
     fn declare(module: &Module<Tracer>, holder: Holder, infos: &impl GGLWEInfos) -> Self;
 }
 
 /// An automorphism key, prepared or not, that [`CoreTracing::declare_automorphism_key`] declares.
 pub trait AutomorphismKey<Rg: Ring = Standard>: Sized {
-    /// The key of layout `infos` for the Galois element `p`, declared.
+    /// The key of stored layout `infos` for the Galois element `p`, declared.
+    ///
+    /// # Panics
+    ///
+    /// As [`CoreTracing::declare_automorphism_key`].
     fn declare(module: &Module<Tracer>, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> Self;
+}
+
+fn assert_stored_key(infos: &impl GGLWEInfos) {
+    assert!(infos.stride() == 1, "the layout of the key is not the one it is stored at");
 }
 
 macro_rules! impl_evaluation_key {
     ($([$($generics:tt)*] $key:ty, $ring:ty, $alloc:ident, $record:expr;)*) => {$(
         impl<$($generics)*> EvaluationKey<$ring> for $key {
             fn declare(module: &Module<Tracer>, holder: Holder, infos: &impl GGLWEInfos) -> Self {
+                assert_stored_key(infos);
                 let mut key: Self = module.$alloc(infos);
                 $record(&mut key);
                 module.declare_gglwe::<$ring, _>(CircuitOperandRole::Key, holder, &mut key);
@@ -121,6 +144,7 @@ impl_evaluation_key! {
 
 impl<Rg: Ring> AutomorphismKey<Rg> for GLWEAutomorphismKey<AlignedBuf, i64, Rg> {
     fn declare(module: &Module<Tracer>, holder: Holder, p: i64, infos: &impl GGLWEInfos) -> Self {
+        assert_stored_key(infos);
         let mut key: Self = module.glwe_automorphism_key_alloc_from_infos(infos);
         key.set_p(p);
         module.declare_gglwe::<Rg, _>(CircuitOperandRole::Key, holder, &mut key);
@@ -194,6 +218,20 @@ pub(crate) fn set_degrees<K: GLWESwitchingKeyDegreesMut + LWEInfos>(key: &mut K)
     *key.output_degree() = n;
 }
 
+/// Binding checks the whole allocation, even when the computation reads a narrowed ciphertext.
+pub(crate) fn ciphertext_placeholder<Rg: Ring, C: GLWEToBackendMut<Tracer, Rg> + SetK>(
+    infos: &impl GLWEInfos,
+    allocate: impl FnOnce(GLWELayout) -> C,
+) -> C {
+    let mut a = allocate(GLWELayout {
+        k: infos.max_k(),
+        ..infos.glwe_layout()
+    });
+    a.set_k(infos.k());
+    a.set_canonical(true);
+    a
+}
+
 impl CoreTracing for Module<Tracer> {
     fn declare_ciphertext<Rg: Ring, A: GLWEInfos>(
         &self,
@@ -201,7 +239,7 @@ impl CoreTracing for Module<Tracer> {
         holder: Holder,
         infos: &A,
     ) -> GLWE<AlignedBuf, i64, Rg> {
-        let mut a = self.glwe_alloc_from_infos(infos);
+        let mut a = ciphertext_placeholder(infos, |layout| self.glwe_alloc_from_infos(&layout));
         self.declare_glwe(role, holder, &mut a);
         a
     }

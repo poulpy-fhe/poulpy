@@ -9,8 +9,8 @@
 //! wire. The verifier holds the public values of a chain in its [`ChainBindings`]: the public inputs and exposed outputs
 //! of each block, a forwarded input once at its source, and each public key and constant once.
 //! An anchor commits to the columns of a secret key, or to those of an evaluation key or of a constant the verifier
-//! then does not hold. Every operation here is a `basis` or `support` operation, each proof system defining its
-//! own bytes, but for [`VHESessionDerive`], which composes them: what the blocks state holds for all of them.
+//! then does not hold. Each proof system defines its own bytes. [`VHESessionDerive`] composes the feeds by
+//! default. [`VHESessionReplay`] calls the selected derivation and feeds in the ring of each block.
 
 use poulpy_hal::{
     layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendRef, VecZnxBigBackendRef},

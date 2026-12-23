@@ -1,16 +1,22 @@
 //! The bindings a verifier writes from its ciphertexts, its keys and the constants of the run.
 
 use super::*;
+#[cfg(feature = "enable-ckks")]
+use crate::CKKSTracing;
 use crate::CoreTracing;
+#[cfg(feature = "enable-ckks")]
+use poulpy_ckks::{CKKSInfos, Scale, SetGLWEPlaintextInfos, layouts::CKKSCiphertextAlloc};
+use poulpy_core::GLWENormalize;
 use poulpy_core::layouts::{
     Degree, GGLWEToBackendMut, GLWEAutomorphismKey, GLWECIEmbedKeyAlloc, GLWECITraceKeyAlloc, GLWEInfos,
     GLWESwitchingKeyDegreesMut, GLWETensorKey, GLWEToBackendMut, GLWEToLWEKeyAlloc, GetGaloisElement, LWEInfos,
-    LWESwitchingKeyAlloc, LWEToGLWEKeyAlloc, SetGaloisElement,
+    LWESwitchingKeyAlloc, LWEToGLWEKeyAlloc, SetGaloisElement, SetK,
     prepared::{
         GGLWEPreparedToBackendRef, GLWEAutomorphismKeyPrepared, GLWECIEmbedKeyPrepared, GLWECITraceKeyPrepared,
         GLWESwitchingKeyPrepared, GLWETensorKeyPrepared, GLWEToLWEKeyPrepared, LWESwitchingKeyPrepared, LWEToGLWEKeyPrepared,
     },
 };
+use poulpy_hal::layouts::Ring;
 
 const RADIX: usize = 8;
 
@@ -122,6 +128,130 @@ fn test_ciphertexts_are_bound_by_role_and_order() {
     written.set_canonical(false);
     refuses(Input, 1, &loose);
     traced.bind_glwe(&m, &mut bindings, Result, 0, &written).unwrap();
+}
+
+/// A narrower precision leaves the original limbs in the operand the verifier binds.
+#[test]
+fn test_narrowed_ciphertexts_keep_their_allocation() {
+    use CircuitOperandRole::Input;
+
+    fn check<R: Ring>()
+    where
+        BE: HalVecZnxImpl<R>,
+        Module<Tracer>: GLWENormalize<Tracer, R>,
+    {
+        let (t, m) = (Module::<Tracer>::new(32), Module::<BE>::new(32));
+        let layout = GLWELayout {
+            n: 16usize.into(),
+            base2k: RADIX.into(),
+            k: (3 * RADIX).into(),
+            rank: 1usize.into(),
+        };
+        let narrow = |a: &mut GLWE<Buf, i64, R>| {
+            a.set_k((2 * RADIX).into());
+            a.set_canonical(true);
+        };
+        let finish = |input: &GLWE<Buf, i64, R>| {
+            let mut out = t.glwe_alloc_from_infos::<_, R>(&input.glwe_layout());
+            let mut scratch = ScratchOwned::<Tracer>::alloc(GLWENormalize::<Tracer, R>::glwe_normalize_tmp_bytes(&t));
+            t.glwe_normalize(&mut out, input, &mut scratch.borrow());
+            t.end_chain(&[Output::glwe(&out)])
+        };
+        let mut explicit = t.glwe_alloc_from_infos::<_, R>(&layout);
+        narrow(&mut explicit);
+        t.declare_glwe(Input, Holder::Public, &mut explicit);
+        let by_hand = finish(&explicit);
+        let compare = |declared: &GLWE<Buf, i64, R>, numeric: &GLWE<Buf, i64, R>| {
+            assert_eq!(declared.k(), numeric.k());
+            assert_eq!(declared.max_size(), 3);
+            assert!(declared.is_canonical());
+            let traced = finish(declared);
+            assert!(traced.chain == by_hand.chain);
+            assert_eq!(traced.replay.plans, by_hand.replay.plans);
+            assert_eq!(traced.replay.order, by_hand.replay.order);
+            let mut bindings = ChainBindings::alloc(&traced.chain);
+            traced.bind_glwe(&m, &mut bindings, Input, 0, numeric).unwrap();
+        };
+
+        let mut a = m.glwe_alloc_from_infos::<_, R>(&layout);
+        narrow(&mut a);
+        compare(&t.declare_ciphertext(Input, Holder::Public, &a), &a);
+        #[cfg(feature = "enable-ckks")]
+        {
+            let mut a = m.ckks_ciphertext_alloc_from_glwe_infos::<_, R>(&layout);
+            narrow(&mut a);
+            a.set_scale(Scale::Log(3));
+            let declared = t.declare_ckks_ciphertext(Input, Holder::Public, &a);
+            assert_eq!(declared.meta(), a.meta());
+            compare(&declared, &a);
+        }
+    }
+
+    check::<Standard>();
+    check::<ConjugateInvariant>();
+}
+
+fn filled_key(m: &Module<BE>, layout: &GGLWELayout) -> GGLWE<Buf, i64> {
+    let mut key = m.gglwe_alloc_from_infos(layout);
+    let mut source = m.source([9; 32]);
+    key.data_mut()
+        .raw_mut()
+        .iter_mut()
+        .for_each(|word| *word = source.next_i64() >> 56);
+    key
+}
+
+fn check_bound_key(traced: &TracedChain, bindings: &ChainBindings<'_, BE>, index: usize, key: &GGLWE<Buf, i64>) {
+    let operand = &traced.operands[index];
+    let (cols_in, cols_out) = (key.data().cols_in(), key.data().cols_out());
+    assert_eq!(operand.cols, key.data().rows() * cols_in * cols_out);
+    for col in 0..operand.cols {
+        let (block, value) = traced.locations[operand.start + col];
+        let ByRing::Standard(bound) = bindings.get(block, value).unwrap() else {
+            panic!()
+        };
+        let cell = col / cols_out;
+        let row = key.at(cell / cols_in, cell % cols_in);
+        for limb in 0..bound.size() {
+            assert_eq!(bound.at(0, limb), row.data().at(col % cols_out, limb));
+        }
+    }
+}
+
+/// Coarsening is a read of a prepared key. The declared operand still contains every stored row.
+#[test]
+fn test_keys_are_declared_at_their_stored_stride() {
+    use CircuitOperandRole::Key;
+    let (t, m) = (Module::<Tracer>::new(16), Module::<BE>::new(16));
+    let stored = GGLWELayout {
+        n: 16usize.into(),
+        base2k: RADIX.into(),
+        dnum: 4usize.into(),
+        k_digit: RADIX.into(),
+        k_aux: (2 * RADIX).into(),
+        k_offset: 0usize.into(),
+        stride: 1,
+        rank_in: 1usize.into(),
+        rank_out: 1usize.into(),
+    };
+    let coarse = stored.at_k_digit((2 * RADIX).into()).unwrap();
+    let public = Holder::Public;
+    for message in [
+        refusal(|| t.declare_evaluation_key::<Rg, GGLWE<Buf, i64>>(public, &coarse)),
+        refusal(|| t.declare_evaluation_key::<Rg, GGLWEPrepared<Buf, Tracer>>(public, &coarse)),
+        refusal(|| t.declare_automorphism_key::<Rg, GLWEAutomorphismKey<Buf, i64>>(public, 5, &coarse)),
+        refusal(|| t.declare_automorphism_key::<Rg, GLWEAutomorphismKeyPrepared<Buf, Tracer>>(public, 5, &coarse)),
+    ] {
+        assert_eq!(message, "the layout of the key is not the one it is stored at");
+    }
+    let key = filled_key(&m, &stored);
+    let prepared: GGLWEPrepared<Buf, Tracer> = t.declare_evaluation_key(public, &key);
+    assert_eq!(prepared.with_k_digit(coarse.k_digit).unwrap().gglwe_layout(), coarse);
+    let traced = t.end_chain(&[]);
+    assert_eq!(traced.operands.len(), 1);
+    let mut bindings = ChainBindings::alloc(&traced.chain);
+    traced.bind_gglwe(&m, &mut bindings, Key, 0, &key).unwrap();
+    check_bound_key(&traced, &bindings, 0, &key);
 }
 
 /// A placeholder declared from its layout is the one a caller allocates, completes as key generation does and declares.
@@ -280,25 +410,11 @@ fn test_keys_are_bound_unless_the_prover_holds_them() {
     t.declare_gglwe(Key, Holder::Public, &mut keys[1]);
     let traced = t.end_chain(&[]);
 
-    let mut key: GGLWE<Buf, i64, Rg> = m.gglwe_alloc_from_infos(&layout);
-    let mut source = m.source([9; 32]);
-    key.data_mut()
-        .raw_mut()
-        .iter_mut()
-        .for_each(|word| *word = source.next_i64() >> 56);
+    let key = filled_key(&m, &layout);
     let mut bindings = ChainBindings::<BE>::alloc(&traced.chain);
     assert_eq!(traced.bind_gglwe(&m, &mut bindings, Key, 0, &key), Err(VHEError::Circuit));
     traced.bind_gglwe(&m, &mut bindings, Key, 1, &key).unwrap();
-    let start = traced.operands[1].start;
-    for (col, at) in (0..traced.operands[1].cols).map(|col| (col, traced.locations[start + col])) {
-        let ByRing::Standard(bound) = bindings.get(at.0, at.1).unwrap() else {
-            panic!()
-        };
-        let row = key.at(col / 4, col / 2 % 2);
-        for j in 0..bound.size() {
-            assert_eq!(bound.at(0, j), row.data().at(col % 2, j));
-        }
-    }
+    check_bound_key(&traced, &bindings, 1, &key);
 }
 
 #[test]

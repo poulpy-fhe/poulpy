@@ -126,6 +126,33 @@ struct SharedOrigin {
     value: usize,
 }
 
+/// One repeated operand or identity wire, mapping local columns to the block that supplies them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FeedSource {
+    start: usize,
+    cols: usize,
+    block: usize,
+    from: usize,
+}
+
+/// Disjoint ranges in local value order, shared by replay and retained checkpoints.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct FeedSources(Arc<[Box<[FeedSource]>]>);
+
+impl FeedSources {
+    pub(super) fn resolve(&self, block: usize, value: usize) -> (usize, usize) {
+        let ranges = self.0.get(block).expect("a circuit chain has no such block");
+        let end = ranges.partition_point(|range| range.start <= value);
+        if let Some(range) = ranges[..end].last() {
+            let col = value - range.start;
+            if col < range.cols {
+                return (range.block, range.from + col);
+            }
+        }
+        (block, value)
+    }
+}
+
 /// An incoming wire supplies value `to` from value `from` of the earlier block `block`.
 /// An identity wire aliases its source. A mapped wire supplies the result of its coefficient map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -325,6 +352,7 @@ pub struct CircuitChain {
     /// The shared operands of the chain, per role of [`Self::SHARED`], in order.
     shared: [Vec<CircuitChainOperand>; 3],
     shared_origins: [Vec<SharedOrigin>; 3],
+    pub(super) feed_sources: FeedSources,
     /// The anchored shared operands, in anchor order.
     anchors: Vec<CircuitChainOperand>,
     /// Per block, sorted public values supplied by wires or hidden by a later use.
@@ -386,8 +414,10 @@ impl CircuitChain {
         let shared_columns: Vec<_> = circuits.iter().map(RingCircuit::shared).collect();
         let mut last = vec![BTreeMap::new(); blocks.len()];
         let mut identities = vec![HashSet::new(); blocks.len()];
+        let mut feed_sources = Vec::with_capacity(blocks.len());
         for (position, block) in blocks.iter().enumerate() {
             let circuit = &circuits[block.circuit];
+            let mut ranges = Vec::new();
             for (index, names) in block.shared().into_iter().enumerate() {
                 let role = Self::SHARED[index];
                 let shared = &mut shared[index];
@@ -408,6 +438,12 @@ impl CircuitChain {
                             *known == found,
                             "the blocks of a circuit chain differ on a key, a constant or a secret they share"
                         );
+                        ranges.push(FeedSource {
+                            start: operand.start,
+                            cols: operand.cols,
+                            block: origins[name].block,
+                            from: origins[name].value,
+                        });
                     } else {
                         origins[name].block = position;
                         origins[name].value = operand.start;
@@ -467,8 +503,16 @@ impl CircuitChain {
                 last[wire.block].insert(wire.from, position);
                 if map == ColumnMap::Identity {
                     identities[position].insert(wire.to);
+                    ranges.push(FeedSource {
+                        start: wire.to,
+                        cols: 1,
+                        block: wire.block,
+                        from: wire.from,
+                    });
                 }
             }
+            ranges.sort_unstable_by_key(|range| range.start);
+            feed_sources.push(ranges.into_boxed_slice());
             if !block.external.is_empty() {
                 let mut source = vec![false; circuit.values().len()];
                 for operand in circuit.operands().iter().filter(|o| {
@@ -582,6 +626,7 @@ impl CircuitChain {
             blocks: blocks.into(),
             shared,
             shared_origins,
+            feed_sources: FeedSources(feed_sources.into()),
             anchors,
             hidden,
             last,
@@ -729,9 +774,9 @@ impl CircuitChain {
         &self.shared[2]
     }
 
-    /// Where the verifier's bindings hold evaluation key `index` of the chain, or constant or secret key `index` for
-    /// those roles: the first block that reads it and its first column there. `None` when the chain has no such
-    /// operand.
+    /// The first block that reads evaluation key, constant or secret key `index` of the given role,
+    /// and its first value in that block. Anchored operands also have a first use, though the verifier's
+    /// bindings omit them. Returns `None` when the chain has no such shared operand.
     pub fn first_use(&self, role: CircuitOperandRole, index: usize) -> Option<(usize, usize)> {
         let role = Self::SHARED.iter().position(|shared| *shared == role)?;
         let origin = self.shared_origins[role].get(index)?;
@@ -1031,7 +1076,7 @@ mod tests {
         assert_eq!(chained.encoding(), product.encoding());
         assert_eq!(chained.typed(), Some(&product));
         assert!(chained.typed::<ConjugateInvariant>().is_none());
-        let chained = &product;
+        let chained = chained.typed::<Standard>().unwrap();
         // The two populated product limbs each have bound 8 * 2^11 * 2^11.
         // Carrying through both and the empty leading limb in radix 2^12 gives 3.
         // The wire scales both bounds by 2^30, giving 2^31 + 2^19 after the same
@@ -1443,6 +1488,11 @@ mod tests {
             chain.reused_columns(1).collect::<Vec<_>>(),
             [(0, (0, 3)), (1, (0, 4)), (3, (0, 0)), (4, (0, 1))]
         );
+        // The middle column is a local input between two repeated keys.
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|value| chain.feed_sources.resolve(1, value)),
+            [(0, 3), (0, 4), (1, 2), (0, 0), (0, 1)]
+        );
         // Key 0 of the chain is the second of the first block.
         let first_use = |role, index| chain.first_use(role, index);
         assert_eq!(first_use(CircuitOperandRole::Key, 0), Some((0, 3)));
@@ -1494,6 +1544,10 @@ mod tests {
             },
         );
         let chain = CircuitChain::new(circuits.clone(), route(0));
+        // Only the identity aliases its source. Each degree switch owns its result.
+        assert_eq!(chain.feed_sources.resolve(1, 0), (0, 0));
+        assert_eq!(chain.feed_sources.resolve(2, 0), (2, 0));
+        assert_eq!(chain.feed_sources.resolve(3, 0), (3, 0));
         let encoding = chain.encoding();
         assert_eq!(&encoding[..8], b"VHECHAI4");
         let mut records = &encoding[24..];

@@ -1,10 +1,10 @@
 //! What a verifier holds of a chain, and what a prover reads of its replay.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use crate::{
     VHEError,
-    capture::{BlockTrace, ChainReplayPlan, ColumnMap, checked_route},
+    capture::{BlockTrace, ChainReplayPlan, checked_route},
     error::Result,
     layouts::{ByRing, CircuitChain, CircuitValueLayout, RingCircuit, validation::column_fits},
 };
@@ -14,7 +14,7 @@ use poulpy_hal::layouts::{
 };
 use poulpy_hal::oep::HalVecZnxImpl;
 
-use super::trace::TraceFeeds;
+use super::{chain::FeedSources, trace::TraceFeeds};
 
 /// A column in backend storage, with its ring.
 pub type RingColumn<BE> = ByRing<OwnedColumn<BE, Standard>, OwnedColumn<BE, ConjugateInvariant>>;
@@ -184,7 +184,6 @@ impl<'a, BE: Backend> ChainBindings<'a, BE> {
     }
 }
 
-type FeedSources = HashMap<(usize, usize), (usize, usize)>;
 type SharedFeeds<BE> = ByRing<Arc<TraceFeeds<BE, Standard>>, Arc<TraceFeeds<BE, ConjugateInvariant>>>;
 type BorrowedFeeds<'a, BE> = ByRing<&'a TraceFeeds<BE, Standard>, &'a TraceFeeds<BE, ConjugateInvariant>>;
 
@@ -195,7 +194,7 @@ fn resolve_feed<'a, BE: Backend>(
     value: usize,
     read: &dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
 ) -> Option<RingFeed<'a, BE>> {
-    let (block, from) = sources.get(&(block, value)).copied().unwrap_or((block, value));
+    let (block, from) = sources.resolve(block, value);
     let (value, saved) = match feeds(block) {
         ByRing::Standard(feeds) => {
             let value = feeds.source(from);
@@ -279,7 +278,7 @@ impl CircuitChain {
         read: &'a dyn Fn(usize, usize) -> Option<RingFeed<'a, BE>>,
     ) -> impl Fn(usize, usize) -> Option<RingFeed<'a, BE>> + use<'a, BE> {
         self.assert_traces(traces);
-        let sources = self.feed_sources();
+        let sources = self.feed_sources.clone();
         let feeds = |source: usize| match traces.get(source).expect("a circuit chain has no such block") {
             ByRing::Standard(trace) => ByRing::Standard(trace.feeds.as_ref()),
             ByRing::Invariant(trace) => ByRing::Invariant(trace.feeds.as_ref()),
@@ -312,23 +311,8 @@ impl CircuitChain {
             .collect();
         ChainCheckpoints {
             feeds,
-            sources: self.feed_sources(),
+            sources: self.feed_sources.clone(),
         }
-    }
-
-    fn feed_sources(&self) -> FeedSources {
-        let mut reused = HashMap::new();
-        for (i, b) in self.blocks().iter().enumerate() {
-            for (value, source) in self.reused_columns(i) {
-                reused.insert((i, value), source);
-            }
-            for (w, map) in b.incoming() {
-                if map == ColumnMap::Identity {
-                    reused.insert((i, w.to), (w.block, w.from));
-                }
-            }
-        }
-        reused
     }
 }
 
@@ -460,6 +444,8 @@ mod tests {
         assert_eq!(chain.anchors().len(), 2);
         assert_eq!(chain.anchors()[0], chain.keys()[1]);
         assert_eq!(chain.block_anchors(0), [1, 0]);
+        assert_eq!(chain.first_use(CircuitOperandRole::Key, 1), Some((0, 8)));
+        assert_eq!(chain.first_use(CircuitOperandRole::Secret, 0), Some((0, 3)));
         assert_eq!(held(&chain, 0), [0, 1, 2, 5, 6, 7, 10]);
     }
 }

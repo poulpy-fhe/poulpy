@@ -25,6 +25,7 @@ use super::{
 use crate::{
     api::{VHEProverCircuitPrepare, VHESession, VHESessionDerive, VHESessionFeed, VHESessionReplay, VHEVerifierCircuitPrepare},
     capture::{BlockTrace, ColumnMap},
+    derived::vhe_session_derive_tmp_bytes_derived,
     error::{Result, VHEError},
     layouts::{
         Anchor, ByRing, ChainBindings, Circuit, CircuitChain, CircuitChainBlock, CircuitOperandRole, CircuitOutput, CircuitProof,
@@ -40,6 +41,9 @@ type Block<BE> = ByRing<Assignment<BE, Standard>, Assignment<BE, ConjugateInvari
 const X: usize = 0;
 /// The value it writes.
 const Y: usize = 1;
+/// Block 4 normalizes its mapped input into an unsaved internal column before squaring it.
+const NORMALIZING_BLOCK: usize = 4;
+const NORMALIZED: usize = 2;
 
 const RING: &str = "a session is fed a column of another ring than its block in progress";
 
@@ -60,20 +64,31 @@ fn column_of<BE: Backend>(block: &Block<BE>, value: usize) -> RingFeed<'_, BE> {
     }
 }
 
-/// `y = canon(x * x + x)` at degree `n`.
-fn square<Rg: Ring>(n: usize, base2k: usize) -> Circuit<Rg> {
+/// `y = canon(x * x + x)` at degree `n`, optionally normalizing `x` first.
+fn square<Rg: Ring>(n: usize, base2k: usize, normalize_input: bool) -> Circuit<Rg> {
     let public = value(n, base2k, SIZE, CircuitValueKind::Public);
+    let mut values = vec![public; 2];
+    let mut nodes = Vec::new();
+    let k = SIZE * base2k;
+    let input = if normalize_input {
+        values.push(value(n, base2k, SIZE, CircuitValueKind::Internal));
+        nodes.push(node(vec![term(1, 0, &[(X, 1)])], k, CircuitOutput::Value(NORMALIZED)));
+        NORMALIZED
+    } else {
+        X
+    };
+    nodes.push(node(
+        vec![term(1, 0, &[(input, 1), (input, 1)]), term(1, 0, &[(input, 1)])],
+        k,
+        CircuitOutput::Value(Y),
+    ));
     Circuit::new(
-        vec![public; 2],
+        values,
         vec![
             operand(CircuitOperandRole::Input, X, 1),
             operand(CircuitOperandRole::Output, Y, 1),
         ],
-        vec![node(
-            vec![term(1, 0, &[(X, 1), (X, 1)]), term(1, 0, &[(X, 1)])],
-            SIZE * base2k,
-            CircuitOutput::Value(Y),
-        )],
+        nodes,
     )
 }
 
@@ -81,10 +96,10 @@ fn square<Rg: Ring>(n: usize, base2k: usize) -> Circuit<Rg> {
 /// second is itself the source of a mapped and of an identity wire.
 fn chain(n: usize, base2k: usize) -> CircuitChain {
     let circuits: Vec<RingCircuit> = vec![
-        square::<Standard>(n, base2k).into(),
-        square::<ConjugateInvariant>(n / 2, base2k).into(),
-        square::<Standard>(n / 2, base2k).into(),
-        square::<ConjugateInvariant>(n, base2k).into(),
+        square::<Standard>(n, base2k, false).into(),
+        square::<ConjugateInvariant>(n / 2, base2k, false).into(),
+        square::<Standard>(n / 2, base2k, false).into(),
+        square::<ConjugateInvariant>(n, base2k, true).into(),
     ];
     let wired = |circuit: usize, block: usize, from: usize, map: ColumnMap| {
         CircuitChainBlock::new(circuit, vec![]).mapped(CircuitWire { block, from, to: X }, map)
@@ -152,8 +167,21 @@ where
         if moved {
             nudge::<BE, Rg>(&mut x, SIZE - 1, 1);
         }
-        let mut values = vec![x, vec_znx_alloc_zeroed::<BE, Rg>(circuit.values()[Y].layout.n, 1, SIZE)];
-        values[Y] = rounded(module, circuit, 0, &values);
+        let CircuitValueLayout { n, base2k, size } = circuit.values()[X].layout;
+        let mut values = vec![x, vec_znx_alloc_zeroed::<BE, Rg>(n, 1, size)];
+        if circuit.values().get(NORMALIZED).is_some() {
+            values.push(normalize::<BE, Rg>(
+                module,
+                base2k,
+                size * base2k,
+                size,
+                &values[X],
+                base2k,
+                &mut hal_scratch::<BE, Rg>(module).borrow(),
+            ));
+        }
+        let product = circuit.product_slots().next().unwrap();
+        values[Y] = rounded(module, circuit, product.node, &values);
         values.into()
     }
     let mut blocks: Vec<Block<BE>> = Vec::new();
@@ -269,7 +297,11 @@ where
     let by_hand = |blocks: &[Block<BE>]| {
         parties.prove(&chain, |session| {
             for (position, values) in blocks.iter().enumerate() {
-                let own = if position == 0 { vec![X, Y] } else { vec![Y] };
+                let own = match position {
+                    0 => vec![X, Y],
+                    NORMALIZING_BLOCK => vec![Y, NORMALIZED],
+                    _ => vec![Y],
+                };
                 assert_eq!((session.block(), session.pending()), (position, own));
                 parties.feed(session, values);
             }
@@ -280,6 +312,7 @@ where
     let holds = |block: usize| [X, Y].map(|value| held.get(block, value).is_some());
     assert_eq!((0..3).map(holds).collect::<Vec<_>>(), [[true, false], [false; 2], [false; 2]]);
     assert!((3..chain.blocks().len()).all(|block| holds(block) == [false, true]));
+    assert!(held.get(NORMALIZING_BLOCK, NORMALIZED).is_none());
     assert_eq!(parties.verify(&held, &[], &proof), Ok(()));
 
     // The traces of the blocks and the values between them give the proof again, on exactly the queried scratch.
@@ -301,8 +334,19 @@ where
             }
         })
         .collect();
-    let read = |block: usize, value: usize| Some(column_of(&blocks[block], value));
+    // Only the later invariant block needs scratch under the default derivation, in every rounding mode.
+    // A prover overriding derivation may use its own storage instead.
+    let ByRing::Invariant(trace) = &traces[NORMALIZING_BLOCK] else {
+        unreachable!()
+    };
+    let circuit = chain.circuit(NORMALIZING_BLOCK).typed::<ConjugateInvariant>().unwrap();
+    assert!(vhe_session_derive_tmp_bytes_derived(module, circuit, trace, P::ROUNDING) > 0);
+    let read = |block: usize, value: usize| {
+        assert_ne!(value, NORMALIZED, "replay must derive the internal column");
+        Some(column_of(&blocks[block], value))
+    };
     let bytes = parties.prover.vhe_session_replay_tmp_bytes(module, &chain, &traces);
+    assert!(bytes >= parties.prover.vhe_session_derive_tmp_bytes(module, circuit, trace));
     let mut scratch = poisoned_scratch::<BE>(bytes);
     let replayed = parties.prove(&chain, |session| {
         if bytes != 0 {
@@ -310,6 +354,7 @@ where
                 let mut short = scratch.borrow().split_at(bytes - 1).0;
                 parties.prover.vhe_session_replay(module, session, &traces, &read, &mut short);
             });
+            assert!(BE::to_host_bytes(&scratch.data).iter().all(|&byte| byte == 0xA5));
         }
         assert_session_refusal(session, "wrong checkpoint block count", |session| {
             let mut scratch = scratch.borrow();
@@ -322,13 +367,25 @@ where
         session.assert_complete();
     });
     assert!(replayed == proof, "a replay does not give the proof of its values");
-    // It keeps what the session was fed before, and takes up where the session is.
+    // Resume inside the mapped block. Its output has already been fed and is no longer available to the reader.
+    let remaining = |block, value| {
+        assert_ne!((block, value), (NORMALIZING_BLOCK, Y));
+        read(block, value)
+    };
     let resumed = parties.prove(&chain, |session| {
-        parties.feed(session, &blocks[0]);
-        let mut scratch = scratch.borrow();
+        for block in &blocks[..NORMALIZING_BLOCK] {
+            parties.feed(session, block);
+        }
+        let (output, col) = column_of(&blocks[NORMALIZING_BLOCK], Y)
+            .typed::<ConjugateInvariant>()
+            .unwrap();
+        parties.prover.vhe_session_feed(module, session, Y, &output, col);
+        assert_eq!((session.block(), session.pending()), (NORMALIZING_BLOCK, vec![NORMALIZED]));
+        let mut exact = scratch.borrow().split_at(bytes).0;
         parties
             .prover
-            .vhe_session_replay(module, session, &traces, &read, &mut scratch);
+            .vhe_session_replay(module, session, &traces, &remaining, &mut exact);
+        session.assert_complete();
     });
     assert!(resumed == proof, "a resumed replay does not give the proof of its values");
 
@@ -358,7 +415,7 @@ where
     // the feed, and so is a trace of that ring.
     let refused = parties.prove(&chain, |session| {
         let prover = &parties.prover;
-        let first = square::<ConjugateInvariant>(module.n(), base2k);
+        let first = square::<ConjugateInvariant>(module.n(), base2k, false);
         let zero = || vec_znx_alloc_zeroed::<BE, ConjugateInvariant>(module.n(), 1, SIZE);
         let values: Assignment<BE, ConjugateInvariant> = vec![zero(), zero()].into();
         assert_session_refusal(session, RING, |session| {

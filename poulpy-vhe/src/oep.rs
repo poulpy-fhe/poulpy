@@ -1,10 +1,9 @@
 //! Open extension points of `poulpy-vhe`: what a proof system implements.
 //!
-//! Each operation in [`crate::api`] dispatches through one method here. Implement [`VHECommitImpl`],
-//! [`VHESessionFeedImpl`] independently for each arithmetic backend and ring, and [`VHEVerifyImpl`] for each arithmetic
-//! backend: a chain can hold blocks of both rings, so a session and a verification have none.
-//! Commitment sizes are shared across rings. Session derivation composes the feeds by default
-//! and a proof system may override it together with its scratch query.
+//! Implement [`VHECommitImpl`] and [`VHESessionFeedImpl`] per arithmetic backend and ring, and [`VHEVerifyImpl`]
+//! per arithmetic backend. Commitment sizes cover both rings. Verification gets each block's ring from the chain.
+//! Session derivation composes the feeds by default. A proof system may override it together with its scratch query.
+//! [`crate::api::VHESessionReplay`] and its query compose these methods for both rings without a separate OEP.
 //!
 //! The contract blocks of [`crate::api`] state what every implementation guarantees. Enable `test-utils`
 //! for the generic tests in `crate::test_suite` that exercise these contracts against a concrete proof backend.

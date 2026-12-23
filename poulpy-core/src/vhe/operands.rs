@@ -330,7 +330,7 @@ impl<BE: HalVecZnxImpl<Rg>, Rg: Ring> GLWEBind<BE, Rg> for Module<BE> {
         let layout = glwe_circuit_layout(&a);
         let circuit = res.chain().circuit(block);
         let cols = a.data.cols();
-        let held: Vec<(usize, usize)> = circuit
+        let Some(start) = circuit
             .operands()
             .iter()
             .filter(|operand| operand.role == role)
@@ -339,16 +339,16 @@ impl<BE: HalVecZnxImpl<Rg>, Rg: Ring> GLWEBind<BE, Rg> for Module<BE> {
                 let columns = &circuit.values()[operand.start..operand.start + operand.cols];
                 circuit.ring() == Rg::WIRE_TAG && operand.cols == cols && columns.iter().all(|column| column.layout == layout)
             })
-            .map(|operand| (0..cols).map(|col| (operand.start + col, col)))
-            .into_iter()
-            .flatten()
-            .filter(|&(value, _)| res.get(block, value).is_some())
-            .collect();
-        assert!(
-            !held.is_empty(),
-            "the bindings do not hold this operand at the layout of this ciphertext"
-        );
-        for (value, col) in held {
+            .filter(|operand| (0..cols).any(|col| res.get(block, operand.start + col).is_some()))
+            .map(|operand| operand.start)
+        else {
+            panic!("the bindings do not hold this operand at the layout of this ciphertext")
+        };
+        for col in 0..cols {
+            let value = start + col;
+            if res.get(block, value).is_none() {
+                continue;
+            }
             assert!(
                 res.write(self, block, value, layout.base2k, &a.data, col).is_ok(),
                 "the module or the storage of this ciphertext does not serve its columns"

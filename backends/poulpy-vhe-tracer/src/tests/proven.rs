@@ -632,20 +632,30 @@ fn verifier_copies_only_unwired_ciphertext_columns() {
     let case = key_switches(n, 12).remove(0);
     let circuit = traced_key_switch(&Module::<Tracer>::new(n as u64), &case).circuit;
     let role = CircuitOperandRole::Input;
-    let body = circuit.column(role, 0, 0);
-    let wire = CircuitWire {
-        block: 0,
-        from: body,
-        to: body,
-    };
-    let blocks = [vec![], vec![wire]].map(|wires| CircuitChainBlock::in_order(0, &circuit, wires));
-    let chain = CircuitChain::new(vec![circuit], blocks.to_vec());
-    let mut bindings = ChainBindings::<BE>::alloc(&chain);
     let mut input: Ct = module.glwe_alloc_from_infos(&case.0);
     assert!(input.data().cols() > 1);
+    let wire = |col| {
+        let value = circuit.column(role, 0, col);
+        CircuitWire {
+            block: 0,
+            from: value,
+            to: value,
+        }
+    };
+    let wires = (0..input.data().cols()).map(wire).collect();
+    let blocks = [vec![], vec![wire(0)], wires].map(|wires| CircuitChainBlock::in_order(0, &circuit, wires));
+    let chain = CircuitChain::new(vec![circuit], blocks.into());
+    let mut bindings = ChainBindings::<BE>::alloc(&chain);
     for col in 0..input.data().cols() {
         input.data_mut().at_mut(col, 0).fill(7 + col as i64);
     }
+    // Every column in block 2 comes from block 0. Refuse before writing even the source.
+    assert_eq!(
+        refusal(|| module.glwe_bind(&mut bindings, 2, role, 0, &input)),
+        "the bindings do not hold this operand at the layout of this ciphertext"
+    );
+    assert!(unbound(&bindings));
+
     module.glwe_bind(&mut bindings, 1, role, 0, &input);
     let bound = |col: usize| bindings.get(1, chain.circuit(1).column(role, 0, col));
     assert!(bound(0).is_none());

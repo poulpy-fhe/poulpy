@@ -203,11 +203,13 @@ A wire carries its source unchanged or its image under a [`ColumnMap`](../../pou
 | `EmbedCI` | the standard ring, from the conjugate-invariant ring of half its degree |
 | `RelativeTrace` | the conjugate-invariant ring, from the standard ring of twice its degree |
 
-`CircuitChainBlock::mapped` adds a wire with a map. A map keeps the radix width and drops or zero-extends the last limbs.
-The destination is a new value, which can itself supply later wires.
-The wire states the image over the integers. If a word cannot hold the exact image of a source, verification rejects the proof.
+`CircuitChainBlock::mapped` adds a wire with a map. An identity wire aliases its source at exactly the same layout.
+Point every further use at the original source. The other maps create a new value that can supply later wires.
+They keep the radix width and drop or zero-extend trailing limbs. If a word cannot hold the exact integer image,
+verification rejects the proof.
 
-Neither party handles the destination of a wire. The proof system computes it from the source, on both sides.
+The prover never feeds a wire destination and the verifier never binds it. Replay can retain a mapped image
+for a later derivation. An identity wire reads the original column.
 
 ### What a block reads of the chain
 
@@ -353,7 +355,8 @@ Allocate and replay as in [Capture](#capture). Feed value 1 with `vhe_session_fe
 it from `read` if a derivation kernel needs it. A product computed from its recorded
 sum needs no additional read of its factors.
 
-Use `plan.prepare_for_block(&chain, block, kept, &[1])?` for a block with chain-specific carry widths.
+For chain-specific carry widths, select the ring of the block. For example, a Standard block uses
+`plan.prepare_for_block::<Standard>(&chain, block, kept, &[1])?`.
 For the replay of a whole chain, `ChainReplayPlan::allocate_with_manual` takes one slice per block
 in chain order. Use an empty slice for a block without manual values.
 List each unsaved internal value with no derivation kernel exactly once. You may also list unsaved
@@ -615,7 +618,8 @@ A move leaves a copy of inline bytes that no erasure reaches, so a proof system 
 ## Verifying
 
 The verifier constructs the chain independently, prepares each circuit and writes the public values it holds into a `ChainBindings`.
-For the first two-block example with public `evk`:
+The following version of the first two-block example uses one column each for `ct0`, public `evk` and `ct2`.
+For wider operands, write each held column with its own value and source column indices.
 
 ```rust
 let prepared: Vec<_> = chain.circuits().iter().map(|c| verifier.vhe_verifier_circuit_prepare(c)).collect();
@@ -632,7 +636,8 @@ verifier.vhe_verify(&module, &circuits, &bindings, &anchors, &proof, &mut arena,
 
 The bindings carry the statement: `vhe_verify` checks the proof of `bindings.chain()`.
 They hold the public inputs and exposed outputs of each block, forwarded external sources included, and one copy of each public evaluation key and constant.
-`write` takes a column at its block and value index. A shared operand can be written through any block that reads it.
+`write` takes a column at its block and value index. A shared public operand can be written through any block that reads it.
+`first_use` locates the first column of a shared operand even when an anchor supplies it.
 `get` returns `None` for a value the verifier does not hold: the destination of a wire, an unexposed output, a hidden value or an anchored column.
 Pass an anchored key's anchor in `anchors`, in the chain's anchor order.
 
@@ -761,6 +766,8 @@ A proof backend is a crate `poulpy-vhe-<system>` that declares one `ProverBacken
 | `VHEOpeningTransferImpl<Dst>` | moving an opening to another implementation of the system |
 
 Choose commitment and feeding independently for each arithmetic backend and ring, and verification for each arithmetic backend.
+`VHESessionReplay` calls the selected derivation and feeds for each block. It requires both ring implementations.
+The shared `vhe_verify_preflight` helper also needs ordinary vector operations for both rings to check masks.
 Use the checks in `poulpy_vhe::oep` and the layout methods listed in each safety contract.
 
 At session opening, drain initial blocks with no pending inputs. For each feed, check the module and

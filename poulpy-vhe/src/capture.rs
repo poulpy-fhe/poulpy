@@ -141,6 +141,24 @@ impl ReplayPlan {
     }
 
     /// Like [`Self::prepare`], using the carry widths inferred from the whole chain.
+    /// Specify the ring of the selected block when the result type leaves it open.
+    ///
+    /// ```
+    /// use poulpy_hal::layouts::{ConjugateInvariant, Standard};
+    /// use poulpy_vhe::{Circuit, CircuitChain, CircuitChainBlock, Rounding, capture::ReplayPlan};
+    ///
+    /// let circuit = Circuit::<Standard>::new(vec![], vec![], vec![]);
+    /// let chain = CircuitChain::new(vec![circuit], vec![CircuitChainBlock::new(0, vec![])]);
+    /// let plan = ReplayPlan::default();
+    /// let checked = plan
+    ///     .clone()
+    ///     .prepare_for_block::<Standard>(&chain, 0, Rounding::Carry, &[])
+    ///     .unwrap();
+    /// assert!(
+    ///     plan.prepare_for_block::<ConjugateInvariant>(&chain, 0, Rounding::Carry, &[])
+    ///         .is_err()
+    /// );
+    /// ```
     ///
     /// # Errors
     ///

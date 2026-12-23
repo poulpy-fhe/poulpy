@@ -1,7 +1,7 @@
 //! The ciphertexts of CKKS and the keys of its bootstrap as operands of a traced run.
 
 use poulpy_ckks::{
-    CKKSInfos, CKKSResult,
+    CKKSInfos, CKKSLayout, CKKSResult,
     layouts::{
         BootstrappingKeySet, BootstrappingKeysLayout, BootstrappingPlan, CKKSCiphertext, CKKSCiphertextAlloc, EncapsulationKeys,
     },
@@ -18,7 +18,10 @@ use poulpy_vhe::{
     layouts::CircuitOperandRole,
 };
 
-use crate::{CoreTracing, Holder, TracedChain, Tracer, core_impl::set_degrees};
+use crate::{
+    CoreTracing, Holder, TracedChain, Tracer,
+    core_impl::{ciphertext_placeholder, set_degrees},
+};
 
 /// Runs `$visit` on each key of a set in the order the run declares them: the rotation keys by Galois element, the
 /// tensor key, the encapsulation keys, the first-factor keys by Galois element and the conversion keys.
@@ -105,7 +108,12 @@ impl CKKSTracing for Module<Tracer> {
         holder: Holder,
         infos: &A,
     ) -> CKKSCiphertext<AlignedBuf, i64, Rg> {
-        let mut a = self.ckks_ciphertext_alloc_from_infos(infos);
+        let mut a = ciphertext_placeholder(infos, |glwe_layout| {
+            self.ckks_ciphertext_alloc_from_infos(&CKKSLayout {
+                glwe_layout,
+                meta: infos.meta(),
+            })
+        });
         self.declare_glwe(role, holder, &mut a);
         a
     }

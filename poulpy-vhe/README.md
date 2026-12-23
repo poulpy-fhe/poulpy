@@ -21,9 +21,10 @@ and the [operation contracts](docs/vhe-contracts.md) for shared requirements.
   Its values can be public, anchored, private, sampled or internal. Each
   non-internal column belongs to an operand. The operand role determines
   how the column is supplied and affects the bounds for public constants.
-- A [`CircuitChain`](src/layouts/chain.rs) is a proof statement on one
-  ring. Each block assigns a circuit and can take values from earlier
-  blocks through identity wires. A wire names the original source.
+- A [`CircuitChain`](src/layouts/chain.rs) is one proof statement across
+  blocks of either ring and multiple degrees. Each block assigns a circuit.
+  An identity wire aliases its original source. A wire that changes ring or
+  degree produces a new value that can supply later wires.
   `CircuitChain::live` lists the wire sources needed after each block.
   It leaves out shared public keys and constants, which the session
   retains through their last reader. `vhe_session_arena_bytes` accounts
@@ -115,7 +116,10 @@ admissible law for the supplied layouts. Verify the expected law with
 `verifier.vhe_anchor_verify(law, &anchor, layouts, &mut arena)`.
 Backend authors implement `VHECommitImpl` and `VHESessionFeedImpl`
 independently per arithmetic backend and ring, and `VHEVerifyImpl` per
-arithmetic backend. Derivation defaults to the selected feeds. Use
+arithmetic backend. Derivation defaults to the selected feeds.
+Whole-chain replay uses both rings' derivation and feed implementations,
+even if every block has the same ring. To use one ring's implementation
+alone, call `vhe_session_derive` and feed the remaining values per block. Use
 `ProverSession::record_feed` for block completion and
 [`oep::vhe_verify_preflight`](src/oep.rs) for the ordered checks before
 verifying the payload. Proof and anchor verification return typed errors.
@@ -139,8 +143,9 @@ let mut trace = checked.allocate(&module);
 trace.replay(&module, |captured| computation(captured, &mut res, &a));
 ```
 
-Use `prepare_for_block(&chain, block, kept, manual)` for the carry widths
-of a chain. A `ReplayPlanError` gives a static message and optional event and
+For chain-specific carry widths, select the block's ring explicitly, as in
+`plan.prepare_for_block::<Standard>(&chain, block, kept, manual)?`.
+A `ReplayPlanError` gives a static message and optional event and
 value indices. Each `allocate` gives independent storage. A refill checks
 the current module and live events against the bound plan.
 

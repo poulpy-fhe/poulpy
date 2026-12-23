@@ -34,7 +34,8 @@ let (traced, plan) = tracer.end_with_replay::<Standard>(&[Output::glwe(&result)]
 ```
 
 - The methods of a run are those of the trait `Tracing`, on the module.
-- Declare each operand with its holder, and with its role unless it is a key. With `enable-core`, `CoreTracing` declares a ciphertext or a key from its layout and returns a placeholder: the container of that layout, filled with symbols, which the computation reads as it does the numeric one. `declare_ciphertext` declares a ciphertext and `declare_evaluation_key` an evaluation key, of the type the computation reads, prepared or not: all are GGLWE, and one method serves them. An automorphism key also needs its Galois element, which `declare_automorphism_key` takes. The operand is the key before its preparation in every case, and that is the one to bind or to commit to. With `enable-ckks`, `CKKSTracing::declare_ckks_ciphertext` takes a `CKKSLayout`, whose metadata the operations read.
+- With `enable-core`, `CoreTracing::declare_ciphertext` takes a role, a holder and either a layout or a numeric ciphertext. The placeholder preserves the stored limb count even if the ciphertext's current precision is lower. With `enable-ckks`, `CKKSTracing::declare_ckks_ciphertext` also copies the CKKS metadata from the ciphertext or `CKKSLayout`.
+- `declare_evaluation_key` returns the key in the form the computation reads, prepared or unprepared. `declare_automorphism_key` also takes the Galois element. Pass the stored layout with stride one to either method. To read coarser digits, apply `with_k_digit` to the prepared key after declaration. Bind or commit to the original unprepared key.
 - `declare_glwe` and `declare_gglwe` declare any other container of `poulpy-core`, such as a plaintext, which the caller allocates. For the vectors, scalars, matrices and prepared operands of `poulpy-hal`, use `declare_vec_znx`, `declare_scalar_znx`, `declare_mat_znx`, `declare_svp_ppol` or `declare_vmp_pmat`. Select `Holder::Public` for verifier inputs, `Holder::Anchored` for committed values or `Holder::Private` for prover inputs.
 - `Output::glwe`, `Output::gglwe`, `Output::vec_znx` and `Output::mat_znx` name output columns. Matrix outputs follow the column order of `declare_mat_znx`.
 - `end` returns the circuit. Its values are declared operands, masks that are no output, sampled noise, intermediates and outputs, in that order. Nodes follow normalization order and masks follow the order of uniform draws.
@@ -46,7 +47,7 @@ let mut trace = checked.allocate(&numeric_module);
 trace.replay(&numeric_module, |captured| computation(captured, &mut result, &input));
 ```
 
-The third argument to `prepare` lists manually supplied intermediate values. The empty slice above assumes that capture and derivation cover all of them. Reuse a trace by calling `replay` again after its previous values are no longer needed. Use `prepare_for_block` for carry widths determined by a chain.
+The third argument to `prepare` lists manually supplied intermediate values. The empty slice above assumes that capture and derivation cover all of them. Reuse a trace by calling `replay` again after its previous values are no longer needed. Use `prepare_for_block::<Standard>` or `prepare_for_block::<ConjugateInvariant>` for carry widths determined by a chain.
 
 For a run with logical accumulators at offset zero, `end` returns the circuit and a simpler `Traced::rounds` schedule. Each wide normalization names the product slot it writes, or `None` when it writes no product. Pass this schedule to `Trace::run` of `poulpy-vhe`. Shifted accumulators require a replay plan.
 

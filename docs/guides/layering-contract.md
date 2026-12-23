@@ -32,8 +32,11 @@ An OEP method takes the receiving handle followed by the API arguments. Only ope
 that use an arithmetic backend take `&Module<BE>` as the first argument after the handle.
 Constructors, arena allocation and opening transfer have no handle receiver.
 The [VHE operation map](../../poulpy-vhe/docs/vhe-contracts.md#operation-map) pairs the API
-with each OEP family. Commitment, session feeding and verification are independent
-families for each arithmetic backend and ring. Derivation defaults to the selected feeds.
+with each OEP family. Commitment and session feeding select an implementation per
+arithmetic backend and ring. Derivation defaults to the selected feeds.
+Whole-chain replay composes both rings' derivations and feeds in block order.
+Verification selects one implementation per arithmetic backend and reads each
+block's ring from the chain in the verifier's bindings.
 The API contracts define the basis operations and each proof backend
 defines its own proof representation. The transparent `poulpy-vhe-oracle` evaluates the
 statements directly for use in correctness tests.
@@ -135,7 +138,7 @@ macro is named after its OEP family (`GLWEAddImpl`:
 | Crate | OEP methods | Reference | Derived bodies | Opt-in macros |
 |---|---|---|---|---|
 | poulpy-hal | the API name | none | `#[doc(hidden)] pub fn <op>_derived` in `oep::derived` | `hal_impl_*!` in poulpy-cpu-portable |
-| poulpy-vhe | the API name; `vhe_opening_transfer` behind `TransferInto` | none | `#[doc(hidden)] pub fn <op>_derived` re-exported by `oep` | proof backends implement the OEP families directly |
+| poulpy-vhe | the API name for backend operations, `vhe_opening_transfer` behind `TransferInto` | none | `oep` re-exports overridable defaults. Whole-chain replay and its query are crate-private compositions. | proof backends implement the OEP families directly |
 | poulpy-core | the API name | `<Trait>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_core_reference_full!` |
 | poulpy-ckks | the API name; hooks: keyed `ckks_{rotate,conjugate}_with_key_*`, encoding `ckks_{quantize,dequantize}_coeffs_into`, `ckks_encoding_buffer_{slots_to_coeffs,coeffs_to_slots}_assign_with_plan`, `ckks_encoding_plan_cache` and `ckks_encoding_plans_create`, ModUp `ckks_encapsulated_mod_up` and `ckks_mod_up_first_factor`, PaCo `ckks_slot_product_assign`, SHIP `ckks_ship_mux_rotate` | `CKKS<Family>Reference<BE[, Rg]>` | `pub(crate) fn <op>_derived` (`#[doc(hidden)] pub` for a probe target) | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, `impl_ckks_reference_full!` (both-ring families) |
 | poulpy-bin-fhe | the API name | `<Trait>Reference<BE>` | `pub(crate) fn <op>_derived` | `impl_<family>_reference_full!`, `impl_<family>_derived_full!`, group umbrellas `impl_<group>_reference_full!`, `impl_bin_fhe_reference_full!` |

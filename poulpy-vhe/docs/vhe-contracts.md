@@ -25,8 +25,10 @@ take a module and column layouts. Their traits omit `Rg` so callers can size the
 they have a view of the columns. Commitment and anchor verification queries cover both rings and
 every admissible law on the supplied nonempty list of layouts. Session and proof verification
 queries take the prepared circuits of the chain in order. Choose commitment and session feeding independently for each
-arithmetic backend and ring, and verification for each arithmetic backend. Derivation uses the selected feeds unless overridden. The proof backend
-takes values through views where `BE` holds them. The two backends can run on different devices.
+arithmetic backend and ring, and verification for each arithmetic backend. Derivation uses the selected feeds unless overridden.
+Whole-chain replay requires both rings' feed implementations and uses each block's selected derivation and feeds.
+Its scratch query takes the maximum of the selected derivation queries over all blocks.
+The proof backend takes values through views where `BE` holds them. The two backends can run on different devices.
 
 ## Statements
 
