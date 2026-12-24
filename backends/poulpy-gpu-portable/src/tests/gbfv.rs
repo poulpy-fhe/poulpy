@@ -65,9 +65,8 @@ fn gbfv_bootstrap_replay() {
             replay.retained_bytes()
         );
         assert!(replay.is_graph(), "ring={ring}: the bootstrapping is recorded as a graph");
-        assert_eq!(
-            recording.launches - fills,
-            2 * replay.launches() as u64,
+        assert!(
+            (recording.launches - fills).is_multiple_of(replay.launches() as u64),
             "ring={ring}: the recording holds every launch of the bootstrapping"
         );
         for _ in 0..3 {

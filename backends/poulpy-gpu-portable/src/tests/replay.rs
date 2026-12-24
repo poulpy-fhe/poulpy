@@ -1,7 +1,7 @@
 //! Recording and replay on the device, with real graphs.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
@@ -64,7 +64,7 @@ fn a_replay_redoes_the_closure() {
     let mut res = vector(|_| 1, 2);
     {
         let mut replay = Replay::<Runtime>::record(|| body(&module, &mut res, &a));
-        // The closure ran twice, once for its effect and once recorded; the replays run the graph.
+        // The closure took effect once, whatever the runs its capture took; the replays run the graph.
         assert!(replay.is_graph());
         // The addition and the transform; the fill of the temporary is its allocation's.
         assert_eq!(replay.launches(), 2);
@@ -82,7 +82,7 @@ fn a_replay_redoes_the_closure() {
 }
 
 /// A zeroed buffer allocated before the recording and first used by the body:
-/// both runs of the recording issue the same launches, so it records a graph
+/// every run of the recording issues the same launches, so it records a graph
 /// the check accepts, and the replays add to the zeros once each.
 #[test]
 fn a_fresh_operand_records_a_graph() {
@@ -116,15 +116,15 @@ fn a_check_catches_a_closure_that_changes() {
     let module = Module::<Gpu>::new(N as u64);
     let a = vector(|i| i as i64, 2);
     let mut res = vector(|_| 1, 2);
-    let mut calls = 0;
+    let changed = Cell::new(false);
     let mut replay = Replay::<Runtime>::record(|| {
-        calls += 1;
         body(&module, &mut res, &a);
-        if calls == 3 {
+        if changed.get() {
             // Host-side state the closure did not restore changes what it launches.
             body(&module, &mut res, &a);
         }
     });
+    changed.set(true);
     replay.check();
 }
 
@@ -166,7 +166,7 @@ fn a_replay_calls_the_closure_once_a_bound_buffer_is_dropped() {
     assert_eq!(read(&res.borrow()), want);
 }
 
-/// A capture window records the launches of every thread: the launches of
+/// A capture takes the launches of every thread: the launches of
 /// another thread must wait for it and still take effect.
 #[test]
 fn another_thread_keeps_its_launches_while_a_closure_is_recorded() {
@@ -200,21 +200,23 @@ fn another_thread_keeps_its_launches_while_a_closure_is_recorded() {
 fn a_closure_that_panics_leaves_the_device_usable() {
     let module = Module::<Gpu>::new(N as u64);
     let a = vector(|i| i as i64, 2);
-    let mut res = vector(|_| 1, 2);
-    let mut calls = 0;
-    let panicked = catch_unwind(AssertUnwindSafe(|| {
-        Replay::<Runtime>::record(|| {
-            calls += 1;
-            body(&module, &mut res, &a);
-            // The second call is the recorded run, inside the capture window.
-            assert!(calls < 2, "the recorded run fails");
-        });
-    }));
-    assert!(panicked.is_err());
-    // Launches execute again, and reads are served.
-    add_assign(&module, &mut res, &a);
-    let want: Vec<i64> = (0..2 * N).map(|i| 1 + 2 * i as i64).collect();
-    assert_eq!(read(&res), want);
+    // The calls after the first are the runs of the capture.
+    for failing in [2, 3] {
+        let mut res = vector(|_| 1, 2);
+        let mut calls = 0;
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            Replay::<Runtime>::record(|| {
+                calls += 1;
+                body(&module, &mut res, &a);
+                assert!(calls < failing, "a captured run fails");
+            });
+        }));
+        assert!(panicked.is_err());
+        // Launches execute again, and reads are served.
+        add_assign(&module, &mut res, &a);
+        let want: Vec<i64> = (0..2 * N).map(|i| 1 + 2 * i as i64).collect();
+        assert_eq!(read(&res), want);
+    }
 }
 
 /// A buffer a thread-local holds drops when its thread exits, after the parking list a later drop

@@ -363,8 +363,8 @@ fn bootstrapping_n16_d35_k733_p20_s2c_precision_and_launches() {
         let gib = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
         println!(
             "MEMORY in_use={:.2}GiB reserved={:.2}GiB",
-            gib(usage.bytes_in_use),
-            gib(usage.bytes_reserved)
+            gib(usage.in_use_bytes),
+            gib(usage.reserved_bytes)
         );
     }
     run.bootstrap();
@@ -417,7 +417,7 @@ fn bootstrapping_n16_d35_k733_p20_s2c_precision_and_launches() {
 }
 
 /// The bootstrap of one preset at full size, recorded and replayed: the
-/// recording runs the body twice, each replay issues no launch and no
+/// recording runs the body several times, each replay issues no launch and no
 /// allocation, and the output decrypted and measured is the one a graph
 /// replay produced. The closure is then checked against its recording.
 #[test]
@@ -459,7 +459,8 @@ fn bootstrapping_n16_d35_k733_p20_s2c_replay() {
         replay.retained_bytes()
     );
     assert!(replay.is_graph());
-    assert_eq!(recording.launches - fills, 2 * replay.launches() as u64);
+    // Every run of the body issues the launches of the first.
+    assert!((recording.launches - fills).is_multiple_of(replay.launches() as u64));
     meets_precision("recording");
     for _ in 0..4 {
         crate::reset_launch_counters();
