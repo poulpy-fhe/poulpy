@@ -304,6 +304,19 @@ impl_vec_znx_big_delegate!(
             self, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
         );
     }
+
+    fn vec_znx_big_normalize_all(
+        &self,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        a: &VecZnxBigBackendRef<'_, B, Rg>,
+        a_base2k: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_big_normalize_all(self, res, res_base2k, res_k, res_offset, a, a_base2k, scratch)
+    }
 );
 
 impl_vec_znx_big_delegate!(

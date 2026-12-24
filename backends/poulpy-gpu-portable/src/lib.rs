@@ -24,8 +24,10 @@
 //! their step hooks with fused launches. The gadget product adds, rotates
 //! and accumulates as it stores, or runs the first launch of its inverse
 //! transform. Products of several sources against one key share a launch
-//! that reads the key once. A square reads one prepared operand. Each launch
-//! writes a batch of giant-step products of a linear transformation.
+//! that reads the key once. The columns of a vector share the launches of an
+//! automorphism, an inverse transform and a normalization. A square reads one
+//! prepared operand. Each launch writes a batch of giant-step products of a
+//! linear transformation.
 //! For sums of products by constants, the kernel adds the terms as it
 //! normalizes each column. Long columns take multiple launches.
 //!

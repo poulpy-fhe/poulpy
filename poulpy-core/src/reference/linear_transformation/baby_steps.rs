@@ -213,9 +213,7 @@ fn glwe_hoisted_baby_rotation<BE, R, Rg: Ring>(
             &mut scratch_1.borrow(),
         );
         let normalized = poulpy_hal::layouts::VecZnxToBackendRef::to_backend_ref(&normalized);
-        for col in 0..cols {
-            module.vec_znx_automorphism(key_p, &mut baby_ref.data, col, &normalized, col);
-        }
+        module.vec_znx_automorphism_all(key_p, &mut baby_ref.data, &normalized);
     }
 }
 
@@ -659,9 +657,7 @@ fn glwe_prepare_baby_steps_doubling<'h, BE, H, L, Rg: Ring>(
         for (normalized, &(_, target)) in normalized.iter().zip(pairs) {
             let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(normalized);
             let mut target = rotated[index(target)].to_backend_mut();
-            for col in 0..cols {
-                module.vec_znx_automorphism(key.p, &mut target.data, col, &normalized, col);
-            }
+            module.vec_znx_automorphism_all(key.p, &mut target.data, &normalized);
         }
     }
     // The prepared cache, a task per baby step on a parallel executor, in the cache's order.

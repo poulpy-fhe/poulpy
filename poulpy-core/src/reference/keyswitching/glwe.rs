@@ -607,21 +607,16 @@ pub fn gglwe_product_idft_normalize_reference<BE, M, Rg: Ring>(
             module.vec_znx_dft_add_assign(res_dft, col, addend, *addend_col);
         }
     }
-    for col in 0..res_dft.cols() {
-        module.vec_znx_idft_normalize(
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            col,
-            res_dft,
-            col,
-            a_base2k,
-            if col == 0 { body } else { None },
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_idft_normalize_all(
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        res_dft,
+        a_base2k,
+        body,
+        &mut scratch.borrow(),
+    );
 }
 
 #[doc(hidden)]
@@ -1088,22 +1083,16 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
 
         res.set_canonical(true);
         let mut res_ref = res.to_backend_mut();
-        for i in 0..cols {
-            let addend = body.as_ref().filter(|_| i == 0).map(|body| (body, 0));
-            module.vec_znx_idft_normalize(
-                &mut res_ref.data,
-                res_base2k,
-                res_k,
-                0,
-                i,
-                &mut res_dft,
-                i,
-                key_base2k,
-                addend,
-                None,
-                &mut scratch_4.borrow(),
-            );
-        }
+        module.vec_znx_idft_normalize_all(
+            &mut res_ref.data,
+            res_base2k,
+            res_k,
+            0,
+            &mut res_dft,
+            key_base2k,
+            body.as_ref().map(|body| (body, 0)),
+            &mut scratch_4.borrow(),
+        );
     } else {
         let (mut a_tmp, mut scratch_2) = scratch_1.take_glwe_scratch(a);
         let a = if a.is_canonical() {
@@ -1230,9 +1219,7 @@ pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
 
         let (mut res_big, mut scratch) = scratch_3.take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        for i in 0..cols {
-            module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, &mut scratch);
-        }
+        module.vec_znx_idft_apply_all(&mut res_big, &res_dft_ref, &mut scratch);
         module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_conv.to_backend_ref().data, 0);
         (res_big, scratch)
     } else {
@@ -1243,29 +1230,22 @@ pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
         let res_ref = GLWEToBackendRef::<BE, Rg>::to_backend_ref(res);
         let (mut res_big, mut scratch) = scratch_1.take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        for i in 0..cols {
-            module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, &mut scratch);
-        }
+        module.vec_znx_idft_apply_all(&mut res_big, &res_dft_ref, &mut scratch);
         module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_ref.data, 0);
         (res_big, scratch)
     };
     let res_big_ref = res_big.to_backend_ref();
     res.set_canonical(true);
     let mut res_ref = res.to_backend_mut();
-    for i in 0..cols {
-        module.vec_znx_big_normalize(
-            &mut res_ref.data,
-            res_base2k,
-            res_k,
-            0,
-            i,
-            &res_big_ref,
-            key_base2k,
-            i,
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_big_normalize_all(
+        &mut res_ref.data,
+        res_base2k,
+        res_k,
+        0,
+        &res_big_ref,
+        key_base2k,
+        &mut scratch.borrow(),
+    );
 }
 
 /// Scratch of [`gglwe_product_from_dft`] for a source of rank `rank` and `source_size` limbs:

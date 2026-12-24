@@ -30,11 +30,12 @@ use crate::{
         VecZnxBigNormalizeTmpBytes, VecZnxBigSubAssign, VecZnxBigSubNegateAssign, VecZnxBigSubSmallA, VecZnxBigSubSmallB,
         VecZnxCIEmbed, VecZnxCopy, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism,
         VecZnxDftAutomorphismPlan, VecZnxDftZero, VecZnxFillUniformSource, VecZnxFillUniformSourceAll, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign, VecZnxLshSub, VecZnxLshTmpBytes, VecZnxMulXpMinusOne,
-        VecZnxMulXpMinusOneAssign, VecZnxMulXpMinusOneAssignTmpBytes, VecZnxNormalize, VecZnxNormalizeAssign,
-        VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign, VecZnxRshSub, VecZnxRshTmpBytes,
-        VecZnxSub, VecZnxSubAssign, VmpApplyDft, VmpApplyDftTmpBytes, VmpApplyDftToDft, VmpApplyDftToDftAdd,
-        VmpApplyDftToDftAddTmpBytes, VmpApplyDftToDftTmpBytes, VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
+        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign,
+        VecZnxLshSub, VecZnxLshTmpBytes, VecZnxMulXpMinusOne, VecZnxMulXpMinusOneAssign, VecZnxMulXpMinusOneAssignTmpBytes,
+        VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign,
+        VecZnxRshSub, VecZnxRshTmpBytes, VecZnxSub, VecZnxSubAssign, VmpApplyDft, VmpApplyDftTmpBytes, VmpApplyDftToDft,
+        VmpApplyDftToDftAdd, VmpApplyDftToDftAddTmpBytes, VmpApplyDftToDftTmpBytes, VmpPMatAlloc, VmpPMatPrepare,
+        VmpPMatPrepareTmpBytes,
     },
     layouts::{
         CnvDftAccTerm, CnvPVecLOwned, CnvPVecLToBackendMut, CnvPVecLToBackendRef, CnvPVecROwned, CnvPVecRToBackendMut,
@@ -45,12 +46,14 @@ use crate::{
         vec_znx_backend_mut, vec_znx_backend_ref,
     },
     oep::{
-        HalCnvImpl, HalScalarZnxCIImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxMonomialImpl, HalVmpImpl,
-        cnv_apply_dft_add_derived, cnv_apply_dft_add_tmp_bytes_derived, cnv_apply_dft_sum_derived,
+        HalCnvImpl, HalScalarZnxCIImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, HalVecZnxMonomialImpl,
+        HalVmpImpl, cnv_apply_dft_add_derived, cnv_apply_dft_add_tmp_bytes_derived, cnv_apply_dft_sum_derived,
         cnv_apply_dft_sum_tmp_bytes_derived, cnv_by_const_apply_add_derived, cnv_by_const_apply_add_tmp_bytes_derived,
         cnv_pairwise_apply_dft_derived, cnv_pairwise_apply_dft_tmp_bytes_derived, cnv_pvec_self_prepare_derived,
-        cnv_pvec_self_prepare_tmp_bytes_derived, vec_znx_idft_normalize_derived, vec_znx_idft_normalize_tmp_bytes_derived,
-        vmp_apply_dft_derived, vmp_apply_dft_to_dft_add_derived, vmp_apply_dft_to_dft_add_tmp_bytes_derived,
+        cnv_pvec_self_prepare_tmp_bytes_derived, vec_znx_automorphism_all_derived, vec_znx_big_normalize_all_derived,
+        vec_znx_idft_apply_all_derived, vec_znx_idft_normalize_all_derived, vec_znx_idft_normalize_derived,
+        vec_znx_idft_normalize_tmp_bytes_derived, vmp_apply_dft_derived, vmp_apply_dft_to_dft_add_derived,
+        vmp_apply_dft_to_dft_add_tmp_bytes_derived,
     },
     source::Source,
     test_suite::{
@@ -2095,6 +2098,200 @@ pub fn test_vec_znx_idft_normalize_derived<BE: TestBackend<Rg> + HalVecZnxDftImp
                 "vec_znx_idft_normalize: the witness of the default body is not the sum of the oracle (a_size {a_size} \
                  res_size {res_size} addend {with_addend} res_offset {res_offset})"
             );
+        }
+    }
+}
+
+/// The operations on every column against their single-column operation on each: automorphism, inverse transform,
+/// normalization of its big words, and the two fused with and without a body on column 0. Both the default bodies and
+/// the backend's own, on one to three columns, with results shorter and longer than the source, on destinations
+/// holding other values.
+pub fn test_all_columns_derived<BE: TestBackend<Rg> + HalVecZnxImpl<Rg> + HalVecZnxDftImpl<Rg> + HalVecZnxDftImpl, Rg: Ring>(
+    params: &TestParams,
+    module: &Module<BE>,
+) where
+    Module<BE>: ModuleN
+        + VecZnxAlloc<BE>
+        + VecZnxAutomorphism<BE, Rg>
+        + VecZnxDftAlloc<BE>
+        + VecZnxDftApply<BE, Rg>
+        + VecZnxIdftApply<BE, Rg>
+        + VecZnxIdftApplyTmpBytes
+        + VecZnxIdftNormalize<BE, Rg>
+        + VecZnxIdftNormalizeTmpBytes
+        + VecZnxBigAlloc<BE>
+        + VecZnxBigNormalize<BE, Rg>
+        + VecZnxBigNormalizeTmpBytes,
+{
+    let (n, base2k) = (params.n, params.base2k);
+    let mut source: Source = module.source([0u8; 32]);
+    let mut uniform = |cols: usize, size: usize| {
+        let mut a = module.vec_znx_alloc::<Rg>(n, cols, size);
+        module.vec_znx_fill_uniform_source_all(base2k, size * base2k, &mut a, &mut source);
+        a
+    };
+    for cols in 1..=3usize {
+        for (a_size, res_size) in [(3usize, 3usize), (4, 2), (2, 4)] {
+            let case = format!("{cols} columns, {a_size} to {res_size} limbs");
+            let a = uniform(cols, a_size);
+            let a_ref = vec_znx_backend_ref::<BE, Rg>(&a);
+            let garbage = uniform(cols, res_size);
+            let fresh = || upload_vec_znx::<BE, Rg>(&download_vec_znx::<BE, Rg>(&garbage));
+
+            let mut want = fresh();
+            for col in 0..cols {
+                module.vec_znx_automorphism(-5, &mut vec_znx_backend_mut::<BE, Rg>(&mut want), col, &a_ref, col);
+            }
+            let want = download_vec_znx::<BE, Rg>(&want);
+            for derived in [true, false] {
+                let mut have = fresh();
+                if derived {
+                    vec_znx_automorphism_all_derived::<BE, Rg>(module, -5, &mut vec_znx_backend_mut::<BE, Rg>(&mut have), &a_ref);
+                } else {
+                    module.vec_znx_automorphism_all(-5, &mut vec_znx_backend_mut::<BE, Rg>(&mut have), &a_ref);
+                }
+                assert_eq!(
+                    download_vec_znx::<BE, Rg>(&have),
+                    want,
+                    "vec_znx_automorphism_all, derived {derived}: {case}"
+                );
+            }
+
+            let transformed = || {
+                let mut dft = module.vec_znx_dft_alloc::<Rg>(n, cols, a_size);
+                for col in 0..cols {
+                    module.vec_znx_dft_apply(1, 0, &mut dft.to_backend_mut(), col, &a_ref, col);
+                }
+                dft
+            };
+            // The big words are compared through their normalization, at the size of the result.
+            let k = res_size * base2k;
+            let a_dft = transformed();
+            let mut scratch: PoisonedArena<BE> = poisoned_arena(
+                module
+                    .vec_znx_idft_apply_tmp_bytes()
+                    .max(module.vec_znx_big_normalize_tmp_bytes()),
+            );
+            for res_offset in [0i64, 7, -5] {
+                let mut big = module.vec_znx_big_alloc::<Rg>(n, cols, res_size);
+                let mut want = fresh();
+                for col in 0..cols {
+                    module.vec_znx_idft_apply(
+                        &mut big.to_backend_mut(),
+                        col,
+                        &a_dft.to_backend_ref(),
+                        col,
+                        &mut scratch.borrow(),
+                    );
+                    module.vec_znx_big_normalize(
+                        &mut vec_znx_backend_mut::<BE, Rg>(&mut want),
+                        base2k,
+                        k,
+                        res_offset,
+                        col,
+                        &big.to_backend_ref(),
+                        base2k,
+                        col,
+                        None,
+                        &mut scratch.borrow(),
+                    );
+                }
+                let want = download_vec_znx::<BE, Rg>(&want);
+                for derived in [true, false] {
+                    let mut big = module.vec_znx_big_alloc::<Rg>(n, cols, res_size);
+                    let mut have = fresh();
+                    let dft = a_dft.to_backend_ref();
+                    if derived {
+                        vec_znx_idft_apply_all_derived::<BE, Rg>(module, &mut big.to_backend_mut(), &dft, &mut scratch.borrow());
+                        vec_znx_big_normalize_all_derived::<BE, Rg>(
+                            module,
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
+                            base2k,
+                            k,
+                            res_offset,
+                            &big.to_backend_ref(),
+                            base2k,
+                            &mut scratch.borrow(),
+                        );
+                    } else {
+                        module.vec_znx_idft_apply_all(&mut big.to_backend_mut(), &dft, &mut scratch.borrow());
+                        module.vec_znx_big_normalize_all(
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
+                            base2k,
+                            k,
+                            res_offset,
+                            &big.to_backend_ref(),
+                            base2k,
+                            &mut scratch.borrow(),
+                        );
+                    }
+                    assert_eq!(
+                        download_vec_znx::<BE, Rg>(&have),
+                        want,
+                        "vec_znx_idft_apply_all then vec_znx_big_normalize_all, derived {derived}, offset {res_offset}: {case}"
+                    );
+                }
+            }
+
+            let body = uniform(2, a_size);
+            let body_ref = vec_znx_backend_ref::<BE, Rg>(&body);
+            let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_idft_normalize_tmp_bytes(res_size, a_size));
+            for (body, res_offset) in [(None, 0i64), (Some((&body_ref, 1)), 0), (Some((&body_ref, 0)), 7)] {
+                let mut want = fresh();
+                let mut want_dft = transformed();
+                for col in 0..cols {
+                    module.vec_znx_idft_normalize(
+                        &mut vec_znx_backend_mut::<BE, Rg>(&mut want),
+                        base2k,
+                        k,
+                        res_offset,
+                        col,
+                        &mut want_dft.to_backend_mut(),
+                        col,
+                        base2k,
+                        body.filter(|_| col == 0),
+                        None,
+                        &mut scratch.borrow(),
+                    );
+                }
+                let want = download_vec_znx::<BE, Rg>(&want);
+                for derived in [true, false] {
+                    let mut have = fresh();
+                    let mut dft = transformed();
+                    let mut dft = dft.to_backend_mut();
+                    let arena = &mut scratch.borrow();
+                    if derived {
+                        vec_znx_idft_normalize_all_derived::<BE, Rg>(
+                            module,
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
+                            base2k,
+                            k,
+                            res_offset,
+                            &mut dft,
+                            base2k,
+                            body,
+                            arena,
+                        );
+                    } else {
+                        module.vec_znx_idft_normalize_all(
+                            &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
+                            base2k,
+                            k,
+                            res_offset,
+                            &mut dft,
+                            base2k,
+                            body,
+                            arena,
+                        );
+                    }
+                    assert_eq!(
+                        download_vec_znx::<BE, Rg>(&have),
+                        want,
+                        "vec_znx_idft_normalize_all, derived {derived}, body {}, offset {res_offset}: {case}",
+                        body.is_some()
+                    );
+                }
+            }
         }
     }
 }

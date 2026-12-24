@@ -296,8 +296,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
     }
 
     // At rank 1 and the kernel's radices, the product runs the first inverse launch of its
-    // result and one launch the remaining ones of both columns; each column then takes the
-    // normalization, which hands over what a witness takes of its rounding.
+    // result, one launch the remaining ones of both columns, and one their normalization. With a
+    // witness each column takes its own normalization, which hands over what it takes of the rounding.
     fn gglwe_product_idft_normalize(
         module: &Module<Self>,
         res: &mut VecZnxBackendMut<'_, Self, R>,
@@ -311,7 +311,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         addends: &[Option<(&VecZnxDftBackendRef<'_, Self, R>, usize)>],
         body: Option<(&VecZnxBackendRef<'_, Self, R>, usize)>,
         a_base2k: usize,
-        mut witness: Option<&mut dyn GGLWEProductRoundings<Self, R>>,
+        witness: Option<&mut dyn GGLWEProductRoundings<Self, R>>,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         assert_gglwe_product_idft_normalize("gglwe_product_idft_normalize", res, res_dft, a, key, addends, body);
@@ -359,41 +359,31 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         }
         // The remaining inverse launches of both columns are one.
         crate::hal_impl::idft_tail(module, res_dft);
+        let Some(witness) = witness else {
+            crate::hal_impl::idft_normalize_all_after_inverse(
+                module, res, res_base2k, res_k, res_offset, res_dft, a_base2k, body,
+            );
+            return;
+        };
         for col in 0..res_dft.cols() {
             let body = if col == 0 { body } else { None };
-            match witness.as_deref_mut() {
-                None => crate::hal_impl::idft_normalize_after_tail(
-                    module,
-                    res,
-                    res_base2k,
-                    res_k,
-                    res_offset,
-                    col,
-                    res_dft,
-                    col,
-                    a_base2k,
-                    body,
-                    None,
-                    &mut scratch.borrow(),
-                ),
-                Some(witness) => witness.round(res, col, &mut |res, taken, arena| {
-                    let run = |scratch: &mut ScratchArena<'_, Self>| {
-                        crate::hal_impl::idft_normalize_after_tail(
-                            module, res, res_base2k, res_k, res_offset, col, res_dft, col, a_base2k, body, taken, scratch,
-                        )
-                    };
-                    match arena {
-                        Some(mut arena) => run(&mut arena),
-                        None => run(&mut scratch.borrow()),
-                    }
-                }),
-            }
+            witness.round(res, col, &mut |res, taken, arena| {
+                let run = |scratch: &mut ScratchArena<'_, Self>| {
+                    crate::hal_impl::idft_normalize_after_tail(
+                        module, res, res_base2k, res_k, res_offset, col, res_dft, col, a_base2k, body, taken, scratch,
+                    )
+                };
+                match arena {
+                    Some(mut arena) => run(&mut arena),
+                    None => run(&mut scratch.borrow()),
+                }
+            });
         }
     }
 
     // The sources of one key in launches of up to `MANY_SOURCES` that read the key once and run
     // the first inverse launch; each result then takes one launch for the remaining ones of both
-    // its columns, and each column the normalization.
+    // its columns, and one for their normalization.
     fn gglwe_products_idft_normalize(
         module: &Module<Self>,
         res: &mut [VecZnxBackendMut<'_, Self, R>],
@@ -468,22 +458,16 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                     // One launch per result, not one for the group: the results of four sources outgrow the L2,
                     // and after one launch over them all their normalizations read them back from DRAM.
                     crate::hal_impl::idft_tail(module, &mut res_dft[i]);
-                    for col in 0..res_dft[i].cols() {
-                        crate::hal_impl::idft_normalize_after_tail(
-                            module,
-                            &mut res[i],
-                            res_base2k,
-                            res_k,
-                            res_offset,
-                            col,
-                            &mut res_dft[i],
-                            col,
-                            a_base2k,
-                            if col == 0 { body[i] } else { None },
-                            None,
-                            &mut scratch.borrow(),
-                        );
-                    }
+                    crate::hal_impl::idft_normalize_all_after_inverse(
+                        module,
+                        &mut res[i],
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        &mut res_dft[i],
+                        a_base2k,
+                        body[i],
+                    );
                 }
             } else {
                 for i in start..end {

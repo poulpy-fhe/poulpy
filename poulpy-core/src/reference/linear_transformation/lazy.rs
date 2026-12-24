@@ -81,12 +81,8 @@ pub(super) fn glwe_idft_dft_into_big<BE, M, Rg: Ring>(
     BE: Backend,
     M: VecZnxIdftApply<BE, Rg>,
 {
-    let cols = res_big.cols();
-    assert_eq!(a.cols(), cols);
     assert_eq!(res_big.size(), a.size());
-    for col in 0..cols {
-        module.vec_znx_idft_apply(res_big, col, a, col, scratch);
-    }
+    module.vec_znx_idft_apply_all(res_big, a, scratch);
 }
 
 /// Final BIG → SMALL normalize with sub-limb offset. `cnv_offset_lo` is the
@@ -104,22 +100,16 @@ pub(super) fn glwe_normalize_big_into<BE, M, R, Rg: Ring>(
     M: VecZnxBigNormalize<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
 {
-    let cols = res.rank().as_usize() + 1;
     let res_base2k = res.base2k().as_usize();
     let res_k = res.k().as_usize();
     let mut res_ref = res.to_backend_mut();
-    for col in 0..cols {
-        module.vec_znx_big_normalize(
-            &mut res_ref.data,
-            res_base2k,
-            res_k,
-            cnv_offset_lo,
-            col,
-            a,
-            a_base2k,
-            col,
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_big_normalize_all(
+        &mut res_ref.data,
+        res_base2k,
+        res_k,
+        cnv_offset_lo,
+        a,
+        a_base2k,
+        &mut scratch.borrow(),
+    );
 }

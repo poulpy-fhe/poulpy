@@ -204,7 +204,7 @@ fn prepare<RT: GpuRuntime, R: Ring>(
 
 /// The read of a right operand through `sigma_{b_galois}`, at its own degree,
 /// `b_galois` being checked by `check_cnv_dft_term`.
-fn right_plan<RT: GpuRuntime, R: Ring>(
+pub(crate) fn right_plan<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     b: &CnvPVecRBackendRef<'_, NTT4x30Gpu<RT>, R>,
     b_galois: i64,
