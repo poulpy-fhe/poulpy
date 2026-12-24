@@ -1,13 +1,13 @@
-//! The step of a block-binary blind rotation: the accumulator by the keys of a block, each product by
-//! `X^a - 1`, summed.
+//! The step of block-binary blind rotations under one key: the accumulator of each by the keys of a block, each
+//! product by `X^a - 1`, summed.
 //!
-//! `res[d][j] = sum_i (X^a_i - 1) * sum_{r, c} acc[c][r] * K_i[r][c][d][j]`
+//! `res[b][d][j] = sum_i (X^a_{i,b} - 1) * sum_{r, c} acc[b][c][r] * K_i[r][c][d][j]`
 //!
-//! One thread per (prime, coefficient) loads the accumulator once, then takes the keys one after the
-//! other: it scales the accumulator by the value of `X^a_i - 1` at its own slot, and adds the products
-//! by the words of the key to one accumulator per result word. Slot `s` holds the value at
-//! `psi^(2 bitrev(s) + 1)`, so that of `X^a` is a power of `psi` the forward twiddles hold: no monomial
-//! is bound.
+//! One thread per (prime, coefficient) and rotation `b` loads the accumulator once, then takes the keys one after the
+//! other: it scales the accumulator by the value of `X^a_{i,b} - 1` at its own slot, and adds the products by the words
+//! of the key to one sum per result word. Slot `s` holds the value at `psi^(2 bitrev(s) + 1)`, so that of `X^a` is a
+//! power of `psi` the forward twiddles hold: no monomial is bound. The rotations of a launch read the same words of the
+//! keys, which the caches of the device hold.
 
 use cubecl::prelude::*;
 
@@ -30,8 +30,9 @@ const BLOCK_SUMS: usize = 8;
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Block {
     keys: u32,
-    /// Accumulator words a thread reads, one per limb and column.
-    lanes: u32,
+    /// Limbs and columns of an accumulator.
+    rows: u32,
+    cols_in: u32,
     cols: u32,
     /// Limbs of the result the launch writes.
     limbs: u32,
@@ -39,6 +40,16 @@ struct Block {
 }
 
 impl Block {
+    /// Words a thread reads of an accumulator, one per limb and column.
+    fn lanes(&self) -> u32 {
+        self.rows * self.cols_in
+    }
+
+    /// Words a thread writes of a result, one per limb and column.
+    fn words(&self) -> u32 {
+        self.cols * self.limbs
+    }
+
     /// Whether a sum is folded before its term `index`: every [`FOLD_TERMS`] terms after the first.
     fn fold_at(index: u32) -> bool {
         index != 0 && index.is_multiple_of(FOLD_TERMS)
@@ -110,6 +121,7 @@ fn block_product_kernel(
     res: &mut [u32],
     acc: &[u32],
     twiddles: &[u32],
+    powers: &[u32],
     k0: &[u32],
     k1: &[u32],
     k2: &[u32],
@@ -132,21 +144,17 @@ fn block_product_kernel(
     b5: u32,
     b6: u32,
     b7: u32,
-    // The power of `X` of each key, below `2n`.
-    e0: u32,
-    e1: u32,
-    e2: u32,
-    e3: u32,
-    e4: u32,
-    e5: u32,
-    e6: u32,
-    e7: u32,
+    // The powers of `X`, below `2n`: `batch` per key, one for each rotation.
+    powers_base: u32,
+    batch: u32,
     #[comptime] c: Consts,
     #[comptime] t: Block,
 ) {
     let log_block = log_n + 2u32;
-    let word = ABSOLUTE_POS as u32;
-    if word < (1u32 << log_block) {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < (batch << log_block) {
+        let rotation = pos >> log_block;
+        let word = pos - (rotation << log_block);
         let plane = word >> log_n;
         let slot = word - (plane << log_n);
         let q = sel4(plane, c.q);
@@ -161,24 +169,29 @@ fn block_product_kernel(
 
         let mut xs = Sequence::<u32>::new();
         #[unroll]
-        for lane in 0..t.lanes {
-            xs.push(acc[(acc_base + (lane << log_block) + word) as usize]);
+        for row in 0..t.rows {
+            #[unroll]
+            for col in 0..t.cols_in {
+                let block = (row * batch + rotation) * comptime!(t.cols_in) + col;
+                xs.push(acc[(acc_base + (block << log_block) + word) as usize]);
+            }
         }
         let mut sums = Sequence::<RuntimeCell<u64>>::new();
         #[unroll]
-        for _ in 0..comptime!(t.cols * t.limbs) {
+        for _ in 0..comptime!(t.words()) {
             sums.push(RuntimeCell::<u64>::new(0u64));
         }
 
         #[unroll]
         for i in 0..t.keys {
             // `X^e` is `psi^(e * point)`, and `psi^n = -1`.
-            let exponent = (pick8(e0, e1, e2, e3, e4, e5, e6, e7, i) * point) & (2u32 * n - 1u32);
+            let e = powers[(powers_base + i * batch + rotation) as usize];
+            let exponent = (e * point) & (2u32 * n - 1u32);
             let power = exponent & (n - 1u32);
             let w = twiddles[((plane << log_n) + (power.reverse_bits() >> up)) as usize];
             let base = pick8(b0, b1, b2, b3, b4, b5, b6, b7, i) + word;
             #[unroll]
-            for lane in 0..t.lanes {
+            for lane in 0..comptime!(t.lanes()) {
                 let x = *xs.index(comptime!(lane as usize));
                 let y = mul_lazy(x, w, q, nq);
                 // `(X^e - 1) x`: `y` or `2q - y`, at most `2q`, plus `q - x`.
@@ -186,11 +199,11 @@ fn block_product_kernel(
                 let s = min(s, s - q2);
                 let s = min(s, s - q);
                 #[unroll]
-                for j in 0..comptime!(t.cols * t.limbs) {
+                for j in 0..comptime!(t.words()) {
                     let cell = sums.index(comptime!(j as usize));
                     let key = key_word(k0, k1, k2, k3, k4, k5, k6, k7, base + lane * entry + (j << log_block), i);
                     let mut sum = cell.read();
-                    if comptime!(Block::fold_at(i * t.lanes + lane)) {
+                    if comptime!(Block::fold_at(i * t.lanes() + lane)) {
                         sum = fold64(sum, r);
                     }
                     cell.store(sum + u64::cast_from(s) * u64::cast_from(key));
@@ -199,35 +212,50 @@ fn block_product_kernel(
         }
 
         #[unroll]
-        for j in 0..comptime!(t.cols * t.limbs) {
-            let index = (res_base + (j << log_block) + word) as usize;
-            let mut x = barrett60(fold64(sums.index(comptime!(j as usize)).read(), r), q, mu);
-            if comptime!(t.accumulate) {
-                let sum = x + res[index];
-                x = min(sum, sum - q);
+        for limb in 0..t.limbs {
+            #[unroll]
+            for col in 0..t.cols {
+                let block = (limb * batch + rotation) * comptime!(t.cols) + col;
+                let index = (res_base + (block << log_block) + word) as usize;
+                let cell = sums.index(comptime!((limb * t.cols + col) as usize));
+                let mut x = barrett60(fold64(cell.read(), r), q, mu);
+                if comptime!(t.accumulate) {
+                    let sum = x + res[index];
+                    x = min(sum, sum - q);
+                }
+                res[index] = x;
             }
-            res[index] = x;
         }
     }
 }
 
-/// `res = sum_i (X^powers[i] - 1) * (acc * keys[i])` over every column and limb of the keys, which share one shape:
-/// row `r` of a key multiplies limb `r` of `acc`. `res` and `acc` are column 0 of dense vectors of the output and input
-/// columns of the keys, `acc` of at most as many limbs as the keys have rows, over the standard ring. The powers are
-/// below `2n`. `res` overlaps no operand.
+/// The powers of `X` of a batch of rotations, below `2n`: those of key `i` are the `batch` words from
+/// `base + i * batch` of `binding`.
+pub(crate) struct Powers {
+    pub(crate) binding: Binding,
+    pub(crate) base: u32,
+    pub(crate) batch: usize,
+}
+
+/// `res[b] = sum_i (X^powers[i][b] - 1) * (acc[b] * keys[i])` for every rotation `b` of the batch, over every column and
+/// limb of the keys, which share one shape: row `r` of a key multiplies limb `r` of `acc[b]`. `res` and `acc` are column
+/// 0 of dense vectors of the output and input columns of the keys, once per rotation, `acc` of at most as many limbs as
+/// the keys have rows, over the standard ring. `res` overlaps no operand.
 pub(crate) fn block_product<RT: GpuRuntime>(
     tables: RingTables<'_, RT>,
     res: &DftColumn,
     acc: &DftColumn,
     keys: &[Pmat],
-    powers: &[usize],
+    powers: &Powers,
 ) {
     let first = keys.first().expect("a block has a key");
-    let (n, size, cols) = (first.n, first.size, first.cols_out);
+    let (n, size, cols, batch) = (first.n, first.size, first.cols_out, powers.batch);
     let block = 4 * n;
     assert!(!tables.invariant(), "a blind rotation is over the standard ring");
-    assert!(keys.len() == powers.len(), "a block takes one power per key");
-    assert!(powers.iter().all(|&power| power < 2 * n), "powers of X are below 2n");
+    assert!(
+        (powers.base as usize + keys.len() * batch) * 4 <= powers.binding.offset + powers.binding.len,
+        "a block takes one power per key and rotation"
+    );
     assert!(
         keys.iter()
             .all(|key| (key.n, key.rows, key.cols_in, key.cols_out, key.size) == (n, first.rows, first.cols_in, cols, size)),
@@ -235,14 +263,14 @@ pub(crate) fn block_product<RT: GpuRuntime>(
     );
     assert!(res.n == n && acc.n == n, "block product between different degrees");
     assert!(
-        acc.stride as usize == first.cols_in * block && acc.size <= first.rows,
-        "block product: the accumulator differs from the input of the keys"
+        acc.stride as usize == batch * first.cols_in * block && acc.size <= first.rows,
+        "block product: the accumulators differ from the input of the keys"
     );
     assert!(
-        res.stride as usize == cols * block && res.size == size,
-        "block product: the result differs from the output of the keys"
+        res.stride as usize == batch * cols * block && res.size == size,
+        "block product: the results differ from the output of the keys"
     );
-    assert!(acc.size > 0 && size > 0, "block product of empty operands");
+    assert!(acc.size > 0 && size > 0 && batch > 0, "block product of empty operands");
     let narrow = |value: usize| u32::try_from(value).expect("block product beyond the 32-bit word range");
     for key in keys {
         narrow(key.base as usize + key.blocks().size * block);
@@ -251,27 +279,27 @@ pub(crate) fn block_product<RT: GpuRuntime>(
     let twiddles = table.twiddles.view().binding().expect("transform tables hold storage");
     let lanes = acc.size * first.cols_in;
     let run = (BLOCK_SUMS / cols).max(1);
-    for (group, (keys, powers)) in keys.chunks(BLOCK_KEYS).zip(powers.chunks(BLOCK_KEYS)).enumerate() {
+    for (group, keys) in keys.chunks(BLOCK_KEYS).enumerate() {
         for limb in (0..size).step_by(run) {
             let shape = Block {
                 keys: narrow(keys.len()),
-                lanes: narrow(lanes),
+                rows: narrow(acc.size),
+                cols_in: narrow(first.cols_in),
                 cols: narrow(cols),
                 limbs: narrow(run.min(size - limb)),
                 accumulate: group > 0,
             };
-            let words = cols * shape.limbs as usize;
-            let start = narrow(limb * cols * block);
+            let words = shape.words() as usize;
             // Keys past the last repeat it: the kernel does not read them.
             let key = |i: usize| -> &Binding { &keys[i.min(keys.len() - 1)].binding };
-            let base = |i: usize| keys.get(i).map_or(0, |key| key.base + start);
-            let power = |i: usize| powers.get(i).map_or(0, |&power| power as u32);
+            let base = |i: usize| keys.get(i).map_or(0, |key| key.base + narrow(limb * cols * block));
             launch!(
-                RT, Label::VmpBlockProduct, block * 4 * (lanes + keys.len() * (lanes * words + 1) + words * (1 + shape.accumulate as usize)), block_product_kernel, (block, RT::GROUP, RT::GROUP);
+                RT, Label::VmpBlockProduct, batch * block * 4 * (lanes + keys.len() * (lanes * words + 2) + words * (1 + shape.accumulate as usize)), block_product_kernel, (batch * block, RT::GROUP, RT::GROUP);
                 [
                     res.binding => u32,
                     acc.binding => u32,
                     twiddles => u32,
+                    powers.binding => u32,
                     key(0) => u32,
                     key(1) => u32,
                     key(2) => u32,
@@ -284,7 +312,7 @@ pub(crate) fn block_product<RT: GpuRuntime>(
                 [
                     n.ilog2(),
                     narrow(size * cols * block),
-                    res.base + start,
+                    res.base + narrow(limb * batch * cols * block),
                     acc.base,
                     base(0),
                     base(1),
@@ -294,14 +322,8 @@ pub(crate) fn block_product<RT: GpuRuntime>(
                     base(5),
                     base(6),
                     base(7),
-                    power(0),
-                    power(1),
-                    power(2),
-                    power(3),
-                    power(4),
-                    power(5),
-                    power(6),
-                    power(7),
+                    powers.base + narrow(group * BLOCK_KEYS * batch),
+                    narrow(batch),
                 ];
                 [Consts::get(), shape]
             );

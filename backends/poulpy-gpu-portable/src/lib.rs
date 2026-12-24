@@ -35,7 +35,8 @@
 //! For sums of products by constants, the kernel rotates and adds the terms as
 //! it normalizes each column. Long columns take multiple launches.
 //! A blind rotation under a block-binary key multiplies the accumulator by the
-//! keys of a block, and by their monomials, in one launch.
+//! keys of a block, and by their monomials, in one launch. The preparation of
+//! an integer shares these launches between up to 32 bits.
 //!
 //! # Tuning
 //!

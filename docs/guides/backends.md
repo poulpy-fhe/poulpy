@@ -104,7 +104,7 @@ The gadget product adds, rotates and accumulates as it stores, or runs the first
 For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
 `glwe_mul_monomial_sum` multiplies a ciphertext by a sum of up to eight monomials.
 For up to four terms, the same kernel can apply the rotations as it normalizes the sum.
-A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host, so `Replay` cannot record it.
+A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host, so `Replay` cannot record it. The preparation of an integer under such a key rotates up to 32 bits in the launches of one rotation, and its scratch holds the accumulators of 32 bits whatever the integer. The other steps run bit after bit.
 
 A sequence of calls that is repeated on the same buffers (a bootstrap, say) can be recorded once and replayed as one CubeCL graph:
 
