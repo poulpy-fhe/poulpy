@@ -16,11 +16,12 @@
 //! - `enable-blas`: the `poulpy-blas` reference compositions on every backend type, on both rings.
 //! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type, the encoding computed by
 //!   the kernels of `poulpy-cpu-portable`, staged through the host.
+//! - `enable-bin-fhe`: the `poulpy-bin-fhe` families on every backend type.
 //!
 //! # Fused steps
 //!
 //! Scheme operations are the reference bodies of `poulpy-core`,
-//! `poulpy-ckks` and `poulpy-gbfv`. With `enable-core`, the backend implements
+//! `poulpy-ckks`, `poulpy-gbfv` and `poulpy-bin-fhe`. With `enable-core`, the backend implements
 //! their step hooks with fused launches. The gadget product adds, rotates
 //! and accumulates as it stores, or runs the first launch of its inverse
 //! transform. Products of several sources against one key share a launch
@@ -33,6 +34,8 @@
 //! applies its rotation.
 //! For sums of products by constants, the kernel rotates and adds the terms as
 //! it normalizes each column. Long columns take multiple launches.
+//! A blind rotation under a block-binary key multiplies the accumulator by the
+//! keys of a block, and by their monomials, in one launch.
 //!
 //! # Tuning
 //!
@@ -40,6 +43,8 @@
 //! kernels the device decides: [`GpuHandle::set_convolution_capacity_step`].
 
 mod backend;
+#[cfg(feature = "enable-bin-fhe")]
+mod bin_fhe_impl;
 #[cfg(feature = "enable-blas")]
 mod blas_impl;
 #[cfg(feature = "enable-ckks")]

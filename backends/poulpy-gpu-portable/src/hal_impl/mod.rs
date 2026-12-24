@@ -22,6 +22,8 @@ pub(crate) use operand::column_mut;
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use operand::column_ref;
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) use operand::{all_blocks, pmat};
 #[cfg(feature = "enable-core")]
 pub(crate) use operand::{all_dft_blocks, cnv_left_column, cnv_right_column, dft_column_mut};
 #[cfg(feature = "enable-core")]
