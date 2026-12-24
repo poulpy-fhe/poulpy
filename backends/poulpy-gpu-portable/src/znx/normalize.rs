@@ -9,7 +9,8 @@
 //! as a stream of bits (carrying across unnormalized limbs), the bits below
 //! the output precision are dropped with one rounding bit and a sticky bit,
 //! rounding ties to even, and the output digits are emitted from the least
-//! significant one, each centered by the carry of the previous.
+//! significant one, each centered by the carry of the previous. A launch over
+//! `i64` limbs can serve several columns of one layout.
 //!
 //! A normalization that hands over the carry of its rounding follows the same
 //! stream: the bits below the precision are read as the
@@ -23,7 +24,7 @@
 use cubecl::prelude::*;
 use poulpy_hal::{layouts::rounding_remainder_size, wipe_bytes};
 
-use super::{Column, products::const_term};
+use super::{Column, Columns, products::const_term};
 use crate::{
     module::GpuHandle,
     ntt4x30::{Consts, DftColumn, RingTables, crt_at, crt_pair_at},
@@ -40,7 +41,7 @@ const STATE_WORDS: usize = 4 + 2 * 8;
 /// `(lo, hi) >> a_base2k` for the 128-bit two's complement value `(lo, hi)`,
 /// with `ab = a_base2k` and `ab_up = 64 - a_base2k`.
 #[cube]
-fn shift_right(lo: u64, hi: u64, ab: u64, ab_up: u64) -> (u64, u64) {
+pub(crate) fn shift_right(lo: u64, hi: u64, ab: u64, ab_up: u64) -> (u64, u64) {
     let sign = 0u64 - (hi >> 63u64);
     ((lo >> ab) | (hi << ab_up), (hi >> ab) | (sign << ab_up))
 }
@@ -136,7 +137,7 @@ fn round_up(result: u64, rounding: u64, sticky: u64, zeroes: u32) -> u64 {
 /// The limb of a remainder of bits `value`, at most `2^ab`, centered, and the carry into the next, with
 /// `half = 2^(ab - 1)`.
 #[cube]
-fn center(value: u64, ab: u64, half: u64) -> (u64, u64) {
+pub(crate) fn center(value: u64, ab: u64, half: u64) -> (u64, u64) {
     let carry = (value + half) >> ab;
     (value - (carry << ab), carry)
 }
@@ -176,6 +177,10 @@ fn normalize_kernel(
     n: u32,
     // `n`, or `n / 2 + 1` reading residues over the conjugate-invariant ring.
     units: u32,
+    // The columns the launch serves, and the words from each to the next in `res` and `a`.
+    cols: u32,
+    res_step: u32,
+    a_step: u32,
     res_base: u32,
     res_stride: u32,
     res_size: u32,
@@ -256,9 +261,13 @@ fn normalize_kernel(
 ) {
     // A unit then also streams the reflection `j = n - i` (the `_j` values) in lockstep with `i`.
     let pair = comptime!(residues && invariant);
-    let i = ABSOLUTE_POS as u32;
-    if i < units {
+    let unit = ABSOLUTE_POS as u32;
+    if unit < units * cols {
+        let col = unit / units;
+        let i = unit - col * units;
         let j = (n - i) & (n - 1u32);
+        let res_base = res_base + col * res_step;
+        let a_base = a_base + col * a_step;
         // Every value is two's complement in unsigned registers, with the
         // arithmetic shifts and sign extensions written out: the runtimes do
         // not agree on signed 64-bit shifts.
@@ -315,7 +324,7 @@ fn normalize_kernel(
         let mut rem_carry_j = 0u64;
         let mut top = 0u64;
         let mut top_j = 0u64;
-        let at = i as usize * STATE_WORDS;
+        let at = unit as usize * STATE_WORDS;
         if comptime!(split) {
             if pass != 0u64 {
                 left = state[at] as u32;
@@ -822,6 +831,21 @@ enum Source<'a, RT: GpuRuntime> {
     },
 }
 
+/// The columns one launch serves, and the words from each to the next in its destination and its source.
+struct Batch {
+    cols: usize,
+    res_step: u32,
+    a_step: u32,
+}
+
+impl Batch {
+    const ONE: Self = Self {
+        cols: 1,
+        res_step: 0,
+        a_step: 0,
+    };
+}
+
 /// The columns a normalization writes the carry of its rounding into, as `vec_znx_big_normalize` defines
 /// it: the quotient on every limb of its column, the remainder on the limbs of its own.
 #[derive(Clone, Copy)]
@@ -873,7 +897,37 @@ pub(crate) fn normalize<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: 
     if a.words == 2 && (res_base2k > KERNEL_RADIX || a_base2k > KERNEL_RADIX) {
         return normalize_big_on_host::<RT>(res, res_base2k, res_k, offset, a, a_base2k, None);
     }
-    launch::<RT>(res, res_base2k, res_k, offset, Source::Limbs(a), a_base2k, None);
+    launch::<RT>(res, res_base2k, res_k, offset, Source::Limbs(a), a_base2k, None, Batch::ONE);
+}
+
+/// [`normalize`] of every column of the `i64` source `a` into the same column of `res`, in one launch.
+#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
+pub(crate) fn normalize_columns<RT: GpuRuntime>(
+    res: &Columns,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    a: &Columns,
+    a_base2k: usize,
+) {
+    assert!(res.first.n == a.first.n, "normalization between different degrees");
+    assert!(res.count == a.count, "normalization between different column counts");
+    assert!(a.first.words == 1, "columns are normalized together from `i64` limbs");
+    let batch = Batch {
+        cols: res.count,
+        res_step: res.step,
+        a_step: a.step,
+    };
+    launch::<RT>(
+        &res.first,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Limbs(&a.first),
+        a_base2k,
+        None,
+        batch,
+    );
 }
 
 /// [`normalize`] of an `i128` source, which also writes what `taken` names in the same walk: the carry of its
@@ -901,7 +955,16 @@ pub(crate) fn normalize_taking<RT: GpuRuntime>(
             }
         };
     }
-    launch::<RT>(res, res_base2k, res_k, offset, Source::Limbs(a), a_base2k, Some(taken));
+    launch::<RT>(
+        res,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Limbs(a),
+        a_base2k,
+        Some(taken),
+        Batch::ONE,
+    );
 }
 
 /// Widest radix the kernel handles: it keeps its bit stream and its digits
@@ -1022,7 +1085,16 @@ pub(crate) fn normalize_products<RT: GpuRuntime>(
             "constant products take one-word operands of the destination degree and constants of one degree"
         );
     }
-    launch::<RT>(res, res_base2k, res_k, 0, Source::Products { terms, size }, a_base2k, None);
+    launch::<RT>(
+        res,
+        res_base2k,
+        res_k,
+        0,
+        Source::Products { terms, size },
+        a_base2k,
+        None,
+        Batch::ONE,
+    );
 }
 
 /// Normalizes every limb of `res` from `dft + addend`, `dft` holding the
@@ -1057,9 +1129,11 @@ pub(crate) fn normalize_residues<RT: GpuRuntime>(
         Source::Residues { dft, addend, tables },
         a_base2k,
         taken,
+        Batch::ONE,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn launch<RT: GpuRuntime>(
     res: &Column,
     res_base2k: usize,
@@ -1068,6 +1142,7 @@ fn launch<RT: GpuRuntime>(
     source: Source<'_, RT>,
     a_base2k: usize,
     taken: Option<Taken<'_>>,
+    batch: Batch,
 ) {
     let (carry, sum) = match taken {
         Some(Taken::Carry(carry)) => (Some(carry), None),
@@ -1163,6 +1238,7 @@ fn launch<RT: GpuRuntime>(
     };
     // `invariant` holds for residues only, where the kernel pairs each coefficient with its reflection.
     let units = if invariant { res.n / 2 + 1 } else { res.n };
+    let threads = units * batch.cols;
     // What a carry adds to the launch: its columns, which a launch without one binds to the destination, the
     // first limb of the source that weighs less than one, and the limbs of the remainder.
     let quotient = carry.map_or(sum.unwrap_or(res), |carry| carry.quotient);
@@ -1207,10 +1283,10 @@ fn launch<RT: GpuRuntime>(
     }
     tail = tail.max((r_size as u64).saturating_sub(lead));
     let passes = walk + tail.div_ceil(LIMBS_PER_LAUNCH).saturating_sub(1);
-    let bytes = res.n * (res.size * 8 + source_bytes + carry_bytes);
+    let bytes = batch.cols * res.n * (res.size * 8 + source_bytes + carry_bytes);
     let issue = |state: &Binding, pass: u64, start: u64, end: u64, drop: u64| {
         launch!(
-            RT, label, if pass == 0 { bytes } else { 2 * units * STATE_WORDS * size_of::<u64>() }, normalize_kernel, (units, RT::GROUP, RT::GROUP);
+            RT, label, if pass == 0 { bytes } else { 2 * threads * STATE_WORDS * size_of::<u64>() }, normalize_kernel, (threads, RT::GROUP, RT::GROUP);
             [
                 res.binding => u64,
                 a.binding => u64,
@@ -1237,6 +1313,9 @@ fn launch<RT: GpuRuntime>(
                 if pass + 1 >= walk { LIMBS_PER_LAUNCH as u32 } else { 0u32 },
                 res.n as u32,
                 units as u32,
+                batch.cols as u32,
+                batch.res_step,
+                batch.a_step,
                 res.base,
                 res.stride,
                 res.size as u32,
@@ -1300,7 +1379,7 @@ fn launch<RT: GpuRuntime>(
         // The unsplit kernel never reads state, so this alias costs no binding.
         return issue(&res.binding, 0, 0, fields, drop);
     }
-    let words = units.checked_mul(STATE_WORDS).expect("normalization state size overflow");
+    let words = threads.checked_mul(STATE_WORDS).expect("normalization state size overflow");
     assert!(u32::try_from(words).is_ok(), "normalization state exceeds device word range");
     GpuHandle::<RT>::with_device_temp(words * size_of::<u64>(), |temp| {
         let state = temp.view().binding().expect("temporary holds storage");

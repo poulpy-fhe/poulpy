@@ -1,7 +1,10 @@
 use crate::CKKSResult as Result;
 use crate::shaping::ShapingProfile;
 
-use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef};
+use poulpy_hal::{
+    api::{VecZnxAdd, VecZnxNormalize, VecZnxNormalizeTmpBytes},
+    layouts::{Backend, Module, Ring, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef},
+};
 
 use crate::{CKKSCtBounds, GLWEToBackendMut, GLWEToBackendRef, SetCKKSInfos};
 
@@ -28,11 +31,16 @@ pub unsafe trait CKKSRoundImpl<Rg: Ring = Standard>: Backend {
         A: GLWEToBackendRef<Self, Rg> + CKKSCtBounds;
 }
 
-/// Backend correction used internally by shaped precision reduction.
+/// Backend steps used internally by shaped precision reduction.
 ///
 /// # Safety
 ///
-/// For `U = profile.coefficients()` and `g = U(Y)`, write
+/// [`Self::ckks_shaped_round`] writes what
+/// [`shaped_round_reference`](crate::reference::round::shaped_round_reference) writes, bit for bit, in every limb of
+/// every column of `res`. It leaves `a` unchanged and takes no more scratch than
+/// [`Self::ckks_shaped_round_tmp_bytes`] reports.
+///
+/// [`Self::ckks_shaped_round_correction`]: for `U = profile.coefficients()` and `g = U(Y)`, write
 /// `h = centered(U^-1 * low mod 2^lambda)` to `h`, `(low - g*h) / 2^lambda`
 /// to limb zero of `carry`, and `-low` to limb one. Products are in the ring
 /// `Rg` of the profile's type: negacyclic of degree `N` with `Y = X^(N/(2R))` on the
@@ -55,6 +63,37 @@ pub unsafe trait CKKSShapedRoundingImpl<Rg: Ring = Standard>: Backend {
         profile: &ShapingProfile<Rg>,
         lambda: usize,
     );
+
+    /// Scratch of [`Self::ckks_shaped_round`] over `cols` columns of degree `n`, `size` being the larger limb count of
+    /// its two operands.
+    fn ckks_shaped_round_tmp_bytes(module: &Module<Self>, n: usize, cols: usize, size: usize) -> usize
+    where
+        Module<Self>: VecZnxNormalizeTmpBytes,
+    {
+        let _ = cols;
+        crate::reference::round::shaped_round_tmp_bytes_reference::<Self, Rg>(module, n, size)
+    }
+
+    /// Rounds every column of `a`, at radix `a_base2k`, into `res`, at radix `res_base2k` and precision `res_k`, with
+    /// the shaping correction of `profile` at depth `lambda`. The caller provides
+    /// `0 < lambda <= profile.max_pass_bits()`, `res_k + lambda` within the limbs of `a`, and operands of as many
+    /// columns and of one degree, a multiple of `profile.period()`.
+    #[allow(clippy::too_many_arguments)]
+    fn ckks_shaped_round(
+        module: &Module<Self>,
+        res: &mut VecZnxBackendMut<'_, Self, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        a: &VecZnxBackendRef<'_, Self, Rg>,
+        a_base2k: usize,
+        profile: &ShapingProfile<Rg>,
+        lambda: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        Module<Self>: VecZnxNormalize<Self, Rg> + VecZnxAdd<Self, Rg>,
+    {
+        crate::reference::round::shaped_round_reference(module, res, res_base2k, res_k, a, a_base2k, profile, lambda, scratch)
+    }
 }
 
 /// A shaping correction whose centered preimage and exact product can be observed before scratch reuse.

@@ -169,6 +169,8 @@ labels! {
     ShapingPreimage => "ckks.shaping_preimage",
     #[cfg(feature = "enable-ckks")]
     ShapingCorrection => "ckks.shaping_correction",
+    #[cfg(feature = "enable-ckks")]
+    ShapingSum => "ckks.shaping_sum",
     GadgetDecompose => "znx.gadget_decompose",
     NormalizeProducts => "normalize.products",
     VmpDigitProduct => "vmp.digit_product",
