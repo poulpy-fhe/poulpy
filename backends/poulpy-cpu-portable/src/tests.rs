@@ -1128,6 +1128,7 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
+        glwe_mul_sparse_plain => poulpy_core::test_suite::parity::test_glwe_mul_sparse_plain_parity,
     }
 }
 
@@ -1175,6 +1176,7 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
+        glwe_mul_sparse_plain => poulpy_core::test_suite::parity::test_glwe_mul_sparse_plain_parity,
     }
 }
 
@@ -1872,6 +1874,7 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
+        glwe_mul_sparse_plain => poulpy_core::test_suite::parity::test_glwe_mul_sparse_plain_parity,
     }
 }
 
@@ -1921,6 +1924,7 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
+        glwe_mul_sparse_plain => poulpy_core::test_suite::parity::test_glwe_mul_sparse_plain_parity,
     }
 }
 

@@ -4,7 +4,7 @@
 
 use poulpy_hal::{
     api::{
-        ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxDftAlloc, VecZnxDftApply, VecZnxGadgetDecompose,
+        ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphism, VecZnxDftAlloc, VecZnxDftApply, VecZnxGadgetDecompose,
         VecZnxGadgetDecomposeTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
     },
     layouts::{
@@ -205,6 +205,152 @@ where
                     body_col.map(|col| (&body, col)),
                     base2k,
                     None,
+                    &mut poisoned_scratch::<BE>(scratch).borrow(),
+                )
+            },
+        );
+    }
+}
+
+/// `gglwe_product_idft_normalize_automorphism` refuses an even power, a destination of too few columns, a precision past
+/// its limbs, a body out of range and a scratch below its query, before writing `res`.
+pub fn test_gglwe_product_idft_normalize_automorphism_rejects_invalid_operands<BE, Rg: Ring>(
+    params: &TestParams,
+    module: &Module<BE>,
+) where
+    BE: Backend + GGLWEProductDigitsStridedImpl<Rg>,
+    Module<BE>: GGLWEPreparedFactory<BE, Rg> + VecZnxDftAlloc<BE> + VecZnxAutomorphism<BE, Rg>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    const OP: &str = "gglwe_product_idft_normalize_automorphism";
+    let (n, base2k) = (module.n(), params.base2k);
+    let key = key(module, base2k, 1, 0);
+    let size = key.size();
+    let wide = BE::gglwe_product_idft_normalize_automorphism_tmp_bytes(module, 2, size, 2, &key);
+    let a = module.vec_znx_dft_alloc(n, 1, 2);
+    let body = module.vec_znx_alloc(n, 1, 2);
+    let body = VecZnxToBackendRef::<BE, Rg>::to_backend_ref(&body);
+    // (message, power, columns and precision in limbs of the destination, column of the body, scratch)
+    let cases = [
+        (format!("{OP}: p must be odd"), 4, (2, 2), None, Some(0)),
+        (
+            format!("{OP}: the destination differs from the product in degree or columns"),
+            5,
+            (1, 2),
+            None,
+            Some(0),
+        ),
+        (
+            "normalize: precision exceeds the destination".to_string(),
+            5,
+            (2, 3),
+            None,
+            Some(wide),
+        ),
+        (
+            format!("{OP}: a body of another degree or column"),
+            5,
+            (2, 2),
+            Some(1),
+            Some(0),
+        ),
+        (format!("{OP}: scratch below its query"), 5, (2, 2), None, wide.checked_sub(1)),
+    ];
+    for (message, p, (cols, limbs), body_col, scratch) in cases {
+        // A query of zero bytes has no scratch to refuse.
+        let Some(scratch) = scratch else { continue };
+        let mut state = (
+            vec![module.vec_znx_alloc(n, cols, 2)],
+            vec![module.vec_znx_dft_alloc(n, 2, size)],
+        );
+        assert_refusal(
+            &message,
+            &mut state,
+            |(res, _)| coefficient_bytes::<BE, Rg>(res),
+            |(res, res_dft)| {
+                BE::gglwe_product_idft_normalize_automorphism(
+                    module,
+                    p,
+                    &mut vec_znx_backend_mut::<BE, Rg>(&mut res[0]),
+                    base2k,
+                    limbs * base2k,
+                    &mut res_dft[0].to_backend_mut(),
+                    &a.to_backend_ref(),
+                    &key.to_backend_ref(),
+                    body_col.map(|col| (&body, col)),
+                    base2k,
+                    &mut poisoned_scratch::<BE>(scratch).borrow(),
+                )
+            },
+        );
+    }
+}
+
+/// `gglwe_gadget_operands_from_dft` refuses items of different lengths, a source radix other than the key's, a later
+/// operand of other columns than its source's mask or narrower than its digits, and a scratch below its query, before
+/// writing an operand or a source.
+pub fn test_gglwe_gadget_operands_from_dft_rejects_invalid_items<BE, Rg: Ring>(params: &TestParams, module: &Module<BE>)
+where
+    BE: Backend + GGLWEProductDigitsStridedImpl<Rg>,
+    Module<BE>: GGLWEPreparedFactory<BE, Rg>
+        + VecZnxDftAlloc<BE>
+        + VecZnxDftApply<BE, Rg>
+        + VecZnxIdftNormalize<BE, Rg>
+        + VecZnxIdftNormalizeTmpBytes
+        + VecZnxGadgetDecompose<BE, Rg>
+        + VecZnxGadgetDecomposeTmpBytes,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    const OP: &str = "gglwe_gadget_operands_from_dft";
+    let (n, base2k) = (module.n(), params.base2k);
+    let key = key(module, base2k, 1, 0);
+    let wide = BE::gglwe_gadget_operands_from_dft_tmp_bytes(module, 2, 2, 2, &key);
+    // (message, operands, columns and limbs of the last one, source radix, scratch)
+    let cases = [
+        (format!("{OP}: items of different lengths"), 1, (1, 2), base2k, Some(0)),
+        (
+            format!("{OP}: the sources' base2k differs from the key's"),
+            2,
+            (1, 2),
+            base2k + 1,
+            Some(0),
+        ),
+        (
+            format!("{OP}: an operand differs from its source in degree or columns"),
+            2,
+            (2, 2),
+            base2k,
+            Some(0),
+        ),
+        (format!("{OP}: operand narrower than the digits"), 2, (1, 1), base2k, Some(0)),
+        (
+            format!("{OP}: scratch below its query"),
+            2,
+            (1, 2),
+            base2k,
+            wide.checked_sub(1),
+        ),
+    ];
+    for (message, count, (cols, limbs), source_base2k, scratch) in cases {
+        let Some(scratch) = scratch else { continue };
+        let mut operands: Vec<Dft<BE, Rg>> = (1..count).map(|_| module.vec_znx_dft_alloc(n, 1, 2)).collect();
+        operands.push(module.vec_znx_dft_alloc(n, cols, limbs));
+        let sources: Vec<Dft<BE, Rg>> = (0..2).map(|_| module.vec_znx_dft_alloc(n, 2, 2)).collect();
+        let mut state = (operands, sources);
+        assert_refusal(
+            &message,
+            &mut state,
+            |(res, sources)| (dft_bytes::<BE, Rg>(res), dft_bytes::<BE, Rg>(sources)),
+            |(res, sources)| {
+                let mut res: Vec<_> = res.iter_mut().map(|res| res.to_backend_mut()).collect();
+                let mut sources: Vec<_> = sources.iter_mut().map(|source| source.to_backend_mut()).collect();
+                BE::gglwe_gadget_operands_from_dft(
+                    module,
+                    &mut res,
+                    &mut sources,
+                    source_base2k,
+                    &key,
+                    2,
                     &mut poisoned_scratch::<BE>(scratch).borrow(),
                 )
             },

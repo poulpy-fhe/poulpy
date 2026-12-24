@@ -131,6 +131,55 @@ pub(crate) fn glwe_mul_columns_sum<'p, RT: GpuRuntime, R: Ring>(
     true
 }
 
+/// `cnv_apply_dft_sum` into every column `c` of the dense `res`, over the products of column `c` of each left operand
+/// by column 0 of its right one read through its Galois element. Right operands of one limb scale the columns alike,
+/// as the limbs of one, in the launches of a single column.
+// The body of the core hook `GLWEMulPreparedPlainSumImpl`.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+#[allow(clippy::type_complexity)]
+pub(crate) fn cnv_apply_dft_sum_columns<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cnv_offset: usize,
+    res: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    terms: &[(
+        CnvPVecLBackendRef<'_, NTT4x30Gpu<RT>, R>,
+        CnvPVecRBackendRef<'_, NTT4x30Gpu<RT>, R>,
+        i64,
+    )],
+) {
+    let cols = res.cols();
+    check_degree::<NTT4x30Gpu<RT>>(module.n(), res.n());
+    for (a, b, galois) in terms {
+        for col in 0..cols {
+            check_cnv_dft_term::<NTT4x30Gpu<RT>, R>(res.n(), a, col, b, 0, *galois);
+        }
+    }
+    let step = handle(module).convolution_capacity_step();
+    let sum = |res: DftColumn, offset: usize, col: usize, left: &dyn Fn(DftColumn) -> DftColumn| {
+        // A term with an operand without storage is zero.
+        let columns = terms.iter().filter_map(|(a, b, galois)| {
+            Some((
+                left(cnv_left_column(a, col)?),
+                cnv_right_column(b, 0)?,
+                right_plan(module, b, *galois),
+            ))
+        });
+        if !convolution_sum::<RT>(&res, columns, offset, false, step) {
+            combine::<RT>(&res, res.size, DftTerm::zero(&res), DftTerm::zero(&res));
+        }
+    };
+    if terms.iter().all(|(a, b, _)| b.size() == 1 && a.cols() == cols) {
+        let Some(res0) = dft_column_mut(res, 0) else { return };
+        let blocks = |column: DftColumn| all_dft_blocks(&column, column.size);
+        sum(blocks(res0), cnv_offset * cols, 0, &blocks);
+    } else {
+        for col in 0..cols {
+            let Some(res) = dft_column_mut(res, col) else { return };
+            sum(res, cnv_offset, col, &|column| column);
+        }
+    }
+}
+
 /// The checks of `cnv_pvec_self_prepare`, then its left form alone, `None` when
 /// `left` holds no storage: the first half of `cnv_pvec_self_prepare`, and the
 /// preparation of a square (`GLWETensoringImpl::glwe_square_operand_prepare`), which

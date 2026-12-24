@@ -1248,10 +1248,12 @@ pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
     );
 }
 
-/// Scratch of [`gglwe_product_from_dft`] for a source of rank `rank` and `source_size` limbs:
-/// its operand beside the operand's own work, then the fused product.
+/// Scratch of the key switches of `count` sources of rank `rank` and `source_size` limbs whose operands are laid out
+/// together, one source being [`gglwe_product_from_dft`]: their operands beside the operands' own work, then the
+/// fused product.
 pub(crate) fn gglwe_product_from_dft_tmp_bytes<BE, K, Rg: Ring>(
     module: &Module<BE>,
+    count: usize,
     rank: usize,
     source_size: usize,
     key_infos: &K,
@@ -1264,8 +1266,8 @@ where
     let key_size = key_infos.size();
     let operand_size = crate::gadget::gglwe_gadget_dft_operand_size(key_infos, source_size, key_size);
     let operand = module.vec_znx_dft_bytes_of(key_infos.n().as_usize(), rank, operand_size);
-    BE::scratch_aligned(operand)
-        + crate::gadget::gglwe_gadget_dft_apply_from_dft_tmp_bytes::<BE, _, _>(module, source_size, key_size, key_infos)
+    count * BE::scratch_aligned(operand)
+        + BE::gglwe_gadget_operands_from_dft_tmp_bytes(module, count, source_size, key_size, key_infos)
         + BE::gglwe_product_fused_tmp_bytes(module, source_size.max(key_size), key_size, operand_size, key_infos)
 }
 
@@ -1404,5 +1406,5 @@ where
     Module<BE>: ModuleN + VecZnxDftBytesOf + poulpy_hal::api::VecZnxIdftNormalizeTmpBytes + VecZnxGadgetDecomposeTmpBytes,
     K: GGLWEInfos,
 {
-    gglwe_product_from_dft_tmp_bytes(module, rank, source_size, key_infos)
+    gglwe_product_from_dft_tmp_bytes(module, 1, rank, source_size, key_infos)
 }

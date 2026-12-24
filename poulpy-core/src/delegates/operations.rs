@@ -6,8 +6,8 @@ use poulpy_hal::layouts::{Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, M
 use crate::{
     api::{
         GGLWECopy, GGSWCopy, GGSWRotate, GLWEAdd, GLWECopy, GLWELeftOperandRef, GLWEMulPlain, GLWEMulPreparedPlainSum,
-        GLWEMulRelinearizeSum, GLWEMulXpMinusOne, GLWENegate, GLWENormalize, GLWEPack, GLWEPreparedTensoring, GLWERotate,
-        GLWEShift, GLWESub, GLWETensoring, GLWETrace, GLWEZero,
+        GLWEMulRelinearizeSum, GLWEMulSparsePlain, GLWEMulXpMinusOne, GLWENegate, GLWENormalize, GLWEPack, GLWEPreparedTensoring,
+        GLWERotate, GLWEShift, GLWESub, GLWETensoring, GLWETrace, GLWEZero,
     },
     layouts::{
         Degree, GGLWEInfos, GGLWEToBackendMut, GGLWEToBackendRef, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut,
@@ -624,6 +624,36 @@ impl_operations_delegate!(
         BE::glwe_rotate_assign(self, k, res, scratch);
     }
 );
+
+impl<BE> GLWEMulSparsePlain<BE> for Module<BE>
+where
+    BE: GLWERotateImpl + GLWEMulPlainImpl + GLWENormalizeImpl,
+{
+    fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(&self, res: &R, a: &A, b: &B, terms: usize) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: IntPolyInfos + GLWEInfos,
+    {
+        BE::glwe_mul_sparse_plain_tmp_bytes(self, res, a, b, terms)
+    }
+
+    fn glwe_mul_sparse_plain<R, A, B>(
+        &self,
+        cnv_offset: usize,
+        res: &mut R,
+        a: &A,
+        exponents: &[usize],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        R: GLWEToBackendMut<BE> + GLWEInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos,
+        B: GLWEToBackendRef<BE> + IntPolyInfos + GLWEInfos,
+    {
+        BE::glwe_mul_sparse_plain(self, cnv_offset, res, a, exponents, b, scratch)
+    }
+}
 
 impl_operations_delegate!(
     free GGSWRotate<BE>,

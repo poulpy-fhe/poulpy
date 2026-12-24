@@ -186,8 +186,12 @@ pub use decryption::*;
 pub use derived::factored_evaluation::glwe_eval_factored_derived;
 #[doc(hidden)]
 pub use derived::keyswitching::{
-    gglwe_product_idft_normalize_witnessed_derived, gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived,
+    gglwe_gadget_operands_from_dft_derived, gglwe_product_idft_normalize_automorphism_derived,
+    gglwe_product_idft_normalize_automorphism_tmp_bytes_derived, gglwe_product_idft_normalize_witnessed_derived,
+    gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived,
 };
+#[doc(hidden)]
+pub use derived::operations::{glwe_mul_sparse_plain_derived, glwe_mul_sparse_plain_tmp_bytes_derived};
 pub use encryption::*;
 pub use external_product::*;
 pub use factored_evaluation::*;

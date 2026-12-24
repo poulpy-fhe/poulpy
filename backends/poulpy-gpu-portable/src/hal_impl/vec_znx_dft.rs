@@ -133,8 +133,90 @@ pub(crate) fn idft_normalize_after_tail<RT: GpuRuntime, R: Ring>(
     }
 }
 
+/// The same column of several vectors `step` words apart, as the limbs of one: `None` for one vector or fewer, for
+/// vectors of different shapes, and for vectors that do not follow each other limb after limb.
+#[cfg(feature = "enable-core")]
+fn chained<RT: GpuRuntime, R: Ring>(vectors: &[VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>], col: usize) -> Option<DftColumn> {
+    let columns: Vec<DftColumn> = vectors
+        .iter()
+        .map(|vector| dft_column_mut(vector, col))
+        .collect::<Option<_>>()?;
+    let first = columns.first().filter(|_| columns.len() > 1)?;
+    let gap = first.size as u64 * first.stride as u64;
+    let chained = columns.iter().enumerate().all(|(i, column)| {
+        column.binding.id == first.binding.id
+            && column.base as u64 == first.base as u64 + i as u64 * gap
+            && column.stride == first.stride
+            && column.size == first.size
+            && column.n == first.n
+    });
+    chained.then(|| DftColumn {
+        binding: first.binding.clone(),
+        size: columns.len() * first.size,
+        ..*first
+    })
+}
+
+/// Column `c` of every `res[i]` = the transform of the normalization of `idft(a[i][c + 1])` at radix `base2k`, its own,
+/// on the limbs of `res[i]`, in the launches of one source whatever their number. Returns false, nothing launched, for
+/// operands that do not follow each other in one allocation, narrower sources and a radix past [`KERNEL_RADIX`]. Takes
+/// from `scratch` the normalized limbs of a column of every source.
+#[cfg(feature = "enable-core")]
+pub(crate) fn idft_normalize_dft_chained<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    res: &mut [VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>],
+    a: &mut [VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>],
+    base2k: usize,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
+) -> bool {
+    let columns: Option<Vec<(DftColumn, DftColumn)>> = (0..res.first().map_or(0, |res| res.cols()))
+        .map(|col| Some((chained(res, col)?, chained(a, col + 1)?)))
+        .collect();
+    let Some(columns) = columns.filter(|columns| !columns.is_empty()) else {
+        return false;
+    };
+    let (count, n, digits, limbs) = (res.len(), res[0].n(), res[0].size(), a[0].size());
+    if digits > limbs || !(1..=KERNEL_RADIX).contains(&base2k) {
+        return false;
+    }
+    check_degree::<NTT4x30Gpu<RT>>(module.n(), n);
+    let tables = handle(module).tables::<R>();
+    let (normalized, _) =
+        poulpy_hal::api::ScratchArenaTakeVecZnx::take_vec_znx_scratch::<R>(scratch.borrow(), n, 1, count * digits);
+    let normalized = column_mut(&normalized, 0).expect("the normalized limbs hold storage");
+    for (res, a) in &columns {
+        inverse::<RT>(tables, a, a, a.size);
+        let limbs_of_each = crate::znx::Columns {
+            first: Column {
+                binding: normalized.binding.clone(),
+                size: digits,
+                ..normalized
+            },
+            count,
+            step: digits as u32 * normalized.stride,
+        };
+        let step = limbs as u32 * a.stride;
+        let first = a.limbs(0, 1, limbs);
+        normalize_residues_columns::<RT>(
+            tables,
+            &limbs_of_each,
+            base2k,
+            digits * base2k,
+            0,
+            &first,
+            step,
+            None,
+            base2k,
+            None,
+        );
+        forward::<RT>(tables, res, &normalized, res.size);
+    }
+    true
+}
+
 /// `vec_znx_idft_normalize_all` of a nonempty vector whose inverse transform
-/// has run, at radices up to [`KERNEL_RADIX`]: one launch normalizes every column.
+/// has run, at radices up to [`KERNEL_RADIX`]: one launch normalizes every column, and writes its image under
+/// `automorphism` over the standard ring.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn idft_normalize_all_after_inverse<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
@@ -145,12 +227,28 @@ pub(crate) fn idft_normalize_all_after_inverse<RT: GpuRuntime, R: Ring>(
     a: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
     a_base2k: usize,
     body: Option<(&VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>, usize)>,
+    automorphism: Option<i64>,
 ) {
     let a = dft_column_mut(a, 0).expect("vec_znx_idft_normalize_all: a holds no storage");
     let body = body.and_then(|(body, col)| column_ref(body, col));
     let Some(res) = columns_mut(res) else { return };
+    assert!(
+        a.stride as usize == res.count * 4 * a.n,
+        "normalization between different column counts"
+    );
     let tables = handle(module).tables::<R>();
-    normalize_residues_columns::<RT>(tables, &res, res_base2k, res_k, res_offset, &a, body.as_ref(), a_base2k);
+    normalize_residues_columns::<RT>(
+        tables,
+        &res,
+        res_base2k,
+        res_k,
+        res_offset,
+        &a,
+        4 * a.n as u32,
+        body.as_ref(),
+        a_base2k,
+        automorphism,
+    );
 }
 
 /// `vec_znx_idft_normalize` of column `a`, plus `addend`, into column `res_col` of `res`, with what `witness`
@@ -421,7 +519,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         let column0 = dft_column_mut(a, 0).expect("a nonempty source has columns");
         let blocks = all_dft_blocks(&column0, column0.size);
         inverse::<RT>(handle(module).tables::<R>(), &blocks, &blocks, blocks.size);
-        idft_normalize_all_after_inverse(module, res, res_base2k, res_k, res_offset, a, a_base2k, body);
+        idft_normalize_all_after_inverse(module, res, res_base2k, res_k, res_offset, a, a_base2k, body, None);
     }
 
     fn vec_znx_idft_normalize(

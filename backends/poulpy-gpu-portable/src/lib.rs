@@ -27,9 +27,10 @@
 //! that reads the key once. The columns of a vector share the launches of an
 //! automorphism, an inverse transform and a normalization. A square reads one
 //! prepared operand. Each launch writes a batch of giant-step products of a
-//! linear transformation.
-//! For sums of products by constants, the kernel adds the terms as it
-//! normalizes each column. Long columns take multiple launches.
+//! linear transformation, and the gadget operands of the batch share their
+//! launches. The normalization of a baby step applies its rotation.
+//! For sums of products by constants, the kernel rotates and adds the terms as
+//! it normalizes each column. Long columns take multiple launches.
 //!
 //! # Tuning
 //!
