@@ -36,7 +36,7 @@
 //! it normalizes each column. Long columns take multiple launches.
 //! A blind rotation under a block-binary key multiplies the accumulator by the
 //! keys of a block, and by their monomials, in one launch. The preparation of
-//! an integer shares these launches between up to 32 bits.
+//! an integer shares the launches of every step between up to 32 bits.
 //!
 //! # Tuning
 //!
@@ -48,6 +48,8 @@ mod backend;
 mod bin_fhe_impl;
 #[cfg(feature = "enable-blas")]
 mod blas_impl;
+#[cfg(feature = "enable-bin-fhe")]
+mod circuit_bootstrap;
 #[cfg(feature = "enable-ckks")]
 mod ckks_add_sub;
 #[cfg(feature = "enable-ckks")]

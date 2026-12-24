@@ -181,6 +181,8 @@ labels! {
     VmpDigitProductsInverse => "vmp.digit_products_inverse",
     VmpExtractRows => "vmp.extract_rows",
     #[cfg(feature = "enable-bin-fhe")]
+    VmpBatchProduct => "vmp.batch_product",
+    #[cfg(feature = "enable-bin-fhe")]
     VmpBlockProduct => "vmp.block_product",
     SvpScale => "svp.scale",
     CnvSingle => "cnv.single",

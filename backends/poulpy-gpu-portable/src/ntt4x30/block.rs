@@ -1,3 +1,6 @@
+//! The products of a batch of ciphertexts by the same keys: the step of block-binary blind rotations, and the gadget
+//! product of key switches.
+//!
 //! The step of block-binary blind rotations under one key: the accumulator of each by the keys of a block, each
 //! product by `X^a - 1`, summed.
 //!
@@ -328,5 +331,128 @@ pub(crate) fn block_product<RT: GpuRuntime>(
                 [Consts::get(), shape]
             );
         }
+    }
+}
+
+/// The shape of a launch of [`batch_product`], fixed at compile time.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Shared {
+    /// Limbs and columns of an operand.
+    rows: u32,
+    cols_in: u32,
+    cols: u32,
+    /// Limbs of the result the launch writes.
+    limbs: u32,
+}
+
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments)]
+fn batch_product_kernel(
+    res: &mut [u32],
+    a: &[u32],
+    key: &[u32],
+    log_n: u32,
+    batch: u32,
+    // Words of the limbs of one entry of the key.
+    entry: u32,
+    // Limbs from a column of a result to the next.
+    size: u32,
+    res_base: u32,
+    a_base: u32,
+    key_base: u32,
+    #[comptime] c: Consts,
+    #[comptime] t: Shared,
+) {
+    let log_block = log_n + 2u32;
+    let pos = ABSOLUTE_POS as u32;
+    if pos < (batch << log_block) {
+        let index = pos >> log_block;
+        let word = pos - (index << log_block);
+        let plane = word >> log_n;
+        let q = sel4(plane, c.q);
+        let r = sel4(plane, c.r);
+        let mu = sel4(plane, c.mu60);
+
+        let mut xs = Sequence::<u32>::new();
+        #[unroll]
+        for row in 0..t.rows {
+            #[unroll]
+            for col in 0..t.cols_in {
+                let block = (col * batch + index) * comptime!(t.rows) + row;
+                xs.push(a[(a_base + (block << log_block) + word) as usize]);
+            }
+        }
+        #[unroll]
+        for limb in 0..t.limbs {
+            #[unroll]
+            for col in 0..t.cols {
+                let mut sum = 0u64;
+                #[unroll]
+                for lane in 0..comptime!(t.rows * t.cols_in) {
+                    let x = *xs.index(comptime!(lane as usize));
+                    let y = key[(key_base + lane * entry + (comptime!(limb * t.cols + col) << log_block) + word) as usize];
+                    if comptime!(Block::fold_at(lane)) {
+                        sum = fold64(sum, r);
+                    }
+                    sum += u64::cast_from(x) * u64::cast_from(y);
+                }
+                let block = (col * batch + index) * size + limb;
+                res[(res_base + (block << log_block) + word) as usize] = barrett60(fold64(sum, r), q, mu);
+            }
+        }
+    }
+}
+
+/// `res[b] = a[b] * key` for each of the `batch` operands `b`, over every column of the key and the first limbs of its
+/// entries: row `r` of the key multiplies limb `r` of `a[b]`. Both are dense vectors given by their blocks, limb `j` of
+/// column `c` of `b` being block `(c * batch + b) * size + j`, `a` of at most as many limbs as the key has rows. `res`
+/// overlaps no operand.
+pub(crate) fn batch_product<RT: GpuRuntime>(res: &DftColumn, a: &DftColumn, key: &Pmat, batch: usize) {
+    let (n, cols) = (key.n, key.cols_out);
+    let block = 4 * n;
+    assert!(res.n == n && a.n == n, "batch product between different degrees");
+    assert!(
+        res.stride as usize == block && a.stride as usize == block,
+        "a batch product takes dense operands"
+    );
+    let (rows, size) = (a.size / (batch * key.cols_in), res.size / (batch * cols));
+    assert!(
+        rows > 0 && a.size == batch * key.cols_in * rows && rows <= key.rows,
+        "batch product: the operands differ from the input of the key"
+    );
+    assert!(
+        size > 0 && res.size == batch * cols * size && size <= key.size,
+        "batch product: the results differ from the output of the key"
+    );
+    let narrow = |value: usize| u32::try_from(value).expect("batch product beyond the 32-bit word range");
+    narrow(key.base as usize + key.blocks().size * block);
+    let lanes = rows * key.cols_in;
+    let run = (BLOCK_SUMS / cols).max(1);
+    for limb in (0..size).step_by(run) {
+        let shape = Shared {
+            rows: narrow(rows),
+            cols_in: narrow(key.cols_in),
+            cols: narrow(cols),
+            limbs: narrow(run.min(size - limb)),
+        };
+        let words = cols * shape.limbs as usize;
+        launch!(
+            RT, Label::VmpBatchProduct, batch * block * 4 * (lanes + lanes * words + words), batch_product_kernel, (batch * block, RT::GROUP, RT::GROUP);
+            [
+                res.binding => u32,
+                a.binding => u32,
+                key.binding => u32,
+            ];
+            [
+                n.ilog2(),
+                narrow(batch),
+                narrow(key.size * cols * block),
+                narrow(size),
+                res.base + narrow(limb * block),
+                a.base,
+                key.base + narrow(limb * cols * block),
+            ];
+            [Consts::get(), shape]
+        );
     }
 }

@@ -248,6 +248,40 @@ fn blind_rotation_launches() {
 }
 
 /// The preparation of an integer under keys of the radix, rows and digits of the BDD example.
+/// The radix, the digits and the rows of a key or of the outputs.
+#[derive(Clone, Copy)]
+struct Gadget {
+    base2k: usize,
+    k_digit: usize,
+    dnum: usize,
+}
+
+/// The gadgets of the traces, of the row expansion and of the outputs, and the auxiliary bits of the outputs.
+#[derive(Clone, Copy)]
+struct Gadgets {
+    atk: Gadget,
+    tsk: Gadget,
+    res: Gadget,
+    k_aux: usize,
+}
+
+impl Gadgets {
+    /// Those of the BDD example.
+    fn new() -> Self {
+        let gadget = |dnum| Gadget {
+            base2k: 17,
+            k_digit: 17,
+            dnum,
+        };
+        Self {
+            atk: gadget(3),
+            tsk: gadget(3),
+            res: gadget(2),
+            k_aux: 17,
+        }
+    }
+}
+
 struct Preparation<T: UnsignedInteger> {
     module: Module<Gpu>,
     layout: BDDKeyLayout,
@@ -260,6 +294,10 @@ impl<T: UnsignedInteger> Preparation<T> {
     /// `n_lwe` coefficients of the LWE secret in blocks of `block`, and `bridge` whether a key switches the integer to
     /// rank 1 before its extraction.
     fn new(n: usize, n_lwe: usize, block: usize, rank: usize, bridge: bool) -> Self {
+        Self::with_gadgets(n, n_lwe, block, rank, bridge, Gadgets::new())
+    }
+
+    fn with_gadgets(n: usize, n_lwe: usize, block: usize, rank: usize, bridge: bool, gadgets: Gadgets) -> Self {
         const BASE2K: usize = 17;
         let (n, rank, digit) = (n.into(), rank.into(), BASE2K.into());
         let layout = BDDKeyLayout {
@@ -274,18 +312,18 @@ impl<T: UnsignedInteger> Preparation<T> {
                 },
                 atk_layout: GLWEAutomorphismKeyLayout {
                     n,
-                    base2k: BASE2K.into(),
-                    dnum: 3usize.into(),
-                    k_aux: digit,
-                    k_digit: digit,
+                    base2k: gadgets.atk.base2k.into(),
+                    dnum: gadgets.atk.dnum.into(),
+                    k_aux: gadgets.atk.k_digit.into(),
+                    k_digit: gadgets.atk.k_digit.into(),
                     rank,
                 },
                 tsk_layout: GLWETensorKeyLayout {
                     n,
-                    base2k: BASE2K.into(),
-                    dnum: 3usize.into(),
-                    k_aux: digit,
-                    k_digit: digit,
+                    base2k: gadgets.tsk.base2k.into(),
+                    dnum: gadgets.tsk.dnum.into(),
+                    k_aux: gadgets.tsk.k_digit.into(),
+                    k_digit: gadgets.tsk.k_digit.into(),
                     rank,
                 },
             },
@@ -339,11 +377,11 @@ impl<T: UnsignedInteger> Preparation<T> {
         module.glwe_copy(&mut input, &device, &mut scratch.borrow());
         let output = GGSWLayout {
             n,
-            base2k: BASE2K.into(),
-            k_aux: digit,
+            base2k: gadgets.res.base2k.into(),
+            k_aux: gadgets.k_aux.into(),
             rank,
-            dnum: 2usize.into(),
-            k_digit: digit,
+            dnum: gadgets.res.dnum.into(),
+            k_digit: gadgets.res.k_digit.into(),
         };
         Self {
             module,
@@ -377,14 +415,22 @@ impl<T: UnsignedInteger> Preparation<T> {
             .collect()
     }
 
-    /// Compares the bits `start..start + count` with the reference body, and returns the launches of the block product.
-    fn check(&self, start: usize, count: usize, threads: usize) -> u64 {
+    /// Compares the bits `start..start + count` with the reference body, and returns the launches of the block
+    /// product, and of the batch product of the steps after the rotations.
+    fn check(&self, start: usize, count: usize, threads: usize) -> (u64, u64) {
         crate::reset_launch_counters();
         let bits = self.run(false, start, count, threads);
-        let launches = crate::launch_breakdown()
-            .iter()
-            .find(|kernel| kernel.label == crate::runtime::Label::VmpBlockProduct.name())
-            .map_or(0, |kernel| kernel.launches);
+        let breakdown = crate::launch_breakdown();
+        let launches = |label: crate::runtime::Label| {
+            breakdown
+                .iter()
+                .find(|kernel| kernel.label == label.name())
+                .map_or(0, |kernel| kernel.launches)
+        };
+        let launches = (
+            launches(crate::runtime::Label::VmpBlockProduct),
+            launches(crate::runtime::Label::VmpBatchProduct),
+        );
         let expected = self.run(true, start, count, threads);
         for (bit, (got, want)) in bits.iter().zip(&expected).enumerate() {
             assert!(
@@ -407,20 +453,64 @@ fn fhe_uint_prepare_matches_reference() {
     // Two blocks: two products per batch, and twice as many past eight result limbs.
     let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
     for (start, count, threads, launches) in [(0, 8, 1, 2), (0, 8, 4, 2), (3, 1, 1, 2), (2, 5, 2, 2), (4, 0, 1, 0)] {
-        assert_eq!(byte.check(start, count, threads), launches, "bits {start}+{count}");
+        let (blocks, batches) = byte.check(start, count, threads);
+        assert_eq!(blocks, launches, "bits {start}+{count}");
+        assert_eq!(batches > 0, count > 0, "bits {start}+{count}");
     }
     let switched = Preparation::<u8>::new(64, 6, 3, 2, true);
-    assert_eq!(switched.check(0, 8, 1), 4);
+    assert_eq!(switched.check(0, 8, 1).0, 4);
     let word = Preparation::<u64>::new(64, 4, 2, 1, true);
-    assert_eq!(word.check(0, 64, 1), 4);
-    assert_eq!(word.check(5, 33, 1), 4);
+    assert_eq!(word.check(0, 64, 1).0, 4);
+    assert_eq!(word.check(5, 33, 1).0, 4);
 }
 
-/// A key of one coefficient per block prepares through the reference body.
+/// Every key and the outputs at a radix of their own, the last limb of the outputs partial: the steps after the rotations
+/// change radix and precision as the reference body.
+#[test]
+fn fhe_uint_prepare_changes_radix() {
+    let gadget = |base2k, dnum| Gadget {
+        base2k,
+        k_digit: base2k,
+        dnum,
+    };
+    let (atk, tsk) = (gadget(13, 5), gadget(11, 5));
+    for (atk, tsk, res, k_aux) in [
+        (atk, tsk, gadget(15, 2), 9),
+        (tsk, atk, gadget(12, 3), 12),
+        (atk, gadget(15, 3), gadget(15, 2), 7),
+    ] {
+        for (rank, bridge) in [(1, false), (2, true)] {
+            let gadgets = Gadgets { atk, tsk, res, k_aux };
+            let byte = Preparation::<u8>::with_gadgets(64, 6, 3, rank, bridge, gadgets);
+            assert!(byte.check(0, 8, 1).1 > 0);
+        }
+    }
+}
+
+/// A key of one coefficient per block, and digits of several limbs, prepare through the reference body.
 #[test]
 fn fhe_uint_prepare_falls_back() {
     let single = Preparation::<u8>::new(64, 4, 1, 1, false);
-    assert_eq!(single.check(0, 8, 1), 0);
+    assert_eq!(single.check(0, 8, 1), (0, 0));
+    let two_limbs = Gadget {
+        base2k: 17,
+        k_digit: 34,
+        dnum: 2,
+    };
+    let gadgets = Gadgets::new();
+    for gadgets in [
+        Gadgets {
+            atk: two_limbs,
+            ..gadgets
+        },
+        Gadgets {
+            tsk: two_limbs,
+            ..gadgets
+        },
+    ] {
+        let wide = Preparation::<u8>::with_gadgets(64, 6, 3, 1, false, gadgets);
+        assert_eq!(wide.check(0, 8, 1).1, 0);
+    }
 }
 
 /// The preparation of a 32-bit integer at the parameters of the BDD example, its launches and its time, beside the
@@ -431,6 +521,7 @@ fn fhe_uint_prepare_launches() {
     let preparation = Preparation::<u32>::new(1024, 567, 7, 1, true);
     let (module, input, key) = (&preparation.module, &preparation.input, &preparation.key);
     let mut res: FheUintPrepared<Buf, u32, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&preparation.output);
+    let scratch_bytes = module.fhe_uint_prepare_tmp_bytes(7, 1, &preparation.output, input, &preparation.layout);
     let mut scratch = preparation.scratch();
     for reference in [false, true, false, true] {
         let mut run = || {
@@ -454,11 +545,12 @@ fn fhe_uint_prepare_launches() {
             .collect();
         times.sort_by(f64::total_cmp);
         println!(
-            "PREPARE reference={reference} launches={} MB={:.1} min={:.2} median={:.2} ms",
+            "PREPARE reference={reference} launches={} MB={:.1} min={:.2} median={:.2} ms scratch={} bytes",
             counters.launches,
             counters.bytes as f64 / 1e6,
             times[0],
-            times[times.len() / 2]
+            times[times.len() / 2],
+            scratch_bytes
         );
         for kernel in breakdown {
             println!("  {} {} {:.1} MB", kernel.label, kernel.launches, kernel.bytes as f64 / 1e6);
