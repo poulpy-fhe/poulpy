@@ -504,32 +504,6 @@ pub trait VecZnxBigNormalize<B: Backend, Rg: Ring = Standard> {
         witness: Option<RoundingWitness<'_, B, Rg>>,
         scratch: &mut ScratchArena<'_, B>,
     );
-
-    /// Writes every column of `a`, scaled by `2^res_offset` and normalized at `res_base2k` and `res_k`, into the
-    /// same column of `res`.
-    ///
-    /// ```text
-    /// op         vec_znx_big_normalize_all(res, res_base2k, res_k, res_offset, a, a_base2k, scratch)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition res[c] = canon([[a[c]]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()) for every 0 <= c < res.cols()
-    /// domain     as vec_znx_big_normalize without a witness, for every column; res and a have the same column count
-    /// requires   scratch >= vec_znx_big_normalize_tmp_bytes()
-    /// ensures    each column of res is what vec_znx_big_normalize writes there from the same column of a
-    /// fallback   vec_znx_big_normalize on each column
-    /// override   allowed, within vec_znx_big_normalize_tmp_bytes
-    /// test       test_all_columns_derived
-    /// ```
-    fn vec_znx_big_normalize_all(
-        &self,
-        res: &mut VecZnxBackendMut<'_, B, Rg>,
-        res_base2k: usize,
-        res_k: usize,
-        res_offset: i64,
-        a: &VecZnxBigBackendRef<'_, B, Rg>,
-        a_base2k: usize,
-        scratch: &mut ScratchArena<'_, B>,
-    );
 }
 
 /// Scratch size of the normalization of a big-word vector that hands over its carry.

@@ -7,27 +7,33 @@ use poulpy_core::{
     GLWELeftOperand, GLWELeftOperandRef, GLWENormalize, ScratchArenaTakeGLWE,
     api::GLWEBytesOf,
     gadget::{
-        cnv_offset_to_limb_offset, cnv_offset_to_plaintext_shift, gglwe_gadget_dft_apply_from_dft_tmp_bytes,
-        gglwe_gadget_dft_operand_size,
+        cnv_offset_to_limb_offset, cnv_offset_to_plaintext_shift, gglwe_gadget_dft_apply,
+        gglwe_gadget_dft_apply_from_dft_tmp_bytes, gglwe_gadget_dft_operand_size, gglwe_gadget_input_size,
+        gglwe_product_output_size,
     },
     layouts::{
         Base2K, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos,
         assert_gglwe_gadget_operands_from_dft, assert_gglwe_product, assert_gglwe_product_from_dft,
-        assert_gglwe_product_idft_normalize, assert_gglwe_product_idft_normalize_automorphism, digits_aligned,
-        glwe_mul_plain_sum_layouts, prepared::GGLWEPreparedBackendRef,
+        assert_gglwe_product_idft_normalize, assert_gglwe_product_idft_normalize_automorphism, assert_no_row_offset,
+        digits_aligned, glwe_mul_plain_sum_layouts,
+        prepared::{GGLWEPreparedBackendRef, GGLWEPreparedToBackendRef, GLWETensorKeyPreparedBackendRef},
     },
     oep::{
         GGLWEProductDigitsStridedImpl, GGLWEProductRoundings, gglwe_gadget_operands_from_dft_derived,
         gglwe_product_idft_normalize_automorphism_derived, gglwe_product_idft_normalize_witnessed_derived,
     },
-    reference::keyswitching::{GGLWEProductDigitsStridedReference, glwe::gglwe_product_limbs},
+    reference::{
+        keyswitching::{GGLWEProductDigitsStridedReference, glwe::gglwe_product_limbs},
+        operations::GLWETensoringReference,
+    },
 };
 use poulpy_hal::{
     api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxRsh},
     layouts::{
         Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, Module, Ring, ScratchArena, Standard, VecZnxBackendMut,
-        VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxToBackendMut,
-        VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref, vec_znx_dft_backend_ref_from_mut,
+        VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
+        VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref,
+        vec_znx_dft_backend_ref_from_mut,
     },
     oep::{HalVecZnxDftImpl, check_rounding_parameters},
 };
@@ -41,13 +47,30 @@ use crate::{
     module::handle,
     ntt4x30::AutomorphismPlan,
     runtime::GpuRuntime,
-    znx::{CONST_TERMS, Column, ConstTerm, KERNEL_RADIX, normalize_products},
+    znx::{Addend, CONST_TERMS, Column, ConstTerm, KERNEL_RADIX, normalize_products},
 };
+
+/// The body a key switch adds to the first column it normalizes.
+fn first_addend<RT: GpuRuntime, R: Ring>(body: Option<(&VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>, usize)>) -> Option<Addend> {
+    body.and_then(|(body, col)| column_ref(body, col)).map(Addend::First)
+}
+
+/// Whether [`product_with_inverse_head`] takes the product of `key` by an operand of `a_size` limbs into `cols` columns of
+/// `res_size` limbs at degree `n`.
+pub(crate) fn runs_inverse_head<RT: GpuRuntime, K: GGLWEInfos>(
+    n: usize,
+    cols: usize,
+    res_size: usize,
+    a_size: usize,
+    key: &K,
+) -> bool {
+    key.stride() == 1 && a_size != 0 && res_size != 0 && crate::hal_impl::product_runs_inverse_head::<RT>(n, cols)
+}
 
 /// The gadget product of a rank-1 `key`, plus `addends`, into `res_dft`, with the first launch of its inverse transform:
 /// `false`, with nothing written, for the shapes and degrees the launch does not take.
 #[allow(clippy::type_complexity)]
-fn product_with_inverse_head<RT: GpuRuntime, R: Ring>(
+pub(crate) fn product_with_inverse_head<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res_dft: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
     a: &VecZnxDftBackendRef<'_, NTT4x30Gpu<RT>, R>,
@@ -58,10 +81,7 @@ fn product_with_inverse_head<RT: GpuRuntime, R: Ring>(
     let dsize = key.dsize().as_usize();
     let product_limbs = if dsize == 1 { 1 } else { gglwe_product_limbs(key, term_count) };
     let addend = |column: usize| addends.get(column).copied().flatten();
-    key.stride() == 1
-        && a.size() != 0
-        && res_dft.size() != 0
-        && res_dft.cols() == 2
+    runs_inverse_head::<RT, _>(res_dft.n(), res_dft.cols(), res_dft.size(), a.size(), key)
         && addends.len() <= 2
         && crate::hal_impl::gglwe_product_digits_strided_inverse(
             module,
@@ -460,8 +480,16 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         // The remaining inverse launches of both columns are one.
         crate::hal_impl::idft_tail(module, res_dft);
         let Some(witness) = witness else {
-            crate::hal_impl::idft_normalize_all_after_inverse(
-                module, res, res_base2k, res_k, res_offset, res_dft, a_base2k, body, None,
+            crate::hal_impl::idft_normalize_columns_after_inverse(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_dft,
+                a_base2k,
+                first_addend(body),
+                None,
             );
             return;
         };
@@ -519,7 +547,17 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
             );
         }
         crate::hal_impl::idft_tail(module, res_dft);
-        crate::hal_impl::idft_normalize_all_after_inverse(module, res, res_base2k, res_k, 0, res_dft, a_base2k, body, Some(p));
+        crate::hal_impl::idft_normalize_columns_after_inverse(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            0,
+            res_dft,
+            a_base2k,
+            first_addend(body),
+            Some(p),
+        );
     }
 
     // The sources of one key in launches of up to `MANY_SOURCES` that read the key once and run
@@ -599,7 +637,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                     // One launch per result, not one for the group: the results of four sources outgrow the L2,
                     // and after one launch over them all their normalizations read them back from DRAM.
                     crate::hal_impl::idft_tail(module, &mut res_dft[i]);
-                    crate::hal_impl::idft_normalize_all_after_inverse(
+                    crate::hal_impl::idft_normalize_columns_after_inverse(
                         module,
                         &mut res[i],
                         res_base2k,
@@ -607,7 +645,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                         res_offset,
                         &mut res_dft[i],
                         a_base2k,
-                        body[i],
+                        first_addend(body[i]),
                         None,
                     );
                 }
@@ -903,17 +941,113 @@ pub(crate) fn mul_prepared_plain_sum<RT: GpuRuntime, R, AP, BP, Rg: Ring>(
         .take_vec_znx_dft_scratch::<Rg>(n, cols, a_size + b_size - cnv_offset_hi);
     mul_prepared_plain_sum_dft(module, cnv_offset_hi, &mut sums, a, b, galois);
     res.set_canonical(true);
-    <NTT4x30Gpu<RT> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_all(
+    let mut res = res.to_backend_mut();
+    let res = res.data_mut();
+    if sums.size() != 0 && res_base2k <= KERNEL_RADIX && base2k <= KERNEL_RADIX {
+        check_rounding_parameters::<NTT4x30Gpu<RT>>(res.size(), res_base2k, res_k, base2k, false);
+        crate::hal_impl::idft_columns(module, &mut sums);
+        return crate::hal_impl::idft_normalize_columns_after_inverse(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            cnv_offset_lo,
+            &mut sums,
+            base2k,
+            None,
+            None,
+        );
+    }
+    for col in 0..cols {
+        <NTT4x30Gpu<RT> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            cnv_offset_lo,
+            col,
+            &mut sums,
+            col,
+            base2k,
+            None,
+            None,
+            &mut rest,
+        );
+    }
+}
+
+/// `glwe_tensor_relinearize_reference` of a rank-1 key at the radix of `a`, whose gadget product runs the first launch of
+/// its inverse transform, by one launch that normalizes both columns with those of `a` added. Returns `false`, having done
+/// nothing, for the other operands.
+pub(crate) fn tensor_relinearize<RT: GpuRuntime, R, A, Rg: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    res: &mut R,
+    a: &A,
+    tsk: &GLWETensorKeyPreparedBackendRef<'_, NTT4x30Gpu<RT>, Rg>,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
+) -> bool
+where
+    R: GLWEToBackendMut<NTT4x30Gpu<RT>, Rg> + GLWEInfos,
+    A: GLWEToBackendRef<NTT4x30Gpu<RT>, Rg> + GLWEInfos,
+    Module<NTT4x30Gpu<RT>>: GLWETensoringReference<NTT4x30Gpu<RT>, Rg>,
+{
+    let (n, cols) = (res.n().as_usize(), tsk.rank_out().as_usize() + 1);
+    let (res_base2k, res_k, base2k) = (res.base2k().as_usize(), res.k().as_usize(), tsk.base2k());
+    let output_size = gglwe_product_output_size(res, a, tsk);
+    let a_size = a.k().div_ceil(base2k) as usize;
+    let operand_size = gglwe_gadget_input_size(base2k, tsk.k_digit(), tsk.dnum(), a.k(), a_size);
+    if a.base2k() != base2k
+        || res_base2k > KERNEL_RADIX
+        || base2k.as_usize() > KERNEL_RADIX
+        || !runs_inverse_head::<RT, _>(n, cols, output_size, operand_size, tsk)
+    {
+        return false;
+    }
+    let bytes = module.glwe_tensor_relinearize_tmp_bytes_reference(res, a, tsk);
+    assert!(
+        scratch.available() >= bytes,
+        "scratch.available(): {} < GLWETensoring::glwe_tensor_relinearize_tmp_bytes: {bytes}",
+        scratch.available(),
+    );
+    assert_eq!(res.rank(), tsk.rank_out());
+    assert_eq!(a.rank(), tsk.rank_out());
+    assert_no_row_offset("glwe_tensor_relinearize", tsk);
+    check_rounding_parameters::<NTT4x30Gpu<RT>>(res.size(), res_base2k, res_k, base2k.as_usize(), false);
+    let (a, key) = (a.to_backend_ref(), tsk.to_backend_ref());
+    let (mut a_dft, mut rest) = scratch.borrow().take_vec_znx_dft_scratch::<Rg>(n, 1, operand_size);
+    gglwe_gadget_dft_apply(
+        module,
+        &mut a_dft,
+        0,
+        a.data(),
+        cols,
+        base2k,
+        tsk.k_digit(),
+        tsk.dnum(),
+        a.k(),
+        &mut rest.borrow(),
+    );
+    let (mut res_dft, _) = rest.take_vec_znx_dft_scratch::<Rg>(n, cols, output_size);
+    let a_dft = a_dft.to_backend_ref();
+    assert_gglwe_product("glwe_tensor_relinearize", &res_dft, output_size, &a_dft, &key, &[]);
+    assert!(
+        product_with_inverse_head(module, &mut res_dft, &a_dft, &key, 1, &[]),
+        "the product runs the inverse head of the shapes it accepts"
+    );
+    crate::hal_impl::idft_tail(module, &mut res_dft);
+    res.set_canonical(true);
+    crate::hal_impl::idft_normalize_columns_after_inverse(
         module,
         res.to_backend_mut().data_mut(),
         res_base2k,
         res_k,
-        cnv_offset_lo,
-        &mut sums,
-        base2k,
+        0,
+        &mut res_dft,
+        base2k.as_usize(),
+        columns_ref(a.data()).map(Addend::Every),
         None,
-        &mut rest,
     );
+    true
 }
 
 /// The sums of `glwe_mul_prepared_plain_sum_dft` over operands it has checked, `cnv_offset_hi` the limbs dropped.
@@ -1285,7 +1419,7 @@ macro_rules! impl_mul_prepared_plain_sum {
 /// take a concrete backend type and expand once per ring: one invocation per runtime.
 macro_rules! impl_core {
     ($be:ty) => {
-        ::poulpy_core::impl_automorphism_reference_full!($be);
+        $crate::core_automorphism::impl_automorphism!($be);
         ::poulpy_core::impl_decompression_reference_full!($be);
         ::poulpy_core::impl_decryption_reference_full!($be);
         ::poulpy_core::impl_ggsw_conversion_reference_full!($be);
@@ -1333,7 +1467,8 @@ macro_rules! impl_core_standard {
 
 /// `GLWETensoringImpl` as `poulpy_core::impl_glwe_tensoring_reference_full!` registers
 /// it, every method forwarding to its reference body, except
-/// `glwe_mul_columns`, which is the fused three-column product.
+/// `glwe_mul_columns`, which is the fused three-column product, and
+/// `glwe_tensor_relinearize`, which [`tensor_relinearize`] fuses where it can.
 macro_rules! impl_tensoring {
     ($be:ty) => {
         impl_tensoring!($be, ::poulpy_hal::layouts::Standard);
@@ -1439,9 +1574,12 @@ macro_rules! impl_tensoring {
                 A: ::poulpy_core::layouts::GLWEToBackendRef<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
                 H: ::poulpy_core::layouts::GetTensorKey<$be, $ring>,
             {
-                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWETensoringReference<$be, $ring>>::glwe_tensor_relinearize_reference(
-                    module, res, a, tsk, scratch,
-                )
+                let key = tsk.get_tensor_key(a.k()).unwrap_or_else(|e| panic!("{e}"));
+                if !$crate::core_impl::tensor_relinearize(module, res, a, &key, scratch) {
+                    <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWETensoringReference<$be, $ring>>::glwe_tensor_relinearize_reference(
+                        module, res, a, tsk, scratch,
+                    )
+                }
             }
 
             fn glwe_tensor_relinearize_tmp_bytes<R, A, B>(

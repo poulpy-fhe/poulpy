@@ -6,15 +6,12 @@ use poulpy_hal::{
         VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, check_degree,
         vec_znx_big_backend_ref_from_mut,
     },
-    oep::{
-        HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_all_columns, check_idft_normalize,
-        vec_znx_idft_apply_all_derived, vec_znx_idft_normalize_all_derived,
-    },
+    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize},
 };
 
 use super::operand::{
-    TakenColumns, all_blocks, all_dft_blocks, big_column_mut, column_mut, column_ref, columns_mut, dft_column_mut,
-    dft_column_ref, empty_dft_like,
+    TakenColumns, all_dft_blocks, big_column_mut, column_mut, column_ref, columns_mut, dft_column_mut, dft_column_ref,
+    empty_dft_like,
 };
 use crate::{
     NTT4x30Gpu,
@@ -24,7 +21,7 @@ use crate::{
         to_big_clearing,
     },
     runtime::GpuRuntime,
-    znx::{Column, KERNEL_RADIX, Term, lincomb, normalize, normalize_residues, normalize_residues_columns},
+    znx::{Addend, Column, KERNEL_RADIX, Term, lincomb, normalize, normalize_residues, normalize_residues_columns},
 };
 
 impl<RT: GpuRuntime> MaxBase2k for NTT4x30Gpu<RT> {
@@ -214,11 +211,24 @@ pub(crate) fn idft_normalize_dft_chained<RT: GpuRuntime, R: Ring>(
     true
 }
 
-/// `vec_znx_idft_normalize_all` of a nonempty vector whose inverse transform
-/// has run, at radices up to [`KERNEL_RADIX`]: one launch normalizes every column, and writes its image under
-/// `automorphism` over the standard ring.
+/// The inverse transform of every column of `a`, in place, in the launches of one column.
+#[cfg(feature = "enable-core")]
+pub(crate) fn idft_columns<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    a: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+) {
+    check_degree::<NTT4x30Gpu<RT>>(module.n(), a.n());
+    let Some(column0) = dft_column_mut(a, 0) else { return };
+    let blocks = all_dft_blocks(&column0, column0.size);
+    inverse::<RT>(handle(module).tables::<R>(), &blocks, &blocks, blocks.size);
+}
+
+/// `vec_znx_idft_normalize` of every column of a nonempty vector whose inverse transform has run, at radices up to
+/// [`KERNEL_RADIX`]: one launch normalizes the columns, each with what `addend` joins to it, and over the standard ring
+/// writes their images under `automorphism`.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn idft_normalize_all_after_inverse<RT: GpuRuntime, R: Ring>(
+pub(crate) fn idft_normalize_columns_after_inverse<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
     res_base2k: usize,
@@ -226,26 +236,24 @@ pub(crate) fn idft_normalize_all_after_inverse<RT: GpuRuntime, R: Ring>(
     res_offset: i64,
     a: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
     a_base2k: usize,
-    body: Option<(&VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>, usize)>,
+    addend: Option<Addend>,
     automorphism: Option<i64>,
 ) {
-    let a = dft_column_mut(a, 0).expect("vec_znx_idft_normalize_all: a holds no storage");
-    let body = body.and_then(|(body, col)| column_ref(body, col));
+    let a = dft_column_mut(a, 0).expect("the inverse transform holds storage");
     let Some(res) = columns_mut(res) else { return };
     assert!(
         a.stride as usize == res.count * 4 * a.n,
         "normalization between different column counts"
     );
-    let tables = handle(module).tables::<R>();
     normalize_residues_columns::<RT>(
-        tables,
+        handle(module).tables::<R>(),
         &res,
         res_base2k,
         res_k,
         res_offset,
         &a,
         4 * a.n as u32,
-        body.as_ref(),
+        addend.as_ref(),
         a_base2k,
         automorphism,
     );
@@ -456,70 +464,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         inverse_into_big::<RT, R>(module, &res, &a.limbs(0, 1, limbs));
     }
 
-    // The columns of dense vectors are the limbs of one column.
-    fn vec_znx_idft_apply_all(
-        module: &Module<Self>,
-        res: &mut VecZnxBigBackendMut<'_, Self, R>,
-        a: &VecZnxDftBackendRef<'_, Self, R>,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let cols = check_all_columns(res, a);
-        let limbs = res.size().min(a.size());
-        if cols == 0 || limbs == 0 {
-            return vec_znx_idft_apply_all_derived(module, res, a, scratch);
-        }
-        assert_dense(res, "vec_znx_idft_apply_all");
-        check_degree::<Self>(module.n(), res.n());
-        assert!(a.n() == res.n(), "vec_znx_idft_apply_all: a.n() != res.n()");
-        let a = dft_column_ref(a, 0).expect("a nonempty source has columns");
-        let res = big_column_mut(res, 0).expect("a nonempty destination has columns");
-        let (a, res) = (all_dft_blocks(&a, limbs), all_blocks(&res, cols, res.size));
-        inverse_into_big::<RT, R>(module, &res, &a);
-    }
-
     fn vec_znx_idft_normalize_tmp_bytes(_module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
         0
-    }
-
-    // Radices past the kernel's go through the host stage a column at a time.
-    fn vec_znx_idft_normalize_all(
-        module: &Module<Self>,
-        res: &mut VecZnxBackendMut<'_, Self, R>,
-        res_base2k: usize,
-        res_k: usize,
-        res_offset: i64,
-        a: &mut VecZnxDftBackendMut<'_, Self, R>,
-        a_base2k: usize,
-        body: Option<(&VecZnxBackendRef<'_, Self, R>, usize)>,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let cols = check_all_columns(res, a);
-        if cols == 0 || a.size() == 0 || res_base2k > KERNEL_RADIX || a_base2k > KERNEL_RADIX {
-            return vec_znx_idft_normalize_all_derived(module, res, res_base2k, res_k, res_offset, a, a_base2k, body, scratch);
-        }
-        check_idft_normalize::<Self, R>(
-            module,
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            0,
-            a,
-            0,
-            a_base2k,
-            body,
-            None,
-            <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_tmp_bytes,
-            <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_carry_tmp_bytes,
-            scratch,
-        );
-        if res.size() == 0 {
-            return;
-        }
-        let column0 = dft_column_mut(a, 0).expect("a nonempty source has columns");
-        let blocks = all_dft_blocks(&column0, column0.size);
-        inverse::<RT>(handle(module).tables::<R>(), &blocks, &blocks, blocks.size);
-        idft_normalize_all_after_inverse(module, res, res_base2k, res_k, res_offset, a, a_base2k, body, None);
     }
 
     fn vec_znx_idft_normalize(

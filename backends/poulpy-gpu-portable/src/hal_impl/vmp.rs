@@ -215,6 +215,12 @@ pub(crate) fn gglwe_products_digits_strided_inverse<RT: GpuRuntime, R: Ring>(
     true
 }
 
+/// Whether [`gglwe_product_digits_strided_inverse`] takes a result of `cols` columns at degree `n`.
+#[cfg(feature = "enable-core")]
+pub(crate) fn product_runs_inverse_head<RT: GpuRuntime>(n: usize, cols: usize) -> bool {
+    cols == 2 && inverse_head::<RT>(n.ilog2(), cols).is_some()
+}
+
 /// [`gglwe_product_fused`] without an automorphism into a fresh `res`, with
 /// the first launch of the inverse transform of `res` run by the product
 /// itself: `res` is then completed by [`super::idft_tail`] and normalized by

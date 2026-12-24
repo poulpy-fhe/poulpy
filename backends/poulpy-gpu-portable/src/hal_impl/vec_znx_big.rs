@@ -4,23 +4,20 @@ use poulpy_hal::{
         Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
         VecZnxBigBackendMut, VecZnxBigBackendRef,
     },
-    oep::{HalSamplingImpl, HalVecZnxBigImpl, check_all_columns, check_big_normalize, vec_znx_big_normalize_all_derived},
+    oep::{HalSamplingImpl, HalVecZnxBigImpl, check_big_normalize},
     prng::{PRNGId, refuse_prng},
     sampling::Noise,
     source::PrivateSeed,
 };
 
 use super::operand::{
-    TakenColumns, automorphism_map, big_column_mut, big_column_ref, big_columns_ref, check_embedding, column_mut, column_ref,
-    columns_mut, empty_like, permute_assign, scalar_column,
+    TakenColumns, automorphism_map, big_column_mut, big_column_ref, check_embedding, column_mut, column_ref, empty_like,
+    permute_assign, scalar_column,
 };
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
-    znx::{
-        Column, KERNEL_RADIX, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_columns, normalize_taking,
-        permute, scalar_product,
-    },
+    znx::{Column, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product},
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
@@ -319,40 +316,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
                 normalize::<RT>(&res, res_base2k, res_k, res_offset, &source(&res), a_base2k);
             }
         }
-    }
-
-    // Radices past the kernel's go through the host stage a column at a time.
-    fn vec_znx_big_normalize_all(
-        module: &Module<Self>,
-        res: &mut VecZnxBackendMut<'_, Self, R>,
-        res_base2k: usize,
-        res_k: usize,
-        res_offset: i64,
-        a: &VecZnxBigBackendRef<'_, Self, R>,
-        a_base2k: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let cols = check_all_columns(res, a);
-        if cols == 0 || res.size() == 0 || a.size() == 0 || res_base2k > KERNEL_RADIX || a_base2k > KERNEL_RADIX {
-            return vec_znx_big_normalize_all_derived(module, res, res_base2k, res_k, res_offset, a, a_base2k, scratch);
-        }
-        check_big_normalize::<Self, R>(
-            module,
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            0,
-            a,
-            a_base2k,
-            0,
-            None,
-            <Self as HalVecZnxBigImpl<R>>::vec_znx_big_normalize_carry_tmp_bytes,
-            scratch,
-        );
-        let a = big_columns_ref(a).expect("a nonempty source has columns");
-        let res = columns_mut(res).expect("a nonempty destination has columns");
-        normalize_columns::<RT>(&res, res_base2k, res_k, res_offset, &a, a_base2k);
     }
 
     fn vec_znx_big_normalize_carry_tmp_bytes(

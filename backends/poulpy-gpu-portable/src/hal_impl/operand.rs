@@ -122,21 +122,15 @@ fn columns(view: &impl Bind, shape: VecZnxShape, words: u32) -> Option<Columns> 
 }
 
 /// Every column of a shared view, or `None` when it has no limbs or no columns.
-#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) fn columns_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i64, Rg>) -> Option<Columns> {
     columns(a.data(), a.shape(), 1)
 }
 
 /// Every column of an exclusive view, or `None` when it has no limbs or no columns.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) fn columns_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>) -> Option<Columns> {
     columns(a.data(), a.shape(), 1)
-}
-
-/// Every column of a shared big view, or `None` when it has no limbs or no columns.
-pub(crate) fn big_columns_ref<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Ring>(
-    a: &VecZnxBig<GpuRef<'_, RT>, i128, B, Rg>,
-) -> Option<Columns> {
-    columns(a.data(), a.shape(), 2)
 }
 
 /// The columns of `carry`, quotient then remainder, each `None` when it has no limbs.

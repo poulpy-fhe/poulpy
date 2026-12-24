@@ -94,27 +94,6 @@ pub trait VecZnxIdftApply<B: Backend, Rg: Ring = Standard> {
         a_col: usize,
         scratch: &mut ScratchArena<'_, B>,
     );
-
-    /// Writes the inverse DFT of every column of `a` into the same column of `res`.
-    ///
-    /// ```text
-    /// op         vec_znx_idft_apply_all(res, a, scratch)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition res[c,j] = idft(a)[c,j] for every 0 <= c < res.cols()
-    /// domain     res: a dense VecZnxBig; a: a VecZnxDft of the same degree and column count; a is read, not clobbered
-    /// requires   scratch >= vec_znx_idft_apply_tmp_bytes()
-    /// ensures    each column of res is what vec_znx_idft_apply writes there from the same column of a, and a is unchanged
-    /// fallback   vec_znx_idft_apply on each column
-    /// override   allowed, within vec_znx_idft_apply_tmp_bytes
-    /// test       test_all_columns_derived
-    /// ```
-    fn vec_znx_idft_apply_all(
-        &self,
-        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
-        a: &VecZnxDftBackendRef<'_, B, Rg>,
-        scratch: &mut ScratchArena<'_, B>,
-    );
 }
 
 /// Scratch size of the inverse DFT fused with normalization.
@@ -191,34 +170,6 @@ pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
         a_base2k: usize,
         addend: Option<(&VecZnxBackendRef<'_, B, Rg>, usize)>,
         witness: Option<RoundingWitness<'_, B, Rg>>,
-        scratch: &mut ScratchArena<'_, B>,
-    );
-
-    /// Writes the inverse DFT of every column of the pre-call `a`, plus `body` on column 0, scaled by `2^res_offset`
-    /// and normalized at `res_base2k` and `res_k`, into the same column of `res`.
-    ///
-    /// ```text
-    /// op         vec_znx_idft_normalize_all(res, res_base2k, res_k, res_offset, a, a_base2k, body, scratch)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition for every 0 <= c < res.cols(), with s_c the column of a.size() limbs s_c[t] = idft(old(a))[c,t], plus addend_limb(body,t) for c = 0: res[c] = canon([[s_c]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); a is unspecified afterwards
-    /// domain     as vec_znx_idft_normalize without a witness, for every column; res and a have the same column count; body: an optional VecZnx column read at a_base2k
-    /// requires   scratch >= vec_znx_idft_normalize_tmp_bytes(res.size(), a.size())
-    /// ensures    each column of res is what vec_znx_idft_normalize writes there from the same column of a, body being the addend of column 0 alone
-    /// fallback   vec_znx_idft_normalize on each column
-    /// override   allowed, within vec_znx_idft_normalize_tmp_bytes
-    /// test       test_all_columns_derived
-    /// ```
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_idft_normalize_all(
-        &self,
-        res: &mut VecZnxBackendMut<'_, B, Rg>,
-        res_base2k: usize,
-        res_k: usize,
-        res_offset: i64,
-        a: &mut VecZnxDftBackendMut<'_, B, Rg>,
-        a_base2k: usize,
-        body: Option<(&VecZnxBackendRef<'_, B, Rg>, usize)>,
         scratch: &mut ScratchArena<'_, B>,
     );
 }

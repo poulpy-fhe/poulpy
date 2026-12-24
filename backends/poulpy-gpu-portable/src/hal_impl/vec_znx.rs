@@ -3,14 +3,16 @@ use poulpy_hal::{
     layouts::{ConjugateInvariant, Module, Ring, ScalarZnxBackendMut, ScratchArena, VecZnxBackendMut, VecZnxBackendRef},
     oep::{
         HalMatZnxImpl, HalSamplingImpl, HalScalarZnxCIImpl, HalScalarZnxImpl, HalVecZnxCIImpl, HalVecZnxImpl,
-        HalVecZnxMonomialImpl, check_all_columns,
+        HalVecZnxMonomialImpl,
     },
     prng::{PRNGId, refuse_prng},
     sampling::{Distribution, Noise, check_fill_uniform},
     source::{PrivateSeed, Source},
 };
 
-use super::operand::{all_blocks, automorphism_map, check_embedding, column_mut, column_ref, empty_like, permute_assign};
+#[cfg(feature = "enable-core")]
+use super::operand::all_blocks;
+use super::operand::{automorphism_map, check_embedding, column_mut, column_ref, empty_like, permute_assign};
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
@@ -19,6 +21,25 @@ use crate::{
         permute, sample::fill_mask,
     },
 };
+
+/// Every column of `a` into the first limbs of `res`, in one launch: `res` has the columns of `a` and at least its limbs.
+#[cfg(feature = "enable-core")]
+pub(crate) fn copy_columns<RT: GpuRuntime, R: Ring>(
+    res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    a: &VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>,
+) {
+    assert!(
+        res.n() == a.n() && res.cols() == a.cols() && res.size() >= a.size(),
+        "copy between different shapes"
+    );
+    poulpy_hal::layouts::assert_dense(res, "copy_columns");
+    poulpy_hal::layouts::assert_dense(a, "copy_columns");
+    let (cols, limbs) = (a.cols(), a.size());
+    let Some(a) = column_ref(a, 0) else { return };
+    let res = column_mut(res, 0).expect("the copy holds storage");
+    let (res, a) = (all_blocks(&res, cols, limbs), all_blocks(&a, cols, limbs));
+    lincomb::<RT>(&res, res.size, Term::plus(&a), Term::zero(&a));
+}
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
     fn vec_znx_zero(_module: &Module<Self>, res: &mut VecZnxBackendMut<'_, Self, R>, res_col: usize) {
@@ -211,27 +232,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         let Some(res) = column_mut(res, res_col) else { return };
         let a = a_column.unwrap_or_else(|| empty_like(&res));
         permute::<RT>(&res, &a, map);
-    }
-
-    // The columns of dense vectors are the limbs of one column.
-    fn vec_znx_automorphism_all(
-        _module: &Module<Self>,
-        k: i64,
-        res: &mut VecZnxBackendMut<'_, Self, R>,
-        a: &VecZnxBackendRef<'_, Self, R>,
-    ) {
-        poulpy_hal::layouts::assert_dense(res, "vec_znx_automorphism_all");
-        poulpy_hal::layouts::assert_dense(a, "vec_znx_automorphism_all");
-        assert!(a.n() == res.n(), "operand degree differs from the result degree");
-        let map = automorphism_map::<R>(k);
-        let cols = check_all_columns(res, a);
-        if cols == 0 {
-            return;
-        }
-        let a_column = column_ref(a, 0).map(|column| all_blocks(&column, cols, a.size()));
-        let Some(res0) = column_mut(res, 0) else { return };
-        let res = all_blocks(&res0, cols, res0.size);
-        permute::<RT>(&res, &a_column.unwrap_or_else(|| empty_like(&res)), map);
     }
 
     fn vec_znx_automorphism_assign_tmp_bytes(_module: &Module<Self>) -> usize {
