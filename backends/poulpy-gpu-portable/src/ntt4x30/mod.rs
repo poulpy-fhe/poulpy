@@ -28,7 +28,7 @@ pub use automorphism::AutomorphismPlan;
 pub(crate) use automorphism::Substitution;
 pub(crate) use automorphism::automorphism;
 #[cfg(feature = "enable-bin-fhe")]
-pub(crate) use block::block_product;
+pub(crate) use block::{Powers, block_product};
 pub(crate) use cnv::{CAPACITY_STEP, convolution, convolution_pairwise, convolution_sum, convolution_tensor};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use cnv::{MANY_LEFTS, MANY_PRODUCTS, MANY_TERMS, Schedule, scale_many};

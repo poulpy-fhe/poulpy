@@ -4,18 +4,27 @@ poulpy_bin_fhe::bin_fhe_parity_test_suite!(mod parity, backend_ref = poulpy_cpu_
 poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::tests::Gpu);
 
 use poulpy_bin_fhe::{
-    api::{BlindRotationExecute, BlindRotationKeyPreparedFactory},
+    api::{BDDKeyEncryptSk, BlindRotationExecute, BlindRotationKeyPreparedFactory, FheUintPrepare},
+    bdd_arithmetic::{
+        BDDKey, BDDKeyHelper, BDDKeyLayout, BDDKeyPrepared, BDDKeyPreparedFactory, FheUint, FheUintPrepared,
+        FheUintPreparedFactory, GetGGSWBit, UnsignedInteger,
+    },
     blind_rotation::{BlindRotationKey, BlindRotationKeyLayout, BlindRotationKeyPrepared, CGGI, LookUpTableLayout, LookupTable},
-    reference::blind_rotation::BlindRotationExecuteReference,
+    circuit_bootstrapping::{CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyLayout},
+    reference::{bdd::FheUintPrepareReference, blind_rotation::BlindRotationExecuteReference},
     test_suite::parity::fill_digits,
 };
 use poulpy_core::{
-    Distribution, TransferInto,
-    layouts::{GGSW, GGSWAlloc, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, LWE, LWEAlloc, LWELayout},
+    Distribution, GLWECopy, TransferInto,
+    api::{GLWESecretSampling, LWESecretSampling},
+    layouts::{
+        GGSW, GGSWAlloc, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc,
+        GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWE, LWEAlloc, LWELayout, LWESecretAlloc,
+    },
 };
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, HostBytesBackend, Module, ScratchOwned, ZnxViewMut},
+    api::{ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
+    layouts::{Backend, DataView, HostBytesBackend, Module, ScratchOwned, ZnxViewMut},
 };
 
 type Gpu = crate::tests::Gpu;
@@ -194,7 +203,6 @@ fn blind_rotation_falls_back() {
 #[test]
 #[ignore = "measurement: run in release, alone"]
 fn blind_rotation_launches() {
-    use poulpy_hal::api::ModuleSynchronize;
     let rotation = Rotation::new(layout(1024, 567, 17, 3, 17, 1), Distribution::BinaryBlock(7), 1, 34);
     let (module, mut scratch) = (&rotation.module, rotation.scratch());
     let mut res = module.glwe_alloc_from_infos(&rotation.output);
@@ -228,6 +236,225 @@ fn blind_rotation_launches() {
         times.sort_by(f64::total_cmp);
         println!(
             "ROTATION reference={reference} launches={} MB={:.1} min={:.2} median={:.2} ms",
+            counters.launches,
+            counters.bytes as f64 / 1e6,
+            times[0],
+            times[times.len() / 2]
+        );
+        for kernel in breakdown {
+            println!("  {} {} {:.1} MB", kernel.label, kernel.launches, kernel.bytes as f64 / 1e6);
+        }
+    }
+}
+
+/// The preparation of an integer under keys of the radix, rows and digits of the BDD example.
+struct Preparation<T: UnsignedInteger> {
+    module: Module<Gpu>,
+    layout: BDDKeyLayout,
+    key: BDDKeyPrepared<Buf, CGGI, Gpu>,
+    input: FheUint<Buf, T, i64>,
+    output: GGSWLayout,
+}
+
+impl<T: UnsignedInteger> Preparation<T> {
+    /// `n_lwe` coefficients of the LWE secret in blocks of `block`, and `bridge` whether a key switches the integer to
+    /// rank 1 before its extraction.
+    fn new(n: usize, n_lwe: usize, block: usize, rank: usize, bridge: bool) -> Self {
+        const BASE2K: usize = 17;
+        let (n, rank, digit) = (n.into(), rank.into(), BASE2K.into());
+        let layout = BDDKeyLayout {
+            cbt_layout: CircuitBootstrappingKeyLayout {
+                brk_layout: BlindRotationKeyLayout {
+                    n_glwe: n,
+                    n_lwe: n_lwe.into(),
+                    base2k: BASE2K.into(),
+                    dnum: 3usize.into(),
+                    k_aux: digit,
+                    rank,
+                },
+                atk_layout: GLWEAutomorphismKeyLayout {
+                    n,
+                    base2k: BASE2K.into(),
+                    dnum: 3usize.into(),
+                    k_aux: digit,
+                    k_digit: digit,
+                    rank,
+                },
+                tsk_layout: GLWETensorKeyLayout {
+                    n,
+                    base2k: BASE2K.into(),
+                    dnum: 3usize.into(),
+                    k_aux: digit,
+                    k_digit: digit,
+                    rank,
+                },
+            },
+            ks_glwe_layout: bridge.then_some(GLWESwitchingKeyLayout {
+                n,
+                base2k: BASE2K.into(),
+                dnum: 3usize.into(),
+                k_aux: digit,
+                k_digit: digit,
+                k_offset: 0usize.into(),
+                rank_in: rank,
+                rank_out: 1usize.into(),
+            }),
+            ks_lwe_layout: GLWEToLWEKeyLayout {
+                n,
+                base2k: BASE2K.into(),
+                rank_in: 1usize.into(),
+                dnum: 3usize.into(),
+                k_aux: digit,
+            },
+        };
+        let module = Module::<Gpu>::new(n.as_usize() as u64);
+        let mut source = module.source([5; 32]);
+        let mut sk = module.glwe_secret_alloc(rank);
+        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);
+        let mut sk_lwe = module.lwe_secret_alloc(n_lwe.into());
+        module.lwe_secret_fill_binary_block(&mut sk_lwe, block, &mut source);
+        let mut raw: BDDKey<Buf, CGGI, i64> = BDDKey::alloc_from_infos(&module, &layout);
+        let mut scratch = ScratchOwned::<Gpu>::alloc(
+            module
+                .bdd_key_encrypt_sk_tmp_bytes(&layout)
+                .max(module.bdd_key_prepare_tmp_bytes(&layout)),
+        );
+        let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
+        module.bdd_key_encrypt_sk(&mut raw, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+        let mut key = module.bdd_key_prepared_alloc_from_infos(&layout);
+        module.bdd_key_prepare(&mut key, &raw, &mut scratch.borrow());
+
+        // Random digits, so that the bits rotate by different powers.
+        let packed = GLWELayout {
+            n,
+            base2k: BASE2K.into(),
+            k: (2 * BASE2K).into(),
+            rank,
+        };
+        let mut digits = Module::<HostBytesBackend>::new(n.as_usize() as u64).glwe_alloc_from_infos(&packed);
+        fill_digits(digits.data_mut().raw_mut(), BASE2K, &mut source);
+        let mut device = module.glwe_alloc_from_infos(&packed);
+        digits.transfer_into(&mut device);
+        let mut input = FheUint::alloc_from_infos(&module, &packed);
+        module.glwe_copy(&mut input, &device, &mut scratch.borrow());
+        let output = GGSWLayout {
+            n,
+            base2k: BASE2K.into(),
+            k_aux: digit,
+            rank,
+            dnum: 2usize.into(),
+            k_digit: digit,
+        };
+        Self {
+            module,
+            layout,
+            key,
+            input,
+            output,
+        }
+    }
+
+    fn scratch(&self) -> ScratchOwned<Gpu> {
+        let block = self.key.get_cbt_key().0.block_size();
+        ScratchOwned::alloc(
+            self.module
+                .fhe_uint_prepare_tmp_bytes(block, 1, &self.output, &self.input, &self.layout),
+        )
+    }
+
+    /// The words of every prepared bit, from the backend or from the reference body on the same operands.
+    fn run(&self, reference: bool, start: usize, count: usize, threads: usize) -> Vec<Vec<u8>> {
+        let mut res: FheUintPrepared<Buf, T, Gpu> = self.module.fhe_uint_prepared_alloc_from_infos(&self.output);
+        let (module, input, key, mut scratch) = (&self.module, &self.input, &self.key, self.scratch());
+        let scratch = &mut scratch.borrow();
+        if reference {
+            module.fhe_uint_prepare_custom_multi_thread_reference(threads, &mut res, input, start, count, key, scratch);
+        } else {
+            module.fhe_uint_prepare_custom_multi_thread(threads, &mut res, input, start, count, key, scratch);
+        }
+        (0..T::BITS as usize)
+            .map(|bit| Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data()))
+            .collect()
+    }
+
+    /// Compares the bits `start..start + count` with the reference body, and returns the launches of the block product.
+    fn check(&self, start: usize, count: usize, threads: usize) -> u64 {
+        crate::reset_launch_counters();
+        let bits = self.run(false, start, count, threads);
+        let launches = crate::launch_breakdown()
+            .iter()
+            .find(|kernel| kernel.label == crate::runtime::Label::VmpBlockProduct.name())
+            .map_or(0, |kernel| kernel.launches);
+        let expected = self.run(true, start, count, threads);
+        for (bit, (got, want)) in bits.iter().zip(&expected).enumerate() {
+            assert!(
+                got == want,
+                "bit {bit} of {start}..{} differs from its reference",
+                start + count
+            );
+        }
+        if count > 1 {
+            assert_ne!(bits[start], bits[start + 1], "the bits do not tell their rotations apart");
+        }
+        launches
+    }
+}
+
+/// The rotations of an integer against the reference body, which rotates bit after bit: batches of one bit, of part of a
+/// batch, of a whole one and of several, both ranks of the switched integer, and every thread count in the same launches.
+#[test]
+fn fhe_uint_prepare_matches_reference() {
+    // Two blocks: two products per batch, and twice as many past eight result limbs.
+    let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
+    for (start, count, threads, launches) in [(0, 8, 1, 2), (0, 8, 4, 2), (3, 1, 1, 2), (2, 5, 2, 2), (4, 0, 1, 0)] {
+        assert_eq!(byte.check(start, count, threads), launches, "bits {start}+{count}");
+    }
+    let switched = Preparation::<u8>::new(64, 6, 3, 2, true);
+    assert_eq!(switched.check(0, 8, 1), 4);
+    let word = Preparation::<u64>::new(64, 4, 2, 1, true);
+    assert_eq!(word.check(0, 64, 1), 4);
+    assert_eq!(word.check(5, 33, 1), 4);
+}
+
+/// A key of one coefficient per block prepares through the reference body.
+#[test]
+fn fhe_uint_prepare_falls_back() {
+    let single = Preparation::<u8>::new(64, 4, 1, 1, false);
+    assert_eq!(single.check(0, 8, 1), 0);
+}
+
+/// The preparation of a 32-bit integer at the parameters of the BDD example, its launches and its time, beside the
+/// reference body.
+#[test]
+#[ignore = "measurement: run in release, alone"]
+fn fhe_uint_prepare_launches() {
+    let preparation = Preparation::<u32>::new(1024, 567, 7, 1, true);
+    let (module, input, key) = (&preparation.module, &preparation.input, &preparation.key);
+    let mut res: FheUintPrepared<Buf, u32, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&preparation.output);
+    let mut scratch = preparation.scratch();
+    for reference in [false, true, false, true] {
+        let mut run = || {
+            if reference {
+                module.fhe_uint_prepare_custom_multi_thread_reference(1, &mut res, input, 0, 32, key, &mut scratch.borrow());
+            } else {
+                module.fhe_uint_prepare(&mut res, input, key, &mut scratch.borrow());
+            }
+            module.synchronize();
+        };
+        run();
+        crate::reset_launch_counters();
+        run();
+        let (counters, breakdown) = (crate::launch_counters(), crate::launch_breakdown());
+        let mut times: Vec<f64> = (0..10)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                run();
+                start.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "PREPARE reference={reference} launches={} MB={:.1} min={:.2} median={:.2} ms",
             counters.launches,
             counters.bytes as f64 / 1e6,
             times[0],
