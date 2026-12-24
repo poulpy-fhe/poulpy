@@ -207,6 +207,7 @@
 
 ### `poulpy-gpu-portable`
 
+- Shaped CKKS rounding overrides `ckks_shaped_round` and takes four launches for all the columns of a ciphertext.
 - The GPU type implements `CKKSShapedRoundingObserveImpl` to report the intermediate values of shaped CKKS rounding.
 - The fused inverse transform and normalization can write the requested rounding witnesses.
 - **Behaviour:** `vec_znx_big_normalize` without a witness starts with `oep::check_big_normalize` of `poulpy-hal`, as with one, so it refuses a destination of another degree with "normalize: operand degree differs from the result degree" in place of "normalization between different degrees", before any write. Valid calls write the same bits.
@@ -280,6 +281,8 @@
 
 ### `poulpy-ckks`
 
+- `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
+- **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.
 - The shared staged PaCo and SHIP coefficient encoders now live in `poulpy_ckks::encoding`. `impl_ckks_paco_coeff_encoding_reference_full!` and `impl_ckks_ship_coeff_encoding_reference_full!` select them for a backend.
 - **Behaviour:** on the CPU backends, `ckks_ship_coeff_encodings` refuses an arena below its query for a canonical ciphertext too, which it encodes in place.
 - **Breaking, behaviour:** Align the plaintext before GLWE encryption. Refresh the scratch size with `ckks_encrypt_sk_tmp_bytes`.

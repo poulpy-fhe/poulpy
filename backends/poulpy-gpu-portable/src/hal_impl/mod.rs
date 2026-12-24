@@ -17,6 +17,8 @@ pub(crate) use convolution::{cnv_pvec_self_prepare_left, glwe_mul_columns, glwe_
 pub(crate) use operand::column_layout;
 #[cfg(feature = "enable-core")]
 pub(crate) use operand::{cnv_left_column, cnv_right_column, column_mut, column_ref, dft_column_mut};
+#[cfg(feature = "enable-ckks")]
+pub(crate) use operand::{columns_mut, columns_ref};
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use vec_znx_dft::{idft_normalize_after_tail, idft_tail};

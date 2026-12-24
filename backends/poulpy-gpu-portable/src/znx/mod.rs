@@ -17,12 +17,23 @@ pub(crate) use lincomb::{Term, gaps, lincomb, lincomb_decimating};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use normalize::normalize_products;
 pub(crate) use normalize::{CarryColumns, KERNEL_RADIX, Taken, check_normalize, normalize, normalize_residues, normalize_taking};
+#[cfg(feature = "enable-ckks")]
+pub(crate) use normalize::{center, normalize_columns, shift_right};
 pub(crate) use permute::{Map, ci_embed, ci_trace, move_from_temp, permute};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use products::CONST_TERMS;
 pub(crate) use products::{col_weighted_sum, convolution_by_const, inner_sum, scalar_product};
 
 use crate::runtime::Binding;
+
+/// The columns of a coefficient-domain vector as a kernel addresses them together: column `col` is `first` moved
+/// `col * step` words.
+#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
+pub(crate) struct Columns {
+    pub(crate) first: Column,
+    pub(crate) count: usize,
+    pub(crate) step: u32,
+}
 
 /// One column of a coefficient-domain vector as a kernel addresses it:
 /// coefficient `i` of limb `j` starts at 64-bit word `base + j * stride + i * words`
