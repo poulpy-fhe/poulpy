@@ -33,7 +33,7 @@ Feature requests belong there too. Please make sure the feature is self-containe
 
 ### Before you push
 
-The toolchain is pinned in [`rust-toolchain.toml`](./rust-toolchain.toml), so `cargo` picks the right nightly on its own. CI runs six jobs (portable, AVX, AVX-512, NEON, and two macOS smoke jobs); the backend jobs skip themselves when the runner lacks the instruction set. The feature sets they use are at the top of [`.github/workflows/ci.yml`](./.github/workflows/ci.yml), and the portable one is the minimum to run locally:
+The toolchain is pinned in [`rust-toolchain.toml`](./rust-toolchain.toml), so `cargo` picks the right nightly on its own. CI covers the portable, AVX, AVX-512 and NEON backends, and two macOS smoke jobs run on request through the `run_intel_macos` and `run_apple_quad` workflow inputs. The backend jobs skip themselves when the runner lacks the instruction set. The feature sets they use are at the top of [`.github/workflows/ci.yml`](./.github/workflows/ci.yml), and the portable one is the minimum to run locally:
 
 ```sh
 PORTABLE_FEATURES="poulpy-core/enable-core poulpy-cpu-oracle/enable-blas poulpy-cpu-portable/enable-core poulpy-cpu-portable/enable-ckks poulpy-cpu-portable/enable-blas poulpy-bin-fhe/enable-bin-fhe"
