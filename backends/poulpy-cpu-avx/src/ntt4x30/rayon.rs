@@ -30,7 +30,6 @@ mod drivers {
         },
     };
 
-    use super::super::split_tables;
     use super::{NTT4x30Avx, convolution, vec_znx_dft};
 
     pub(super) use super::convolution::cnv_pvec_prepare_tmp_bytes;
@@ -73,7 +72,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        fused::idft_limb::<NTT4x30Avx, R>(split_tables(module), n, dst, src, tmp)
+        vec_znx_dft::idft_limb::<R>(module, n, dst, src, tmp)
     }
 
     // `E` is part of the binding contract: the interleaved limb is transformed as one task.
@@ -86,7 +85,7 @@ mod drivers {
     ) where
         NTT4x30Avx: NttDFTExecute<NttTable<Primes30, R>> + NttDFTExecute<NttTableInv<Primes30, R>>,
     {
-        fused::idft_limb_compact::<NTT4x30Avx, R>(split_tables(module), n, slot, tmp)
+        vec_znx_dft::idft_limb_compact::<R>(module, n, slot, tmp)
     }
 
     pub(super) fn cnv_pvec_left_prepare<R: Ring, BE: PackedWord, E: TaskExecutor>(

@@ -9,7 +9,7 @@
 //! - The [`NttHandleFactory`] implementation, which allocates the handle on the heap
 //!   and verifies AVX2 availability at runtime.
 
-use std::ptr::NonNull;
+use std::{any::TypeId, ptr::NonNull, sync::OnceLock};
 
 use poulpy_cpu_portable::kernels::ntt4x30::{
     fused::SplitTables,
@@ -19,10 +19,10 @@ use poulpy_cpu_portable::kernels::ntt4x30::{
 };
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, CrtWord, Host, Module, Ring, VecZnxShape},
+    layouts::{Backend, ConjugateInvariant, CrtWord, Host, Module, Ring, VecZnxShape},
 };
 
-use super::NTT4x30Avx;
+use super::{NTT4x30Avx, packed::PackedTable};
 
 /// Opaque handle for the [`NTT4x30Avx`](super::NTT4x30Avx) backend.
 ///
@@ -34,6 +34,8 @@ use super::NTT4x30Avx;
 #[repr(C)]
 pub struct NTT4x30AvxHandle {
     split: SplitTables,
+    /// The packed transform's tables of the module's degree, standard ring first, built on first use.
+    packed: [OnceLock<PackedTable>; 2],
     meta_bbc: BbcMeta<Primes30>,
     meta_bbb: BbbMeta<Primes30>,
     table_cache: ::poulpy_cpu_portable::table_cache::ModuleTableCache,
@@ -199,6 +201,7 @@ unsafe impl NttHandleFactory for NTT4x30AvxHandle {
         NTT4x30AvxHandle {
             table_cache: Default::default(),
             split: SplitTables::new(NTT4x30Avx::MIN_DEGREE, n),
+            packed: Default::default(),
             meta_bbc: BbcMeta::new(),
             meta_bbb: BbbMeta::new(),
         }
@@ -228,6 +231,14 @@ unsafe impl ::poulpy_cpu_portable::table_cache::ModuleTableCacheProvider for NTT
     fn module_plan_cache(&self) -> &::poulpy_cpu_portable::table_cache::ModuleTableCache {
         &self.table_cache
     }
+}
+
+/// The packed transform's table of `module` on ring `R`, built on first use, which serves every degree the module does.
+pub(crate) fn packed_table<R: Ring>(module: &Module<NTT4x30Avx>) -> &PackedTable {
+    let ci = TypeId::of::<R>() == TypeId::of::<ConjugateInvariant>();
+    // SAFETY: `ptr()` points to the handle `create_ntt_handle` built, which lives as long as `module`.
+    let handle = unsafe { &*module.ptr() };
+    handle.packed[ci as usize].get_or_init(|| PackedTable::new(module.n(), ci))
 }
 
 /// The split transform's tables of `module`, built with it.
