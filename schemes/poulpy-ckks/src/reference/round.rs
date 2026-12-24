@@ -1,6 +1,7 @@
 use crate::CKKSResult as Result;
 use poulpy_core::{
     GLWENormalize,
+    gadget::precision_limbs,
     layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos},
 };
 use poulpy_hal::{
@@ -36,7 +37,7 @@ pub trait CKKSRoundReference<BE: Backend, Rg: Ring = Standard>: ModuleN {
 }
 
 impl<BE: Backend, Rg: Ring> CKKSRoundReference<BE, Rg> for Module<BE> {
-    fn ckks_round_tmp_bytes_reference<R, A>(&self, res: &R, a: &A) -> usize
+    fn ckks_round_tmp_bytes_reference<R, A>(&self, _res: &R, a: &A) -> usize
     where
         BE: CKKSShapedRoundingImpl<Rg>,
         Self: GLWENormalize<BE, Rg> + VecZnxNormalizeTmpBytes,
@@ -44,7 +45,7 @@ impl<BE: Backend, Rg: Ring> CKKSRoundReference<BE, Rg> for Module<BE> {
         A: GLWEInfos,
     {
         let cols = a.rank().as_usize() + 1;
-        let shaped = BE::ckks_shaped_round_tmp_bytes(self, a.n().as_usize(), cols, a.size().max(res.size()));
+        let shaped = BE::ckks_shaped_round_tmp_bytes(self, a.n().as_usize(), cols, a.size());
         shaped.max(self.glwe_normalize_tmp_bytes())
     }
 
@@ -101,7 +102,7 @@ impl<BE: Backend, Rg: Ring> CKKSRoundReference<BE, Rg> for Module<BE> {
 }
 
 /// Shaped rounding of every column of `src` to `dst.k()`, at the depth `src` holds under it up to
-/// `profile.max_pass_bits()`. `dst` is flagged canonical once written.
+/// `profile.max_pass_bits()`, from the limbs of `src` its precision covers. `dst` is flagged canonical once written.
 fn shaped_round<BE, Rg, Dst, Src>(
     module: &Module<BE>,
     dst: &mut Dst,
@@ -118,12 +119,14 @@ fn shaped_round<BE, Rg, Dst, Src>(
     let k = dst.k().as_usize();
     let lambda = (src.k().as_usize() - k).min(profile.max_pass_bits());
     let (src_base2k, dst_base2k) = (src.base2k().as_usize(), dst.base2k().as_usize());
+    let source = src.to_backend_ref();
+    let live = precision_limbs::<BE, Rg>(source.data(), src.base2k(), src.k()).expect("a rounding drops bits of its source");
     BE::ckks_shaped_round(
         module,
         dst.to_backend_mut().data_mut(),
         dst_base2k,
         k,
-        src.to_backend_ref().data(),
+        &live,
         src_base2k,
         profile,
         lambda,
@@ -132,7 +135,7 @@ fn shaped_round<BE, Rg, Dst, Src>(
     dst.set_canonical(true);
 }
 
-/// Scratch of [`shaped_round_reference`], which rounds one column at a time.
+/// Scratch of [`shaped_round_reference`], which rounds one column at a time, for a source of `size` limbs.
 pub fn shaped_round_tmp_bytes_reference<BE, Rg>(module: &Module<BE>, n: usize, size: usize) -> usize
 where
     BE: Backend,
@@ -169,7 +172,8 @@ pub fn shaped_round_reference<BE, Rg>(
     Module<BE>: VecZnxNormalize<BE, Rg> + VecZnxAdd<BE, Rg>,
 {
     let n = a.n();
-    let size = a.size().max(res.size());
+    // The limbs of `a` reach `res_k + lambda`, the last bit of the correction.
+    let size = a.size();
 
     let (mut low, scratch) = scratch.borrow().take_vec_znx_scratch::<Rg>(n, 1, 1);
     let (mut h, scratch) = scratch.take_vec_znx_scratch::<Rg>(n, 1, 1);

@@ -64,8 +64,7 @@ pub unsafe trait CKKSShapedRoundingImpl<Rg: Ring = Standard>: Backend {
         lambda: usize,
     );
 
-    /// Scratch of [`Self::ckks_shaped_round`] over `cols` columns of degree `n`, `size` being the larger limb count of
-    /// its two operands.
+    /// Scratch of [`Self::ckks_shaped_round`] over `cols` columns of degree `n`, for a source of `size` limbs.
     fn ckks_shaped_round_tmp_bytes(module: &Module<Self>, n: usize, cols: usize, size: usize) -> usize
     where
         Module<Self>: VecZnxNormalizeTmpBytes,
