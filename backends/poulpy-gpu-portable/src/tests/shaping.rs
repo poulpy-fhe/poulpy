@@ -162,8 +162,7 @@ fn shaped_round<R: Ring>(
     let source = BE::to_host_bytes(a.data());
     let mut want = limbs::<R>(n, cols, res_size, 64, &mut seed);
     let mut got = limbs::<R>(n, cols, res_size, 64, &mut seed);
-    let size = a_size.max(res_size);
-    let mut scratch = ScratchOwned::<BE>::alloc(shaped_round_tmp_bytes_reference::<BE, R>(module, n, size));
+    let mut scratch = ScratchOwned::<BE>::alloc(shaped_round_tmp_bytes_reference::<BE, R>(module, n, a_size));
     shaped_round_reference::<BE, R>(
         module,
         &mut vec_znx_backend_mut::<BE, R>(&mut want),
@@ -175,7 +174,7 @@ fn shaped_round<R: Ring>(
         lambda,
         &mut scratch.arena(),
     );
-    let bytes = <BE as CKKSShapedRoundingImpl<R>>::ckks_shaped_round_tmp_bytes(module, n, cols, size);
+    let bytes = <BE as CKKSShapedRoundingImpl<R>>::ckks_shaped_round_tmp_bytes(module, n, cols, a_size);
     let mut scratch = ScratchOwned::<BE>::alloc(bytes);
     let mut apply = || {
         <BE as CKKSShapedRoundingImpl<R>>::ckks_shaped_round(

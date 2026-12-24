@@ -537,7 +537,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
             "gglwe_product_idft_normalize_automorphism: scratch below its query"
         );
         let fused = R::CYCLOTOMIC_ORDER_FACTOR == 2
-            && res.cols() == res_dft.cols()
             && res_base2k <= KERNEL_RADIX
             && a_base2k <= KERNEL_RADIX
             && product_with_inverse_head(module, res_dft, a, key, 1, &[]);
@@ -851,9 +850,19 @@ where
         + const_mul_plain_sum_tmp_bytes(module, 1, b_size).max(GLWENormalize::<_, Standard>::glwe_normalize_tmp_bytes(module))
 }
 
-/// `GLWERotateImpl::glwe_mul_sparse_plain`, on operands it accepts, by the launch of [`const_mul_plain_sum`]: the terms
-/// read one ciphertext, each at its rotation, normalized into `scratch` first when its flag is clear. Returns `false`,
-/// having written nothing but `scratch`, for more terms than one launch takes or a radix the kernel does not handle.
+/// Whether [`const_mul_sparse_plain`] takes `terms` coefficients into `res`, for its query and its body: no more terms
+/// than one launch takes, a radix the kernel handles and a result with limbs.
+pub(crate) fn sparse_plain_fused<R: GLWEInfos>(res: &R, terms: usize) -> bool {
+    terms <= CONST_TERMS && res.base2k().as_usize() <= KERNEL_RADIX && res.size() > 0
+}
+
+/// `GLWERotateImpl::glwe_mul_sparse_plain`, on operands it accepts and [`sparse_plain_fused`] takes, by the launch of
+/// [`const_mul_plain_sum`]: the terms read one ciphertext, each at its rotation, normalized into `scratch` first when
+/// its flag is clear.
+///
+/// # Panics
+///
+/// For a ciphertext or a coefficient without limbs, as the derived body.
 pub(crate) fn const_mul_sparse_plain<RT: GpuRuntime, R, A, B>(
     module: &Module<NTT4x30Gpu<RT>>,
     cnv_offset: usize,
@@ -862,17 +871,12 @@ pub(crate) fn const_mul_sparse_plain<RT: GpuRuntime, R, A, B>(
     exponents: &[usize],
     b: &[&B],
     scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
-) -> bool
-where
+) where
     R: GLWEToBackendMut<NTT4x30Gpu<RT>> + GLWEInfos,
     A: GLWEToBackendRef<NTT4x30Gpu<RT>> + GLWEInfos,
     B: GLWEToBackendRef<NTT4x30Gpu<RT>> + IntPolyInfos + GLWEInfos,
     Module<NTT4x30Gpu<RT>>: GLWENormalize<NTT4x30Gpu<RT>>,
 {
-    let terms = b.len();
-    if terms > CONST_TERMS || res.base2k().as_usize() > KERNEL_RADIX {
-        return false;
-    }
     let (mut normalized, mut scratch) = scratch.borrow().take_glwe_scratch(a);
     let a = if a.is_canonical() {
         a.to_backend_ref()
@@ -880,6 +884,7 @@ where
         module.glwe_normalize(&mut normalized, a, &mut scratch.borrow());
         normalized.to_backend_ref()
     };
+    let terms = b.len();
     let mut rotations = [0u32; CONST_TERMS];
     for (rotation, exponent) in rotations.iter_mut().zip(exponents) {
         *rotation = (exponent % (2 * a.n().as_usize())) as u32;
@@ -888,7 +893,7 @@ where
     let (operands, offsets) = ([&a; CONST_TERMS], [cnv_offset; CONST_TERMS]);
     let (.., acc_size) =
         glwe_mul_plain_sum_layouts::<NTT4x30Gpu<RT>, _, _, _, Standard>(res, &operands[..terms], b, &offsets[..terms]);
-    const_mul_plain_sum::<RT, _, _, _, Standard>(
+    let launched = const_mul_plain_sum::<RT, _, _, _, Standard>(
         module,
         res,
         &operands[..terms],
@@ -897,7 +902,8 @@ where
         &offsets[..terms],
         acc_size,
         &mut scratch,
-    )
+    );
+    assert!(launched, "glwe_mul_sparse_plain: an operand without limbs");
 }
 
 /// Scratch of [`mul_prepared_plain_sum`]: the sums of every column, then what the inverse transform with
@@ -1207,7 +1213,7 @@ macro_rules! impl_rotate {
                 B: ::poulpy_core::layouts::IntPolyInfos + ::poulpy_core::layouts::GLWEInfos,
             {
                 // The launch takes these shapes without the rotations the default body stores.
-                if terms <= $crate::znx::CONST_TERMS && res.base2k().as_usize() <= $crate::znx::KERNEL_RADIX {
+                if $crate::core_impl::sparse_plain_fused(res, terms) {
                     let encoded = ::poulpy_core::layouts::IntPolyInfos::encoded_k(b)
                         .as_usize()
                         .div_ceil(b.base2k().as_usize());
@@ -1247,7 +1253,9 @@ macro_rules! impl_rotate {
                         ),
                     "glwe_mul_sparse_plain: scratch below its query"
                 );
-                if !$crate::core_impl::const_mul_sparse_plain(module, cnv_offset, res, a, exponents, b, scratch) {
+                if $crate::core_impl::sparse_plain_fused(res, b.len()) {
+                    $crate::core_impl::const_mul_sparse_plain(module, cnv_offset, res, a, exponents, b, scratch)
+                } else {
                     ::poulpy_core::oep::glwe_mul_sparse_plain_derived::<$be, R, A, B>(
                         module, cnv_offset, res, a, exponents, b, scratch,
                     )

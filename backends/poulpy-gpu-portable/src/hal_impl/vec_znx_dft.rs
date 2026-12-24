@@ -224,8 +224,8 @@ pub(crate) fn idft_columns<RT: GpuRuntime, R: Ring>(
 }
 
 /// `vec_znx_idft_normalize` of every column of a nonempty vector whose inverse transform has run, at radices up to
-/// [`KERNEL_RADIX`]: one launch normalizes the columns, each with what `addend` joins to it, and over the standard ring
-/// writes their images under `automorphism`.
+/// [`KERNEL_RADIX`]: one launch normalizes the columns into the first ones of `res`, each with what `addend` joins to it,
+/// and over the standard ring writes their images under `automorphism`.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn idft_normalize_columns_after_inverse<RT: GpuRuntime, R: Ring>(
@@ -239,12 +239,14 @@ pub(crate) fn idft_normalize_columns_after_inverse<RT: GpuRuntime, R: Ring>(
     addend: Option<Addend>,
     automorphism: Option<i64>,
 ) {
+    let cols = a.cols();
     let a = dft_column_mut(a, 0).expect("the inverse transform holds storage");
     let Some(res) = columns_mut(res) else { return };
     assert!(
-        a.stride as usize == res.count * 4 * a.n,
-        "normalization between different column counts"
+        cols <= res.count && a.stride as usize == cols * 4 * a.n,
+        "normalization into fewer columns than its source"
     );
+    let res = crate::znx::Columns { count: cols, ..res };
     normalize_residues_columns::<RT>(
         handle(module).tables::<R>(),
         &res,

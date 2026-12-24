@@ -436,7 +436,7 @@ mod gglwe_product {
             &mut rest,
         );
         let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(&normalized);
-        for col in 0..res.cols() {
+        for col in 0..normalized.cols() {
             module.vec_znx_automorphism(p, res, col, &normalized, col);
         }
     }

@@ -63,6 +63,7 @@ fn check<RT: GpuRuntime, R, A, Rg: Ring>(
     op: &str,
     res: &R,
     a: &A,
+    p: i64,
     key: &GGLWEPreparedBackendRef<'_, BE<RT>, Rg>,
     scratch: &ScratchArena<'_, BE<RT>>,
 ) where
@@ -78,6 +79,7 @@ fn check<RT: GpuRuntime, R, A, Rg: Ring>(
         scratch.available(),
     );
     assert_no_row_offset(op, key);
+    assert!(p & 1 == 1, "p must be odd");
     check_rounding_parameters::<BE<RT>>(
         res.size(),
         res.base2k().as_usize(),
@@ -139,7 +141,7 @@ where
     let Some(sizes) = fused::<RT, _, _, _, Rg>(res, a, &key) else {
         return false;
     };
-    check(module, "glwe_automorphism_add", res, a, &key, scratch);
+    check(module, "glwe_automorphism_add", res, a, p, &key, scratch);
     let (mut res_dft, scratch) =
         scratch
             .borrow()
@@ -180,7 +182,7 @@ where
     let Some(sizes) = fused::<RT, _, _, _, Rg>(res, res, &key) else {
         return false;
     };
-    check(module, "glwe_automorphism_add_assign", res, res, &key, scratch);
+    check(module, "glwe_automorphism_add_assign", res, res, p, &key, scratch);
     let (mut res_dft, scratch) =
         scratch
             .borrow()
