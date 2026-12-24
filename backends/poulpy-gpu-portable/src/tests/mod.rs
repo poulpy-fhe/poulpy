@@ -13,6 +13,8 @@ use poulpy_hal::{
     layouts::{ConjugateInvariant, Ring, Standard},
 };
 
+#[cfg(feature = "enable-bin-fhe")]
+mod bin_fhe;
 #[cfg(feature = "enable-blas")]
 mod blas;
 #[cfg(feature = "enable-ckks")]

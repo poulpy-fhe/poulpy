@@ -1,0 +1,310 @@
+//! The step of a block-binary blind rotation: the accumulator by the keys of a block, each product by
+//! `X^a - 1`, summed.
+//!
+//! `res[d][j] = sum_i (X^a_i - 1) * sum_{r, c} acc[c][r] * K_i[r][c][d][j]`
+//!
+//! One thread per (prime, coefficient) loads the accumulator once, then takes the keys one after the
+//! other: it scales the accumulator by the value of `X^a_i - 1` at its own slot, and adds the products
+//! by the words of the key to one accumulator per result word. Slot `s` holds the value at
+//! `psi^(2 bitrev(s) + 1)`, so that of `X^a` is a power of `psi` the forward twiddles hold: no monomial
+//! is bound.
+
+use cubecl::prelude::*;
+
+use super::{
+    DftColumn, Pmat,
+    primes::{Consts, FOLD_TERMS, barrett60, fold64, mul_lazy, sel4},
+    tables::RingTables,
+};
+use crate::runtime::{Binding, GpuRuntime, Label, launch};
+
+/// Keys a launch multiplies by: the kernel binds eight key buffers, one launch for the blocks of 7 of the binary-FHE
+/// parameters. A longer block takes several launches.
+pub(crate) const BLOCK_KEYS: usize = 8;
+
+/// Result words a thread sums at once, each on 64 bits: the four limbs of the two columns of the binary-FHE parameters.
+/// A wider result takes several launches, a run of its limbs each.
+const BLOCK_SUMS: usize = 8;
+
+/// The shape of a launch, fixed at compile time.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Block {
+    keys: u32,
+    /// Accumulator words a thread reads, one per limb and column.
+    lanes: u32,
+    cols: u32,
+    /// Limbs of the result the launch writes.
+    limbs: u32,
+    accumulate: bool,
+}
+
+impl Block {
+    /// Whether a sum is folded before its term `index`: every [`FOLD_TERMS`] terms after the first.
+    fn fold_at(index: u32) -> bool {
+        index != 0 && index.is_multiple_of(FOLD_TERMS)
+    }
+}
+
+/// Word `index` past the start of key `i`.
+#[cube]
+#[allow(clippy::too_many_arguments, unused_assignments)]
+fn key_word(
+    k0: &[u32],
+    k1: &[u32],
+    k2: &[u32],
+    k3: &[u32],
+    k4: &[u32],
+    k5: &[u32],
+    k6: &[u32],
+    k7: &[u32],
+    index: u32,
+    #[comptime] i: u32,
+) -> u32 {
+    let mut word = 0u32;
+    if comptime!(i == 0) {
+        word = k0[index as usize];
+    } else if comptime!(i == 1) {
+        word = k1[index as usize];
+    } else if comptime!(i == 2) {
+        word = k2[index as usize];
+    } else if comptime!(i == 3) {
+        word = k3[index as usize];
+    } else if comptime!(i == 4) {
+        word = k4[index as usize];
+    } else if comptime!(i == 5) {
+        word = k5[index as usize];
+    } else if comptime!(i == 6) {
+        word = k6[index as usize];
+    } else {
+        word = k7[index as usize];
+    }
+    word
+}
+
+/// Scalar `i` of eight, chosen at compile time.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+fn pick8(s0: u32, s1: u32, s2: u32, s3: u32, s4: u32, s5: u32, s6: u32, s7: u32, #[comptime] i: u32) -> u32 {
+    let mut s = s0;
+    if comptime!(i == 1) {
+        s = s1;
+    } else if comptime!(i == 2) {
+        s = s2;
+    } else if comptime!(i == 3) {
+        s = s3;
+    } else if comptime!(i == 4) {
+        s = s4;
+    } else if comptime!(i == 5) {
+        s = s5;
+    } else if comptime!(i == 6) {
+        s = s6;
+    } else if comptime!(i == 7) {
+        s = s7;
+    }
+    s
+}
+
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments)]
+fn block_product_kernel(
+    res: &mut [u32],
+    acc: &[u32],
+    twiddles: &[u32],
+    k0: &[u32],
+    k1: &[u32],
+    k2: &[u32],
+    k3: &[u32],
+    k4: &[u32],
+    k5: &[u32],
+    k6: &[u32],
+    k7: &[u32],
+    log_n: u32,
+    // Words of the limbs of one entry of a key.
+    entry: u32,
+    res_base: u32,
+    acc_base: u32,
+    // The first word the launch reads in each key.
+    b0: u32,
+    b1: u32,
+    b2: u32,
+    b3: u32,
+    b4: u32,
+    b5: u32,
+    b6: u32,
+    b7: u32,
+    // The power of `X` of each key, below `2n`.
+    e0: u32,
+    e1: u32,
+    e2: u32,
+    e3: u32,
+    e4: u32,
+    e5: u32,
+    e6: u32,
+    e7: u32,
+    #[comptime] c: Consts,
+    #[comptime] t: Block,
+) {
+    let log_block = log_n + 2u32;
+    let word = ABSOLUTE_POS as u32;
+    if word < (1u32 << log_block) {
+        let plane = word >> log_n;
+        let slot = word - (plane << log_n);
+        let q = sel4(plane, c.q);
+        let q2 = sel4(plane, c.q2);
+        let nq = sel4(plane, c.nq);
+        let r = sel4(plane, c.r);
+        let mu = sel4(plane, c.mu60);
+        let up = 32u32 - log_n;
+        let n = 1u32 << log_n;
+        // The slot holds the value at `psi^point`.
+        let point = ((slot.reverse_bits() >> up) << 1u32) + 1u32;
+
+        let mut xs = Sequence::<u32>::new();
+        #[unroll]
+        for lane in 0..t.lanes {
+            xs.push(acc[(acc_base + (lane << log_block) + word) as usize]);
+        }
+        let mut sums = Sequence::<RuntimeCell<u64>>::new();
+        #[unroll]
+        for _ in 0..comptime!(t.cols * t.limbs) {
+            sums.push(RuntimeCell::<u64>::new(0u64));
+        }
+
+        #[unroll]
+        for i in 0..t.keys {
+            // `X^e` is `psi^(e * point)`, and `psi^n = -1`.
+            let exponent = (pick8(e0, e1, e2, e3, e4, e5, e6, e7, i) * point) & (2u32 * n - 1u32);
+            let power = exponent & (n - 1u32);
+            let w = twiddles[((plane << log_n) + (power.reverse_bits() >> up)) as usize];
+            let base = pick8(b0, b1, b2, b3, b4, b5, b6, b7, i) + word;
+            #[unroll]
+            for lane in 0..t.lanes {
+                let x = *xs.index(comptime!(lane as usize));
+                let y = mul_lazy(x, w, q, nq);
+                // `(X^e - 1) x`: `y` or `2q - y`, at most `2q`, plus `q - x`.
+                let s = select(exponent < n, y, q2 - y) + q - x;
+                let s = min(s, s - q2);
+                let s = min(s, s - q);
+                #[unroll]
+                for j in 0..comptime!(t.cols * t.limbs) {
+                    let cell = sums.index(comptime!(j as usize));
+                    let key = key_word(k0, k1, k2, k3, k4, k5, k6, k7, base + lane * entry + (j << log_block), i);
+                    let mut sum = cell.read();
+                    if comptime!(Block::fold_at(i * t.lanes + lane)) {
+                        sum = fold64(sum, r);
+                    }
+                    cell.store(sum + u64::cast_from(s) * u64::cast_from(key));
+                }
+            }
+        }
+
+        #[unroll]
+        for j in 0..comptime!(t.cols * t.limbs) {
+            let index = (res_base + (j << log_block) + word) as usize;
+            let mut x = barrett60(fold64(sums.index(comptime!(j as usize)).read(), r), q, mu);
+            if comptime!(t.accumulate) {
+                let sum = x + res[index];
+                x = min(sum, sum - q);
+            }
+            res[index] = x;
+        }
+    }
+}
+
+/// `res = sum_i (X^powers[i] - 1) * (acc * keys[i])` over every column and limb of the keys, which share one shape:
+/// row `r` of a key multiplies limb `r` of `acc`. `res` and `acc` are column 0 of dense vectors of the output and input
+/// columns of the keys, `acc` of at most as many limbs as the keys have rows, over the standard ring. The powers are
+/// below `2n`. `res` overlaps no operand.
+pub(crate) fn block_product<RT: GpuRuntime>(
+    tables: RingTables<'_, RT>,
+    res: &DftColumn,
+    acc: &DftColumn,
+    keys: &[Pmat],
+    powers: &[usize],
+) {
+    let first = keys.first().expect("a block has a key");
+    let (n, size, cols) = (first.n, first.size, first.cols_out);
+    let block = 4 * n;
+    assert!(!tables.invariant(), "a blind rotation is over the standard ring");
+    assert!(keys.len() == powers.len(), "a block takes one power per key");
+    assert!(powers.iter().all(|&power| power < 2 * n), "powers of X are below 2n");
+    assert!(
+        keys.iter()
+            .all(|key| (key.n, key.rows, key.cols_in, key.cols_out, key.size) == (n, first.rows, first.cols_in, cols, size)),
+        "the keys of a block share one shape"
+    );
+    assert!(res.n == n && acc.n == n, "block product between different degrees");
+    assert!(
+        acc.stride as usize == first.cols_in * block && acc.size <= first.rows,
+        "block product: the accumulator differs from the input of the keys"
+    );
+    assert!(
+        res.stride as usize == cols * block && res.size == size,
+        "block product: the result differs from the output of the keys"
+    );
+    assert!(acc.size > 0 && size > 0, "block product of empty operands");
+    let narrow = |value: usize| u32::try_from(value).expect("block product beyond the 32-bit word range");
+    for key in keys {
+        narrow(key.base as usize + key.blocks().size * block);
+    }
+    let table = tables.of(n);
+    let twiddles = table.twiddles.view().binding().expect("transform tables hold storage");
+    let lanes = acc.size * first.cols_in;
+    let run = (BLOCK_SUMS / cols).max(1);
+    for (group, (keys, powers)) in keys.chunks(BLOCK_KEYS).zip(powers.chunks(BLOCK_KEYS)).enumerate() {
+        for limb in (0..size).step_by(run) {
+            let shape = Block {
+                keys: narrow(keys.len()),
+                lanes: narrow(lanes),
+                cols: narrow(cols),
+                limbs: narrow(run.min(size - limb)),
+                accumulate: group > 0,
+            };
+            let words = cols * shape.limbs as usize;
+            let start = narrow(limb * cols * block);
+            // Keys past the last repeat it: the kernel does not read them.
+            let key = |i: usize| -> &Binding { &keys[i.min(keys.len() - 1)].binding };
+            let base = |i: usize| keys.get(i).map_or(0, |key| key.base + start);
+            let power = |i: usize| powers.get(i).map_or(0, |&power| power as u32);
+            launch!(
+                RT, Label::VmpBlockProduct, block * 4 * (lanes + keys.len() * (lanes * words + 1) + words * (1 + shape.accumulate as usize)), block_product_kernel, (block, RT::GROUP, RT::GROUP);
+                [
+                    res.binding => u32,
+                    acc.binding => u32,
+                    twiddles => u32,
+                    key(0) => u32,
+                    key(1) => u32,
+                    key(2) => u32,
+                    key(3) => u32,
+                    key(4) => u32,
+                    key(5) => u32,
+                    key(6) => u32,
+                    key(7) => u32,
+                ];
+                [
+                    n.ilog2(),
+                    narrow(size * cols * block),
+                    res.base + start,
+                    acc.base,
+                    base(0),
+                    base(1),
+                    base(2),
+                    base(3),
+                    base(4),
+                    base(5),
+                    base(6),
+                    base(7),
+                    power(0),
+                    power(1),
+                    power(2),
+                    power(3),
+                    power(4),
+                    power(5),
+                    power(6),
+                    power(7),
+                ];
+                [Consts::get(), shape]
+            );
+        }
+    }
+}

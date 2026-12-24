@@ -205,10 +205,15 @@
   - A refused automorphism or tensor key lookup keeps the key source's error as its source, and the operations reading automorphism keys (automorphism, scaled trace, linear transformation, bootstrapping) refuse one of another degree with an error.
   - The layouts print a bounded `Debug` (shapes, metadata and at most 16 coefficients, entries or table values, no buffer): `GBFVPlaintextModulus`, its preparation, the batch encoder, the plaintext, its scaled and prepared forms, the residues and their carved view, the ciphertext and its carved view, the left operands, the prepared mod raise, the sparse matrix, the linear transformation and its prepared form, the prepared polynomial, and the bootstrapping moduli, variant, polynomial, context, prepared context and keys layout.
 
+### `poulpy-bin-fhe`
+
+- Add `reference::blind_rotation::assert_blind_rotation_execute`, the checks `blind_rotation_execute_reference` runs before its first write. They include the monomials of a block-binary key. An override of `BlindRotationExecuteImpl` calls it.
+
 ### `poulpy-gpu-portable`
 
 - **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
 - `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.
+- `enable-bin-fhe` registers `poulpy-bin-fhe` on every backend type. A blind rotation under a block-binary key, with a lookup table of one polynomial, takes one launch for the products of up to eight keys and their monomials, and shares its transforms and normalization between the columns.
 - Shaped CKKS rounding overrides `ckks_shaped_round` and takes four launches for all the columns of a ciphertext.
 - The GPU type implements `CKKSShapedRoundingObserveImpl` to report the intermediate values of shaped CKKS rounding.
 - The fused inverse transform and normalization can write the requested rounding witnesses.
