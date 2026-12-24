@@ -786,6 +786,42 @@ pub trait GGSWRotate<BE: Backend> {
         R: GGSWToBackendMut<BE> + GGSWInfos;
 }
 
+/// Multiplication of a GLWE ciphertext by a sparse integer polynomial, on the standard ring.
+pub trait GLWEMulSparsePlain<BE: Backend> {
+    /// Scratch bytes of [`Self::glwe_mul_sparse_plain`] into `res` for a ciphertext of the layout of `a`, at most
+    /// `terms` terms and coefficients encoding at most the limbs of `b`.
+    fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(&self, res: &R, a: &A, b: &B, terms: usize) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: IntPolyInfos + GLWEInfos;
+
+    /// `res = a · Σ_t b[t] X^exponents[t]`, each product at `cnv_offset`, that of [`GLWEMulPlain::glwe_mul_plain`],
+    /// summed exactly and normalized once into `res`, canonical at `res.k()`.
+    ///
+    /// `b[t]` is a plaintext of degree 1, read at its [`encoded_k`](IntPolyInfos::encoded_k), and an exponent is taken
+    /// modulo `2n`. `a`, of the degree, rank and radix of `res`, is read at its `k`, normalized once first when its flag
+    /// is clear. The bits of [`GLWEMulPlain::glwe_mul_plain_sum`] over the rotations of `a` bound `base2k`.
+    ///
+    /// # Panics
+    ///
+    /// Before writing `res`, as [`assert_glwe_mul_sparse_plain`](crate::layouts::assert_glwe_mul_sparse_plain)
+    /// refuses, or if `scratch` holds less than the query.
+    #[allow(clippy::too_many_arguments)]
+    fn glwe_mul_sparse_plain<R, A, B>(
+        &self,
+        cnv_offset: usize,
+        res: &mut R,
+        a: &A,
+        exponents: &[usize],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        R: GLWEToBackendMut<BE> + GLWEInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos,
+        B: GLWEToBackendRef<BE> + IntPolyInfos + GLWEInfos;
+}
+
 /// Multiplies stored polynomial limbs by `X^k - 1` in the negacyclic ring.
 ///
 /// This is raw limb arithmetic: it preserves destination layout metadata and performs

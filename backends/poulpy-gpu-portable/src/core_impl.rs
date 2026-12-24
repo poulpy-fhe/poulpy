@@ -4,33 +4,75 @@
 //! except the step hooks and the products that have a fused kernel.
 
 use poulpy_core::{
-    GLWELeftOperand, GLWELeftOperandRef,
-    gadget::{cnv_offset_to_plaintext_shift, gglwe_gadget_dft_apply_from_dft, gglwe_gadget_dft_operand_size},
-    layouts::{
-        GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos, assert_gglwe_product,
-        assert_gglwe_product_from_dft, assert_gglwe_product_idft_normalize, prepared::GGLWEPreparedBackendRef,
+    GLWELeftOperand, GLWELeftOperandRef, GLWENormalize, ScratchArenaTakeGLWE,
+    api::GLWEBytesOf,
+    gadget::{
+        cnv_offset_to_limb_offset, cnv_offset_to_plaintext_shift, gglwe_gadget_dft_apply_from_dft_tmp_bytes,
+        gglwe_gadget_dft_operand_size,
     },
-    oep::{GGLWEProductDigitsStridedImpl, GGLWEProductRoundings, gglwe_product_idft_normalize_witnessed_derived},
+    layouts::{
+        Base2K, GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos,
+        assert_gglwe_gadget_operands_from_dft, assert_gglwe_product, assert_gglwe_product_from_dft,
+        assert_gglwe_product_idft_normalize, assert_gglwe_product_idft_normalize_automorphism, digits_aligned,
+        glwe_mul_plain_sum_layouts, prepared::GGLWEPreparedBackendRef,
+    },
+    oep::{
+        GGLWEProductDigitsStridedImpl, GGLWEProductRoundings, gglwe_gadget_operands_from_dft_derived,
+        gglwe_product_idft_normalize_automorphism_derived, gglwe_product_idft_normalize_witnessed_derived,
+    },
     reference::keyswitching::{GGLWEProductDigitsStridedReference, glwe::gglwe_product_limbs},
 };
 use poulpy_hal::{
-    api::{ScratchArenaTakeVecZnx, VecZnxRsh},
+    api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxRsh},
     layouts::{
-        Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
-        VecZnxToBackendMut, VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref,
-        vec_znx_dft_backend_ref_from_mut,
+        Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, Module, Ring, ScratchArena, Standard, VecZnxBackendMut,
+        VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxToBackendMut,
+        VecZnxToBackendRef, VmpPMatBackendRef, vec_znx_backend_ref_from_ref, vec_znx_dft_backend_ref_from_mut,
     },
     oep::{HalVecZnxDftImpl, check_rounding_parameters},
 };
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::{column_mut, column_ref, gglwe_product_digits_strided, gglwe_product_fused, gglwe_products_fused},
+    hal_impl::{
+        cnv_apply_dft_sum_columns, column_ref, columns_mut, columns_ref, gglwe_product_digits_strided, gglwe_product_fused,
+        gglwe_products_fused, idft_normalize_dft_chained,
+    },
     module::handle,
     ntt4x30::AutomorphismPlan,
     runtime::GpuRuntime,
-    znx::{CONST_TERMS, Column, KERNEL_RADIX, normalize_products},
+    znx::{CONST_TERMS, Column, ConstTerm, KERNEL_RADIX, normalize_products},
 };
+
+/// The gadget product of a rank-1 `key`, plus `addends`, into `res_dft`, with the first launch of its inverse transform:
+/// `false`, with nothing written, for the shapes and degrees the launch does not take.
+#[allow(clippy::type_complexity)]
+fn product_with_inverse_head<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    res_dft: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    a: &VecZnxDftBackendRef<'_, NTT4x30Gpu<RT>, R>,
+    key: &GGLWEPreparedBackendRef<'_, NTT4x30Gpu<RT>, R>,
+    term_count: usize,
+    addends: &[Option<(&VecZnxDftBackendRef<'_, NTT4x30Gpu<RT>, R>, usize)>],
+) -> bool {
+    let dsize = key.dsize().as_usize();
+    let product_limbs = if dsize == 1 { 1 } else { gglwe_product_limbs(key, term_count) };
+    let addend = |column: usize| addends.get(column).copied().flatten();
+    key.stride() == 1
+        && a.size() != 0
+        && res_dft.size() != 0
+        && res_dft.cols() == 2
+        && addends.len() <= 2
+        && crate::hal_impl::gglwe_product_digits_strided_inverse(
+            module,
+            res_dft,
+            a,
+            dsize,
+            product_limbs,
+            key.data(),
+            [addend(0), addend(1)],
+        )
+}
 
 unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x30Gpu<RT> {
     fn gglwe_product_digits_strided_tmp_bytes(
@@ -134,6 +176,61 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         );
     }
 
+    fn gglwe_gadget_operands_from_dft_tmp_bytes<K>(
+        module: &Module<Self>,
+        count: usize,
+        a_size: usize,
+        output_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        K: GGLWEInfos,
+    {
+        let single = gglwe_gadget_dft_apply_from_dft_tmp_bytes::<Self, _, _>(module, a_size, output_size, key_infos);
+        if count < 2 || !digits_aligned(key_infos.base2k(), key_infos.k_digit()) {
+            return single;
+        }
+        // The normalized limbs of a column of every source.
+        let limbs = count * a_size.min(output_size);
+        single.max(Self::scratch_aligned(Self::vec_znx_bytes_of(module.n(), 1, limbs)))
+    }
+
+    // Digits of whole limbs are the normalized limbs themselves: the sources are transformed and normalized together.
+    fn gglwe_gadget_operands_from_dft<K>(
+        module: &Module<Self>,
+        res: &mut [VecZnxDftBackendMut<'_, Self, R>],
+        a: &mut [VecZnxDftBackendMut<'_, Self, R>],
+        a_base2k: usize,
+        key_infos: &K,
+        output_size: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        K: GGLWEInfos,
+    {
+        assert_gglwe_gadget_operands_from_dft(res, a, a_base2k, key_infos, output_size);
+        let a_size = a.iter().map(|a| a.size()).max().unwrap_or(0);
+        assert!(
+            scratch.available()
+                >= <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_gadget_operands_from_dft_tmp_bytes(
+                    module,
+                    res.len(),
+                    a_size,
+                    output_size,
+                    key_infos,
+                ),
+            "gglwe_gadget_operands_from_dft: scratch below its query"
+        );
+        // An operand wider than its digits is zeroed past them, one source at a time.
+        let whole = digits_aligned(key_infos.base2k(), key_infos.k_digit())
+            && res
+                .iter()
+                .zip(a.iter())
+                .all(|(res, a)| res.size() == a.size().min(output_size));
+        if !(whole && idft_normalize_dft_chained(module, res, a, a_base2k, scratch)) {
+            gglwe_gadget_operands_from_dft_derived(module, res, a, a_base2k, key_infos, output_size, scratch);
+        }
+    }
+
     fn gglwe_products_from_dft_tmp_bytes<K>(
         module: &Module<Self>,
         count: usize,
@@ -144,9 +241,18 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
     where
         K: GGLWEInfos,
     {
-        // The operands of every source side by side, then the work of one source.
+        // The operands of every source side by side, and the work of laying them out together.
         let operand_size = gglwe_gadget_dft_operand_size(key_infos, source_size, key_infos.size());
         let operand = Self::scratch_aligned(Self::vec_znx_dft_bytes_of(module.n(), rank, operand_size));
+        let operands_bytes = |count| {
+            <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_gadget_operands_from_dft_tmp_bytes(
+                module,
+                count,
+                source_size,
+                key_infos.size(),
+                key_infos,
+            )
+        };
         <Module<Self> as GGLWEProductDigitsStridedReference<Self, R>>::gglwe_products_from_dft_tmp_bytes_reference(
             module,
             count,
@@ -154,6 +260,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
             source_size,
             key_infos,
         ) + count.saturating_sub(1) * operand
+            + operands_bytes(count)
+            - operands_bytes(1)
     }
 
     // The operands of the sources laid out side by side, then their products in launches of up
@@ -226,9 +334,17 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
             .iter_mut()
             .map(|source| source.with_limb_range_mut(0, source_size))
             .collect();
-        for (operand, source) in operands.iter_mut().zip(sources.iter_mut()) {
-            gglwe_gadget_dft_apply_from_dft(module, operand, source, source_base2k, key, output_size, &mut rest);
-        }
+        let mut operands: Vec<VecZnxDftBackendMut<'_, Self, R>> =
+            operands.iter_mut().map(|operand| operand.to_backend_mut()).collect();
+        <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_gadget_operands_from_dft(
+            module,
+            &mut operands,
+            &mut sources,
+            source_base2k,
+            key,
+            output_size,
+            &mut rest,
+        );
         let operands: Vec<VecZnxDftBackendRef<'_, Self, R>> = operands
             .iter()
             .map(|operand| vec_znx_dft_backend_ref_from_mut(operand))
@@ -327,25 +443,9 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 ),
             "gglwe_product_idft_normalize: scratch below its query"
         );
-        let dsize = key.dsize().as_usize();
-        let product_limbs = if dsize == 1 { 1 } else { gglwe_product_limbs(key, term_count) };
-        let addend = |column: usize| addends.get(column).copied().flatten();
-        let fused = key.stride() == 1
-            && a.size() != 0
-            && res_dft.size() != 0
-            && res_dft.cols() == 2
-            && res_base2k <= KERNEL_RADIX
+        let fused = res_base2k <= KERNEL_RADIX
             && a_base2k <= KERNEL_RADIX
-            && addends.len() <= 2
-            && crate::hal_impl::gglwe_product_digits_strided_inverse(
-                module,
-                res_dft,
-                a,
-                dsize,
-                product_limbs,
-                key.data(),
-                [addend(0), addend(1)],
-            );
+            && product_with_inverse_head(module, res_dft, a, key, term_count, addends);
         if !fused {
             return match witness {
                 None => module.gglwe_product_idft_normalize_reference(
@@ -361,7 +461,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
         crate::hal_impl::idft_tail(module, res_dft);
         let Some(witness) = witness else {
             crate::hal_impl::idft_normalize_all_after_inverse(
-                module, res, res_base2k, res_k, res_offset, res_dft, a_base2k, body,
+                module, res, res_base2k, res_k, res_offset, res_dft, a_base2k, body, None,
             );
             return;
         };
@@ -379,6 +479,47 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 }
             });
         }
+    }
+
+    // Over the standard ring the launch that normalizes writes each digit where the automorphism takes it.
+    fn gglwe_product_idft_normalize_automorphism(
+        module: &Module<Self>,
+        p: i64,
+        res: &mut VecZnxBackendMut<'_, Self, R>,
+        res_base2k: usize,
+        res_k: usize,
+        res_dft: &mut VecZnxDftBackendMut<'_, Self, R>,
+        a: &VecZnxDftBackendRef<'_, Self, R>,
+        key: &GGLWEPreparedBackendRef<'_, Self, R>,
+        body: Option<(&VecZnxBackendRef<'_, Self, R>, usize)>,
+        a_base2k: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        assert_gglwe_product_idft_normalize_automorphism(p, res, res_dft, a, key, body);
+        check_rounding_parameters::<Self>(res.size(), res_base2k, res_k, a_base2k, false);
+        assert!(
+            scratch.available()
+                >= <Self as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_automorphism_tmp_bytes(
+                    module,
+                    res.size(),
+                    res_dft.size(),
+                    a.size(),
+                    key
+                ),
+            "gglwe_product_idft_normalize_automorphism: scratch below its query"
+        );
+        let fused = R::CYCLOTOMIC_ORDER_FACTOR == 2
+            && res.cols() == res_dft.cols()
+            && res_base2k <= KERNEL_RADIX
+            && a_base2k <= KERNEL_RADIX
+            && product_with_inverse_head(module, res_dft, a, key, 1, &[]);
+        if !fused {
+            return gglwe_product_idft_normalize_automorphism_derived(
+                module, p, res, res_base2k, res_k, res_dft, a, key, body, a_base2k, scratch,
+            );
+        }
+        crate::hal_impl::idft_tail(module, res_dft);
+        crate::hal_impl::idft_normalize_all_after_inverse(module, res, res_base2k, res_k, 0, res_dft, a_base2k, body, Some(p));
     }
 
     // The sources of one key in launches of up to `MANY_SOURCES` that read the key once and run
@@ -467,6 +608,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                         &mut res_dft[i],
                         a_base2k,
                         body[i],
+                        None,
                     );
                 }
             } else {
@@ -505,17 +647,22 @@ pub(crate) fn const_mul_plain_sum_tmp_bytes<RT: GpuRuntime>(module: &Module<NTT4
 pub(crate) const CONST_DEGREES: std::ops::RangeInclusive<usize> = 1..=2;
 
 /// `GLWEMulPlainImpl::glwe_mul_plain_sum` by constants all of degree 1, or all of degree 2 over the standard ring,
-/// with the terms of a column summed as the kernel normalizes them into an accumulator of `acc_size` limbs,
-/// each constant with a sub-limb shift read from its column of the constants `vec_znx_rsh` lays out side by side in
-/// `scratch`, each operand at the limbs the reference reads. A constant of degree 2 is `b0 + b1 * X^(n/2)`: the launch
-/// reads the ciphertext a second time, rotated by half its degree. Returns `false`, having written nothing but
-/// `scratch`, for constants of other or of several degrees, of degree 2 over the conjugate-invariant ring, more terms
-/// than one launch takes, a radix the kernel does not handle, a prepared left operand, a ciphertext whose flag is
-/// clear, operands without storage or a destination that overlaps one of them.
+/// each left operand rotated by the entry of `rotations`, below twice the degree and zero over the
+/// conjugate-invariant ring: one launch sums the terms of every column as it normalizes them, each operand at the
+/// limbs the reference reads. A constant of degree 2 is `b0 + b1 * X^(n/2)`: the launch reads the ciphertext a second
+/// time, rotated by half its degree.
+///
+/// A sub-limb shift all the terms share is taken by the normalization ([`folded_shift`]). Otherwise the constants are
+/// first shifted by `vec_znx_rsh`, side by side in `scratch`, and summed into an accumulator of `acc_size` limbs.
+/// Returns `false`, having written nothing but `scratch`, for constants of other or of several degrees, of degree 2
+/// over the conjugate-invariant ring, more terms than one launch takes, a radix the kernel does not handle, a prepared
+/// left operand, a ciphertext whose flag is clear, operands without storage or a destination that overlaps one of them.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn const_mul_plain_sum<RT: GpuRuntime, R, A, B, Rg: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     res: &mut R,
     a: &[&A],
+    rotations: &[u32],
     b: &[&B],
     offsets: &[usize],
     acc_size: usize,
@@ -538,17 +685,43 @@ where
     if a.len() > CONST_TERMS || base2k > KERNEL_RADIX || !ciphertexts || !one_degree || !rotates {
         return false;
     }
-    let split = |t: usize| cnv_offset_to_plaintext_shift(offsets[t], base2k);
     // The limbs the reference reads: a plaintext's encoded ones and a ciphertext's live ones.
     let encoded = |t: usize| b[t].encoded_k().as_usize().div_ceil(base2k);
+    let left = |t: usize| match a[t].to_left_operand() {
+        GLWELeftOperand::Ciphertext(a) => {
+            poulpy_hal::layouts::assert_dense(a.data(), "cnv_by_const_apply");
+            columns_ref(a.data()).map(|mut c| {
+                c.first.size = a.size();
+                c
+            })
+        }
+        GLWELeftOperand::Prepared(_) => None,
+    };
+    let mut splits = [(0usize, 0usize); CONST_TERMS];
+    for (split, &offset) in splits.iter_mut().zip(offsets) {
+        *split = cnv_offset_to_plaintext_shift(offset, base2k);
+    }
+    let splits = &mut splits[..a.len()];
+    // A constant whose flag is clear can weigh more than one, which the shift reduces and the sum does not.
+    let folded = b
+        .iter()
+        .all(|b| b.to_backend_ref().is_canonical())
+        .then(|| folded_shift(splits, base2k))
+        .flatten();
+    let offset = folded.unwrap_or(0);
     let b_size = (0..b.len()).map(encoded).max().unwrap_or(0);
-    let (mut shifted, mut scratch) = scratch.borrow().take_vec_znx_scratch(b_n, a.len(), b_size + 1);
+    // No column when no constant is shifted.
+    let (mut shifted, mut scratch) =
+        scratch
+            .borrow()
+            .take_vec_znx_scratch(b_n, if folded.is_some() { 0 } else { a.len() }, b_size + 1);
+    let shift = |t: usize| if folded.is_some() { 0 } else { splits[t].0 };
     for (t, b) in b.iter().enumerate() {
-        if split(t).0 != 0 {
+        if shift(t) != 0 {
             let b = b.to_backend_ref();
             module.vec_znx_rsh(
                 base2k,
-                split(t).0,
+                shift(t),
                 &mut shifted.to_backend_mut(),
                 t,
                 &vec_znx_backend_ref_from_ref::<NTT4x30Gpu<RT>, Rg>(b.data()).window_limbs(0, 1, encoded(t)),
@@ -558,55 +731,210 @@ where
         }
     }
     let shifted = shifted.to_backend_ref();
-    let constant = |t: usize| match split(t).0 {
-        0 => column_ref(b[t].to_backend_ref().data(), 0).map(|c| Column { size: encoded(t), ..c }),
+    let constant = |t: usize| match shift(t) {
+        0 => {
+            let b = b[t].to_backend_ref();
+            // A shifted term's constant is read through `vec_znx_rsh`, which takes windows, as the reference does.
+            if splits[t].0 == 0 {
+                poulpy_hal::layouts::assert_dense(b.data(), "cnv_by_const_apply");
+            }
+            column_ref(b.data(), 0).map(|c| Column { size: encoded(t), ..c })
+        }
         _ => column_ref(&shifted, t).map(|c| Column {
             size: encoded(t) + 1,
             ..c
         }),
     };
-    let left = |t: usize, col: usize| match a[t].to_left_operand() {
-        GLWELeftOperand::Ciphertext(a) => column_ref(a.data(), col).map(|c| Column { size: a.size(), ..c }),
-        GLWELeftOperand::Prepared(_) => None,
-    };
-    let complete = (0..a.len()).all(|t| left(t, 0).is_some() && constant(t).is_some());
+    let mut terms: Vec<ConstTerm> = Vec::with_capacity(a.len());
+    for (t, &rotation) in rotations.iter().enumerate() {
+        if let (Some(a), Some(b)) = (left(t), constant(t)) {
+            terms.push(ConstTerm {
+                a,
+                b,
+                offset: splits[t].1,
+                rotation,
+            });
+        }
+    }
     let res_bk = res.to_backend_mut();
-    let Some(res0) = column_mut(res_bk.data(), 0).filter(|_| complete) else {
+    let Some(columns) = columns_mut(res_bk.data()).filter(|_| terms.len() == a.len()) else {
         return false;
     };
     // The normalization reads the sum as it forms it: the destination is apart from the operands.
-    let apart = (0..a.len()).all(|t| {
-        let (a, b) = (left(t, 0).expect("checked above"), constant(t).expect("checked above"));
-        !a.binding.overlaps(&res0.binding) && !b.binding.overlaps(&res0.binding)
-    });
+    let apart = terms
+        .iter()
+        .all(|term| !term.a.first.binding.overlaps(&columns.first.binding) && !term.b.binding.overlaps(&columns.first.binding));
     if !apart {
         return false;
     }
-    // A shifted term's constant is read through `vec_znx_rsh`, which takes windows, as the reference does.
-    for (t, (a, b)) in a.iter().zip(b).enumerate() {
-        if let GLWELeftOperand::Ciphertext(a) = a.to_left_operand() {
-            poulpy_hal::layouts::assert_dense(a.data(), "cnv_by_const_apply");
-        }
-        if split(t).0 == 0 {
-            poulpy_hal::layouts::assert_dense(b.to_backend_ref().data(), "cnv_by_const_apply");
-        }
-    }
-    // The products of a column, refilled for each.
-    let mut products: Vec<(Column, Column, usize)> = Vec::with_capacity(a.len());
-    for col in 0..res_bk.rank().as_usize() + 1 {
-        products.clear();
-        products.extend((0..a.len()).map(|t| {
-            (
-                left(t, col).expect("checked above"),
-                constant(t).expect("checked above"),
-                split(t).1,
-            )
-        }));
-        let res = column_mut(res_bk.data(), col).expect("checked above");
-        normalize_products::<RT>(&res, base2k, res_k, &products, acc_size, base2k);
-    }
+    let limbs = |term: &ConstTerm| (term.a.first.size + term.b.size).saturating_sub(1 + term.offset).max(1);
+    let size = match folded {
+        Some(_) => terms.iter().map(limbs).max().unwrap_or(1),
+        None => acc_size,
+    };
+    normalize_products::<RT>(&columns, base2k, res_k, offset, &terms, size, base2k);
     res.set_canonical(true);
     true
+}
+
+/// The offset of the normalization that stands for the shift `splits` share, `None` when they share none, each limb
+/// offset of `splits` being moved to the products it reads: the limbs a shift by less than a limb leaves out weigh an
+/// integer only once they are shifted, so a product by an unshifted constant starts one limb sooner.
+fn folded_shift(splits: &mut [(usize, usize)], base2k: usize) -> Option<i64> {
+    let shift = splits.first()?.0;
+    if splits.iter().any(|split| split.0 != shift) {
+        return None;
+    }
+    if shift == 0 {
+        return Some(0);
+    }
+    if splits.iter().all(|split| split.1 == 0) {
+        return Some(-(shift as i64));
+    }
+    if splits.iter().any(|split| split.1 == 0) {
+        return None;
+    }
+    for split in splits {
+        split.1 -= 1;
+    }
+    Some((base2k - shift) as i64)
+}
+
+/// Scratch of [`const_mul_sparse_plain`]: the normalized ciphertext beside that of the sum.
+pub(crate) fn const_mul_sparse_plain_tmp_bytes<RT: GpuRuntime, A: GLWEInfos>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    a: &A,
+    b_size: usize,
+) -> usize
+where
+    Module<NTT4x30Gpu<RT>>: GLWENormalize<NTT4x30Gpu<RT>>,
+{
+    NTT4x30Gpu::<RT>::scratch_aligned(module.glwe_bytes_of_from_infos(a))
+        + const_mul_plain_sum_tmp_bytes(module, 1, b_size).max(GLWENormalize::<_, Standard>::glwe_normalize_tmp_bytes(module))
+}
+
+/// `GLWERotateImpl::glwe_mul_sparse_plain`, on operands it accepts, by the launch of [`const_mul_plain_sum`]: the terms
+/// read one ciphertext, each at its rotation, normalized into `scratch` first when its flag is clear. Returns `false`,
+/// having written nothing but `scratch`, for more terms than one launch takes or a radix the kernel does not handle.
+pub(crate) fn const_mul_sparse_plain<RT: GpuRuntime, R, A, B>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cnv_offset: usize,
+    res: &mut R,
+    a: &A,
+    exponents: &[usize],
+    b: &[&B],
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
+) -> bool
+where
+    R: GLWEToBackendMut<NTT4x30Gpu<RT>> + GLWEInfos,
+    A: GLWEToBackendRef<NTT4x30Gpu<RT>> + GLWEInfos,
+    B: GLWEToBackendRef<NTT4x30Gpu<RT>> + IntPolyInfos + GLWEInfos,
+    Module<NTT4x30Gpu<RT>>: GLWENormalize<NTT4x30Gpu<RT>>,
+{
+    let terms = b.len();
+    if terms > CONST_TERMS || res.base2k().as_usize() > KERNEL_RADIX {
+        return false;
+    }
+    let (mut normalized, mut scratch) = scratch.borrow().take_glwe_scratch(a);
+    let a = if a.is_canonical() {
+        a.to_backend_ref()
+    } else {
+        module.glwe_normalize(&mut normalized, a, &mut scratch.borrow());
+        normalized.to_backend_ref()
+    };
+    let mut rotations = [0u32; CONST_TERMS];
+    for (rotation, exponent) in rotations.iter_mut().zip(exponents) {
+        *rotation = (exponent % (2 * a.n().as_usize())) as u32;
+    }
+    let a = &a;
+    let (operands, offsets) = ([&a; CONST_TERMS], [cnv_offset; CONST_TERMS]);
+    let (.., acc_size) =
+        glwe_mul_plain_sum_layouts::<NTT4x30Gpu<RT>, _, _, _, Standard>(res, &operands[..terms], b, &offsets[..terms]);
+    const_mul_plain_sum::<RT, _, _, _, Standard>(
+        module,
+        res,
+        &operands[..terms],
+        &rotations[..terms],
+        b,
+        &offsets[..terms],
+        acc_size,
+        &mut scratch,
+    )
+}
+
+/// Scratch of [`mul_prepared_plain_sum`]: the sums of every column, then what the inverse transform with
+/// normalization takes.
+pub(crate) fn mul_prepared_plain_sum_tmp_bytes<RT: GpuRuntime, R: GLWEInfos, Rg: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    res: &R,
+    a_size: usize,
+    b_size: usize,
+) -> usize {
+    type BE<RT> = NTT4x30Gpu<RT>;
+    let (n, cols, size) = (res.n().as_usize(), res.rank().as_usize() + 1, a_size + b_size);
+    BE::<RT>::scratch_aligned(BE::<RT>::vec_znx_dft_bytes_of(n, cols, size))
+        + <BE<RT> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes(module, res.size(), size)
+}
+
+/// `glwe_mul_prepared_plain_sum` of operands it has checked, within [`mul_prepared_plain_sum_tmp_bytes`]: the sums of
+/// every column, then their inverse transform and normalization over every column.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mul_prepared_plain_sum<RT: GpuRuntime, R, AP, BP, Rg: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cnv_offset: usize,
+    res: &mut R,
+    a: &[&AP],
+    a_size: usize,
+    b: &[&BP],
+    b_size: usize,
+    galois: &[i64],
+    base2k: Base2K,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
+) where
+    R: GLWEToBackendMut<NTT4x30Gpu<RT>, Rg> + GLWEInfos,
+    AP: CnvPVecLToBackendRef<NTT4x30Gpu<RT>, Rg>,
+    BP: CnvPVecRToBackendRef<NTT4x30Gpu<RT>, Rg>,
+{
+    let (n, cols) = (res.n().as_usize(), res.rank().as_usize() + 1);
+    let (res_base2k, res_k, base2k) = (res.base2k().as_usize(), res.k().as_usize(), base2k.as_usize());
+    let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, base2k);
+    let (mut sums, mut rest) = scratch
+        .borrow()
+        .take_vec_znx_dft_scratch::<Rg>(n, cols, a_size + b_size - cnv_offset_hi);
+    mul_prepared_plain_sum_dft(module, cnv_offset_hi, &mut sums, a, b, galois);
+    res.set_canonical(true);
+    <NTT4x30Gpu<RT> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_all(
+        module,
+        res.to_backend_mut().data_mut(),
+        res_base2k,
+        res_k,
+        cnv_offset_lo,
+        &mut sums,
+        base2k,
+        None,
+        &mut rest,
+    );
+}
+
+/// The sums of `glwe_mul_prepared_plain_sum_dft` over operands it has checked, `cnv_offset_hi` the limbs dropped.
+pub(crate) fn mul_prepared_plain_sum_dft<RT: GpuRuntime, AP, BP, Rg: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cnv_offset_hi: usize,
+    res: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, Rg>,
+    a: &[&AP],
+    b: &[&BP],
+    galois: &[i64],
+) where
+    AP: CnvPVecLToBackendRef<NTT4x30Gpu<RT>, Rg>,
+    BP: CnvPVecRToBackendRef<NTT4x30Gpu<RT>, Rg>,
+{
+    let terms: Vec<_> = a
+        .iter()
+        .zip(b)
+        .zip(galois)
+        .map(|((a, b), &galois)| (a.to_backend_ref(), b.to_backend_ref(), galois))
+        .collect();
+    cnv_apply_dft_sum_columns(module, cnv_offset_hi, res, &terms);
 }
 
 /// `GLWEMulPlainImpl` as `poulpy_core::impl_glwe_mul_plain_reference_full!`
@@ -694,9 +1022,260 @@ macro_rules! impl_mul_plain {
                     scratch.available() >= <Self as ::poulpy_core::oep::GLWEMulPlainImpl<$ring>>::glwe_mul_plain_sum_tmp_bytes(module, res, &a_layout, &b_layout),
                     "glwe_mul_plain_sum: scratch below its query"
                 );
-                if !$crate::core_impl::const_mul_plain_sum(module, res, a, b, offsets, acc_size, scratch) {
+                if !$crate::core_impl::const_mul_plain_sum(module, res, a, &vec![0; a.len()], b, offsets, acc_size, scratch) {
                     <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPlainReference<$be, $ring>>::glwe_mul_plain_sum_reference::<R, A, B>(module, res, a, b, offsets, scratch)
                 }
+            }
+        }
+    };
+}
+
+/// `GLWERotateImpl` as `poulpy_core::impl_glwe_rotate_reference_full!` registers it, with a ciphertext multiplied by a
+/// sparse polynomial in the launch that normalizes the product.
+macro_rules! impl_rotate {
+    ($be:ty) => {
+        unsafe impl ::poulpy_core::oep::GLWERotateImpl for $be {
+            fn glwe_rotate_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>) -> usize {
+                ::poulpy_core::reference::operations::GLWERotateReference::<$be>::glwe_rotate_tmp_bytes_reference(module)
+            }
+
+            fn glwe_rotate<R, A>(module: &::poulpy_hal::layouts::Module<$be>, k: i64, res: &mut R, a: &A)
+            where
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be>,
+                A: ::poulpy_core::layouts::GLWEToBackendRef<$be>,
+            {
+                ::poulpy_core::reference::operations::GLWERotateReference::<$be>::glwe_rotate_reference(module, k, res, a)
+            }
+
+            fn glwe_rotate_assign<R>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                k: i64,
+                res: &mut R,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) where
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be>,
+            {
+                ::poulpy_core::reference::operations::GLWERotateReference::<$be>::glwe_rotate_assign_reference(
+                    module, k, res, scratch,
+                )
+            }
+
+            fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res: &R,
+                a: &A,
+                b: &B,
+                terms: usize,
+            ) -> usize
+            where
+                R: ::poulpy_core::layouts::GLWEInfos,
+                A: ::poulpy_core::layouts::GLWEInfos,
+                B: ::poulpy_core::layouts::IntPolyInfos + ::poulpy_core::layouts::GLWEInfos,
+            {
+                // The launch takes these shapes without the rotations the default body stores.
+                if terms <= $crate::znx::CONST_TERMS && res.base2k().as_usize() <= $crate::znx::KERNEL_RADIX {
+                    let encoded = ::poulpy_core::layouts::IntPolyInfos::encoded_k(b)
+                        .as_usize()
+                        .div_ceil(b.base2k().as_usize());
+                    return $crate::core_impl::const_mul_sparse_plain_tmp_bytes(module, a, encoded);
+                }
+                ::poulpy_core::oep::glwe_mul_sparse_plain_tmp_bytes_derived::<$be, R, A, B>(module, res, a, b, terms)
+            }
+
+            fn glwe_mul_sparse_plain<R, A, B>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                cnv_offset: usize,
+                res: &mut R,
+                a: &A,
+                exponents: &[usize],
+                b: &[&B],
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) where
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be> + ::poulpy_core::layouts::GLWEInfos,
+                A: ::poulpy_core::layouts::GLWEToBackendRef<$be> + ::poulpy_core::layouts::GLWEInfos,
+                B: ::poulpy_core::layouts::GLWEToBackendRef<$be>
+                    + ::poulpy_core::layouts::IntPolyInfos
+                    + ::poulpy_core::layouts::GLWEInfos,
+            {
+                ::poulpy_core::layouts::assert_glwe_mul_sparse_plain(module, res, a, exponents, b);
+                let widest = b
+                    .iter()
+                    .max_by_key(|b| ::poulpy_core::layouts::IntPolyInfos::encoded_k(**b))
+                    .expect("one term at least");
+                assert!(
+                    scratch.available()
+                        >= <Self as ::poulpy_core::oep::GLWERotateImpl>::glwe_mul_sparse_plain_tmp_bytes(
+                            module,
+                            res,
+                            a,
+                            *widest,
+                            b.len()
+                        ),
+                    "glwe_mul_sparse_plain: scratch below its query"
+                );
+                if !$crate::core_impl::const_mul_sparse_plain(module, cnv_offset, res, a, exponents, b, scratch) {
+                    ::poulpy_core::oep::glwe_mul_sparse_plain_derived::<$be, R, A, B>(
+                        module, cnv_offset, res, a, exponents, b, scratch,
+                    )
+                }
+            }
+        }
+    };
+}
+
+/// `GLWEMulPreparedPlainSumImpl` as `poulpy_core::impl_glwe_mul_prepared_plain_sum_reference_full!` registers it, with
+/// the sums taken over every column at once, and normalized with their inverse transform.
+macro_rules! impl_mul_prepared_plain_sum {
+    ($be:ty) => {
+        impl_mul_prepared_plain_sum!($be, ::poulpy_hal::layouts::Standard);
+        impl_mul_prepared_plain_sum!($be, ::poulpy_hal::layouts::ConjugateInvariant);
+    };
+    ($be:ty, $ring:ty) => {
+        unsafe impl ::poulpy_core::oep::GLWEMulPreparedPlainSumImpl<$ring> for $be {
+            fn glwe_mul_prepared_plain_sum_tmp_bytes<R>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res: &R,
+                a_size: usize,
+                b_size: usize,
+            ) -> usize
+            where
+                R: ::poulpy_core::layouts::GLWEInfos,
+            {
+                $crate::core_impl::mul_prepared_plain_sum_tmp_bytes::<_, R, $ring>(module, res, a_size, b_size)
+            }
+
+            fn glwe_mul_prepared_plain_sum<R, AP, BP>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                cnv_offset: usize,
+                res: &mut R,
+                a: &[&AP],
+                a_size: usize,
+                b: &[&BP],
+                b_size: usize,
+                galois: &[i64],
+                base2k: ::poulpy_core::layouts::Base2K,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) where
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
+                AP: ::poulpy_hal::layouts::CnvPVecLToBackendRef<$be, $ring>,
+                BP: ::poulpy_hal::layouts::CnvPVecRToBackendRef<$be, $ring>,
+            {
+                ::poulpy_core::layouts::assert_glwe_mul_prepared_plain_sum::<$be, AP, BP, $ring>(
+                    "glwe_mul_prepared_plain_sum",
+                    res.n().as_usize(),
+                    res.rank().as_usize() + 1,
+                    a,
+                    a_size,
+                    b,
+                    b_size,
+                    galois,
+                );
+                assert!(
+                    scratch.available() >= <Self as ::poulpy_core::oep::GLWEMulPreparedPlainSumImpl<$ring>>::glwe_mul_prepared_plain_sum_tmp_bytes(module, res, a_size, b_size),
+                    "glwe_mul_prepared_plain_sum: scratch below its query"
+                );
+                $crate::core_impl::mul_prepared_plain_sum(module, cnv_offset, res, a, a_size, b, b_size, galois, base2k, scratch)
+            }
+
+            fn glwe_mul_prepared_plain_sum_add_tmp_bytes<R>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res: &R,
+                a_size: usize,
+                b_size: usize,
+            ) -> usize
+            where
+                R: ::poulpy_core::layouts::GLWEInfos,
+            {
+                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPreparedPlainSumReference<$be, $ring>>::glwe_mul_prepared_plain_sum_add_tmp_bytes_reference::<R>(module, res, a_size, b_size)
+            }
+
+            fn glwe_mul_prepared_plain_sum_add<R, AP, BP>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                cnv_offset: usize,
+                res: &mut R,
+                a: &[&AP],
+                a_size: usize,
+                b: &[&BP],
+                b_size: usize,
+                galois: &[i64],
+                base2k: ::poulpy_core::layouts::Base2K,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) where
+                R: ::poulpy_core::layouts::GLWEToBackendMut<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
+                AP: ::poulpy_hal::layouts::CnvPVecLToBackendRef<$be, $ring>,
+                BP: ::poulpy_hal::layouts::CnvPVecRToBackendRef<$be, $ring>,
+            {
+                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPreparedPlainSumReference<$be, $ring>>::glwe_mul_prepared_plain_sum_add_reference::<R, AP, BP>(module, cnv_offset, res, a, a_size, b, b_size, galois, base2k, scratch)
+            }
+
+            fn glwe_mul_prepared_plain_sum_dft_tmp_bytes(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res_size: usize,
+                a_size: usize,
+                b_size: usize,
+            ) -> usize
+            {
+                let _ = (module, res_size, a_size, b_size);
+                0
+            }
+
+            fn glwe_mul_prepared_plain_sum_dft<AP, BP>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                cnv_offset: usize,
+                res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
+                a: &[&AP],
+                a_size: usize,
+                b: &[&BP],
+                b_size: usize,
+                galois: &[i64],
+                base2k: ::poulpy_core::layouts::Base2K,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) where
+                AP: ::poulpy_hal::layouts::CnvPVecLToBackendRef<$be, $ring>,
+                BP: ::poulpy_hal::layouts::CnvPVecRToBackendRef<$be, $ring>,
+            {
+                assert!(res.n() <= module.n(), "operand degree exceeds the module degree");
+                ::poulpy_core::layouts::assert_glwe_mul_prepared_plain_sum::<$be, AP, BP, $ring>(
+                    "glwe_mul_prepared_plain_sum_dft",
+                    res.n(),
+                    res.cols(),
+                    a,
+                    a_size,
+                    b,
+                    b_size,
+                    galois,
+                );
+                let _ = &scratch;
+                let (cnv_offset_hi, _) = ::poulpy_core::gadget::cnv_offset_to_limb_offset(cnv_offset, base2k.as_usize());
+                $crate::core_impl::mul_prepared_plain_sum_dft(module, cnv_offset_hi, res, a, b, galois)
+            }
+
+            fn glwe_mul_prepared_plain_sum_dft_add_tmp_bytes(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                res_size: usize,
+                a_size: usize,
+                b_size: usize,
+            ) -> usize
+            {
+                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPreparedPlainSumReference<$be, $ring>>::glwe_mul_prepared_plain_sum_dft_add_tmp_bytes_reference(module, res_size, a_size, b_size)
+            }
+
+            fn glwe_mul_prepared_plain_sum_dft_add<AP, BP>(
+                module: &::poulpy_hal::layouts::Module<$be>,
+                cnv_offset: usize,
+                res: &mut ::poulpy_hal::layouts::VecZnxDftBackendMut<'_, $be, $ring>,
+                a: &[&AP],
+                a_size: usize,
+                b: &[&BP],
+                b_size: usize,
+                galois: &[i64],
+                base2k: ::poulpy_core::layouts::Base2K,
+                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
+            ) where
+                AP: ::poulpy_hal::layouts::CnvPVecLToBackendRef<$be, $ring>,
+                BP: ::poulpy_hal::layouts::CnvPVecRToBackendRef<$be, $ring>,
+            {
+                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::operations::GLWEMulPreparedPlainSumReference<$be, $ring>>::glwe_mul_prepared_plain_sum_dft_add_reference::<AP, BP>(module, cnv_offset, res, a, a_size, b, b_size, galois, base2k, scratch)
             }
         }
     };
@@ -719,7 +1298,7 @@ macro_rules! impl_core {
         ::poulpy_core::impl_ggsw_external_product_derived_full!($be);
         $crate::core_linear_transformation::impl_linear_transformation!($be);
         impl_mul_plain!($be);
-        ::poulpy_core::impl_glwe_mul_prepared_plain_sum_reference_full!($be);
+        impl_mul_prepared_plain_sum!($be);
         ::poulpy_core::impl_glwe_add_reference_full!($be);
         ::poulpy_core::impl_glwe_sub_reference_full!($be);
         ::poulpy_core::impl_glwe_negate_reference_full!($be);
@@ -745,7 +1324,7 @@ macro_rules! impl_core_standard {
         ::poulpy_core::impl_lwe_key_preparation_derived_full!($be);
         ::poulpy_core::impl_lwe_key_decompression_derived_full!($be);
         ::poulpy_core::impl_glwe_pack_derived_full!($be);
-        ::poulpy_core::impl_glwe_rotate_reference_full!($be);
+        impl_rotate!($be);
         ::poulpy_core::impl_ggsw_rotate_derived_full!($be);
         ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!($be);
         ::poulpy_core::impl_glwe_ci_conversion_reference_full!($be);

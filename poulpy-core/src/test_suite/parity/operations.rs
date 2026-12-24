@@ -17,8 +17,8 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GGSWRotate, GLWEAdd, GLWEBytesOf, GLWECopy, GLWEFill, GLWEMulPlain, GLWEMulPreparedPlainSum, GLWEMulXpMinusOne, GLWENegate,
-    GLWENormalize, GLWEPreparedTensoring, GLWERotate, GLWEShift, GLWESub, GLWETensoring, GLWEZero,
+    GGSWRotate, GLWEAdd, GLWEBytesOf, GLWECopy, GLWEFill, GLWEMulPlain, GLWEMulPreparedPlainSum, GLWEMulSparsePlain,
+    GLWEMulXpMinusOne, GLWENegate, GLWENormalize, GLWEPreparedTensoring, GLWERotate, GLWEShift, GLWESub, GLWETensoring, GLWEZero,
     api::TransferInto,
     gadget::cnv_offset_to_limb_offset,
     glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare,
@@ -410,6 +410,138 @@ pub fn test_glwe_rotate_parity<BR, BT>(
             move |m, res, _, _, s| m.glwe_rotate_assign(k, res, &mut s.borrow()),
             move |m, res, _, _, s| m.glwe_rotate_assign(k, res, &mut s.borrow()),
         );
+    }
+}
+
+/// `glwe_mul_sparse_plain` agrees across backends and with the sum of rotations it stands for, each side on exactly its
+/// query, poisoned, into flag-clear destinations holding other bits: over one to six terms, at offsets below, at and
+/// above a limb, at exponents of zero, below and above the degree and past twice the degree, the test side reading
+/// flag-clear twins and canonical copies of the ciphertext and flag-clear copies of the coefficients.
+pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
+    params: &TestParams,
+    shapes: &ParityShapes,
+    module_ref: &Module<BR>,
+    module_test: &Module<BT>,
+) where
+    BR: ParityBackend,
+    BT: ParityBackend,
+    BR::OwnedBuf: HostDataMut,
+    Module<BR>: GLWEMulSparsePlain<BR> + GLWEMulPlain<BR> + GLWERotate<BR>,
+    Module<BT>: GLWEMulSparsePlain<BT>,
+    ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
+    ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
+{
+    let (n, base2k) = (params.n, params.base2k);
+    let mut source = module_ref.source([71; 32]);
+    let exponents = [0, 5, n + 3, 2 * n - 1, 2 * n, 3 * n + 1];
+    // A narrower operand, equal precisions, and a narrower result on a partial limb.
+    let widths = [
+        (base2k + 1, 2 * base2k + 3),
+        (3 * base2k - 1, 3 * base2k - 1),
+        (2 * base2k + 3, base2k - 1),
+    ];
+    for (&rank, (a_k, res_k)) in shapes.ranks.iter().flat_map(|rank| widths.iter().map(move |&w| (rank, w))) {
+        let infos = |k: usize| GLWELayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            k: k.into(),
+            rank: rank.into(),
+        };
+        let (a_infos, res_infos) = (infos(a_k), infos(res_k));
+        let b_infos = GLWEPlaintextLayout {
+            n: 1usize.into(),
+            base2k: base2k.into(),
+            k: (2 * base2k).into(),
+        };
+        let a = ref_glwe(module_ref, &a_infos, &mut source);
+        let mut a_copy = module_test.glwe_alloc_from_infos(&a_infos);
+        a.transfer_into(&mut a_copy);
+        let mut a_twin = module_test.glwe_alloc_from_infos(&a_infos);
+        unnormalized_twin::<BR, BT, _>(&a, &mut a_twin);
+        let b: Vec<_> = (exponents.iter())
+            .map(|_| {
+                let mut b = module_ref.glwe_plaintext_alloc_from_infos(&b_infos);
+                module_ref.glwe_fill_from_source(&mut b, &mut source);
+                b
+            })
+            .collect();
+        let copies = |canonical: bool| -> Vec<_> {
+            (b.iter())
+                .map(|b| {
+                    let mut copy = module_test.glwe_plaintext_alloc_from_infos(&b_infos);
+                    b.transfer_into(&mut copy);
+                    GLWEToBackendMut::<BT>::set_canonical(&mut copy, canonical);
+                    copy
+                })
+                .collect()
+        };
+        let (b_copy, b_clear) = (copies(true), copies(false));
+        for (terms, cnv_offset) in [
+            (1, 0),
+            (2, base2k),
+            (3, 0),
+            (3, base2k - 1),
+            (4, 2 * base2k + 1),
+            (6, base2k + 1),
+        ] {
+            let msg = format!("rank={rank} a_k={a_k} res_k={res_k} terms={terms} cnv_offset={cnv_offset}");
+            let mut start = ref_glwe(module_ref, &res_infos, &mut source);
+            start.set_canonical(false);
+            let exponents = &exponents[..terms];
+            let b: Vec<_> = b[..terms].iter().collect();
+
+            // The definition: the sum of the rotations by the coefficients.
+            let rotations: Vec<_> = (exponents.iter())
+                .map(|&exponent| {
+                    let mut rotated = module_ref.glwe_alloc_from_infos(&a_infos);
+                    module_ref.glwe_rotate(exponent as i64, &mut rotated, &a);
+                    rotated
+                })
+                .collect();
+            let mut want = module_ref.glwe_alloc_from_infos(&res_infos);
+            let bytes = module_ref.glwe_mul_plain_sum_tmp_bytes(&res_infos, &a_infos, &b_infos);
+            module_ref.glwe_mul_plain_sum(
+                &mut want,
+                &rotations.iter().collect::<Vec<_>>(),
+                &b,
+                &vec![cnv_offset; terms],
+                &mut poisoned_scratch::<BR>(bytes).borrow(),
+            );
+
+            let mut out_ref = module_ref.glwe_alloc_from_infos(&res_infos);
+            start.transfer_into(&mut out_ref);
+            let bytes = module_ref.glwe_mul_sparse_plain_tmp_bytes(&res_infos, &a_infos, &b_infos, terms);
+            module_ref.glwe_mul_sparse_plain(
+                cnv_offset,
+                &mut out_ref,
+                &a,
+                exponents,
+                &b,
+                &mut poisoned_scratch::<BR>(bytes).borrow(),
+            );
+            assert_glwe_eq!(want, out_ref, "reference, {msg}");
+
+            let bytes = module_test.glwe_mul_sparse_plain_tmp_bytes(&res_infos, &a_infos, &b_infos, terms);
+            for (form, a, b) in [
+                ("canonical", &a_copy, &b_copy),
+                ("flag-clear ciphertext", &a_twin, &b_copy),
+                ("flag-clear coefficients", &a_copy, &b_clear),
+            ] {
+                let mut out_test = module_test.glwe_alloc_from_infos(&res_infos);
+                start.transfer_into(&mut out_test);
+                module_test.glwe_mul_sparse_plain(
+                    cnv_offset,
+                    &mut out_test,
+                    a,
+                    exponents,
+                    &b[..terms].iter().collect::<Vec<_>>(),
+                    &mut poisoned_scratch::<BT>(bytes).borrow(),
+                );
+                let mut have = module_ref.glwe_alloc_from_infos(&res_infos);
+                out_test.transfer_into(&mut have);
+                assert_glwe_eq!(want, have, "{form}, {msg}");
+            }
+        }
     }
 }
 

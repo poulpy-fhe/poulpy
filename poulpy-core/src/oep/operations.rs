@@ -824,6 +824,41 @@ pub unsafe trait GLWERotateImpl: Backend {
     fn glwe_rotate_assign<R>(module: &Module<Self>, k: i64, res: &mut R, scratch: &mut ScratchArena<'_, Self>)
     where
         R: GLWEToBackendMut<Self>;
+
+    /// Default body: `glwe_mul_sparse_plain_tmp_bytes_derived`, the normalized ciphertext and one rotation per term
+    /// beside the larger of [`GLWENormalizeImpl::glwe_normalize_tmp_bytes`](crate::oep::GLWENormalizeImpl::glwe_normalize_tmp_bytes)
+    /// and [`GLWEMulPlainImpl::glwe_mul_plain_sum_tmp_bytes`].
+    fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(module: &Module<Self>, res: &R, a: &A, b: &B, terms: usize) -> usize
+    where
+        Self: GLWEMulPlainImpl + crate::oep::GLWENormalizeImpl,
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: IntPolyInfos + GLWEInfos,
+    {
+        crate::oep::derived::operations::glwe_mul_sparse_plain_tmp_bytes_derived::<Self, _, _, _>(module, res, a, b, terms)
+    }
+
+    /// Default body: `glwe_mul_sparse_plain_derived`, [`Self::glwe_rotate`] by each non-zero exponent, then
+    /// [`GLWEMulPlainImpl::glwe_mul_plain_sum`] of the rotations by the coefficients.
+    #[allow(clippy::too_many_arguments)]
+    fn glwe_mul_sparse_plain<R, A, B>(
+        module: &Module<Self>,
+        cnv_offset: usize,
+        res: &mut R,
+        a: &A,
+        exponents: &[usize],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        Self: GLWEMulPlainImpl + crate::oep::GLWENormalizeImpl,
+        R: GLWEToBackendMut<Self> + GLWEInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos,
+        B: GLWEToBackendRef<Self> + IntPolyInfos + GLWEInfos,
+    {
+        crate::oep::derived::operations::glwe_mul_sparse_plain_derived::<Self, _, _, _>(
+            module, cnv_offset, res, a, exponents, b, scratch,
+        )
+    }
 }
 
 /// Backend-provided GGSW rotation operations, on the standard ring only.

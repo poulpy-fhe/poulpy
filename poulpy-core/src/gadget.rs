@@ -13,7 +13,7 @@ use poulpy_hal::{
 
 use crate::layouts::{
     Base2K, Dnum, GGLWEInfos, GadgetProductOutputSizeParams, LWEInfos, TorusPrecision, digits_aligned,
-    gadget_product_guard_limbs, gadget_product_output_size, prepared::GGLWEPreparedBackendRef,
+    gadget_product_guard_limbs, gadget_product_output_size,
 };
 
 /// Leading limbs of the gadget operand that are known to be zero for an input
@@ -343,13 +343,14 @@ pub fn gglwe_gadget_dft_operand_size<K: GGLWEInfos>(key: &K, a_size: usize, outp
 /// `a.cols() - 1` columns of `res`: each mask column normalized from its inverse transform over
 /// `a.size().min(output_size)` limbs at radix `a_base2k`, then laid out in digits. The mask
 /// columns of `a` are unspecified afterwards. The operand of each source of
-/// [`GGLWEProductDigitsStridedImpl::gglwe_products_from_dft`](crate::oep::GGLWEProductDigitsStridedImpl::gglwe_products_from_dft).
-pub fn gglwe_gadget_dft_apply_from_dft<BE, M, Rg: Ring>(
+/// [`GGLWEProductDigitsStridedImpl::gglwe_products_from_dft`](crate::oep::GGLWEProductDigitsStridedImpl::gglwe_products_from_dft)
+/// and of [`GGLWEProductDigitsStridedImpl::gglwe_gadget_operands_from_dft`](crate::oep::GGLWEProductDigitsStridedImpl::gglwe_gadget_operands_from_dft).
+pub fn gglwe_gadget_dft_apply_from_dft<BE, M, K, Rg: Ring>(
     module: &M,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     a: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     a_base2k: usize,
-    key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
+    key: &K,
     output_size: usize,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
@@ -360,6 +361,7 @@ pub fn gglwe_gadget_dft_apply_from_dft<BE, M, Rg: Ring>(
         + VecZnxIdftNormalizeTmpBytes
         + VecZnxGadgetDecompose<BE, Rg>
         + VecZnxGadgetDecomposeTmpBytes,
+    K: GGLWEInfos,
 {
     let rank = a.cols() - 1;
     let key_base2k = key.base2k().as_usize();

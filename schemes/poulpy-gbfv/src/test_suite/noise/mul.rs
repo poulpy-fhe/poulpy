@@ -3,7 +3,7 @@
 use anyhow::Result;
 use dashu_int::{IBig, ops::UnsignedAbs};
 use poulpy_core::{
-    GLWEMulPlain, GLWEMulPreparedPlainSum, GLWENormalize, GLWERotate,
+    GLWEMulPlain, GLWEMulPreparedPlainSum, GLWEMulSparsePlain, GLWENormalize,
     api::GLWEBytesOf,
     layouts::{GLWELayout, GLWETensorKeyPrepared, GLWEToBackendRef, IntPolyInfos, LWEInfos, TorusPrecision},
     test_suite::with_scratch,
@@ -1108,7 +1108,7 @@ pub fn test_gbfv_mul_scale_by_t_paths<BE>(module: &Module<BE>)
 where
     BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVAddImpl + GBFVMulImpl,
     Module<BE>: GBFVEncryptionTestModule<BE>
-        + GLWERotate<BE>
+        + GLWEMulSparsePlain<BE>
         + GLWEMulPreparedPlainSum<BE>
         + CnvOps<BE>
         + CnvPVecBytesOf

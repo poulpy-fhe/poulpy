@@ -47,6 +47,7 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
+        glwe_mul_sparse_plain => poulpy_core::test_suite::parity::test_glwe_mul_sparse_plain_parity,
     }
 }
 
@@ -87,6 +88,10 @@ poulpy_hal::backend_test_suite! {
             poulpy_core::test_suite::step_hooks::test_gglwe_product_fused_rejects_invalid_operands,
         gglwe_product_idft_normalize_rejects_invalid_operands =>
             poulpy_core::test_suite::step_hooks::test_gglwe_product_idft_normalize_rejects_invalid_operands,
+        gglwe_product_idft_normalize_automorphism_rejects_invalid_operands =>
+            poulpy_core::test_suite::step_hooks::test_gglwe_product_idft_normalize_automorphism_rejects_invalid_operands,
+        gglwe_gadget_operands_from_dft_rejects_invalid_items =>
+            poulpy_core::test_suite::step_hooks::test_gglwe_gadget_operands_from_dft_rejects_invalid_items,
         gglwe_products_idft_normalize_rejects_invalid_items =>
             poulpy_core::test_suite::step_hooks::test_gglwe_products_idft_normalize_rejects_invalid_items,
         gglwe_products_from_dft_rejects_invalid_items =>

@@ -197,6 +197,54 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
         )
     }
 
+    /// Scratch bytes of [`Self::gglwe_gadget_operands_from_dft`] for `count` sources of at most `a_size` limbs.
+    fn gglwe_gadget_operands_from_dft_tmp_bytes<K>(
+        module: &Module<Self>,
+        _count: usize,
+        a_size: usize,
+        output_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        Module<Self>: poulpy_hal::api::VecZnxIdftNormalizeTmpBytes + poulpy_hal::api::VecZnxGadgetDecomposeTmpBytes,
+        K: GGLWEInfos,
+    {
+        crate::gadget::gglwe_gadget_dft_apply_from_dft_tmp_bytes::<Self, _, _>(module, a_size, output_size, key_infos)
+    }
+
+    /// The gadget operands, for keys of the layout `key_infos`, of the mask columns of several sources in the transform
+    /// domain: `res[i]` is what [`gglwe_gadget_dft_apply_from_dft`](crate::gadget::gglwe_gadget_dft_apply_from_dft)
+    /// lays out from `a[i]`, whose mask columns are unspecified afterwards.
+    ///
+    /// Defaults to one source at a time. Overrides must reproduce it bit for bit within
+    /// [`Self::gglwe_gadget_operands_from_dft_tmp_bytes`].
+    fn gglwe_gadget_operands_from_dft<K>(
+        module: &Module<Self>,
+        res: &mut [VecZnxDftBackendMut<'_, Self, Rg>],
+        a: &mut [VecZnxDftBackendMut<'_, Self, Rg>],
+        a_base2k: usize,
+        key_infos: &K,
+        output_size: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        Module<Self>: poulpy_hal::api::VecZnxDftApply<Self, Rg>
+            + poulpy_hal::api::VecZnxIdftNormalize<Self, Rg>
+            + poulpy_hal::api::VecZnxGadgetDecompose<Self, Rg>
+            + poulpy_hal::api::VecZnxIdftNormalizeTmpBytes
+            + poulpy_hal::api::VecZnxGadgetDecomposeTmpBytes,
+        K: GGLWEInfos,
+    {
+        crate::oep::derived::keyswitching::gglwe_gadget_operands_from_dft_derived(
+            module,
+            res,
+            a,
+            a_base2k,
+            key_infos,
+            output_size,
+            scratch,
+        )
+    }
+
     /// Scratch bytes of [`Self::gglwe_products_from_dft`] for `count` sources of rank `rank` and
     /// at most `source_size` limbs.
     fn gglwe_products_from_dft_tmp_bytes<K>(
@@ -295,6 +343,53 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
         witness: Option<&mut dyn GGLWEProductRoundings<Self, Rg>>,
         scratch: &mut ScratchArena<'_, Self>,
     );
+
+    /// Scratch bytes of [`Self::gglwe_product_idft_normalize_automorphism`], over the parameters of
+    /// [`Self::gglwe_product_idft_normalize_tmp_bytes`].
+    fn gglwe_product_idft_normalize_automorphism_tmp_bytes<K>(
+        module: &Module<Self>,
+        res_size: usize,
+        product_size: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        K: GGLWEInfos,
+    {
+        crate::oep::derived::keyswitching::gglwe_product_idft_normalize_automorphism_tmp_bytes_derived::<Self, K, Rg>(
+            module,
+            res_size,
+            product_size,
+            a_size,
+            key_infos,
+        )
+    }
+
+    /// [`Self::gglwe_product_idft_normalize`] at offset 0, one term, without addend or witness, then `X -> X^p` of every
+    /// column of its output, for an odd `p`: `res` receives the image of the normalized product.
+    ///
+    /// Defaults to that composition, the normalized product held in the scratch. Overrides must reproduce it bit for bit
+    /// within [`Self::gglwe_product_idft_normalize_automorphism_tmp_bytes`].
+    #[allow(clippy::too_many_arguments)]
+    fn gglwe_product_idft_normalize_automorphism(
+        module: &Module<Self>,
+        p: i64,
+        res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_dft: &mut VecZnxDftBackendMut<'_, Self, Rg>,
+        a: &VecZnxDftBackendRef<'_, Self, Rg>,
+        key: &GGLWEPreparedBackendRef<'_, Self, Rg>,
+        body: Option<(&poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        a_base2k: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        Module<Self>: poulpy_hal::api::VecZnxAutomorphism<Self, Rg>,
+    {
+        crate::oep::derived::keyswitching::gglwe_product_idft_normalize_automorphism_derived(
+            module, p, res, res_base2k, res_k, res_dft, a, key, body, a_base2k, scratch,
+        )
+    }
 
     /// [`Self::gglwe_product_idft_normalize`] of several sources against one key: item `i` takes
     /// `res[i]`, `res_dft[i]`, `a[i]`, `addends[i]` (none when `addends` is empty) and `body[i]`,

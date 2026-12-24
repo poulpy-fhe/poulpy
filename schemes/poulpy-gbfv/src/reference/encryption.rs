@@ -303,8 +303,10 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
         let mut rest = arena.expect("the arena is put back after each carve");
         glwe_left_operand_prepare(self, &mut res.tau, &tau_staged, tau_k, &mut rest.borrow());
         glwe_right_operand_prepare(self, &mut res.t, &t_staged, res.layout.t_k.as_usize(), &mut rest.borrow());
-        for (constant, staged) in res.t_term_coeffs.iter_mut().zip(&constants) {
-            self.glwe_copy(constant, staged, &mut rest.borrow());
+        for (constant, mut staged) in res.t_term_coeffs.iter_mut().zip(constants) {
+            // The stage holds balanced digits.
+            GLWEToBackendMut::<BE>::set_canonical(&mut staged, true);
+            self.glwe_copy(constant, &staged, &mut rest.borrow());
         }
 
         res.ptxt_mod = Some(ptxt_mod.clone());

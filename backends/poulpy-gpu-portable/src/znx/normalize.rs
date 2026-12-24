@@ -177,13 +177,16 @@ fn normalize_kernel(
     n: u32,
     // `n`, or `n / 2 + 1` reading residues over the conjugate-invariant ring.
     units: u32,
-    // The columns the launch serves, and the words from each to the next in `res`, `a` and `dft`.
+    // The columns the launch serves, and the words from each to the next in `res`, `a`, or the `a` of every product,
+    // and `dft`.
     cols: u32,
     res_step: u32,
     a_step: u32,
     dft_step: u32,
     // The first columns, which read `a`.
     a_cols: u32,
+    // The power `X` is mapped to once the digits are formed.
+    automorphism: u32,
     res_base: u32,
     res_stride: u32,
     res_size: u32,
@@ -204,7 +207,7 @@ fn normalize_kernel(
     dft_base: u32,
     dft_stride: u32,
     dft_size: u32,
-    // Per product: `a` base, stride and size, `b` base, stride and size, offset.
+    // Per product: `a` base in the first column, stride and size, `b` base, stride and size, offset, rotation.
     t0_a_base: u32,
     t0_a_stride: u32,
     t0_a_size: u32,
@@ -212,6 +215,7 @@ fn normalize_kernel(
     t0_b_stride: u32,
     t0_b_size: u32,
     t0_offset: u32,
+    t0_rotation: u32,
     t1_a_base: u32,
     t1_a_stride: u32,
     t1_a_size: u32,
@@ -219,6 +223,7 @@ fn normalize_kernel(
     t1_b_stride: u32,
     t1_b_size: u32,
     t1_offset: u32,
+    t1_rotation: u32,
     t2_a_base: u32,
     t2_a_stride: u32,
     t2_a_size: u32,
@@ -226,6 +231,7 @@ fn normalize_kernel(
     t2_b_stride: u32,
     t2_b_size: u32,
     t2_offset: u32,
+    t2_rotation: u32,
     t3_a_base: u32,
     t3_a_stride: u32,
     t3_a_size: u32,
@@ -233,6 +239,7 @@ fn normalize_kernel(
     t3_b_stride: u32,
     t3_b_size: u32,
     t3_offset: u32,
+    t3_rotation: u32,
     // The first limb of the source a carry is of: the limbs before it weigh an integer.
     a_first: u32,
     q_base: u32,
@@ -256,6 +263,10 @@ fn normalize_kernel(
     #[comptime] products: u32,
     // The degree of their constants: 1, or 2.
     #[comptime] b_n: u32,
+    // Some product is rotated.
+    #[comptime] rotated: bool,
+    // The output is written through the automorphism, over the standard ring.
+    #[comptime] permuted: bool,
     // The launch hands over the carry of its rounding.
     #[comptime] carry: bool,
     // The launch hands over the sum it rounds, which it reads from residues.
@@ -272,6 +283,14 @@ fn normalize_kernel(
         let res_base = res_base + col * res_step;
         let a_base = a_base + col * a_step;
         let dft_base = dft_base + col * dft_step;
+        // Where the digits of coefficient `i` go, negated when `i * automorphism` wraps past `n`.
+        let mut to = i;
+        let mut negate = false;
+        if comptime!(permuted) {
+            let power = (i * automorphism) & (2u32 * n - 1u32);
+            to = power & (n - 1u32);
+            negate = power >= n;
+        }
         // Every value is two's complement in unsigned registers, with the
         // arithmetic shifts and sign extensions written out: the runtimes do
         // not agree on signed 64-bit shifts.
@@ -427,13 +446,15 @@ fn normalize_kernel(
                                         i,
                                         n,
                                         left + t0_offset,
-                                        t0_a_base,
+                                        t0_a_base + col * a_step,
                                         t0_a_stride,
                                         t0_a_size,
                                         t0_b_base,
                                         t0_b_stride,
                                         t0_b_size,
+                                        t0_rotation,
                                         b_n,
+                                        rotated,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
@@ -444,13 +465,15 @@ fn normalize_kernel(
                                         i,
                                         n,
                                         left + t1_offset,
-                                        t1_a_base,
+                                        t1_a_base + col * a_step,
                                         t1_a_stride,
                                         t1_a_size,
                                         t1_b_base,
                                         t1_b_stride,
                                         t1_b_size,
+                                        t1_rotation,
                                         b_n,
+                                        rotated,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
@@ -461,13 +484,15 @@ fn normalize_kernel(
                                         i,
                                         n,
                                         left + t2_offset,
-                                        t2_a_base,
+                                        t2_a_base + col * a_step,
                                         t2_a_stride,
                                         t2_a_size,
                                         t2_b_base,
                                         t2_b_stride,
                                         t2_b_size,
+                                        t2_rotation,
                                         b_n,
+                                        rotated,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
@@ -478,13 +503,15 @@ fn normalize_kernel(
                                         i,
                                         n,
                                         left + t3_offset,
-                                        t3_a_base,
+                                        t3_a_base + col * a_step,
                                         t3_a_stride,
                                         t3_a_size,
                                         t3_b_base,
                                         t3_b_stride,
                                         t3_b_size,
+                                        t3_rotation,
                                         b_n,
+                                        rotated,
                                     );
                                     p_lo = product.0;
                                     p_hi = product.1;
@@ -700,7 +727,11 @@ fn normalize_kernel(
                 let row = res_base + (active_size + 1u32 - field as u32) * res_stride;
                 let (digit, carry) = emit(result, rounding, sticky, field, width, zeroes, precision_padding);
                 rounding = carry;
-                res[(row + i) as usize] = digit;
+                let mut stored = digit;
+                if comptime!(permuted) {
+                    stored = select(negate, 0u64 - digit, digit);
+                }
+                res[(row + to) as usize] = stored;
                 if pair {
                     let (digit_j, carry_j) = emit(result_j, rounding_j, sticky_j, field, width, zeroes, precision_padding);
                     rounding_j = carry_j;
@@ -828,11 +859,18 @@ enum Source<'a, RT: GpuRuntime> {
         addend: Option<&'a Column>,
         tables: RingTables<'a, RT>,
     },
-    /// The sum of constant products `(a, b, offset)`, over `size` limbs.
-    Products {
-        terms: &'a [(Column, Column, usize)],
-        size: usize,
-    },
+    /// The sum of constant products over `size` limbs.
+    Products { terms: &'a [ConstTerm], size: usize },
+}
+
+/// A product `X^rotation * a * b` of every column of `a` by the constant `b`: limb `j` is
+/// `sum_{u + v = j + offset} a[u] * b[v]`, rotated over the standard ring, `rotation` below twice its degree.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+pub(crate) struct ConstTerm {
+    pub(crate) a: Columns,
+    pub(crate) b: Column,
+    pub(crate) offset: usize,
+    pub(crate) rotation: u32,
 }
 
 /// The columns one launch serves, and the words from each to the next in its destination and its source.
@@ -841,6 +879,8 @@ struct Batch {
     res_step: u32,
     a_step: u32,
     dft_step: u32,
+    /// The power, below twice the degree, that the automorphism of the standard ring applied to the output maps `X` to.
+    automorphism: Option<u32>,
 }
 
 impl Batch {
@@ -849,6 +889,7 @@ impl Batch {
         res_step: 0,
         a_step: 0,
         dft_step: 0,
+        automorphism: None,
     };
 }
 
@@ -923,6 +964,7 @@ pub(crate) fn normalize_columns<RT: GpuRuntime>(
         res_step: res.step,
         a_step: a.step,
         dft_step: 0,
+        automorphism: None,
     };
     launch::<RT>(
         &res.first,
@@ -1063,43 +1105,54 @@ fn normalize_big_on_host<RT: GpuRuntime>(
     wipe_bytes(target.data_mut());
 }
 
-/// Normalizes every limb of `res` from the `size` limbs
-/// `sum_t sum_{u + v = j + offset_t} a_t[u] * b_t[v]`, the sum of
-/// [`convolution_by_const`](super::convolution_by_const) over one to
-/// [`CONST_TERMS`](super::CONST_TERMS) terms `(a_t, b_t, offset_t)`, without storing it. `res` overlaps no operand.
+/// Normalizes every limb of every column of `res` from the sum of one to [`CONST_TERMS`](super::CONST_TERMS) `terms`,
+/// over `size` limbs scaled by `2^offset`, in one launch, without storing it. `res` overlaps no operand.
 ///
 /// The constants are all of degree 1, or all of degree 2: `b0 + b1 * X^(n/2)` over the standard ring, a product then
 /// being `a_t[u] * b0_t[v] + X^(n/2) * a_t[u] * b1_t[v]`.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) fn normalize_products<RT: GpuRuntime>(
-    res: &Column,
+    res: &Columns,
     res_base2k: usize,
     res_k: usize,
-    terms: &[(Column, Column, usize)],
+    offset: i64,
+    terms: &[ConstTerm],
     size: usize,
     a_base2k: usize,
 ) {
     assert!((1..=super::CONST_TERMS).contains(&terms.len()), "one to four products");
-    let b_n = terms[0].1.n;
+    let (n, b_n, a_step) = (res.first.n, terms[0].b.n, terms[0].a.step);
     assert!(
-        b_n == 1 || (b_n == 2 && res.n >= 2),
+        b_n == 1 || (b_n == 2 && n >= 2),
         "constant products take constants of degree 1, or of degree 2 below the destination's"
     );
-    for (a, b, _) in terms {
+    for ConstTerm { a, b, rotation, .. } in terms {
         assert!(
-            a.words == 1 && b.words == 1 && a.n == res.n && b.n == b_n,
+            a.first.words == 1 && b.words == 1 && a.first.n == n && b.n == b_n,
             "constant products take one-word operands of the destination degree and constants of one degree"
         );
+        assert!(
+            a.count == res.count && a.step == a_step,
+            "the products of one launch share their columns"
+        );
+        assert!((*rotation as usize) < 2 * n, "a rotation is taken modulo twice the degree");
     }
+    let batch = Batch {
+        cols: res.count,
+        res_step: res.step,
+        a_step,
+        dft_step: 0,
+        automorphism: None,
+    };
     launch::<RT>(
-        res,
+        &res.first,
         res_base2k,
         res_k,
-        0,
+        offset,
         Source::Products { terms, size },
         a_base2k,
         None,
-        Batch::ONE,
+        batch,
     );
 }
 
@@ -1139,8 +1192,9 @@ pub(crate) fn normalize_residues<RT: GpuRuntime>(
     );
 }
 
-/// [`normalize_residues`] of every column of the dense vector whose column 0 is `dft` into the same column of `res`,
-/// in one launch, `addend` being that of column 0 alone.
+/// [`normalize_residues`] of the columns `dft`, `dft_step` words apart, each into the column of `res` of its rank, in
+/// one launch, `addend` being that of the first alone. With `automorphism`, an odd power over the standard ring, the
+/// columns written are the images of the normalized ones under `X -> X^automorphism`, and `res` overlaps no source.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
     tables: RingTables<'_, RT>,
@@ -1149,14 +1203,15 @@ pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
     res_k: usize,
     offset: i64,
     dft: &DftColumn,
+    dft_step: u32,
     addend: Option<&Column>,
     a_base2k: usize,
+    automorphism: Option<i64>,
 ) {
     assert!(res.first.n == dft.n, "normalization between different degrees");
-    let dft_step = 4 * dft.n as u32;
     assert!(
-        dft.stride as usize == res.count * dft_step as usize,
-        "normalization between different column counts"
+        automorphism.is_none_or(|p| p & 1 == 1 && !tables.invariant()),
+        "a permuted normalization takes an odd power over the standard ring"
     );
     if let Some(addend) = addend {
         assert!(
@@ -1169,6 +1224,7 @@ pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
         res_step: res.step,
         a_step: 0,
         dft_step,
+        automorphism: automorphism.map(|p| p.rem_euclid(2 * dft.n as i64) as u32),
     };
     launch::<RT>(
         &res.first,
@@ -1193,6 +1249,10 @@ fn launch<RT: GpuRuntime>(
     taken: Option<Taken<'_>>,
     batch: Batch,
 ) {
+    assert!(
+        batch.automorphism.is_none() || taken.is_none(),
+        "a permuted normalization hands over nothing"
+    );
     let (carry, sum) = match taken {
         Some(Taken::Carry(carry)) => (Some(carry), None),
         Some(Taken::Sum(sum)) => (None, Some(sum)),
@@ -1256,18 +1316,20 @@ fn launch<RT: GpuRuntime>(
     };
     // Products beyond the last repeat it: the kernel does not read them.
     let term = |index: usize| terms.get(index.min(terms.len().saturating_sub(1)));
-    let b_n = terms.first().map_or(1, |(_, b, _)| b.n);
+    let b_n = terms.first().map_or(1, |term| term.b.n);
+    let rotated = terms.iter().any(|term| term.rotation != 0);
     let scalars = |index: usize| match term(index) {
-        Some((a, b, offset)) => [
-            a.base,
-            a.stride,
-            a.size as u32,
+        Some(ConstTerm { a, b, offset, rotation }) => [
+            a.first.base,
+            a.first.stride,
+            a.first.size as u32,
             b.base,
             b.stride,
             b.size as u32,
-            (*offset).min(a.size + b.size) as u32,
+            (*offset).min(a.first.size + b.size) as u32,
+            *rotation,
         ],
-        None => [0; 7],
+        None => [0; 8],
     };
     let label = match (dft.is_some(), a.words) {
         _ if !terms.is_empty() => Label::NormalizeProducts,
@@ -1281,7 +1343,10 @@ fn launch<RT: GpuRuntime>(
     };
     let (drop, insert) = shift_bits(source_size, a_base2k, res_k, offset);
     let source_bytes = match dft {
-        _ if !terms.is_empty() => terms.iter().map(|(a, b, _)| 8 * b_n * a.size.min(a_size + b.size)).sum(),
+        _ if !terms.is_empty() => {
+            let limbs = |term: &ConstTerm| term.a.first.size.min(a_size + term.b.size);
+            terms.iter().map(|term| 8 * batch.cols * b_n * limbs(term)).sum()
+        }
         Some(dft) => batch.cols * dft.size * 16 + a_size * 8,
         None => batch.cols * a_size * 8 * a.words as usize,
     };
@@ -1343,14 +1408,14 @@ fn launch<RT: GpuRuntime>(
                 a.binding => u64,
                 *dft.map_or(&a.binding, |dft| &dft.binding) => u32,
                 basis => u32,
-                *term(0).map_or(&a.binding, |term| &term.0.binding) => u64,
-                *term(1).map_or(&a.binding, |term| &term.0.binding) => u64,
-                *term(2).map_or(&a.binding, |term| &term.0.binding) => u64,
-                *term(3).map_or(&a.binding, |term| &term.0.binding) => u64,
-                *term(0).map_or(&a.binding, |term| &term.1.binding) => u64,
-                *term(1).map_or(&a.binding, |term| &term.1.binding) => u64,
-                *term(2).map_or(&a.binding, |term| &term.1.binding) => u64,
-                *term(3).map_or(&a.binding, |term| &term.1.binding) => u64,
+                *term(0).map_or(&a.binding, |term| &term.a.first.binding) => u64,
+                *term(1).map_or(&a.binding, |term| &term.a.first.binding) => u64,
+                *term(2).map_or(&a.binding, |term| &term.a.first.binding) => u64,
+                *term(3).map_or(&a.binding, |term| &term.a.first.binding) => u64,
+                *term(0).map_or(&a.binding, |term| &term.b.binding) => u64,
+                *term(1).map_or(&a.binding, |term| &term.b.binding) => u64,
+                *term(2).map_or(&a.binding, |term| &term.b.binding) => u64,
+                *term(3).map_or(&a.binding, |term| &term.b.binding) => u64,
                 quotient.binding => u64,
                 *carry_binding => u64,
                 *state => u64,
@@ -1369,6 +1434,7 @@ fn launch<RT: GpuRuntime>(
                 batch.a_step,
                 batch.dft_step,
                 a_cols as u32,
+                batch.automorphism.unwrap_or(1),
                 res.base,
                 res.stride,
                 res.size as u32,
@@ -1392,6 +1458,7 @@ fn launch<RT: GpuRuntime>(
                 scalars(0)[4],
                 scalars(0)[5],
                 scalars(0)[6],
+                scalars(0)[7],
                 scalars(1)[0],
                 scalars(1)[1],
                 scalars(1)[2],
@@ -1399,6 +1466,7 @@ fn launch<RT: GpuRuntime>(
                 scalars(1)[4],
                 scalars(1)[5],
                 scalars(1)[6],
+                scalars(1)[7],
                 scalars(2)[0],
                 scalars(2)[1],
                 scalars(2)[2],
@@ -1406,6 +1474,7 @@ fn launch<RT: GpuRuntime>(
                 scalars(2)[4],
                 scalars(2)[5],
                 scalars(2)[6],
+                scalars(2)[7],
                 scalars(3)[0],
                 scalars(3)[1],
                 scalars(3)[2],
@@ -1413,6 +1482,7 @@ fn launch<RT: GpuRuntime>(
                 scalars(3)[4],
                 scalars(3)[5],
                 scalars(3)[6],
+                scalars(3)[7],
                 a_first as u32,
                 quotient.base,
                 quotient.stride,
@@ -1425,7 +1495,7 @@ fn launch<RT: GpuRuntime>(
                 limbs_below.top_bits,
                 limbs_below.pad,
             ];
-            [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, carry.is_some(), sum.is_some(), passes > 1]
+            [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, rotated, batch.automorphism.is_some(), carry.is_some(), sum.is_some(), passes > 1]
         )
     };
     if passes == 1 {

@@ -4,7 +4,8 @@
 use crate::layouts::BabyStepOperand;
 use poulpy_hal::api::ModuleN;
 use poulpy_hal::layouts::{
-    Backend, DataView, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+    Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, DataView, Module, Ring, ScratchArena, VecZnxBackendMut,
+    VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
 };
 
 use crate::{
@@ -12,8 +13,9 @@ use crate::{
     api::{GLWELeftOperand, GLWELeftOperandRef},
     gadget::cnv_offset_to_plaintext_shift,
     layouts::{
-        Degree, GGLWEInfos, GGLWELayout, GLWEDiagonalProd, GLWEInfos, GLWELayout, GLWEPlaintextLayout, IntPolyInfos, LWEInfos,
-        LinearTransformation, LinearTransformationBabySteps, TorusPrecision, operand_degree, prepared::GGLWEPreparedBackendRef,
+        Degree, GGLWEInfos, GGLWELayout, GLWEDiagonalProd, GLWEInfos, GLWELayout, GLWEPlaintextLayout, GLWEToBackendRef,
+        IntPolyInfos, LWEInfos, LinearTransformation, LinearTransformationBabySteps, TorusPrecision, operand_degree,
+        prepared::GGLWEPreparedBackendRef,
     },
 };
 
@@ -357,6 +359,26 @@ pub fn assert_gglwe_product_idft_normalize<BE: Backend, Rg: Ring>(
     }
 }
 
+/// The refusals of
+/// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize_automorphism`](crate::oep::GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize_automorphism),
+/// which its default body and every override run first.
+///
+/// # Panics
+///
+/// As [`assert_gglwe_product_idft_normalize`], and on an even `p`.
+pub fn assert_gglwe_product_idft_normalize_automorphism<BE: Backend, Rg: Ring>(
+    p: i64,
+    res: &VecZnxBackendMut<'_, BE, Rg>,
+    res_dft: &VecZnxDftBackendMut<'_, BE, Rg>,
+    a: &VecZnxDftBackendRef<'_, BE, Rg>,
+    key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
+    body: Option<(&VecZnxBackendRef<'_, BE, Rg>, usize)>,
+) {
+    const OP: &str = "gglwe_product_idft_normalize_automorphism";
+    assert_gglwe_product_idft_normalize(OP, res, res_dft, a, key, &[], body);
+    assert!(p & 1 == 1, "{OP}: p must be odd");
+}
+
 /// Checks a key switch `op` takes of the first `source_size` limbs of the transform-domain
 /// `source` into `res` over `output_size` limbs, as
 /// [`GGLWEProductDigitsStridedImpl::gglwe_products_from_dft`](crate::oep::GGLWEProductDigitsStridedImpl::gglwe_products_from_dft)
@@ -396,6 +418,39 @@ pub fn assert_gglwe_product_from_dft<BE: Backend, Rg: Ring>(
         "{op}: operand columns differ from the key's"
     );
     assert_no_row_offset(op, key);
+}
+
+/// The refusals of
+/// [`GGLWEProductDigitsStridedImpl::gglwe_gadget_operands_from_dft`](crate::oep::GGLWEProductDigitsStridedImpl::gglwe_gadget_operands_from_dft)
+/// but the one of its scratch, which its default body and every override run first.
+///
+/// # Panics
+///
+/// On slices of different lengths, a source base2k other than the key's, or an operand of another degree than its
+/// source, other columns than its mask or fewer limbs than the key reads.
+pub fn assert_gglwe_gadget_operands_from_dft<BE: Backend, K: GGLWEInfos, Rg: Ring>(
+    res: &[VecZnxDftBackendMut<'_, BE, Rg>],
+    a: &[VecZnxDftBackendMut<'_, BE, Rg>],
+    a_base2k: usize,
+    key_infos: &K,
+    output_size: usize,
+) {
+    const OP: &str = "gglwe_gadget_operands_from_dft";
+    assert!(res.len() == a.len(), "{OP}: items of different lengths");
+    assert!(
+        a_base2k == key_infos.base2k().as_usize(),
+        "{OP}: the sources' base2k differs from the key's"
+    );
+    for (res, a) in res.iter().zip(a) {
+        assert!(
+            res.n() == a.n() && res.cols() + 1 == a.cols(),
+            "{OP}: an operand differs from its source in degree or columns"
+        );
+        assert!(
+            res.size() >= crate::gadget::gglwe_gadget_dft_operand_size(key_infos, a.size(), output_size),
+            "{OP}: operand narrower than the digits"
+        );
+    }
 }
 
 /// The refusals of [`GLWEMulPlain::glwe_mul_plain_sum`](crate::api::GLWEMulPlain::glwe_mul_plain_sum), which the
@@ -445,6 +500,78 @@ where
             }
         }
     }
+}
+
+/// The refusals of [`GLWEMulSparsePlain::glwe_mul_sparse_plain`](crate::api::GLWEMulSparsePlain::glwe_mul_sparse_plain),
+/// which its default body and every override run first.
+///
+/// # Panics
+///
+/// If the slices are empty or of different lengths, for a coefficient that is no plaintext of degree 1, or as
+/// [`assert_glwe_mul_plain_sum`] refuses the term.
+pub fn assert_glwe_mul_sparse_plain<BE, R, A, B>(module: &Module<BE>, res: &R, a: &A, exponents: &[usize], b: &[&B])
+where
+    BE: Backend,
+    R: GLWEInfos,
+    A: GLWEToBackendRef<BE> + GLWEInfos,
+    B: IntPolyInfos + GLWEInfos,
+{
+    assert!(
+        !b.is_empty() && exponents.len() == b.len(),
+        "glwe_mul_sparse_plain: empty slices or slices of different lengths"
+    );
+    for (t, b) in b.iter().enumerate() {
+        assert!(
+            b.n().as_usize() == 1,
+            "glwe_mul_sparse_plain: coefficient {t} is no plaintext of degree 1"
+        );
+        assert_glwe_mul_plain_sum::<BE, _, _, _, poulpy_hal::layouts::Standard>(module, res, &[a], &[*b], &[0]);
+    }
+}
+
+/// The refusals of [`GLWEMulPreparedPlainSum`](crate::api::GLWEMulPreparedPlainSum), `op` naming the operation, for a
+/// result of degree `n` and `cols` columns, which the reference and every override run first.
+///
+/// # Panics
+///
+/// If `a` is empty or `b` or `galois` is not as long, for an even Galois element, or for an `a[t]` or a `b[t]` of
+/// another shape than the call states.
+#[allow(clippy::too_many_arguments)]
+pub fn assert_glwe_mul_prepared_plain_sum<BE, AP, BP, Rg: Ring>(
+    op: &str,
+    n: usize,
+    cols: usize,
+    a: &[&AP],
+    a_size: usize,
+    b: &[&BP],
+    b_size: usize,
+    galois: &[i64],
+) where
+    BE: Backend,
+    AP: CnvPVecLToBackendRef<BE, Rg>,
+    BP: CnvPVecRToBackendRef<BE, Rg>,
+{
+    assert!(
+        !a.is_empty() && b.len() == a.len() && galois.len() == a.len(),
+        "{op}: a must be non-empty, and b and galois as long"
+    );
+    assert!(galois.iter().all(|&g| g & 1 == 1), "{op}: every Galois element must be odd");
+    assert!(
+        a.iter()
+            .map(|ap| ap.to_backend_ref())
+            .all(|ap| (ap.n(), ap.cols(), ap.size()) == (n, cols, a_size)),
+        "{op}: every a[t] must be of the degree of res, with rank + 1 columns of a_size limbs"
+    );
+    assert!(
+        b.iter().map(|bp| bp.to_backend_ref()).all(|bp| {
+            bp.cols() == 1
+                && bp.size() == b_size
+                && bp.n().is_power_of_two()
+                && bp.n() >= BE::MIN_DEGREE
+                && n.is_multiple_of(bp.n())
+        }),
+        "{op}: every b[t] must be one column of b_size limbs, of a degree dividing that of res"
+    );
 }
 
 /// The sizing of a [`GLWEMulPlain::glwe_mul_plain_sum`](crate::api::GLWEMulPlain::glwe_mul_plain_sum) call that

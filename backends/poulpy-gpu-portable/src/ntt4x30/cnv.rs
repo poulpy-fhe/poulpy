@@ -829,9 +829,9 @@ fn launch_scale<RT: GpuRuntime>(res: &DftColumn, group: &Group, offset: usize, a
 /// reference, one sum per step.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) const MANY_PRODUCTS: usize = 8;
-/// Most left operands [`scale_many`] reads per launch: the kernel binds six left buffers.
+/// Most left operands [`scale_many`] reads per launch: the kernel binds eight left buffers.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
-pub(crate) const MANY_LEFTS: usize = 6;
+pub(crate) const MANY_LEFTS: usize = 8;
 /// Most terms of a product of [`scale_many`], summed without a fold: products of
 /// canonical residues are below `2^60` ([`Primes30`](poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30)
 /// are below `2^30`), and eight of them below `2^63`, inside the `u64` `fold64` reduces.
@@ -863,6 +863,8 @@ fn scale_many_kernel(
     a3: &[u32],
     a4: &[u32],
     a5: &[u32],
+    a6: &[u32],
+    a7: &[u32],
     b: &[u32],
     log_n: u32,
     limbs: u32,
@@ -876,6 +878,8 @@ fn scale_many_kernel(
     a3_base: u32,
     a4_base: u32,
     a5_base: u32,
+    a6_base: u32,
+    a7_base: u32,
     a_stride: u32,
     a_size: u32,
     b_base: u32,
@@ -915,8 +919,12 @@ fn scale_many_kernel(
                     x = a3[(a3_base + from) as usize];
                 } else if comptime!(left == 4) {
                     x = a4[(a4_base + from) as usize];
-                } else {
+                } else if comptime!(left == 5) {
                     x = a5[(a5_base + from) as usize];
+                } else if comptime!(left == 6) {
+                    x = a6[(a6_base + from) as usize];
+                } else {
+                    x = a7[(a7_base + from) as usize];
                 }
             }
             xs.push(x);
@@ -990,6 +998,8 @@ pub(crate) fn scale_many<RT: GpuRuntime>(
             left(3).binding => u32,
             left(4).binding => u32,
             left(5).binding => u32,
+            left(6).binding => u32,
+            left(7).binding => u32,
             rights.binding => u32,
         ];
         [
@@ -1004,6 +1014,8 @@ pub(crate) fn scale_many<RT: GpuRuntime>(
             left(3).base,
             left(4).base,
             left(5).base,
+            left(6).base,
+            left(7).base,
             a.stride,
             a.size as u32,
             rights.base,
