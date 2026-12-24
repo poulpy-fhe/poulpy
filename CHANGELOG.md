@@ -207,6 +207,8 @@
 
 ### `poulpy-gpu-portable`
 
+- **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
+- `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.
 - Shaped CKKS rounding overrides `ckks_shaped_round` and takes four launches for all the columns of a ciphertext.
 - The GPU type implements `CKKSShapedRoundingObserveImpl` to report the intermediate values of shaped CKKS rounding.
 - The fused inverse transform and normalization can write the requested rounding witnesses.
@@ -361,6 +363,10 @@
 - Transforms and gadget products are faster, with unchanged results. The transforms exchange lanes through shared memory without bank conflicts and share twiddles between the limbs of a prime; the gadget product forms each limb of its result whole and reads every key word once, which gains most on keys of few rows (large digits).
 - A rank-1 key switch finishes the inverse transforms of both columns in one launch, which makes 6 launches instead of 7 from degree `2^13`.
 - **Performance:** `glwe_mul_prepared_relinearize_sum`, and so `ckks_dot_product_prepared`, forms the columns of its pairs in one launch per four pairs (`cnv.tensor_sum`, through `glwe_mul_columns_sum`), in place of a tensor launch and three column additions per pair. The 512-pair dot product of [#602](https://github.com/poulpy-fhe/poulpy/issues/602) at `n = 2^15` takes 2.0 to 4.1 ms in place of 13.3 ms on an RTX PRO 6000. The output is bit-identical.
+
+### Dependencies
+
+- `cubecl` and `cubecl-environment` move from 0.11.3 to the pre-release 0.12.0-pre.4, pinned exactly.
 
 ## [0.11.0] - 2026-12-05
 

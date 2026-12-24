@@ -32,8 +32,8 @@ use crate::runtime::{GpuRuntime, GraphRecording, HostEvents, Trace, Tracer, reco
 ///   metadata of its operands) must therefore be the same at every call: a
 ///   closure that changes such state must restore it itself, since a graph
 ///   replay does not run the closure and does not touch host-side state.
-///   When recording, the closure is called twice in a row on the runtimes
-///   with graphs (the second time its launches are recorded, not executed).
+///   When recording, the closure is called several times in a row on the
+///   runtimes with graphs (only the launches of the first call are executed).
 /// - **Device work only.** A closure that reads from the device, writes host
 ///   data to it or synchronizes is not recorded: every replay calls it.
 ///
