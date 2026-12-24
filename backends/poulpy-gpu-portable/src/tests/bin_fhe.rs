@@ -19,7 +19,7 @@ use poulpy_core::{
     api::{GLWESecretSampling, LWESecretSampling},
     layouts::{
         GGSW, GGSWAlloc, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc,
-        GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWE, LWEAlloc, LWELayout, LWESecretAlloc,
+        GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWE, LWEAlloc, LWELayout, LWESecretAlloc, SetK,
     },
 };
 use poulpy_hal::{
@@ -199,6 +199,31 @@ fn blind_rotation_falls_back() {
     }
 }
 
+/// An output narrowed to no precision keeps its limbs, as with the reference body.
+#[test]
+fn blind_rotation_without_precision() {
+    let rotation = Rotation::new(layout(64, 14, 17, 3, 17, 1), Distribution::BinaryBlock(7), 1, 34);
+    let mut scratch = rotation.scratch();
+    let [fused, reference] = [false, true].map(|reference| {
+        let mut res = rotation.module.glwe_alloc_from_infos(&rotation.output);
+        rotation.run(&mut res, &mut scratch);
+        res.set_k(0usize.into());
+        if reference {
+            rotation.module.blind_rotation_execute_reference(
+                &mut res,
+                &rotation.input,
+                &rotation.table,
+                &rotation.key,
+                &mut scratch.borrow(),
+            );
+        } else {
+            rotation.run(&mut res, &mut scratch);
+        }
+        Gpu::to_host_bytes(res.data().data())
+    });
+    assert_eq!(fused, reference);
+}
+
 /// One rotation at the parameters of the BDD example, its launches and its time, beside the reference body.
 #[test]
 #[ignore = "measurement: run in release, alone"]
@@ -247,7 +272,6 @@ fn blind_rotation_launches() {
     }
 }
 
-/// The preparation of an integer under keys of the radix, rows and digits of the BDD example.
 /// The radix, the digits and the rows of a key or of the outputs.
 #[derive(Clone, Copy)]
 struct Gadget {
@@ -282,6 +306,7 @@ impl Gadgets {
     }
 }
 
+/// The preparation of an integer, under keys of the radix, rows and digits of the BDD example unless given others.
 struct Preparation<T: UnsignedInteger> {
     module: Module<Gpu>,
     layout: BDDKeyLayout,
@@ -475,9 +500,9 @@ fn fhe_uint_prepare_changes_radix() {
     };
     let (atk, tsk) = (gadget(13, 5), gadget(11, 5));
     for (atk, tsk, res, k_aux) in [
-        (atk, tsk, gadget(15, 2), 9),
-        (tsk, atk, gadget(12, 3), 12),
-        (atk, gadget(15, 3), gadget(15, 2), 7),
+        (atk, tsk, gadget(15, 2), 22),
+        (tsk, atk, gadget(12, 3), 16),
+        (atk, gadget(15, 4), gadget(15, 2), 20),
     ] {
         for (rank, bridge) in [(1, false), (2, true)] {
             let gadgets = Gadgets { atk, tsk, res, k_aux };
@@ -511,6 +536,35 @@ fn fhe_uint_prepare_falls_back() {
         let wide = Preparation::<u8>::with_gadgets(64, 6, 3, 1, false, gadgets);
         assert_eq!(wide.check(0, 8, 1).1, 0);
     }
+}
+
+/// A key of more LWE coefficients than the integer has is refused, as by the reference body, before any bit is written.
+#[test]
+fn fhe_uint_prepare_refuses_wide_lwe() {
+    let mut byte = Preparation::<u8>::new(64, 6, 3, 1, false);
+    let mut res: FheUintPrepared<Buf, u8, Gpu> = byte.module.fhe_uint_prepared_alloc_from_infos(&byte.output);
+    let mut scratch = byte.scratch();
+    byte.module
+        .fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 0, 8, &byte.key, &mut scratch.borrow());
+    let words = |res: &FheUintPrepared<Buf, u8, Gpu>| -> Vec<Vec<u8>> {
+        (0..8)
+            .map(|bit| Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(res, bit).data().data()))
+            .collect()
+    };
+    let before = words(&res);
+
+    let wide = Rotation::new(layout(64, 66, 17, 3, 17, 1), Distribution::BinaryBlock(3), 1, 34).key;
+    *byte.key.parts_mut().0.blind_rotation_key_mut() = wide;
+    byte.layout.cbt_layout.brk_layout.n_lwe = 66usize.into();
+    let mut scratch = byte.scratch();
+    let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        byte.module
+            .fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 3, 1, &byte.key, &mut scratch.borrow());
+    }))
+    .expect_err("the key is refused");
+    let message = refusal.downcast_ref::<&str>().copied().unwrap_or_default();
+    assert!(message.contains("more LWE coefficients"), "refused with {message:?}");
+    assert!(words(&res) == before, "a refusal leaves the bits as they were");
 }
 
 /// The preparation of a 32-bit integer at the parameters of the BDD example, its launches and its time, beside the

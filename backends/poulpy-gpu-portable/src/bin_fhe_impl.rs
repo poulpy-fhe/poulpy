@@ -73,7 +73,8 @@ where
         R: GLWEToBackendMut<Self> + GLWEInfos,
         L: LWEToBackendRef<Self> + LWEInfos,
     {
-        if fused(brk.block_size(), lut.extension_factor(), brk.base2k()) {
+        // An output without limbs holds no storage to rotate in.
+        if fused(brk.block_size(), lut.extension_factor(), brk.base2k()) && res.size() > 0 {
             assert_blind_rotation_execute(module, res, lwe, lut, brk, scratch);
             let switched = [switched(module, lut, lwe)];
             let (mut acc, mut scratch) = scratch.borrow().take_glwe_scratch(res);
@@ -366,6 +367,10 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
     let (cbt, _, _) = key.get_cbt_key();
     let brk = cbt.blind_rotation_key();
     assert!(bit_end <= T::BITS as usize);
+    assert!(
+        bit_count == 0 || brk.n_lwe() <= bits.n(),
+        "fhe_uint_prepare: more LWE coefficients than the integer has"
+    );
     // One worker, and none for no bit.
     let workers = worker_count::<<BE<RT> as Backend>::TaskExecutor>(threads, bit_count);
     assert!(
