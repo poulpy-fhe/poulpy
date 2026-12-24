@@ -318,6 +318,16 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
     );
 
+    /// [`Self::vec_znx_automorphism`] of every column of `a` into the same column of `res`.
+    fn vec_znx_automorphism_all(
+        module: &Module<Self>,
+        k: i64,
+        res: &mut VecZnxBackendMut<'_, Self, Rg>,
+        a: &VecZnxBackendRef<'_, Self, Rg>,
+    ) {
+        crate::oep::vec_znx_automorphism_all_derived::<Self, Rg>(module, k, res, a)
+    }
+
     fn vec_znx_automorphism_assign_tmp_bytes(module: &Module<Self>) -> usize;
 
     fn vec_znx_automorphism_assign(
@@ -835,6 +845,23 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         scratch: &mut ScratchArena<'_, Self>,
     );
 
+    /// [`Self::vec_znx_big_normalize`], without a witness, of every column of `a` into the same column of `res`.
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_big_normalize_all(
+        module: &Module<Self>,
+        res: &mut crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
+        a_base2k: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        crate::oep::vec_znx_big_normalize_all_derived::<Self, Rg>(
+            module, res, res_base2k, res_k, res_offset, a, a_base2k, scratch,
+        )
+    }
+
     /// Returns scratch bytes required for [`Self::vec_znx_big_normalize`] with a witness that takes the carry,
     /// with a destination of `res_size` limbs, a quotient of `quotient_size` limbs and a remainder of
     /// `remainder_size` limbs, zero when it is left out. A backend without a kernel for it returns
@@ -906,6 +933,16 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         scratch: &mut ScratchArena<'_, Self>,
     );
 
+    /// [`Self::vec_znx_idft_apply`] of every column of `a` into the same column of `res`.
+    fn vec_znx_idft_apply_all(
+        module: &Module<Self>,
+        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
+        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        crate::oep::vec_znx_idft_apply_all_derived::<Self, Rg>(module, res, a, scratch)
+    }
+
     /// Scratch for IDFT normalization without a witness or with a sum. The default body needs a `VecZnxBig` column
     /// of `a_size` limbs plus the larger of the inverse transform's and the plain normalization's scratch.
     fn vec_znx_idft_normalize_tmp_bytes(module: &Module<Self>, res_size: usize, a_size: usize) -> usize {
@@ -959,6 +996,25 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
     ) {
         crate::oep::vec_znx_idft_normalize_derived::<Self, Rg>(
             module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch,
+        )
+    }
+
+    /// [`Self::vec_znx_idft_normalize`], without a witness, of every column of `a` into the same column of `res`,
+    /// `body` being the addend of column 0 alone.
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_idft_normalize_all(
+        module: &Module<Self>,
+        res: &mut crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        a: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
+        a_base2k: usize,
+        body: Option<(&crate::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        crate::oep::vec_znx_idft_normalize_all_derived::<Self, Rg>(
+            module, res, res_base2k, res_k, res_offset, a, a_base2k, body, scratch,
         )
     }
 

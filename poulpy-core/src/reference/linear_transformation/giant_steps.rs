@@ -606,21 +606,16 @@ fn glwe_eval_giant_tree<BE, R, H, Rg: Ring>(
         for (prod, leaf) in prods.iter_mut().zip(leaves.iter_mut()) {
             let mut leaf_backend = leaf.to_backend_mut();
             let mut prod_backend = prod.to_backend_mut();
-            for col in 0..cols {
-                module.vec_znx_idft_normalize(
-                    &mut leaf_backend.data,
-                    res_base2k.as_usize(),
-                    res.k().as_usize(),
-                    cnv_offset_lo,
-                    col,
-                    &mut prod_backend,
-                    col,
-                    prod_base2k.as_usize(),
-                    None,
-                    None,
-                    &mut scratch_1.borrow(),
-                );
-            }
+            module.vec_znx_idft_normalize_all(
+                &mut leaf_backend.data,
+                res_base2k.as_usize(),
+                res.k().as_usize(),
+                cnv_offset_lo,
+                &mut prod_backend,
+                prod_base2k.as_usize(),
+                None,
+                &mut scratch_1.borrow(),
+            );
         }
         // The odd node of each pair rotated in place and added to the even one.
         let mut nodes: BTreeMap<usize, usize> = tree.leaves.iter().enumerate().map(|(g, &leaf)| (leaf, g)).collect();
@@ -798,21 +793,16 @@ fn glwe_eval_giant_tree<BE, R, H, Rg: Ring>(
     let mut res_backend = res.to_backend_mut();
     let mut root_node = slots[root].take().expect("the root is held");
     let mut root_view = root_node.with_limb_range_mut(0, held[root]);
-    for col in 0..cols {
-        module.vec_znx_idft_normalize(
-            &mut res_backend.data,
-            res_base2k.as_usize(),
-            res_k,
-            cnv_offset_lo,
-            col,
-            &mut root_view,
-            col,
-            prod_base2k.as_usize(),
-            None,
-            None,
-            &mut arena.borrow(),
-        );
-    }
+    module.vec_znx_idft_normalize_all(
+        &mut res_backend.data,
+        res_base2k.as_usize(),
+        res_k,
+        cnv_offset_lo,
+        &mut root_view,
+        prod_base2k.as_usize(),
+        None,
+        &mut arena.borrow(),
+    );
 }
 
 /// `buffers[dst]` beside `buffers[src]`, `dst != src`.

@@ -407,6 +407,10 @@ impl_vec_znx_delegate!(
     ) {
         B::vec_znx_automorphism(self, k, res, res_col, a, a_col);
     }
+
+    fn vec_znx_automorphism_all(&self, k: i64, res: &mut VecZnxBackendMut<'_, B, Rg>, a: &VecZnxBackendRef<'_, B, Rg>) {
+        B::vec_znx_automorphism_all(self, k, res, a)
+    }
 );
 
 impl_vec_znx_delegate!(

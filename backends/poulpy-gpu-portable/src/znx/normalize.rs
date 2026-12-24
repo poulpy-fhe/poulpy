@@ -9,8 +9,8 @@
 //! as a stream of bits (carrying across unnormalized limbs), the bits below
 //! the output precision are dropped with one rounding bit and a sticky bit,
 //! rounding ties to even, and the output digits are emitted from the least
-//! significant one, each centered by the carry of the previous. A launch over
-//! `i64` limbs can serve several columns of one layout.
+//! significant one, each centered by the carry of the previous. A launch can
+//! serve every column of a vector.
 //!
 //! A normalization that hands over the carry of its rounding follows the same
 //! stream: the bits below the precision are read as the
@@ -177,10 +177,13 @@ fn normalize_kernel(
     n: u32,
     // `n`, or `n / 2 + 1` reading residues over the conjugate-invariant ring.
     units: u32,
-    // The columns the launch serves, and the words from each to the next in `res` and `a`.
+    // The columns the launch serves, and the words from each to the next in `res`, `a` and `dft`.
     cols: u32,
     res_step: u32,
     a_step: u32,
+    dft_step: u32,
+    // The first columns, which read `a`.
+    a_cols: u32,
     res_base: u32,
     res_stride: u32,
     res_size: u32,
@@ -268,6 +271,7 @@ fn normalize_kernel(
         let j = (n - i) & (n - 1u32);
         let res_base = res_base + col * res_step;
         let a_base = a_base + col * a_step;
+        let dft_base = dft_base + col * dft_step;
         // Every value is two's complement in unsigned registers, with the
         // arithmetic shifts and sign extensions written out: the runtimes do
         // not agree on signed 64-bit shifts.
@@ -505,7 +509,7 @@ fn normalize_kernel(
                                 x_lo = value.0;
                                 x_hi = value.1;
                             }
-                            if left < a_size {
+                            if left < a_size && col < a_cols {
                                 let row = a_base + left * a_stride;
                                 let sum = add_word(x_lo, x_hi, a[(row + i) as usize]);
                                 x_lo = sum.0;
@@ -836,6 +840,7 @@ struct Batch {
     cols: usize,
     res_step: u32,
     a_step: u32,
+    dft_step: u32,
 }
 
 impl Batch {
@@ -843,6 +848,7 @@ impl Batch {
         cols: 1,
         res_step: 0,
         a_step: 0,
+        dft_step: 0,
     };
 }
 
@@ -900,8 +906,8 @@ pub(crate) fn normalize<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: 
     launch::<RT>(res, res_base2k, res_k, offset, Source::Limbs(a), a_base2k, None, Batch::ONE);
 }
 
-/// [`normalize`] of every column of the `i64` source `a` into the same column of `res`, in one launch.
-#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
+/// [`normalize`] of every column of `a` into the same column of `res`, in one launch, at radices up to
+/// [`KERNEL_RADIX`].
 pub(crate) fn normalize_columns<RT: GpuRuntime>(
     res: &Columns,
     res_base2k: usize,
@@ -912,11 +918,11 @@ pub(crate) fn normalize_columns<RT: GpuRuntime>(
 ) {
     assert!(res.first.n == a.first.n, "normalization between different degrees");
     assert!(res.count == a.count, "normalization between different column counts");
-    assert!(a.first.words == 1, "columns are normalized together from `i64` limbs");
     let batch = Batch {
         cols: res.count,
         res_step: res.step,
         a_step: a.step,
+        dft_step: 0,
     };
     launch::<RT>(
         &res.first,
@@ -1133,6 +1139,49 @@ pub(crate) fn normalize_residues<RT: GpuRuntime>(
     );
 }
 
+/// [`normalize_residues`] of every column of the dense vector whose column 0 is `dft` into the same column of `res`,
+/// in one launch, `addend` being that of column 0 alone.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
+    tables: RingTables<'_, RT>,
+    res: &Columns,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    dft: &DftColumn,
+    addend: Option<&Column>,
+    a_base2k: usize,
+) {
+    assert!(res.first.n == dft.n, "normalization between different degrees");
+    let dft_step = 4 * dft.n as u32;
+    assert!(
+        dft.stride as usize == res.count * dft_step as usize,
+        "normalization between different column counts"
+    );
+    if let Some(addend) = addend {
+        assert!(
+            addend.n == dft.n && addend.words == 1,
+            "the addend is an `i64` column of the same degree"
+        );
+    }
+    let batch = Batch {
+        cols: res.count,
+        res_step: res.step,
+        a_step: 0,
+        dft_step,
+    };
+    launch::<RT>(
+        &res.first,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Residues { dft, addend, tables },
+        a_base2k,
+        None,
+        batch,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn launch<RT: GpuRuntime>(
     res: &Column,
@@ -1233,9 +1282,11 @@ fn launch<RT: GpuRuntime>(
     let (drop, insert) = shift_bits(source_size, a_base2k, res_k, offset);
     let source_bytes = match dft {
         _ if !terms.is_empty() => terms.iter().map(|(a, b, _)| 8 * b_n * a.size.min(a_size + b.size)).sum(),
-        Some(dft) => dft.size * 16 + a_size * 8,
-        None => a_size * 8 * a.words as usize,
+        Some(dft) => batch.cols * dft.size * 16 + a_size * 8,
+        None => batch.cols * a_size * 8 * a.words as usize,
     };
+    // Every column of a limb source, and of residues the one that has the addend.
+    let a_cols = if dft.is_some() { 1 } else { batch.cols };
     // `invariant` holds for residues only, where the kernel pairs each coefficient with its reflection.
     let units = if invariant { res.n / 2 + 1 } else { res.n };
     let threads = units * batch.cols;
@@ -1283,7 +1334,7 @@ fn launch<RT: GpuRuntime>(
     }
     tail = tail.max((r_size as u64).saturating_sub(lead));
     let passes = walk + tail.div_ceil(LIMBS_PER_LAUNCH).saturating_sub(1);
-    let bytes = batch.cols * res.n * (res.size * 8 + source_bytes + carry_bytes);
+    let bytes = res.n * (batch.cols * res.size * 8 + source_bytes + carry_bytes);
     let issue = |state: &Binding, pass: u64, start: u64, end: u64, drop: u64| {
         launch!(
             RT, label, if pass == 0 { bytes } else { 2 * threads * STATE_WORDS * size_of::<u64>() }, normalize_kernel, (threads, RT::GROUP, RT::GROUP);
@@ -1316,6 +1367,8 @@ fn launch<RT: GpuRuntime>(
                 batch.cols as u32,
                 batch.res_step,
                 batch.a_step,
+                batch.dft_step,
+                a_cols as u32,
                 res.base,
                 res.stride,
                 res.size as u32,

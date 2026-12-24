@@ -380,26 +380,19 @@ pub fn glwe_external_product_reference<BE, M, R, A, Rg: Ring>(
         .borrow()
         .take_vec_znx_big_scratch(res.n().as_usize(), cols, res_dft.size());
     let res_dft_ref = res_dft.to_backend_ref();
-    for col in 0..cols {
-        module.vec_znx_idft_apply(&mut res_big, col, &res_dft_ref, col, &mut scratch.borrow());
-    }
+    module.vec_znx_idft_apply_all(&mut res_big, &res_dft_ref, &mut scratch.borrow());
     let res_big_ref = res_big.to_backend_ref();
     res.set_canonical(true);
     let mut res_ref = res.to_backend_mut();
-    for j in 0..cols {
-        module.vec_znx_big_normalize(
-            &mut res_ref.data,
-            res_base2k,
-            res_k,
-            0,
-            j,
-            &res_big_ref,
-            ggsw_base2k,
-            j,
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_big_normalize_all(
+        &mut res_ref.data,
+        res_base2k,
+        res_k,
+        0,
+        &res_big_ref,
+        ggsw_base2k,
+        &mut scratch.borrow(),
+    );
 }
 
 pub fn glwe_external_product_assign_reference<BE, M, R, Rg: Ring>(
@@ -468,24 +461,17 @@ pub fn glwe_external_product_assign_reference<BE, M, R, Rg: Ring>(
         .borrow()
         .take_vec_znx_big_scratch(res.n().as_usize(), cols, res_dft.size());
     let res_dft_ref = res_dft.to_backend_ref();
-    for col in 0..cols {
-        module.vec_znx_idft_apply(&mut res_big, col, &res_dft_ref, col, &mut scratch.borrow());
-    }
+    module.vec_znx_idft_apply_all(&mut res_big, &res_dft_ref, &mut scratch.borrow());
     let res_big_ref = res_big.to_backend_ref();
     res.set_canonical(true);
     let mut res_ref = res.to_backend_mut();
-    for j in 0..cols {
-        module.vec_znx_big_normalize(
-            &mut res_ref.data,
-            res_base2k,
-            res_k,
-            0,
-            j,
-            &res_big_ref,
-            ggsw_base2k,
-            j,
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_big_normalize_all(
+        &mut res_ref.data,
+        res_base2k,
+        res_k,
+        0,
+        &res_big_ref,
+        ggsw_base2k,
+        &mut scratch.borrow(),
+    );
 }

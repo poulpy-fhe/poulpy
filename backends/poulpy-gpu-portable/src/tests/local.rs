@@ -388,7 +388,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
 
 /// The products of one to four sources with the first inverse launch fused in, each result
 /// completed by one launch over both its columns, also when it is a limb range of a longer
-/// slice, and normalized column by column with a body on column 0: the product followed by the
+/// slice, and normalized column by column, then both together, with a body on column 0: the product followed by the
 /// whole inverse transform and the normalization.
 #[test]
 fn inverse_tails_of_many_source_products_match_the_whole_transform() {
@@ -504,6 +504,24 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                 assert!(
                     download_vec_znx::<Gpu, Standard>(&have) == wants[i],
                     "tails differ: result {i} of {m}, slices {spare} limbs longer"
+                );
+                let body = vec_znx_backend_ref::<Gpu, Standard>(&bodies[i]);
+                let mut have = vector::<Standard>(n, 2, normalize_size, &mut seed);
+                let tracer = Tracer::start(false);
+                crate::hal_impl::idft_normalize_all_after_inverse(
+                    &module,
+                    &mut vec_znx_backend_mut::<Gpu, Standard>(&mut have),
+                    52,
+                    normalize_size * 52,
+                    0,
+                    res_dft,
+                    52,
+                    Some((&body, 0)),
+                );
+                assert_eq!(tracer.finish().0.launches.len(), 1, "one normalization of both columns");
+                assert!(
+                    download_vec_znx::<Gpu, Standard>(&have) == wants[i],
+                    "columns together: result {i} of {m}, slices {spare} limbs longer"
                 );
             }
         }
@@ -2336,6 +2354,147 @@ fn refused_prepare_keeps_the_zero_fill() {
     .expect_err("cnv_pvec_left_prepare accepted a source of another degree");
     assert!(res.data().owes_fill(), "a refused preparation dropped the zero fill");
     assert!(res.data().to_host().iter().all(|&byte| byte == 0));
+}
+
+/// The giant-step sums against their reference, bit for bit, on one to three columns: over few enough baby steps for
+/// the batched launch, and over more, where each step sums its terms in launches over every
+/// column. The launches do not depend on the columns.
+#[cfg(feature = "enable-core")]
+#[test]
+fn giant_steps_over_every_column_match_reference() {
+    use poulpy_core::{
+        layouts::{
+            BsgsRotations, GLWELayout, LinearTransformation, LinearTransformationBabySteps, LinearTransformationLayout,
+            LinearTransformationPrepared, LinearTransformationStrategy, galois_of_rotation,
+        },
+        reference::linear_transformation::GLWELinearTransformationReference,
+    };
+    use poulpy_hal::layouts::{CnvPVecRToBackendMut, VecZnxDftBackendMut};
+
+    use crate::runtime::Tracer;
+    let (n, base2k, size) = (1 << 10, 50, 3);
+    let module = Module::<Gpu>::new(n as u64);
+    let mut seed = 0x61a7_u64;
+    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 22);
+    for giant_step in [4usize, 8] {
+        let mut launches = Vec::new();
+        for cols in 1..=3usize {
+            let ct = GLWELayout {
+                n: (n as u32).into(),
+                base2k: (base2k as u32).into(),
+                k: ((size * base2k) as u32).into(),
+                rank: ((cols - 1) as u32).into(),
+            };
+            let pt = GLWELayout {
+                k: (base2k as u32).into(),
+                rank: 0u32.into(),
+                ..ct
+            };
+            let plan = LinearTransformationLayout {
+                galois: (0..3 * giant_step as i64).map(galois_of_rotation).collect(),
+                slots: n / 2,
+                strategy: LinearTransformationStrategy::Bsgs { giant_step },
+            }
+            .index();
+            assert_eq!(plan.baby_galois.len(), giant_step);
+            let mut lhs = LinearTransformationBabySteps::<Gpu, Standard>::alloc_with(
+                &module,
+                &plan.baby_galois,
+                BsgsRotations::PerRotation,
+                &ct,
+            );
+            for (_, mut baby) in lhs.babies_mut() {
+                let a = vector::<Standard>(n, cols, size, &mut seed);
+                module.cnv_pvec_left_prepare(&mut baby, &vec_znx_backend_ref::<Gpu, Standard>(&a), &mut scratch.arena());
+            }
+            let mut rhs: LinearTransformationPrepared<Gpu, Standard> =
+                LinearTransformation::alloc_prepared_from_index(&module, &plan, &pt);
+            for diagonal in rhs.giant_steps.iter_mut().flat_map(|step| &mut step.diagonals) {
+                let b = vector::<Standard>(n, 1, 1, &mut seed);
+                module.cnv_pvec_right_prepare(
+                    &mut diagonal.plaintext.cnv_mut().to_backend_mut(),
+                    &vec_znx_backend_ref::<Gpu, Standard>(&b),
+                    &mut scratch.arena(),
+                );
+            }
+            for offset in [0usize, 1] {
+                let steps = &rhs.giant_steps;
+                let res_size = poulpy_core::prod_dft_size(size, 1, offset);
+                let mut products = |reference: bool| {
+                    let mut owned: Vec<_> = steps
+                        .iter()
+                        .map(|_| transformed::<Standard>(&module, n, cols, res_size, &mut seed))
+                        .collect();
+                    let mut prods: Vec<VecZnxDftBackendMut<'_, Gpu>> =
+                        owned.iter_mut().map(|prod| prod.to_backend_mut()).collect();
+                    let tracer = Tracer::start(false);
+                    if reference {
+                        module.glwe_accumulate_giant_steps_reference(offset, &mut prods, &lhs, steps, &mut scratch.arena());
+                    } else {
+                        assert!(crate::core_linear_transformation::accumulate_giant_steps(
+                            &module,
+                            offset,
+                            &mut prods,
+                            &lhs,
+                            steps,
+                            &mut scratch.arena(),
+                        ));
+                    }
+                    let count = tracer.finish().0.launches.len();
+                    drop(prods);
+                    let words: Vec<_> = owned.iter().map(|prod| Gpu::to_host_bytes(prod.data())).collect();
+                    (words, count)
+                };
+                let (want, _) = products(true);
+                let (have, count) = products(false);
+                assert!(have == want, "{giant_step} baby steps, {cols} columns, offset {offset}");
+                launches.push(count);
+            }
+        }
+        assert!(
+            launches.iter().all(|&count| count == launches[0]),
+            "{giant_step} baby steps: {launches:?} launches"
+        );
+    }
+}
+
+/// The operations on every column launch the kernels of one column, whatever the columns.
+#[test]
+fn every_column_takes_the_launches_of_one() {
+    use poulpy_hal::api::VecZnxAutomorphism;
+
+    use crate::runtime::{Label, Tracer};
+    let (n, size) = (1 << 13, 3);
+    let module = Module::<Gpu>::new(n as u64);
+    let mut seed = 0xc01_u64;
+    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 10);
+    let mut labels = |cols: usize| -> Vec<Vec<Label>> {
+        let a = vector::<Standard>(n, cols, size, &mut seed);
+        let mut res = vector::<Standard>(n, cols, size, &mut seed);
+        let mut dft = transformed::<Standard>(&module, n, cols, size, &mut seed);
+        let mut big = module.vec_znx_big_alloc::<Standard>(n, cols, size);
+        let (a, k) = (vec_znx_backend_ref::<Gpu, Standard>(&a), size * 50);
+        let mut res = vec_znx_backend_mut::<Gpu, Standard>(&mut res);
+        let traced = |body: &mut dyn FnMut()| {
+            let tracer = Tracer::start(false);
+            body();
+            tracer.finish().0.launches.iter().map(|&(label, _)| label).collect()
+        };
+        vec![
+            traced(&mut || module.vec_znx_automorphism_all(5, &mut res, &a)),
+            traced(&mut || module.vec_znx_idft_apply_all(&mut big.to_backend_mut(), &dft.to_backend_ref(), &mut scratch.arena())),
+            traced(&mut || module.vec_znx_big_normalize_all(&mut res, 50, k, 0, &big.to_backend_ref(), 50, &mut scratch.arena())),
+            traced(&mut || {
+                let mut dft = dft.to_backend_mut();
+                module.vec_znx_idft_normalize_all(&mut res, 50, k, 0, &mut dft, 50, Some((&a, 0)), &mut scratch.arena())
+            }),
+        ]
+    };
+    let one = labels(1);
+    assert!(one.iter().all(|launches| !launches.is_empty()));
+    for cols in [2usize, 3] {
+        assert_eq!(labels(cols), one, "{cols} columns");
+    }
 }
 
 /// The batched giant steps of a linear transformation (`cnv.scale_many` on

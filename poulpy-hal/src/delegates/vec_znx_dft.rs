@@ -62,6 +62,15 @@ impl_vec_znx_dft_delegate!(
     ) {
         B::vec_znx_idft_apply(self, res, res_col, a, a_col, scratch)
     }
+
+    fn vec_znx_idft_apply_all(
+        &self,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_idft_apply_all(self, res, a, scratch)
+    }
 );
 
 impl_vec_znx_dft_delegate!(
@@ -103,6 +112,20 @@ impl_vec_znx_dft_delegate!(
         B::vec_znx_idft_normalize(
             self, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch,
         );
+    }
+
+    fn vec_znx_idft_normalize_all(
+        &self,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        a: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        a_base2k: usize,
+        body: Option<(&VecZnxBackendRef<'_, B, Rg>, usize)>,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_idft_normalize_all(self, res, res_base2k, res_k, res_offset, a, a_base2k, body, scratch)
     }
 );
 

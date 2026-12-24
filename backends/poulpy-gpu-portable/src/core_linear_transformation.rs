@@ -2,9 +2,10 @@
 //!
 //! Where the plaintext diagonals of a prepared transformation have one limb, a
 //! giant-step product is a sum of baby steps scaled slot by slot. The products of
-//! several giant steps read the same baby steps: one launch per column reads
-//! each baby step once and writes every product of the batch. The diagonals
-//! it reads are first gathered side by side in the scratch.
+//! several giant steps read the same baby steps: one launch reads each baby step
+//! once and writes every column of every product of the batch. The diagonals
+//! it reads are first gathered side by side in the scratch. A batch no such launch
+//! takes sums the terms of each giant step in launches over every column.
 
 use poulpy_core::layouts::BabyStepOperand;
 use poulpy_core::{
@@ -21,8 +22,9 @@ use poulpy_hal::{
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::{cnv_left_column, cnv_right_column, dft_column_mut},
-    ntt4x30::{DftColumn, MANY_LEFTS, MANY_PRODUCTS, MANY_TERMS, Schedule, gather, scale_many},
+    hal_impl::{all_dft_blocks, cnv_left_column, cnv_right_column, dft_column_mut, right_plan},
+    module::handle,
+    ntt4x30::{DftColumn, MANY_LEFTS, MANY_PRODUCTS, MANY_TERMS, Schedule, convolution_sum, gather, scale_many},
     runtime::{GpuBuf, GpuRuntime},
 };
 
@@ -40,7 +42,7 @@ fn gathered_bytes<RT: GpuRuntime>(n: usize, diagonals: usize) -> usize {
 
 /// Scratch [`accumulate_giant_steps`] takes beside the reference's in an
 /// evaluation by `plan`: a batch of its widest giant steps gathered. A wider
-/// batch of another transformation finds too little and takes the reference.
+/// batch of another transformation finds too little and takes its steps one at a time.
 pub(crate) fn giant_steps_tmp_bytes<RT: GpuRuntime, P: GLWEInfos>(
     module: &Module<NTT4x30Gpu<RT>>,
     pt: &P,
@@ -64,10 +66,11 @@ pub(crate) fn giant_steps_tmp_bytes<RT: GpuRuntime, P: GLWEInfos>(
     gathered_bytes::<RT>(module.n(), batch * widest)
 }
 
-/// `prods[g] = sum_i baby(steps[g].diagonals[i]) * diagonal_i` for the steps
-/// of one batch. Returns `false`, having done nothing, for shapes the batched
-/// kernel does not take or a `scratch` that cannot hold the gathered
-/// diagonals: the caller then accumulates each step on its own.
+/// `prods[g] = sum_i baby(steps[g].diagonals[i]) * diagonal_i` over diagonals of
+/// one limb, the columns of the dense operands being the limbs of one: the steps
+/// in one launch where [`accumulate_batch`] takes them, else each step in its own
+/// launches. Returns `false`, having done nothing, for other shapes: the caller
+/// then takes the reference, which sums each column on its own.
 #[allow(clippy::type_complexity)]
 pub(crate) fn accumulate_giant_steps<RT: GpuRuntime, R: Ring, L: BabyStepOperand<NTT4x30Gpu<RT>, R>>(
     module: &Module<NTT4x30Gpu<RT>>,
@@ -77,8 +80,82 @@ pub(crate) fn accumulate_giant_steps<RT: GpuRuntime, R: Ring, L: BabyStepOperand
     steps: &[LinearTransformationGiantStep<PreparedDiagonal<GpuBuf<RT>, NTT4x30Gpu<RT>, R>>],
     scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) -> bool {
-    // A batch the reference refuses takes the reference, which refuses it.
-    if prods.len() != steps.len() || steps.len() < 2 || steps.len() > MANY_PRODUCTS {
+    // A call the reference refuses takes the reference, which refuses it.
+    let cols = lhs.cols();
+    if prods.len() != steps.len() || cols == 0 {
+        return false;
+    }
+    let taken = prods.iter().zip(steps).all(|(prod, step)| {
+        !step.diagonals.is_empty()
+            && prod.cols() == cols
+            && prod.size() != 0
+            && step.diagonals.iter().all(|diagonal| {
+                let baby = lhs.baby(diagonal.baby_galois);
+                diagonal.plaintext.cnv().size() == 1
+                    && baby.cols() == cols
+                    && prod.size() == prod_dft_size(baby.size(), 1, cnv_offset_hi)
+            })
+    });
+    if !taken {
+        return false;
+    }
+    // The checks of the reference's sums, on every term before the first launch.
+    for (prod, step) in prods.iter().zip(steps) {
+        check_degree::<NTT4x30Gpu<RT>>(module.n(), prod.n());
+        for diagonal in &step.diagonals {
+            let (a, b) = (
+                lhs.baby(diagonal.baby_galois).to_backend_ref(),
+                diagonal.plaintext.cnv().to_backend_ref(),
+            );
+            for col in 0..cols {
+                check_cnv_dft_term::<NTT4x30Gpu<RT>, R>(prod.n(), &a, col, &b, 0, 1);
+            }
+        }
+    }
+    if accumulate_batch(cnv_offset_hi, prods, lhs, steps, scratch) {
+        return true;
+    }
+    for (prod, step) in prods.iter().zip(steps) {
+        let res = dft_column_mut(prod, 0).expect("a nonempty product holds storage");
+        let terms = step.diagonals.iter().map(|diagonal| {
+            let b = diagonal.plaintext.cnv().to_backend_ref();
+            let baby = baby_blocks(lhs, diagonal.baby_galois);
+            let right = cnv_right_column(&b, 0).expect("a prepared diagonal holds storage");
+            (baby, right, right_plan(module, &b, 1))
+        });
+        convolution_sum::<RT>(
+            &all_dft_blocks(&res, res.size),
+            terms,
+            cnv_offset_hi * cols,
+            false,
+            handle(module).convolution_capacity_step(),
+        );
+    }
+    true
+}
+
+/// Every column of a baby step, as the limbs of one.
+fn baby_blocks<RT: GpuRuntime, R: Ring, L: BabyStepOperand<NTT4x30Gpu<RT>, R>>(
+    lhs: &LinearTransformationBabySteps<NTT4x30Gpu<RT>, R, L>,
+    galois: i64,
+) -> DftColumn {
+    let column = cnv_left_column(&lhs.baby(galois).to_backend_ref(), 0).expect("a prepared baby step holds storage");
+    all_dft_blocks(&column, column.size)
+}
+
+/// The steps of one batch, checked by [`accumulate_giant_steps`], in one launch
+/// that reads each baby step once. Returns `false`, having done nothing, for
+/// shapes the batched kernel does not take or a `scratch` that cannot hold the
+/// gathered diagonals.
+#[allow(clippy::type_complexity)]
+fn accumulate_batch<RT: GpuRuntime, R: Ring, L: BabyStepOperand<NTT4x30Gpu<RT>, R>>(
+    cnv_offset_hi: usize,
+    prods: &mut [VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>],
+    lhs: &LinearTransformationBabySteps<NTT4x30Gpu<RT>, R, L>,
+    steps: &[LinearTransformationGiantStep<PreparedDiagonal<GpuBuf<RT>, NTT4x30Gpu<RT>, R>>],
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
+) -> bool {
+    if steps.len() < 2 || steps.len() > MANY_PRODUCTS {
         return false;
     }
     let cols = lhs.cols();
@@ -92,7 +169,7 @@ pub(crate) fn accumulate_giant_steps<RT: GpuRuntime, R: Ring, L: BabyStepOperand
     let mut babies: Vec<i64> = Vec::new();
     let mut diagonals = Vec::new();
     for (g, step) in steps.iter().enumerate() {
-        if step.diagonals.is_empty() || step.diagonals.len() > MANY_TERMS {
+        if step.diagonals.len() > MANY_TERMS {
             return false;
         }
         schedule.counts[g] = step.diagonals.len() as u32;
@@ -114,41 +191,22 @@ pub(crate) fn accumulate_giant_steps<RT: GpuRuntime, R: Ring, L: BabyStepOperand
     }
     schedule.lefts = babies.len() as u32;
     let first = diagonals[0];
-    if diagonals
-        .iter()
-        .any(|diagonal| diagonal.size() != 1 || diagonal.n() != first.n())
-    {
+    if diagonals.iter().any(|diagonal| diagonal.n() != first.n()) {
         return false;
     }
     let baby = lhs.baby(babies[0]);
-    if babies.iter().any(|&galois| {
-        let other = lhs.baby(galois);
-        other.size() != baby.size() || other.cols() != cols || other.n() != baby.n()
-    }) || prods
+    if babies
         .iter()
-        .any(|prod| prod.size() != prod_dft_size(baby.size(), 1, cnv_offset_hi))
+        .any(|&galois| lhs.baby(galois).size() != baby.size() || lhs.baby(galois).n() != baby.n())
     {
         return false;
-    }
-    // The checks of the reference's sums, on every term before the first launch.
-    for (prod, step) in prods.iter().zip(steps) {
-        check_degree::<NTT4x30Gpu<RT>>(module.n(), prod.n());
-        for diagonal in &step.diagonals {
-            let (a, b) = (
-                lhs.baby(diagonal.baby_galois).to_backend_ref(),
-                diagonal.plaintext.cnv().to_backend_ref(),
-            );
-            for col in 0..cols {
-                check_cnv_dft_term::<NTT4x30Gpu<RT>, R>(prod.n(), &a, col, &b, 0, 1);
-            }
-        }
     }
 
     // The products are one vector after the other in one allocation.
     let columns: Option<Vec<DftColumn>> = prods.iter().map(|prod| dft_column_mut(prod, 0)).collect();
     let Some(columns) = columns else { return false };
     let res = &columns[0];
-    if prods.iter().any(|prod| prod.cols() != cols) || columns[1].base <= res.base {
+    if columns[1].base <= res.base {
         return false;
     }
     let gap = columns[1].base - res.base;
@@ -175,15 +233,9 @@ pub(crate) fn accumulate_giant_steps<RT: GpuRuntime, R: Ring, L: BabyStepOperand
         .map(|diagonal| cnv_right_column(*diagonal, 0).expect("a prepared diagonal holds storage"))
         .collect();
     gather::<RT>(&rights, &sources);
-    let mut lefts = Vec::with_capacity(babies.len());
-    for col in 0..cols {
-        let res = dft_column_mut(&prods[0], col).expect("the products hold storage");
-        lefts.clear();
-        lefts.extend(babies.iter().map(|&galois| {
-            cnv_left_column(&lhs.baby(galois).to_backend_ref(), col).expect("a prepared baby step holds storage")
-        }));
-        scale_many::<RT>(&res, gap, &lefts, &rights, schedule, cnv_offset_hi);
-    }
+    let lefts: Vec<DftColumn> = babies.iter().map(|&galois| baby_blocks(lhs, galois)).collect();
+    let res = all_dft_blocks(res, res.size);
+    scale_many::<RT>(&res, gap, &lefts, &rights, schedule, cnv_offset_hi * cols);
     true
 }
 

@@ -563,29 +563,21 @@ fn ggsw_expand_rows_assign_internal<'a, 'b, R, M, BE: Backend, Rg: Ring>(
 
         let (mut res_big, mut scratch_2) = scratch_1.take_vec_znx_big_scratch(res.n().as_usize(), cols, res_dft.size());
         let res_dft_ref = res_dft.to_backend_ref();
-        for j in 0..cols {
-            scratch_2 = scratch_2.apply_mut(|scratch| module.vec_znx_idft_apply(&mut res_big, j, &res_dft_ref, j, scratch));
-        }
+        module.vec_znx_idft_apply_all(&mut res_big, &res_dft_ref, &mut scratch_2.borrow());
 
         module.vec_znx_big_add_small_assign(&mut res_big, col, a_0, 0);
         let res_big_ref = res_big.to_backend_ref();
 
         let mut res_col: GLWEViewMut<'_, _, Rg> = res.at_view_mut(row, col);
-        for j in 0..cols {
-            let scratch_norm = &mut scratch_2.borrow();
-            module.vec_znx_big_normalize(
-                &mut res_col.data,
-                res_base2k,
-                res_k,
-                0,
-                j,
-                &res_big_ref,
-                tsk.base2k().as_usize(),
-                j,
-                None,
-                scratch_norm,
-            );
-        }
+        module.vec_znx_big_normalize_all(
+            &mut res_col.data,
+            res_base2k,
+            res_k,
+            0,
+            &res_big_ref,
+            tsk.base2k().as_usize(),
+            &mut scratch_2.borrow(),
+        );
     }
 }
 

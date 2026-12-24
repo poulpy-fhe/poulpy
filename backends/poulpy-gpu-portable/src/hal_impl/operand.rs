@@ -110,27 +110,33 @@ pub(crate) fn column_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i6
 }
 
 /// Every column of a view, or `None` when it has no limbs or no columns.
-fn columns(view: &impl Bind, shape: VecZnxShape) -> Option<Columns> {
+fn columns(view: &impl Bind, shape: VecZnxShape, words: u32) -> Option<Columns> {
     let count = shape.cols();
     if count == 0 {
         return None;
     }
-    let first = column(view, shape, 0, 1)?;
+    let first = column(view, shape, 0, words)?;
     // The columns are `step` words apart, so the bounds of the last one cover those between.
-    let step = (column(view, shape, count - 1, 1)?.base - first.base) / (count as u32 - 1).max(1);
+    let step = (column(view, shape, count - 1, words)?.base - first.base) / (count as u32 - 1).max(1);
     Some(Columns { first, count, step })
 }
 
 /// Every column of a shared view, or `None` when it has no limbs or no columns.
 #[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
 pub(crate) fn columns_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i64, Rg>) -> Option<Columns> {
-    columns(a.data(), a.shape())
+    columns(a.data(), a.shape(), 1)
 }
 
 /// Every column of an exclusive view, or `None` when it has no limbs or no columns.
-#[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
 pub(crate) fn columns_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>) -> Option<Columns> {
-    columns(a.data(), a.shape())
+    columns(a.data(), a.shape(), 1)
+}
+
+/// Every column of a shared big view, or `None` when it has no limbs or no columns.
+pub(crate) fn big_columns_ref<RT: GpuRuntime, B: Backend<BigWord = i128>, Rg: Ring>(
+    a: &VecZnxBig<GpuRef<'_, RT>, i128, B, Rg>,
+) -> Option<Columns> {
+    columns(a.data(), a.shape(), 2)
 }
 
 /// The columns of `carry`, quotient then remainder, each `None` when it has no limbs.

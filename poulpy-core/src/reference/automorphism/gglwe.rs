@@ -107,9 +107,7 @@ pub fn glwe_automorphism_key_automorphism_reference<BE, M, R, A, Rg: Ring>(
                 let a_ct_backend: GLWEViewRef<'_, BE, Rg> = a_backend.at_view(row, col);
 
                 if same_layout {
-                    for i in 0..cols_out {
-                        module.vec_znx_automorphism(p, &mut res_tmp.data, i, &a_ct_backend.data, i);
-                    }
+                    module.vec_znx_automorphism_all(p, &mut res_tmp.data, &a_ct_backend.data);
 
                     let mut scratch_iter = scratch.borrow();
                     module.glwe_keyswitch_assign(&mut res_tmp, &key.to_backend_ref(), &mut scratch_iter);
@@ -120,9 +118,7 @@ pub fn glwe_automorphism_key_automorphism_reference<BE, M, R, A, Rg: Ring>(
                 } else {
                     let (mut tmp_glwe, mut scratch_iter) = scratch.borrow().take_glwe_scratch(&a_ct_backend);
 
-                    for i in 0..cols_out {
-                        module.vec_znx_automorphism(p, &mut tmp_glwe.data, i, &a_ct_backend.data, i);
-                    }
+                    module.vec_znx_automorphism_all(p, &mut tmp_glwe.data, &a_ct_backend.data);
                     tmp_glwe.set_canonical(a_ct_backend.is_canonical());
 
                     let tmp_glwe_ref = glwe_backend_ref_from_mut::<BE, Rg>(&tmp_glwe);
