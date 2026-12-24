@@ -22,8 +22,9 @@
 //! The pipeline has up to three stages, all described by [`EvalMod`]:
 //!
 //! 1. **Base polynomial.** A polynomial approximation of `f` over the *reduced*
-//!    range `[-K/2^r, K/2^r]`, evaluated homomorphically by baby-step/giant-step
-//!    ([`EvalMod::f_mod_bsgs`]). `K = f_mod_interval`, `r = f_mod_log_interval_reduction`.
+//!    range `[-K/2^r, K/2^r]`, evaluated homomorphically by baby-step/giant-step, or by a fixed program of products
+//!    for [`EvalModType::CompactCos`] ([`EvalMod::f_mod_base`]). `K = f_mod_interval`,
+//!    `r = f_mod_log_interval_reduction`.
 //! 2. **Range extension.** `r` applications of a doubling identity specific to `f`
 //!    (for the trigonometric families `cos 2θ = 2cos²θ − 1` and `exp 2θ = (exp θ)²`)
 //!    extend the reduced range back to the full `[-K, K]`. This trades
@@ -41,11 +42,12 @@
 //! [`CKKSEvalModOps`](crate::api::CKKSEvalModOps) trait (see
 //! [`crate::reference::eval_mod`] for the evaluation itself).
 
-use crate::{numerics::CKKSFloat, shaping::conjugate_invariant};
+use crate::{compact_cosine, numerics::CKKSFloat, shaping::conjugate_invariant};
 use anyhow::{Context, Result, anyhow, ensure};
 use num_traits::FloatConst;
 use poulpy_core::layouts::{
-    Base2K, GLWELayout, Rank, bsgs_consumed_bits, bsgs_consumed_bits_with_power_steps, bsgs_eval_depth, bsgs_op_counts,
+    Base2K, FactoredPolynomial, GLWELayout, Rank, bsgs_consumed_bits, bsgs_consumed_bits_with_power_steps, bsgs_eval_depth,
+    bsgs_op_counts,
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, ScratchArena};
 
@@ -69,6 +71,14 @@ use super::{
 
 fn scalar_from_f64<F: CKKSScalar>(name: &'static str, v: f64) -> Result<F> {
     F::from_f64(v).ok_or_else(|| anyhow!("{name}: value {v} not representable in target scalar"))
+}
+
+/// The constants of the compact cosine in `F`.
+fn compact_table<F: CKKSScalar>() -> Result<Vec<F>> {
+    compact_cosine::constants()
+        .into_iter()
+        .map(|c| scalar_from_f64("compact cosine constant", c))
+        .collect()
 }
 
 fn scalar_from_u64<F: CKKSScalar>(name: &'static str, v: u64) -> Result<F> {
@@ -104,6 +114,12 @@ pub enum EvalModType {
     /// [`CosHK`](Self::CosHK) fitted in the centred variable
     /// `(x - 1/4)/K`, making the base polynomial even and foldable through `T₂`.
     CosHKEven,
+    /// A fixed even base of degree 32 for `K = 16`, three range-extension steps and a 13-bit message ratio, evaluated
+    /// with six ciphertext products rather than a baby-step giant-step schedule. The transform feeding EvalMod scales
+    /// by a gain of about `0.94` on top of `1/K`, which makes the base monic, and the fit folds in the arcsine of the
+    /// message, so the result is the centred `x mod 1` rather than `sin(2π·x)/(2π)`. It takes the full layout,
+    /// coefficients at scale `2^44` with 8 bits of budget, and no inverse, scaling or packing.
+    CompactCos,
     /// Continuous Chebyshev approximation of `1/(2π)·sin(2π·x)` over `[−K, K]`.
     /// Implemented as the equivalent shifted cosine
     /// `cos(2π·(x − 1/4))`, which keeps the same target while using the full
@@ -303,6 +319,9 @@ impl EvalModPlan {
     /// for the [`SplitStrategy`], so this is exact for `MinMult` as well as
     /// `MinDepth`); it matches the depth of the compiled [`EvalMod::eval_depth`].
     pub fn eval_depth(&self) -> usize {
+        if let Some((_, depth)) = self.compact_cost() {
+            return depth + self.f_mod_log_interval_reduction;
+        }
         let (degree, fold) = self.encoded_base_degree();
         let base = usize::from(fold) + bsgs_eval_depth(degree, self.split_strategy);
         let inv = self.f_mod_inv_degree.map_or(0, |d| bsgs_eval_depth(d, self.split_strategy));
@@ -312,7 +331,12 @@ impl EvalModPlan {
     /// Scaling of the transform feeding this EvalMod plan.
     pub fn input_scaling(&self) -> Result<f64> {
         ensure!(self.f_mod_interval > 0, "EvalModPlan: f_mod_interval must be > 0");
-        let scaling = 1.0 / self.f_mod_interval as f64;
+        let gain = if self.eval_mod_type == EvalModType::CompactCos {
+            compact_cosine::GAIN
+        } else {
+            1.0
+        };
+        let scaling = gain / self.f_mod_interval as f64;
         ensure!(
             scaling.is_finite() && scaling > 0.0,
             "EvalModPlan: input scaling must be finite and > 0"
@@ -350,6 +374,19 @@ impl EvalModPlan {
             ),
             EvalModType::ExpCmplx => ensure!(self.f_mod_inv_degree.is_none(), "ExpCmplx does not compose an inverse"),
             EvalModType::CosCheby => {}
+            EvalModType::CompactCos => ensure!(
+                self.f_mod_interval == 16
+                    && self.f_mod_degree == 32
+                    && self.f_mod_log_interval_reduction == 3
+                    && self.log_msg_ratio == 13
+                    && self.f_mod_inv_degree.is_none()
+                    && self.scaling.is_none()
+                    && self.coeffs_meta.log_delta() == compact_cosine::COEFF_LOG_DELTA
+                    && self.coeffs_meta.log_budget() == compact_cosine::COEFF_LOG_BUDGET
+                    && self.slot_layout() == SlotLayout::Full,
+                "CompactCos takes K = 16, degree 32, three range-extension steps, a 13-bit message ratio, coefficients \
+                 at scale 2^44 with 8 bits of budget and the full layout, without inverse or scaling"
+            ),
         }
         ensure!(
             self.eval_mod_type != EvalModType::CosHKEven || self.even_base_fits_plan(),
@@ -442,6 +479,10 @@ impl EvalModPlan {
     /// its `T₂` fold included, and each double angle one bit cheaper. Computed
     /// analytically; matches the compiled [`EvalMod::consumed_bits`].
     pub fn consumed_bits(&self) -> usize {
+        let power = self.power_step_log_delta();
+        if let Some((spent, _)) = self.compact_cost() {
+            return spent + self.f_mod_log_interval_reduction * power;
+        }
         let coeff = ckks_log_delta(&self.coeffs_meta.meta);
         let input_log_delta = self.f_mod_log_delta;
         // The parity of the compiled base polynomial, which a `MinMult` split reads: an unfolded `CosHKEven` keeps
@@ -452,7 +493,6 @@ impl EvalModPlan {
         } else {
             Parity::Full
         };
-        let power = self.power_step_log_delta();
         let base = usize::from(fold) * power
             + bsgs_consumed_bits_with_power_steps(
                 degree,
@@ -533,6 +573,9 @@ impl EvalModPlan {
     /// than `2d` together; the fold of an even base, each range-extension step and
     /// each part of a complex polynomial add theirs.
     pub fn max_ciphertext_products(&self) -> usize {
+        if self.eval_mod_type == EvalModType::CompactCos {
+            return compact_cosine::PRODUCTS + self.f_mod_log_interval_reduction;
+        }
         let (degree, fold) = self.encoded_base_degree();
         let parts = if self.eval_mod_type == EvalModType::ExpCmplx { 2 } else { 1 };
         parts * 2 * degree + usize::from(fold) + self.f_mod_log_interval_reduction + 2 * self.f_mod_inv_degree.unwrap_or(0)
@@ -552,9 +595,19 @@ impl EvalModPlan {
         self.even_base_fits(self.base_degree(), full)
     }
 
+    /// Bits the base of a [`EvalModType::CompactCos`] plan spends and its depth, `None` for another type.
+    fn compact_cost(&self) -> Option<(usize, usize)> {
+        (self.eval_mod_type == EvalModType::CompactCos)
+            .then(|| compact_cosine::cost(compact_cosine::program(), self.f_mod_log_delta, self.coeffs_meta.log_delta()))
+    }
+
     /// Constant added before evaluating the centred base polynomial.
     pub fn input_offset<F: CKKSScalar>(&self) -> Option<F> {
         match self.eval_mod_type {
+            EvalModType::CompactCos => {
+                let four_k = self.f_mod_interval.checked_mul(4).and_then(F::from_usize)?;
+                Some(-(F::from_f64(compact_cosine::GAIN)? / four_k))
+            }
             EvalModType::CosHKEven => {
                 let four_k = self.f_mod_interval.checked_mul(4).and_then(F::from_usize)?;
                 Some(-(F::one() / four_k))
@@ -572,6 +625,45 @@ pub enum EvalModPoly<F> {
     Real(Polynomial<F>),
     /// Complex-valued `f` (e.g. [`EvalModType::ExpCmplx`]).
     Complex(ComplexPolynomial<F>),
+}
+
+/// How EvalMod evaluates its base polynomial.
+#[expect(clippy::large_enum_variant, reason = "one per compiled EvalMod, never stored in bulk")]
+pub enum EvalModBase<P> {
+    /// Baby-step giant-step, complex for [`EvalModType::ExpCmplx`].
+    Bsgs(BSGSPolynomial<P>),
+    /// A program of one input, `x` plus the input offset, reading `constants` as its one table
+    /// ([`EvalModType::CompactCos`]).
+    Factored {
+        /// The program.
+        program: FactoredPolynomial,
+        /// Its constants.
+        constants: Vec<P>,
+    },
+}
+
+impl<P> EvalModBase<P> {
+    /// Its constants: those of each baby step, or the one table.
+    fn constants(&self) -> impl Iterator<Item = &[P]> {
+        let (bsgs, table) = match self {
+            Self::Bsgs(bsgs) => (Some(bsgs), None),
+            Self::Factored { constants, .. } => (None, Some(constants.as_slice())),
+        };
+        bsgs.into_iter()
+            .flat_map(|bsgs| bsgs.baby_steps())
+            .map(Vec::as_slice)
+            .chain(table)
+    }
+
+    fn map_plaintexts<Q>(&self, mut f: impl FnMut(&P) -> Q) -> EvalModBase<Q> {
+        match self {
+            Self::Bsgs(bsgs) => EvalModBase::Bsgs(bsgs.map_baby_steps_ref(f)),
+            Self::Factored { program, constants } => EvalModBase::Factored {
+                program: program.clone(),
+                constants: constants.iter().map(&mut f).collect(),
+            },
+        }
+    }
 }
 
 /// Compiled `x mod 1` parameters: the periodic-function approximation polynomials
@@ -593,13 +685,12 @@ pub struct EvalMod<F, P> {
     pub range_extension_consts: Option<Vec<P>>,
     /// Encoded offset added before evaluating the centred base polynomial.
     pub f_mod_input_offset: Option<P>,
-    /// BSGS-encoded base polynomial actually evaluated on the ciphertext, each constant one plaintext `P`, complex for
-    /// [`EvalModType::ExpCmplx`].
-    pub f_mod_bsgs: BSGSPolynomial<P>,
+    /// Base polynomial actually evaluated on the ciphertext, each constant one plaintext `P`.
+    pub f_mod_base: EvalModBase<P>,
     /// BSGS-encoded inverse `f⁻¹` post-composition (the arcsine for the
     /// trigonometric families), present when `f_mod_inv_degree` is `Some`.
     pub f_mod_inv_bsgs: Option<BSGSPolynomial<P>>,
-    /// Host-side base polynomial that `f_mod_bsgs` encodes.
+    /// Host-side base polynomial that `f_mod_base` evaluates.
     pub f_mod_poly: EvalModPoly<F>,
     /// Host-side inverse `f⁻¹` post-composition polynomial that `f_mod_inv_bsgs`
     /// encodes, when present.
@@ -939,6 +1030,18 @@ where
             );
             Polynomial::new_with_parity(Basis::Chebyshev, coeffs, Parity::Even)
         }
+        // The program is an even polynomial of degree 32 in `x`, which its interpolation at that degree recovers.
+        EvalModType::CompactCos => {
+            let table = compact_table::<F>()?;
+            let base = Polynomial::chebyshev_interpolate_with_cos(
+                lit.f_mod_degree,
+                -F::one(),
+                F::one(),
+                |x| compact_cosine::evaluate(compact_cosine::program(), &table, x),
+                F::ckks_cos,
+            )?;
+            Polynomial::new_with_parity(Basis::Chebyshev, base.coeffs, Parity::Even)
+        }
         EvalModType::ExpCmplx => unreachable!(),
     };
     match lit.eval_mod_type {
@@ -946,7 +1049,7 @@ where
         // The phase-shifted cosine is not even, so keep all coefficients.
         EvalModType::CosCheby => f_mod_poly.parity = Parity::Full,
         EvalModType::CosHK => {}
-        EvalModType::CosHKEven => {
+        EvalModType::CosHKEven | EvalModType::CompactCos => {
             for coeff in f_mod_poly.coeffs.iter_mut().skip(1).step_by(2) {
                 *coeff = F::zero();
             }
@@ -954,12 +1057,24 @@ where
         EvalModType::ExpCmplx => unreachable!(),
     }
 
-    for c in f_mod_poly.coeffs.iter_mut() {
-        *c = *c * s;
-    }
-
     let polynomial = &mut |values: &[F]| encode(values, EvalModConstant::Polynomial);
-    let f_mod_bsgs = encode_bsgs_with(&f_mod_poly, lit.split_strategy, lit.folds_even_base(), polynomial)?;
+    // The compact fit carries the scaling of the range extension.
+    let f_mod_base = if lit.eval_mod_type == EvalModType::CompactCos {
+        EvalModBase::Factored {
+            program: compact_cosine::program().clone(),
+            constants: polynomial(&compact_table::<F>()?)?,
+        }
+    } else {
+        for c in f_mod_poly.coeffs.iter_mut() {
+            *c = *c * s;
+        }
+        EvalModBase::Bsgs(encode_bsgs_with(
+            &f_mod_poly,
+            lit.split_strategy,
+            lit.folds_even_base(),
+            polynomial,
+        )?)
+    };
     let f_mod_inv_bsgs = f_mod_inv_poly_opt
         .as_ref()
         .map(|p| encode_bsgs_with(p, lit.split_strategy, false, polynomial))
@@ -983,7 +1098,7 @@ where
         plan: lit,
         range_extension_consts,
         f_mod_input_offset,
-        f_mod_bsgs,
+        f_mod_base,
         f_mod_inv_bsgs,
         f_mod_poly: EvalModPoly::Real(f_mod_poly),
         f_mod_inv_poly: f_mod_inv_poly_opt,
@@ -1029,7 +1144,7 @@ where
         plan: lit,
         range_extension_consts: None,
         f_mod_input_offset: None,
-        f_mod_bsgs: exp_bsgs,
+        f_mod_base: EvalModBase::Bsgs(exp_bsgs),
         f_mod_inv_bsgs: None,
         f_mod_poly: EvalModPoly::Complex(exp_poly),
         f_mod_inv_poly: None,
@@ -1046,7 +1161,12 @@ impl<F, P> EvalMod<F, P> {
     /// the chosen [`SplitStrategy`] — so this is exact for `MinMult` as well as
     /// `MinDepth` (a `MinMult` split can cost one extra level).
     pub fn eval_depth(&self) -> usize {
-        let base = self.f_mod_bsgs.eval_depth();
+        let base = match &self.f_mod_base {
+            EvalModBase::Bsgs(bsgs) => bsgs.eval_depth(),
+            EvalModBase::Factored { program, .. } => {
+                compact_cosine::cost(program, self.plan.f_mod_log_delta, self.plan.coeffs_meta.log_delta()).1
+            }
+        };
         let inv = self.f_mod_inv_bsgs.as_ref().map_or(0, |p| p.eval_depth());
         base + self.plan.f_mod_log_interval_reduction + inv
     }
@@ -1063,7 +1183,10 @@ impl<F, P> EvalMod<F, P> {
         let coeff = ckks_log_delta(&self.plan.coeffs_meta.meta);
         let log_delta = self.plan.f_mod_log_delta;
         let power = self.plan.power_step_log_delta();
-        let base = self.f_mod_bsgs.consumed_bits_with_power_steps(power, log_delta, coeff);
+        let base = match &self.f_mod_base {
+            EvalModBase::Bsgs(bsgs) => bsgs.consumed_bits_with_power_steps(power, log_delta, coeff),
+            EvalModBase::Factored { program, .. } => compact_cosine::cost(program, log_delta, coeff).0,
+        };
         let range_ext = self.plan.f_mod_log_interval_reduction * power;
         let inv = self.f_mod_inv_bsgs.as_ref().map_or(0, |p| p.consumed_bits(log_delta, coeff));
         base + range_ext + inv
@@ -1080,15 +1203,15 @@ impl<F, P> EvalMod<F, P> {
             .ckks_powf(1.0 / (1u64 << self.plan.f_mod_log_interval_reduction) as f64)
     }
 
-    /// The constants of every group, in the order of [`Self::map_plaintexts`]: the range extension, the input offset and
-    /// each baby step of the base polynomial, then of the inverse.
+    /// The constants of every group, in the order of [`Self::map_plaintexts`]: the range extension, the input offset,
+    /// those of the base polynomial, then each baby step of the inverse.
     pub(crate) fn constants(&self) -> impl Iterator<Item = &[P]> {
-        let polynomials = [Some(&self.f_mod_bsgs), self.f_mod_inv_bsgs.as_ref()].into_iter().flatten();
         self.range_extension_consts
             .as_deref()
             .into_iter()
             .chain(self.f_mod_input_offset.as_ref().map(std::slice::from_ref))
-            .chain(polynomials.flat_map(|p| p.baby_steps()).map(Vec::as_slice))
+            .chain(self.f_mod_base.constants())
+            .chain(self.f_mod_inv_bsgs.iter().flat_map(|p| p.baby_steps()).map(Vec::as_slice))
     }
 
     /// Maps every encoded plaintext field from storage `P` to storage `Q`,
@@ -1102,7 +1225,7 @@ impl<F, P> EvalMod<F, P> {
             plan,
             range_extension_consts,
             f_mod_input_offset,
-            f_mod_bsgs,
+            f_mod_base,
             f_mod_inv_bsgs,
             f_mod_poly,
             f_mod_inv_poly,
@@ -1111,7 +1234,7 @@ impl<F, P> EvalMod<F, P> {
             plan,
             range_extension_consts: range_extension_consts.map(|consts| consts.iter().map(&mut f).collect()),
             f_mod_input_offset: f_mod_input_offset.as_ref().map(&mut f),
-            f_mod_bsgs: f_mod_bsgs.map_baby_steps_ref(&mut f),
+            f_mod_base: f_mod_base.map_plaintexts(&mut f),
             f_mod_inv_bsgs: f_mod_inv_bsgs.as_ref().map(|p| p.map_baby_steps_ref(&mut f)),
             f_mod_poly,
             f_mod_inv_poly,

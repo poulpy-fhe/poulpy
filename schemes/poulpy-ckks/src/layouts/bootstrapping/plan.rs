@@ -321,6 +321,10 @@ impl BootstrappingPlan {
                     eval_mod.f_mod_interval
                 )));
             }
+            // The bypass subtracts `K·x`, which the gain of the compact cosine's transform would offset.
+            if eval_mod.eval_mod_type == EvalModType::CompactCos {
+                return Err(invalid("EvalRound+ takes no CompactCos EvalMod".to_string()));
+            }
         }
         Ok(Self {
             pipeline,

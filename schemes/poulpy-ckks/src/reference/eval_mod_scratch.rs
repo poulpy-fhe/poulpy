@@ -10,10 +10,10 @@ use poulpy_hal::layouts::{Backend, Module, Ring};
 use crate::{
     CKKSCtBounds, CKKSInfos,
     api::{
-        CKKSAddOps, CKKSCopyOps, CKKSMulAddOps, CKKSMulOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSRoundOps, CKKSSubOps,
-        PolynomialInputTransform,
+        CKKSAddOps, CKKSCopyOps, CKKSFactoredPolynomialEvaluationOps, CKKSMulAddOps, CKKSMulOps, CKKSPolynomialEvaluationOps,
+        CKKSPow2Ops, CKKSRoundOps, CKKSSubOps, PolynomialInputTransform,
     },
-    layouts::eval_mod::EvalMod,
+    layouts::eval_mod::{EvalMod, EvalModBase},
     power_basis::populated_powers,
 };
 use crate::{SlotLayout, SlotsKind};
@@ -82,7 +82,8 @@ where
         + GLWEBytesOf<BE>
         + CKKSRoundOps<BE, Rg>
         + CKKSMulAddOps<BE, Rg>
-        + CKKSPolynomialEvaluationOps<BE, Rg>,
+        + CKKSPolynomialEvaluationOps<BE, Rg>
+        + CKKSFactoredPolynomialEvaluationOps<BE, Rg>,
     R: CKKSCtBounds,
     C: CKKSCtBounds,
     P: CKKSCtBounds + BSGSMeta + IntPolyInfos,
@@ -120,12 +121,14 @@ where
     // Scratch holds the powers of the base polynomial, the input when its allocation is too narrow, and a working
     // ciphertext for the optional inverse composition; another input transform carves its input and powers in
     // `ckks_eval_poly`, whose query counts them.
-    let base = &params.f_mod_bsgs;
-    let identity = base.input_transform() == PolynomialInputTransform::Identity;
-    let powers = if identity {
-        populated_powers(base.degree(), base.log_split(), base.parity(), base.basis())
-    } else {
-        0
+    let bsgs = match &params.f_mod_base {
+        EvalModBase::Bsgs(bsgs) => Some(bsgs),
+        EvalModBase::Factored { .. } => None,
+    };
+    let identity = bsgs.is_some_and(|base| base.input_transform() == PolynomialInputTransform::Identity);
+    let powers = match bsgs {
+        Some(base) if identity => populated_powers(base.degree(), base.log_split(), base.parity(), base.basis()),
+        _ => 0,
     };
     // A replicated input that drops bits to the plan scale is rounded into a carved copy.
     let input_copy = ct.log_budget() + params.plan.f_mod_log_delta > ct.max_k().as_usize()
@@ -135,7 +138,11 @@ where
     let coeffs_max = |of: fn(&P) -> usize| {
         let poly_max =
             |poly: &crate::polynomial::BSGSPolynomial<P>| poly.baby_steps().iter().flatten().map(of).max().unwrap_or(0);
-        poly_max(base).max(params.f_mod_inv_bsgs.as_ref().map_or(0, poly_max))
+        let base_max = match &params.f_mod_base {
+            EvalModBase::Bsgs(base) => poly_max(base),
+            EvalModBase::Factored { constants, .. } => constants.iter().map(of).max().unwrap_or(0),
+        };
+        base_max.max(params.f_mod_inv_bsgs.as_ref().map_or(0, poly_max))
     };
     let (pt_n_max, pt_size_max) = (coeffs_max(|c| c.n().as_usize()).max(1), coeffs_max(|c| c.size()));
     let fused_baby = crate::oep::derived::polynomial_evaluation::eval_baby_linear_combination_tmp_bytes(
@@ -150,7 +157,10 @@ where
     // masked products, squares its last step or rounds between scales.
     let replicated = match ct.slot_layout() {
         SlotLayout::Replicated(_) => {
-            let coeffs = &base.baby_step(0)[0];
+            let coeffs = match &params.f_mod_base {
+                EvalModBase::Bsgs(base) => &base.baby_step(0)[0],
+                EvalModBase::Factored { constants, .. } => &constants[0],
+            };
             let masked_products = module
                 .ckks_mul_add_pt_tmp_bytes(&work, &work, coeffs)
                 .max(module.ckks_mul_pt_tmp_bytes(&work, &work, coeffs));
@@ -194,10 +204,12 @@ where
         max_size: work.max_size.max(ct.max_size()),
         ..work
     };
-    let base_poly = if identity {
-        module.ckks_eval_poly_from_power_basis_tmp_bytes(res, &first_power, base, tsk)
-    } else {
-        module.ckks_eval_poly_tmp_bytes(res, &work, base, tsk)
+    let base_poly = match &params.f_mod_base {
+        EvalModBase::Bsgs(base) if identity => module.ckks_eval_poly_from_power_basis_tmp_bytes(res, &first_power, base, tsk),
+        EvalModBase::Bsgs(base) => module.ckks_eval_poly_tmp_bytes(res, &work, base, tsk),
+        EvalModBase::Factored { program, constants } => program.bind(vec![constants.as_slice()]).map_or(0, |encoded| {
+            module.ckks_eval_poly_factored_tmp_bytes(res, &[&first_power], &encoded, tsk)
+        }),
     };
     let inverse = params
         .f_mod_inv_bsgs

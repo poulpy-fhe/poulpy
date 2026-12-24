@@ -1,0 +1,201 @@
+//! The base polynomial of [`EvalModType::CompactCos`](crate::layouts::EvalModType::CompactCos): a fixed even fit of
+//! degree 32 over the wraps `|I| ≤ 16` of a 13-bit message ratio, followed by three angle doublings.
+//!
+//! With `z = x² − c₀`, `t = z²` and `q = t²`, four monic quartics `F_j = q + a_j·t + b_j·z + c_j` share the three
+//! powers and the base is `(F₀·F₁ + k₀)·(F₂·F₃ + k₁) + r`: six ciphertext products at depth five, where a baby-step
+//! giant-step evaluation of the same degree takes nine. The transform feeding EvalMod scales its input by [`GAIN`] on
+//! top of `1/16`, which makes the base monic. The fit folds in the arcsine of the message, so the doublings return
+//! `m/2^13` rather than its sine.
+
+use std::sync::OnceLock;
+
+use anyhow::Result;
+use poulpy_core::layouts::{Factor, FactorStep, FactorUpdate, FactoredPolynomial};
+
+use crate::numerics::CKKSFloat;
+
+/// Gain of the transform feeding EvalMod on top of `1/16`.
+pub(crate) const GAIN: f64 = 0.940893757297062;
+/// Scale of the constants.
+pub(crate) const COEFF_LOG_DELTA: usize = 44;
+/// Integer bits of the constants, the sign included.
+pub(crate) const COEFF_LOG_BUDGET: usize = 8;
+/// Ciphertext products of the program.
+pub(crate) const PRODUCTS: usize = 6;
+
+/// `−c₀`, then `(a_j, b_j, c_j)` of `F₀` and `F₁`, `k₀`, those of `F₂` and `F₃`, `k₁` and `r`.
+const TABLE: [f64; 16] = [
+    -0.7420413414758605,
+    2.8394393168438348,
+    -24.189614060669076,
+    32.02257582265036,
+    1.168548930102482,
+    2.1798771954930074,
+    2.169964771049068,
+    -75.49852072641939,
+    4.2987992927409815,
+    -1.482380947619276,
+    -0.22889367301349536,
+    1.503413936373349,
+    2.0306692978326173,
+    0.5172138739180612,
+    0.0015362252145217018,
+    -0.31483289023955113,
+];
+
+/// The constants at their scale, so that the host polynomial is the one the plaintexts encode.
+pub(crate) fn constants() -> [f64; 16] {
+    let unit = (1u64 << COEFF_LOG_DELTA) as f64;
+    TABLE.map(|c| (c * unit).round() / unit)
+}
+
+/// The program on its one input `x`, reading [`constants`] as its one table.
+pub(crate) fn program() -> &'static FactoredPolynomial {
+    static PROGRAM: OnceLock<FactoredPolynomial> = OnceLock::new();
+    PROGRAM.get_or_init(|| build().expect("the compact cosine program is well formed"))
+}
+
+fn build() -> Result<FactoredPolynomial> {
+    use Factor::{Product, Square, WeightedSum};
+    use FactorUpdate::{Add, AddPlaintext};
+    // Values 1, 2 and 3 are z, t and q; the quartic at `i` reads a, b and c at i, i + 1 and i + 2.
+    let quartic = |i: usize| {
+        FactorStep::new(
+            WeightedSum {
+                table: 0,
+                values: vec![1, 2],
+                coefficients: vec![i + 1, i],
+                constant: Some(i + 2),
+            },
+            [Add(3)],
+        )
+    };
+    FactoredPolynomial::new(
+        1,
+        vec![TABLE.len()],
+        vec![
+            FactorStep::new(Square(0), [AddPlaintext((0, 0))]),
+            FactorStep::new(Square(1), []),
+            FactorStep::new(Square(2), []),
+            quartic(1),
+            quartic(4),
+            FactorStep::new(Product(4, 5), [AddPlaintext((0, 7))]),
+            quartic(8),
+            quartic(11),
+            FactorStep::new(Product(7, 8), [AddPlaintext((0, 14))]),
+            FactorStep::new(Product(6, 9), [AddPlaintext((0, 15))]),
+        ],
+    )
+}
+
+/// The program of one input on a scalar, its constants read from `table`.
+pub(crate) fn evaluate<F: CKKSFloat>(program: &FactoredPolynomial, table: &[F], x: F) -> F {
+    let mut values = vec![x];
+    for step in program.steps() {
+        let mut value = match &step.factor {
+            Factor::Value(a) | Factor::PrepareRight(a) => values[*a],
+            Factor::Zero(_) => F::zero(),
+            Factor::Square(a) => values[*a] * values[*a],
+            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => values[*a] * values[*b],
+            Factor::WeightedSum {
+                values: terms,
+                coefficients,
+                constant,
+                ..
+            } => {
+                let sum = terms
+                    .iter()
+                    .zip(coefficients)
+                    .fold(F::zero(), |sum, (&v, &c)| sum + values[v] * table[c]);
+                constant.map_or(sum, |c| sum + table[c])
+            }
+        };
+        for update in &step.updates {
+            value = match *update {
+                FactorUpdate::Add(a) => value + values[a],
+                FactorUpdate::Sub(a) => value - values[a],
+                FactorUpdate::AddPlaintext((_, c)) => value + table[c],
+                FactorUpdate::MulAddPlaintext(a, (_, c)) => value + values[a] * table[c],
+                FactorUpdate::MulPow2(bits) => value * (F::one() + F::one()).ckks_powi(bits as i32),
+            };
+        }
+        values.push(value);
+    }
+    *values.last().expect("the program has a step")
+}
+
+/// Bits the output of a program of one input spends and its depth, each ciphertext product rescaled by `log_delta` and
+/// each product by a constant by `coeff_log_delta`.
+pub(crate) fn cost(program: &FactoredPolynomial, log_delta: usize, coeff_log_delta: usize) -> (usize, usize) {
+    let mut values = vec![(0usize, 0usize)];
+    let join = |a: (usize, usize), b: (usize, usize)| (a.0.max(b.0), a.1.max(b.1));
+    for step in program.steps() {
+        let mut value = match &step.factor {
+            Factor::Value(a) | Factor::Zero(a) | Factor::PrepareRight(a) => values[*a],
+            Factor::Square(a) => (values[*a].0 + log_delta, values[*a].1 + 1),
+            Factor::Product(a, b) | Factor::PreparedProduct(a, b) => {
+                let (spent, depth) = join(values[*a], values[*b]);
+                (spent + log_delta, depth + 1)
+            }
+            Factor::WeightedSum { values: terms, .. } => {
+                let (spent, depth) = terms.iter().map(|&v| values[v]).fold((0, 0), join);
+                (spent + coeff_log_delta, depth + 1)
+            }
+        };
+        for update in &step.updates {
+            value = match *update {
+                FactorUpdate::Add(a) | FactorUpdate::Sub(a) => join(value, values[a]),
+                FactorUpdate::MulAddPlaintext(a, _) => join(value, (values[a].0 + coeff_log_delta, values[a].1 + 1)),
+                FactorUpdate::AddPlaintext(_) | FactorUpdate::MulPow2(_) => value,
+            };
+        }
+        values.push(value);
+    }
+    *values.last().expect("the program has a step")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The base and its three doublings decode every message of every wrap within `2^-22` of it.
+    #[test]
+    fn decodes_every_wrap() -> Result<()> {
+        let (program, table) = (program(), constants());
+        let ratio = 8192.0;
+        let s = std::f64::consts::TAU.recip().powf(0.125);
+        let unit = (1u64 << COEFF_LOG_DELTA) as f64;
+        let mut worst = 0.0f64;
+        for wrap in -16..=16 {
+            for i in -64..=64 {
+                let m = f64::from(i) / 64.0;
+                let x = GAIN * (f64::from(wrap) + m / ratio) / 16.0 - GAIN / 64.0;
+                let mut y = evaluate(program, &table, x);
+                for j in 0..3 {
+                    y = 2.0 * y * y - (s.powi(2 << j) * unit).round() / unit;
+                }
+                worst = worst.max((y * ratio - m).abs());
+            }
+        }
+        assert!(worst < 2f64.powi(-22), "worst error {worst:e}");
+        Ok(())
+    }
+
+    #[test]
+    fn six_products_at_depth_five() {
+        let program = program();
+        let products = program
+            .steps()
+            .iter()
+            .filter(|s| matches!(s.factor, Factor::Square(_) | Factor::Product(..)))
+            .count();
+        assert_eq!(products, PRODUCTS);
+        assert_eq!(cost(program, 58, COEFF_LOG_DELTA), (5 * 58, 5));
+    }
+
+    #[test]
+    fn constants_fit_their_budget() {
+        let bound = (1u64 << (COEFF_LOG_BUDGET - 1)) as f64;
+        assert!(constants().iter().all(|c| c.abs() < bound));
+    }
+}
