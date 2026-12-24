@@ -185,7 +185,7 @@ fn normalize_kernel(
     dft_step: u32,
     // The first columns, which read `a`.
     a_cols: u32,
-    // The power `X` is mapped to once the digits are formed.
+    // The power `X` is mapped to once the digits are formed, or the inverse of the one the source is mapped by.
     automorphism: u32,
     res_base: u32,
     res_stride: u32,
@@ -267,6 +267,8 @@ fn normalize_kernel(
     #[comptime] rotated: bool,
     // The output is written through the automorphism, over the standard ring.
     #[comptime] permuted: bool,
+    // The residues, with `a` in the first column, are mapped before `a` is added, over the standard ring.
+    #[comptime] mapped: bool,
     // The launch hands over the carry of its rounding.
     #[comptime] carry: bool,
     // The launch hands over the sum it rounds, which it reads from residues.
@@ -290,6 +292,14 @@ fn normalize_kernel(
             let power = (i * automorphism) & (2u32 * n - 1u32);
             to = power & (n - 1u32);
             negate = power >= n;
+        }
+        // Where the coefficient of the source mapped onto `i` is read, negated when `i * automorphism` wraps past `n`.
+        let mut from = i;
+        let mut opposite = false;
+        if comptime!(mapped) {
+            let power = (i * automorphism) & (2u32 * n - 1u32);
+            from = power & (n - 1u32);
+            opposite = power >= n;
         }
         // Every value is two's complement in unsigned registers, with the
         // arithmetic shifts and sign extensions written out: the runtimes do
@@ -532,9 +542,23 @@ fn normalize_kernel(
                                 y_lo = value_j.0;
                                 y_hi = value_j.1;
                             } else {
-                                let value = crt_at(dft, block, i, n, c);
+                                let value = crt_at(dft, block, from, n, c);
                                 x_lo = value.0;
                                 x_hi = value.1;
+                            }
+                            if comptime!(mapped) {
+                                if left < a_size && col == 0u32 {
+                                    let sum = add_word(x_lo, x_hi, a[(a_base + left * a_stride + from) as usize]);
+                                    x_lo = sum.0;
+                                    x_hi = sum.1;
+                                }
+                                if opposite {
+                                    x_hi = 0u64 - x_hi;
+                                    if x_lo != 0u64 {
+                                        x_hi -= 1u64;
+                                    }
+                                    x_lo = 0u64 - x_lo;
+                                }
                             }
                             if left < a_size && col < a_cols {
                                 let row = a_base + left * a_stride;
@@ -853,10 +877,12 @@ fn normalize_kernel(
 enum Source<'a, RT: GpuRuntime> {
     /// `i64` or `i128` limbs.
     Limbs(&'a Column),
-    /// The output of an inverse transform, plus the first limbs of an `i64` column.
+    /// The output of an inverse transform, plus the first limbs of an `i64` column, which the first `cols` columns
+    /// of a launch add, each its own.
     Residues {
         dft: &'a DftColumn,
         addend: Option<&'a Column>,
+        cols: usize,
         tables: RingTables<'a, RT>,
     },
     /// The sum of constant products over `size` limbs.
@@ -879,8 +905,29 @@ struct Batch {
     res_step: u32,
     a_step: u32,
     dft_step: u32,
-    /// The power, below twice the degree, that the automorphism of the standard ring applied to the output maps `X` to.
-    automorphism: Option<u32>,
+    /// The automorphism of the standard ring the launch applies.
+    automorphism: Option<Twist>,
+}
+
+/// An automorphism of the standard ring by its power of `X`, below twice the degree.
+#[derive(Clone, Copy)]
+enum Twist {
+    /// Applied to the output.
+    Output(u32),
+    /// Applied to the residues, with the addend in the first column, before the addend joins them: the inverse power.
+    Source(u32),
+}
+
+/// What [`normalize_residues_columns`] adds to the residues of its columns.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+pub(crate) enum Addend {
+    /// A column, to the first one.
+    First(Column),
+    /// The column of its rank, to each.
+    Every(Columns),
+    /// `sigma_p(x_0 + a_0) + a_0` for the first column, `sigma_p(x_i) + a_i` for the others, `p` odd, over the standard
+    /// ring. Without `a`, `sigma_p(x_i)`.
+    Mapped(Option<Columns>, i64),
 }
 
 impl Batch {
@@ -949,6 +996,7 @@ pub(crate) fn normalize<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: 
 
 /// [`normalize`] of every column of `a` into the same column of `res`, in one launch, at radices up to
 /// [`KERNEL_RADIX`].
+#[cfg(feature = "enable-ckks")]
 pub(crate) fn normalize_columns<RT: GpuRuntime>(
     res: &Columns,
     res_base2k: usize,
@@ -1185,7 +1233,12 @@ pub(crate) fn normalize_residues<RT: GpuRuntime>(
         res_base2k,
         res_k,
         offset,
-        Source::Residues { dft, addend, tables },
+        Source::Residues {
+            dft,
+            addend,
+            cols: 1,
+            tables,
+        },
         a_base2k,
         taken,
         Batch::ONE,
@@ -1193,8 +1246,9 @@ pub(crate) fn normalize_residues<RT: GpuRuntime>(
 }
 
 /// [`normalize_residues`] of the columns `dft`, `dft_step` words apart, each into the column of `res` of its rank, in
-/// one launch, `addend` being that of the first alone. With `automorphism`, an odd power over the standard ring, the
-/// columns written are the images of the normalized ones under `X -> X^automorphism`, and `res` overlaps no source.
+/// one launch, with what `addend` joins to them over the limbs both have. With `automorphism`, an odd power over the
+/// standard ring, the columns written are the images of the normalized ones under `X -> X^automorphism`, and `res`
+/// overlaps no source. Neither does it overlap an [`Addend::Mapped`], which is not permuted.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
     tables: RingTables<'_, RT>,
@@ -1204,38 +1258,73 @@ pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
     offset: i64,
     dft: &DftColumn,
     dft_step: u32,
-    addend: Option<&Column>,
+    addend: Option<&Addend>,
     a_base2k: usize,
     automorphism: Option<i64>,
 ) {
     assert!(res.first.n == dft.n, "normalization between different degrees");
-    assert!(
-        automorphism.is_none_or(|p| p & 1 == 1 && !tables.invariant()),
-        "a permuted normalization takes an odd power over the standard ring"
-    );
-    if let Some(addend) = addend {
+    let power = |p: i64| {
+        assert!(
+            p & 1 == 1 && !tables.invariant(),
+            "a mapped normalization takes an odd power over the standard ring"
+        );
+        p.rem_euclid(2 * dft.n as i64) as u32
+    };
+    let mut twist = automorphism.map(|p| Twist::Output(power(p)));
+    let (first, cols, a_step) = match addend {
+        None => (None, 0, 0),
+        Some(Addend::First(column)) => (Some(column), 1, 0),
+        Some(Addend::Every(columns)) => (Some(&columns.first), columns.count, columns.step),
+        Some(Addend::Mapped(columns, p)) => {
+            assert!(twist.is_none(), "a normalization applies one automorphism");
+            twist = Some(Twist::Source(inverse_power(power(*p), 2 * dft.n as u32)));
+            match columns {
+                Some(columns) => (Some(&columns.first), columns.count, columns.step),
+                None => (None, 0, 0),
+            }
+        }
+    };
+    if let Some(addend) = first {
         assert!(
             addend.n == dft.n && addend.words == 1,
             "the addend is an `i64` column of the same degree"
+        );
+        assert!(
+            !matches!(twist, Some(Twist::Source(_))) || !addend.binding.overlaps(&res.first.binding),
+            "a mapped source overlaps its destination"
         );
     }
     let batch = Batch {
         cols: res.count,
         res_step: res.step,
-        a_step: 0,
+        a_step,
         dft_step,
-        automorphism: automorphism.map(|p| p.rem_euclid(2 * dft.n as i64) as u32),
+        automorphism: twist,
     };
     launch::<RT>(
         &res.first,
         res_base2k,
         res_k,
         offset,
-        Source::Residues { dft, addend, tables },
+        Source::Residues {
+            dft,
+            addend: first,
+            cols,
+            tables,
+        },
         a_base2k,
         None,
         batch,
     );
+}
+
+/// The inverse of the odd `p` modulo `order`, a power of two: each step of Newton's iteration doubles the bits.
+fn inverse_power(p: u32, order: u32) -> u32 {
+    let mut inverse = p;
+    for _ in 0..4 {
+        inverse = inverse.wrapping_mul(2u32.wrapping_sub(p.wrapping_mul(inverse)));
+    }
+    inverse & (order - 1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1301,12 +1390,19 @@ fn launch<RT: GpuRuntime>(
         Source::Products { terms, .. } => terms,
         _ => &[],
     };
-    let (a, a_size, dft, basis, invariant, source_size) = match source {
-        Source::Limbs(a) => (a, a.size, None, a.binding.clone(), false, a.size),
-        Source::Products { size, .. } => (res, size, None, res.binding.clone(), false, size),
-        Source::Residues { dft, addend, tables } => (
+    // `a_cols` counts the columns that read `a`: all of them for limbs.
+    let (a, a_size, a_cols, dft, basis, invariant, source_size) = match source {
+        Source::Limbs(a) => (a, a.size, batch.cols, None, a.binding.clone(), false, a.size),
+        Source::Products { size, .. } => (res, size, batch.cols, None, res.binding.clone(), false, size),
+        Source::Residues {
+            dft,
+            addend,
+            cols,
+            tables,
+        } => (
             addend.unwrap_or(res),
             addend.map_or(0, |addend| addend.size.min(dft.size)),
+            cols.min(batch.cols),
             Some(dft),
             // The kernel reads the basis change where it pairs each coefficient with its reflection alone.
             tables.basis_or(res.n, &dft.binding),
@@ -1347,11 +1443,9 @@ fn launch<RT: GpuRuntime>(
             let limbs = |term: &ConstTerm| term.a.first.size.min(a_size + term.b.size);
             terms.iter().map(|term| 8 * batch.cols * b_n * limbs(term)).sum()
         }
-        Some(dft) => batch.cols * dft.size * 16 + a_size * 8,
+        Some(dft) => batch.cols * dft.size * 16 + a_cols * a_size * 8,
         None => batch.cols * a_size * 8 * a.words as usize,
     };
-    // Every column of a limb source, and of residues the one that has the addend.
-    let a_cols = if dft.is_some() { 1 } else { batch.cols };
     // `invariant` holds for residues only, where the kernel pairs each coefficient with its reflection.
     let units = if invariant { res.n / 2 + 1 } else { res.n };
     let threads = units * batch.cols;
@@ -1434,7 +1528,10 @@ fn launch<RT: GpuRuntime>(
                 batch.a_step,
                 batch.dft_step,
                 a_cols as u32,
-                batch.automorphism.unwrap_or(1),
+                match batch.automorphism {
+                    Some(Twist::Output(power) | Twist::Source(power)) => power,
+                    None => 1,
+                },
                 res.base,
                 res.stride,
                 res.size as u32,
@@ -1495,7 +1592,7 @@ fn launch<RT: GpuRuntime>(
                 limbs_below.top_bits,
                 limbs_below.pad,
             ];
-            [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, rotated, batch.automorphism.is_some(), carry.is_some(), sum.is_some(), passes > 1]
+            [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, rotated, matches!(batch.automorphism, Some(Twist::Output(_))), matches!(batch.automorphism, Some(Twist::Source(_))), carry.is_some(), sum.is_some(), passes > 1]
         )
     };
     if passes == 1 {

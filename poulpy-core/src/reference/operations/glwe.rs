@@ -500,38 +500,42 @@ where
                     }
                 }
             }
-            if !has_constants {
-                self.vec_znx_idft_normalize_all(
-                    &mut res.data,
-                    base2k,
-                    res_k,
-                    0,
-                    &mut acc.to_backend_mut(),
-                    base2k,
-                    None,
-                    &mut scratch.borrow(),
-                );
-            } else {
-                for col in 0..cols {
-                    let mut scratch = scratch.borrow();
-                    if has_others {
-                        let (mut sum, mut rest) = scratch.borrow().take_vec_znx_big_scratch(n, 1, acc_size);
-                        self.vec_znx_idft_apply(&mut sum.to_backend_mut(), 0, &acc.to_backend_ref(), col, &mut rest);
-                        self.vec_znx_big_add_assign(&mut big.to_backend_mut(), col, &sum.to_backend_ref(), 0);
-                    }
-                    self.vec_znx_big_normalize(
+            for col in 0..cols {
+                if !has_constants {
+                    let mut acc = acc.to_backend_mut();
+                    self.vec_znx_idft_normalize(
                         &mut res.data,
                         base2k,
                         res_k,
                         0,
                         col,
-                        &big.to_backend_ref(),
-                        base2k,
+                        &mut acc,
                         col,
+                        base2k,
                         None,
-                        &mut scratch,
+                        None,
+                        &mut scratch.borrow(),
                     );
+                    continue;
                 }
+                let mut scratch = scratch.borrow();
+                if has_others {
+                    let (mut sum, mut rest) = scratch.borrow().take_vec_znx_big_scratch(n, 1, acc_size);
+                    self.vec_znx_idft_apply(&mut sum.to_backend_mut(), 0, &acc.to_backend_ref(), col, &mut rest);
+                    self.vec_znx_big_add_assign(&mut big.to_backend_mut(), col, &sum.to_backend_ref(), 0);
+                }
+                self.vec_znx_big_normalize(
+                    &mut res.data,
+                    base2k,
+                    res_k,
+                    0,
+                    col,
+                    &big.to_backend_ref(),
+                    base2k,
+                    col,
+                    None,
+                    &mut scratch,
+                );
             }
         }
         res.set_canonical(true);
@@ -1135,7 +1139,9 @@ where
         self.gglwe_product_dft_reference(&mut res_dft, &a_dft_ref, &tsk.0, 1, &mut scratch_2);
         let (mut res_big, mut scratch_3) = scratch_2.take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        self.vec_znx_idft_apply_all(&mut res_big, &res_dft_ref, &mut scratch_3.borrow());
+        for i in 0..cols {
+            self.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, &mut scratch_3.borrow());
+        }
 
         if a_base2k == key_base2k {
             for i in 0..cols {
@@ -1162,15 +1168,23 @@ where
         }
 
         res.set_canonical(true);
-        self.vec_znx_big_normalize_all(
-            &mut res.to_backend_mut().data,
-            res_base2k,
-            res_k,
-            0,
-            &res_big.to_backend_ref(),
-            key_base2k,
-            &mut scratch_3.borrow(),
-        );
+        for i in 0..(res.rank() + 1).into() {
+            let res_big_ref = res_big.to_backend_ref();
+            let mut scratch_iter = scratch_3.borrow();
+            let mut res_backend = res.to_backend_mut();
+            self.vec_znx_big_normalize(
+                &mut res_backend.data,
+                res_base2k,
+                res_k,
+                0,
+                i,
+                &res_big_ref,
+                key_base2k,
+                i,
+                None,
+                &mut scratch_iter,
+            );
+        }
     }
 
     fn glwe_tensor_square_apply_reference<R, A>(&self, cnv_offset: usize, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)

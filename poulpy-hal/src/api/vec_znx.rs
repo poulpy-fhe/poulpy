@@ -670,21 +670,6 @@ pub trait VecZnxAutomorphism<B: Backend, Rg: Ring = Standard> {
         a: &VecZnxBackendRef<'_, B, Rg>,
         a_col: usize,
     );
-
-    /// Writes the image of every column of `a` under `X -> X^k` into the same column of `res`.
-    ///
-    /// ```text
-    /// op         vec_znx_automorphism_all(k, res, a)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition res[c,j] = sigma_k(a[c,j]) in R_N for every 0 <= c < res.cols()
-    /// domain     res, a: dense VecZnx of degree N with the same column count; k odd
-    /// ensures    each limb of each column of res is the image of that of a under X -> X^k; limbs of res past a.size() are zero
-    /// fallback   vec_znx_automorphism on each column
-    /// override   allowed
-    /// test       test_all_columns_derived
-    /// ```
-    fn vec_znx_automorphism_all(&self, k: i64, res: &mut VecZnxBackendMut<'_, B, Rg>, a: &VecZnxBackendRef<'_, B, Rg>);
 }
 
 /// Scratch requirement of the in-place automorphism.

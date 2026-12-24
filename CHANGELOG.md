@@ -32,7 +32,6 @@
 - **Breaking, behaviour:** `vec_znx_add_noise` and `vec_znx_big_add_noise` use the same `noise_limbs` rule. `Noise::binomial_in_last_limb` places the whole centered binomial draw in the last live limb when its padded magnitude is bounded by `2^61`. Larger bounds use balanced digits. The random draws are unchanged. The limbs of fresh encryptions can change.
 - The carry suite uses `HalVecZnxBigImpl` to test the fallback query independently.
 - HAL sampling tests compare draws with a reference backend. Each backend checks its draws against the oracle's PRNG through `poulpy_cpu_oracle::oracle_prng_test_suite!`.
-- `vec_znx_automorphism_all`, `vec_znx_big_normalize_all`, `vec_znx_idft_apply_all` and `vec_znx_idft_normalize_all` run the operation on every column of vectors of one column count. The first is a method of `VecZnxAutomorphism`, the others of `VecZnxBigNormalize`, `VecZnxIdftApply` and `VecZnxIdftNormalize`. Each is a provided method of the backend trait that runs the columns one by one (`oep::vec_znx_automorphism_all_derived` and its siblings), checked by `test_suite::derived::test_all_columns_derived`.
 
 ### CPU backends
 
@@ -227,7 +226,8 @@
 - A launch of giant-step products reads up to eight baby steps, in place of six.
 - Over the standard ring, a hoisted baby rotation is applied by the launch that normalizes its key switch.
 - The gadget operands of a batch of giant steps, and of the sources of `gglwe_products_from_dft`, share their launches when the digits are whole limbs.
-- Every column of a ciphertext shares its launches in the automorphism, the inverse transform, the normalization of big vectors and of residues, the gadget products and the giant steps of a linear transformation.
+- The gadget product with its inverse transform and normalization, the prepared plaintext sums and the relinearization normalize every column of a ciphertext in one launch.
+- Over the standard ring, `glwe_automorphism_add` and `glwe_automorphism_add_assign` read the key switch through the automorphism and add the operand in the launch that normalizes the result.
 
 ### `poulpy-bench`
 
@@ -285,7 +285,8 @@
 - `glwe_keyswitch_dft_sum` takes equal nonempty input and prepared-key lists with a shared logical layout within each list. It overwrites the destination with the first `glwe_keyswitch_dft` and adds the rest as `glwe_keyswitch_dft_add`. `glwe_keyswitch_dft_sum_add` adds every term to the existing accumulator. Both check layouts, coverage and scratch before any write. The family query is independent of the term count. For different backing capacities take the largest input query. Size the accumulator and choose the radix for all contributions before normalization.
 - `GGLWEProductDigitsStridedImpl` gains default methods `gglwe_products_batch_size`, `gglwe_products_sum_tmp_bytes` and `gglwe_products_sum`. The last applies `gglwe_product_fused` to each pair by default. Wrapping overrides can reserve private scratch alongside `gglwe_products_sum_tmp_bytes_derived` and pass the remainder to `gglwe_products_sum_derived`.
 - `impl_gglwe_product_digits_strided_reference!($ring, without_fused)` lets a backend override `gglwe_product_fused` and its query. The parity suite adds `test_gglwe_product_fused_parity`, `test_gglwe_products_sum_parity` and `test_glwe_keyswitch_dft_sum_parity`. These cover overwrite and accumulation, short scratch, mismatched layouts, partial products and multiple batches. The public sum runs one and three terms across the layout sweep and 33 at one eligible layout.
-- Automorphisms, key switches, external products, conversions, plaintext sums and linear transformations call the every-column operations of `poulpy-hal` in place of a loop over the columns.
+- `glwe_keyswitch` from another radix or under a key with a row offset, and `glwe_keyswitch_assign`, end in the step hook `gglwe_product_idft_normalize`, as `glwe_keyswitch` at the radix of the key does. The lazy giant steps of a linear transformation end in `vec_znx_idft_normalize`. None of them holds a big accumulator, and their scratch queries shrink by it.
+- **Breaking:** the free function `reference::keyswitching::glwe::glwe_keyswitch_assign_reference` takes a `Module<BE>` whose backend implements `GGLWEProductDigitsStridedImpl`.
 - Add `GLWEMulSparsePlain` (`glwe_mul_sparse_plain`, `glwe_mul_sparse_plain_tmp_bytes`), the product of a ciphertext by a sparse integer polynomial given by its exponents and coefficients, summed exactly and normalized once. `GLWERotateImpl` provides it as the rotations of the ciphertext followed by `glwe_mul_plain_sum`. The parity suite adds `test_glwe_mul_sparse_plain_parity`.
 - `GGLWEProductDigitsStridedImpl` gains two provided step hooks, each with its query. `gglwe_product_idft_normalize_automorphism` writes the image of a normalized gadget product under `X -> X^p`, and serves the hoisted baby rotations. `gglwe_gadget_operands_from_dft` lays out the gadget operands of several sources, and serves the giant steps of a batch whose keys share a layout.
 - **Behaviour:** the lazy giant steps of a linear transformation hold the gadget operands of a batch of `glwe_giant_step_batch` steps at once. Backends with a batch above 1 take more scratch.

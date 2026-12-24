@@ -98,7 +98,7 @@ The fallback tree normalizes the leaves before rotating and adding ciphertext no
 
 ### 4.4. Finalization.
 
-The [finalization helpers](../../poulpy-core/src/reference/linear_transformation/lazy.rs) inverse-transform the completed per-rotation DFT accumulator and normalize each column at the destination precision with the remaining signed shift.
+`vec_znx_idft_normalize` inverse-transforms each column of the completed per-rotation DFT accumulator and normalizes it at the destination precision with the remaining signed shift.
 For plaintext products at zero convolution offset, `cnv_offset_to_limb_offset` returns `(0, -base2k)`, leaving a whole-limb shift for normalization.
 The lazy tree inverse-transforms and normalizes each root column in one call.
 Both fallback routes normalize the final ciphertext sum.

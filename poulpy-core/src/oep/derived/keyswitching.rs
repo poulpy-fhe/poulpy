@@ -435,7 +435,10 @@ mod gglwe_product {
             None,
             &mut rest,
         );
-        module.vec_znx_automorphism_all(p, res, &vec_znx_backend_ref_from_mut::<BE, Rg>(&normalized));
+        let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(&normalized);
+        for col in 0..res.cols() {
+            module.vec_znx_automorphism(p, res, col, &normalized, col);
+        }
     }
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] on the items in order,

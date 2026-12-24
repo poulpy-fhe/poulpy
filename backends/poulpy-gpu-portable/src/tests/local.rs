@@ -19,9 +19,10 @@ use poulpy_hal::{
         VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
-        Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchOwned,
-        Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
-        VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView, rounding_remainder_size,
+        Backend, ConjugateInvariant, DataView, DataViewMut, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness,
+        ScratchOwned, Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView,
+        rounding_remainder_size,
     },
     sampling::Noise,
     source::PrivateSeed,
@@ -508,7 +509,7 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                 let body = vec_znx_backend_ref::<Gpu, Standard>(&bodies[i]);
                 let mut have = vector::<Standard>(n, 2, normalize_size, &mut seed);
                 let tracer = Tracer::start(false);
-                crate::hal_impl::idft_normalize_all_after_inverse(
+                crate::hal_impl::idft_normalize_columns_after_inverse(
                     &module,
                     &mut vec_znx_backend_mut::<Gpu, Standard>(&mut have),
                     52,
@@ -516,7 +517,7 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                     0,
                     res_dft,
                     52,
-                    Some((&body, 0)),
+                    crate::hal_impl::column_ref(&body, 0).map(crate::znx::Addend::First),
                     None,
                 );
                 assert_eq!(tracer.finish().0.launches.len(), 1, "one normalization of both columns");
@@ -2652,7 +2653,7 @@ fn product_automorphism_matches_the_default_body() {
                 };
                 let ((want, one), (have, permutes)) = (run(true), run(false));
                 assert!(have == want, "n {n}, k {res_k}, p {p}");
-                assert_eq!((one, permutes), (1, if fused { 0 } else { 1 }), "n {n}, k {res_k}, p {p}");
+                assert_eq!((one, permutes), (2, if fused { 0 } else { 2 }), "n {n}, k {res_k}, p {p}");
             }
         }
     }
@@ -2775,43 +2776,153 @@ fn gadget_operands_of_many_sources_match_one_at_a_time() {
     }
 }
 
-/// The operations on every column launch the kernels of one column, whatever the columns.
+/// The additions of an automorphism and the relinearization against their references, on both sides of every gate:
+/// degrees whose product runs the first launch of its inverse transform and one whose does not, both rings, operands
+/// that need a normalization first, rank 2 and an operand at another radix. One launch then normalizes both columns.
+#[cfg(feature = "enable-core")]
 #[test]
-fn every_column_takes_the_launches_of_one() {
-    use poulpy_hal::api::VecZnxAutomorphism;
+fn accumulating_key_switches_normalize_once() {
+    use poulpy_core::{
+        GLWEAutomorphism, GLWEAutomorphismKeyPreparedFactory, GLWEFill, GLWETensorKeyPreparedFactory, GLWETensoring,
+        layouts::{
+            GGLWEToBackendMut, GLWE, GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout, GLWETensorAlloc,
+            GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos, SetGaloisElement,
+            prepared::GLWEAutomorphismKeyPreparedToBackendRef,
+        },
+        reference::automorphism::GLWEAutomorphismReference,
+    };
 
     use crate::runtime::{Label, Tracer};
-    let (n, size) = (1 << 13, 3);
-    let module = Module::<Gpu>::new(n as u64);
-    let mut seed = 0xc01_u64;
-    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 10);
-    let mut labels = |cols: usize| -> Vec<Vec<Label>> {
-        let a = vector::<Standard>(n, cols, size, &mut seed);
-        let mut res = vector::<Standard>(n, cols, size, &mut seed);
-        let mut dft = transformed::<Standard>(&module, n, cols, size, &mut seed);
-        let mut big = module.vec_znx_big_alloc::<Standard>(n, cols, size);
-        let (a, k) = (vec_znx_backend_ref::<Gpu, Standard>(&a), size * 50);
-        let mut res = vec_znx_backend_mut::<Gpu, Standard>(&mut res);
+    fn case<R: Ring>(n: usize, rank: usize, a_base2k: usize, k_digit: usize, canonical: bool)
+    where
+        Module<Gpu>: GLWEAutomorphism<Gpu, R>
+            + GLWEAutomorphismReference<Gpu, R>
+            + GLWEAutomorphismKeyPreparedFactory<Gpu, R>
+            + GLWEFill<Gpu, R>
+            + GLWETensoring<Gpu, R>
+            + GLWETensoringReference<Gpu, R>
+            + GLWETensorKeyPreparedFactory<Gpu, R>,
+    {
+        let module = Module::<Gpu>::new(n as u64);
+        let mut source = module.source([9u8; 32]);
+        let mut seed = 0x5eed_u64 + (n + 7 * rank + 31 * k_digit) as u64;
+        let base2k = 50;
+        let glwe = |base2k: usize, k: usize| GLWELayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            k: k.into(),
+            rank: rank.into(),
+        };
+        let (a_infos, res_infos) = (glwe(a_base2k, 149), glwe(base2k, 143));
+        let poisoned = |bytes: usize| ScratchOwned::<Gpu> {
+            data: Gpu::from_host_bytes(&vec![0xA5; bytes]),
+            _phantom: std::marker::PhantomData,
+        };
+        let state = |res: &GLWE<_, i64, R>| {
+            (
+                Gpu::to_host_bytes(DataView::data(res.data())),
+                res.is_canonical(),
+                res.noise(),
+            )
+        };
+        let what = format!("n {n}, rank {rank}, radix {a_base2k}, digits of {k_digit}, canonical {canonical}");
+        let head = crate::hal_impl::product_runs_inverse_head::<super::Runtime>(n, rank + 1);
+        let mapped = head && R::CYCLOTOMIC_ORDER_FACTOR == 2;
+        // The launches of `body` that normalize residues or big values.
         let traced = |body: &mut dyn FnMut()| {
             let tracer = Tracer::start(false);
             body();
-            tracer.finish().0.launches.iter().map(|&(label, _)| label).collect()
+            let launches = tracer.finish().0.launches;
+            let rounds = |label: &Label| matches!(label.name(), "normalize.residues" | "normalize.big");
+            launches.iter().filter(|(label, _)| rounds(label)).count()
         };
-        vec![
-            traced(&mut || module.vec_znx_automorphism_all(5, &mut res, &a)),
-            traced(&mut || module.vec_znx_idft_apply_all(&mut big.to_backend_mut(), &dft.to_backend_ref(), &mut scratch.arena())),
-            traced(&mut || module.vec_znx_big_normalize_all(&mut res, 50, k, 0, &big.to_backend_ref(), 50, &mut scratch.arena())),
-            traced(&mut || {
-                let mut dft = dft.to_backend_mut();
-                module.vec_znx_idft_normalize_all(&mut res, 50, k, 0, &mut dft, 50, Some((&a, 0)), &mut scratch.arena())
-            }),
-        ]
-    };
-    let one = labels(1);
-    assert!(one.iter().all(|launches| !launches.is_empty()));
-    for cols in [2usize, 3] {
-        assert_eq!(labels(cols), one, "{cols} columns");
+        let dnum = 150usize.div_ceil(k_digit);
+        for p in [-1i64, 5, 2 * n as i64 - 3] {
+            let layout = GLWEAutomorphismKeyLayout {
+                n: n.into(),
+                base2k: base2k.into(),
+                dnum: dnum.into(),
+                k_digit: k_digit.into(),
+                k_aux: k_digit.into(),
+                rank: rank.into(),
+            };
+            let mut key = module.glwe_automorphism_key_alloc_from_infos::<_, R>(&layout);
+            key.set_p(p);
+            fill_key::<R>(&mut GGLWEToBackendMut::<Gpu, R>::to_backend_mut(&mut key), &mut seed);
+            let mut prepared = module.glwe_automorphism_key_prepared_alloc_from_infos(&layout);
+            let mut scratch = poisoned(module.glwe_automorphism_key_prepare_tmp_bytes(&layout));
+            module.glwe_automorphism_key_prepare(&mut prepared, &key, &mut scratch.arena());
+            let prepared = prepared.to_backend_ref();
+
+            let mut a = module.glwe_alloc_from_infos::<_, R>(&a_infos);
+            module.glwe_fill_from_source(&mut a, &mut source);
+            a.set_canonical(canonical);
+            let mut res = [(); 2].map(|_| module.glwe_alloc_from_infos::<_, R>(&res_infos));
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&res_infos, &a_infos, &layout));
+            let [want, have] = &mut res;
+            module.glwe_automorphism_add_reference(want, &a, &prepared, &mut scratch.arena());
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&res_infos, &a_infos, &layout));
+            let rounded = traced(&mut || module.glwe_automorphism_add(have, &a, &prepared, &mut scratch.arena()));
+            assert!(state(want) == state(have), "add: {what}, p {p}");
+            assert_eq!(rounded == 1, mapped, "add: {what}, p {p}, {rounded}");
+
+            let mut res = [(); 2].map(|_| {
+                let mut res = module.glwe_alloc_from_infos::<_, R>(&a_infos);
+                module.glwe_fill_from_source(&mut res, &mut module.source([3u8; 32]));
+                res.set_canonical(canonical);
+                res
+            });
+            let [want, have] = &mut res;
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
+            module.glwe_automorphism_add_assign_reference(want, &prepared, &mut scratch.arena());
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
+            let rounded = traced(&mut || module.glwe_automorphism_add_assign(have, &prepared, &mut scratch.arena()));
+            assert!(state(want) == state(have), "add_assign: {what}, p {p}");
+            assert_eq!(rounded == 1, mapped, "add_assign: {what}, p {p}, {rounded}");
+        }
+
+        let layout = GLWETensorKeyLayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            dnum: dnum.into(),
+            k_digit: k_digit.into(),
+            k_aux: k_digit.into(),
+            rank: rank.into(),
+        };
+        let mut key = module.glwe_tensor_key_alloc_from_infos::<_, R>(&layout);
+        fill_key::<R>(&mut GGLWEToBackendMut::<Gpu, R>::to_backend_mut(&mut key), &mut seed);
+        let mut prepared = module.glwe_tensor_key_prepared_alloc_from_infos(&layout);
+        let mut scratch = poisoned(module.glwe_tensor_key_prepare_tmp_bytes(&layout));
+        module.glwe_tensor_key_prepare(&mut prepared, &key, &mut scratch.arena());
+        let mut a = module.glwe_tensor_alloc_from_infos::<_, R>(&a_infos);
+        module.glwe_fill_from_source(&mut a, &mut source);
+        let mut res = [(); 2].map(|_| module.glwe_alloc_from_infos::<_, R>(&res_infos));
+        let [want, have] = &mut res;
+        let mut scratch = poisoned(module.glwe_tensor_relinearize_tmp_bytes(&res_infos, &a_infos, &layout));
+        module.glwe_tensor_relinearize_reference(want, &a, &prepared, &mut scratch.arena());
+        let mut scratch = poisoned(module.glwe_tensor_relinearize_tmp_bytes(&res_infos, &a_infos, &layout));
+        let rounded = traced(&mut || module.glwe_tensor_relinearize(have, &a, &prepared, &mut scratch.arena()));
+        assert!(state(want) == state(have), "relinearize: {what}");
+        let one = head && a_base2k == base2k;
+        assert_eq!(rounded == 1, one, "relinearize: {what}, {rounded}");
     }
+    for k_digit in [50, 100, 30] {
+        for canonical in [true, false] {
+            case::<Standard>(1 << 13, 1, 50, k_digit, canonical);
+            case::<ConjugateInvariant>(1 << 13, 1, 50, k_digit, canonical);
+        }
+        case::<Standard>(1 << 9, 1, 50, k_digit, true);
+        case::<Standard>(1 << 13, 2, 50, k_digit, true);
+        case::<Standard>(1 << 13, 1, 45, k_digit, true);
+    }
+}
+
+/// Random digits in every row of `key`.
+#[cfg(feature = "enable-core")]
+fn fill_key<R: Ring>(key: &mut poulpy_core::layouts::GGLWEBackendMut<'_, Gpu, R>, seed: &mut u64) {
+    let shape = key.data().shape();
+    let count = shape.n() * shape.rows() * shape.cols_in() * shape.cols_out() * shape.size();
+    poulpy_hal::layouts::CopyFromHost::copy_from_host(DataViewMut::data_mut(key.data_mut()), &coefficients(count, seed));
 }
 
 /// The batched giant steps of a linear transformation (`cnv.scale_many` on
