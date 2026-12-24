@@ -11,6 +11,14 @@ on:
         description: Run additional NEON HAL, core and CKKS tests under QEMU on x86
         type: boolean
         default: false
+      run_intel_macos:
+        description: Run the AVX smoke tests on Intel macOS
+        type: boolean
+        default: false
+      run_apple_quad:
+        description: Run the Quad smoke tests on Apple Silicon
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -412,13 +420,10 @@ jobs:
         timeout-minutes: 14
         run: bash .github/scripts/test-backend.sh test avx '${{ steps.avx.outputs.mode }}'
 
+  # The macOS jobs are manual: GitHub often has no runner for them, and a job cancelled for that fails the whole run.
   intel_macos_avx:
-    name: Intel macOS AVX smoke
-    needs: changes
-    if: >-
-      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-ckks') ||
-      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-cpu-portable') ||
-      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-cpu-avx')
+    name: Intel macOS AVX smoke (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_intel_macos
     runs-on: macos-15-intel
     timeout-minutes: 15
 
@@ -479,12 +484,8 @@ jobs:
           --features "$SMOKE_FEATURES"
 
   macos_arm_quad:
-    name: Apple Silicon Quad smoke
-    needs: changes
-    if: >-
-      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-ckks') ||
-      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-cpu-portable') ||
-      contains(fromJSON(needs.changes.outputs.crates), 'poulpy-cpu-arm')
+    name: Apple Silicon Quad smoke (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_apple_quad
     runs-on: macos-latest
     timeout-minutes: 15
 
@@ -890,37 +891,28 @@ jobs:
       - neon_hal
       - miri
     if: always()
-    permissions:
-      actions: read
 
     steps:
       - name: Check CI jobs
         env:
-          GH_TOKEN: ${{ github.token }}
           RESULTS: ${{ toJSON(needs) }}
           # Pull requests skip the jobs their changes cannot affect; other events run every job.
           ALLOWED: ${{ github.event_name == 'pull_request' && 'success skipped' || 'success' }}
           NEON_QEMU: ${{ github.event_name == 'workflow_dispatch' && inputs.run_neon_qemu }}
+          INTEL_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_intel_macos }}
+          APPLE_QUAD: ${{ github.event_name == 'workflow_dispatch' && inputs.run_apple_quad }}
         run: |
-          failed=$(jq -r --arg allowed "$ALLOWED" --arg qemu "$NEON_QEMU" '
+          failed=$(jq -r --arg allowed "$ALLOWED" --arg qemu "$NEON_QEMU" --arg intel "$INTEL_MACOS" --arg quad "$APPLE_QUAD" '
             to_entries[]
             | (if .key == "changes" then "success"
                elif .key == "neon_hal" then (if $qemu == "true" then "success" else "skipped" end)
+               elif .key == "intel_macos_avx" then (if $intel == "true" then "success" else "skipped" end)
+               elif .key == "macos_arm_quad" then (if $quad == "true" then "success" else "skipped" end)
                else $allowed end | split(" ")) as $ok
             | select(.value.result as $result | $ok | index($result) == null)
             | "\(.key) finished with: \(.value.result)"' <<< "$RESULTS")
-          # GitHub cancels a job that gets no Apple Silicon runner in about 15 minutes, whatever its timeout-minutes.
-          # Such a job has runner 0; one that started and then failed or timed out still fails here.
-          if [[ "$failed" =~ ^macos_arm_quad\ finished\ with:\ [a-z]+$ ]]; then
-            runner=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "Apple Silicon Quad smoke") | .runner_id')
-            if [[ "$runner" == 0 ]]; then
-              echo "::warning::Apple Silicon Quad smoke did not run: GitHub had no runner for it."
-              exit 0
-            fi
-          fi
           if [ -n "$failed" ]; then
             echo "$failed"
             exit 1
           fi
-          echo "All required CI jobs passed, including NEON QEMU when requested."
+          echo "All required CI jobs passed, including the manual ones when requested."
