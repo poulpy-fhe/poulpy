@@ -2,40 +2,41 @@
 //! reference bodies for the rest.
 
 use poulpy_bin_fhe::{
-    api::{BlindRotationExecute, BlindRotationModSwitch, CircuitBootstrappingExecute},
+    api::{BlindRotationModSwitch, CircuitBootstrappingExecute},
     bdd_arithmetic::{BDDKeyHelper, BDDKeyInfos, FheUint, FheUintPrepared, GetGGSWBitMut, UnsignedInteger},
     blind_rotation::{BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, LookupTable},
     circuit_bootstrapping::CircuitBootstrappingKeyInfos,
     oep::{BlindRotationExecuteImpl, FheUintPrepareImpl},
     reference::{
         bdd::FheUintPrepareReference,
-        blind_rotation::{BlindRotationExecuteReference, assert_blind_rotation_execute},
-        circuit_bootstrapping::circuit_bootstrapping_execute_rotated_reference,
+        blind_rotation::{BlindRotationExecuteReference, assert_blind_rotation_execute, blind_rotation_mod_switch_reference},
     },
 };
 use poulpy_core::{
-    GGSWExpandRows, GLWECopy, GLWEKeyswitch, GLWEPack, GLWERotate, GLWETrace, LWEFromGLWE, ScratchArenaTakeGGSW,
-    ScratchArenaTakeGLWE, ScratchArenaTakeLWE,
+    GLWECopy, GLWEKeyswitch, GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE,
     api::GGSWPreparedFactory,
     layouts::{
-        Base2K, GGSWInfos, GGSWPreparedViewMut, GGSWToBackendMut, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef,
-        LWEInfos, LWEToBackendRef, prepared::GGLWEPreparedToBackendRef,
+        Base2K, GGSWInfos, GGSWPreparedViewMut, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEAlloc, LWEInfos,
+        LWELayout, LWEToBackendRef, Rank, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
-    api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxCopy, VecZnxDftBytesOf, VecZnxRotate},
+    api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxDftBytesOf, VecZnxRotate},
     execution::{worker_count, worker_scratch_bytes},
-    layouts::{Backend, Module, ScratchArena, Standard, VecZnxBackendMut, VecZnxToBackendRef, VmpPMatToBackendRef},
+    layouts::{Backend, HostBytesBackend, Module, ScratchArena, Standard, VecZnxBackendMut, VmpPMatToBackendRef, ZnxViewMut},
 };
 
 use crate::{
     NTT4x30Gpu,
+    circuit_bootstrap::{
+        Batch, batched, expand_rows, expand_rows_tmp_bytes, rotated_rows, trace_rows, trace_rows_tmp_bytes, traced_layout,
+    },
     hal_impl::{
         all_blocks, all_dft_blocks, column_mut, columns_mut, dft_column_mut, idft_columns, idft_normalize_columns_after_inverse,
         pmat, zero_columns,
     },
     module::handle,
-    ntt4x30::{Pmat, Powers, block_product, forward},
+    ntt4x30::{DftColumn, Pmat, Powers, block_product, forward},
     runtime::{GpuBuf, GpuRuntime},
     znx::{Addend, KERNEL_RADIX},
 };
@@ -180,8 +181,8 @@ fn rotate_by_blocks<RT: GpuRuntime>(
     }
 }
 
-/// Bits of an integer whose blind rotations share their launches: those of the 32-bit integers of the binary-FHE
-/// parameters. The scratch of a preparation holds as many accumulators, whatever the integer.
+/// Bits of an integer whose bootstrappings share their launches: those of the 32-bit integers of the binary-FHE
+/// parameters. The scratch of a preparation holds the ciphertexts of as many, whatever the integer.
 const PREPARED_BITS: usize = 32;
 
 /// The layout of the output of the blind rotations of a preparation.
@@ -200,15 +201,10 @@ where
         + BlindRotationExecuteReference<CGGI, BE<RT>>
         + BlindRotationModSwitch<BE<RT>>
         + CircuitBootstrappingExecute<CGGI, BE<RT>>
-        + BlindRotationExecute<CGGI, BE<RT>>
         + GGSWPreparedFactory<BE<RT>>
         + LWEFromGLWE<BE<RT>>
         + GLWEKeyswitch<BE<RT>>
-        + GLWETrace<BE<RT>>
-        + GLWEPack<BE<RT>>
-        + GGSWExpandRows<BE<RT>>
-        + GLWERotate<BE<RT>>
-        + GLWECopy<BE<RT>>,
+        + GLWETrace<BE<RT>>,
 {
     fn fhe_uint_prepare_tmp_bytes<R, A, B>(
         module: &Module<Self>,
@@ -239,15 +235,20 @@ where
         K: BDDKeyHelper<Self::OwnedBuf, CGGI, Self> + BDDKeyInfos,
     {
         let (cbt, _, _) = key.get_cbt_key();
-        if fused(cbt.block_size(), 1, cbt.blind_rotation_key().base2k()) {
-            prepare_by_rotations(module, threads, res, bits, bit_start, bit_count, key, scratch)
+        if prepared(cbt.block_size(), 1, res, cbt) {
+            prepare_batches(module, threads, res, bits, bit_start, bit_count, key, scratch)
         } else {
             module.fhe_uint_prepare_custom_multi_thread_reference(threads, res, bits, bit_start, bit_count, key, scratch)
         }
     }
 }
 
-/// Scratch bytes of [`prepare_by_rotations`] where [`fused`] takes the key, of the reference elsewhere.
+/// Whether [`prepare_batches`] takes the keys: a rotation that [`fused`] takes, and steps that [`batched`] takes.
+fn prepared<R: GGSWInfos, B: CircuitBootstrappingKeyInfos>(block_size: usize, extension_factor: usize, res: &R, cbt: &B) -> bool {
+    fused(block_size, extension_factor, cbt.brk_infos().base2k()) && batched(cbt, res)
+}
+
+/// Scratch bytes of [`prepare_batches`] where [`prepared`] takes the keys, of the reference elsewhere.
 fn prepare_tmp_bytes<RT: GpuRuntime, R, A, B>(
     module: &Module<BE<RT>>,
     block_size: usize,
@@ -263,29 +264,85 @@ where
     Module<BE<RT>>: FheUintPrepareReference<CGGI, BE<RT>>,
 {
     let reference = module.fhe_uint_prepare_tmp_bytes_reference(block_size, extension_factor, res_infos, bits_infos, bdd_infos);
-    let brk = bdd_infos.cbt_infos().brk_infos();
-    if !fused(block_size, extension_factor, brk.base2k()) {
+    let cbt = bdd_infos.cbt_infos();
+    if !prepared(block_size, extension_factor, res_infos, &cbt) {
         return reference;
     }
-    let mut lwe = bits_infos.lwe_layout();
-    lwe.n = brk.n_lwe();
-    let rotated = rotated_layout(&brk);
-    let aligned = BE::<RT>::scratch_aligned;
-    let vector = |n, cols, size| aligned(BE::<RT>::vec_znx_bytes_of(n, cols, size));
-    let cols = rotated.rank().as_usize() + 1;
-    let (n, size) = (module.n(), rotated.size());
-    let lwes = PREPARED_BITS * (vector(1, 1, lwe.size()) + vector(lwe.n().as_usize(), 1, lwe.size()));
-    let rotation = rotate_by_blocks_tmp_bytes(module, PREPARED_BITS, size, &brk);
-    // The reference holds the scratch of an extraction and of a bootstrap beside its temporaries.
-    let bits = vector(n, PREPARED_BITS * cols, size) + rotation.max(vector(n, cols, size) + reference);
-    worker_scratch_bytes::<BE<RT>>(bits.max(lwes + reference))
+    let brk = cbt.brk_infos();
+    let (n, res, rotated) = (module.n(), res_infos.ggsw_layout(), rotated_layout(&brk));
+    let vector = |cols, size| BE::<RT>::scratch_aligned(BE::<RT>::vec_znx_bytes_of(n, cols, size));
+    let (rows, traced) = (PREPARED_BITS * res.dnum().as_usize(), traced_layout(&rotated, &cbt));
+    let accumulators = vector(PREPARED_BITS * (rotated.rank().as_usize() + 1), rotated.size());
+    let steps = (accumulators + rotate_by_blocks_tmp_bytes(module, PREPARED_BITS, rotated.size(), &brk))
+        .max(trace_rows_tmp_bytes(module, rows, &traced, &cbt))
+        .max(expand_rows_tmp_bytes(module, PREPARED_BITS, &res, &cbt));
+    // The reference holds the scratch of an extraction.
+    let switched = vector(2, bits_infos.size()) + reference;
+    worker_scratch_bytes::<BE<RT>>(switched.max(vector(1, Batch::blocks(rows, &traced)) + steps))
 }
 
-/// `fhe_uint_prepare_custom_multi_thread_reference` where [`fused`] takes the key: the launches of
-/// [`rotate_by_blocks`] rotate [`PREPARED_BITS`] bits at once, and the other steps run bit after bit. The launches run
-/// on one stream, so every thread count gives the serial form.
+/// The bits from `start` of the integer `bits` at the modulus of the rotation by `lut`, `count` of them: the values
+/// [`switched`] gives for the LWE ciphertexts of `get_bit_lwe`, of layout `lwe_infos`. One switch to the key of the LWE
+/// ciphertexts serves every bit, and the host, which rotates by the mask, reads its output once and extracts from it.
 #[allow(clippy::too_many_arguments)]
-fn prepare_by_rotations<RT: GpuRuntime, K, T: UnsignedInteger>(
+fn switched_bits<RT: GpuRuntime, K, T: UnsignedInteger>(
+    module: &Module<BE<RT>>,
+    lut: &LookupTable<GpuBuf<RT>, i64>,
+    bits: &FheUint<GpuBuf<RT>, T, i64>,
+    start: usize,
+    count: usize,
+    key: &K,
+    lwe_infos: &LWELayout,
+    scratch: &mut ScratchArena<'_, BE<RT>>,
+) -> Vec<Vec<i64>>
+where
+    K: BDDKeyHelper<GpuBuf<RT>, CGGI, BE<RT>>,
+    Module<BE<RT>>: LWEFromGLWE<BE<RT>> + GLWEKeyswitch<BE<RT>>,
+{
+    let (n, size, n_lwe) = (module.n(), lwe_infos.size(), lwe_infos.n().as_usize());
+    let (_, ks_glwe, ks_lwe) = key.get_cbt_key();
+    let ks_glwe = ks_glwe.map(GGLWEPreparedToBackendRef::to_backend_ref);
+    let ks_lwe = GGLWEPreparedToBackendRef::to_backend_ref(ks_lwe);
+    let (mut source, mut scratch) = scratch.borrow().take_glwe_scratch::<_, Standard>(&GLWELayout {
+        n: bits.n(),
+        base2k: lwe_infos.base2k(),
+        k: lwe_infos.k(),
+        rank: Rank(1),
+    });
+    bits.switch_to_lwe_key(module, &mut source, ks_glwe.as_ref(), &ks_lwe, &mut scratch);
+    let mut words = vec![0i64; 2 * n * size];
+    let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
+    let view = GLWEToBackendRef::<BE<RT>>::to_backend_ref(&source);
+    BE::<RT>::copy_view_to_host(&BE::<RT>::region_ref(view.data().data(), 0, bytes.len()), bytes);
+
+    let host = Module::<HostBytesBackend>::new(n as u64);
+    let mut lwe = host.lwe_alloc_from_infos::<_, Standard>(lwe_infos);
+    (start..start + count)
+        .map(|bit| {
+            let index = FheUint::<GpuBuf<RT>, T, i64>::bit_lwe_index(module, bit);
+            // Coefficient `i` of limb `limb` of column `col` times `X^-index`.
+            let word = |limb: usize, col: usize, i: usize| {
+                let at = i + index;
+                let word = words[(2 * limb + col) * n + (at & (n - 1))];
+                if at < n { word } else { word.wrapping_neg() }
+            };
+            for (limb, body) in lwe.body_mut().raw_mut()[..size].iter_mut().enumerate() {
+                *body = word(limb, 0, 0);
+            }
+            for (at, mask) in lwe.mask_mut().raw_mut()[..size * n_lwe].iter_mut().enumerate() {
+                *mask = word(at / n_lwe, 1, at % n_lwe);
+            }
+            let mut switched = vec![0i64; n_lwe + 1];
+            blind_rotation_mod_switch_reference(&host, 2 * lut.domain_size(), lut.rotation_direction(), &mut switched, &lwe);
+            switched
+        })
+        .collect()
+}
+
+/// `fhe_uint_prepare_custom_multi_thread_reference` where [`prepared`] takes the keys: every step runs on
+/// [`PREPARED_BITS`] bits at once. The launches run on one stream, so every thread count gives the serial form.
+#[allow(clippy::too_many_arguments)]
+fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
     module: &Module<BE<RT>>,
     threads: usize,
     res: &mut FheUintPrepared<GpuBuf<RT>, T, BE<RT>>,
@@ -300,18 +357,13 @@ fn prepare_by_rotations<RT: GpuRuntime, K, T: UnsignedInteger>(
         + BlindRotationExecuteReference<CGGI, BE<RT>>
         + BlindRotationModSwitch<BE<RT>>
         + CircuitBootstrappingExecute<CGGI, BE<RT>>
-        + BlindRotationExecute<CGGI, BE<RT>>
         + GGSWPreparedFactory<BE<RT>>
         + LWEFromGLWE<BE<RT>>
         + GLWEKeyswitch<BE<RT>>
-        + GLWETrace<BE<RT>>
-        + GLWEPack<BE<RT>>
-        + GGSWExpandRows<BE<RT>>
-        + GLWERotate<BE<RT>>
-        + GLWECopy<BE<RT>>,
+        + GLWETrace<BE<RT>>,
 {
     let bit_end = bit_start.checked_add(bit_count).expect("FheUint bit range overflow");
-    let (cbt, ks_glwe, ks_lwe) = key.get_cbt_key();
+    let (cbt, _, _) = key.get_cbt_key();
     let brk = cbt.blind_rotation_key();
     assert!(bit_end <= T::BITS as usize);
     // One worker, and none for no bit.
@@ -334,48 +386,30 @@ fn prepare_by_rotations<RT: GpuRuntime, K, T: UnsignedInteger>(
     let rotated_infos = rotated_layout(brk);
     let cols = rotated_infos.rank().as_usize() + 1;
     let (base2k, k) = (rotated_infos.base2k().as_usize(), rotated_infos.k().as_usize());
+    let (dnum, traced) = (ggsw.dnum().as_usize(), traced_layout(&rotated_infos, cbt));
+    // The rotation from a row to the next.
+    let gap = 2 * lut.drift();
     assert_blind_rotation_execute(module, &rotated_infos, &lwe_infos, lut, brk, scratch);
     for start in (bit_start..bit_end).step_by(PREPARED_BITS) {
         let count = PREPARED_BITS.min(bit_end - start);
-        let switched: Vec<Vec<i64>> = {
-            let mut scratch = scratch.borrow();
-            let mut lwes = Vec::with_capacity(count);
-            for _ in 0..count {
-                let (lwe, rest) = scratch.take_lwe_scratch::<_, Standard>(&lwe_infos);
-                lwes.push(lwe);
-                scratch = rest;
-            }
-            let ks_glwe = ks_glwe.map(GGLWEPreparedToBackendRef::to_backend_ref);
-            let ks_lwe = GGLWEPreparedToBackendRef::to_backend_ref(ks_lwe);
-            for (i, lwe) in lwes.iter_mut().enumerate() {
-                bits.get_bit_lwe(module, start + i, lwe, ks_glwe.as_ref(), &ks_lwe, &mut scratch);
-            }
-            // The first read waits for every extraction.
-            lwes.iter().map(|lwe| switched(module, lut, lwe)).collect()
+        let switched = switched_bits(module, lut, bits, start, count, key, &lwe_infos, scratch);
+        let blocks = Batch::blocks(count * dnum, &traced);
+        let (rows, mut scratch) = scratch.borrow().take_vec_znx_scratch::<Standard>(module.n(), 1, blocks);
+        let rows = {
+            let (mut acc, mut scratch) =
+                scratch
+                    .borrow()
+                    .take_vec_znx_scratch::<Standard>(module.n(), count * cols, rotated_infos.size());
+            rotate_by_blocks(module, &mut acc, base2k, k, &switched, lut, brk, &mut scratch);
+            let blocks = column_mut(&rows, 0).expect("the rows hold storage");
+            let acc = columns_mut(&acc).expect("the accumulators hold storage");
+            rotated_rows::<RT>(blocks, traced, count, dnum, gap, &acc, &rotated_infos)
         };
-        let (mut acc, mut scratch) =
-            scratch
-                .borrow()
-                .take_vec_znx_scratch::<Standard>(module.n(), count * cols, rotated_infos.size());
-        rotate_by_blocks(module, &mut acc, base2k, k, &switched, lut, brk, &mut scratch);
-        let (mut rotated, mut scratch) = scratch.take_glwe_scratch::<_, Standard>(&rotated_infos);
-        for i in 0..count {
-            for col in 0..cols {
-                module.vec_znx_copy(rotated.data_mut(), col, &acc.to_backend_ref(), i * cols + col);
-            }
-            rotated.set_canonical(true);
-            let (mut tmp, mut scratch) = scratch.borrow().take_ggsw_scratch::<_, Standard>(&ggsw);
-            circuit_bootstrapping_execute_rotated_reference(
-                module,
-                &mut tmp.to_backend_mut(),
-                &rotated,
-                &plan,
-                cbt,
-                &mut scratch,
-            );
-            let mut bit = GGSWPreparedViewMut::from_inner(res.get_bit(start + i));
-            module.ggsw_prepare(&mut bit, &tmp, &mut scratch);
-        }
+        trace_rows(module, &rows, cbt, &mut scratch);
+        let outputs: Vec<DftColumn> = (start..start + count)
+            .map(|bit| pmat(res.get_bit(bit).data()).expect("a prepared bit holds storage").blocks())
+            .collect();
+        expand_rows(module, &outputs, &ggsw, &rows, cbt, &mut scratch);
     }
 }
 

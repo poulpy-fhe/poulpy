@@ -22,8 +22,8 @@ use poulpy_core::{
     layouts::GLWEAlloc,
     layouts::{
         GGLWEInfos, GGLWELayout, GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWELayout,
-        GLWESecretToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GLWEViewMut, GetAutomorphismKey, LWEInfos,
-        LWESecretToBackendRef, LWEToBackendRef, ModuleCoreAlloc, prepared::GGLWEToGGSWKeyPreparedToBackendRef,
+        GLWESecretToBackendRef, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LWESecretToBackendRef,
+        LWEToBackendRef, ModuleCoreAlloc, prepared::GGLWEToGGSWKeyPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -402,35 +402,34 @@ fn validate_lut_coefficients(to_exponent: bool, res_base2k: usize, dnum_res: usi
     );
 }
 
-/// The layout of the blind rotation's output.
-fn rotated_layout<BRA: BlindRotationAlgo, BE: Backend>(
-    key: &CircuitBootstrappingKeyPrepared<BE::OwnedBuf, BRA, BE>,
-) -> GLWELayout {
-    GLWELayout {
-        n: key.brk.n(),
-        base2k: key.brk.base2k(),
-        k: key.brk.k(),
-        rank: key.brk.rank(),
-    }
-}
-
-/// The circuit bootstrap around its blind rotation: `rotated` writes the output of the rotation, at the precision of the
-/// traces, into the ciphertext it is given.
-fn circuit_bootstrap_prepared<R, M, BRA, BE>(
+fn circuit_bootstrap_prepared<R, L, M, BRA, BE>(
     module: &M,
     res: &mut R,
+    lwe: &L,
     key: &CircuitBootstrappingKeyPrepared<BE::OwnedBuf, BRA, BE>,
     plan: &CircuitBootstrappingPlan<BE::OwnedBuf>,
     scratch: &mut ScratchArena<'_, BE>,
-    rotated: impl FnOnce(&mut GLWEViewMut<'_, BE>, &mut ScratchArena<'_, BE>),
 ) where
     BRA: BlindRotationAlgo,
     BE: Backend<ZnxWord = i64>,
     R: GGSWToBackendMut<BE> + GGSWAtViewRef<BE> + GGSWAtViewMut<BE> + GGSWInfos,
-    M: ModuleLogN + GLWEBytesOf<BE> + GLWETrace<BE> + GLWEPack<BE> + GGSWExpandRows<BE> + GLWERotate<BE> + GLWECopy<BE>,
+    L: LWEToBackendRef<BE> + LWEInfos,
+    M: ModuleLogN
+        + GLWEBytesOf<BE>
+        + BlindRotationExecute<BRA, BE>
+        + GLWETrace<BE>
+        + GLWEPack<BE>
+        + GGSWExpandRows<BE>
+        + GLWERotate<BE>
+        + GLWECopy<BE>,
 {
     let dnum_res = res.dnum().as_usize();
-    let glwe_brk_layout = &rotated_layout(key);
+    let glwe_brk_layout = &GLWELayout {
+        n: key.brk.n(),
+        base2k: key.brk.base2k(),
+        k: key.brk.k(),
+        rank: key.brk.rank(),
+    };
 
     // Every rotation's key shares the layout; read it off the first one.
     let atk_layout = key
@@ -449,7 +448,13 @@ fn circuit_bootstrap_prepared<R, M, BRA, BE>(
     {
         let (mut res_glwe_atk_layout, mut scratch_1) = scratch.borrow().take_glwe_scratch(glwe_atk_layout);
 
-        rotated(&mut res_glwe_atk_layout, &mut scratch_1.borrow());
+        {
+            let (mut res_glwe_brk_layout, mut op_scratch) = scratch_1.borrow().take_glwe_scratch(glwe_brk_layout);
+            key.brk
+                .execute(module, &mut res_glwe_brk_layout, lwe, &plan.lut, &mut op_scratch.borrow());
+
+            module.glwe_copy(&mut res_glwe_atk_layout, &res_glwe_brk_layout, &mut op_scratch);
+        }
 
         let gap = 2 * plan.lut.drift / plan.lut.extension_factor();
 
@@ -655,33 +660,6 @@ pub fn circuit_bootstrapping_execute_prepared_reference<R, L, M, BRA, BE>(
         + GLWERotate<BE>
         + GLWECopy<BE>,
 {
-    assert_execute_prepared(module, res, plan, key, scratch);
-    circuit_bootstrap_prepared(module, res, key, plan, scratch, |atk, scratch| {
-        let (mut brk, mut scratch) = scratch.borrow().take_glwe_scratch(&rotated_layout(key));
-        key.brk.execute(module, &mut brk, lwe, &plan.lut, &mut scratch.borrow());
-        module.glwe_copy(atk, &brk, &mut scratch);
-    });
-}
-
-/// The checks of [`circuit_bootstrapping_execute_prepared_reference`].
-fn assert_execute_prepared<R, M, BRA, BE>(
-    module: &M,
-    res: &R,
-    plan: &CircuitBootstrappingPlan<BE::OwnedBuf>,
-    key: &CircuitBootstrappingKeyPrepared<BE::OwnedBuf, BRA, BE>,
-    scratch: &ScratchArena<'_, BE>,
-) where
-    R: GGSWInfos,
-    BRA: BlindRotationAlgo,
-    BE: Backend<ZnxWord = i64>,
-    M: GLWEBytesOf<BE>
-        + BlindRotationExecute<BRA, BE>
-        + GLWETrace<BE>
-        + GLWEPack<BE>
-        + GGSWExpandRows<BE>
-        + GLWERotate<BE>
-        + GLWECopy<BE>,
-{
     assert_eq!(
         res.ggsw_layout(),
         plan.output_layout,
@@ -690,44 +668,7 @@ fn assert_execute_prepared<R, M, BRA, BE>(
     plan.assert_key_compatible(key);
     let needed = circuit_bootstrapping_execute_prepared_tmp_bytes_reference::<_, _, BRA, BE>(module, &plan.layout(), key);
     assert!(scratch.available() >= needed, "insufficient circuit-bootstrapping scratch");
-}
-
-/// [`circuit_bootstrapping_execute_prepared_reference`] from the output `rotated` of its blind rotation, which an
-/// override that runs several rotations together computes itself. Takes the scratch of the whole.
-///
-/// # Panics
-///
-/// As the whole, and if the layout of `rotated` is not that of a rotation under `key`: its degree, radix, precision and
-/// rank.
-pub fn circuit_bootstrapping_execute_rotated_reference<R, A, M, BRA, BE>(
-    module: &M,
-    res: &mut R,
-    rotated: &A,
-    plan: &CircuitBootstrappingPlan<BE::OwnedBuf>,
-    key: &CircuitBootstrappingKeyPrepared<BE::OwnedBuf, BRA, BE>,
-    scratch: &mut ScratchArena<'_, BE>,
-) where
-    R: GGSWToBackendMut<BE> + GGSWAtViewRef<BE> + GGSWAtViewMut<BE> + GGSWInfos,
-    A: GLWEToBackendRef<BE> + GLWEInfos,
-    BRA: BlindRotationAlgo,
-    BE: Backend<ZnxWord = i64>,
-    M: ModuleLogN
-        + GLWEBytesOf<BE>
-        + BlindRotationExecute<BRA, BE>
-        + GLWETrace<BE>
-        + GLWEPack<BE>
-        + GGSWExpandRows<BE>
-        + GLWERotate<BE>
-        + GLWECopy<BE>,
-{
-    assert_execute_prepared(module, res, plan, key, scratch);
-    assert!(
-        rotated.glwe_layout() == rotated_layout(key),
-        "circuit-bootstrapping rotation layout mismatch"
-    );
-    circuit_bootstrap_prepared(module, res, key, plan, scratch, |atk, scratch| {
-        module.glwe_copy(atk, rotated, scratch)
-    });
+    circuit_bootstrap_prepared(module, res, lwe, key, plan, scratch);
 }
 
 /// Reference bodies of the [`CircuitBootstrappingExecuteImpl`](crate::oep::CircuitBootstrappingExecuteImpl) methods;
