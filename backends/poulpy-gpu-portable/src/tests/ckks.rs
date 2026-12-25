@@ -279,6 +279,82 @@ fn bootstrapping_keys_stay_on_the_device() {
     });
 }
 
+/// Decoding returns the bytes of the portable backend at every slot count, on limbs that need not encode anything, and
+/// once a slot count has its twiddles the slots are computed with no host read, write or synchronization.
+fn decoding_stays_on_the_device<F, R>()
+where
+    F: poulpy_ckks::api::CKKSEncodingScalar,
+    R: Ring + poulpy_ckks::reference::encoding::CKKSSlotEmbedding,
+    Gpu: poulpy_ckks::oep::CKKSEncodingImpl<F, R>,
+    NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F, R>,
+    Module<Gpu>: GLWEFill<Gpu, R>,
+    Module<NTT4x30Portable>: GLWEFill<NTT4x30Portable, R>,
+{
+    use poulpy_ckks::{
+        CKKSLayout, CKKSModuleInfos, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::layouts::Backend;
+
+    // The transform changes its schedule above 2^11 slots.
+    let n = 1 << 14;
+    let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+    let degree_per_slot = n / device.ckks_max_slots::<R>();
+    for log_slots in 0..=device.ckks_max_slots::<R>().ilog2() {
+        let slots = 1usize << log_slots;
+        for (base2k, k, log_delta) in [(19usize, 57usize, 40usize), (52, 104, 45), (52, 104, 90)] {
+            let layout = CKKSLayout {
+                glwe_layout: GLWELayout {
+                    n: (slots * degree_per_slot).into(),
+                    base2k: base2k.into(),
+                    k: k.into(),
+                    rank: 0usize.into(),
+                },
+                meta: GLWEPlaintextMeta {
+                    scale: Scale::Log(log_delta),
+                    ..Default::default()
+                },
+            };
+            let stale = vec![F::nan(); 2 * slots];
+            let pt = fixture_plaintext::<_, R>(&portable, &layout, 29);
+            let mut expected =
+                CKKSEncodingBuffer::<<NTT4x30Portable as Backend>::OwnedBuf, F>::from_host::<NTT4x30Portable>(&stale);
+            NTT4x30Portable::ckks_decode_slots_into(&portable, &pt, &mut expected).unwrap();
+            let expected = expected.to_host::<NTT4x30Portable>();
+
+            let pt = fixture_plaintext::<_, R>(&device, &layout, 29);
+            let mut decoded = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, F>::from_host::<Gpu>(&stale);
+            Gpu::ckks_decode_slots_into(&device, &pt, &mut decoded).unwrap();
+            let tracer = crate::runtime::Tracer::start(false);
+            Gpu::ckks_decode_slots_into(&device, &pt, &mut decoded).unwrap();
+            let (trace, _) = tracer.finish();
+            assert!(!trace.launches.is_empty());
+            assert_eq!(
+                (trace.host.reads, trace.host.writes, trace.host.syncs),
+                (0, 0, 0),
+                "{slots} slots"
+            );
+            assert!(
+                bytemuck::cast_slice::<F, u8>(&decoded.to_host::<Gpu>()) == bytemuck::cast_slice::<F, u8>(&expected),
+                "decoded values differ at {slots} slots, radix {base2k}, scale {log_delta}"
+            );
+        }
+    }
+}
+
+#[test]
+fn f64_decoding_stays_on_the_device() {
+    decoding_stays_on_the_device::<f64, Standard>();
+    decoding_stays_on_the_device::<f64, ConjugateInvariant>();
+}
+
+#[test]
+fn f32_decoding_stays_on_the_device() {
+    decoding_stays_on_the_device::<f32, Standard>();
+    decoding_stays_on_the_device::<f32, ConjugateInvariant>();
+}
+
 /// Both replicated conversions, onto the layout and back, record as a graph and issue no host read, write or
 /// synchronization.
 #[test]

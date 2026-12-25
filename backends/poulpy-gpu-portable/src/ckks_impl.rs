@@ -1,9 +1,10 @@
 //! Registration of the `poulpy-ckks` extension points.
 //!
-//! Every homomorphic family forwards to its reference body. Encoding is
-//! float work whose result must be byte-identical on every backend: it is
-//! staged through the host and computed by the portable implementation, on
-//! the canonical tables. No float kernel runs on the device.
+//! Every homomorphic family forwards to its reference body. The codec is
+//! float work whose result must be byte-identical on every backend. Decoding
+//! to `f32` and `f64` runs on the device ([`crate::ckks_decode`]). Encoding,
+//! and decoding to the other scalars, is staged through the host and computed
+//! by the portable implementation, on the canonical tables.
 
 use poulpy_ckks::{
     CKKSCtBounds, CKKSError, CKKSInfos, CKKSModuleInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
@@ -41,9 +42,14 @@ use poulpy_hal::{
 use crate::{
     NTT4x30Gpu,
     ckks_add_sub::{impl_add_cached_one, impl_sub_cached_one},
+    ckks_decode::{Twiddles, coeffs_to_slots, dequantize, format_of},
+    hal_impl::column_ref,
     module::handle,
     runtime::{GpuMut, GpuRef, GpuRuntime, access},
 };
+
+/// Largest precision the device decodes, that of the 128-bit integers of the host codec.
+const MAX_DEVICE_BITS: usize = 127;
 
 type OneKey = (usize, SlotLayout, usize);
 
@@ -233,20 +239,46 @@ fn transform_assign<RT: GpuRuntime, F: CKKSEncodingScalar>(
     Ok(())
 }
 
+type HostPlans<F> = OwnedEncodingPlanSet<F, EncodingFFTTable<F>>;
+
+/// The transform plans at precision `F`: the twiddles of the device transform, and the tables of the portable one,
+/// built by the first transform that runs on the host.
+pub struct EncodingPlans<RT: GpuRuntime, F: CKKSEncodingScalar> {
+    max_n: usize,
+    host: Mutex<Option<Arc<HostPlans<F>>>>,
+    device: Twiddles<RT>,
+}
+
+impl<RT: GpuRuntime, F: CKKSEncodingScalar> EncodingPlans<RT, F> {
+    fn host(&self) -> anyhow::Result<Arc<HostPlans<F>>> {
+        let mut host = self.host.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(plans) = &*host {
+            return Ok(plans.clone());
+        }
+        let plans = Arc::new(HostPlans::new(self.max_n)?);
+        *host = Some(plans.clone());
+        Ok(plans)
+    }
+}
+
 unsafe impl<RT, R, F> CKKSEncodingImpl<F, R> for NTT4x30Gpu<RT>
 where
     RT: GpuRuntime,
     R: Ring + CKKSSlotEmbedding,
     F: CKKSEncodingScalar,
 {
-    type Plans = OwnedEncodingPlanSet<F, EncodingFFTTable<F>>;
+    type Plans = EncodingPlans<RT, F>;
 
     fn ckks_encoding_plan_cache(module: &Module<Self>) -> &ModulePlanCache {
         handle(module).plan_cache()
     }
 
     fn ckks_encoding_plans_create(module: &Module<Self>) -> CKKSResult<Self::Plans> {
-        OwnedEncodingPlanSet::new(2 * CKKSModuleInfos::ckks_max_slots::<R>(module)).map_err(CKKSError::from)
+        Ok(EncodingPlans {
+            max_n: 2 * CKKSModuleInfos::ckks_max_slots::<R>(module),
+            host: Mutex::new(None),
+            device: Twiddles::new(),
+        })
     }
 
     fn ckks_quantize_coeffs_into<P>(
@@ -274,6 +306,7 @@ where
         let mut host = download::<RT, F>(&slots.to_backend_ref().data, len);
         let bytes = len * size_of::<F>();
         with_encoding_plans::<Self, F, R, _>(module, |plans| {
+            let plans = plans.host()?;
             let (map, fft) = plans.for_slots(len / 2)?;
             R::slots_to_coeffs_assign(map, fft, bytemuck::cast_slice_mut(&mut host[..bytes]))?;
             Ok(())
@@ -293,6 +326,24 @@ where
     {
         let len = CKKSEncodingBufferInfos::len(coeffs);
         let bytes = len * size_of::<F>();
+        if let Some(format) = format_of::<F>() {
+            let device = GLWEToBackendRef::<Self, R>::to_backend_ref(pt);
+            let (base2k, k) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
+            let (log_delta, precision) = (pt.log_delta(), pt.log_delta() + pt.log_budget());
+            // The reference states every refusal.
+            if pt.rank().as_usize() == 0
+                && len == pt.n().as_usize()
+                && (1..=MAX_DEVICE_BITS).contains(&precision)
+                && k > 0
+                && let Some(source) = column_ref(device.data(), 0)
+                && k.div_ceil(base2k) <= source.size
+            {
+                let values = coeffs.data.region_mut(0, bytes);
+                let values = values.binding_overwritten(bytes).expect("encoding buffer storage");
+                dequantize::<RT>(&values, &source, len, base2k, k, log_delta, precision > 63, format);
+                return Ok(());
+            }
+        }
         let host = {
             let device = GLWEToBackendRef::<Self, R>::to_backend_ref(pt);
             let mut host = host_like(module, &device);
@@ -315,8 +366,9 @@ where
         plans: &Self::Plans,
         values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
-        let (map, fft) = plans.for_slots(CKKSEncodingBufferInfos::len(values) / 2)?;
         let len = CKKSEncodingBufferInfos::len(values);
+        let plans = plans.host()?;
+        let (map, fft) = plans.for_slots(len / 2)?;
         transform_assign(&mut values.data, len, |values| R::slots_to_coeffs_assign(map, fft, values))
     }
 
@@ -325,8 +377,13 @@ where
         plans: &Self::Plans,
         values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
-        let (map, fft) = plans.for_slots(CKKSEncodingBufferInfos::len(values) / 2)?;
         let len = CKKSEncodingBufferInfos::len(values);
+        if let Some(format) = format_of::<F>() {
+            coeffs_to_slots::<RT, R, F>(&plans.device, &mut values.data, len / 2, format);
+            return Ok(());
+        }
+        let plans = plans.host()?;
+        let (map, fft) = plans.for_slots(len / 2)?;
         transform_assign(&mut values.data, len, |values| R::coeffs_to_slots_assign(map, fft, values))
     }
 }
