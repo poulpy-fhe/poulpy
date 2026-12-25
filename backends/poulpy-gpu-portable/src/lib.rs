@@ -14,8 +14,7 @@
 //! - `test-utils` exposes per-thread counters for launch and allocation checks.
 //! - `enable-core`, `enable-ckks`: the `poulpy-core` and `poulpy-ckks` families on every backend type.
 //! - `enable-blas`: the `poulpy-blas` reference compositions on every backend type, on both rings.
-//! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type, the encoding computed by
-//!   the kernels of `poulpy-cpu-portable`, staged through the host.
+//! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type.
 //! - `enable-bin-fhe`: the `poulpy-bin-fhe` families on every backend type.
 //!
 //! # Fused steps
@@ -70,6 +69,8 @@ mod core_impl;
 mod core_linear_transformation;
 #[cfg(feature = "enable-ckks")]
 mod float;
+#[cfg(feature = "enable-gbfv")]
+mod gbfv_codec;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_impl;
 mod hal_impl;

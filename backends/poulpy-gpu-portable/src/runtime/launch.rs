@@ -195,6 +195,14 @@ labels! {
     CkksDecodeStage => "ckks.decode_stage",
     #[cfg(feature = "enable-ckks")]
     CkksDecodeSlots => "ckks.decode_slots",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvSlots => "gbfv.slots",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvStage => "gbfv.stage",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvWrite => "gbfv.write",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvRead => "gbfv.read",
     GadgetDecompose => "znx.gadget_decompose",
     NormalizeProducts => "normalize.products",
     VmpDigitProduct => "vmp.digit_product",
