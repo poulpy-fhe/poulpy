@@ -124,13 +124,14 @@ fn scaled(x: &Soft, log_m: u32, #[comptime] divide: bool, #[comptime] format: Fo
     }
 }
 
-/// The butterflies that undo stage `stage` of the transform of `2^log_m` values, one per thread. The `last` stage
-/// divides by the count of values.
+/// The butterflies that undo stage `stage` of transforms of `2^log_m` values, `units` in all, one per thread, on the
+/// layout of [`crate::ckks_decode`]. The `last` stage divides by the count of values.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
 fn inverse_stage_kernel<W: Int>(
     data: &mut [W],
     twiddles: &[W],
+    units: u32,
     log_m: u32,
     stage: u32,
     twiddle_base: u32,
@@ -139,11 +140,12 @@ fn inverse_stage_kernel<W: Int>(
     #[comptime] format: Format,
 ) {
     let m = 1u32 << log_m;
-    let unit = ABSOLUTE_POS as u32;
-    if unit < m >> 1u32 {
+    if (ABSOLUTE_POS as u32) < units {
+        let unit = ABSOLUTE_POS as u32 & ((m >> 1u32) - 1u32);
+        let first = 4u32 * (ABSOLUTE_POS as u32 - unit);
         let log_half = log_m - 1u32 - stage;
         let block = unit >> log_half;
-        let a = unit + (block << log_half);
+        let a = first + unit + (block << log_half);
         let b = a + (1u32 << log_half);
         let twiddle = twiddle_base + 2u32 * ((1u32 << stage) + block);
         let flip = turned & block & 1u32;
@@ -313,6 +315,13 @@ impl<R: Ring> Quantization<R> {
         }
     }
 
+    /// Whether the integers of every encoding of slots of magnitude at most `bound` are held, the rounding errors of
+    /// the transform included.
+    pub(crate) fn admits(&self, bound: f64) -> bool {
+        let most = bound * (self.shift as f64).exp2() * (1.0 + (-10f64).exp2()) + 1.0;
+        most < self.bounds.0 as f64
+    }
+
     /// Shaped quantization at scale `2^log_delta` through `lambda` more bits.
     pub(crate) fn shaped(log_delta: usize, profile: ShapingProfile<R>, lambda: usize) -> Self {
         Self {
@@ -447,6 +456,39 @@ pub(crate) fn quantize<RT: GpuRuntime, R: Ring>(
     if format == Format::F64 { run!(u64) } else { run!(u32) }
 }
 
+/// The inverse of `count` transforms of `2^log_m` values at the start of `data`, on the layout of
+/// [`crate::ckks_decode`].
+pub(crate) fn inverse_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
+    twiddles: &Twiddles<RT>,
+    data: &Binding,
+    log_m: u32,
+    count: usize,
+    format: Format,
+) {
+    if log_m == 0 {
+        return;
+    }
+    let table = twiddles.of::<F>(log_m);
+    let turned = turned_stages(log_m);
+    let units = count << (log_m - 1);
+    macro_rules! run {
+        ($word:ty) => {{
+            assert!(data.base::<$word>() == 0, "the transforms start their buffer");
+            assert_holds::<$word>(data, 4 * units);
+            for stage in (0..log_m).rev() {
+                launch!(
+                    RT, Label::CkksEncodeStage, (8 * units + (2 << stage)) * size_of::<$word>(),
+                    inverse_stage_kernel::<$word>, (units, RT::GROUP, RT::GROUP);
+                    [*data => $word, table => $word];
+                    [units as u32, log_m, stage, table.base::<$word>(), turned >> stage & 1];
+                    [stage == 0, format]
+                );
+            }
+        }};
+    }
+    if format == Format::F64 { run!(u64) } else { run!(u32) }
+}
+
 /// The `m` slots at `values`, real parts first, to `2m` coefficients in their place, as
 /// `CKKSSlotEmbedding::slots_to_coeffs_assign`. `accept` receives the coefficients first: when it refuses them the
 /// slots stay as they were. Returns its answer.
@@ -460,7 +502,6 @@ pub(crate) fn slots_to_coeffs<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     assert!(m.is_power_of_two() && m <= 1 << 29, "slot count must be a power of two");
     let log_m = m.ilog2();
     let _access = access::shared();
-    let turned = turned_stages(log_m);
     let values = values.binding().expect("encoding buffer storage");
     macro_rules! run {
         ($word:ty) => {{
@@ -475,18 +516,7 @@ pub(crate) fn slots_to_coeffs<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
                     [log_m, base, GALOIS_GENERATOR_ROTATION as u32];
                     [conjugate_invariant::<R>()]
                 );
-                if log_m != 0 {
-                    let table = twiddles.of::<F>(log_m);
-                    for stage in (0..log_m).rev() {
-                        launch!(
-                            RT, Label::CkksEncodeStage, bytes + (2 * size_of::<$word>() << stage),
-                            inverse_stage_kernel::<$word>, (m / 2, RT::GROUP, RT::GROUP);
-                            [data => $word, table => $word];
-                            [log_m, stage, table.base::<$word>(), turned >> stage & 1];
-                            [stage == 0, format]
-                        );
-                    }
-                }
+                inverse_stages::<RT, F>(twiddles, &data, log_m, 1, format);
                 let accepted = accept(&data);
                 if accepted {
                     launch!(

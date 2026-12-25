@@ -26,6 +26,14 @@ mod bootstrapping_presets {
         );
     }
 
+    /// This backend generates the SHIP keys of the portable backend.
+    #[test]
+    fn ship_keys_parity() {
+        poulpy_ckks::test_suite::ship::test_ship_keys_parity::<poulpy_cpu_portable::NTT4x30Portable, crate::NTT4x30Avx>(
+            |_, run| run(),
+        );
+    }
+
     #[test]
     fn ntt4x30_small_s2c_preset_meets_precision() {
         small_s2c_preset_meets_precision::<crate::NTT4x30Avx>();

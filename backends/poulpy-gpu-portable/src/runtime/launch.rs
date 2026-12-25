@@ -182,6 +182,10 @@ labels! {
     #[cfg(feature = "enable-ckks")]
     CkksEncodeStage => "ckks.encode_stage",
     #[cfg(feature = "enable-ckks")]
+    CkksPhases => "ckks.phases",
+    #[cfg(feature = "enable-ckks")]
+    CkksPhaseSlots => "ckks.phase_slots",
+    #[cfg(feature = "enable-ckks")]
     CkksQuantize => "ckks.quantize",
     #[cfg(feature = "enable-ckks")]
     CkksQuantizeLow => "ckks.quantize_low",
