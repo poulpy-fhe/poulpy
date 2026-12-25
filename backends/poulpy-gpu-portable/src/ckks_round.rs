@@ -33,7 +33,16 @@ struct ShapingTables<RT: GpuRuntime>(Mutex<HashMap<ShapingKey, Arc<GpuBuf<RT>>>>
 
 #[cube]
 #[allow(clippy::too_many_arguments)]
-fn product(a: &[u64], p: &[u64], i: u32, n: u32, a_base: u32, p_base: u32, terms: u32, #[comptime] invariant: bool) -> u64 {
+pub(crate) fn product(
+    a: &[u64],
+    p: &[u64],
+    i: u32,
+    n: u32,
+    a_base: u32,
+    p_base: u32,
+    terms: u32,
+    #[comptime] invariant: bool,
+) -> u64 {
     let stride = n / terms;
     let mut sum = 0u64;
     for t in 0..terms {
@@ -195,7 +204,7 @@ fn difference_kernel(carry: &mut [u64], low: &[u64], n: u32, carry_base: u32, lo
 }
 
 /// The device table `inverse[..period] ++ U[..period]` of `profile`.
-fn shaping_table<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT>>, profile: &ShapingProfile<R>) -> Binding {
+pub(crate) fn shaping_table<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT>>, profile: &ShapingProfile<R>) -> Binding {
     let table = handle(module)
         .plan_cache()
         .with_or_create::<ShapingTables<RT>, _, _>(
@@ -217,7 +226,13 @@ fn shaping_table<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT>>, profi
 }
 
 /// The preimage `h = centered(U^-1 * low mod 2^lambda)` of every column of `low`.
-fn preimage<RT: GpuRuntime, R: Ring>(h: &Columns, low: &Columns, table: &Binding, profile: &ShapingProfile<R>, lambda: usize) {
+pub(crate) fn preimage<RT: GpuRuntime, R: Ring>(
+    h: &Columns,
+    low: &Columns,
+    table: &Binding,
+    profile: &ShapingProfile<R>,
+    lambda: usize,
+) {
     let (n, cols, terms) = (low.first.n, low.count, profile.period());
     launch!(
         RT, Label::ShapingPreimage, cols * n * (terms + 1) * 8, preimage_kernel, (cols * n, RT::GROUP, RT::GROUP);
@@ -228,7 +243,7 @@ fn preimage<RT: GpuRuntime, R: Ring>(h: &Columns, low: &Columns, table: &Binding
 }
 
 /// The checks of a shaping step at depth `lambda` over degree `n`.
-fn check_shaping<R: Ring>(n: usize, profile: &ShapingProfile<R>, lambda: usize) {
+pub(crate) fn check_shaping<R: Ring>(n: usize, profile: &ShapingProfile<R>, lambda: usize) {
     assert!(
         n.is_multiple_of(profile.period()) && lambda > 0 && lambda <= profile.max_pass_bits(),
         "invalid shaping depth or degree"

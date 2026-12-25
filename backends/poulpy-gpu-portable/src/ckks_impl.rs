@@ -1,10 +1,10 @@
 //! Registration of the `poulpy-ckks` extension points.
 //!
 //! Every homomorphic family forwards to its reference body. The codec is
-//! float work whose result must be byte-identical on every backend. Decoding
-//! to `f32` and `f64` runs on the device ([`crate::ckks_decode`]). Encoding,
-//! and decoding to the other scalars, is staged through the host and computed
-//! by the portable implementation, on the canonical tables.
+//! float work whose result must be byte-identical on every backend. That of
+//! `f32` and `f64` runs on the device ([`crate::ckks_encode`],
+//! [`crate::ckks_decode`]). That of the other scalars is staged through the
+//! host and computed by the portable implementation, on the canonical tables.
 
 use poulpy_ckks::{
     CKKSCtBounds, CKKSError, CKKSInfos, CKKSModuleInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
@@ -18,6 +18,7 @@ use poulpy_ckks::{
     },
     oep::{CKKSEncodingImpl, validate_paco_input, validate_slots, with_encoding_plans},
     reference::encoding::{CKKSSlotEmbedding, ckks_dequantize_coeffs_into_reference, ckks_quantize_coeffs_into_reference},
+    shaping::ShapingProfile,
 };
 use poulpy_core::{
     ComponentNoise, GLWECopy, GLWENormalize,
@@ -43,12 +44,14 @@ use crate::{
     NTT4x30Gpu,
     ckks_add_sub::{impl_add_cached_one, impl_sub_cached_one},
     ckks_decode::{Twiddles, coeffs_to_slots, dequantize, format_of},
-    hal_impl::column_ref,
+    ckks_encode::{Limbs, Quantization, Verdict, quantize, slots_to_coeffs},
+    float::Format,
+    hal_impl::{column_mut, column_ref},
     module::handle,
-    runtime::{GpuMut, GpuRef, GpuRuntime, access},
+    runtime::{Binding, GpuMut, GpuRef, GpuRuntime, access},
 };
 
-/// Largest precision the device decodes, that of the 128-bit integers of the host codec.
+/// Largest precision the device encodes and decodes, that of the 128-bit integers of the host codec.
 const MAX_DEVICE_BITS: usize = 127;
 
 type OneKey = (usize, SlotLayout, usize);
@@ -225,6 +228,58 @@ where
     Ok(())
 }
 
+/// The quantization of `count` coefficients onto `pt` when the device computes it. The host states every refusal that
+/// does not depend on the values.
+fn device_quantization<RT, R, P>(pt: &P, count: usize) -> Option<Quantization<R>>
+where
+    RT: GpuRuntime,
+    R: Ring + CKKSSlotEmbedding,
+    P: CKKSPlaintextToBackendMut<NTT4x30Gpu<RT>, R> + IntPolyInfos + SetCKKSInfos,
+{
+    let (base2k, k, log_delta) = (pt.base2k().as_usize(), pt.encoded_k().as_usize(), pt.log_delta());
+    let precision = log_delta.checked_add(pt.log_budget())?;
+    let device = GLWEToBackendRef::<NTT4x30Gpu<RT>, R>::to_backend_ref(pt);
+    let size = column_ref(device.data(), 0)?.size;
+    let served = pt.rank().as_usize() == 0
+        && count == pt.n().as_usize()
+        && (1..=MAX_DEVICE_BITS).contains(&precision)
+        && (2..=62).contains(&base2k)
+        && k > 0
+        && k.div_ceil(base2k) <= size;
+    if !served {
+        return None;
+    }
+    match pt.slot_layout() {
+        SlotLayout::Full => Some(Quantization::plain(log_delta, precision > 63, base2k, k.div_ceil(base2k))),
+        SlotLayout::Replicated(layout) => {
+            let profile = ShapingProfile::<R>::try_new(&layout).ok()?;
+            let lambda = profile.max_pass_bits().min(126usize.saturating_sub(precision));
+            (lambda > 0 && count.is_multiple_of(profile.period())).then(|| Quantization::shaped(log_delta, profile, lambda))
+        }
+    }
+}
+
+/// Writes the checked device values at `coeffs` to `pt`.
+fn quantize_device<RT, R, P>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    pt: &mut P,
+    coeffs: &Binding,
+    quantization: &Quantization<R>,
+    format: Format,
+) where
+    RT: GpuRuntime,
+    R: Ring + CKKSSlotEmbedding,
+    P: CKKSPlaintextToBackendMut<NTT4x30Gpu<RT>, R> + IntPolyInfos + SetCKKSInfos,
+{
+    let (base2k, k) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
+    {
+        let device = GLWEToBackendMut::<NTT4x30Gpu<RT>, R>::to_backend_mut(pt);
+        let column = column_mut(device.data(), 0).expect("encoding output storage");
+        quantize::<RT, R>(module, &Limbs { column, base2k, k }, coeffs, quantization, format);
+    }
+    pt.set_slots(pt.slots().meet(R::SLOTS));
+}
+
 /// The host transform of the first `len` values of a device buffer: moved to
 /// the host, transformed by the portable tables, moved back.
 fn transform_assign<RT: GpuRuntime, F: CKKSEncodingScalar>(
@@ -290,6 +345,18 @@ where
         P: CKKSPlaintextToBackendMut<Self, R> + IntPolyInfos + SetCKKSInfos,
     {
         let len = CKKSEncodingBufferInfos::len(coeffs);
+        if let Some(format) = format_of::<F>()
+            && let Some(quantization) = device_quantization::<RT, R, P>(pt, len)
+            && let Some(values) = coeffs.data.region(0, len * size_of::<F>()).binding()
+        {
+            let verdict = Verdict::<RT>::new();
+            verdict.check_coeffs(&values, len, &quantization, format);
+            if verdict.holds() {
+                quantize_device::<RT, R, P>(module, pt, &values, &quantization, format);
+                return Ok(());
+            }
+        }
+        // The host names the coefficient it refuses.
         let host_coeffs = download::<RT, F>(&coeffs.data, len);
         quantize_host::<RT, R, F, _>(module, pt, &host_coeffs[..], len)
     }
@@ -301,6 +368,32 @@ where
     {
         let len = slots.len();
         let count = validate_slots::<Self, R>(module, pt, len)?;
+        if let Some(format) = format_of::<F>()
+            && let Some(quantization) = device_quantization::<RT, R, P>(pt, count)
+        {
+            let encoded = with_encoding_plans::<Self, F, R, _>(module, |plans| {
+                let slots = slots.to_backend_ref().data;
+                let verdict = Verdict::<RT>::new();
+                verdict.check_slots::<R>(&slots, len / 2, format);
+                Ok(slots_to_coeffs::<RT, R, F>(
+                    &plans.device,
+                    &slots,
+                    len / 2,
+                    format,
+                    |coeffs| {
+                        verdict.check_coeffs(coeffs, count, &quantization, format);
+                        let holds = verdict.holds();
+                        if holds {
+                            quantize_device::<RT, R, P>(module, pt, coeffs, &quantization, format);
+                        }
+                        holds
+                    },
+                ))
+            })?;
+            if encoded {
+                return Ok(());
+            }
+        }
         // Keep the transform in the existing host stage through quantization.
         // On refusal the device still holds the original slots.
         let mut host = download::<RT, F>(&slots.to_backend_ref().data, len);
@@ -367,6 +460,16 @@ where
         values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
         let len = CKKSEncodingBufferInfos::len(values);
+        if let Some(format) = format_of::<F>() {
+            slots_to_coeffs::<RT, R, F>(
+                &plans.device,
+                &values.data.region(0, len * size_of::<F>()),
+                len / 2,
+                format,
+                |_| true,
+            );
+            return Ok(());
+        }
         let plans = plans.host()?;
         let (map, fft) = plans.for_slots(len / 2)?;
         transform_assign(&mut values.data, len, |values| R::slots_to_coeffs_assign(map, fft, values))

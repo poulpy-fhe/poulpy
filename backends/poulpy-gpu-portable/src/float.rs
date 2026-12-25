@@ -27,7 +27,7 @@ impl Format {
     };
 
     /// The exponent of the largest finite value, which is also the bias.
-    const fn bias(self) -> i32 {
+    pub(crate) const fn bias(self) -> i32 {
         (1 << (self.width - self.precision - 1)) - 1
     }
 
@@ -42,7 +42,7 @@ impl Format {
     }
 }
 
-const TOP: u64 = 1 << 63;
+pub(crate) const TOP: u64 = 1 << 63;
 
 /// Exponent of a zero, below that of every product.
 const ZERO_EXP: i32 = -(1 << 20);
