@@ -19,9 +19,10 @@ use poulpy_hal::{
         VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
-        Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchOwned,
-        Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
-        VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView, rounding_remainder_size,
+        Backend, ConjugateInvariant, DataView, DataViewMut, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness,
+        ScratchOwned, Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView,
+        rounding_remainder_size,
     },
     sampling::Noise,
     source::PrivateSeed,
@@ -388,7 +389,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
 
 /// The products of one to four sources with the first inverse launch fused in, each result
 /// completed by one launch over both its columns, also when it is a limb range of a longer
-/// slice, and normalized column by column with a body on column 0: the product followed by the
+/// slice, and normalized column by column, then both together, with a body on column 0: the product followed by the
 /// whole inverse transform and the normalization.
 #[test]
 fn inverse_tails_of_many_source_products_match_the_whole_transform() {
@@ -504,6 +505,25 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                 assert!(
                     download_vec_znx::<Gpu, Standard>(&have) == wants[i],
                     "tails differ: result {i} of {m}, slices {spare} limbs longer"
+                );
+                let body = vec_znx_backend_ref::<Gpu, Standard>(&bodies[i]);
+                let mut have = vector::<Standard>(n, 2, normalize_size, &mut seed);
+                let tracer = Tracer::start(false);
+                crate::hal_impl::idft_normalize_columns_after_inverse(
+                    &module,
+                    &mut vec_znx_backend_mut::<Gpu, Standard>(&mut have),
+                    52,
+                    normalize_size * 52,
+                    0,
+                    res_dft,
+                    52,
+                    crate::hal_impl::column_ref(&body, 0).map(crate::znx::Addend::First),
+                    None,
+                );
+                assert_eq!(tracer.finish().0.launches.len(), 1, "one normalization of both columns");
+                assert!(
+                    download_vec_znx::<Gpu, Standard>(&have) == wants[i],
+                    "columns together: result {i} of {m}, slices {spare} limbs longer"
                 );
             }
         }
@@ -2338,6 +2358,686 @@ fn refused_prepare_keeps_the_zero_fill() {
     assert!(res.data().to_host().iter().all(|&byte| byte == 0));
 }
 
+/// The giant-step sums against their reference, bit for bit, on one to three columns: over few enough baby steps for
+/// the batched launch, and over more, where each step sums its terms in launches over every
+/// column. The launches do not depend on the columns.
+#[cfg(feature = "enable-core")]
+#[test]
+fn giant_steps_over_every_column_match_reference() {
+    use poulpy_core::{
+        layouts::{
+            BsgsRotations, GLWELayout, LinearTransformation, LinearTransformationBabySteps, LinearTransformationLayout,
+            LinearTransformationPrepared, LinearTransformationStrategy, galois_of_rotation,
+        },
+        reference::linear_transformation::GLWELinearTransformationReference,
+    };
+    use poulpy_hal::layouts::{CnvPVecRToBackendMut, VecZnxDftBackendMut};
+
+    use crate::runtime::Tracer;
+    let (n, base2k, size) = (1 << 10, 50, 3);
+    let module = Module::<Gpu>::new(n as u64);
+    let mut seed = 0x61a7_u64;
+    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 22);
+    for giant_step in [8usize, 16] {
+        let mut launches = Vec::new();
+        for cols in 1..=3usize {
+            let ct = GLWELayout {
+                n: (n as u32).into(),
+                base2k: (base2k as u32).into(),
+                k: ((size * base2k) as u32).into(),
+                rank: ((cols - 1) as u32).into(),
+            };
+            let pt = GLWELayout {
+                k: (base2k as u32).into(),
+                rank: 0u32.into(),
+                ..ct
+            };
+            let plan = LinearTransformationLayout {
+                galois: (0..3 * giant_step as i64).map(galois_of_rotation).collect(),
+                slots: n / 2,
+                strategy: LinearTransformationStrategy::Bsgs { giant_step },
+            }
+            .index();
+            assert_eq!(plan.baby_galois.len(), giant_step);
+            let mut lhs = LinearTransformationBabySteps::<Gpu, Standard>::alloc_with(
+                &module,
+                &plan.baby_galois,
+                BsgsRotations::PerRotation,
+                &ct,
+            );
+            for (_, mut baby) in lhs.babies_mut() {
+                let a = vector::<Standard>(n, cols, size, &mut seed);
+                module.cnv_pvec_left_prepare(&mut baby, &vec_znx_backend_ref::<Gpu, Standard>(&a), &mut scratch.arena());
+            }
+            let mut rhs: LinearTransformationPrepared<Gpu, Standard> =
+                LinearTransformation::alloc_prepared_from_index(&module, &plan, &pt);
+            for diagonal in rhs.giant_steps.iter_mut().flat_map(|step| &mut step.diagonals) {
+                let b = vector::<Standard>(n, 1, 1, &mut seed);
+                module.cnv_pvec_right_prepare(
+                    &mut diagonal.plaintext.cnv_mut().to_backend_mut(),
+                    &vec_znx_backend_ref::<Gpu, Standard>(&b),
+                    &mut scratch.arena(),
+                );
+            }
+            for offset in [0usize, 1] {
+                let steps = &rhs.giant_steps;
+                let res_size = poulpy_core::prod_dft_size(size, 1, offset);
+                let mut products = |reference: bool| {
+                    let mut owned: Vec<_> = steps
+                        .iter()
+                        .map(|_| transformed::<Standard>(&module, n, cols, res_size, &mut seed))
+                        .collect();
+                    let mut prods: Vec<VecZnxDftBackendMut<'_, Gpu>> =
+                        owned.iter_mut().map(|prod| prod.to_backend_mut()).collect();
+                    let tracer = Tracer::start(false);
+                    if reference {
+                        module.glwe_accumulate_giant_steps_reference(offset, &mut prods, &lhs, steps, &mut scratch.arena());
+                    } else {
+                        assert!(crate::core_linear_transformation::accumulate_giant_steps(
+                            &module,
+                            offset,
+                            &mut prods,
+                            &lhs,
+                            steps,
+                            &mut scratch.arena(),
+                        ));
+                    }
+                    let count = tracer.finish().0.launches.len();
+                    drop(prods);
+                    let words: Vec<_> = owned.iter().map(|prod| Gpu::to_host_bytes(prod.data())).collect();
+                    (words, count)
+                };
+                let (want, _) = products(true);
+                let (have, count) = products(false);
+                assert!(have == want, "{giant_step} baby steps, {cols} columns, offset {offset}");
+                launches.push(count);
+            }
+        }
+        assert!(
+            launches.iter().all(|&count| count == launches[0]),
+            "{giant_step} baby steps: {launches:?} launches"
+        );
+    }
+}
+
+/// The sum of ciphertexts by prepared plaintexts of one and two limbs against its reference, each on exactly its query,
+/// poisoned: from one to three columns, terms past one launch, Galois elements and offsets on both sides of a limb. By
+/// plaintexts of one limb it takes the launches of one column.
+#[cfg(feature = "enable-core")]
+#[test]
+fn mul_prepared_plain_sum_matches_reference() {
+    use poulpy_core::{
+        GLWEMulPreparedPlainSum,
+        layouts::{GLWE, GLWEAlloc, GLWELayout, LWEInfos},
+        reference::operations::GLWEMulPreparedPlainSumReference,
+    };
+
+    use poulpy_hal::layouts::{CnvPVecLToBackendMut, CnvPVecRToBackendMut};
+
+    use crate::runtime::Tracer;
+    let (n, base2k, size) = (1 << 10, 50usize, 3);
+    let module = Module::<Gpu>::new(n as u64);
+    let mut seed = 0x5a3_u64;
+    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 22);
+    let poisoned = |bytes: usize| ScratchOwned::<Gpu> {
+        data: Gpu::from_host_bytes(&vec![0xA5; bytes]),
+        _phantom: std::marker::PhantomData,
+    };
+    let galois = [1i64, 5, -1, 25, 1];
+    for b_size in [1usize, 2] {
+        let mut launches = Vec::new();
+        for cols in 1..=3usize {
+            let mut lefts = Vec::new();
+            let mut rights = Vec::new();
+            for _ in galois {
+                let a = vector::<Standard>(n, cols, size, &mut seed);
+                let mut left = module.cnv_pvec_left_alloc(n, cols, size, PrepareHint::Reuse);
+                module.cnv_pvec_left_prepare(
+                    &mut left.to_backend_mut(),
+                    &vec_znx_backend_ref::<Gpu, Standard>(&a),
+                    &mut scratch.arena(),
+                );
+                lefts.push(left);
+                let b = vector::<Standard>(n, 1, b_size, &mut seed);
+                let mut right = module.cnv_pvec_right_alloc(n, 1, b_size, PrepareHint::Reuse);
+                module.cnv_pvec_right_prepare(
+                    &mut right.to_backend_mut(),
+                    &vec_znx_backend_ref::<Gpu, Standard>(&b),
+                    &mut scratch.arena(),
+                );
+                rights.push(right);
+            }
+            let (a, b): (Vec<&_>, Vec<&_>) = (lefts.iter().collect(), rights.iter().collect());
+            for (res_k, offset) in [(150usize, 0usize), (150, 50), (131, 67), (90, 100)] {
+                let layout = GLWELayout {
+                    n: (n as u32).into(),
+                    base2k: (base2k as u32).into(),
+                    k: (res_k as u32).into(),
+                    rank: ((cols - 1) as u32).into(),
+                };
+                let (mut want, mut have): (GLWE<_, _>, GLWE<_, _>) =
+                    (module.glwe_alloc_from_infos(&layout), module.glwe_alloc_from_infos(&layout));
+                let radix = want.base2k();
+                let bytes = GLWEMulPreparedPlainSumReference::<Gpu, Standard>::glwe_mul_prepared_plain_sum_tmp_bytes_reference(
+                    &module, &want, size, b_size,
+                );
+                module.glwe_mul_prepared_plain_sum_reference(
+                    offset,
+                    &mut want,
+                    &a,
+                    size,
+                    &b,
+                    b_size,
+                    &galois,
+                    radix,
+                    &mut poisoned(bytes).arena(),
+                );
+                let bytes =
+                    GLWEMulPreparedPlainSum::<Gpu, Standard>::glwe_mul_prepared_plain_sum_tmp_bytes(&module, &have, size, b_size);
+                let mut exact = poisoned(bytes);
+                let tracer = Tracer::start(false);
+                module.glwe_mul_prepared_plain_sum(offset, &mut have, &a, size, &b, b_size, &galois, radix, &mut exact.arena());
+                launches.push(tracer.finish().0.launches.len());
+                assert!(
+                    Gpu::to_host_bytes(have.data().data()) == Gpu::to_host_bytes(want.data().data()),
+                    "{cols} columns, {b_size} limbs, k {res_k}, offset {offset}"
+                );
+                assert!(have.is_canonical());
+            }
+        }
+        if b_size == 1 {
+            assert!(launches.iter().all(|&count| count == launches[0]), "{launches:?} launches");
+        }
+    }
+}
+
+/// The gadget product normalized and mapped through `X -> X^p` against its default body, each on exactly its query,
+/// poisoned: at a precision that ends inside a limb and at one that does not, with and without a body, over both rings,
+/// at a degree whose inverse transform starts in the product and at one below it. Over the standard ring at the first,
+/// the normalization writes the image itself.
+#[cfg(feature = "enable-core")]
+#[test]
+fn product_automorphism_matches_the_default_body() {
+    use poulpy_core::{
+        GGLWEPreparedFactory,
+        layouts::{GGLWEAlloc, GGLWELayout, prepared::GGLWEPreparedToBackendRef},
+        oep::{GGLWEProductDigitsStridedImpl, gglwe_product_idft_normalize_automorphism_derived},
+        reference::keyswitching::GGLWEProductDigitsStridedReference,
+    };
+
+    use crate::runtime::{Label, Tracer};
+    fn case<R: Ring>(n: usize, fused: bool)
+    where
+        Module<Gpu>: GGLWEPreparedFactory<Gpu, R> + VecZnxDftApply<Gpu, R> + poulpy_hal::api::VecZnxAutomorphism<Gpu, R>,
+    {
+        let (base2k, size, limbs) = (50usize, 4usize, 3usize);
+        let module = Module::<Gpu>::new(n as u64);
+        let mut seed = 0x9a7_u64 + n as u64;
+        let layout = GGLWELayout {
+            n: (n as u32).into(),
+            base2k: (base2k as u32).into(),
+            dnum: 3u32.into(),
+            k_aux: (base2k as u32).into(),
+            rank_in: 1u32.into(),
+            rank_out: 1u32.into(),
+            k_digit: (base2k as u32).into(),
+            k_offset: 0u32.into(),
+            stride: 1,
+        };
+        let mut digits = module.gglwe_alloc_from_infos::<_, R>(&layout);
+        assert_eq!(digits.data().size(), size);
+        let shape = digits.data().shape();
+        *digits.data_mut() = MatZnx::from_data(
+            Gpu::from_host_bytes(&coefficients(n * 3 * 2 * size, &mut seed)),
+            n,
+            shape.rows(),
+            1,
+            2,
+            size,
+        );
+        let mut key = GGLWEPreparedFactory::<Gpu, R>::gglwe_prepared_alloc_from_infos(&module, &layout);
+        let bytes = GGLWEPreparedFactory::<Gpu, R>::gglwe_prepare_tmp_bytes(&module, &layout);
+        module.gglwe_prepare(&mut key, &digits, &mut ScratchOwned::<Gpu>::alloc(bytes).arena());
+        let a = transformed::<R>(&module, n, 1, 3, &mut seed);
+        let body = vector::<R>(n, 2, limbs, &mut seed);
+        let body = vec_znx_backend_ref::<Gpu, R>(&body);
+        for (res_k, body) in [(150usize, Some((&body, 0))), (131, Some((&body, 1))), (131, None)] {
+            // The third column of a wider destination keeps its content.
+            for (cols, p) in [(2, 5i64), (2, -1), (2, 2 * n as i64 - 3), (3, 5)] {
+                let old = Gpu::to_host_bytes(vector::<R>(n, cols, limbs, &mut seed).data());
+                let run = |derived: bool| {
+                    let mut res = VecZnx::<_, i64, R>::from_data(Gpu::from_host_bytes(&old), n, cols, limbs);
+                    let mut res_dft = module.vec_znx_dft_alloc::<R>(n, 2, size);
+                    let bytes = <Gpu as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_automorphism_tmp_bytes(
+                        &module, limbs, size, 3, &layout,
+                    );
+                    let mut scratch = ScratchOwned::<Gpu> {
+                        data: Gpu::from_host_bytes(&vec![0xA5; bytes]),
+                        _phantom: std::marker::PhantomData,
+                    };
+                    let tracer = Tracer::start(false);
+                    {
+                        let mut res = vec_znx_backend_mut::<Gpu, R>(&mut res);
+                        let (mut res_dft, a, key) = (res_dft.to_backend_mut(), a.to_backend_ref(), key.to_backend_ref());
+                        let mut arena = scratch.arena();
+                        if derived {
+                            gglwe_product_idft_normalize_automorphism_derived(
+                                &module,
+                                p,
+                                &mut res,
+                                base2k,
+                                res_k,
+                                &mut res_dft,
+                                &a,
+                                &key,
+                                body,
+                                base2k,
+                                &mut arena,
+                            );
+                        } else {
+                            <Gpu as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_automorphism(
+                                &module,
+                                p,
+                                &mut res,
+                                base2k,
+                                res_k,
+                                &mut res_dft,
+                                &a,
+                                &key,
+                                body,
+                                base2k,
+                                &mut arena,
+                            );
+                        }
+                    }
+                    let launches = tracer.finish().0.launches;
+                    let permutes = launches.iter().filter(|&&(label, _)| label == Label::ZnxPermute).count();
+                    (Gpu::to_host_bytes(res.data()), permutes)
+                };
+                let ((want, one), (have, permutes)) = (run(true), run(false));
+                assert!(have == want, "n {n}, k {res_k}, p {p}, {cols} columns");
+                // The columns lie next to each other within a limb.
+                let third = |bytes: &[u8]| -> Vec<u8> {
+                    let column = n * size_of::<i64>();
+                    let limbs = bytes.chunks(cols * column);
+                    limbs.flat_map(|limb| limb[2 * column..].to_vec()).collect()
+                };
+                assert!(
+                    third(&have) == third(&old),
+                    "n {n}, k {res_k}, p {p}: a column past the product changed"
+                );
+                assert_eq!((one, permutes), (2, if fused { 0 } else { 2 }), "n {n}, k {res_k}, p {p}");
+            }
+        }
+        // The product, its inverse transform and its normalization alone, into a wider destination.
+        let old = Gpu::to_host_bytes(vector::<R>(n, 3, limbs, &mut seed).data());
+        let run = |reference: bool| {
+            let mut res = VecZnx::<_, i64, R>::from_data(Gpu::from_host_bytes(&old), n, 3, limbs);
+            let mut res_dft = module.vec_znx_dft_alloc::<R>(n, 2, size);
+            let bytes = <Gpu as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize_tmp_bytes(
+                &module, limbs, size, 3, &layout,
+            );
+            let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+            {
+                let mut res = vec_znx_backend_mut::<Gpu, R>(&mut res);
+                let (mut res_dft, a, key) = (res_dft.to_backend_mut(), a.to_backend_ref(), key.to_backend_ref());
+                let (res, res_dft, mut arena) = (&mut res, &mut res_dft, scratch.arena());
+                if reference {
+                    module.gglwe_product_idft_normalize_reference(
+                        res,
+                        base2k,
+                        150,
+                        0,
+                        res_dft,
+                        &a,
+                        &key,
+                        1,
+                        &[],
+                        None,
+                        base2k,
+                        &mut arena,
+                    );
+                } else {
+                    <Gpu as GGLWEProductDigitsStridedImpl<R>>::gglwe_product_idft_normalize(
+                        &module,
+                        res,
+                        base2k,
+                        150,
+                        0,
+                        res_dft,
+                        &a,
+                        &key,
+                        1,
+                        &[],
+                        None,
+                        base2k,
+                        None,
+                        &mut arena,
+                    );
+                }
+            }
+            Gpu::to_host_bytes(res.data())
+        };
+        assert!(run(true) == run(false), "n {n}: the product into a wider destination");
+    }
+    case::<Standard>(1 << 13, true);
+    case::<Standard>(1 << 9, false);
+    case::<ConjugateInvariant>(1 << 13, false);
+}
+
+/// The gadget operands of several sources against those of one source at a time, on exactly the query, poisoned: over
+/// both rings, at ranks 1 and 2, for as many digits as source limbs and fewer, for one source and many, for sources that
+/// follow each other in one allocation, whose launches do not depend on their number, and for sources that do not, and
+/// for digits of part of a limb.
+#[cfg(feature = "enable-core")]
+#[test]
+fn gadget_operands_of_many_sources_match_one_at_a_time() {
+    use poulpy_core::{
+        gadget::gglwe_gadget_dft_operand_size,
+        layouts::GGLWELayout,
+        oep::{GGLWEProductDigitsStridedImpl, gglwe_gadget_operands_from_dft_derived},
+    };
+    use poulpy_hal::{api::ScratchArenaTakeVecZnxDft, layouts::VecZnxDftBackendMut};
+
+    use crate::runtime::Tracer;
+    fn case<R: Ring>(
+        module: &Module<Gpu>,
+        rank: usize,
+        count: usize,
+        a_size: usize,
+        output_size: usize,
+        k_digit: u32,
+        chained: bool,
+    ) where
+        Module<Gpu>: VecZnxDftApply<Gpu, R> + poulpy_hal::api::VecZnxGadgetDecompose<Gpu, R>,
+    {
+        let (n, base2k) = (module.n(), 50usize);
+        let layout = GGLWELayout {
+            n: (n as u32).into(),
+            base2k: (base2k as u32).into(),
+            dnum: 3u32.into(),
+            k_aux: (base2k as u32).into(),
+            rank_in: (rank as u32).into(),
+            rank_out: (rank as u32).into(),
+            k_digit: k_digit.into(),
+            k_offset: 0u32.into(),
+            stride: 1,
+        };
+        let size = gglwe_gadget_dft_operand_size(&layout, a_size, output_size);
+        let run = |derived: bool| {
+            let mut seed = 0xd1617_u64 + (rank + 7 * count + 31 * a_size) as u64;
+            // Unchained sources are a limb apart.
+            let stored = if chained { a_size } else { a_size + 1 };
+            let bytes = coefficients(count * n * (rank + 1) * stored, &mut seed);
+            let coefficients: VecZnx<_, i64, R> = VecZnx::from_data(Gpu::from_host_bytes(&bytes), n, rank + 1, count * stored);
+            let mut sources = ScratchOwned::<Gpu>::alloc(count * Gpu::vec_znx_dft_bytes_of(n, rank + 1, stored));
+            let mut arena = sources.arena();
+            let (mut a, _) = arena.borrow().take_vec_znx_dft_slice_scratch::<R>(n, count, rank + 1, stored);
+            for (i, a) in a.iter_mut().enumerate() {
+                for col in 0..=rank {
+                    let coefficients = vec_znx_backend_ref::<Gpu, R>(&coefficients);
+                    module.vec_znx_dft_apply(count, i, &mut a.to_backend_mut(), col, &coefficients, col);
+                }
+            }
+            let mut a: Vec<VecZnxDftBackendMut<'_, Gpu, R>> = a.iter_mut().map(|a| a.with_limb_range_mut(0, a_size)).collect();
+            let mut operands = ScratchOwned::<Gpu>::alloc(count * Gpu::vec_znx_dft_bytes_of(n, rank, size));
+            let mut arena = operands.arena();
+            let (mut res, _) = arena.borrow().take_vec_znx_dft_slice_scratch::<R>(n, count, rank, size);
+            let mut res: Vec<VecZnxDftBackendMut<'_, Gpu, R>> = res.iter_mut().map(|res| res.to_backend_mut()).collect();
+            let bytes = <Gpu as GGLWEProductDigitsStridedImpl<R>>::gglwe_gadget_operands_from_dft_tmp_bytes(
+                module,
+                count,
+                a_size,
+                output_size,
+                &layout,
+            );
+            let mut scratch = ScratchOwned::<Gpu> {
+                data: Gpu::from_host_bytes(&vec![0xA5; bytes]),
+                _phantom: std::marker::PhantomData,
+            };
+            let tracer = Tracer::start(false);
+            if derived {
+                gglwe_gadget_operands_from_dft_derived(
+                    module,
+                    &mut res,
+                    &mut a,
+                    base2k,
+                    &layout,
+                    output_size,
+                    &mut scratch.arena(),
+                );
+            } else {
+                <Gpu as GGLWEProductDigitsStridedImpl<R>>::gglwe_gadget_operands_from_dft(
+                    module,
+                    &mut res,
+                    &mut a,
+                    base2k,
+                    &layout,
+                    output_size,
+                    &mut scratch.arena(),
+                );
+            }
+            let launches = tracer.finish().0.launches.len();
+            drop(res);
+            (Gpu::to_host_bytes(&operands.data), launches)
+        };
+        let ((want, each), (have, together)) = (run(true), run(false));
+        let case =
+            format!("n {n}, rank {rank}, {count} sources of {a_size} limbs over {output_size}, digits of {k_digit}, {chained}");
+        assert!(have == want, "{case}");
+        let shared = chained && (k_digit as usize).is_multiple_of(base2k);
+        assert_eq!(together * if shared { count } else { 1 }, each, "{case}");
+    }
+    for log_n in [9u32, 13] {
+        let module = Module::<Gpu>::new(1 << log_n);
+        for (rank, count, a_size, output_size) in [(1, 7, 5, 5), (1, 2, 6, 4), (1, 1, 3, 3), (2, 3, 4, 3)] {
+            for (k_digit, chained) in [(50, true), (50, false), (100, true), (30, true)] {
+                case::<Standard>(&module, rank, count, a_size, output_size, k_digit, chained);
+                case::<ConjugateInvariant>(&module, rank, count, a_size, output_size, k_digit, chained);
+            }
+        }
+    }
+}
+
+/// The additions of an automorphism and the relinearization against their references, on both sides of every gate:
+/// degrees whose product runs the first launch of its inverse transform and one whose does not, both rings, operands
+/// that need a normalization first, rank 2 and an operand at another radix. One launch then normalizes both columns.
+#[cfg(feature = "enable-core")]
+#[test]
+fn accumulating_key_switches_normalize_once() {
+    use poulpy_core::{
+        GLWEAutomorphism, GLWEAutomorphismKeyPreparedFactory, GLWEFill, GLWETensorKeyPreparedFactory, GLWETensoring,
+        layouts::{
+            GGLWEToBackendMut, GLWE, GLWEAlloc, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout, GLWETensorAlloc,
+            GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos, SetGaloisElement,
+            prepared::GLWEAutomorphismKeyPreparedToBackendRef,
+        },
+        reference::automorphism::GLWEAutomorphismReference,
+    };
+
+    use crate::runtime::{Label, Tracer};
+    fn case<R: Ring>(n: usize, rank: usize, a_base2k: usize, k_digit: usize, canonical: bool)
+    where
+        Module<Gpu>: GLWEAutomorphism<Gpu, R>
+            + GLWEAutomorphismReference<Gpu, R>
+            + GLWEAutomorphismKeyPreparedFactory<Gpu, R>
+            + GLWEFill<Gpu, R>
+            + GLWETensoring<Gpu, R>
+            + GLWETensoringReference<Gpu, R>
+            + GLWETensorKeyPreparedFactory<Gpu, R>,
+    {
+        let module = Module::<Gpu>::new(n as u64);
+        let mut source = module.source([9u8; 32]);
+        let mut seed = 0x5eed_u64 + (n + 7 * rank + 31 * k_digit) as u64;
+        let base2k = 50;
+        let glwe = |base2k: usize, k: usize| GLWELayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            k: k.into(),
+            rank: rank.into(),
+        };
+        let (a_infos, res_infos) = (glwe(a_base2k, 149), glwe(base2k, 143));
+        let poisoned = |bytes: usize| ScratchOwned::<Gpu> {
+            data: Gpu::from_host_bytes(&vec![0xA5; bytes]),
+            _phantom: std::marker::PhantomData,
+        };
+        let state = |res: &GLWE<_, i64, R>| {
+            (
+                Gpu::to_host_bytes(DataView::data(res.data())),
+                res.is_canonical(),
+                res.noise(),
+            )
+        };
+        let what = format!("n {n}, rank {rank}, radix {a_base2k}, digits of {k_digit}, canonical {canonical}");
+        let head = crate::hal_impl::product_runs_inverse_head::<super::Runtime>(n, rank + 1);
+        let mapped = head && R::CYCLOTOMIC_ORDER_FACTOR == 2;
+        // The launches of `body` that normalize residues or big values.
+        let traced = |body: &mut dyn FnMut()| {
+            let tracer = Tracer::start(false);
+            body();
+            let launches = tracer.finish().0.launches;
+            let rounds = |label: &Label| matches!(label.name(), "normalize.residues" | "normalize.big");
+            launches.iter().filter(|(label, _)| rounds(label)).count()
+        };
+        let dnum = 150usize.div_ceil(k_digit);
+        for p in [-1i64, 5, 2 * n as i64 - 3] {
+            let layout = GLWEAutomorphismKeyLayout {
+                n: n.into(),
+                base2k: base2k.into(),
+                dnum: dnum.into(),
+                k_digit: k_digit.into(),
+                k_aux: k_digit.into(),
+                rank: rank.into(),
+            };
+            let mut key = module.glwe_automorphism_key_alloc_from_infos::<_, R>(&layout);
+            key.set_p(p);
+            fill_key::<R>(&mut GGLWEToBackendMut::<Gpu, R>::to_backend_mut(&mut key), &mut seed);
+            let mut prepared = module.glwe_automorphism_key_prepared_alloc_from_infos(&layout);
+            let mut scratch = poisoned(module.glwe_automorphism_key_prepare_tmp_bytes(&layout));
+            module.glwe_automorphism_key_prepare(&mut prepared, &key, &mut scratch.arena());
+            let prepared = prepared.to_backend_ref();
+
+            let mut a = module.glwe_alloc_from_infos::<_, R>(&a_infos);
+            module.glwe_fill_from_source(&mut a, &mut source);
+            a.set_canonical(canonical);
+            let mut res = [(); 2].map(|_| module.glwe_alloc_from_infos::<_, R>(&res_infos));
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&res_infos, &a_infos, &layout));
+            let [want, have] = &mut res;
+            module.glwe_automorphism_add_reference(want, &a, &prepared, &mut scratch.arena());
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&res_infos, &a_infos, &layout));
+            let rounded = traced(&mut || module.glwe_automorphism_add(have, &a, &prepared, &mut scratch.arena()));
+            assert!(state(want) == state(have), "add: {what}, p {p}");
+            assert_eq!(rounded == 1, mapped, "add: {what}, p {p}, {rounded}");
+
+            let mut res = [(); 2].map(|_| {
+                let mut res = module.glwe_alloc_from_infos::<_, R>(&a_infos);
+                module.glwe_fill_from_source(&mut res, &mut module.source([3u8; 32]));
+                res.set_canonical(canonical);
+                res
+            });
+            let [want, have] = &mut res;
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
+            module.glwe_automorphism_add_assign_reference(want, &prepared, &mut scratch.arena());
+            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
+            let rounded = traced(&mut || module.glwe_automorphism_add_assign(have, &prepared, &mut scratch.arena()));
+            assert!(state(want) == state(have), "add_assign: {what}, p {p}");
+            assert_eq!(rounded == 1, mapped, "add_assign: {what}, p {p}, {rounded}");
+        }
+
+        let layout = GLWETensorKeyLayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            dnum: dnum.into(),
+            k_digit: k_digit.into(),
+            k_aux: k_digit.into(),
+            rank: rank.into(),
+        };
+        let mut key = module.glwe_tensor_key_alloc_from_infos::<_, R>(&layout);
+        fill_key::<R>(&mut GGLWEToBackendMut::<Gpu, R>::to_backend_mut(&mut key), &mut seed);
+        let mut prepared = module.glwe_tensor_key_prepared_alloc_from_infos(&layout);
+        let mut scratch = poisoned(module.glwe_tensor_key_prepare_tmp_bytes(&layout));
+        module.glwe_tensor_key_prepare(&mut prepared, &key, &mut scratch.arena());
+        let mut a = module.glwe_tensor_alloc_from_infos::<_, R>(&a_infos);
+        module.glwe_fill_from_source(&mut a, &mut source);
+        let mut res = [(); 2].map(|_| module.glwe_alloc_from_infos::<_, R>(&res_infos));
+        let [want, have] = &mut res;
+        let mut scratch = poisoned(module.glwe_tensor_relinearize_tmp_bytes(&res_infos, &a_infos, &layout));
+        module.glwe_tensor_relinearize_reference(want, &a, &prepared, &mut scratch.arena());
+        let mut scratch = poisoned(module.glwe_tensor_relinearize_tmp_bytes(&res_infos, &a_infos, &layout));
+        let rounded = traced(&mut || module.glwe_tensor_relinearize(have, &a, &prepared, &mut scratch.arena()));
+        assert!(state(want) == state(have), "relinearize: {what}");
+        let one = head && a_base2k == base2k;
+        assert_eq!(rounded == 1, one, "relinearize: {what}, {rounded}");
+    }
+    for k_digit in [50, 100, 30] {
+        for canonical in [true, false] {
+            case::<Standard>(1 << 13, 1, 50, k_digit, canonical);
+            case::<ConjugateInvariant>(1 << 13, 1, 50, k_digit, canonical);
+        }
+        case::<Standard>(1 << 9, 1, 50, k_digit, true);
+        case::<Standard>(1 << 13, 2, 50, k_digit, true);
+        case::<Standard>(1 << 13, 1, 45, k_digit, true);
+    }
+}
+
+/// An accumulating automorphism refuses an even power before it changes the ciphertext it adds to, where its launches
+/// are fused and where the reference runs.
+#[cfg(feature = "enable-core")]
+#[test]
+fn accumulating_automorphism_refuses_an_even_power() {
+    use poulpy_core::{
+        GLWEAutomorphism, GLWEAutomorphismKeyPreparedFactory, GLWEFill,
+        layouts::{
+            GLWEAlloc, GLWEAutomorphismKeyLayout, GLWELayout, SetGaloisElement, prepared::GLWEAutomorphismKeyPreparedToBackendRef,
+        },
+    };
+    for n in [1usize << 9, 1 << 13] {
+        let module = Module::<Gpu>::new(n as u64);
+        let infos = GLWELayout {
+            n: n.into(),
+            base2k: 50usize.into(),
+            k: 149usize.into(),
+            rank: 1usize.into(),
+        };
+        let layout = GLWEAutomorphismKeyLayout {
+            n: n.into(),
+            base2k: 50usize.into(),
+            dnum: 3usize.into(),
+            k_digit: 50usize.into(),
+            k_aux: 50usize.into(),
+            rank: 1usize.into(),
+        };
+        let mut key = module.glwe_automorphism_key_prepared_alloc_from_infos::<_>(&layout);
+        key.set_p(2);
+        let key = key.to_backend_ref();
+        let mut res = module.glwe_alloc_from_infos::<_, Standard>(&infos);
+        module.glwe_fill_from_source(&mut res, &mut module.source([3u8; 32]));
+        res.set_canonical(false);
+        let before = Gpu::to_host_bytes(DataView::data(res.data()));
+        let mut scratch = ScratchOwned::<Gpu>::alloc(GLWEAutomorphism::<Gpu, Standard>::glwe_automorphism_tmp_bytes(
+            &module, &infos, &infos, &layout,
+        ));
+        let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            module.glwe_automorphism_add_assign(&mut res, &key, &mut scratch.arena())
+        }))
+        .expect_err("an even power is refused");
+        assert_eq!(refusal.downcast_ref::<&str>().copied(), Some("p must be odd"), "n {n}");
+        assert!(!res.is_canonical(), "n {n}: the flag changed");
+        assert!(
+            Gpu::to_host_bytes(DataView::data(res.data())) == before,
+            "n {n}: the digits changed"
+        );
+    }
+}
+
+/// Random digits in every row of `key`.
+#[cfg(feature = "enable-core")]
+fn fill_key<R: Ring>(key: &mut poulpy_core::layouts::GGLWEBackendMut<'_, Gpu, R>, seed: &mut u64) {
+    let shape = key.data().shape();
+    let count = shape.n() * shape.rows() * shape.cols_in() * shape.cols_out() * shape.size();
+    poulpy_hal::layouts::CopyFromHost::copy_from_host(DataViewMut::data_mut(key.data_mut()), &coefficients(count, seed));
+}
+
 /// The batched giant steps of a linear transformation (`cnv.scale_many` on
 /// the diagonals `dft.gather` lays side by side), which the parity suite's
 /// powers-of-two transformations reach: the suite compares every result with
@@ -2468,6 +3168,7 @@ fn const_mul_plain_sum_matches_reference() {
                 module,
                 &mut have,
                 &a,
+                &vec![0; count],
                 &b,
                 &offsets,
                 acc_size,
@@ -2493,7 +3194,16 @@ fn const_mul_plain_sum_matches_reference() {
             let mut res = module.glwe_alloc_from_infos::<_, $ring>(&layout);
             let (.., acc_size) = glwe_mul_plain_sum_layouts::<Gpu, _, _, _, $ring>(&res, &a, &b, &offsets);
             let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 16);
-            crate::core_impl::const_mul_plain_sum(module, &mut res, &a, &b, &offsets, acc_size, &mut scratch.arena())
+            crate::core_impl::const_mul_plain_sum(
+                module,
+                &mut res,
+                &a,
+                &vec![0; a.len()],
+                &b,
+                &offsets,
+                acc_size,
+                &mut scratch.arena(),
+            )
         }};
     }
     assert!(fused!(Standard, [2, 2]) && fused!(ConjugateInvariant, [1, 1]));
@@ -2503,6 +3213,80 @@ fn const_mul_plain_sum_matches_reference() {
         !fused!(ConjugateInvariant, [2]),
         "a constant of degree 2 rotates over the standard ring only"
     );
+}
+
+/// The product by a sparse polynomial takes one launch whatever its columns, terms, rotations and offset, on canonical
+/// operands, after those that normalize a flag-clear ciphertext, and equals its derived body, at ranks 1 and 2 and at
+/// offsets the normalization takes with either sign.
+#[cfg(feature = "enable-core")]
+#[test]
+fn mul_sparse_plain_takes_one_launch() {
+    use poulpy_core::{
+        GLWEFill, GLWEMulSparsePlain,
+        layouts::{GLWEAlloc, GLWELayout, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut},
+        oep::{glwe_mul_sparse_plain_derived, glwe_mul_sparse_plain_tmp_bytes_derived},
+    };
+
+    use crate::runtime::{Label, Tracer};
+    let module = &*MODULE;
+    let mut source = module.source([9u8; 32]);
+    let base2k = 50;
+    for rank in [1usize, 2] {
+        let layout = |k: usize| GLWELayout {
+            n: N.into(),
+            base2k: base2k.into(),
+            k: k.into(),
+            rank: rank.into(),
+        };
+        let b_layout = GLWEPlaintextLayout {
+            n: 1usize.into(),
+            base2k: base2k.into(),
+            k: (2 * base2k).into(),
+        };
+        let mut a = module.glwe_alloc_from_infos::<_, Standard>(&layout(4 * base2k));
+        module.glwe_fill_from_source(&mut a, &mut source);
+        let constants: Vec<_> = (0..4)
+            .map(|_| {
+                let mut b = module.glwe_plaintext_alloc_from_infos::<_, Standard>(&b_layout);
+                module.glwe_fill_from_source(&mut b, &mut source);
+                b
+            })
+            .collect();
+        let res_k = 5 * base2k - 7;
+        for (count, cnv_offset, canonical, res_k) in [
+            (1, base2k, true, res_k),
+            (3, 0, true, res_k),
+            (3, 0, false, res_k),
+            (4, base2k - 13, true, res_k),
+            (4, 2 * base2k + 1, false, res_k),
+            (3, 0, true, 0),
+        ] {
+            let b: Vec<_> = constants[..count].iter().collect();
+            let exponents = &[0, N - 1, N + 5, 2 * N - 1][..count];
+            GLWEToBackendMut::<Gpu>::set_canonical(&mut a, canonical);
+            let mut want = module.glwe_alloc_from_infos::<_, Standard>(&layout(res_k));
+            let mut have = module.glwe_alloc_from_infos::<_, Standard>(&layout(res_k));
+            let bytes = glwe_mul_sparse_plain_tmp_bytes_derived::<Gpu, _, _, _>(module, &want, &a, &b_layout, count);
+            let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+            glwe_mul_sparse_plain_derived::<Gpu, _, _, _>(module, cnv_offset, &mut want, &a, exponents, &b, &mut scratch.arena());
+            let bytes = module.glwe_mul_sparse_plain_tmp_bytes(&have, &a, &b_layout, count);
+            let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+            let tracer = Tracer::start(false);
+            module.glwe_mul_sparse_plain(cnv_offset, &mut have, &a, exponents, &b, &mut scratch.arena());
+            let (trace, _) = tracer.finish();
+            let context = format!("rank={rank} terms={count} cnv_offset={cnv_offset} canonical={canonical}");
+            assert!(want == have, "{context}");
+            // The derived body takes a result without limbs.
+            if res_k == 0 {
+                continue;
+            }
+            let of = |wanted: Label| trace.launches.iter().filter(|&&(label, _)| label == wanted).count();
+            assert_eq!(of(Label::NormalizeProducts), 1, "{context}");
+            // Nothing beside the normalization of a flag-clear ciphertext.
+            assert_eq!(of(Label::NormalizeLimbs) != 0, !canonical, "{context}");
+            assert_eq!(trace.launches.len(), 1 + of(Label::NormalizeLimbs), "{context}");
+        }
+    }
 }
 
 /// The products of two to four sources against one key in one launch equal one launch per

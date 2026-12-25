@@ -30,7 +30,9 @@ use crate::{
 use poulpy_core::{
     GLWEAdd, GLWEAutomorphismKeyPreparedFactory, GLWEFill, GLWETensorKeyPreparedFactory, LinearTransformation,
     api::GLWECIKeyPreparedFactory,
-    layouts::{GGLWELayout, GLWEAutomorphismKeyPrepared, GLWELayout, GLWESwitchingKeyAlloc, GLWETensorKeyPrepared, LWEInfos},
+    layouts::{
+        GGLWELayout, GLWEAutomorphismKeyPrepared, GLWELayout, GLWESwitchingKeyAlloc, GLWETensorKeyPrepared, LWEInfos, SetK,
+    },
     test_suite::keys::fill_by_digit,
 };
 use poulpy_hal::{
@@ -281,8 +283,15 @@ where
     B: Backend<ZnxWord = i64> + CKKSRoundImpl<Rg>,
     Module<B>: GLWEFill<B, Rg>,
 {
+    round_into(module, fixture_ciphertext::<B, Rg>(module, out_layout, 99), a)
+}
+
+/// [`round`] into `out`.
+fn round_into<B, Rg: Ring>(module: &Module<B>, mut out: CKKSCiphertextOwned<B, Rg>, a: &CKKSCiphertextOwned<B, Rg>) -> Snapshot
+where
+    B: Backend<ZnxWord = i64> + CKKSRoundImpl<Rg>,
+{
     let before = snapshot::<B, _, Rg>(a);
-    let mut out = fixture_ciphertext::<B, Rg>(module, out_layout, 99);
     with_scratch::<B, _>(CKKSRoundOps::<B, Rg>::ckks_round_tmp_bytes(module, &out, a), |s| {
         module.ckks_round(&mut out, a, s)
     })
@@ -325,6 +334,17 @@ where
         // A source whose digits leave the canonical range, its flag clear.
         let lazy = fixture_operand::<B, Rg>(module, &la, 73, true);
         results.push((label, round(module, &half, &lazy)));
+
+        // A source, then a destination, that holds more limbs than its precision.
+        let lowered = |to: &CKKSLayout, seed: u8| {
+            let mut wide = *to;
+            wide.glwe_layout.k = (to.k().as_usize() + 3 * b).into();
+            let mut out = fixture_ciphertext::<B, Rg>(module, &wide, seed);
+            out.set_k(to.k());
+            out
+        };
+        results.push((label, round(module, &half, &lowered(&la, 77))));
+        results.push((label, round_into(module, lowered(&half, 79), &a)));
 
         // The destination at another radix.
         let mut other_radix = half;

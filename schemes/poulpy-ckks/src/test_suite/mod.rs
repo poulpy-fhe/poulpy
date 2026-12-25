@@ -305,6 +305,10 @@ macro_rules! ckks_backend_rank2_test_suite {
                 $crate::test_suite::round::test_round_beyond_pass_rounds_plainly_first
             );
             run_test_result!(
+                round_reads_live_limbs,
+                $crate::test_suite::round::test_round_reads_live_limbs
+            );
+            run_test_result!(
                 round_rejects_invalid_widths,
                 $crate::test_suite::round::test_round_rejects_invalid_widths
             );
@@ -748,6 +752,10 @@ macro_rules! ckks_backend_test_suite {
             run_test_result!(
                 round_beyond_pass_rounds_plainly_first,
                 $crate::test_suite::round::test_round_beyond_pass_rounds_plainly_first
+            );
+            run_test_result!(
+                round_reads_live_limbs,
+                $crate::test_suite::round::test_round_reads_live_limbs
             );
             run_test_result!(
                 round_rejects_invalid_widths,

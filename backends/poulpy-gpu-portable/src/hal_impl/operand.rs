@@ -11,7 +11,7 @@ use crate::{
     module::handle,
     ntt4x30::{DftColumn, Pmat},
     runtime::{Binding, GpuBuf, GpuMut, GpuRef, GpuRuntime},
-    znx::{CarryColumns, Column, Map, Taken, gaps, move_from_temp, permute},
+    znx::{CarryColumns, Column, Columns, Map, Taken, gaps, move_from_temp, permute},
 };
 
 type Word = CrtWord<Primes30, u32>;
@@ -107,6 +107,30 @@ pub(crate) fn column_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i6
 /// Column `col` of an exclusive view, or `None` when it has no limbs.
 pub(crate) fn column_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>, col: usize) -> Option<Column> {
     column(a.data(), a.shape(), col, 1)
+}
+
+/// Every column of a view, or `None` when it has no limbs or no columns.
+fn columns(view: &impl Bind, shape: VecZnxShape, words: u32) -> Option<Columns> {
+    let count = shape.cols();
+    if count == 0 {
+        return None;
+    }
+    let first = column(view, shape, 0, words)?;
+    // The columns are `step` words apart, so the bounds of the last one cover those between.
+    let step = (column(view, shape, count - 1, words)?.base - first.base) / (count as u32 - 1).max(1);
+    Some(Columns { first, count, step })
+}
+
+/// Every column of a shared view, or `None` when it has no limbs or no columns.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+pub(crate) fn columns_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i64, Rg>) -> Option<Columns> {
+    columns(a.data(), a.shape(), 1)
+}
+
+/// Every column of an exclusive view, or `None` when it has no limbs or no columns.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+pub(crate) fn columns_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>) -> Option<Columns> {
+    columns(a.data(), a.shape(), 1)
 }
 
 /// The columns of `carry`, quotient then remainder, each `None` when it has no limbs.

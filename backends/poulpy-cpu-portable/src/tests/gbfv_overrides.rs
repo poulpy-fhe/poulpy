@@ -1,11 +1,13 @@
-//! Counting probes of the GBFV encoding hooks, which run the portable kernels behind a marked region their queries
+//! Counting probes of the GBFV encoding hooks and of the core product by a sparse polynomial, which run the portable kernels behind a marked region their queries
 //! add. Every operation over a hook enters it on exactly its query and matches the oracle, and no call the API refuses
 //! enters it.
 use std::cell::Cell;
 
 use dashu_int::{IBig, UBig};
 use poulpy_core::{
-    layouts::{GLWEBackendMut, GLWEBackendRef, LWEInfos},
+    layouts::{GLWEBackendMut, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos},
+    oep::{GLWERotateImpl, glwe_mul_sparse_plain_derived, glwe_mul_sparse_plain_tmp_bytes_derived},
+    reference::operations::GLWERotateReference,
     test_suite::with_scratch,
 };
 use poulpy_cpu_oracle::FFT64Oracle;
@@ -18,7 +20,7 @@ use poulpy_gbfv::{
     oep::GBFVEncodingImpl,
     test_suite::{
         noise::linear_transformation::test_gbfv_linear_transformation_encode_host,
-        parity::{test_gbfv_bootstrap_parity, test_gbfv_encode_decode_slots_parity},
+        parity::{test_gbfv_bootstrap_parity, test_gbfv_encode_decode_slots_parity, test_gbfv_mul_parity},
     },
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
@@ -36,7 +38,6 @@ poulpy_core::impl_lwe_key_encryption_reference_full!(Probe);
 poulpy_core::impl_lwe_key_preparation_derived_full!(Probe);
 poulpy_core::impl_lwe_key_decompression_derived_full!(Probe);
 poulpy_core::impl_glwe_pack_derived_full!(Probe);
-poulpy_core::impl_glwe_rotate_reference_full!(Probe);
 poulpy_core::impl_ggsw_rotate_derived_full!(Probe);
 poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(Probe);
 poulpy_core::impl_glwe_ci_conversion_reference_full!(Probe);
@@ -49,6 +50,7 @@ const PATTERN: u8 = 0x3C;
 thread_local! {
     static ENCODE_CALLS: Cell<usize> = const { Cell::new(0) };
     static DECODE_CALLS: Cell<usize> = const { Cell::new(0) };
+    static SPARSE_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The probe's counters and its marked region.
@@ -122,6 +124,66 @@ unsafe impl GBFVEncodingImpl for Probe {
             plans.decode_slots(res.data_mut(), a.data(), base2k, tmp);
         });
     }
+}
+
+unsafe impl GLWERotateImpl for Probe {
+    fn glwe_rotate_tmp_bytes(module: &Module<Self>) -> usize {
+        module.glwe_rotate_tmp_bytes_reference()
+    }
+
+    fn glwe_rotate<R, A>(module: &Module<Self>, k: i64, res: &mut R, a: &A)
+    where
+        R: GLWEToBackendMut<Self>,
+        A: GLWEToBackendRef<Self>,
+    {
+        module.glwe_rotate_reference(k, res, a);
+    }
+
+    fn glwe_rotate_assign<R>(module: &Module<Self>, k: i64, res: &mut R, scratch: &mut ScratchArena<'_, Self>)
+    where
+        R: GLWEToBackendMut<Self>,
+    {
+        module.glwe_rotate_assign_reference(k, res, scratch);
+    }
+
+    fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(module: &Module<Self>, res: &R, a: &A, b: &B, terms: usize) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: IntPolyInfos + GLWEInfos,
+    {
+        EXTRA + glwe_mul_sparse_plain_tmp_bytes_derived::<Self, _, _, _>(module, res, a, b, terms)
+    }
+
+    fn glwe_mul_sparse_plain<R, A, B>(
+        module: &Module<Self>,
+        cnv_offset: usize,
+        res: &mut R,
+        a: &A,
+        exponents: &[usize],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        R: GLWEToBackendMut<Self> + GLWEInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos,
+        B: GLWEToBackendRef<Self> + IntPolyInfos + GLWEInfos,
+    {
+        Hooks::count(&SPARSE_CALLS);
+        Hooks::behind_marker(scratch, |rest| {
+            glwe_mul_sparse_plain_derived::<Self, _, _, _>(module, cnv_offset, res, a, exponents, b, rest)
+        });
+    }
+}
+
+/// The product of ciphertexts multiplies by a sparse `t` through the core product by a sparse polynomial, on its query.
+#[test]
+fn gbfv_mul_enters_the_sparse_product() {
+    SPARSE_CALLS.set(0);
+    test_gbfv_mul_parity(&Module::<FFT64Oracle>::new(512), &Module::<Probe>::new(512));
+    assert!(
+        SPARSE_CALLS.get() > 0,
+        "the multiplication by t did not enter glwe_mul_sparse_plain"
+    );
 }
 
 /// The encoder of `t = 29 * 2^57 + 1` with `e = 3` at degree `2^6`: `p^e` has 186 bits, three words.

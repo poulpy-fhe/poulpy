@@ -104,18 +104,11 @@ where
         + poulpy_hal::api::ModuleN
         + crate::reference::keyswitching::GLWEKeyswitchInternal<BE, Rg>
         + crate::api::GLWENormalize<BE, Rg>
+        + poulpy_hal::api::VecZnxCopy<BE, Rg>
         + poulpy_hal::api::VecZnxDftBytesOf
-        + poulpy_hal::api::VecZnxBigBytesOf
-        + poulpy_hal::api::VecZnxIdftApplyTmpBytes
         + poulpy_hal::api::VecZnxIdftNormalizeTmpBytes
-        + poulpy_hal::api::VecZnxBigNormalizeTmpBytes
         + poulpy_hal::api::VecZnxNormalizeTmpBytes
-        + poulpy_hal::api::VecZnxIdftNormalize<BE, Rg>
-        + poulpy_hal::api::VecZnxNormalize<BE, Rg>
-        + poulpy_hal::api::VecZnxBigAddSmallAssign<BE, Rg>
-        + poulpy_hal::api::VecZnxBigNormalize<BE, Rg>
-        + poulpy_hal::api::VecZnxIdftApply<BE, Rg>
-        + poulpy_hal::api::VecZnxNormalizeAssign<BE, Rg>,
+        + poulpy_hal::api::VecZnxNormalize<BE, Rg>,
 {
     fn glwe_keyswitch_tmp_bytes_reference<R, A, K>(&self, res_infos: &R, a_infos: &A, key_infos: &K) -> usize
     where
@@ -147,7 +140,7 @@ where
     ) where
         R: crate::layouts::GLWEToBackendMut<BE, Rg> + crate::layouts::GLWEInfos,
     {
-        crate::reference::keyswitching::glwe::glwe_keyswitch_assign_reference::<BE, _, _, Rg>(self, res, key, scratch)
+        crate::reference::keyswitching::glwe::glwe_keyswitch_assign_reference::<BE, _, Rg>(self, res, key, scratch)
     }
 
     fn glwe_keyswitch_dft_tmp_bytes_reference<A, K>(&self, res_size: usize, a_infos: &A, key_infos: &K) -> usize

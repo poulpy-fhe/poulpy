@@ -2,9 +2,11 @@
 
 use crate::layouts::operand_degree;
 use crate::layouts::{
-    GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+    GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef,
+    IntPolyInfos, LWEInfos,
 };
-use poulpy_hal::layouts::{CnvPVecLBackendRef, CnvPVecRBackendRef, Module, Ring, ScratchArena, VecZnxDftBackendMut};
+use crate::{ScratchArenaTakeGLWE, api::GLWEBytesOf};
+use poulpy_hal::layouts::{CnvPVecLBackendRef, CnvPVecRBackendRef, Module, Ring, ScratchArena, Standard, VecZnxDftBackendMut};
 
 pub(crate) fn ggsw_rotate_tmp_bytes_derived<BE: crate::oep::GLWERotateImpl>(module: &Module<BE>) -> usize {
     BE::glwe_rotate_tmp_bytes(module)
@@ -56,6 +58,78 @@ pub(crate) fn ggsw_rotate_assign_derived<BE: crate::oep::GLWERotateImpl, R>(
             BE::glwe_rotate_assign(module, k, &mut res_at, &mut scratch_iter);
         }
     }
+}
+
+/// Default query of [`GLWERotateImpl::glwe_mul_sparse_plain`](crate::oep::GLWERotateImpl::glwe_mul_sparse_plain), which
+/// an override that falls back to it can report.
+#[doc(hidden)]
+pub fn glwe_mul_sparse_plain_tmp_bytes_derived<BE, R, A, B>(module: &Module<BE>, res: &R, a: &A, b: &B, terms: usize) -> usize
+where
+    BE: crate::oep::GLWERotateImpl + crate::oep::GLWEMulPlainImpl + crate::oep::GLWENormalizeImpl,
+    R: GLWEInfos,
+    A: GLWEInfos,
+    B: IntPolyInfos + GLWEInfos,
+{
+    let copy = BE::scratch_aligned(module.glwe_bytes_of_from_infos(a));
+    let sum = BE::glwe_mul_plain_sum_tmp_bytes(module, res, a, b).max(BE::glwe_normalize_tmp_bytes(module));
+    (terms.checked_add(1).and_then(|copies| copies.checked_mul(copy)))
+        .and_then(|copies| copies.checked_add(sum))
+        .expect("glwe_mul_sparse_plain: scratch size overflows usize")
+}
+
+/// Default body of [`GLWERotateImpl::glwe_mul_sparse_plain`](crate::oep::GLWERotateImpl::glwe_mul_sparse_plain), which
+/// an override can fall back to.
+#[doc(hidden)]
+pub fn glwe_mul_sparse_plain_derived<BE, R, A, B>(
+    module: &Module<BE>,
+    cnv_offset: usize,
+    res: &mut R,
+    a: &A,
+    exponents: &[usize],
+    b: &[&B],
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: crate::oep::GLWERotateImpl + crate::oep::GLWEMulPlainImpl + crate::oep::GLWENormalizeImpl,
+    R: GLWEToBackendMut<BE> + GLWEInfos,
+    A: GLWEToBackendRef<BE> + GLWEInfos,
+    B: GLWEToBackendRef<BE> + IntPolyInfos + GLWEInfos,
+{
+    crate::layouts::assert_glwe_mul_sparse_plain(module, res, a, exponents, b);
+    let widest = b.iter().max_by_key(|b| b.encoded_k()).expect("one term at least");
+    assert!(
+        scratch.available() >= glwe_mul_sparse_plain_tmp_bytes_derived::<BE, _, _, _>(module, res, a, *widest, b.len()),
+        "glwe_mul_sparse_plain: scratch below its query"
+    );
+    let (mut normalized, mut rest) = scratch.borrow().take_glwe_scratch(a);
+    let a = if a.is_canonical() {
+        a.to_backend_ref()
+    } else {
+        BE::glwe_normalize(module, &mut normalized, a, &mut rest.borrow());
+        normalized.to_backend_ref()
+    };
+    let (mut rotations, mut rest) = rest.take_glwe_slice_scratch(b.len(), &a);
+    let two_n = 2 * a.n().as_usize();
+    for (rotated, &exponent) in rotations.iter_mut().zip(exponents) {
+        if !exponent.is_multiple_of(two_n) {
+            BE::glwe_rotate(module, (exponent % two_n) as i64, rotated, &&a);
+        }
+    }
+    let operands: Vec<GLWEBackendRef<'_, BE>> = (rotations.iter().zip(exponents))
+        .map(|(rotated, &exponent)| match exponent.is_multiple_of(two_n) {
+            true => crate::layouts::glwe_backend_ref_from_ref::<BE, Standard>(&a),
+            false => rotated.to_backend_ref(),
+        })
+        .collect();
+    // `GLWEToBackendRef` is implemented for a reference to a view.
+    let operands: Vec<&GLWEBackendRef<'_, BE>> = operands.iter().collect();
+    BE::glwe_mul_plain_sum(
+        module,
+        res,
+        &operands.iter().collect::<Vec<_>>(),
+        b,
+        &vec![cnv_offset; b.len()],
+        &mut rest,
+    );
 }
 
 /// `res = a - res`, with a rank-zero operand affecting the body only.

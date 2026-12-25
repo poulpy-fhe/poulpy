@@ -24,10 +24,15 @@
 //! their step hooks with fused launches. The gadget product adds, rotates
 //! and accumulates as it stores, or runs the first launch of its inverse
 //! transform. Products of several sources against one key share a launch
-//! that reads the key once. A square reads one prepared operand. Each launch
-//! writes a batch of giant-step products of a linear transformation.
-//! For sums of products by constants, the kernel adds the terms as it
-//! normalizes each column. Long columns take multiple launches.
+//! that reads the key once. One launch normalizes every column of a key
+//! switch, a relinearization or a prepared plaintext sum, and that of an
+//! automorphism added to its operand applies the automorphism and the
+//! addition. A square reads one prepared operand. Each launch writes a batch
+//! of giant-step products of a linear transformation, and the gadget operands
+//! of the batch share their launches. The normalization of a baby step
+//! applies its rotation.
+//! For sums of products by constants, the kernel rotates and adds the terms as
+//! it normalizes each column. Long columns take multiple launches.
 //!
 //! # Tuning
 //!
@@ -43,6 +48,8 @@ mod ckks_add_sub;
 mod ckks_impl;
 #[cfg(feature = "enable-ckks")]
 mod ckks_round;
+#[cfg(feature = "enable-core")]
+mod core_automorphism;
 #[cfg(feature = "enable-core")]
 mod core_impl;
 #[cfg(feature = "enable-core")]

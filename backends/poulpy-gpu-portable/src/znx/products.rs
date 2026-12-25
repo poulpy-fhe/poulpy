@@ -311,11 +311,11 @@ pub(crate) fn const_product(
 }
 
 /// One term of the sums [`normalize_products`](super::normalize_products) normalizes: [`const_product`] by a constant
-/// of degree `b_n`, 1 or 2. A constant of degree 2 is `b0 + b1 * X^(n/2)` over the standard ring, limb `v` holding its
-/// two coefficients side by side: `b1` multiplies `a` rotated by half its degree, coefficient `i ^ (n / 2)`, negated
-/// where the rotation wraps.
+/// of degree `b_n`, 1 or 2, then, when `rotated`, by `X^rotation`, `rotation` below `2n`. A constant of degree 2 is
+/// `b0 + b1 * X^(n/2)` over the standard ring, limb `v` holding its two coefficients side by side: `b1` multiplies `a`
+/// rotated by half its degree, coefficient `i ^ (n / 2)`, negated where the rotation wraps.
 #[cube]
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::collapsible_if)]
 pub(crate) fn const_term(
     a: &[u64],
     b: &[u64],
@@ -328,28 +328,58 @@ pub(crate) fn const_term(
     b_base: u32,
     b_stride: u32,
     b_size: u32,
+    rotation: u32,
     #[comptime] b_n: u32,
+    #[comptime] rotated: bool,
 ) -> (u64, u64) {
-    let product = const_product(a, b, i, top, a_base, a_stride, a_size, b_base, b_stride, b_size);
+    // Coefficient `i` of `X^rotation * p` is that of `p` at `i - rotation` modulo `2n`, negated from `n` on.
+    let mut at = i;
+    let mut wrapped = 0u32;
+    if comptime!(rotated) {
+        let place = (i + 2u32 * n - rotation) & (2u32 * n - 1u32);
+        wrapped = place & n;
+        at = place & (n - 1u32);
+    }
+    let product = const_product(a, b, at, top, a_base, a_stride, a_size, b_base, b_stride, b_size);
     let mut lo = product.0;
     let mut hi = product.1;
     if comptime!(b_n == 2) {
         let half = n >> 1u32;
-        let rotated = const_product(a, b, i ^ half, top, a_base, a_stride, a_size, b_base + 1u32, b_stride, b_size);
-        if i < half {
-            let difference = lo - rotated.0;
-            hi -= rotated.1;
-            if lo < rotated.0 {
+        let second = const_product(
+            a,
+            b,
+            at ^ half,
+            top,
+            a_base,
+            a_stride,
+            a_size,
+            b_base + 1u32,
+            b_stride,
+            b_size,
+        );
+        if at < half {
+            let difference = lo - second.0;
+            hi -= second.1;
+            if lo < second.0 {
                 hi -= 1u64;
             }
             lo = difference;
         } else {
-            let sum = lo + rotated.0;
-            hi += rotated.1;
+            let sum = lo + second.0;
+            hi += second.1;
             if sum < lo {
                 hi += 1u64;
             }
             lo = sum;
+        }
+    }
+    if comptime!(rotated) {
+        if wrapped != 0u32 {
+            hi = 0u64 - hi;
+            if lo != 0u64 {
+                hi -= 1u64;
+            }
+            lo = 0u64 - lo;
         }
     }
     (lo, hi)

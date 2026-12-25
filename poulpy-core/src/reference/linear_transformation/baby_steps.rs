@@ -143,10 +143,8 @@ where
     let operand_size = gglwe_gadget_input_size(base2k, k_digit, dnum, a_infos.k(), a_size);
     let n = a_infos.n().as_usize();
     let hoisted_a_dft = module.vec_znx_dft_bytes_of(n, cols - 1, operand_size);
-    // The product, the normalized copy the automorphism reads, and their scratch.
     let hoisted_rot = module.vec_znx_dft_bytes_of(n, cols, key_size)
-        + baby
-        + BE::gglwe_product_idft_normalize_tmp_bytes(module, a_size, key_size, operand_size, key_infos);
+        + BE::gglwe_product_idft_normalize_automorphism_tmp_bytes(module, a_size, key_size, operand_size, key_infos);
     let hoisted_worker = worker_scratch_bytes::<BE>(baby + hoisted_rot.max(prepare));
     let hoisted =
         hoisted_a_dft
@@ -186,37 +184,25 @@ fn glwe_hoisted_baby_rotation<BE, R, Rg: Ring>(
     assert_eq!(key_ref.base2k(), a.base2k());
 
     // `key_size` is this key's own product width; limbs above it stay zeroed.
-    let (mut res_dft, scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(a.n().as_usize(), cols, key_size);
+    let (mut res_dft, mut scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(a.n().as_usize(), cols, key_size);
     crate::layouts::assert_no_row_offset("glwe_hoisted_baby_rotation", &key_ref);
 
     let baby_base2k = baby.base2k().as_usize();
     let baby_k = baby.k().as_usize();
     let a_base2k = a.base2k().as_usize();
-    {
-        // Normalized beside the destination, which the automorphism then writes.
-        let mut baby_ref = baby.to_backend_mut();
-        let (mut normalized, mut scratch_1) = scratch_1.take_vec_znx_scratch(a.n().as_usize(), cols, baby_ref.data.size());
-        BE::gglwe_product_idft_normalize(
-            module,
-            &mut normalized,
-            baby_base2k,
-            baby_k,
-            0,
-            &mut res_dft,
-            a_dft_ref,
-            key_ref,
-            1,
-            &[],
-            Some((&a.data, 0)),
-            a_base2k,
-            None,
-            &mut scratch_1.borrow(),
-        );
-        let normalized = poulpy_hal::layouts::VecZnxToBackendRef::to_backend_ref(&normalized);
-        for col in 0..cols {
-            module.vec_znx_automorphism(key_p, &mut baby_ref.data, col, &normalized, col);
-        }
-    }
+    BE::gglwe_product_idft_normalize_automorphism(
+        module,
+        key_p,
+        &mut baby.to_backend_mut().data,
+        baby_base2k,
+        baby_k,
+        &mut res_dft,
+        a_dft_ref,
+        key_ref,
+        Some((&a.data, 0)),
+        a_base2k,
+        &mut scratch_1,
+    );
 }
 
 /// Fills a pre-allocated baby-step cache with `rot(a, k)` for every `k` already
@@ -364,8 +350,7 @@ pub(super) fn glwe_linear_transformation_baby_steps_prepare<BE, A, H, L, Rg: Rin
                 .filter_map(|(index, _)| key_refs[*index].as_ref().map(|key| (key, key_sizes[*index])))
                 .map(|(key, key_size)| {
                     module.vec_znx_dft_bytes_of(a.n().as_usize(), cols, key_size)
-                        + module.glwe_bytes_of_from_infos(a)
-                        + BE::gglwe_product_idft_normalize_tmp_bytes(module, a_size, key_size, operand_size, key)
+                        + BE::gglwe_product_idft_normalize_automorphism_tmp_bytes(module, a_size, key_size, operand_size, key)
                 })
                 .max()
                 .unwrap_or(0);

@@ -87,7 +87,8 @@ The tensor path normalizes every tensor column, relinearizes and transforms the 
 
 On the per-rotation lazy path, `prod_dft` holds a giant product and `lazy_acc_dft` holds the running sum.
 An identity giant copies or adds the product directly.
-In the [key-switch implementation](../../poulpy-core/src/reference/keyswitching/glwe.rs), `gglwe_product_from_dft` inverse-transforms and normalizes the masks for gadget decomposition and passes the body as a DFT addend to `gglwe_product_fused`.
+For consecutive giants of a batch whose keys share a layout, `gglwe_gadget_operands_from_dft` inverse-transforms and normalizes the masks for gadget decomposition together.
+Each body is then passed as a DFT addend to `gglwe_product_fused`.
 The fused operation takes the gadget product, adds the body and writes or accumulates the automorphed columns in DFT.
 The fallback inverse-transforms each product through one extended-precision column, normalizes it into the destination layout, applies `glwe_automorphism_assign` for a nonidentity giant and adds the ciphertext to the result.
 
@@ -97,7 +98,7 @@ The fallback tree normalizes the leaves before rotating and adding ciphertext no
 
 ### 4.4. Finalization.
 
-The [finalization helpers](../../poulpy-core/src/reference/linear_transformation/lazy.rs) inverse-transform the completed per-rotation DFT accumulator and normalize each column at the destination precision with the remaining signed shift.
+`vec_znx_idft_normalize` inverse-transforms each column of the completed per-rotation DFT accumulator and normalizes it at the destination precision with the remaining signed shift.
 For plaintext products at zero convolution offset, `cnv_offset_to_limb_offset` returns `(0, -base2k)`, leaving a whole-limb shift for normalization.
 The lazy tree inverse-transforms and normalizes each root column in one call.
 Both fallback routes normalize the final ciphertext sum.

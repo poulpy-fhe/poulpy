@@ -3,11 +3,10 @@ use crate::api::GLWENormalize;
 use arrayvec::ArrayVec;
 use poulpy_hal::{
     api::{
-        ModuleN, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft, ScratchArenaTakeVmpPMat,
-        VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes,
-        VecZnxDftAutomorphismPlan, VecZnxDftBytesOf, VecZnxDftCopy, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes,
-        VmpApplyDftToDft, VmpApplyDftToDftAdd, VmpApplyDftToDftAddTmpBytes, VmpApplyDftToDftTmpBytes, VmpExtractSelectedRows,
-        VmpPMatBytesOf,
+        ModuleN, ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, ScratchArenaTakeVmpPMat, VecZnxDftAddAssign, VecZnxDftApply,
+        VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes, VecZnxDftAutomorphismPlan, VecZnxDftBytesOf,
+        VecZnxDftCopy, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VmpApplyDftToDft, VmpApplyDftToDftAdd,
+        VmpApplyDftToDftAddTmpBytes, VmpApplyDftToDftTmpBytes, VmpExtractSelectedRows, VmpPMatBytesOf,
     },
     layouts::{
         Backend, Module, PrepareHint, Ring, ScratchArena, Standard, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
@@ -811,12 +810,8 @@ pub fn gglwe_product_digits_strided_reference<BE: Backend, Rg: Ring>(
 // === Free-function defaults for GLWEKeyswitchReference ===
 
 use poulpy_hal::{
-    api::{
-        VecZnxBigAddSmallAssign, VecZnxBigBytesOf, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VecZnxNormalize, VecZnxNormalizeAssign,
-        VecZnxNormalizeTmpBytes,
-    },
-    layouts::{VecZnxBigToBackendRef, VecZnxToBackendRef, vec_znx_backend_ref_from_ref},
+    api::{VecZnxCopy, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes, VecZnxNormalize, VecZnxNormalizeTmpBytes},
+    layouts::{VecZnxToBackendRef, vec_znx_backend_ref_from_ref},
 };
 
 use crate::layouts::operand_degree;
@@ -906,10 +901,7 @@ where
         + GLWEKeyswitchInternal<BE, Rg>
         + GLWENormalize<BE, Rg>
         + VecZnxDftBytesOf
-        + VecZnxBigBytesOf
-        + VecZnxIdftApplyTmpBytes
         + VecZnxIdftNormalizeTmpBytes
-        + VecZnxBigNormalizeTmpBytes
         + VecZnxNormalizeTmpBytes,
     R: GLWEInfos,
     A: GLWEInfos,
@@ -921,54 +913,29 @@ where
     let mask_cols = a_infos.rank().as_usize();
     let output_size = gglwe_product_output_size(res_infos, a_infos, key_infos);
     let a_dft_size = a_infos.k().div_ceil(key_infos.base2k()) as usize;
-    let lvl_0: usize = module.vec_znx_dft_bytes_of(n, output_cols, output_size);
-    let lvl_1_big: usize = module.vec_znx_big_bytes_of(n, output_cols, output_size);
-    let consume_tmp: usize = module.vec_znx_idft_normalize_tmp_bytes(output_size, output_size);
-    let lvl_1: usize = consume_tmp.max(
-        lvl_1_big
-            + module
-                .vec_znx_idft_apply_tmp_bytes()
-                .max(module.vec_znx_big_normalize_tmp_bytes()),
-    );
-    let lvl_2: usize = if a_infos.base2k() != key_infos.base2k() || key_infos.k_offset().0 > 0 {
-        let small_term_tmp: usize = BE::vec_znx_bytes_of(n, 1, output_size);
-        let a_conv_infos: GLWELayout = GLWELayout {
+    let res_dft: usize = BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, output_cols, output_size));
+    // The gadget operand is held across the product and the normalization.
+    let (operand_size, operand, transform) =
+        glwe_keyswitch_operand_tmp_bytes(module, n, mask_cols, a_infos.k(), a_dft_size, key_infos);
+    let operand = BE::scratch_aligned(operand);
+    let product = BE::gglwe_product_idft_normalize_tmp_bytes(module, res_infos.size(), output_size, operand_size, key_infos);
+    let normalize: usize = module.glwe_normalize_tmp_bytes();
+    let a_bytes: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(a_infos));
+    if a_infos.base2k() != key_infos.base2k() || key_infos.k_offset().0 > 0 {
+        let a_conv: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&GLWELayout {
             n: a_infos.n(),
             base2k: key_infos.base2k(),
             k: a_infos.k(),
             rank: a_infos.rank(),
-        };
-        let lvl_2_0: usize = module.glwe_bytes_of_from_infos(&a_conv_infos);
-        let lvl_2_1: usize = module
-            .vec_znx_normalize_tmp_bytes()
-            .max(module.glwe_keyswitch_internal_from_sizes_tmp_bytes(mask_cols, output_size, a_dft_size, key_infos));
-        let lvl_2_2: usize = small_term_tmp
-            + consume_tmp.max(
-                lvl_1_big
-                    + module
-                        .vec_znx_idft_apply_tmp_bytes()
-                        .max(module.vec_znx_big_normalize_tmp_bytes())
-                        .max(module.vec_znx_normalize_tmp_bytes()),
-            );
-        lvl_2_0 + lvl_2_1.max(lvl_2_2)
+        }));
+        // The body at its own radix, then at the one of the key, beside the operand.
+        let body: usize = BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, a_infos.size()))
+            + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, output_size));
+        let column: usize = module.vec_znx_normalize_tmp_bytes();
+        a_bytes + res_dft + a_conv + normalize.max(column).max(operand + transform.max(body + column.max(product)))
     } else {
-        // The gadget operand is held across the product and the normalization.
-        let operand_size = gglwe_gadget_input_size(
-            key_infos.base2k(),
-            key_infos.k_digit(),
-            key_infos.dnum(),
-            a_infos.k(),
-            a_dft_size,
-        );
-        lvl_1
-            .max(module.glwe_keyswitch_internal_from_sizes_tmp_bytes(mask_cols, output_size, a_dft_size, key_infos))
-            .max(
-                BE::scratch_aligned(module.vec_znx_dft_bytes_of(n, mask_cols, operand_size))
-                    + BE::gglwe_product_idft_normalize_tmp_bytes(module, res_infos.size(), output_size, operand_size, key_infos),
-            )
-    };
-
-    BE::scratch_aligned(module.glwe_bytes_of_from_infos(a_infos)) + (lvl_0 + lvl_2).max(module.glwe_normalize_tmp_bytes())
+        a_bytes + normalize.max(res_dft + operand + transform.max(product))
+    }
 }
 
 pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
@@ -985,7 +952,6 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
         + GLWEKeyswitchInternal<BE, Rg>
         + GLWENormalize<BE, Rg>
         + VecZnxDftBytesOf
-        + VecZnxIdftNormalize<BE, Rg>
         + VecZnxNormalize<BE, Rg>,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
     A: GLWEToBackendRef<BE, Rg> + GLWEInfos,
@@ -1033,15 +999,23 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
         let canonical: bool = a.is_canonical();
         let a = a.to_backend_ref();
         let a_k: usize = a.k().into();
-        let (mut a_tmp, mut scratch_2) = scratch_1.take_glwe_scratch(&GLWELayout {
+        let (mut a_tmp, scratch_2) = scratch_1.take_glwe_scratch(&GLWELayout {
             n: a.n(),
             base2k: key.base2k(),
             k: a.k(),
             rank: a.rank(),
         });
+        let operand_size = gglwe_gadget_input_size(
+            key.base2k(),
+            key.k_digit(),
+            key.dnum(),
+            a.k(),
+            a.k().div_ceil(key.base2k()) as usize,
+        );
+        let (mut a_dft, mut scratch_2) = scratch_2.take_vec_znx_dft_scratch(a.n().as_usize(), a.rank().as_usize(), operand_size);
         // One normalization brings a mask column to the radix of the key, canonical.
         if canonical && a_base2k == key_base2k {
-            glwe_keyswitch_dft_fill(module, &mut res_dft, &&a, key, &mut scratch_2.borrow());
+            glwe_keyswitch_operand(module, &mut a_dft, &&a, key, &mut scratch_2);
         } else {
             for col in 1..a.rank().as_usize() + 1 {
                 module.vec_znx_normalize(
@@ -1056,7 +1030,7 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
                     &mut scratch_2.borrow(),
                 );
             }
-            glwe_keyswitch_dft_fill(module, &mut res_dft, &&a_tmp.to_backend_ref(), key, &mut scratch_2.borrow());
+            glwe_keyswitch_operand(module, &mut a_dft, &&a_tmp.to_backend_ref(), key, &mut scratch_2);
         }
 
         let (mut a_body, scratch_3) = scratch_2.take_vec_znx_scratch(a.n().as_usize(), 1, a.size());
@@ -1087,23 +1061,22 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
         }
 
         res.set_canonical(true);
-        let mut res_ref = res.to_backend_mut();
-        for i in 0..cols {
-            let addend = body.as_ref().filter(|_| i == 0).map(|body| (body, 0));
-            module.vec_znx_idft_normalize(
-                &mut res_ref.data,
-                res_base2k,
-                res_k,
-                0,
-                i,
-                &mut res_dft,
-                i,
-                key_base2k,
-                addend,
-                None,
-                &mut scratch_4.borrow(),
-            );
-        }
+        BE::gglwe_product_idft_normalize(
+            module,
+            &mut res.to_backend_mut().data,
+            res_base2k,
+            res_k,
+            0,
+            &mut res_dft,
+            &a_dft.to_backend_ref(),
+            key,
+            1,
+            &[],
+            body.as_ref().map(|body| (body, 0)),
+            key_base2k,
+            None,
+            &mut scratch_4,
+        );
     } else {
         let (mut a_tmp, mut scratch_2) = scratch_1.take_glwe_scratch(a);
         let a = if a.is_canonical() {
@@ -1159,24 +1132,20 @@ pub(crate) fn glwe_keyswitch_from_operand<BE, R, Rg: Ring>(
     );
 }
 
-pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
-    module: &M,
+pub fn glwe_keyswitch_assign_reference<BE, R, Rg: Ring>(
+    module: &Module<BE>,
     res: &mut R,
     key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
-    BE: Backend,
-    M: GLWEBytesOf<BE>
+    BE: Backend + crate::oep::GGLWEProductDigitsStridedImpl<Rg>,
+    Module<BE>: GLWEBytesOf<BE>
         + GLWEKeyswitchReference<BE, Rg>
         + ModuleN
         + GLWEKeyswitchInternal<BE, Rg>
         + GLWENormalize<BE, Rg>
-        + VecZnxBigAddSmallAssign<BE, Rg>
-        + VecZnxBigBytesOf
-        + VecZnxBigNormalize<BE, Rg>
-        + VecZnxDftBytesOf
-        + VecZnxIdftApply<BE, Rg>
-        + VecZnxNormalizeAssign<BE, Rg>,
+        + VecZnxCopy<BE, Rg>
+        + VecZnxDftBytesOf,
     R: GLWEToBackendMut<BE, Rg> + GLWEInfos,
 {
     assert_eq!(
@@ -1204,74 +1173,52 @@ pub fn glwe_keyswitch_assign_reference<BE, M, R, Rg: Ring>(
         module.glwe_keyswitch_tmp_bytes_reference(res, res, key)
     );
 
+    assert_no_row_offset("glwe_keyswitch_assign", key);
+
     let output_size = gglwe_product_output_size(res, res, key);
-
-    let res_base2k: usize = res.base2k().as_usize();
-    let res_k = res.k().as_usize();
-    let key_base2k: usize = key.base2k().as_usize();
-    if !res.is_canonical() && res_base2k == key_base2k {
-        module.glwe_normalize_assign(res, scratch);
-    }
     let cols: usize = (res.rank() + 1).into();
-    let (mut res_dft, mut scratch_1) = scratch
-        .borrow()
-        .take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
-
-    let (res_big, mut scratch) = if res_base2k != key_base2k {
-        let (mut res_conv, mut scratch_3) = scratch_1.take_glwe_scratch(&GLWELayout {
-            n: res.n(),
-            base2k: key.base2k(),
-            k: res.k(),
-            rank: res.rank(),
-        });
-        module.glwe_normalize(&mut res_conv, res, &mut scratch_3.borrow());
-
-        module.glwe_keyswitch_internal(&mut res_dft, &res_conv, key, &mut scratch_3);
-
-        let (mut res_big, mut scratch) = scratch_3.take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
-        let res_dft_ref = res_dft.to_backend_ref();
-        for i in 0..cols {
-            module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, &mut scratch);
-        }
-        module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_conv.to_backend_ref().data, 0);
-        (res_big, scratch)
-    } else {
-        {
-            let mut ks_scratch = scratch_1.borrow();
-            module.glwe_keyswitch_internal(&mut res_dft, res, key, &mut ks_scratch);
-        }
-        let res_ref = GLWEToBackendRef::<BE, Rg>::to_backend_ref(res);
-        let (mut res_big, mut scratch) = scratch_1.take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
-        let res_dft_ref = res_dft.to_backend_ref();
-        for i in 0..cols {
-            module.vec_znx_idft_apply(&mut res_big, i, &res_dft_ref, i, &mut scratch);
-        }
-        module.vec_znx_big_add_small_assign(&mut res_big, 0, &res_ref.data, 0);
-        (res_big, scratch)
-    };
-    let res_big_ref = res_big.to_backend_ref();
-    res.set_canonical(true);
-    let mut res_ref = res.to_backend_mut();
-    for i in 0..cols {
-        module.vec_znx_big_normalize(
-            &mut res_ref.data,
-            res_base2k,
-            res_k,
-            0,
-            i,
-            &res_big_ref,
-            key_base2k,
-            i,
-            None,
-            &mut scratch.borrow(),
-        );
+    // The input at the radix of the key: all of it once normalized, else the body alone, which the destination
+    // overwrites while it is added back.
+    let (mut a, mut scratch) = scratch.borrow().take_glwe_scratch(&GLWELayout {
+        n: res.n(),
+        base2k: key.base2k(),
+        k: res.k(),
+        rank: res.rank(),
+    });
+    let normalized = !res.is_canonical() || res.base2k() != key.base2k();
+    if normalized {
+        module.glwe_normalize(&mut a, res, &mut scratch);
     }
+    let (mut res_dft, scratch_1) = scratch.take_vec_znx_dft_scratch(res.n().as_usize(), cols, output_size);
+    let (mut a_dft, mut scratch_2) = scratch_1.take_vec_znx_dft_scratch(
+        res.n().as_usize(),
+        res.rank().as_usize(),
+        glwe_keyswitch_operand_size(&a, key),
+    );
+    if normalized {
+        glwe_keyswitch_operand(module, &mut a_dft, &&a.to_backend_ref(), key, &mut scratch_2);
+    } else {
+        let source = GLWEToBackendRef::<BE, Rg>::to_backend_ref(res);
+        glwe_keyswitch_operand(module, &mut a_dft, &&source, key, &mut scratch_2);
+        module.vec_znx_copy(&mut a.data, 0, &source.data, 0);
+    }
+    glwe_keyswitch_from_operand(
+        module,
+        res,
+        &mut res_dft,
+        &a.to_backend_ref(),
+        &a_dft.to_backend_ref(),
+        key,
+        &mut scratch_2,
+    );
 }
 
-/// Scratch of [`gglwe_product_from_dft`] for a source of rank `rank` and `source_size` limbs:
-/// its operand beside the operand's own work, then the fused product.
+/// Scratch of the key switches of `count` sources of rank `rank` and `source_size` limbs whose operands are laid out
+/// together, one source being [`gglwe_product_from_dft`]: their operands beside the operands' own work, then the
+/// fused product.
 pub(crate) fn gglwe_product_from_dft_tmp_bytes<BE, K, Rg: Ring>(
     module: &Module<BE>,
+    count: usize,
     rank: usize,
     source_size: usize,
     key_infos: &K,
@@ -1284,8 +1231,8 @@ where
     let key_size = key_infos.size();
     let operand_size = crate::gadget::gglwe_gadget_dft_operand_size(key_infos, source_size, key_size);
     let operand = module.vec_znx_dft_bytes_of(key_infos.n().as_usize(), rank, operand_size);
-    BE::scratch_aligned(operand)
-        + crate::gadget::gglwe_gadget_dft_apply_from_dft_tmp_bytes::<BE, _, _>(module, source_size, key_size, key_infos)
+    count * BE::scratch_aligned(operand)
+        + BE::gglwe_gadget_operands_from_dft_tmp_bytes(module, count, source_size, key_size, key_infos)
         + BE::gglwe_product_fused_tmp_bytes(module, source_size.max(key_size), key_size, operand_size, key_infos)
 }
 
@@ -1424,5 +1371,5 @@ where
     Module<BE>: ModuleN + VecZnxDftBytesOf + poulpy_hal::api::VecZnxIdftNormalizeTmpBytes + VecZnxGadgetDecomposeTmpBytes,
     K: GGLWEInfos,
 {
-    gglwe_product_from_dft_tmp_bytes(module, rank, source_size, key_infos)
+    gglwe_product_from_dft_tmp_bytes(module, 1, rank, source_size, key_infos)
 }

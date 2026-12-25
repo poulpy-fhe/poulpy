@@ -4,20 +4,29 @@ use std::{
 };
 
 use cubecl::prelude::*;
-use poulpy_ckks::shaping::{ShapingProfile, conjugate_invariant};
-use poulpy_hal::layouts::{Module, Ring, VecZnxBackendMut, VecZnxBackendRef, vec_znx_backend_ref_from_mut};
+use poulpy_ckks::{
+    oep::{CKKSShapedRoundingImpl, CKKSShapedRoundingObserveImpl},
+    shaping::{ShapingProfile, conjugate_invariant},
+};
+use poulpy_hal::{
+    api::ScratchArenaTakeVecZnx,
+    layouts::{
+        Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxToBackendMut, vec_znx_backend_ref_from_mut,
+    },
+};
 
 use crate::{
     NTT4x30Gpu,
-    hal_impl::{column_mut, column_ref},
+    hal_impl::{column_mut, columns_mut, columns_ref},
     module::handle,
-    runtime::{GpuBuf, GpuRuntime, Label, access, launch},
+    runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch},
+    znx::{Columns, center, check_normalize, normalize_columns, shift_right},
 };
 
 /// Tables `inverse[..period] ++ U[..period]` keyed by the ring's wire tag and the shaping
 /// coefficients: `period` is `2R` on the standard ring and `R` on the conjugate-invariant ring,
 /// so a unit without a conjugate-invariant shift has one table per ring. A table depends on the
-/// layout, so unlike the transform tables of `Module::new` it is uploaded on the first correction
+/// layout, so unlike the transform tables of `Module::new` it is uploaded on the first rounding
 /// that uses it: a `Replay` closure is called once before it is recorded.
 type ShapingKey = (u8, Vec<i16>);
 struct ShapingTables<RT: GpuRuntime>(Mutex<HashMap<ShapingKey, Arc<GpuBuf<RT>>>>);
@@ -66,53 +75,91 @@ fn preimage_kernel(
     low: &[u64],
     table: &[u64],
     n: u32,
+    cols: u32,
     h_base: u32,
+    h_step: u32,
     low_base: u32,
+    low_step: u32,
     table_base: u32,
     terms: u32,
     lambda: u32,
     #[comptime] invariant: bool,
 ) {
-    let i = ABSOLUTE_POS as u32;
-    if i < n {
+    let unit = ABSOLUTE_POS as u32;
+    if unit < n * cols {
+        let col = unit / n;
+        let i = unit - col * n;
         let modulus = 1u64 << lambda as u64;
         let mask = modulus - 1u64;
-        let mut value = product(low, table, i, n, low_base, table_base, terms, invariant) & mask;
+        let mut value = product(low, table, i, n, low_base + col * low_step, table_base, terms, invariant) & mask;
         if value > mask >> 1u64 {
             value -= modulus;
         }
-        h[(h_base + i) as usize] = value;
+        h[(h_base + col * h_step + i) as usize] = value;
     }
 }
 
+/// Every limb of every column of `a - g*h * 2^(shift - a_base2k * (limb + 1))` on `size` limbs: the product is
+/// subtracted from limb `limb` up as centered digits, and its part past the first limb, an integer, is dropped.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn correction_kernel(
-    carry: &mut [u64],
+fn sum_kernel(
+    sum: &mut [u64],
+    a: &[u64],
     h: &[u64],
-    low: &[u64],
     table: &[u64],
     n: u32,
-    carry_base: u32,
-    carry_stride: u32,
+    cols: u32,
+    size: u32,
+    sum_base: u32,
+    sum_step: u32,
+    sum_stride: u32,
+    a_base: u32,
+    a_step: u32,
+    a_stride: u32,
     h_base: u32,
-    low_base: u32,
+    h_step: u32,
     table_base: u32,
     terms: u32,
-    lambda: u32,
+    a_base2k: u32,
+    limb: u32,
+    shift: u32,
     #[comptime] invariant: bool,
 ) {
-    let i = ABSOLUTE_POS as u32;
-    if i < n {
-        let c = low[(low_base + i) as usize];
-        let gh = product(h, table, i, n, h_base, table_base + terms, terms, invariant);
-        // Signed shifts before subtraction are exact because the low bits agree.
-        carry[(carry_base + i) as usize] = shift_signed(c, lambda) - shift_signed(gh, lambda);
-        carry[(carry_base + carry_stride + i) as usize] = 0u64 - c;
+    let unit = ABSOLUTE_POS as u32;
+    if unit < n * cols {
+        let col = unit / n;
+        let i = unit - col * n;
+        let sum_at = sum_base + col * sum_step + i;
+        let a_at = a_base + col * a_step + i;
+        let ab = a_base2k as u64;
+        let ab_up = 64u64 - ab;
+        let mask = (1u64 << ab) - 1u64;
+        let half = (1u64 << ab) >> 1u64;
+        let gh = product(h, table, i, n, h_base + col * h_step, table_base + terms, terms, invariant);
+        // `g*h << shift` as a 128-bit two's complement value.
+        let up = shift as u64;
+        let mut lo = gh << up;
+        let mut hi = ((0u64 - (gh >> 63u64)) << up) | ((gh >> 1u64) >> (63u64 - up));
+        let mut carry = 0u64;
+        let mut left = size;
+        while left != 0u32 {
+            left -= 1u32;
+            let mut word = a[(a_at + left * a_stride) as usize];
+            if left <= limb {
+                let (digit, next) = center((lo & mask) + carry, ab, half);
+                word -= digit;
+                carry = next;
+                let shifted = shift_right(lo, hi, ab, ab_up);
+                lo = shifted.0;
+                hi = shifted.1;
+            }
+            sum[(sum_at + left * sum_stride) as usize] = word;
+        }
     }
 }
 
-/// The first half of [`correction_kernel`]: the product `g*h` in limb zero of `carry` and `-low` in limb one.
+/// The product `g*h` in limb zero of `carry` and `-low` in limb one.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
 fn multiple_kernel(
@@ -136,39 +183,19 @@ fn multiple_kernel(
     }
 }
 
-/// The second half of [`correction_kernel`], from the product in limb zero of `carry`.
+/// `(low - g*h) / 2^lambda` in limb zero of `carry`, from the product [`multiple_kernel`] leaves there.
 #[cube(launch_unchecked)]
 fn difference_kernel(carry: &mut [u64], low: &[u64], n: u32, carry_base: u32, low_base: u32, lambda: u32) {
     let i = ABSOLUTE_POS as u32;
     if i < n {
         let at = (carry_base + i) as usize;
+        // Signed shifts before subtraction are exact because the low bits agree.
         carry[at] = shift_signed(low[(low_base + i) as usize], lambda) - shift_signed(carry[at], lambda);
     }
 }
 
-/// The correction of `low`, in two launches: the preimage, then the product and the difference. With an observer the
-/// second is two launches, and `observe` reads the preimage and the product between them.
-fn correction<RT: GpuRuntime, R: Ring, O>(
-    module: &Module<NTT4x30Gpu<RT>>,
-    carry: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
-    h: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
-    low: &VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>,
-    profile: &ShapingProfile<R>,
-    lambda: usize,
-    observe: Option<O>,
-) where
-    O: FnOnce(VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>, VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>),
-{
-    assert!(low.n() == h.n() && low.n() == carry.n(), "shaping degrees differ");
-    assert!(
-        low.cols() == 1 && low.size() == 1 && h.cols() == 1 && h.size() == 1 && carry.cols() == 1 && carry.size() == 2,
-        "invalid shaping buffers"
-    );
-    assert!(
-        low.n().is_multiple_of(profile.period()) && lambda > 0 && lambda <= profile.max_pass_bits(),
-        "invalid shaping depth or degree"
-    );
-    let _access = access::shared();
+/// The device table `inverse[..period] ++ U[..period]` of `profile`.
+fn shaping_table<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT>>, profile: &ShapingProfile<R>) -> Binding {
     let table = handle(module)
         .plan_cache()
         .with_or_create::<ShapingTables<RT>, _, _>(
@@ -186,47 +213,29 @@ fn correction<RT: GpuRuntime, R: Ring, O>(
             },
         )
         .expect("shaping table cache");
-    let table = table.view().binding().expect("shaping table storage");
-    let low = column_ref(low, 0).expect("shaping input storage");
-    let h_column = column_mut(h, 0).expect("shaping preimage storage");
-    let carry_column = column_mut(carry, 0).expect("shaping correction storage");
-    let invariant = conjugate_invariant::<R>();
-    let n = low.n;
-    let terms = profile.period() as u32;
+    table.view().binding().expect("shaping table storage")
+}
+
+/// The preimage `h = centered(U^-1 * low mod 2^lambda)` of every column of `low`.
+fn preimage<RT: GpuRuntime, R: Ring>(h: &Columns, low: &Columns, table: &Binding, profile: &ShapingProfile<R>, lambda: usize) {
+    let (n, cols, terms) = (low.first.n, low.count, profile.period());
     launch!(
-        RT, Label::ShapingPreimage, n * (profile.period() + 1) * 8, preimage_kernel, (n, RT::GROUP, RT::GROUP);
-        [h_column.binding => u64, low.binding => u64, table => u64];
-        [n as u32, h_column.base, low.base, table.base::<u64>(), terms, lambda as u32];
-        [invariant]
-    );
-    let Some(observe) = observe else {
-        launch!(
-            RT, Label::ShapingCorrection, n * (profile.period() + 3) * 8, correction_kernel, (n, RT::GROUP, RT::GROUP);
-            [carry_column.binding => u64, h_column.binding => u64, low.binding => u64, table => u64];
-            [n as u32, carry_column.base, carry_column.stride, h_column.base, low.base, table.base::<u64>(), terms, lambda as u32];
-            [invariant]
-        );
-        return;
-    };
-    launch!(
-        RT, Label::ShapingCorrection, n * (profile.period() + 3) * 8, multiple_kernel, (n, RT::GROUP, RT::GROUP);
-        [carry_column.binding => u64, h_column.binding => u64, low.binding => u64, table => u64];
-        [n as u32, carry_column.base, carry_column.stride, h_column.base, low.base, table.base::<u64>(), terms];
-        [invariant]
-    );
-    observe(
-        vec_znx_backend_ref_from_mut::<NTT4x30Gpu<RT>, R>(h),
-        vec_znx_backend_ref_from_mut::<NTT4x30Gpu<RT>, R>(carry).window_limbs(0, 1, 1),
-    );
-    launch!(
-        RT, Label::ShapingCorrection, n * 3 * 8, difference_kernel, (n, RT::GROUP, RT::GROUP);
-        [carry_column.binding => u64, low.binding => u64];
-        [n as u32, carry_column.base, low.base, lambda as u32];
-        []
+        RT, Label::ShapingPreimage, cols * n * (terms + 1) * 8, preimage_kernel, (cols * n, RT::GROUP, RT::GROUP);
+        [h.first.binding => u64, low.first.binding => u64, *table => u64];
+        [n as u32, cols as u32, h.first.base, h.step, low.first.base, low.step, table.base::<u64>(), terms as u32, lambda as u32];
+        [conjugate_invariant::<R>()]
     );
 }
 
-unsafe impl<RT: GpuRuntime, R: Ring> poulpy_ckks::oep::CKKSShapedRoundingImpl<R> for NTT4x30Gpu<RT> {
+/// The checks of a shaping step at depth `lambda` over degree `n`.
+fn check_shaping<R: Ring>(n: usize, profile: &ShapingProfile<R>, lambda: usize) {
+    assert!(
+        n.is_multiple_of(profile.period()) && lambda > 0 && lambda <= profile.max_pass_bits(),
+        "invalid shaping depth or degree"
+    );
+}
+
+unsafe impl<RT: GpuRuntime, R: Ring> CKKSShapedRoundingImpl<R> for NTT4x30Gpu<RT> {
     fn ckks_shaped_round_correction(
         module: &Module<Self>,
         carry: &mut VecZnxBackendMut<'_, Self, R>,
@@ -235,12 +244,67 @@ unsafe impl<RT: GpuRuntime, R: Ring> poulpy_ckks::oep::CKKSShapedRoundingImpl<R>
         profile: &ShapingProfile<R>,
         lambda: usize,
     ) {
-        type Unobserved<RT, R> = fn(VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>, VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>);
-        correction::<RT, R, Unobserved<RT, R>>(module, carry, h, low, profile, lambda, None);
+        Self::ckks_shaped_round_observe(module, carry, h, low, profile, lambda, |_, _| {});
+    }
+
+    /// The low bits, the preimages and the corrected sum of every column.
+    fn ckks_shaped_round_tmp_bytes(_module: &Module<Self>, n: usize, cols: usize, size: usize) -> usize {
+        2 * Self::scratch_aligned(Self::vec_znx_bytes_of(n, cols, 1))
+            + Self::scratch_aligned(Self::vec_znx_bytes_of(n, cols, size))
+    }
+
+    /// Every column in four launches: the low bits `c`, the preimages `h`, the sums `a - g*h * 2^-(res_k + lambda)`,
+    /// which are the ones the reference reaches through its two correction limbs, and their normalization.
+    fn ckks_shaped_round(
+        module: &Module<Self>,
+        res: &mut VecZnxBackendMut<'_, Self, R>,
+        res_base2k: usize,
+        res_k: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_base2k: usize,
+        profile: &ShapingProfile<R>,
+        lambda: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        let (n, cols, size) = (a.n(), a.cols(), a.size());
+        // `g*h` weighs `2^-position`.
+        let position = res_k + lambda;
+        assert!(res.n() == n && res.cols() == cols, "shaped rounding between different shapes");
+        assert!(position <= size * a_base2k, "shaping depth below the source");
+        check_shaping(n, profile, lambda);
+        check_normalize(n, res.size(), res_base2k, res_k, n, a_base2k, false);
+        let (mut low, scratch) = scratch.borrow().take_vec_znx_scratch::<R>(n, cols, 1);
+        let (mut h, scratch) = scratch.take_vec_znx_scratch::<R>(n, cols, 1);
+        let (mut sum, _) = scratch.take_vec_znx_scratch::<R>(n, cols, size);
+        let Some(res) = columns_mut(res) else { return };
+        let _access = access::shared();
+        let table = shaping_table(module, profile);
+        let a = columns_ref(a).expect("rounding input storage");
+        let low = columns_mut(&low.to_backend_mut()).expect("shaping input storage");
+        let h = columns_mut(&h.to_backend_mut()).expect("shaping preimage storage");
+        let sum = columns_mut(&sum.to_backend_mut()).expect("shaping sum storage");
+
+        normalize_columns::<RT>(&low, lambda, lambda, res_k as i64, &a, a_base2k);
+        preimage::<RT, R>(&h, &low, &table, profile, lambda);
+        let terms = profile.period();
+        let limb = position.div_ceil(a_base2k) - 1;
+        let shift = a_base2k * (limb + 1) - position;
+        launch!(
+            RT, Label::ShapingSum, cols * n * (terms + 2 * size) * 8, sum_kernel, (cols * n, RT::GROUP, RT::GROUP);
+            [sum.first.binding => u64, a.first.binding => u64, h.first.binding => u64, table => u64];
+            [
+                n as u32, cols as u32, size as u32, sum.first.base, sum.step, sum.first.stride, a.first.base, a.step,
+                a.first.stride, h.first.base, h.step, table.base::<u64>(), terms as u32, a_base2k as u32, limb as u32,
+                shift as u32
+            ];
+            [conjugate_invariant::<R>()]
+        );
+        normalize_columns::<RT>(&res, res_base2k, res_k, 0, &sum, a_base2k);
     }
 }
 
-unsafe impl<RT: GpuRuntime, R: Ring> poulpy_ckks::oep::CKKSShapedRoundingObserveImpl<R> for NTT4x30Gpu<RT> {
+unsafe impl<RT: GpuRuntime, R: Ring> CKKSShapedRoundingObserveImpl<R> for NTT4x30Gpu<RT> {
+    /// The correction in three launches, the observer reading the preimage and the product before the last.
     fn ckks_shaped_round_observe(
         module: &Module<Self>,
         carry: &mut VecZnxBackendMut<'_, Self, R>,
@@ -250,6 +314,35 @@ unsafe impl<RT: GpuRuntime, R: Ring> poulpy_ckks::oep::CKKSShapedRoundingObserve
         lambda: usize,
         observe: impl FnOnce(VecZnxBackendRef<'_, Self, R>, VecZnxBackendRef<'_, Self, R>),
     ) {
-        correction(module, carry, h, low, profile, lambda, Some(observe));
+        let n = low.n();
+        assert!(n == h.n() && n == carry.n(), "shaping degrees differ");
+        assert!(
+            low.cols() == 1 && low.size() == 1 && h.cols() == 1 && h.size() == 1 && carry.cols() == 1 && carry.size() == 2,
+            "invalid shaping buffers"
+        );
+        check_shaping(n, profile, lambda);
+        let _access = access::shared();
+        let table = shaping_table(module, profile);
+        let low = columns_ref(low).expect("shaping input storage");
+        let h_columns = columns_mut(h).expect("shaping preimage storage");
+        let carry_column = column_mut(carry, 0).expect("shaping correction storage");
+        preimage::<RT, R>(&h_columns, &low, &table, profile, lambda);
+        let (low, h_column, terms) = (low.first, h_columns.first, profile.period());
+        launch!(
+            RT, Label::ShapingCorrection, n * (terms + 3) * 8, multiple_kernel, (n, RT::GROUP, RT::GROUP);
+            [carry_column.binding => u64, h_column.binding => u64, low.binding => u64, table => u64];
+            [n as u32, carry_column.base, carry_column.stride, h_column.base, low.base, table.base::<u64>(), terms as u32];
+            [conjugate_invariant::<R>()]
+        );
+        observe(
+            vec_znx_backend_ref_from_mut::<Self, R>(h),
+            vec_znx_backend_ref_from_mut::<Self, R>(carry).window_limbs(0, 1, 1),
+        );
+        launch!(
+            RT, Label::ShapingCorrection, n * 3 * 8, difference_kernel, (n, RT::GROUP, RT::GROUP);
+            [carry_column.binding => u64, low.binding => u64];
+            [n as u32, carry_column.base, low.base, lambda as u32];
+            []
+        );
     }
 }

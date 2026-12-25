@@ -14,7 +14,7 @@ use poulpy_hal::{
     },
 };
 
-use crate::layouts::{Base2K, Degree, GLWEInfos, GLWEToBackendMut, operand_degree};
+use crate::layouts::{Base2K, Degree, GLWEInfos, GLWEToBackendMut, assert_glwe_mul_prepared_plain_sum, operand_degree};
 
 use crate::gadget::cnv_offset_to_limb_offset;
 
@@ -154,7 +154,7 @@ where
     {
         const OP: &str = "glwe_mul_prepared_plain_sum";
         let (n, cols) = (res.n().as_usize(), res.rank().as_usize() + 1);
-        check_terms::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
+        assert_glwe_mul_prepared_plain_sum::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
         assert!(
             scratch.available() >= self.glwe_mul_prepared_plain_sum_tmp_bytes_reference(res, a_size, b_size),
             "glwe_mul_prepared_plain_sum: scratch below its query"
@@ -232,7 +232,7 @@ where
     {
         const OP: &str = "glwe_mul_prepared_plain_sum_add";
         let (n, cols) = (res.n().as_usize(), res.rank().as_usize() + 1);
-        check_terms::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
+        assert_glwe_mul_prepared_plain_sum::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
         assert!(res.base2k() == base2k, "{OP}: res must be at the radix of the operands");
         assert!(
             scratch.available() >= self.glwe_mul_prepared_plain_sum_add_tmp_bytes_reference(res, a_size, b_size),
@@ -348,7 +348,7 @@ where
     {
         const OP: &str = "glwe_mul_prepared_plain_sum_dft";
         let (n, cols) = (operand_degree(self.n(), &[Degree(res.n() as u32)]), res.cols());
-        check_terms::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
+        assert_glwe_mul_prepared_plain_sum::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
         assert!(
             scratch.available() >= self.glwe_mul_prepared_plain_sum_dft_tmp_bytes_reference(res.size(), a_size, b_size),
             "glwe_mul_prepared_plain_sum_dft: scratch below its query"
@@ -385,7 +385,7 @@ where
     {
         const OP: &str = "glwe_mul_prepared_plain_sum_dft_add";
         let (n, cols, size) = (operand_degree(self.n(), &[Degree(res.n() as u32)]), res.cols(), res.size());
-        check_terms::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
+        assert_glwe_mul_prepared_plain_sum::<BE, _, _, Rg>(OP, n, cols, a, a_size, b, b_size, galois);
         assert!(
             scratch.available() >= self.glwe_mul_prepared_plain_sum_dft_add_tmp_bytes_reference(size, a_size, b_size),
             "glwe_mul_prepared_plain_sum_dft_add: scratch below its query"
@@ -400,45 +400,6 @@ where
             self.vec_znx_dft_add_assign(res, col, &sum.to_backend_ref(), 0);
         }
     }
-}
-
-/// The refusals of the summed products, `op` naming the public operation, for a result of degree `n` and `cols` columns.
-#[allow(clippy::too_many_arguments)]
-fn check_terms<BE, AP, BP, Rg: Ring>(
-    op: &str,
-    n: usize,
-    cols: usize,
-    a: &[&AP],
-    a_size: usize,
-    b: &[&BP],
-    b_size: usize,
-    galois: &[i64],
-) where
-    BE: Backend,
-    AP: CnvPVecLToBackendRef<BE, Rg>,
-    BP: CnvPVecRToBackendRef<BE, Rg>,
-{
-    assert!(
-        !a.is_empty() && b.len() == a.len() && galois.len() == a.len(),
-        "{op}: a must be non-empty, and b and galois as long"
-    );
-    assert!(galois.iter().all(|&g| g & 1 == 1), "{op}: every Galois element must be odd");
-    assert!(
-        a.iter()
-            .map(|ap| ap.to_backend_ref())
-            .all(|ap| (ap.n(), ap.cols(), ap.size()) == (n, cols, a_size)),
-        "{op}: every a[t] must be of the degree of res, with rank + 1 columns of a_size limbs"
-    );
-    assert!(
-        b.iter().map(|bp| bp.to_backend_ref()).all(|bp| {
-            bp.cols() == 1
-                && bp.size() == b_size
-                && bp.n().is_power_of_two()
-                && bp.n() >= BE::MIN_DEGREE
-                && n.is_multiple_of(bp.n())
-        }),
-        "{op}: every b[t] must be one column of b_size limbs, of a degree dividing that of res"
-    );
 }
 
 /// Refills `terms` with the convolution terms of column `col`.
