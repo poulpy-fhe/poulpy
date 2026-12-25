@@ -1,9 +1,138 @@
 //! The upstream `poulpy-gbfv` suites, with `NTT4x30Portable` as the comparison and encryption
 //! reference.
 
+use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
+use poulpy_core::layouts::{GLWEToBackendMut, GLWEToBackendRef};
+use poulpy_gbfv::layouts::{
+    GBFVPlaintextAlloc, GBFVPlaintextOwned, GBFVResiduesAlloc, GBFVResiduesToBackendMut, GBFVResiduesToBackendRef,
+};
+use poulpy_hal::{
+    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    layouts::{Module, ScratchOwned},
+};
+
 poulpy_gbfv::gbfv_backend_test_suite!(mod gbfv, backend = crate::tests::Gpu, base2k_47);
 poulpy_gbfv::gbfv_parity_test_suite!(mod gbfv_parity, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::tests::Gpu);
 poulpy_gbfv::gbfv_encryption_parity_test_suite!(mod gbfv_encryption_parity, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::tests::Gpu);
+
+/// The plaintext and the slots that `BE` computes under the modulus `q` and `roots`: those encoding the residues
+/// `slots`, and those of the polynomial of digits `digits`. `observe` runs each of the two transforms.
+fn transforms<BE: poulpy_gbfv::oep::GBFVEncodingImpl<ZnxWord = i64> + poulpy_hal::oep::HalModuleImpl>(
+    q: &UBig,
+    roots: &[UBig],
+    base2k: usize,
+    slots: &[u64],
+    digits: &[i64],
+    mut observe: impl FnMut(&mut dyn FnMut()),
+) -> (Vec<i64>, Vec<u64>) {
+    let n = 1usize << (roots.len() - 1);
+    let limbs = slots.len() / n;
+    let module = Module::<BE>::new(n.max(16) as u64);
+    let plans = BE::gbfv_encoding_plans_create(&module, q, roots);
+    let mut scratch = ScratchOwned::<BE>::alloc(BE::gbfv_encoding_with_plan_tmp_bytes(&module, n, &plans));
+    let mut residues = module.gbfv_residues_alloc(n, limbs);
+    let bytes = size_of_val(slots);
+    BE::copy_host_to_view(
+        &mut BE::region_mut(residues.data_mut(), 0, bytes),
+        bytemuck::cast_slice(slots),
+    );
+    let k = base2k * digits.len() / n;
+    let mut poly: GBFVPlaintextOwned<BE> = module.gbfv_plaintext_alloc(n.into(), base2k.into(), k.into());
+    let (mut encoded, mut decoded) = (vec![0i64; digits.len()], vec![0u64; slots.len()]);
+    {
+        let mut poly = GLWEToBackendMut::<BE>::to_backend_mut(&mut poly);
+        observe(&mut || {
+            BE::gbfv_encode_slots_with_plan(
+                &module,
+                &plans,
+                &mut poly,
+                &GBFVResiduesToBackendRef::<BE>::to_backend_ref(&residues),
+                &mut scratch.borrow(),
+            )
+        });
+        let data = poly.data_mut().data_mut();
+        BE::copy_view_to_host(&BE::view_ref_mut(data), bytemuck::cast_slice_mut(&mut encoded));
+        BE::copy_host_to_view(data, bytemuck::cast_slice(digits));
+    }
+    let poly = GLWEToBackendRef::<BE>::to_backend_ref(&poly);
+    observe(&mut || {
+        BE::gbfv_decode_slots_with_plan(
+            &module,
+            &plans,
+            &mut GBFVResiduesToBackendMut::<BE>::to_backend_mut(&mut residues),
+            &poly,
+            &mut scratch.borrow(),
+        )
+    });
+    BE::copy_view_to_host(&BE::region(residues.data(), 0, bytes), bytemuck::cast_slice_mut(&mut decoded));
+    (encoded, decoded)
+}
+
+/// `p^e` and its roots of every degree to `2^log_n`, for `generator` of the units modulo the prime `p`.
+fn prime_power(p: u64, generator: u64, e: usize, log_n: usize) -> (UBig, Vec<UBig>) {
+    let q = UBig::from(p).pow(e);
+    let ring = ConstDivisor::new(q.clone());
+    let exponent = UBig::from(p).pow(e - 1) * UBig::from((p - 1) >> (log_n + 1));
+    let root = ring.reduce(UBig::from(generator)).pow(&exponent);
+    let roots = (0..=log_n)
+        .map(|d| root.pow(&UBig::from(1u64 << (log_n - d))).residue())
+        .collect();
+    (q, roots)
+}
+
+/// Encoding and decoding return the words of the portable backend at every word count, for moduli that fill their
+/// words or not and digits that are not canonical, without a host read, write or synchronization.
+#[test]
+fn encoding_stays_on_the_device() {
+    // The Goldilocks prime fills its words at every power.
+    let (small, full) = ((65537u64, 3u64), (0xffff_ffff_0000_0001u64, 7u64));
+    for ((p, generator), e, log_n, base2k) in [
+        (small, 1usize, 14usize, 47usize),
+        (small, 3, 0, 17),
+        (small, 5, 1, 50),
+        (small, 9, 9, 47),
+        (small, 13, 6, 62),
+        (full, 1, 12, 47),
+        (full, 2, 5, 13),
+        (full, 3, 14, 47),
+        (full, 4, 11, 52),
+        (full, 4, 2, 1),
+        (full, 4, 8, 63),
+    ] {
+        let (q, roots) = prime_power(p, generator, e, log_n);
+        let (n, limbs, size) = (1usize << log_n, q.bit_len().div_ceil(64), (q.bit_len() + 2).div_ceil(base2k));
+        let mut state = (e * 64 + log_n) as u64;
+        let mut random = || {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            state ^ (state >> 29)
+        };
+        let mut slots = Vec::with_capacity(n * limbs);
+        for pos in 0..n {
+            let words: Vec<u64> = (0..limbs).map(|_| random()).collect();
+            let value = if pos % 7 == 0 {
+                &q - UBig::ONE
+            } else {
+                UBig::from_words(&words) % &q
+            };
+            let start = slots.len();
+            slots.extend_from_slice(value.as_words());
+            slots.resize(start + limbs, 0);
+        }
+        let digits: Vec<i64> = (0..n * size)
+            .map(|i| if i % 11 == 0 { i64::MIN } else { random() as i64 })
+            .collect();
+        let expected =
+            transforms::<poulpy_cpu_portable::NTT4x30Portable>(&q, &roots, base2k, &slots, &digits, |transform| transform());
+        let got = transforms::<crate::tests::Gpu>(&q, &roots, base2k, &slots, &digits, |transform| {
+            let tracer = crate::runtime::Tracer::start(false);
+            transform();
+            let (trace, _) = tracer.finish();
+            assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+        });
+        assert!(got.0 == expected.0, "digits differ: {p}^{e}, n={n}, base2k={base2k}");
+        assert!(got.1 == expected.1, "slots differ: {p}^{e}, n={n}, base2k={base2k}");
+    }
+}
 
 /// One ring and one field bootstrapping on the parameter set of the NTT backends, recorded and
 /// replayed: the recording is a graph that reads, writes and synchronizes nothing and records
