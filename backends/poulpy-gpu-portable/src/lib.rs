@@ -52,6 +52,8 @@ mod circuit_bootstrap;
 #[cfg(feature = "enable-ckks")]
 mod ckks_add_sub;
 #[cfg(feature = "enable-ckks")]
+mod ckks_angle;
+#[cfg(feature = "enable-ckks")]
 mod ckks_decode;
 #[cfg(feature = "enable-ckks")]
 mod ckks_encode;

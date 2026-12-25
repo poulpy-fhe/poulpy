@@ -10,11 +10,11 @@
 use std::{any::TypeId, collections::HashMap, sync::Mutex};
 
 use cubecl::prelude::*;
-use poulpy_ckks::{api::CKKSEncodingScalar, shaping::conjugate_invariant};
+use poulpy_ckks::{Quad, api::CKKSEncodingScalar, shaping::conjugate_invariant};
 use poulpy_hal::{GALOIS_GENERATOR_ROTATION, layouts::Ring};
 
 use crate::{
-    float::{Format, Soft, add, mul, mul_add, negate_if, normalize_round, pack, unpack},
+    float::{Format, Soft, add, choose, load, mul, mul_add, negate_if, normalize_round, store, zero},
     hal_impl::assert_holds,
     module::GpuHandle,
     runtime::{Binding, GpuBuf, GpuMut, GpuRuntime, Label, access, launch},
@@ -28,6 +28,8 @@ pub(crate) fn format_of<F: CKKSEncodingScalar>() -> Option<Format> {
         Some(Format::F64)
     } else if scalar == TypeId::of::<f32>() {
         Some(Format::F32)
+    } else if scalar == TypeId::of::<Quad>() {
+        Some(Format::F128)
     } else {
         None
     }
@@ -92,7 +94,7 @@ fn dequantize_kernel<W: Int>(
             }
         }
         let value = normalize_round(sign, 0u32, 127i32 - i32::cast_from(log_delta), high, low, format);
-        dst[(dst_base + i) as usize] = W::cast_from(pack(&value, format));
+        store(dst, dst_base, i, &value, format);
     }
 }
 
@@ -120,26 +122,26 @@ fn stage_kernel<W: Int>(
     if (ABSOLUTE_POS as u32) < units {
         let unit = ABSOLUTE_POS as u32 & ((m >> 1u32) - 1u32);
         let first = 4u32 * (ABSOLUTE_POS as u32 - unit);
-        let src_base = src_base + first;
+        let src_base = src_base + first * comptime!(format.words() as u32);
         let log_half = log_m - 1u32 - stage;
         let block = unit >> log_half;
         let a = unit + (block << log_half);
         let b = a + (1u32 << log_half);
-        let twiddle = twiddle_base + 2u32 * ((1u32 << stage) + block);
-        let x = unpack(u64::cast_from(twiddles[twiddle as usize]), format);
-        let y = unpack(u64::cast_from(twiddles[(twiddle + 1u32) as usize]), format);
-        let re_a = unpack(u64::cast_from(src[(src_base + a) as usize]), format);
-        let re_b = unpack(u64::cast_from(src[(src_base + b) as usize]), format);
+        let twiddle = 2u32 * ((1u32 << stage) + block);
+        let x = load(twiddles, twiddle_base, twiddle, format);
+        let y = load(twiddles, twiddle_base, twiddle + 1u32, format);
+        let re_a = load(src, src_base, a, format);
+        let re_b = load(src, src_base, b, format);
         let im_a = imaginary(src, src_base, m, a, unfold, format);
         let im_b = imaginary(src, src_base, m, b, unfold, format);
         let dr = mul_add(&re_b, &x, &mul(&im_b, &y, format), format);
         let di = mul_add(&im_b, &x, &negate_if(&mul(&re_b, &y, format), 1u32), format);
         let plus = turned & block & 1u32;
         let minus = plus ^ 1u32;
-        dst[(first + a) as usize] = W::cast_from(pack(&add(&re_a, &negate_if(&dr, plus), format), format));
-        dst[(first + b) as usize] = W::cast_from(pack(&add(&re_a, &negate_if(&dr, minus), format), format));
-        dst[(first + m + a) as usize] = W::cast_from(pack(&add(&im_a, &negate_if(&di, plus), format), format));
-        dst[(first + m + b) as usize] = W::cast_from(pack(&add(&im_a, &negate_if(&di, minus), format), format));
+        store(dst, 0u32, first + a, &add(&re_a, &negate_if(&dr, plus), format), format);
+        store(dst, 0u32, first + b, &add(&re_a, &negate_if(&dr, minus), format), format);
+        store(dst, 0u32, first + m + a, &add(&im_a, &negate_if(&di, plus), format), format);
+        store(dst, 0u32, first + m + b, &add(&im_a, &negate_if(&di, minus), format), format);
     }
 }
 
@@ -153,11 +155,12 @@ fn imaginary<W: Int>(src: &[W], base: u32, m: u32, at: u32, #[comptime] unfold: 
         index = select(at == 0u32, 0u32, m - at);
         negate = select(at == 0u32, 0u32, 1u32);
     }
-    let mut bits = u64::cast_from(src[(base + index) as usize]);
+    let value = load(src, base, index, format);
     if comptime!(unfold) {
-        bits = select(at == 0u32, 0u64, bits);
+        negate_if(&choose(at == 0u32, &zero(), &value), negate)
+    } else {
+        value
     }
-    negate_if(&unpack(bits, format), negate)
 }
 
 /// The value of the transform of `m = 2^log_m` values that slot `i` is: `bitrev((g^i mod 4m - 1) / 2)`, with `g` the
@@ -180,19 +183,32 @@ pub(crate) fn slot_position(i: u32, log_m: u32, generator: u32) -> u32 {
 
 /// The slots in their order, the source left zeroed. With `real`, the imaginary parts of the slots are zero.
 #[cube(launch_unchecked)]
-fn slots_kernel<W: Int>(dst: &mut [W], src: &mut [W], log_m: u32, dst_base: u32, generator: u32, #[comptime] real: bool) {
+fn slots_kernel<W: Int>(
+    dst: &mut [W],
+    src: &mut [W],
+    log_m: u32,
+    dst_base: u32,
+    generator: u32,
+    #[comptime] real: bool,
+    #[comptime] words: u32,
+) {
     let i = ABSOLUTE_POS as u32;
     let m = 1u32 << log_m;
     if i < m {
         let at = slot_position(i, log_m, generator);
-        dst[(dst_base + i) as usize] = src[at as usize];
-        if comptime!(real) {
-            dst[(dst_base + m + i) as usize] = W::from_int(0);
-        } else {
-            dst[(dst_base + m + i) as usize] = src[(m + at) as usize];
+        #[unroll]
+        for word in 0..words {
+            let re = (words * at + word) as usize;
+            let im = (words * (m + at) + word) as usize;
+            dst[(dst_base + words * i + word) as usize] = src[re];
+            if comptime!(real) {
+                dst[(dst_base + words * (m + i) + word) as usize] = W::from_int(0);
+            } else {
+                dst[(dst_base + words * (m + i) + word) as usize] = src[im];
+            }
+            src[re] = W::from_int(0);
+            src[im] = W::from_int(0);
         }
-        src[at as usize] = W::from_int(0);
-        src[(m + at) as usize] = W::from_int(0);
     }
 }
 
@@ -271,9 +287,9 @@ pub(crate) fn dequantize<RT: GpuRuntime>(
     let surplus = size * base2k - k;
     macro_rules! run {
         ($word:ty) => {{
-            assert_holds::<$word>(dst, count);
+            assert_holds::<$word>(dst, count * format.words());
             launch!(
-                RT, Label::CkksDequantize, count * (size * 8 + size_of::<$word>()), dequantize_kernel::<$word>,
+                RT, Label::CkksDequantize, count * (size * 8 + format.bytes()), dequantize_kernel::<$word>,
                 (count, RT::GROUP, RT::GROUP);
                 [dst => $word, src.binding => u64];
                 [
@@ -284,7 +300,7 @@ pub(crate) fn dequantize<RT: GpuRuntime>(
             )
         }};
     }
-    if format == Format::F64 { run!(u64) } else { run!(u32) }
+    if format == Format::F32 { run!(u32) } else { run!(u64) }
 }
 
 /// The stages of `count` transforms of `2^log_m >= 2` values, from the words at `src` to those at the start of `dst`. With
@@ -304,11 +320,11 @@ pub(crate) fn forward_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
     macro_rules! run {
         ($word:ty) => {{
             assert!(dst.base::<$word>() == 0, "the transforms start their buffer");
-            assert_holds::<$word>(dst, 4 * units);
+            assert_holds::<$word>(dst, 4 * units * format.words());
             for stage in 0..log_m {
                 let (src, src_base) = if stage == 0 { src } else { (dst, 0) };
                 launch!(
-                    RT, Label::CkksDecodeStage, (8 * units + (2 << stage)) * size_of::<$word>(), stage_kernel::<$word>,
+                    RT, Label::CkksDecodeStage, (8 * units + (2 << stage)) * format.bytes(), stage_kernel::<$word>,
                     (units, RT::GROUP, RT::GROUP);
                     [*dst => $word, *src => $word, table => $word];
                     [units as u32, log_m, stage, src_base, table.base::<$word>(), turned >> stage & 1];
@@ -317,7 +333,7 @@ pub(crate) fn forward_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
             }
         }};
     }
-    if format == Format::F64 { run!(u64) } else { run!(u32) }
+    if format == Format::F32 { run!(u32) } else { run!(u64) }
 }
 
 /// The `2m` coefficients at `values` to `m` slots, real parts first, as `CKKSSlotEmbedding::coeffs_to_slots_assign`.
@@ -341,9 +357,9 @@ pub(crate) fn coeffs_to_slots<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     let values = values.binding().expect("encoding buffer storage");
     macro_rules! run {
         ($word:ty) => {{
-            assert_holds::<$word>(&values, 2 * m);
+            assert_holds::<$word>(&values, 2 * m * format.words());
             let base = values.base::<$word>();
-            let bytes = 4 * m * size_of::<$word>();
+            let bytes = 4 * m * format.bytes();
             GpuHandle::<RT>::with_device_temp(bytes / 2, |temp| {
                 let temp = temp.view().binding().expect("decoding temporary storage");
                 forward_stages::<RT, F>(twiddles, &temp, (&values, base), log_m, 1, real, format);
@@ -351,12 +367,12 @@ pub(crate) fn coeffs_to_slots<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
                     RT, Label::CkksDecodeSlots, bytes, slots_kernel::<$word>, (m, RT::GROUP, RT::GROUP);
                     [values => $word, temp => $word];
                     [log_m, base, GALOIS_GENERATOR_ROTATION as u32];
-                    [real]
+                    [real, format.words() as u32]
                 );
             })
         }};
     }
-    if format == Format::F64 { run!(u64) } else { run!(u32) }
+    if format == Format::F32 { run!(u32) } else { run!(u64) }
 }
 
 #[cfg(all(
@@ -432,6 +448,11 @@ mod tests {
             assert!(
                 decode(Format::F64, 8 * n) == bytemuck::cast_slice::<_, u8>(&expected),
                 "f64 at {base2k}, {k}, {log_delta}"
+            );
+            let expected: Vec<Quad> = integers.iter().map(|&i| Quad::ckks_dequantize(i, log_delta)).collect();
+            assert!(
+                decode(Format::F128, 16 * n) == bytemuck::cast_slice::<_, u8>(&expected),
+                "Quad at {base2k}, {k}, {log_delta}"
             );
             let expected: Vec<f32> = integers.iter().map(|&i| f32::ckks_dequantize(i, log_delta)).collect();
             assert!(

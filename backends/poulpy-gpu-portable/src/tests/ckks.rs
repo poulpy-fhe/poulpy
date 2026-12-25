@@ -344,6 +344,12 @@ where
 }
 
 #[test]
+fn quad_decoding_stays_on_the_device() {
+    decoding_stays_on_the_device::<poulpy_ckks::Quad, Standard>();
+    decoding_stays_on_the_device::<poulpy_ckks::Quad, ConjugateInvariant>();
+}
+
+#[test]
 fn f64_decoding_stays_on_the_device() {
     decoding_stays_on_the_device::<f64, Standard>();
     decoding_stays_on_the_device::<f64, ConjugateInvariant>();
@@ -443,6 +449,12 @@ where
         replicated += 1;
     }
     assert!(replicated > 0);
+}
+
+#[test]
+fn quad_encoding_stays_on_the_device() {
+    encoding_stays_on_the_device::<poulpy_ckks::Quad, Standard>();
+    encoding_stays_on_the_device::<poulpy_ckks::Quad, ConjugateInvariant>();
 }
 
 #[test]
@@ -594,7 +606,20 @@ fn plaintext_snapshots<BE: poulpy_hal::layouts::Backend<ZnxWord = i64>>(
 /// The PaCo coefficient encodings are the plaintexts of the portable backend for every slot order and several block
 /// sizes and radices, and once the twiddles are uploaded they issue no host read, write or synchronization.
 #[test]
-fn paco_encodings_stay_on_the_device() {
+fn f64_paco_encodings_stay_on_the_device() {
+    paco_encodings_stay_on_the_device::<f64>();
+}
+
+#[test]
+fn quad_paco_encodings_stay_on_the_device() {
+    paco_encodings_stay_on_the_device::<poulpy_ckks::Quad>();
+}
+
+fn paco_encodings_stay_on_the_device<F>()
+where
+    F: poulpy_ckks::api::CKKSPaCoScalar,
+    NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F>,
+{
     use poulpy_ckks::{
         encoding::ckks_paco_coeff_encodings_host,
         layouts::{PaCoDFTPlan, PaCoPlan, PaCoSlotOrder},
@@ -631,12 +656,18 @@ fn paco_encodings_stay_on_the_device() {
             GLWEFill::<Gpu, Standard>::glwe_fill_from_source(&device, &mut ct, &mut device.source([11; 32]));
             let host = ct.to_host_owned::<Gpu>();
             let expected =
-                ckks_paco_coeff_encodings_host::<NTT4x30Portable, _, f64>(&portable, 52usize.into(), &host, &plan).unwrap();
+                ckks_paco_coeff_encodings_host::<NTT4x30Portable, _, F>(&portable, 52usize.into(), &host, &plan).unwrap();
             let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
             let encode = || {
-                crate::ckks_phase::paco_coeff_encodings(&device, 52usize.into(), &view, &plan)
-                    .unwrap()
-                    .expect("served on the device")
+                crate::ckks_phase::paco_coeff_encodings(
+                    &device,
+                    crate::ckks_decode::format_of::<F>(),
+                    52usize.into(),
+                    &view,
+                    &plan,
+                )
+                .unwrap()
+                .expect("served on the device")
             };
             encode();
             let tracer = crate::runtime::Tracer::start(false);
@@ -654,7 +685,20 @@ fn paco_encodings_stay_on_the_device() {
 /// The SHIP coefficient encodings are the plaintexts of the portable backend, and once the twiddles are uploaded they
 /// issue no host read, write or synchronization.
 #[test]
-fn ship_encodings_stay_on_the_device() {
+fn f64_ship_encodings_stay_on_the_device() {
+    ship_encodings_stay_on_the_device::<f64>();
+}
+
+#[test]
+fn quad_ship_encodings_stay_on_the_device() {
+    ship_encodings_stay_on_the_device::<poulpy_ckks::Quad>();
+}
+
+fn ship_encodings_stay_on_the_device<F>()
+where
+    F: poulpy_ckks::api::CKKSShipScalar,
+    NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F>,
+{
     use poulpy_ckks::{encoding::ckks_ship_coeff_encodings_host, layouts::ShipPlan};
     use poulpy_core::layouts::{GLWEAlloc, GLWELayout, GLWEToBackendRef};
 
@@ -674,12 +718,19 @@ fn ship_encodings_stay_on_the_device() {
         for complex in [false, true] {
             let radix = base2k.into();
             let expected =
-                ckks_ship_coeff_encodings_host::<NTT4x30Portable, _, f64>(&portable, radix, complex, &host, &plan).unwrap();
+                ckks_ship_coeff_encodings_host::<NTT4x30Portable, _, F>(&portable, radix, complex, &host, &plan).unwrap();
             let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
             let encode = || {
-                crate::ckks_phase::ship_coeff_encodings(&device, radix, complex, &view, &plan)
-                    .unwrap()
-                    .expect("served on the device")
+                crate::ckks_phase::ship_coeff_encodings(
+                    &device,
+                    crate::ckks_decode::format_of::<F>(),
+                    radix,
+                    complex,
+                    &view,
+                    &plan,
+                )
+                .unwrap()
+                .expect("served on the device")
             };
             encode();
             let tracer = crate::runtime::Tracer::start(false);

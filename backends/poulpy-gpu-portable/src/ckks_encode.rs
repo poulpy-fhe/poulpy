@@ -20,7 +20,7 @@ use crate::{
     NTT4x30Gpu,
     ckks_decode::{Twiddles, slot_position, turned_stages},
     ckks_round::{check_shaping, preimage, product, shaping_table},
-    float::{Format, Soft, TOP, add, mul, mul_add, negate_if, pack, unpack},
+    float::{Format, Soft, add, load, load_mut, mul, mul_add, negate_if, power_of_two, store},
     hal_impl::assert_holds,
     module::GpuHandle,
     runtime::{Binding, GpuBuf, GpuRef, GpuRuntime, Label, access, launch},
@@ -29,7 +29,47 @@ use crate::{
 
 /// `|x| * 2^shift` rounded to an integer, ties away from zero, low word first, for a result of at most `2^127`.
 #[cube]
-fn magnitude(x: &Soft, shift: i32) -> (u64, u64) {
+fn magnitude(x: &Soft, shift: i32, #[comptime] format: Format) -> (u64, u64) {
+    if comptime!(format.wide()) {
+        magnitude_wide(x, shift)
+    } else {
+        magnitude_narrow(x, shift)
+    }
+}
+
+#[cube]
+fn magnitude_wide(x: &Soft, shift: i32) -> (u64, u64) {
+    let down = 127i32 - x.exp - shift;
+    let mut low = 0u64;
+    let mut high = 0u64;
+    let mut half = 0u64;
+    if down <= 0i32 {
+        low = x.low;
+        high = x.mant;
+    } else if down < 64i32 {
+        let by = u64::cast_from(down);
+        low = (x.low >> by) | (x.mant << (64u64 - by));
+        high = x.mant >> by;
+        half = (x.low >> (by - 1u64)) & 1u64;
+    } else if down == 64i32 {
+        low = x.mant;
+        half = x.low >> 63u64;
+    } else if down < 128i32 {
+        let by = u64::cast_from(down - 64i32);
+        low = x.mant >> by;
+        half = (x.mant >> (by - 1u64)) & 1u64;
+    } else if down == 128i32 {
+        half = x.mant >> 63u64;
+    }
+    low += half;
+    if low < half {
+        high += 1u64;
+    }
+    (low, high)
+}
+
+#[cube]
+fn magnitude_narrow(x: &Soft, shift: i32) -> (u64, u64) {
     let up = x.exp + shift - 63i32;
     let mut low = 0u64;
     let mut high = 0u64;
@@ -52,8 +92,8 @@ fn magnitude(x: &Soft, shift: i32) -> (u64, u64) {
 
 /// `x * 2^shift` rounded as [`magnitude`], a 128-bit two's complement integer.
 #[cube]
-fn integer(x: &Soft, shift: i32) -> (u64, u64) {
-    let (mut low, mut high) = magnitude(x, shift);
+fn integer(x: &Soft, shift: i32, #[comptime] format: Format) -> (u64, u64) {
+    let (mut low, mut high) = magnitude(x, shift, format);
     if x.sign != 0u32 {
         low = 0u64 - low;
         high = !high;
@@ -82,8 +122,8 @@ fn check_kernel<W: Int>(
 ) {
     let i = ABSOLUTE_POS as u32;
     if i < count {
-        let x = unpack(u64::cast_from(src[(base + i) as usize]), format);
-        let (low, high) = magnitude(&x, shift);
+        let x = load(src, base, i, format);
+        let (low, high) = magnitude(&x, shift, format);
         let most_low = select(x.sign == 0u32, positive_low, negative_low);
         let most_high = select(x.sign == 0u32, positive_high, negative_high);
         if x.exp + shift > 127i32 || high > most_high || (high == most_high && low > most_low) {
@@ -95,32 +135,38 @@ fn check_kernel<W: Int>(
 /// Slot `i` at its place in the transform, where [`crate::ckks_decode`] reads it. With `real` the imaginary parts of
 /// the slots are dropped.
 #[cube(launch_unchecked)]
-fn gather_kernel<W: Int>(dst: &mut [W], src: &[W], log_m: u32, src_base: u32, generator: u32, #[comptime] real: bool) {
+fn gather_kernel<W: Int>(
+    dst: &mut [W],
+    src: &[W],
+    log_m: u32,
+    src_base: u32,
+    generator: u32,
+    #[comptime] real: bool,
+    #[comptime] words: u32,
+) {
     let i = ABSOLUTE_POS as u32;
     let m = 1u32 << log_m;
     if i < m {
         let at = slot_position(i, log_m, generator);
-        dst[at as usize] = src[(src_base + i) as usize];
-        if comptime!(real) {
-            dst[(m + at) as usize] = W::from_int(0);
-        } else {
-            dst[(m + at) as usize] = src[(src_base + m + i) as usize];
+        #[unroll]
+        for word in 0..words {
+            dst[(words * at + word) as usize] = src[(src_base + words * i + word) as usize];
+            if comptime!(real) {
+                dst[(words * (m + at) + word) as usize] = W::from_int(0);
+            } else {
+                dst[(words * (m + at) + word) as usize] = src[(src_base + words * (m + i) + word) as usize];
+            }
         }
     }
 }
 
-/// The encoding of `x`, or with `divide` of `x * 2^-log_m`.
+/// `x`, or with `divide` `x * 2^-log_m`.
 #[cube]
-fn scaled(x: &Soft, log_m: u32, #[comptime] divide: bool, #[comptime] format: Format) -> u64 {
+fn scaled(x: &Soft, log_m: u32, #[comptime] divide: bool, #[comptime] format: Format) -> Soft {
     if comptime!(divide) {
-        let scale = Soft {
-            sign: 0u32,
-            exp: 0i32 - i32::cast_from(log_m),
-            mant: TOP,
-        };
-        pack(&mul(x, &scale, format), format)
+        mul(x, &power_of_two(0i32 - i32::cast_from(log_m)), format)
     } else {
-        pack(x, format)
+        negate_if(x, 0u32)
     }
 }
 
@@ -147,24 +193,24 @@ fn inverse_stage_kernel<W: Int>(
         let block = unit >> log_half;
         let a = first + unit + (block << log_half);
         let b = a + (1u32 << log_half);
-        let twiddle = twiddle_base + 2u32 * ((1u32 << stage) + block);
+        let twiddle = 2u32 * ((1u32 << stage) + block);
         let flip = turned & block & 1u32;
-        let x = negate_if(&unpack(u64::cast_from(twiddles[twiddle as usize]), format), flip);
-        let y = negate_if(&unpack(u64::cast_from(twiddles[(twiddle + 1u32) as usize]), format), flip);
-        let re_a = unpack(u64::cast_from(data[a as usize]), format);
-        let re_b = unpack(u64::cast_from(data[b as usize]), format);
-        let im_a = unpack(u64::cast_from(data[(m + a) as usize]), format);
-        let im_b = unpack(u64::cast_from(data[(m + b) as usize]), format);
+        let x = negate_if(&load(twiddles, twiddle_base, twiddle, format), flip);
+        let y = negate_if(&load(twiddles, twiddle_base, twiddle + 1u32, format), flip);
+        let re_a = load_mut(data, 0u32, a, format);
+        let re_b = load_mut(data, 0u32, b, format);
+        let im_a = load_mut(data, 0u32, m + a, format);
+        let im_b = load_mut(data, 0u32, m + b, format);
         let dr = add(&re_a, &negate_if(&re_b, 1u32), format);
         let di = add(&im_a, &negate_if(&im_b, 1u32), format);
         let sum_re = add(&re_a, &re_b, format);
         let sum_im = add(&im_a, &im_b, format);
         let turned_re = mul_add(&dr, &x, &negate_if(&mul(&di, &y, format), 1u32), format);
         let turned_im = mul_add(&di, &x, &mul(&dr, &y, format), format);
-        data[a as usize] = W::cast_from(scaled(&sum_re, log_m, last, format));
-        data[b as usize] = W::cast_from(scaled(&turned_re, log_m, last, format));
-        data[(m + a) as usize] = W::cast_from(scaled(&sum_im, log_m, last, format));
-        data[(m + b) as usize] = W::cast_from(scaled(&turned_im, log_m, last, format));
+        store(data, 0u32, a, &scaled(&sum_re, log_m, last, format), format);
+        store(data, 0u32, b, &scaled(&turned_re, log_m, last, format), format);
+        store(data, 0u32, m + a, &scaled(&sum_im, log_m, last, format), format);
+        store(data, 0u32, m + b, &scaled(&turned_im, log_m, last, format), format);
     }
 }
 
@@ -224,8 +270,8 @@ fn quantize_kernel<W: Int>(
 ) {
     let i = ABSOLUTE_POS as u32;
     if i < n {
-        let x = unpack(u64::cast_from(src[(src_base + i) as usize]), format);
-        let (low, high) = integer(&x, shift);
+        let x = load(src, src_base, i, format);
+        let (low, high) = integer(&x, shift, format);
         write_digits(dst, dst_base + i, dst_stride, size, limbs, base2k, surplus, low, high);
     }
 }
@@ -235,8 +281,8 @@ fn quantize_kernel<W: Int>(
 fn low_kernel<W: Int>(dst: &mut [u64], src: &[W], n: u32, dst_base: u32, src_base: u32, shift: i32, #[comptime] format: Format) {
     let i = ABSOLUTE_POS as u32;
     if i < n {
-        let x = unpack(u64::cast_from(src[(src_base + i) as usize]), format);
-        let (low, _) = integer(&x, shift);
+        let x = load(src, src_base, i, format);
+        let (low, _) = integer(&x, shift, format);
         dst[(dst_base + i) as usize] = low;
     }
 }
@@ -267,8 +313,8 @@ fn shaped_kernel<W: Int>(
 ) {
     let i = ABSOLUTE_POS as u32;
     if i < n {
-        let x = unpack(u64::cast_from(src[(src_base + i) as usize]), format);
-        let (low, high) = integer(&x, shift);
+        let x = load(src, src_base, i, format);
+        let (low, high) = integer(&x, shift, format);
         let gh = product(h, table, i, n, h_base, table_base + terms, terms, invariant);
         let mut up = high - (0u64 - (gh >> 63u64));
         if low < gh {
@@ -345,9 +391,9 @@ impl<RT: GpuRuntime> Verdict<RT> {
         let (positive, negative) = bounds;
         macro_rules! run {
             ($word:ty) => {{
-                assert_holds::<$word>(src, count);
+                assert_holds::<$word>(src, count * format.words());
                 launch!(
-                    RT, Label::CkksEncodeCheck, count * size_of::<$word>(), check_kernel::<$word>,
+                    RT, Label::CkksEncodeCheck, count * format.bytes(), check_kernel::<$word>,
                     (count, RT::GROUP, RT::GROUP);
                     [flag => u32, *src => $word];
                     [
@@ -358,7 +404,7 @@ impl<RT: GpuRuntime> Verdict<RT> {
                 )
             }};
         }
-        if format == Format::F64 { run!(u64) } else { run!(u32) }
+        if format == Format::F32 { run!(u32) } else { run!(u64) }
     }
 
     /// Checks the `m` slots at `slots` against the largest magnitude whose transform cannot overflow the format.
@@ -400,9 +446,9 @@ pub(crate) fn quantize<RT: GpuRuntime, R: Ring>(
     let _access = access::shared();
     macro_rules! run {
         ($word:ty) => {{
-            assert_holds::<$word>(coeffs, n);
+            assert_holds::<$word>(coeffs, n * format.words());
             let base = coeffs.base::<$word>();
-            let bytes = n * (column.size * 8 + size_of::<$word>());
+            let bytes = n * (column.size * 8 + format.bytes());
             let Some((profile, lambda)) = &quantization.shaping else {
                 launch!(
                     RT, Label::CkksQuantize, bytes, quantize_kernel::<$word>, (n, RT::GROUP, RT::GROUP);
@@ -432,7 +478,7 @@ pub(crate) fn quantize<RT: GpuRuntime, R: Ring>(
                 };
                 let (low, h) = (part(0), part(1));
                 launch!(
-                    RT, Label::CkksQuantizeLow, n * (8 + size_of::<$word>()), low_kernel::<$word>,
+                    RT, Label::CkksQuantizeLow, n * (8 + format.bytes()), low_kernel::<$word>,
                     (n, RT::GROUP, RT::GROUP);
                     [low.first.binding => u64, *coeffs => $word];
                     [n as u32, low.first.base, base, shift];
@@ -453,7 +499,7 @@ pub(crate) fn quantize<RT: GpuRuntime, R: Ring>(
             })
         }};
     }
-    if format == Format::F64 { run!(u64) } else { run!(u32) }
+    if format == Format::F32 { run!(u32) } else { run!(u64) }
 }
 
 /// The inverse of `count` transforms of `2^log_m` values at the start of `data`, on the layout of
@@ -474,10 +520,10 @@ pub(crate) fn inverse_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
     macro_rules! run {
         ($word:ty) => {{
             assert!(data.base::<$word>() == 0, "the transforms start their buffer");
-            assert_holds::<$word>(data, 4 * units);
+            assert_holds::<$word>(data, 4 * units * format.words());
             for stage in (0..log_m).rev() {
                 launch!(
-                    RT, Label::CkksEncodeStage, (8 * units + (2 << stage)) * size_of::<$word>(),
+                    RT, Label::CkksEncodeStage, (8 * units + (2 << stage)) * format.bytes(),
                     inverse_stage_kernel::<$word>, (units, RT::GROUP, RT::GROUP);
                     [*data => $word, table => $word];
                     [units as u32, log_m, stage, table.base::<$word>(), turned >> stage & 1];
@@ -486,7 +532,7 @@ pub(crate) fn inverse_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
             }
         }};
     }
-    if format == Format::F64 { run!(u64) } else { run!(u32) }
+    if format == Format::F32 { run!(u32) } else { run!(u64) }
 }
 
 /// The `m` slots at `values`, real parts first, to `2m` coefficients in their place, as
@@ -505,24 +551,25 @@ pub(crate) fn slots_to_coeffs<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     let values = values.binding().expect("encoding buffer storage");
     macro_rules! run {
         ($word:ty) => {{
-            assert_holds::<$word>(&values, 2 * m);
+            assert_holds::<$word>(&values, 2 * m * format.words());
             let base = values.base::<$word>();
-            let bytes = 4 * m * size_of::<$word>();
+            let bytes = 4 * m * format.bytes();
             GpuHandle::<RT>::with_device_temp(bytes / 2, |temp| {
                 let data = temp.view().binding().expect("encoding temporary storage");
                 launch!(
                     RT, Label::CkksEncodeGather, bytes, gather_kernel::<$word>, (m, RT::GROUP, RT::GROUP);
                     [data => $word, values => $word];
                     [log_m, base, GALOIS_GENERATOR_ROTATION as u32];
-                    [conjugate_invariant::<R>()]
+                    [conjugate_invariant::<R>(), format.words() as u32]
                 );
                 inverse_stages::<RT, F>(twiddles, &data, log_m, 1, format);
                 let accepted = accept(&data);
                 if accepted {
                     launch!(
-                        RT, Label::CkksEncodeMove, bytes, move_kernel::<$word>, (2 * m, RT::GROUP, RT::GROUP);
+                        RT, Label::CkksEncodeMove, bytes, move_kernel::<$word>,
+                        (2 * m * format.words(), RT::GROUP, RT::GROUP);
                         [values => $word, data => $word];
-                        [2 * m as u32, base];
+                        [(2 * m * format.words()) as u32, base];
                         []
                     );
                 } else {
@@ -532,5 +579,5 @@ pub(crate) fn slots_to_coeffs<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
             })
         }};
     }
-    if format == Format::F64 { run!(u64) } else { run!(u32) }
+    if format == Format::F32 { run!(u32) } else { run!(u64) }
 }
