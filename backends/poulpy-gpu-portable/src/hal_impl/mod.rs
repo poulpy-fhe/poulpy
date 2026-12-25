@@ -18,11 +18,11 @@ pub(crate) use convolution::right_plan;
 pub(crate) use convolution::{cnv_apply_dft_sum_columns, cnv_pvec_self_prepare_left, glwe_mul_columns, glwe_mul_columns_sum};
 pub(crate) use operand::column_layout;
 #[cfg(feature = "enable-ckks")]
-pub(crate) use operand::columns_mut;
-#[cfg(any(feature = "enable-ckks", feature = "enable-core"))]
-pub(crate) use operand::columns_ref;
+pub(crate) use operand::column_mut;
 #[cfg(feature = "enable-core")]
-pub(crate) use operand::{all_dft_blocks, cnv_left_column, cnv_right_column, column_mut, column_ref, dft_column_mut};
+pub(crate) use operand::{all_dft_blocks, cnv_left_column, cnv_right_column, column_ref, dft_column_mut};
+#[cfg(feature = "enable-core")]
+pub(crate) use operand::{columns_mut, columns_ref};
 #[cfg(feature = "enable-core")]
 pub(crate) use vec_znx::copy_columns;
 #[cfg(feature = "enable-core")]
