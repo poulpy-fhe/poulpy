@@ -220,7 +220,6 @@ impl<D: Data, W: ZnxWord> ShipKeySet<D, W> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<ShipKeysPrepared<D, BE>>
     where
-        D: HostDataRef,
         CKKSCiphertext<D, W, Standard>: GLWEToBackendRef<BE> + CKKSCtBounds,
         GLWESwitchingKey<D, W>: GGLWEToBackendRef<BE> + GGLWEInfos,
         GLWETensorKey<D, W>: GGLWEToBackendRef<BE> + GGLWEInfos,

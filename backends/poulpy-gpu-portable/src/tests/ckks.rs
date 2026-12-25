@@ -266,6 +266,19 @@ fn small_s2c_bootstrap_records_without_host_events() {
     }
 }
 
+/// The device draws the secrets, generates the bootstrapping keys of the portable backend and prepares them with no host
+/// read, write or synchronization.
+#[test]
+fn bootstrapping_keys_stay_on_the_device() {
+    poulpy_ckks::test_suite::presets::test_bootstrapping_keys_parity::<NTT4x30Portable, Gpu>(|label, run| {
+        let tracer = crate::runtime::Tracer::start(false);
+        run();
+        let (trace, _) = tracer.finish();
+        assert!(!trace.launches.is_empty(), "{label}");
+        assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0), "{label}");
+    });
+}
+
 /// Both replicated conversions, onto the layout and back, record as a graph and issue no host read, write or
 /// synchronization.
 #[test]
