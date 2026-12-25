@@ -148,25 +148,31 @@ fn imaginary<W: Int>(src: &[W], base: u32, m: u32, at: u32, #[comptime] unfold: 
     negate_if(&unpack(bits, format), negate)
 }
 
-/// Slot `i` is the value `bitrev((g^i mod 4m - 1) / 2)` of the transform, with `g` the generator of the rotations. The
-/// source is zeroed. With `real`, the imaginary parts of the slots are zero.
+/// The value of the transform of `m = 2^log_m` values that slot `i` is: `bitrev((g^i mod 4m - 1) / 2)`, with `g` the
+/// generator of the rotations.
+#[cube]
+pub(crate) fn slot_position(i: u32, log_m: u32, generator: u32) -> u32 {
+    let mut power = 1u32;
+    let mut square = generator;
+    let mut left = i;
+    while left != 0u32 {
+        if left & 1u32 != 0u32 {
+            power *= square;
+        }
+        square *= square;
+        left >>= 1u32;
+    }
+    let exponent = (power & ((4u32 << log_m) - 1u32)) >> 1u32;
+    exponent.reverse_bits() >> (31u32 - log_m)
+}
+
+/// The slots in their order, the source left zeroed. With `real`, the imaginary parts of the slots are zero.
 #[cube(launch_unchecked)]
 fn slots_kernel<W: Int>(dst: &mut [W], src: &mut [W], log_m: u32, dst_base: u32, generator: u32, #[comptime] real: bool) {
     let i = ABSOLUTE_POS as u32;
     let m = 1u32 << log_m;
     if i < m {
-        let mut power = 1u32;
-        let mut square = generator;
-        let mut left = i;
-        while left != 0u32 {
-            if left & 1u32 != 0u32 {
-                power *= square;
-            }
-            square *= square;
-            left >>= 1u32;
-        }
-        let exponent = (power & (4u32 * m - 1u32)) >> 1u32;
-        let at = exponent.reverse_bits() >> (31u32 - log_m);
+        let at = slot_position(i, log_m, generator);
         dst[(dst_base + i) as usize] = src[at as usize];
         if comptime!(real) {
             dst[(dst_base + m + i) as usize] = W::from_int(0);
@@ -182,7 +188,7 @@ fn slots_kernel<W: Int>(dst: &mut [W], src: &mut [W], log_m: u32, dst_base: u32,
 /// transform, one bit each. That transform splits its blocks down to `2^11`, there takes a single stage when their
 /// size is an odd power of two, pairs the stages down to blocks of 16, and unrolls those: the odd blocks of a stage
 /// other than the first of its group use the twiddle of their sibling.
-fn turned_stages(log_m: u32) -> u32 {
+pub(crate) fn turned_stages(log_m: u32) -> u32 {
     let paired = log_m.min(11);
     (1..log_m)
         .filter(|stage| {
@@ -223,12 +229,12 @@ impl<RT: GpuRuntime> Twiddles<RT> {
         Self(Mutex::new(HashMap::new()))
     }
 
-    fn of<F: CKKSEncodingScalar>(&self, log_m: u32) -> Binding {
+    pub(crate) fn of<F: CKKSEncodingScalar>(&self, log_m: u32) -> Binding {
         let mut tables = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let table = tables
             .entry(log_m)
             .or_insert_with(|| GpuBuf::from_host(bytemuck::cast_slice(&twiddles::<F>(log_m))));
-        table.view().binding().expect("decoding twiddle storage")
+        table.view().binding().expect("encoding twiddle storage")
     }
 }
 

@@ -11,9 +11,11 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 | `enable-metal`, `enable-vulkan`, `enable-wgpu` | `NTT4x30Wgpu` | a Metal, Vulkan or WebGPU device |
 | `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` | the scheme layers, on every backend type | none |
 
-CKKS encoding, decoding to `Quad`, the PaCo and SHIP coefficient encodings, GBFV encoding and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
-CKKS decoding to `f32` and `f64` runs on the device with integer arithmetic, on every runtime, and returns the bytes of the CPU backends. Values past the largest finite one are outside this guarantee.
-The first decoding at a slot count uploads its twiddles. The host only receives the decoded slots, and averages those of a replicated plaintext.
+CKKS encoding from and decoding to `Quad`, the PaCo and SHIP coefficient encodings, GBFV encoding and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+CKKS encoding and decoding of `f32` and `f64` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends. Slot transforms whose values pass the largest finite one are outside this guarantee.
+The first encoding or decoding at a slot count uploads its twiddles, and the first encoding on a slot layout its shaping table.
+An encoding reads one word back from the device, the verdict of its range check, before it writes the plaintext. A refused encoding is repeated on the host, which names the value.
+The host only receives the decoded slots, and averages those of a replicated plaintext.
 Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-blas`, `poulpy-gbfv` and `poulpy-bin-fhe`. The backend implements their step hooks with fused launches.
 The gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform. Products of several sources against one key share a launch that reads the key once. One launch normalizes every column of a key switch, a relinearization or a prepared plaintext sum, and that of an automorphism added to its operand applies the automorphism and the addition. A square reads one prepared operand. Each launch writes a batch of giant-step products of a linear transformation, and the gadget operands of the batch share their launches. The normalization of a baby step applies its rotation.

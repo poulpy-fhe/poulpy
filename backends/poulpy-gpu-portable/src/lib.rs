@@ -55,6 +55,8 @@ mod ckks_add_sub;
 #[cfg(feature = "enable-ckks")]
 mod ckks_decode;
 #[cfg(feature = "enable-ckks")]
+mod ckks_encode;
+#[cfg(feature = "enable-ckks")]
 mod ckks_impl;
 #[cfg(feature = "enable-ckks")]
 mod ckks_round;
