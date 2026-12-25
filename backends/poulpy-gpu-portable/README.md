@@ -11,9 +11,9 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 | `enable-metal`, `enable-vulkan`, `enable-wgpu` | `NTT4x30Wgpu` | a Metal, Vulkan or WebGPU device |
 | `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` | the scheme layers, on every backend type | none |
 
-CKKS encoding from and decoding to `Quad`, its PaCo and SHIP coefficient encodings included, and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
-CKKS encoding and decoding of `f32` and `f64` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends. Slot transforms whose values pass the largest finite one are outside this guarantee.
-The PaCo and SHIP coefficient encodings run on the device for `f64`. Their slots are bounded, so they read nothing back.
+The normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends. Slot transforms whose values pass the largest finite one are outside this guarantee.
+The PaCo and SHIP coefficient encodings run on the device for `f64` and `Quad`. Their slots are bounded, so they read nothing back.
 GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`. Creating an encoder uploads its tables.
 The first encoding or decoding at a slot count uploads its twiddles, and the first encoding on a slot layout its shaping table.
 An encoding reads one word back from the device, the verdict of its range check, before it writes the plaintext. A refused encoding is repeated on the host, which names the value.

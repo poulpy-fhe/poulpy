@@ -2,9 +2,10 @@
 //!
 //! Every homomorphic family forwards to its reference body. The codec is
 //! float work whose result must be byte-identical on every backend. That of
-//! `f32` and `f64` runs on the device ([`crate::ckks_encode`],
-//! [`crate::ckks_decode`]). That of the other scalars is staged through the
-//! host and computed by the portable implementation, on the canonical tables.
+//! `f32`, `f64` and `Quad` runs on the device ([`crate::ckks_encode`],
+//! [`crate::ckks_decode`]). That of a custom scalar and the refusals are staged
+//! through the host and computed by the portable implementation, on the
+//! canonical tables.
 
 use poulpy_ckks::{
     CKKSCtBounds, CKKSError, CKKSInfos, CKKSModuleInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
@@ -502,8 +503,8 @@ macro_rules! copied_ciphertext {
     }};
 }
 
-/// The PaCo coefficient encoding: `device`, that of [`ckks_phase`], for `f64`. The scheme's host routine encodes a
-/// host copy of the ciphertext for the other scalar and when `device` does not serve the layout.
+/// The PaCo coefficient encoding: `device`, that of [`ckks_phase`]. The scheme's host routine encodes a host copy of
+/// the ciphertext when `device` does not serve the layout.
 fn paco_coeff_encodings<BE, F, Src>(
     module: &Module<BE>,
     ct: &Src,
@@ -519,15 +520,14 @@ where
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
     validate_paco_input("ckks_paco_coeff_encodings", module, plan, ct)?;
-    let served = format_of::<F>() == Some(Format::F64);
     let copy = if ct.is_canonical() {
-        if served && let Some(encoded) = device(&ct.to_backend_ref())? {
+        if let Some(encoded) = device(&ct.to_backend_ref())? {
             return Ok(encoded);
         }
         copied_ciphertext!(module, ct, scratch, glwe_copy)
     } else {
         let rounded = copied_ciphertext!(module, ct, scratch, glwe_normalize);
-        if served && let Some(encoded) = device(&GLWEToBackendRef::<BE, Standard>::to_backend_ref(&rounded))? {
+        if let Some(encoded) = device(&GLWEToBackendRef::<BE, Standard>::to_backend_ref(&rounded))? {
             return Ok(encoded);
         }
         rounded
@@ -559,17 +559,14 @@ where
             module.n()
         )));
     }
-    let served = format_of::<F>() == Some(Format::F64);
-    if served
-        && ct.is_canonical()
+    if ct.is_canonical()
         && let Some(encoded) = device(&ct.to_backend_ref())?
     {
         return Ok(encoded);
     }
     // The copy rounds in the limbs past the width of a lazy ciphertext.
     let copy = copied_ciphertext!(module, ct, scratch, glwe_copy);
-    if served
-        && !ct.is_canonical()
+    if !ct.is_canonical()
         && let Some(encoded) = device(&GLWEToBackendRef::<BE, Standard>::to_backend_ref(&copy))?
     {
         return Ok(encoded);
@@ -651,7 +648,7 @@ macro_rules! impl_ckks_standard {
             {
                 let (plan, base2k) = (context.plan(), context.base2k());
                 paco_coeff_encodings::<$be, F, Src>(module, ct, plan, base2k, scratch, |ct| {
-                    ckks_phase::paco_coeff_encodings(module, base2k, ct, plan)
+                    ckks_phase::paco_coeff_encodings(module, format_of::<F>(), base2k, ct, plan)
                 })
             }
         }
@@ -684,7 +681,7 @@ macro_rules! impl_ckks_standard {
                 Src: GLWEToBackendRef<$be> + CKKSCtBounds,
             {
                 ship_coeff_encodings::<$be, F, Src>(module, ct, plan, base2k, complex, scratch, |ct| {
-                    ckks_phase::ship_coeff_encodings(module, base2k, complex, ct, plan)
+                    ckks_phase::ship_coeff_encodings(module, format_of::<F>(), base2k, complex, ct, plan)
                 })
             }
         }
