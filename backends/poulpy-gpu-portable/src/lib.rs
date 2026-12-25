@@ -59,6 +59,8 @@ mod ckks_encode;
 #[cfg(feature = "enable-ckks")]
 mod ckks_impl;
 #[cfg(feature = "enable-ckks")]
+mod ckks_phase;
+#[cfg(feature = "enable-ckks")]
 mod ckks_round;
 #[cfg(feature = "enable-core")]
 mod core_automorphism;

@@ -97,7 +97,7 @@ Buffers live on the device, so data moves explicitly.
 The GPU backend generates the CKKS bootstrapping keys and prepares them with `BootstrappingKeySet::prepare`, and neither step moves data through the host.
 A host backend can also generate the keys and encrypt: `TransferInto` moves the layouts to the GPU backend, which prepares and evaluates, and moves results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
-CKKS encoding from and decoding to `Quad`, the PaCo and SHIP coefficient encodings and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+CKKS encoding from and decoding to `Quad`, its PaCo and SHIP coefficient encodings included, and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 The GPU draws secrets, noise and uniform masks on the device under ChaCha8. A module requesting Poseidon2 for any role is refused before device setup. With the same generators and seeds, CPU and GPU draws agree.
 CKKS encoding and decoding of `f32` and `f64` run on the device with the operations of the portable codec computed on integers, which returns the same bytes. An encoding reads the verdict of its range check back before it writes the plaintext.
 GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding, a reference family of two core products, runs on the device.

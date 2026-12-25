@@ -16,6 +16,14 @@ fn ntt4x30_neon_bootstrapping_keys_match_portable() {
     );
 }
 
+/// This backend generates the SHIP keys of the portable backend.
+#[test]
+fn ship_keys_parity() {
+    poulpy_ckks::test_suite::ship::test_ship_keys_parity::<poulpy_cpu_portable::NTT4x30Portable, crate::NTT4x30Neon>(|_, run| {
+        run()
+    });
+}
+
 #[test]
 fn ntt4x30_neon_small_s2c_preset_meets_precision() {
     poulpy_ckks::test_suite::presets::small_s2c_preset_meets_precision::<crate::NTT4x30Neon>();

@@ -571,6 +571,142 @@ fn coefficient_range_matches_portable() {
     assert!(accepted > 100 && refused > 100, "{accepted} accepted, {refused} refused");
 }
 
+/// The device generates the SHIP keys of the portable backend from its own dense secret. The host writes the slots of
+/// each selector mask and reads the verdict of its encoding, and writes three secrets: the two mux inputs and the
+/// sparse one.
+#[test]
+fn ship_keys_stay_on_the_device() {
+    poulpy_ckks::test_suite::ship::test_ship_keys_parity::<NTT4x30Portable, Gpu>(|masks, run| {
+        let tracer = crate::runtime::Tracer::start(false);
+        run();
+        let (trace, _) = tracer.finish();
+        assert_eq!((trace.host.reads, trace.host.writes), (masks as u32, masks as u32 + 3));
+    });
+}
+
+/// The bytes of a plaintext and its layout.
+fn plaintext_snapshots<BE: poulpy_hal::layouts::Backend<ZnxWord = i64>>(
+    plaintexts: &[poulpy_ckks::layouts::CKKSPlaintextOwned<BE>],
+) -> Vec<poulpy_ckks::test_suite::parity::helpers::Snapshot> {
+    plaintexts.iter().map(snapshot::<BE, _, Standard>).collect()
+}
+
+/// The PaCo coefficient encodings are the plaintexts of the portable backend for every slot order and several block
+/// sizes and radices, and once the twiddles are uploaded they issue no host read, write or synchronization.
+#[test]
+fn paco_encodings_stay_on_the_device() {
+    use poulpy_ckks::{
+        encoding::ckks_paco_coeff_encodings_host,
+        layouts::{PaCoDFTPlan, PaCoPlan, PaCoSlotOrder},
+    };
+    use poulpy_core::layouts::{GLWEAlloc, GLWELayout, GLWEToBackendRef};
+
+    for (log_n, h, c, log_q, base2k) in [
+        (6usize, 2usize, 2usize, 17u32, 19usize),
+        (8, 2, 8, 30, 13),
+        (12, 16, 4, 38, 52),
+        (13, 32, 64, 36, 45),
+    ] {
+        let n = 1usize << log_n;
+        let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+        for order in [PaCoSlotOrder::Natural, PaCoSlotOrder::BitRevLow] {
+            let plan = PaCoPlan::new(log_n, h, c, log_q).unwrap();
+            let (c2s, stc) = (plan.c2s_units(), plan.stc_units());
+            let plan = plan
+                .with_evaluation(
+                    45,
+                    12,
+                    PaCoDFTPlan::uniform(c2s, 1, 1, 30, 8).unwrap(),
+                    PaCoDFTPlan::uniform(stc, 1, 1, 30, 8).unwrap(),
+                )
+                .unwrap()
+                .with_slot_order(order);
+            let layout = GLWELayout {
+                n: n.into(),
+                base2k: base2k.into(),
+                k: (log_q as usize).into(),
+                rank: 1usize.into(),
+            };
+            let mut ct = device.glwe_alloc_from_infos(&layout);
+            GLWEFill::<Gpu, Standard>::glwe_fill_from_source(&device, &mut ct, &mut device.source([11; 32]));
+            let host = ct.to_host_owned::<Gpu>();
+            let expected =
+                ckks_paco_coeff_encodings_host::<NTT4x30Portable, _, f64>(&portable, 52usize.into(), &host, &plan).unwrap();
+            let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
+            let encode = || {
+                crate::ckks_phase::paco_coeff_encodings(&device, 52usize.into(), &view, &plan)
+                    .unwrap()
+                    .expect("served on the device")
+            };
+            encode();
+            let tracer = crate::runtime::Tracer::start(false);
+            let encoded = encode();
+            let (trace, _) = tracer.finish();
+            assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+            assert!(
+                plaintext_snapshots::<Gpu>(&encoded) == plaintext_snapshots::<NTT4x30Portable>(&expected),
+                "PaCo plaintexts differ at degree {n}, {h} blocks of {c}, {order:?}"
+            );
+        }
+    }
+}
+
+/// The SHIP coefficient encodings are the plaintexts of the portable backend, and once the twiddles are uploaded they
+/// issue no host read, write or synchronization.
+#[test]
+fn ship_encodings_stay_on_the_device() {
+    use poulpy_ckks::{encoding::ckks_ship_coeff_encodings_host, layouts::ShipPlan};
+    use poulpy_core::layouts::{GLWEAlloc, GLWELayout, GLWEToBackendRef};
+
+    for (log_n, base2k, theta) in [(6usize, 19usize, 2usize), (12, 40, 4), (10, 52, 16)] {
+        let n = 1usize << log_n;
+        let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+        let plan = ShipPlan::new(log_n, 6, 40, 3, 4, theta, 2, theta).unwrap();
+        let layout = GLWELayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            k: base2k.into(),
+            rank: 1usize.into(),
+        };
+        let mut ct = device.glwe_alloc_from_infos(&layout);
+        GLWEFill::<Gpu, Standard>::glwe_fill_from_source(&device, &mut ct, &mut device.source([12; 32]));
+        let host = ct.to_host_owned::<Gpu>();
+        for complex in [false, true] {
+            let radix = base2k.into();
+            let expected =
+                ckks_ship_coeff_encodings_host::<NTT4x30Portable, _, f64>(&portable, radix, complex, &host, &plan).unwrap();
+            let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
+            let encode = || {
+                crate::ckks_phase::ship_coeff_encodings(&device, radix, complex, &view, &plan)
+                    .unwrap()
+                    .expect("served on the device")
+            };
+            encode();
+            let tracer = crate::runtime::Tracer::start(false);
+            let encoded = encode();
+            let (trace, _) = tracer.finish();
+            assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+            let at = format!("degree {n}, radix {base2k}, complex {complex}");
+            assert!(
+                snapshot::<Gpu, _, Standard>(&encoded.pt0) == snapshot::<NTT4x30Portable, _, Standard>(&expected.pt0),
+                "SHIP body differs at {at}"
+            );
+            assert!(
+                encoded.pt0_2.as_ref().map(snapshot::<Gpu, _, Standard>)
+                    == expected.pt0_2.as_ref().map(snapshot::<NTT4x30Portable, _, Standard>),
+                "SHIP second body differs at {at}"
+            );
+            assert_eq!(encoded.pi.len(), expected.pi.len());
+            for (encoded, expected) in encoded.pi.iter().zip(&expected.pi) {
+                assert!(
+                    plaintext_snapshots::<Gpu>(encoded) == plaintext_snapshots::<NTT4x30Portable>(expected),
+                    "SHIP masks differ at {at}"
+                );
+            }
+        }
+    }
+}
+
 /// Both replicated conversions, onto the layout and back, record as a graph and issue no host read, write or
 /// synchronization.
 #[test]

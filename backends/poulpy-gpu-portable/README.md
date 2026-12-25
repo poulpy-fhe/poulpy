@@ -11,8 +11,9 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 | `enable-metal`, `enable-vulkan`, `enable-wgpu` | `NTT4x30Wgpu` | a Metal, Vulkan or WebGPU device |
 | `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` | the scheme layers, on every backend type | none |
 
-CKKS encoding from and decoding to `Quad`, the PaCo and SHIP coefficient encodings, GBFV encoding and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+CKKS encoding from and decoding to `Quad`, its PaCo and SHIP coefficient encodings included, GBFV encoding and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 CKKS encoding and decoding of `f32` and `f64` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends. Slot transforms whose values pass the largest finite one are outside this guarantee.
+The PaCo and SHIP coefficient encodings run on the device for `f64`. Their slots are bounded, so they read nothing back.
 The first encoding or decoding at a slot count uploads its twiddles, and the first encoding on a slot layout its shaping table.
 An encoding reads one word back from the device, the verdict of its range check, before it writes the plaintext. A refused encoding is repeated on the host, which names the value.
 The host only receives the decoded slots, and averages those of a replicated plaintext.
@@ -23,6 +24,7 @@ For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 
 A product by a sparse integer polynomial (`glwe_mul_sparse_plain`) is such a sum, and the same kernel applies the rotations.
 A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host. The preparation of an integer under such a key, with trace and tensor keys of one-limb digits, runs every step on up to 32 bits at once: one key switch before the extractions, then the rotations, the traces and the row expansion. Its scratch holds the ciphertexts of 32 bits whatever the integer.
 The GPU backend can generate the CKKS bootstrapping keys and prepare them without moving them through the host.
+SHIP key generation also keeps the dense secret and the keys on the device. The host writes the slots of each selector mask and the sparse secret, and reads one word per mask.
 A CPU backend such as `NTT4x30Portable` can also generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
 ```bash

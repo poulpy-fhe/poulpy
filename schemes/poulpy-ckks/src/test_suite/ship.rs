@@ -6,37 +6,37 @@ use poulpy_core::layouts::GLWEPlaintextInfos;
 use std::f64::consts::TAU;
 
 use poulpy_core::{
-    GLWEZero, TransferInto,
+    GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, GLWEZero,
     api::{GLWESecretPreparedFactory, GLWESwitchingKeyPreparedFactory},
-    layouts::{BackendGLWESecret, GGLWEInfos, GLWESecretAlloc, LWEInfos, prepared::GLWESecretPrepared},
+    layouts::{GGLWEInfos, GGLWELayout, GGLWEToBackendRef, GLWESecretAlloc, LWEInfos, ModuleCoreAlloc},
     test_suite::assert_wipes_scratch,
 };
 use poulpy_hal::{
-    api::{ReimNew, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, ScratchArena, ScratchOwned, Standard},
+    api::{ModuleNew, ReimNew, ScalarZnxAutomorphism, ScratchOwnedBorrow},
+    layouts::{Backend, DataView, HostBytesBackend, HostStaged, Module, ScratchArena, ScratchOwned, Standard},
     source::Source,
 };
 
 use crate::{
     CKKSCompositionError, CKKSInfos, SetCKKSInfos, SlotsKind,
-    api::{CKKSCopyOps, CKKSEncodingOps, CKKSShipOps, CKKSShipScalar},
+    api::{CKKSCopyOps, CKKSEncodingOps, CKKSEncryptOps, CKKSShipOps, CKKSShipScalar},
     encoding::ship::masks::{ship_pre_rotated_masks, ship_pre_rotated_masks_omega2},
     layouts::CKKSPlaintextVecHostCodec,
     layouts::{
-        CKKSCiphertextOwned, CKKSPlaintextAlloc, ShipKeySet, ShipKeysLayout, ShipPlan, ShipSecretSpec,
-        ship::keyset::{HMuxRotKeyPrepared, hmux_rot_key_encrypt_sk},
+        CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextAlloc, ShipKeySet, ShipKeysLayout, ShipPlan, ShipSecretSpec,
+        ship::keyset::{HMuxRotKeyPrepared, MuxSecrets, hmux_rot_key_encrypt_sk},
     },
     oep::{CKKSEncodingImpl, CKKSShipCoeffEncodingImpl, CKKSShipImpl},
     reference::ship::ship_mux_plans,
-    test_suite::CKKSTestParams,
+    test_suite::{BASE19_PARAMS_F64, BASE52_PARAMS_F64, CKKSTestParams},
 };
 
 use super::helpers::{
     TestContextBackend, TestContextModule, TestScalar, alloc_ct, alloc_scratch, assert_ckks_error, assert_ckks_internal,
-    assert_decrypt_precision, ckks_decrypt_decode, ckks_encrypt, ckks_encrypt_pt, ckks_spec, refused_before_scratch,
-    test_vector_1, want_rotate,
+    assert_decrypt_precision, ckks_decrypt_decode, ckks_encrypt, ckks_encrypt_pt, ckks_spec, gen_sk_with_raw,
+    refused_before_scratch, test_vector_1, want_rotate,
 };
-use super::parity::helpers::{fixture_ciphertext, snapshot, with_scratch};
+use super::parity::helpers::{Snapshot, fixture_ciphertext, poisoned_scratch, snapshot, with_scratch};
 use poulpy_core::api::GLWESecretSampling;
 
 /// SHIP suite plan on the test ring: sparse weight 32, full offset window,
@@ -57,33 +57,6 @@ fn ship_suite_plan(params: &CKKSTestParams) -> ShipPlan {
         4,
     )
     .unwrap()
-}
-
-/// Like `gen_sk_with_raw` but also returns the host-side secret.
-#[allow(clippy::type_complexity)]
-fn gen_sk_with_host<BE>(
-    params: &CKKSTestParams,
-    module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-    seed: [u8; 32],
-) -> (
-    BackendGLWESecret<HostBytesBackend>,
-    BackendGLWESecret<BE>,
-    GLWESecretPrepared<BE::OwnedBuf, BE>,
-)
-where
-    BE: TestContextBackend,
-    Module<BE>: TestContextModule<BE>,
-{
-    let glwe_infos = params.glwe_layout();
-    let mut source = module.source(seed);
-    let mut sk_raw = module.glwe_secret_alloc_from_infos(&glwe_infos);
-    module.glwe_secret_fill_ternary_hw(&mut sk_raw, params.hw, &mut source);
-    let mut sk_host = host_module.glwe_secret_alloc_from_infos(&glwe_infos);
-    sk_raw.transfer_into(&mut sk_host);
-    let mut sk = module.glwe_secret_prepared_alloc_from_infos(&glwe_infos);
-    module.glwe_secret_prepare(&mut sk, &sk_raw);
-    (sk_host, sk_raw, sk)
 }
 
 /// Paper-convention slot rotation: `out[i] = in[(i - r) mod m]`.
@@ -259,7 +232,7 @@ where
 /// all-zero group yields (an encryption of) zero.
 pub fn test_ship_mux_rotate<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
-    BE: TestContextBackend + CKKSShipImpl + poulpy_hal::oep::HalVecZnxDftImpl,
+    BE: TestContextBackend + CKKSShipImpl + poulpy_hal::oep::HalVecZnxDftImpl + poulpy_hal::oep::HalScalarZnxImpl,
     Module<BE>: TestContextModule<BE>,
     F: TestScalar,
     E: ReimNew<F>,
@@ -270,9 +243,10 @@ where
     let k = params.k;
     let encoder = super::reference_encoder::ReferenceEncoder::<E>::new::<F>(m).unwrap();
     let (re1, im1) = test_vector_1::<F>(m);
-    let (sk_host, _, sk) = gen_sk_with_host(&params, module, host_module, [0u8; 32]);
+    let (sk_raw, sk) = gen_sk_with_raw::<BE, Standard>(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
 
+    let mut secrets = MuxSecrets::new(module, host_module, &sk_raw);
     let mut xe = module.source([21u8; 32]);
     let mut xa = module.source([22u8; 32]);
     // Exercise the multi-limb gadget path. On exact backends this also covers
@@ -284,8 +258,8 @@ where
     let mut gen_key = |k_digit: usize, beta: bool, rot: usize, scratch: &mut ScratchOwned<BE>| {
         let key = hmux_rot_key_encrypt_sk(
             module,
-            host_module,
-            &sk_host,
+            &sk_raw,
+            &mut secrets,
             beta,
             rot,
             k,
@@ -294,8 +268,7 @@ where
             &mut xe,
             &mut xa,
             &mut scratch.borrow(),
-        )
-        .unwrap();
+        );
         let mut prepared = module.glwe_switching_key_prepared_alloc_from_infos(key.key());
         module.glwe_switching_key_prepare(&mut prepared, key.key(), &mut scratch.borrow());
         HMuxRotKeyPrepared {
@@ -476,7 +449,7 @@ fn ship_bootstrap_case<BE, F, E>(
     host_module: &Module<HostBytesBackend>,
     complex: bool,
 ) where
-    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
+    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F> + poulpy_hal::oep::HalScalarZnxImpl,
     Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
@@ -490,7 +463,7 @@ fn ship_bootstrap_case<BE, F, E>(
     let kk = plan.raised_k(base2k);
     let big = CKKSTestParams { k: kk, ..params };
 
-    let (sk_dense_host, _, sk_dense) = gen_sk_with_host(&big, module, host_module, [0u8; 32]);
+    let (sk_dense_raw, sk_dense) = gen_sk_with_raw::<BE, Standard>(&big, module, host_module, [0u8; 32]);
     let mut source = module.source([9u8; 32]);
     let spec = ShipSecretSpec::sample(&plan, &mut source);
 
@@ -509,7 +482,7 @@ fn ship_bootstrap_case<BE, F, E>(
                 plan,
                 base2k.into(),
                 &spec,
-                &sk_dense_host,
+                &sk_dense_raw,
                 layout,
                 xe,
                 xa,
@@ -690,7 +663,7 @@ fn ship_bootstrap_case<BE, F, E>(
 /// End-to-end SHIP half bootstrap over real cleartexts.
 pub fn test_ship_bootstrap<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
-    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
+    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F> + poulpy_hal::oep::HalScalarZnxImpl,
     Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
@@ -704,7 +677,7 @@ where
 /// into complex slots through the shared mux keys and the `omega_2` masks.
 pub fn test_ship_bootstrap_complex<BE, F, E>(params: CKKSTestParams, module: &Module<BE>, host_module: &Module<HostBytesBackend>)
 where
-    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
+    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F> + poulpy_hal::oep::HalScalarZnxImpl,
     Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
@@ -719,7 +692,7 @@ pub fn test_ship_bootstrap_into_rejects_output_radix<BE, F, E>(
     module: &Module<BE>,
     host_module: &Module<HostBytesBackend>,
 ) where
-    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F>,
+    BE: TestContextBackend + CKKSShipCoeffEncodingImpl + CKKSEncodingImpl<F> + poulpy_hal::oep::HalScalarZnxImpl,
     Module<BE>: TestContextModule<BE> + CKKSShipOps<BE, F> + CKKSEncodingOps<BE, F> + GLWEZero<BE>,
     F: TestScalar + CKKSShipScalar,
     E: ReimNew<F>,
@@ -730,7 +703,7 @@ pub fn test_ship_bootstrap_into_rejects_output_radix<BE, F, E>(
     let plan = ship_suite_plan(&params);
     let kk = plan.raised_k(base2k);
     let big = CKKSTestParams { k: kk, ..params };
-    let (sk_dense_host, _, _) = gen_sk_with_host(&big, module, host_module, [0u8; 32]);
+    let (sk_dense_raw, _) = gen_sk_with_raw::<BE, Standard>(&big, module, host_module, [0u8; 32]);
     let spec = ShipSecretSpec::sample(&plan, &mut module.source([9u8; 32]));
     let keys_layout = ShipKeysLayout {
         mux_dsize: params.dsize,
@@ -745,7 +718,7 @@ pub fn test_ship_bootstrap_into_rejects_output_radix<BE, F, E>(
         &plan,
         base2k.into(),
         &spec,
-        &sk_dense_host,
+        &sk_dense_raw,
         &keys_layout,
         &mut module.source([11u8; 32]),
         &mut module.source([12u8; 32]),
@@ -799,4 +772,141 @@ pub fn test_ship_bootstrap_into_rejects_output_radix<BE, F, E>(
         before,
         "a refused bootstrap wrote the output"
     );
+}
+
+/// The layout, the Galois element and the digits of a key.
+type KeyPart = (GGLWELayout, i64, Vec<u8>);
+
+/// Every key of a SHIP key set in storage order, then its masks.
+fn ship_key_parts<BE>(keys: &ShipKeySet<BE::OwnedBuf, i64>) -> (Vec<KeyPart>, Vec<Snapshot>)
+where
+    BE: Backend<ZnxWord = i64>,
+{
+    fn part<BE: Backend<ZnxWord = i64>>(key: &(impl GGLWEToBackendRef<BE> + GGLWEInfos), p: i64) -> KeyPart {
+        let view = key.to_backend_ref();
+        let matrix = view.data();
+        let mut bytes = vec![0; 8 * matrix.n() * matrix.rows() * matrix.cols_in() * matrix.cols_out() * matrix.size()];
+        BE::copy_view_to_host(matrix.data(), &mut bytes);
+        (key.gglwe_layout(), p, bytes)
+    }
+    let mut parts = Vec::new();
+    let mut masks = Vec::new();
+    for slot in &keys.index_keys {
+        for mux in slot.mux_keys.iter().flatten() {
+            parts.push(part::<BE>(&mux.key, mux.gal_el));
+        }
+        masks.extend(slot.masks.iter().chain(&slot.masks2).map(snapshot::<BE, _, Standard>));
+    }
+    parts.push(part::<BE>(&keys.dense_to_sparse, 0));
+    parts.push(part::<BE>(&keys.tensor_key, 0));
+    parts.push(part::<BE>(&keys.conjugation_key, -1));
+    (parts, masks)
+}
+
+/// [`ShipKeySet::generate`] and [`ShipKeySet::prepare`] on `BT`, whose storage the host need not reach: from the same
+/// seeds the keys are those of `BR`. The arenas are exactly the queries. `observe` runs the generation on `BT` with the
+/// count of selector masks, which are encoded from host slots, and can check that nothing else crosses.
+pub fn test_ship_keys_parity<BR, BT>(mut observe: impl FnMut(usize, &mut dyn FnMut()))
+where
+    BR: ShipKeyOwner,
+    BT: ShipKeyOwner,
+    Module<BR>: ShipKeyOwnerModule<BR>,
+    Module<BT>: ShipKeyOwnerModule<BT>,
+{
+    fn generate<BE: ShipKeyOwner>(
+        module: &Module<BE>,
+        params: &CKKSTestParams,
+        plan: &ShipPlan,
+        layout: &ShipKeysLayout,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> ShipKeySet<BE::OwnedBuf, i64>
+    where
+        Module<BE>: ShipKeyOwnerModule<BE>,
+    {
+        let mut sk = module.glwe_secret_alloc_from_infos(&params.glwe_layout());
+        module.glwe_secret_fill_ternary_hw(&mut sk, params.hw, &mut module.source([0; 32]));
+        let spec = ShipSecretSpec::sample(plan, &mut module.source([9; 32]));
+        ShipKeySet::generate::<BE, f64>(
+            module,
+            &Module::<HostBytesBackend>::new(params.n as u64),
+            plan,
+            params.base2k.into(),
+            &spec,
+            &sk,
+            layout,
+            &mut module.source([11; 32]),
+            &mut module.source([12; 32]),
+            scratch,
+        )
+        .unwrap()
+    }
+
+    for (base, complex) in [(BASE52_PARAMS_F64, false), (BASE19_PARAMS_F64, true)] {
+        let plan = ShipPlan::new(base.log_n(), 6, 30, 2 * base.base2k, 4, 31, 4, 4).unwrap();
+        let params = CKKSTestParams {
+            k: plan.raised_k(base.base2k),
+            ..base
+        };
+        let layout = ShipKeysLayout {
+            mux_dsize: params.dsize,
+            tensor_key: params.tsk_layout(),
+            conjugation_key: params.atk_layout(),
+            complex,
+        };
+        let radix = params.base2k.into();
+        let (host, module) = (Module::<BR>::new(params.n as u64), Module::<BT>::new(params.n as u64));
+        let bytes = ShipKeySet::generate_tmp_bytes::<BR, f64>(&host, &plan, radix, &layout).unwrap();
+        let want = with_scratch::<BR, _>(bytes, |s| generate(&host, &params, &plan, &layout, s));
+
+        let bytes = ShipKeySet::generate_tmp_bytes::<BT, f64>(&module, &plan, radix, &layout).unwrap();
+        let mut scratch = poisoned_scratch::<BT>(bytes);
+        let mut got = None;
+        let masks = (1 + usize::from(complex)) * 4 * plan.theta() * plan.sparse_hamming_weight();
+        // The first generation uploads what the backend caches.
+        generate(&module, &params, &plan, &layout, &mut scratch.arena());
+        observe(masks, &mut || {
+            got = Some(generate(&module, &params, &plan, &layout, &mut scratch.arena()))
+        });
+        let (got, want) = (
+            ship_key_parts::<BT>(&got.expect("observe runs its closure")),
+            ship_key_parts::<BR>(&want),
+        );
+        assert_eq!(got.1.len(), masks);
+        assert!(got.0 == want.0, "SHIP keys differ at radix {}", params.base2k);
+        assert!(got.1 == want.1, "SHIP masks differ at radix {}", params.base2k);
+    }
+}
+
+/// A backend that generates its own SHIP keys.
+pub trait ShipKeyOwner: HostStaged + CKKSEncodingImpl<f64> {}
+
+impl<BE: HostStaged + CKKSEncodingImpl<f64>> ShipKeyOwner for BE {}
+
+/// `Module<BE>` capabilities of a [`ShipKeyOwner`].
+pub trait ShipKeyOwnerModule<BE: Backend>:
+    ModuleNew<BE>
+    + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+    + GLWESecretSampling<BE>
+    + GLWESwitchingKeyEncryptSk<BE>
+    + GLWEAutomorphismKeyEncryptSk<BE>
+    + GLWETensorKeyEncryptSk<BE>
+    + GLWESecretPreparedFactory<BE>
+    + ScalarZnxAutomorphism<BE>
+    + CKKSCiphertextAlloc<BE>
+    + CKKSEncryptOps<BE>
+{
+}
+
+impl<BE: Backend, M> ShipKeyOwnerModule<BE> for M where
+    M: ModuleNew<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + GLWESecretSampling<BE>
+        + GLWESwitchingKeyEncryptSk<BE>
+        + GLWEAutomorphismKeyEncryptSk<BE>
+        + GLWETensorKeyEncryptSk<BE>
+        + GLWESecretPreparedFactory<BE>
+        + ScalarZnxAutomorphism<BE>
+        + CKKSCiphertextAlloc<BE>
+        + CKKSEncryptOps<BE>
+{
 }

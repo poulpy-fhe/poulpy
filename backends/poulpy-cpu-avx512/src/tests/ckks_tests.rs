@@ -25,6 +25,14 @@ mod small_bootstrapping_presets {
         >(|_, run| run());
     }
 
+    /// This backend generates the SHIP keys of the portable backend.
+    #[test]
+    fn ship_keys_parity() {
+        poulpy_ckks::test_suite::ship::test_ship_keys_parity::<poulpy_cpu_portable::NTT4x30Portable, crate::NTT4x30Avx512>(
+            |_, run| run(),
+        );
+    }
+
     #[test]
     fn ntt4x30_ci_bootstrap_refuses_invalid_inputs() {
         ci_bootstrap_refuses_invalid_inputs::<crate::NTT4x30Avx512>();

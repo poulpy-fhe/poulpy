@@ -213,6 +213,7 @@
 ### `poulpy-gpu-portable`
 
 - CKKS encoding and decoding of `f32` and `f64` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host. `Quad` is still staged through the host, and its first use builds the host transform tables.
+- The PaCo and SHIP coefficient encodings of `f64` run on the device, without a host read, and return the bytes of the CPU backends.
 - **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
 - `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.
 - `enable-bin-fhe` registers `poulpy-bin-fhe` on every backend type. A blind rotation under a block-binary key, with a lookup table of one polynomial, takes one launch for the products of up to eight keys and their monomials, and shares its transforms and normalization between the columns.
@@ -306,6 +307,8 @@
 ### `poulpy-ckks`
 
 - `BootstrappingPlan::generate_keys`, `BootstrappingContextPrepared::generate_keys`, `BootstrappingKeySet::prepare`, `PaCoKeySet::prepare`, `PaCoKeySet::into_prepare` and `ShipKeySet::prepare` no longer require host-accessible storage, so a device backend generates its CKKS bootstrapping keys and prepares them in place.
+- **Breaking:** `ShipKeySet::generate` takes the dense secret in the storage of the backend, as `&BackendGLWESecret<BE>`, requires `Module<BE>: ScalarZnxAutomorphism<BE>` and no longer requires host-accessible storage.
+- Host values on a replicated layout and SHIP selectors cross to and from an encoding buffer in one copy, in place of one copy per 64 values.
 - `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
 - **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.
 - The shared staged PaCo and SHIP coefficient encoders now live in `poulpy_ckks::encoding`. `impl_ckks_paco_coeff_encoding_reference_full!` and `impl_ckks_ship_coeff_encoding_reference_full!` select them for a backend.

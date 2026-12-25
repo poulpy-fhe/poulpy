@@ -17,19 +17,19 @@ use poulpy_core::{
         GLWETensorKeyPreparedFactory,
     },
     layouts::{
-        Base2K, Degree, GGLWEInfos, GGLWEToBackendRef, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout,
-        GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWESecret, GLWESecretAlloc, GLWESecretLayout, GLWESwitchingKey,
-        GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWESwitchingKeyPrepared, GLWETensorKey, GLWETensorKeyAlloc,
-        GLWETensorKeyLayout, GLWETensorKeyPrepared, GLWEToBackendRef, GetGaloisElement, LWEInfos, ModuleCoreAlloc, Rank,
-        TorusPrecision,
+        BackendGLWESecret, Base2K, Degree, GGLWEInfos, GGLWEToBackendRef, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc,
+        GLWEAutomorphismKeyLayout, GLWEAutomorphismKeyPrepared, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESecretLayout,
+        GLWESecretToBackendMut, GLWESecretToBackendRef, GLWESwitchingKey, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout,
+        GLWESwitchingKeyPrepared, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout, GLWETensorKeyPrepared,
+        GLWEToBackendRef, GetGaloisElement, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
     },
 };
-use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::{HostStaged, Standard};
 use poulpy_hal::{
+    api::ScalarZnxAutomorphism,
     layouts::{
-        Backend, Data, DataViewMut, HostBytesBackend, HostDataMut, HostDataRef, Module, PrepareHint, ScratchArena, ZnxView,
-        ZnxViewMut, ZnxWord, ZnxZero, galois_element,
+        Backend, Data, DataViewMut, HostBytesBackend, Module, PrepareHint, ScratchArena, ZnxViewMut, ZnxWord, ZnxZero,
+        galois_element,
     },
     source::Source,
 };
@@ -44,7 +44,6 @@ use crate::{
         upload_into_encoding_buffer,
     },
     oep::CKKSEncodingImpl,
-    znx_automorphism_host,
 };
 
 use super::{plan::ShipPlan, secret::ShipSecretSpec};
@@ -152,10 +151,10 @@ impl<D: Data, BE: Backend> ShipIndexKeysPrepared<D, BE> {
 /// Validated, unprepared SHIP key material.
 pub struct ShipKeySet<D: Data, W: ZnxWord> {
     parameters: ShipKeyParameters,
-    index_keys: Vec<ShipIndexKeys<D, W>>,
-    dense_to_sparse: GLWESwitchingKey<D, W>,
-    tensor_key: GLWETensorKey<D, W>,
-    conjugation_key: GLWEAutomorphismKey<D, W>,
+    pub(crate) index_keys: Vec<ShipIndexKeys<D, W>>,
+    pub(crate) dense_to_sparse: GLWESwitchingKey<D, W>,
+    pub(crate) tensor_key: GLWETensorKey<D, W>,
+    pub(crate) conjugation_key: GLWEAutomorphismKey<D, W>,
 }
 
 /// Eagerly prepared SHIP key material ready for a backend pipeline.
@@ -324,13 +323,54 @@ impl<D: Data, BE: Backend> ShipKeysPrepared<D, BE> {
     }
 }
 
+/// The secrets of the mux keys, in the storage of `BE`: the inputs `(beta * s, beta)` for both values of the test bit,
+/// and the output, the dense secret `s` rotated for the key at hand. [`Self::wipe`] erases them.
+pub(crate) struct MuxSecrets<BE: Backend> {
+    inputs: [BackendGLWESecret<BE>; 2],
+    output: BackendGLWESecret<BE>,
+}
+
+impl<BE: HostStaged> MuxSecrets<BE> {
+    pub(crate) fn new(module: &Module<BE>, host_module: &Module<HostBytesBackend>, sk_dense: &BackendGLWESecret<BE>) -> Self
+    where
+        Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + ScalarZnxAutomorphism<BE>,
+    {
+        let n = sk_dense.n();
+        // The second column is the constant `beta`, not a secret.
+        let mut host = host_module.glwe_secret_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(2) });
+        host.data_mut().zero();
+        let mut inputs = [false, true].map(|beta| {
+            host.data_mut().at_mut(1, 0)[0] = i64::from(beta);
+            *host.dist_mut() = if beta {
+                Distribution::ENCAPSULATED("ship")
+            } else {
+                Distribution::ZERO
+            };
+            let mut input = module.glwe_secret_alloc_from_infos(&host);
+            host.transfer_into(&mut input);
+            input
+        });
+        secret_automorphism(module, 1, &mut inputs[1], sk_dense);
+        let mut output = module.glwe_secret_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) });
+        // An automorphism preserves the distribution.
+        *output.dist_mut() = *sk_dense.dist();
+        Self { inputs, output }
+    }
+
+    pub(crate) fn wipe(&mut self) {
+        let Self { inputs, output } = self;
+        inputs.iter_mut().for_each(wipe_secret::<BE>);
+        wipe_secret::<BE>(output);
+    }
+}
+
 /// Encrypts one [`HMuxRotKey`] for test bit `beta` and rotation amount `rot`
 /// at ciphertext precision `k_ct`, with gadget digits of `k_digit` bits.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hmux_rot_key_encrypt_sk<BE>(
     module: &Module<BE>,
-    host_module: &Module<HostBytesBackend>,
-    sk_dense_host: &GLWESecret<AlignedBuf, i64>,
+    sk_dense: &BackendGLWESecret<BE>,
+    secrets: &mut MuxSecrets<BE>,
     beta: bool,
     rot: usize,
     k_ct: usize,
@@ -339,50 +379,24 @@ pub(crate) fn hmux_rot_key_encrypt_sk<BE>(
     source_xe: &mut Source,
     source_xa: &mut Source,
     scratch: &mut ScratchArena<'_, BE>,
-) -> Result<HMuxRotKey<BE::OwnedBuf, BE::ZnxWord>>
+) -> HMuxRotKey<BE::OwnedBuf, BE::ZnxWord>
 where
-    BE: HostStaged + Backend,
-    BE::OwnedBuf: HostDataRef + HostDataMut,
-    Module<BE>: GLWESwitchingKeyEncryptSk<BE> + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>,
+    BE: Backend,
+    Module<BE>: GLWESwitchingKeyEncryptSk<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + ScalarZnxAutomorphism<BE>,
 {
-    let n = sk_dense_host.n();
+    let n = sk_dense.n();
     let m = n.as_usize() / 2;
-    let gal_el = galois_element(((m - (rot % m)) % m) as i64, 2 * n.as_usize() as i64);
+    let order = 2 * n.as_usize() as i64;
+    let gal_el = galois_element(((m - (rot % m)) % m) as i64, order);
 
-    // `(beta * s, beta)`: the second column is the constant 1, not a secret.
-    let mut sk_in_host = host_module.glwe_secret_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(2) });
-    sk_in_host.data_mut().zero();
-    *sk_in_host.dist_mut() = Distribution::ZERO;
-    if beta {
-        let mut src = sk_dense_host.data().at(0, 0).to_vec();
-        let data = sk_in_host.data_mut();
-        data.at_mut(0, 0).copy_from_slice(&src);
-        data.at_mut(1, 0)[0] = 1;
-        *sk_in_host.dist_mut() = Distribution::ENCAPSULATED("ship");
-        wipe(&mut src);
-    }
-    let mut sk_in = module.glwe_secret_alloc_from_infos(&sk_in_host);
-    sk_in_host.transfer_into(&mut sk_in);
-
-    let mut sk_out_host = host_module.glwe_secret_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) });
-    znx_automorphism_host(
-        galois_element((rot % m) as i64, 2 * n.as_usize() as i64),
-        sk_dense_host.data().at(0, 0),
-        sk_out_host.data_mut().at_mut(0, 0),
-    );
-    // An automorphism preserves the distribution.
-    *sk_out_host.dist_mut() = *sk_dense_host.dist();
-    let mut sk_out = module.glwe_secret_alloc_from_infos(&sk_out_host);
-    sk_out_host.transfer_into(&mut sk_out);
-
+    let MuxSecrets { inputs, output } = secrets;
+    secret_automorphism(module, galois_element((rot % m) as i64, order), output, sk_dense);
     let ksk_infos = switching_layout(n, base2k, Rank(2), k_ct, k_digit);
     let mut key = module.glwe_switching_key_alloc_from_infos(&ksk_infos);
-    module.glwe_switching_key_encrypt_sk(&mut key, &sk_in, &sk_out, source_xe, source_xa, scratch);
-    wipe_secret(&mut sk_in_host);
-    wipe_secret(&mut sk_out_host);
-    wipe_secret(&mut sk_in);
-    wipe_secret(&mut sk_out);
-    Ok(HMuxRotKey { key, gal_el })
+    module.glwe_switching_key_encrypt_sk(&mut key, &inputs[usize::from(beta)], output, source_xe, source_xa, scratch);
+    HMuxRotKey { key, gal_el }
 }
 
 fn switching_layout(n: Degree, base2k: Base2K, rank_in: Rank, k_ct: usize, k_digit: usize) -> GLWESwitchingKeyLayout {
@@ -459,23 +473,24 @@ fn validate_evaluation_keys(
     Ok(())
 }
 
-/// Zeroes `values` through volatile writes, which the compiler keeps although the buffer is dropped next.
-fn wipe<T: Copy + Default>(values: &mut [T]) {
-    for value in values.iter_mut() {
-        // SAFETY: `value` is a valid, aligned and exclusive reference.
-        unsafe { std::ptr::write_volatile(value, T::default()) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+/// Writes the image of the first column of `src` under `X -> X^p` into the first column of `dst`.
+fn secret_automorphism<BE>(module: &Module<BE>, p: i64, dst: &mut BackendGLWESecret<BE>, src: &BackendGLWESecret<BE>)
+where
+    BE: Backend,
+    Module<BE>: ScalarZnxAutomorphism<BE>,
+{
+    let mut dst = GLWESecretToBackendMut::<BE>::to_backend_mut(dst);
+    let src = GLWESecretToBackendRef::<BE>::to_backend_ref(src);
+    module.scalar_znx_automorphism(p, dst.data_mut(), 0, src.data(), 0);
 }
 
-/// Zeroes the coefficients of a host-addressable secret before it is dropped.
-fn wipe_secret<D: HostDataMut, W: ZnxWord>(sk: &mut GLWESecret<D, W>) {
-    wipe(DataViewMut::data_mut(sk.data_mut()).as_mut());
+/// Zeroes the coefficients of a secret before it is dropped.
+fn wipe_secret<BE: Backend>(sk: &mut BackendGLWESecret<BE>) {
+    BE::wipe_view(GLWESecretToBackendMut::<BE>::to_backend_mut(sk).data_mut().data_mut());
 }
 
 // Generation is word-pinned, not by choice: `generate` stages its key material
-// through `Module<HostBytesBackend>` (and already took a host `GLWESecret<AlignedBuf,
-// i64>`), so the material it uploads carries that backend's word. Because it
+// through `Module<HostBytesBackend>`, so the material it uploads carries that backend's word. Because it
 // returns `Self`, the word cannot be constrained per-method and lands here.
 impl<D: Data> ShipKeySet<D, i64> {
     /// Scratch for [`Self::generate`], including the selected mask and key encryptions.
@@ -533,12 +548,13 @@ impl<D: Data> ShipKeySet<D, i64> {
         Ok(bytes)
     }
 
-    /// Generates the full SHIP key set for `sk_dense_host` and the sparse
+    /// Generates the full SHIP key set for `sk_dense` and the sparse
     /// support of `spec`.
     ///
-    /// Key generation is host-side (mux input/output secrets are permuted host
-    /// polynomials); the masks are encoded and encrypted through the module's
-    /// backend-resident CKKS operations at working scalar precision `F`.
+    /// The dense secret, its rotations and the keys stay in the storage of `BE`.
+    /// The host uploads what it derives from `spec`: the sparse secret and the
+    /// slots of the selector masks, which `BE` encodes and encrypts at working
+    /// scalar precision `F`.
     /// The caller provides one source for errors and one for masks. The operation
     /// encrypts selectors in support order, followed by their mux groups, then
     /// the dense-to-sparse, tensor and conjugation keys. It wipes its scratch budget.
@@ -554,7 +570,7 @@ impl<D: Data> ShipKeySet<D, i64> {
         plan: &ShipPlan,
         base2k: Base2K,
         spec: &ShipSecretSpec,
-        sk_dense_host: &GLWESecret<AlignedBuf, i64>,
+        sk_dense: &BackendGLWESecret<BE>,
         layout: &ShipKeysLayout,
         source_xe: &mut Source,
         source_xa: &mut Source,
@@ -562,18 +578,18 @@ impl<D: Data> ShipKeySet<D, i64> {
     ) -> Result<Self>
     where
         BE: HostStaged + Backend<OwnedBuf = D> + CKKSEncodingImpl<F>,
-        D: HostDataRef + HostDataMut,
         F: CKKSShipScalar,
         Module<BE>: GLWESwitchingKeyEncryptSk<BE>
             + GLWEAutomorphismKeyEncryptSk<BE>
             + GLWETensorKeyEncryptSk<BE>
             + GLWESecretPreparedFactory<BE>
             + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+            + ScalarZnxAutomorphism<BE>
             + CKKSCiphertextAlloc<BE>
             + CKKSEncryptOps<BE>,
         CKKSCiphertextOwned<BE>: GLWEToBackendRef<BE>,
     {
-        let n = sk_dense_host.n();
+        let n = sk_dense.n();
         ensure!(
             n.as_usize() == plan.n(),
             "SHIP dense secret degree {} does not match plan degree {}",
@@ -581,11 +597,11 @@ impl<D: Data> ShipKeySet<D, i64> {
             plan.n()
         );
         ensure!(
-            sk_dense_host.rank().as_usize() == 1,
+            sk_dense.rank().as_usize() == 1,
             "SHIP dense secret must have rank 1, got {}",
-            sk_dense_host.rank()
+            sk_dense.rank()
         );
-        ensure!(*sk_dense_host.dist() != Distribution::NONE, "SHIP dense secret is unset");
+        ensure!(*sk_dense.dist() != Distribution::NONE, "SHIP dense secret is unset");
         ensure!(
             spec.support().len() == plan.sparse_hamming_weight()
                 && spec
@@ -613,10 +629,9 @@ impl<D: Data> ShipKeySet<D, i64> {
             slot_layout: SlotLayout::Full,
         };
 
-        let mut sk_dense = module.glwe_secret_alloc_from_infos(sk_dense_host);
-        sk_dense_host.transfer_into(&mut sk_dense);
+        let mut mux_secrets = MuxSecrets::new(module, host_module, sk_dense);
         let mut sk_dense_prepared = module.glwe_secret_prepared_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) });
-        module.glwe_secret_prepare(&mut sk_dense_prepared, &sk_dense);
+        module.glwe_secret_prepare(&mut sk_dense_prepared, sk_dense);
         let mut sk_sparse_host = host_module.glwe_secret_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) });
         let mut sk_sparse = module.glwe_secret_alloc_from_infos(&sk_sparse_host);
 
@@ -657,8 +672,8 @@ impl<D: Data> ShipKeySet<D, i64> {
                     for d in 0..b {
                         group.push(hmux_rot_key_encrypt_sk(
                             module,
-                            host_module,
-                            sk_dense_host,
+                            sk_dense,
+                            &mut mux_secrets,
                             d == digit,
                             (d * weight) % m,
                             kk,
@@ -667,7 +682,7 @@ impl<D: Data> ShipKeySet<D, i64> {
                             source_xe,
                             source_xa,
                             scratch,
-                        )?);
+                        ));
                     }
                     mux_keys.push(group);
                     weight *= b;
@@ -681,15 +696,15 @@ impl<D: Data> ShipKeySet<D, i64> {
             sk_sparse_host.transfer_into(&mut sk_sparse);
             let d2s_infos = switching_layout(n, base2k, Rank(1), b2k, b2k);
             let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&d2s_infos);
-            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, &sk_dense, &sk_sparse, source_xe, source_xa, scratch);
+            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, sk_dense, &sk_sparse, source_xe, source_xa, scratch);
 
             let tsk_infos = layout.tensor_key;
             let mut tensor_key = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
-            module.glwe_tensor_key_encrypt_sk(&mut tensor_key, &sk_dense, source_xe, source_xa, scratch);
+            module.glwe_tensor_key_encrypt_sk(&mut tensor_key, sk_dense, source_xe, source_xa, scratch);
 
             let atk_infos = layout.conjugation_key;
             let mut conjugation_key = module.glwe_automorphism_key_alloc_from_infos(&atk_infos);
-            module.glwe_automorphism_key_encrypt_sk(&mut conjugation_key, -1, &sk_dense, source_xe, source_xa, scratch);
+            module.glwe_automorphism_key_encrypt_sk(&mut conjugation_key, -1, sk_dense, source_xe, source_xa, scratch);
 
             Self::new(
                 plan,
@@ -701,11 +716,11 @@ impl<D: Data> ShipKeySet<D, i64> {
                 conjugation_key,
             )
         });
-        wipe_secret(&mut sk_sparse_host);
-        wipe_secret(&mut sk_sparse);
-        wipe_secret(&mut sk_dense);
-        // The prepared secret's buffer is opaque: preparing the wiped secret overwrites it.
-        module.glwe_secret_prepare(&mut sk_dense_prepared, &sk_dense);
+        wipe_secret::<HostBytesBackend>(&mut sk_sparse_host);
+        wipe_secret::<BE>(&mut sk_sparse);
+        mux_secrets.wipe();
+        // The prepared secret's buffer is opaque: preparing a wiped secret overwrites it.
+        module.glwe_secret_prepare(&mut sk_dense_prepared, &sk_sparse);
         keys
     }
 }
