@@ -41,6 +41,16 @@ pub(crate) fn copy_columns<RT: GpuRuntime, R: Ring>(
     lincomb::<RT>(&res, res.size, Term::plus(&a), Term::zero(&a));
 }
 
+/// Zeroes every column of `res`, in one launch.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) fn zero_columns<RT: GpuRuntime, R: Ring>(res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>) {
+    poulpy_hal::layouts::assert_dense(res, "zero_columns");
+    let (cols, limbs) = (res.cols(), res.size());
+    let Some(res) = column_mut(res, 0) else { return };
+    let res = all_blocks(&res, cols, limbs);
+    lincomb::<RT>(&res, res.size, Term::zero(&res), Term::zero(&res));
+}
+
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
     fn vec_znx_zero(_module: &Module<Self>, res: &mut VecZnxBackendMut<'_, Self, R>, res_col: usize) {
         let Some(res) = column_mut(res, res_col) else { return };

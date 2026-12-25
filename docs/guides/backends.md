@@ -90,7 +90,7 @@ The implementation is written once, and each CubeCL runtime has its own backend 
 | `NTT4x30Hip` | HIP | AMD | `enable-hip` |
 | `NTT4x30Wgpu` | wgpu | Metal on Apple, Vulkan, other wgpu targets | `enable-metal`, `enable-vulkan`, `enable-wgpu` |
 
-Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks`, `enable-blas` and `enable-gbfv` add the scheme layers.
+Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv` and `enable-bin-fhe` add the scheme layers.
 A backend type owns one device for the life of the process: the first device of its runtime, or the one chosen with `GpuRuntime::select_device` before the first module or buffer of that runtime is created.
 
 Buffers live on the device, so data moves explicitly: generate keys and encrypt with a host backend, move the layouts with `TransferInto`, prepare and evaluate on the GPU backend, and move results back to decrypt.
@@ -99,10 +99,11 @@ CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the norm
 The GPU draws secrets, noise and uniform masks on the device under ChaCha8. A module requesting Poseidon2 for any role is refused before device setup. With the same generators and seeds, CPU and GPU draws agree.
 CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
 GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding, a reference family of two core products, runs on the device.
-Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks` and `poulpy-gbfv`. The backend implements their step hooks with fused launches.
+Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-gbfv` and `poulpy-bin-fhe`. The backend implements their step hooks with fused launches.
 The gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform. Products of several sources against one key share a launch that reads the key once. One launch normalizes every column of a key switch, a relinearization or a prepared plaintext sum, and that of an automorphism added to its operand applies the automorphism and the addition. A square reads one prepared operand. Each launch writes a batch of giant-step products of a linear transformation, and the gadget operands of the batch share their launches. The normalization of a baby step applies its rotation.
 For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
 A product by a sparse integer polynomial (`glwe_mul_sparse_plain`) is such a sum, and the same kernel applies the rotations.
+A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host, so `Replay` cannot record it. The preparation of an integer under such a key, with trace and tensor keys of one-limb digits, runs every step on up to 32 bits at once: one key switch before the extractions, then the rotations, the traces and the row expansion. Its scratch holds the ciphertexts of 32 bits whatever the integer. Other keys prepare bit after bit.
 
 A sequence of calls that is repeated on the same buffers (a bootstrap, say) can be recorded once and replayed as one CubeCL graph:
 

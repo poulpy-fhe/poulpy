@@ -123,6 +123,58 @@ where
     }
 }
 
+/// The checks of [`blind_rotation_execute_reference`], which an override of
+/// [`BlindRotationExecuteImpl::blind_rotation_execute`](crate::oep::BlindRotationExecuteImpl::blind_rotation_execute)
+/// runs before its first write.
+pub fn assert_blind_rotation_execute<BE, R, L>(
+    module: &Module<BE>,
+    res: &R,
+    lwe: &L,
+    lut: &LookupTable<BE::OwnedBuf, BE::ZnxWord>,
+    brk: &BlindRotationKeyPrepared<BE::OwnedBuf, CGGI, BE>,
+    scratch: &ScratchArena<'_, BE>,
+) where
+    R: GLWEInfos,
+    L: LWEInfos,
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: BlindRotationExecuteReference<CGGI, BE>,
+{
+    assert_eq!(module.n(), res.n().as_usize());
+    assert_eq!(res.n(), brk.n_glwe());
+    assert_eq!(res.rank(), brk.rank());
+    assert_eq!(res.base2k(), brk.base2k());
+    assert_eq!(res.base2k(), lut.base2k);
+    assert_eq!(lwe.n(), brk.n_lwe());
+    assert!(lut.extension_factor().is_power_of_two());
+    assert!(brk.block_size() > 0);
+    assert_eq!(brk.n_lwe().as_usize() % brk.block_size(), 0);
+    assert!(lut.data.iter().all(|polynomial| polynomial.n() == res.n()));
+    assert!(
+        matches!(
+            brk.dist,
+            Distribution::BinaryBlock(_) | Distribution::BinaryFixed(_) | Distribution::BinaryProb(_) | Distribution::ZERO
+        ),
+        "invalid CGGI distribution (have you prepared the key?)"
+    );
+    if lut.extension_factor() > 1 {
+        assert!(
+            matches!(brk.dist, Distribution::BinaryBlock(_)),
+            "extended blind rotation (extension_factor={}) requires a BinaryBlock key distribution, got {:?}",
+            lut.extension_factor(),
+            brk.dist,
+        );
+    }
+    assert!(
+        (brk.block_size() == 1 && lut.extension_factor() == 1) || brk.x_pow_a.is_some(),
+        "invalid key: x_pow_a has not been initialized"
+    );
+    assert!(
+        scratch.available()
+            >= module.blind_rotation_execute_tmp_bytes_reference(brk.block_size(), lut.extension_factor(), res, brk),
+        "blind_rotation_execute: insufficient scratch"
+    );
+}
+
 /// Independently callable canonical implementation of
 /// [`BlindRotationExecute::blind_rotation_execute`](crate::api::BlindRotationExecute::blind_rotation_execute), selected by
 /// `impl_blind_rotation_execute_reference_full!`.
@@ -171,36 +223,7 @@ pub fn blind_rotation_execute_reference<BE, R, L>(
         + Sync,
     BE: HalVecZnxImpl,
 {
-    assert_eq!(module.n(), res.n().as_usize());
-    assert_eq!(res.n(), brk.n_glwe());
-    assert_eq!(res.rank(), brk.rank());
-    assert_eq!(res.base2k(), brk.base2k());
-    assert_eq!(res.base2k(), lut.base2k);
-    assert_eq!(lwe.n(), brk.n_lwe());
-    assert!(lut.extension_factor().is_power_of_two());
-    assert!(brk.block_size() > 0);
-    assert_eq!(brk.n_lwe().as_usize() % brk.block_size(), 0);
-    assert!(lut.data.iter().all(|polynomial| polynomial.n() == res.n()));
-    assert!(
-        matches!(
-            brk.dist,
-            Distribution::BinaryBlock(_) | Distribution::BinaryFixed(_) | Distribution::BinaryProb(_) | Distribution::ZERO
-        ),
-        "invalid CGGI distribution (have you prepared the key?)"
-    );
-    if lut.extension_factor() > 1 {
-        assert!(
-            matches!(brk.dist, Distribution::BinaryBlock(_)),
-            "extended blind rotation (extension_factor={}) requires a BinaryBlock key distribution, got {:?}",
-            lut.extension_factor(),
-            brk.dist,
-        );
-    }
-    assert!(
-        scratch.available()
-            >= blind_rotation_execute_tmp_bytes_reference(module, brk.block_size(), lut.extension_factor(), res, brk),
-        "blind_rotation_execute: insufficient scratch"
-    );
+    assert_blind_rotation_execute(module, res, lwe, lut, brk, scratch);
 
     if lut.extension_factor() > 1 {
         execute_block_binary_extended(module, res, lwe, lut, brk, scratch)

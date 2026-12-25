@@ -13,6 +13,8 @@
 //! degree-`2n` polynomial at `alpha^(4 bitrev(s) + 1)`.
 
 mod automorphism;
+#[cfg(feature = "enable-bin-fhe")]
+mod block;
 mod cnv;
 mod crt;
 mod elementwise;
@@ -25,6 +27,8 @@ mod vmp;
 pub use automorphism::AutomorphismPlan;
 pub(crate) use automorphism::Substitution;
 pub(crate) use automorphism::automorphism;
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) use block::{Powers, batch_product, block_product};
 pub(crate) use cnv::{CAPACITY_STEP, convolution, convolution_pairwise, convolution_sum, convolution_tensor};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use cnv::{MANY_LEFTS, MANY_PRODUCTS, MANY_TERMS, Schedule, scale_many};

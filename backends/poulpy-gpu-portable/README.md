@@ -2,25 +2,26 @@
 
 **Poulpy-GPU-Portable** provides GPU backends for Poulpy on [CubeCL](https://github.com/tracel-ai/cubecl): the NTT4x30 arithmetic of the CPU backends, bit-identical to `NTT4x30Portable`, on CUDA (`NTT4x30Cuda`), HIP (`NTT4x30Hip`) and wgpu (`NTT4x30Wgpu`: Metal, Vulkan, WebGPU).
 
-It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-hal) and, with `enable-core`, `enable-ckks`, `enable-blas` and `enable-gbfv`, of [`poulpy-core`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-core), [`poulpy-ckks`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-ckks), [`poulpy-blas`](https://github.com/poulpy-fhe/poulpy/tree/main/libs/poulpy-blas) and [`poulpy-gbfv`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-gbfv).
+It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-hal) and, with `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv` and `enable-bin-fhe`, of [`poulpy-core`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-core), [`poulpy-ckks`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-ckks), [`poulpy-blas`](https://github.com/poulpy-fhe/poulpy/tree/main/libs/poulpy-blas), [`poulpy-gbfv`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-gbfv) and [`poulpy-bin-fhe`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-bin-fhe).
 
 | Feature | Backend type | Requirement |
 |---|---|---|
 | `enable-cuda` | `NTT4x30Cuda` | CUDA toolkit |
 | `enable-hip` | `NTT4x30Hip` | ROCm/HIP toolkit |
 | `enable-metal`, `enable-vulkan`, `enable-wgpu` | `NTT4x30Wgpu` | a Metal, Vulkan or WebGPU device |
-| `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv` | the scheme layers, on every backend type | none |
+| `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` | the scheme layers, on every backend type | none |
 
 CKKS encoding and decoding, the PaCo and SHIP coefficient encodings, GBFV encoding and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
-Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-blas` and `poulpy-gbfv`. The backend implements their step hooks with fused launches.
+Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-blas`, `poulpy-gbfv` and `poulpy-bin-fhe`. The backend implements their step hooks with fused launches.
 The gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform. Products of several sources against one key share a launch that reads the key once. One launch normalizes every column of a key switch, a relinearization or a prepared plaintext sum, and that of an automorphism added to its operand applies the automorphism and the addition. A square reads one prepared operand. Each launch writes a batch of giant-step products of a linear transformation, and the gadget operands of the batch share their launches. The normalization of a baby step applies its rotation.
 For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
 A product by a sparse integer polynomial (`glwe_mul_sparse_plain`) is such a sum, and the same kernel applies the rotations.
+A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host. The preparation of an integer under such a key, with trace and tensor keys of one-limb digits, runs every step on up to 32 bits at once: one key switch before the extractions, then the rotations, the traces and the row expansion. Its scratch holds the ciphertexts of 32 bits whatever the integer.
 A CPU backend such as `NTT4x30Portable` can generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
 ```bash
-cargo test --release -p poulpy-gpu-portable --features enable-metal,enable-ckks,enable-blas,enable-gbfv
+cargo test --release -p poulpy-gpu-portable --features enable-metal,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe
 cargo bench -p poulpy-gpu-portable --bench bootstrapping --features enable-metal,enable-ckks
 cargo bench -p poulpy-gpu-portable --bench gbfv_bootstrapping --features enable-metal,enable-gbfv
 ```

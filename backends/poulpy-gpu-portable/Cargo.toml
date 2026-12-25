@@ -26,6 +26,7 @@ enable-core = ["dep:poulpy-core", "poulpy-cpu-portable/enable-core"]
 enable-ckks = ["enable-core", "dep:poulpy-ckks", "dep:anyhow", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
+enable-bin-fhe = ["enable-core", "dep:poulpy-bin-fhe", "poulpy-cpu-portable/enable-bin-fhe"]
 
 [dependencies]
 poulpy-hal = {workspace = true}
@@ -34,6 +35,7 @@ poulpy-core = {workspace = true, optional = true}
 poulpy-ckks = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 poulpy-gbfv = {workspace = true, optional = true}
+poulpy-bin-fhe = {workspace = true, optional = true}
 dashu-int = {workspace = true, optional = true}
 anyhow = {workspace = true, optional = true}
 bytemuck = {workspace = true}
@@ -62,7 +64,7 @@ rand_core = {workspace = true}
 
 [package.metadata.docs.rs]
 # The Vulkan runtime builds without a vendor toolkit, unlike CUDA and HIP.
-features = ["enable-vulkan", "enable-ckks", "enable-blas", "enable-gbfv"]
+features = ["enable-vulkan", "enable-ckks", "enable-blas", "enable-gbfv", "enable-bin-fhe"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [[bench]]
