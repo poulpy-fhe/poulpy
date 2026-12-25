@@ -134,6 +134,92 @@ fn encoding_stays_on_the_device() {
     }
 }
 
+/// The GBFV client runs on the device: the host uploads the slots to encrypt and reads the decrypted ones, and nothing
+/// else once the plaintext modulus and the encoder are set up.
+#[test]
+fn client_stays_on_the_device() {
+    use super::host_events;
+    use dashu_int::IBig;
+    use poulpy_core::{
+        api::{GLWESecretPreparedFactory, GLWESecretSampling},
+        layouts::{GLWELayout, GLWESecretAlloc, LWEInfos},
+    };
+    use poulpy_gbfv::{
+        api::{GBFVDecryptOps, GBFVEncodingHostOps, GBFVEncryptOps, GBFVPlaintextModulusPreparedFactory},
+        layouts::{
+            GBFVBatchEncoder, GBFVCiphertextAlloc, GBFVCiphertextOwned, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedLayout,
+        },
+    };
+    type Gpu = crate::tests::Gpu;
+
+    // `X^1024 - 2`, of characteristic `2^16 + 1`.
+    let (n, terms, base2k, k) = (1usize << 14, 1024, 47usize, 188usize);
+    let module = Module::<Gpu>::new(n as u64);
+    let mut coeffs = vec![0i64; n];
+    (coeffs[0], coeffs[terms]) = (-2, 1);
+    let modulus = GBFVPlaintextModulus::new(&coeffs).unwrap();
+    let encoder = GBFVBatchEncoder::<Gpu>::new(&module, &modulus, 1, 14).unwrap();
+    let mut prepared = module.gbfv_plaintext_modulus_prepared_alloc_from_infos(&GBFVPlaintextModulusPreparedLayout {
+        n: n.into(),
+        base2k: base2k.into(),
+        k: k.into(),
+        pt_k: base2k.into(),
+        t_k: base2k.into(),
+    });
+    let layout = GLWELayout {
+        n: n.into(),
+        base2k: base2k.into(),
+        k: k.into(),
+        rank: 1usize.into(),
+    };
+    let mut pt: GBFVPlaintextOwned<Gpu> = module.gbfv_plaintext_alloc(n.into(), base2k.into(), base2k.into());
+    let mut ct: GBFVCiphertextOwned<Gpu> = module.gbfv_ciphertext_alloc_from_infos(&layout);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        module
+            .gbfv_plaintext_modulus_prepare_host_tmp_bytes(&prepared)
+            .max(module.gbfv_encoding_host_tmp_bytes(n, &encoder))
+            .max(module.gbfv_encrypt_sk_tmp_bytes(&ct, &pt, &prepared))
+            .max(module.gbfv_decrypt_tmp_bytes(&ct, &prepared)),
+    );
+    module
+        .gbfv_plaintext_modulus_prepare_host(&mut prepared, &modulus, &mut scratch.borrow())
+        .unwrap();
+
+    let mut sk = module.glwe_secret_prepared_alloc(1usize.into());
+    let events = host_events(|| {
+        let mut secret = module.glwe_secret_alloc(1usize.into());
+        module.glwe_secret_fill_ternary_hw(&mut secret, 192, &mut module.source([1; 32]));
+        module.glwe_secret_prepare(&mut sk, &secret);
+    });
+    assert_eq!(events, (0, 0, 0), "secret");
+
+    let slots: Vec<IBig> = (0..n / terms).map(|i| IBig::from(4096 * i + 1)).collect();
+    let events = host_events(|| {
+        let scratch = &mut scratch.borrow();
+        module
+            .gbfv_encode_slots_host(&mut pt, &slots, terms, &encoder, scratch)
+            .unwrap();
+        let (mut xe, mut xa) = (module.source([2; 32]), module.source([3; 32]));
+        module
+            .gbfv_encrypt_sk(&mut ct, &pt, &prepared, &sk, &mut xe, &mut xa, scratch)
+            .unwrap();
+    });
+    assert_eq!(events, (0, 1, 0), "encryption");
+
+    let width = modulus.plaintext_min_k().as_usize().next_multiple_of(base2k);
+    let mut opened: GBFVPlaintextOwned<Gpu> = module.gbfv_plaintext_alloc(ct.n(), base2k.into(), width.into());
+    let mut got = vec![UBig::ZERO; slots.len()];
+    let events = host_events(|| {
+        let scratch = &mut scratch.borrow();
+        module.gbfv_decrypt(&mut opened, &ct, &prepared, &sk, scratch).unwrap();
+        module
+            .gbfv_decode_slots_host(&mut got, &opened, terms, &encoder, scratch)
+            .unwrap();
+    });
+    assert_eq!(events, (1, 0, 0), "decryption");
+    assert!(got.iter().zip(&slots).all(|(got, slot)| IBig::from(got.clone()) == *slot));
+}
+
 /// One ring and one field bootstrapping on the parameter set of the NTT backends, recorded and
 /// replayed: the recording is a graph that reads, writes and synchronizes nothing and records
 /// every launch of the bootstrapping, a replay issues no launch, moves no byte and allocates
