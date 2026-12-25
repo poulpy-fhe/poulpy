@@ -304,6 +304,7 @@
 
 ### `poulpy-ckks`
 
+- `BootstrappingPlan::generate_keys`, `BootstrappingContextPrepared::generate_keys`, `BootstrappingKeySet::prepare`, `PaCoKeySet::prepare`, `PaCoKeySet::into_prepare` and `ShipKeySet::prepare` no longer require host-accessible storage, so a device backend generates its CKKS bootstrapping keys and prepares them in place.
 - `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
 - **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.
 - The shared staged PaCo and SHIP coefficient encoders now live in `poulpy_ckks::encoding`. `impl_ckks_paco_coeff_encoding_reference_full!` and `impl_ckks_ship_coeff_encoding_reference_full!` select them for a backend.

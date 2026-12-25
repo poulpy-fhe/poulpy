@@ -257,7 +257,7 @@ instance: end the c2s schedule in `1` to prioritize throughput, merge psi
 deeper to buy a level with diagonals.
 
 `PaCoKeySet::prepare` is preprocessing, not transfer: its storage type must
-already be the host-accessible `BE::OwnedBuf`. The borrowed form clones the
+already be `BE::OwnedBuf`. The borrowed form clones the
 four bootstrapping ciphertexts; `PaCoKeySet::into_prepare` consumes the
 unprepared set and moves them instead. Neither form uploads cross-backend
 material or verifies device/runtime-context residency beyond what the

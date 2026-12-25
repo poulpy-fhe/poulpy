@@ -8,6 +8,14 @@ fn ntt4x30_neon_bootstrapping_key_set_serialization() {
     poulpy_ckks::test_suite::presets::test_bootstrapping_key_set_serialization::<crate::NTT4x30Neon>();
 }
 
+/// The bootstrapping keys of the portable backend from the same seeds.
+#[test]
+fn ntt4x30_neon_bootstrapping_keys_match_portable() {
+    poulpy_ckks::test_suite::presets::test_bootstrapping_keys_parity::<poulpy_cpu_portable::NTT4x30Portable, crate::NTT4x30Neon>(
+        |_, run| run(),
+    );
+}
+
 #[test]
 fn ntt4x30_neon_small_s2c_preset_meets_precision() {
     poulpy_ckks::test_suite::presets::small_s2c_preset_meets_precision::<crate::NTT4x30Neon>();

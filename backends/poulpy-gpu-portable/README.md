@@ -18,7 +18,8 @@ The gadget product adds, rotates and accumulates as it stores, or runs the first
 For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
 A product by a sparse integer polynomial (`glwe_mul_sparse_plain`) is such a sum, and the same kernel applies the rotations.
 A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host. The preparation of an integer under such a key, with trace and tensor keys of one-limb digits, runs every step on up to 32 bits at once: one key switch before the extractions, then the rotations, the traces and the row expansion. Its scratch holds the ciphertexts of 32 bits whatever the integer.
-A CPU backend such as `NTT4x30Portable` can generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
+The GPU backend can generate the CKKS bootstrapping keys and prepare them without moving them through the host.
+A CPU backend such as `NTT4x30Portable` can also generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
 ```bash
 cargo test --release -p poulpy-gpu-portable --features enable-metal,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe

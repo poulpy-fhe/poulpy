@@ -337,9 +337,9 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
     /// Preprocesses every key into a [`BootstrappingKeysPrepared`] bundle: the conversion
     /// keys at degree `2N` and the tensor key of the set's ring.
     ///
-    /// Convenience for the CPU path that prepares the whole set up front; streaming
-    /// callers (e.g. GPU) can instead prepare individual keys on the fly from the
-    /// public fields. `scratch` holds [`BootstrappingKeysLayout::prepare_tmp_bytes`].
+    /// The keys are in the storage of `BE` and never leave it. [`Self::transfer_and_prepare`] takes the keys of
+    /// another backend. A caller can instead prepare individual keys on the fly from the public fields.
+    /// `scratch` holds [`BootstrappingKeysLayout::prepare_tmp_bytes`].
     ///
     /// # Errors
     ///
@@ -350,7 +350,6 @@ impl<D: Data, W: ZnxWord> BootstrappingKeySet<D, W> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<BootstrappingKeysPrepared<BE::OwnedBuf, BE>>
     where
-        D: HostDataRef,
         BE: Backend<ZnxWord = W>,
         GLWEAutomorphismKey<D, W>: GGLWEToBackendRef<BE> + GetGaloisElement + GGLWEInfos,
         GLWETensorKey<D, W>: GGLWEToBackendRef<BE> + GGLWEInfos,
@@ -814,7 +813,6 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
     where
-        BE::OwnedBuf: HostDataMut,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + CyclotomicOrder
             + GLWEAutomorphismKeyEncryptSk<BE>
@@ -853,7 +851,6 @@ impl BootstrappingPlan {
     ) -> Result<BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
     where
         BE: Backend,
-        BE::OwnedBuf: HostDataMut,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + CyclotomicOrder
             + GLWEAutomorphismKeyEncryptSk<BE>
@@ -971,7 +968,6 @@ impl KeyRecipe {
     ) -> Result<BootstrappingKeySet<BE::OwnedBuf, BE::ZnxWord>>
     where
         BE: Backend,
-        BE::OwnedBuf: HostDataMut,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + GLWEAutomorphismKeyEncryptSk<BE>
             + GLWETensorKeyEncryptSk<BE>
@@ -1143,7 +1139,6 @@ impl KeyRecipe {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         BE: Backend,
-        BE::OwnedBuf: HostDataMut,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + GLWEAutomorphismKeyEncryptSk<BE>
             + GLWETensorKeyEncryptSk<BE>
@@ -1480,7 +1475,6 @@ impl RingSwitchKeysLayout {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<RingSwitchKeySet<BE::OwnedBuf, BE::ZnxWord>>
     where
-        BE::OwnedBuf: HostDataMut,
         Module<BE>: ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord> + GLWESwitchingKeyEncryptSk<BE>,
     {
         anyhow::ensure!(sk.n().as_usize() == module.n(), "invalid bootstrap secret degree");
