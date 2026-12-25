@@ -5,13 +5,14 @@ poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::te
 
 use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
 use poulpy_bin_fhe::{
-    api::FheUintPrepare,
-    bdd_arithmetic::{FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
+    api::{FheUintPrepare, FheUintPreparedEncryptSk},
+    bdd_arithmetic::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
     blind_rotation::BlindRotationKeyLayout,
     reference::bdd::FheUintPrepareReference,
 };
 use poulpy_core::{
     Distribution,
+    api::GLWESecretPreparedFactory,
     layouts::{GLWEAlloc, SetK},
     test_suite::assert_refuses_before_scratch,
 };
@@ -259,4 +260,54 @@ fn fhe_uint_prepare_falls_back() {
         let wide = Preparation::<u8>::with_gadgets(64, 6, 3, 1, false, gadgets);
         assert_eq!(check(&wide, 0, 8, 1).1, 0);
     }
+}
+
+/// The binary-FHE client runs on the device. The host uploads one polynomial to prepare the keys, the encoded word or
+/// each of its bits, and reads the decrypted plaintext.
+#[test]
+fn client_stays_on_the_device() {
+    use super::host_events;
+
+    let Preparation {
+        module,
+        layout,
+        input,
+        output,
+        ..
+    } = Preparation::<u32>::new(256, 77, 7, 2, true);
+    let mut keys = None;
+    let events = host_events(|| keys = Some(Preparation::<u32>::keys(&module, &layout, 7)));
+    assert_eq!(events, (0, 1, 0), "keys");
+    let (secret, key) = keys.unwrap();
+    let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+    module.glwe_secret_prepare(&mut sk, &secret);
+    let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+    let word = 0x9e37_79b9u32;
+
+    let mut packed: FheUint<Buf, u32, i64> = FheUint::alloc_from_infos(&module, &input);
+    let mut bits: FheUintPrepared<Buf, u32, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&output);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        packed
+            .encrypt_sk_tmp_bytes::<_, Gpu>(&module)
+            .max(packed.decrypt_tmp_bytes::<_, Gpu>(&module))
+            .max(FheUintPreparedEncryptSk::<u32, Gpu>::fhe_uint_prepared_encrypt_sk_tmp_bytes(
+                &module, &output,
+            ))
+            .max(FheUint::<Buf, u32, i64>::from_fhe_uint_prepared_tmp_bytes::<_, _, _, _, Gpu>(
+                &module, &bits, &bits, &key,
+            )),
+    );
+    let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
+    assert_eq!(events, (0, 1, 0), "encryption");
+    let mut got = 0;
+    let events = host_events(|| got = packed.decrypt(&module, &sk, &mut scratch.borrow()));
+    assert_eq!((events, got), ((1, 0, 0), word), "decryption");
+
+    let events =
+        host_events(|| module.fhe_uint_prepared_encrypt_sk(&mut bits, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
+    assert_eq!(events, (0, 32, 0), "encryption of the prepared bits");
+    got = 0;
+    // The bits select between zero and an uploaded constant one.
+    let events = host_events(|| got = bits.decrypt(&module, &sk, &key, &mut scratch.borrow()));
+    assert_eq!((events, got), ((1, 1, 0), word), "decryption of the prepared bits");
 }

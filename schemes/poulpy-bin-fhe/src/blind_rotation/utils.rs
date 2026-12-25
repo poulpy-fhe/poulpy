@@ -1,48 +1,46 @@
 use crate::oep::BlindRotationDeclare;
-use poulpy_hal::layouts::SvpPPolToBackendMut;
 use poulpy_hal::{
-    api::SvpPPolPrepare,
-    layouts::{HostDataMut, Module, ScalarZnx, ScalarZnxToBackendMut, ScalarZnxToBackendRef, SvpPPolOwned, ZnxViewMut},
+    api::{SvpPPolAlloc, SvpPPolPrepare, VecZnxRotate},
+    layouts::{
+        Module, PrepareHint, ScalarZnx, ScalarZnxToBackendMut, ScalarZnxToBackendRef, SvpPPolOwned, SvpPPolToBackendMut,
+        scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref,
+    },
 };
 
-pub(crate) fn prepare_monomial<C, B: BlindRotationDeclare>(
-    module: &Module<B>,
-    ai: usize,
-    res: &mut SvpPPolOwned<B>,
-    buf: &mut ScalarZnx<C, i64>,
-) where
-    C: HostDataMut,
-    Module<B>: SvpPPolPrepare<B>,
+/// The prepared monomials `X^0` to `X^(2n - 1)`, rotations of the constant one, the only value the host uploads.
+pub(crate) fn prepare_monomials<B: BlindRotationDeclare>(module: &Module<B>) -> Vec<SvpPPolOwned<B>>
+where
+    Module<B>: SvpPPolAlloc<B> + SvpPPolPrepare<B> + VecZnxRotate<B>,
 {
-    let n: usize = res.n();
-
-    {
-        let raw: &mut [i64] = buf.at_mut(0, 0);
-        if ai < n {
-            raw[ai] = 1;
-        } else {
-            raw[(ai - n) & (n - 1)] = -1;
-        }
-    }
-
-    let mut res_backend = res.to_backend_mut();
-    let buf_ref = buf.to_ref();
-    let mut buf_backend = ScalarZnx::from_data(B::from_host_bytes(buf_ref.data), buf_ref.n(), buf_ref.cols());
-    <B as BlindRotationDeclare>::declare_monomial(module, &mut ScalarZnxToBackendMut::<B>::to_backend_mut(&mut buf_backend), ai);
-    module.svp_ppol_prepare(
-        &mut res_backend,
-        0,
-        &<ScalarZnx<B::OwnedBuf, B::ZnxWord> as ScalarZnxToBackendRef<B>>::to_backend_ref(&buf_backend),
-        0,
+    let n: usize = module.n();
+    let mut one: ScalarZnx<B::OwnedBuf, B::ZnxWord> = module.scalar_znx_alloc(n, 1);
+    B::copy_host_to_view(
+        &mut ScalarZnxToBackendMut::<B>::to_backend_mut(&mut one).data,
+        &1i64.to_ne_bytes(),
     );
-
-    {
-        let raw: &mut [i64] = buf.at_mut(0, 0);
-
-        if ai < n {
-            raw[ai] = 0;
-        } else {
-            raw[(ai - n) & (n - 1)] = 0;
-        }
-    }
+    let one = ScalarZnxToBackendRef::<B>::to_backend_ref(&one);
+    let mut monomial: ScalarZnx<B::OwnedBuf, B::ZnxWord> = module.scalar_znx_alloc(n, 1);
+    (0..2 * n)
+        .map(|power| {
+            {
+                let mut dst = ScalarZnxToBackendMut::<B>::to_backend_mut(&mut monomial);
+                module.vec_znx_rotate(
+                    power as i64,
+                    &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<B, _>(&mut dst),
+                    0,
+                    &scalar_znx_as_vec_znx_backend_ref_from_ref::<B, _>(&one),
+                    0,
+                );
+                B::declare_monomial(module, &mut dst, power);
+            }
+            let mut res: SvpPPolOwned<B> = module.svp_ppol_alloc(n, 1, PrepareHint::Reuse);
+            module.svp_ppol_prepare(
+                &mut res.to_backend_mut(),
+                0,
+                &ScalarZnxToBackendRef::<B>::to_backend_ref(&monomial),
+                0,
+            );
+            res
+        })
+        .collect()
 }

@@ -216,6 +216,30 @@ where
         Self::with_gadgets(n, n_lwe, block, rank, bridge, Gadgets::default())
     }
 
+    /// The client secret and the corresponding prepared evaluation key.
+    pub fn keys(
+        module: &Module<B>,
+        layout: &BDDKeyLayout,
+        block: usize,
+    ) -> (GLWESecret<B::OwnedBuf, i64>, BDDKeyPrepared<B::OwnedBuf, CGGI, B>) {
+        let mut source = module.source([5; 32]);
+        let mut sk = module.glwe_secret_alloc(layout.cbt_layout.brk_layout.rank);
+        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);
+        let mut sk_lwe = module.lwe_secret_alloc(layout.cbt_layout.brk_layout.n_lwe);
+        module.lwe_secret_fill_binary_block(&mut sk_lwe, block, &mut source);
+        let mut raw: BDDKey<B::OwnedBuf, CGGI, i64> = BDDKey::alloc_from_infos(module, layout);
+        let mut scratch = ScratchOwned::<B>::alloc(
+            module
+                .bdd_key_encrypt_sk_tmp_bytes(layout)
+                .max(module.bdd_key_prepare_tmp_bytes(layout)),
+        );
+        let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
+        module.bdd_key_encrypt_sk(&mut raw, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+        let mut key = module.bdd_key_prepared_alloc_from_infos(layout);
+        module.bdd_key_prepare(&mut key, &raw, &mut scratch.borrow());
+        (sk, key)
+    }
+
     pub fn with_gadgets(n: usize, n_lwe: usize, block: usize, rank: usize, bridge: bool, gadgets: Gadgets) -> Self {
         const BASE2K: usize = 17;
         let (n, rank, digit) = (n.into(), rank.into(), BASE2K.into());
@@ -265,21 +289,7 @@ where
             },
         };
         let module = Module::<B>::new(n.as_usize() as u64);
-        let mut source = module.source([5; 32]);
-        let mut sk = module.glwe_secret_alloc(rank);
-        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);
-        let mut sk_lwe = module.lwe_secret_alloc(n_lwe.into());
-        module.lwe_secret_fill_binary_block(&mut sk_lwe, block, &mut source);
-        let mut raw: BDDKey<B::OwnedBuf, CGGI, i64> = BDDKey::alloc_from_infos(&module, &layout);
-        let mut scratch = ScratchOwned::<B>::alloc(
-            module
-                .bdd_key_encrypt_sk_tmp_bytes(&layout)
-                .max(module.bdd_key_prepare_tmp_bytes(&layout)),
-        );
-        let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
-        module.bdd_key_encrypt_sk(&mut raw, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
-        let mut key = module.bdd_key_prepared_alloc_from_infos(&layout);
-        module.bdd_key_prepare(&mut key, &raw, &mut scratch.borrow());
+        let (_, key) = Self::keys(&module, &layout, block);
 
         // Random digits, so that the bits rotate by different powers.
         let packed = GLWELayout {
@@ -289,10 +299,11 @@ where
             rank,
         };
         let mut digits = Module::<HostBytesBackend>::new(n.as_usize() as u64).glwe_alloc_from_infos(&packed);
-        fill_digits(digits.data_mut().raw_mut(), BASE2K, &mut source);
+        fill_digits(digits.data_mut().raw_mut(), BASE2K, &mut module.source([4; 32]));
         let mut device = module.glwe_alloc_from_infos(&packed);
         digits.transfer_into(&mut device);
         let mut input = FheUint::alloc_from_infos(&module, &packed);
+        let mut scratch = ScratchOwned::<B>::alloc(module.glwe_copy_tmp_bytes(&packed, &packed));
         module.glwe_copy(&mut input, &device, &mut scratch.borrow());
         let output = GGSWLayout {
             n,
