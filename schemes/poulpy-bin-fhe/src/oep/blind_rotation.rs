@@ -434,7 +434,8 @@ pub trait BlindRotationDeclare: Backend {
     ) {
     }
 
-    /// Identifies the host-materialized scalar polynomial `X^power` in the negacyclic ring.
+    /// Identifies the scalar polynomial `X^power` in the negacyclic ring.
+    /// The destination is reused for the next power.
     fn declare_monomial(_module: &Module<Self>, _dst: &mut ScalarZnxBackendMut<'_, Self>, _power: usize) {}
 }
 

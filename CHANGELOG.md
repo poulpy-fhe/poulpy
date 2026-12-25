@@ -209,6 +209,8 @@
 
 - Add `reference::blind_rotation::assert_blind_rotation_execute`, the checks `blind_rotation_execute_reference` runs before its first write. They include the monomials of a block-binary key. An override of `BlindRotationExecuteImpl` calls it.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
+- `FheUint::encrypt_sk`, `FheUint::decrypt`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` run on a backend without host-accessible storage. Encrypting a word uploads one plaintext, and decrypting it reads one back.
+- **Breaking:** The preparation of a block-binary blind-rotation key uploads one polynomial and rotates it into the monomials, where it uploaded each monomial. Callers of `BlindRotationKeyPreparedFactoryReference` need `Module<BE>: VecZnxRotate<BE>`.
 
 ### `poulpy-gpu-portable`
 
@@ -219,6 +221,7 @@
 - `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.
 - `enable-bin-fhe` registers `poulpy-bin-fhe` on every backend type. A blind rotation under a block-binary key, with a lookup table of one polynomial, takes one launch for the products of up to eight keys and their monomials, and shares its transforms and normalization between the columns.
 - `fhe_uint_prepare` and its forms run every step on up to 32 bits at once, under a block-binary key and trace and tensor keys of one-limb digits. The scratch holds the ciphertexts of 32 bits, whatever the integer.
+- The binary-FHE client runs on the device: the keys, the secret and the ciphertexts are generated there, and the host uploads each encrypted word or bit and reads each decrypted word.
 - Shaped CKKS rounding overrides `ckks_shaped_round` and takes four launches for all the columns of a ciphertext.
 - The GPU type implements `CKKSShapedRoundingObserveImpl` to report the intermediate values of shaped CKKS rounding.
 - The fused inverse transform and normalization can write the requested rounding witnesses.

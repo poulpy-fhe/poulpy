@@ -26,6 +26,7 @@ A product by a sparse integer polynomial (`glwe_mul_sparse_plain`) is such a sum
 A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host. The preparation of an integer under such a key, with trace and tensor keys of one-limb digits, runs every step on up to 32 bits at once: one key switch before the extractions, then the rotations, the traces and the row expansion. Its scratch holds the ciphertexts of 32 bits whatever the integer.
 The GPU backend can generate the CKKS bootstrapping keys and prepare them without moving them through the host.
 SHIP key generation also keeps the dense secret and the keys on the device. The host writes the slots of each selector mask and the sparse secret, and reads one word per mask.
+The binary-FHE client generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, and one polynomial to prepare the keys, and reads each decrypted word.
 A CPU backend such as `NTT4x30Portable` can also generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
 ```bash

@@ -95,6 +95,7 @@ A backend type owns one device for the life of the process: the first device of 
 
 Buffers live on the device, so data moves explicitly.
 The GPU backend generates the CKKS bootstrapping keys and prepares them with `BootstrappingKeySet::prepare`, and neither step moves data through the host.
+The binary-FHE client also generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, and one polynomial to prepare the keys, and reads each decrypted word.
 A host backend can also generate the keys and encrypt: `TransferInto` moves the layouts to the GPU backend, which prepares and evaluates, and moves results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
 CKKS encoding from and decoding to `Quad`, its PaCo and SHIP coefficient encodings included, and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.

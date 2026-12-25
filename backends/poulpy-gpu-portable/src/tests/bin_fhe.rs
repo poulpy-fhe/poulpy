@@ -4,7 +4,7 @@ poulpy_bin_fhe::bin_fhe_parity_test_suite!(mod parity, backend_ref = poulpy_cpu_
 poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::tests::Gpu);
 
 use poulpy_bin_fhe::{
-    api::{BDDKeyEncryptSk, BlindRotationExecute, BlindRotationKeyPreparedFactory, FheUintPrepare},
+    api::{BDDKeyEncryptSk, BlindRotationExecute, BlindRotationKeyPreparedFactory, FheUintPrepare, FheUintPreparedEncryptSk},
     bdd_arithmetic::{
         BDDKey, BDDKeyHelper, BDDKeyLayout, BDDKeyPrepared, BDDKeyPreparedFactory, FheUint, FheUintPrepared,
         FheUintPreparedFactory, GetGGSWBit, UnsignedInteger,
@@ -16,10 +16,11 @@ use poulpy_bin_fhe::{
 };
 use poulpy_core::{
     Distribution, GLWECopy, TransferInto,
-    api::{GLWESecretSampling, LWESecretSampling},
+    api::{GLWESecretPreparedFactory, GLWESecretSampling, LWESecretSampling},
     layouts::{
-        GGSW, GGSWAlloc, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc,
-        GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWE, LWEAlloc, LWELayout, LWESecretAlloc, SetK,
+        GGSW, GGSWAlloc, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecret,
+        GLWESecretAlloc, GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyLayout, LWE, LWEAlloc, LWELayout,
+        LWESecretAlloc, SetK,
     },
 };
 use poulpy_hal::{
@@ -306,6 +307,26 @@ impl Gadgets {
     }
 }
 
+/// A GLWE secret, and the keys of `layout` under it and an LWE secret in blocks of `block`.
+fn bdd_keys(module: &Module<Gpu>, layout: &BDDKeyLayout, block: usize) -> (GLWESecret<Buf, i64>, BDDKeyPrepared<Buf, CGGI, Gpu>) {
+    let mut source = module.source([5; 32]);
+    let mut sk = module.glwe_secret_alloc(layout.cbt_layout.brk_layout.rank);
+    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);
+    let mut sk_lwe = module.lwe_secret_alloc(layout.cbt_layout.brk_layout.n_lwe);
+    module.lwe_secret_fill_binary_block(&mut sk_lwe, block, &mut source);
+    let mut raw: BDDKey<Buf, CGGI, i64> = BDDKey::alloc_from_infos(module, layout);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        module
+            .bdd_key_encrypt_sk_tmp_bytes(layout)
+            .max(module.bdd_key_prepare_tmp_bytes(layout)),
+    );
+    let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
+    module.bdd_key_encrypt_sk(&mut raw, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+    let mut key = module.bdd_key_prepared_alloc_from_infos(layout);
+    module.bdd_key_prepare(&mut key, &raw, &mut scratch.borrow());
+    (sk, key)
+}
+
 /// The preparation of an integer, under keys of the radix, rows and digits of the BDD example unless given others.
 struct Preparation<T: UnsignedInteger> {
     module: Module<Gpu>,
@@ -371,21 +392,7 @@ impl<T: UnsignedInteger> Preparation<T> {
             },
         };
         let module = Module::<Gpu>::new(n.as_usize() as u64);
-        let mut source = module.source([5; 32]);
-        let mut sk = module.glwe_secret_alloc(rank);
-        module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);
-        let mut sk_lwe = module.lwe_secret_alloc(n_lwe.into());
-        module.lwe_secret_fill_binary_block(&mut sk_lwe, block, &mut source);
-        let mut raw: BDDKey<Buf, CGGI, i64> = BDDKey::alloc_from_infos(&module, &layout);
-        let mut scratch = ScratchOwned::<Gpu>::alloc(
-            module
-                .bdd_key_encrypt_sk_tmp_bytes(&layout)
-                .max(module.bdd_key_prepare_tmp_bytes(&layout)),
-        );
-        let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
-        module.bdd_key_encrypt_sk(&mut raw, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
-        let mut key = module.bdd_key_prepared_alloc_from_infos(&layout);
-        module.bdd_key_prepare(&mut key, &raw, &mut scratch.borrow());
+        let (_, key) = bdd_keys(&module, &layout, block);
 
         // Random digits, so that the bits rotate by different powers.
         let packed = GLWELayout {
@@ -395,10 +402,13 @@ impl<T: UnsignedInteger> Preparation<T> {
             rank,
         };
         let mut digits = Module::<HostBytesBackend>::new(n.as_usize() as u64).glwe_alloc_from_infos(&packed);
-        fill_digits(digits.data_mut().raw_mut(), BASE2K, &mut source);
+        fill_digits(digits.data_mut().raw_mut(), BASE2K, &mut module.source([4; 32]));
         let mut device = module.glwe_alloc_from_infos(&packed);
         digits.transfer_into(&mut device);
         let mut input = FheUint::alloc_from_infos(&module, &packed);
+        let mut scratch = ScratchOwned::<Gpu>::alloc(GLWECopy::<Gpu, super::Standard>::glwe_copy_tmp_bytes(
+            &module, &packed, &packed,
+        ));
         module.glwe_copy(&mut input, &device, &mut scratch.borrow());
         let output = GGSWLayout {
             n,
@@ -610,4 +620,54 @@ fn fhe_uint_prepare_launches() {
             println!("  {} {} {:.1} MB", kernel.label, kernel.launches, kernel.bytes as f64 / 1e6);
         }
     }
+}
+
+/// The binary-FHE client runs on the device. The host uploads one polynomial to prepare the keys, the encoded word or
+/// each of its bits, and reads the decrypted plaintext.
+#[test]
+fn client_stays_on_the_device() {
+    use super::host_events;
+
+    let Preparation {
+        module,
+        layout,
+        input,
+        output,
+        ..
+    } = Preparation::<u32>::new(256, 77, 7, 2, true);
+    let mut keys = None;
+    let events = host_events(|| keys = Some(bdd_keys(&module, &layout, 7)));
+    assert_eq!(events, (0, 1, 0), "keys");
+    let (secret, key) = keys.unwrap();
+    let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+    module.glwe_secret_prepare(&mut sk, &secret);
+    let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+    let word = 0x9e37_79b9u32;
+
+    let mut packed: FheUint<Buf, u32, i64> = FheUint::alloc_from_infos(&module, &input);
+    let mut bits: FheUintPrepared<Buf, u32, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&output);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        packed
+            .encrypt_sk_tmp_bytes::<_, Gpu>(&module)
+            .max(packed.decrypt_tmp_bytes::<_, Gpu>(&module))
+            .max(FheUintPreparedEncryptSk::<u32, Gpu>::fhe_uint_prepared_encrypt_sk_tmp_bytes(
+                &module, &output,
+            ))
+            .max(FheUint::<Buf, u32, i64>::from_fhe_uint_prepared_tmp_bytes::<_, _, _, _, Gpu>(
+                &module, &bits, &bits, &key,
+            )),
+    );
+    let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
+    assert_eq!(events, (0, 1, 0), "encryption");
+    let mut got = 0;
+    let events = host_events(|| got = packed.decrypt(&module, &sk, &mut scratch.borrow()));
+    assert_eq!((events, got), ((1, 0, 0), word), "decryption");
+
+    let events =
+        host_events(|| module.fhe_uint_prepared_encrypt_sk(&mut bits, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
+    assert_eq!(events, (0, 32, 0), "encryption of the prepared bits");
+    got = 0;
+    // The bits select between zero and an uploaded constant one.
+    let events = host_events(|| got = bits.decrypt(&module, &sk, &key, &mut scratch.borrow()));
+    assert_eq!((events, got), ((1, 1, 0), word), "decryption of the prepared bits");
 }

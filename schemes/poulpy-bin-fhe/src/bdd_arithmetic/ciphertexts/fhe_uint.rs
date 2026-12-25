@@ -9,13 +9,15 @@ use poulpy_core::{
         GetAutomorphismKey, LWEInfos, LWEToBackendMut, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
     },
 };
-use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::ZnxWord;
 #[cfg(feature = "capture")]
 use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
 use poulpy_hal::{
     api::{ModuleLogN, ModuleN},
-    layouts::{Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena, Stats},
+    layouts::{
+        Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostBytesBackend, HostDataMut, HostDataRef, Module, ScratchArena,
+        Standard, Stats, vec_znx_alloc_zeroed,
+    },
     source::Source,
 };
 use std::{borrow::Borrow, collections::HashMap, marker::PhantomData, ops::Range};
@@ -117,10 +119,10 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> GLWEInfos for FheUint<D, T, W> {
 
 /// Encode the public word used by packed encryption, with two bits of precision.
 /// Use this encoding to reconstruct the interleaved polynomial from a public input.
-/// The module degree must be a multiple of the word width.
+/// The module degree must be a multiple of the word width. The digits are computed on the host and uploaded once.
 pub fn encode_word_host<BE, T>(module: &Module<BE>, base2k: Base2K, word: T) -> GLWEPlaintext<BE::OwnedBuf, i64>
 where
-    BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
+    BE: Backend<ZnxWord = i64>,
     T: UnsignedInteger + ToBits,
 {
     assert!(module.n().is_multiple_of(T::BITS as usize), "invalid packed word degree");
@@ -130,7 +132,9 @@ where
         bits[T::bit_index(i) << log_gap] = word.bit(i) as i64;
     }
     let mut pt = module.glwe_plaintext_alloc(base2k, TorusPrecision(2));
-    pt.encode_vec_i64(&bits, TorusPrecision(2));
+    let mut host = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(module.n(), 1, pt.size());
+    host.encode_vec_i64(base2k.as_usize(), 0, 2, &bits);
+    pt.copy_from_host_bytes::<BE>(host.data());
     #[cfg(feature = "capture")]
     BE::declare_encoded(
         module,
@@ -161,7 +165,7 @@ pub(crate) fn check_word_encryption<T: UnsignedInteger>(n: usize, res: &impl GLW
     );
 }
 
-impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
+impl<D: Data, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
     #[allow(clippy::too_many_arguments)]
     pub fn encrypt_sk<S, M, BE>(
         &mut self,
@@ -172,7 +176,7 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
         source_xa: &mut Source,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
-        BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
+        BE: Backend<ZnxWord = i64>,
         GLWE<D, i64>: GLWEToBackendMut<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         M: Borrow<Module<BE>>
@@ -206,7 +210,7 @@ impl<D: HostDataMut, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
     }
 }
 
-impl<D: HostDataRef, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
+impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
     pub fn noise_stats<S, M, BE>(&self, module: &M, want: u32, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Stats
     where
         BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
@@ -252,7 +256,7 @@ impl<D: HostDataRef, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
 
     pub fn decrypt<S, M, BE>(&self, module: &M, sk_glwe: &S, scratch: &mut ScratchArena<'_, BE>) -> T
     where
-        BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
+        BE: Backend<ZnxWord = i64>,
         Self: GLWEToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         M: GLWEBytesOf<BE>
@@ -285,14 +289,11 @@ impl<D: HostDataRef, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
             k: 2_usize.into(),
         };
 
-        // TODO(device): this decrypt helper still stages the plaintext in a
-        // host-owned buffer because backend-mut plaintext scratch views are
-        // not yet accepted end-to-end here.
         let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&pt_infos);
         let mut scratch_1 = scratch.borrow();
         module.glwe_decrypt(self, &mut pt, sk_glwe, &mut scratch_1);
 
-        Self::decode_plaintext_host(&pt)
+        Self::decode_plaintext_host(&pt.to_host_owned::<BE>())
     }
 
     /// Reassembles the interleaved bits of [`encode_word_host`] from a checked plaintext.
@@ -875,7 +876,7 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> FheUint<D, T, W> {
     }
 }
 
-impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
+impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
     /// Scratch bytes of [`FheUint::from_fhe_uint_prepared`] into `res` from bits laid out as `bit_infos`: the bit selections, then the packing, one after the other.
     ///
     /// # Panics
@@ -929,7 +930,7 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
     ) where
-        BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64>,
+        BE: Backend<OwnedBuf = D, ZnxWord = i64>,
         M: Borrow<Module<BE>>
             + GLWEBytesOf<BE>
             + GLWECmux<BE>
@@ -938,7 +939,7 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
             + ModuleLogN
             + GLWEPack<BE>
             + GLWECopy<BE>,
-        GLWE<AlignedBuf, BE::ZnxWord>: GLWEToBackendMut<BE>,
+        GLWE<D, BE::ZnxWord>: GLWEToBackendMut<BE>,
         Self: GLWEToBackendMut<BE>,
         H: GetAutomorphismKey<BE>,
     {
@@ -952,7 +953,9 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
         );
         let zero: GLWE<BE::OwnedBuf, BE::ZnxWord> = module.glwe_alloc_from_infos(self);
         let mut one: GLWE<BE::OwnedBuf, BE::ZnxWord> = module.glwe_alloc_from_infos(self);
-        one.data_mut().encode_coeff_i64(self.base2k().into(), 0, 2, 0, 1);
+        let mut host = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(module.n(), one.rank().as_usize() + 1, one.size());
+        host.encode_coeff_i64(self.base2k().into(), 0, 2, 0, 1);
+        BE::copy_from_host(one.data_mut().data_mut(), host.data());
 
         #[cfg(feature = "capture")]
         BE::declare_encoded(
@@ -963,8 +966,6 @@ impl<T: UnsignedInteger> FheUint<AlignedBuf, T, i64> {
             0,
         );
 
-        // TODO(device): this conversion still expands prepared bits into
-        // host-owned temporary GLWEs before packing.
         let mut out_bits: Vec<GLWE<BE::OwnedBuf, BE::ZnxWord>> =
             (0..T::BITS as usize).map(|_| module.glwe_alloc_from_infos(self)).collect();
         for (i, bits) in out_bits.iter_mut().enumerate().take(T::BITS as usize) {

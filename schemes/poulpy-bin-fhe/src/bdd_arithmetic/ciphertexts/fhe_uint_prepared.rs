@@ -1,5 +1,4 @@
 pub use crate::api::{FheUintPrepare, FheUintPreparedEncryptSk};
-use poulpy_hal::AlignedBuf;
 use std::{borrow::Borrow, marker::PhantomData};
 
 use poulpy_core::layouts::{GGSWPreparedToBackendMut, GLWEAlloc, GLWEPlaintextAlloc, GetAutomorphismKey};
@@ -14,7 +13,7 @@ use poulpy_core::{
 
 use poulpy_core::layouts::GLWESecretPreparedToBackendRef;
 use poulpy_hal::api::ModuleLogN;
-use poulpy_hal::layouts::{Backend, Data, HostBackend, HostDataRef, Module};
+use poulpy_hal::layouts::{Backend, Data, Module};
 
 use poulpy_hal::{layouts::ScratchArena, source::Source};
 
@@ -190,11 +189,7 @@ impl<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE
     }
 }
 
-impl<T: UnsignedInteger + FromBits, BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostBackend>
-    FheUintPrepared<BE::OwnedBuf, T, BE>
-where
-    BE::OwnedBuf: HostDataRef,
-{
+impl<T: UnsignedInteger + FromBits, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBuf, T, BE> {
     pub fn decrypt<M, S, H>(&self, module: &M, sk: &S, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> T
     where
         M: Borrow<Module<BE>>
