@@ -991,3 +991,78 @@ fn conjugate_invariant_encoding_matches_portable() {
         }
     }
 }
+
+/// The CKKS client runs on the device: the host uploads the slots to encrypt, reads the verdict of their range check and
+/// reads the decrypted ones, and nothing else once the first encoding and decoding have their tables.
+#[test]
+fn client_stays_on_the_device() {
+    use super::host_events;
+    use poulpy_ckks::{
+        CKKSModuleInfos, GLWEPlaintextMeta, Scale, SetCKKSInfos,
+        api::{CKKSDecryptOps, CKKSEncodingHostOps, CKKSEncryptOps},
+        layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc},
+    };
+    use poulpy_core::{
+        api::{GLWESecretPreparedFactory, GLWESecretSampling},
+        layouts::{GLWELayout, GLWESecretAlloc},
+    };
+    use poulpy_hal::{
+        api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+        layouts::ScratchOwned,
+    };
+
+    let (n, base2k, k) = (1usize << 14, 52usize, 156usize);
+    let module = Module::<Gpu>::new(n as u64);
+    let slots = module.ckks_max_slots::<Standard>();
+    let layout = GLWELayout {
+        n: n.into(),
+        base2k: base2k.into(),
+        k: k.into(),
+        rank: 1usize.into(),
+    };
+    let meta = GLWEPlaintextMeta {
+        scale: Scale::Log(45),
+        ..Default::default()
+    };
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(slots, base2k.into(), (2 * base2k).into());
+    pt.set_meta(meta);
+    let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&layout);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        CKKSEncodingHostOps::<Gpu, f64>::ckks_encoding_host_tmp_bytes(&module, slots)
+            .max(CKKSEncryptOps::<Gpu, Standard>::ckks_encrypt_sk_tmp_bytes(&module, &ct))
+            .max(CKKSDecryptOps::<Gpu, Standard>::ckks_decrypt_tmp_bytes(&module, &pt, &ct)),
+    );
+
+    let mut sk = module.glwe_secret_prepared_alloc(1usize.into());
+    let events = host_events(|| {
+        let mut secret = module.glwe_secret_alloc(1usize.into());
+        module.glwe_secret_fill_ternary_hw(&mut secret, 192, &mut module.source([1; 32]));
+        module.glwe_secret_prepare(&mut sk, &secret);
+    });
+    assert_eq!(events, (0, 0, 0), "secret");
+
+    let re: Vec<f64> = (0..slots).map(|i| (i as f64).cos()).collect();
+    let im: Vec<f64> = (0..slots).map(|i| (i as f64).sin()).collect();
+    let (mut re_out, mut im_out) = (vec![0.0f64; slots], vec![0.0f64; slots]);
+    for tables in [false, true] {
+        let events = host_events(|| {
+            let scratch = &mut scratch.borrow();
+            module.ckks_encode_slots_host_into(&mut pt, &re, &im, scratch).unwrap();
+            let (mut xe, mut xa) = (module.source([2; 32]), module.source([3; 32]));
+            module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, scratch).unwrap();
+        });
+        assert!(!tables || events == (1, 2, 0), "encryption: {events:?}");
+        let events = host_events(|| {
+            let scratch = &mut scratch.borrow();
+            module.ckks_decrypt(&mut pt, &ct, &sk, scratch).unwrap();
+            module
+                .ckks_decode_slots_host_into(&pt, &mut re_out, &mut im_out, scratch)
+                .unwrap();
+        });
+        assert!(!tables || events == (2, 0, 0), "decryption: {events:?}");
+    }
+    let error = (re.iter().zip(&re_out).chain(im.iter().zip(&im_out)))
+        .map(|(want, got)| (want - got).abs())
+        .fold(0.0, f64::max);
+    assert!(error < f64::exp2(-30.0), "largest error {error}");
+}
