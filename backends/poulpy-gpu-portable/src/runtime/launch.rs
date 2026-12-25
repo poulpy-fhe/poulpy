@@ -171,6 +171,12 @@ labels! {
     ShapingCorrection => "ckks.shaping_correction",
     #[cfg(feature = "enable-ckks")]
     ShapingSum => "ckks.shaping_sum",
+    #[cfg(feature = "enable-ckks")]
+    CkksDequantize => "ckks.dequantize",
+    #[cfg(feature = "enable-ckks")]
+    CkksDecodeStage => "ckks.decode_stage",
+    #[cfg(feature = "enable-ckks")]
+    CkksDecodeSlots => "ckks.decode_slots",
     GadgetDecompose => "znx.gadget_decompose",
     NormalizeProducts => "normalize.products",
     VmpDigitProduct => "vmp.digit_product",

@@ -53,6 +53,8 @@ mod circuit_bootstrap;
 #[cfg(feature = "enable-ckks")]
 mod ckks_add_sub;
 #[cfg(feature = "enable-ckks")]
+mod ckks_decode;
+#[cfg(feature = "enable-ckks")]
 mod ckks_impl;
 #[cfg(feature = "enable-ckks")]
 mod ckks_round;
@@ -62,6 +64,8 @@ mod core_automorphism;
 mod core_impl;
 #[cfg(feature = "enable-core")]
 mod core_linear_transformation;
+#[cfg(feature = "enable-ckks")]
+mod float;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_impl;
 mod hal_impl;
