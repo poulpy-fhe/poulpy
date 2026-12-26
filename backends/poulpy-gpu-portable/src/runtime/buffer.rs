@@ -15,10 +15,10 @@ use std::{
     },
 };
 
-use cubecl::{bytes::Bytes, prelude::*, server::Handle};
+use cubecl::{prelude::*, server::Handle};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost};
 
-use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream};
+use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream, upload::wiped_copy};
 
 /// Owned allocations are padded like host ones (`poulpy_hal::layouts::padded_bytes`):
 /// a host-staged transfer moves an owned buffer byte for byte, so both sides
@@ -269,21 +269,21 @@ fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mu
 }
 
 fn write<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src: &[u8]) {
-    write_vec::<RT>(allocation, offset, src.to_vec());
+    write_padded::<RT>(allocation, offset, src.len(), src);
 }
 
-/// [`write`] of a host copy the caller already owns: CubeCL takes it as is.
-fn write_vec<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src: Vec<u8>) {
+/// [`write`] of `src` and the zeros up to `len` bytes, as one host copy, erased once CubeCL is done with it.
+fn write_padded<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, len: usize, src: &[u8]) {
     let Some(allocation) = allocation else {
-        assert!(src.is_empty(), "write to an empty device buffer");
+        assert!(len == 0, "write to an empty device buffer");
         return;
     };
-    if src.is_empty() {
+    if len == 0 {
         return;
     }
-    let end = offset + src.len();
+    let end = offset + len;
     assert!(end <= allocation.reserved, "device write out of bounds");
-    settle_for_write::<RT>(allocation, offset, src.len());
+    settle_for_write::<RT>(allocation, offset, len);
     let handle = allocation
         .handle
         .clone()
@@ -291,7 +291,7 @@ fn write_vec<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src
         .offset_end((allocation.reserved - end) as u64);
     host_event(HostEvent::Write, allocation.id);
     let _access = access::shared();
-    RT::client().write(&handle, Bytes::from_bytes_vec(src));
+    RT::client().write(&handle, wiped_copy(src, len));
 }
 
 /// Writes `src` at byte `offset` of `allocation` and zeroes the following
@@ -306,9 +306,7 @@ fn write_prefix_at<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usiz
             zero::<RT>(allocation, end, len - src.len(), Label::BufferZero);
         }
     } else {
-        let mut padded = vec![0u8; len];
-        padded[..src.len()].copy_from_slice(src);
-        write_vec::<RT>(allocation, offset, padded);
+        write_padded::<RT>(allocation, offset, len, src);
     }
 }
 
