@@ -81,7 +81,8 @@ dashu-int = "0.6.2"
 # Keep compatible ranges for downstream resolution and lock CI with Cargo.lock.
 astro-float-num = { version = "0.3.7", default-features = false, features = ["std"] }
 libm = { version = "0.2.16", default-features = false }
-rand = "0.10.3"
+# Without the entropy source of the operating system, which `wasm32-unknown-unknown` lacks.
+rand = { version = "0.10.3", default-features = false }
 rand_chacha = "0.10.0"
 rand_core = "0.10.1"
 rand_distr = "0.6.0"

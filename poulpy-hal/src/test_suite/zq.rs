@@ -5,7 +5,8 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use dashu_int::{IBig, UBig, fast_div::ConstDivisor, ops::BitTest};
+use bytemuck::{cast_slice, cast_slice_mut};
+use dashu_int::{IBig, UBig, Word, fast_div::ConstDivisor, ops::BitTest};
 
 use crate::{
     api::{ZqModulusNew, ZqNew},
@@ -45,12 +46,13 @@ impl<const L: usize> ZqWord for [u64; L] {
 
     fn from_ubig(value: &UBig) -> Self {
         let mut words: [u64; L] = [0; L];
-        words[..value.as_words().len()].copy_from_slice(value.as_words());
+        let value: &[Word] = value.as_words();
+        cast_slice_mut::<u64, Word>(&mut words)[..value.len()].copy_from_slice(value);
         words
     }
 
     fn to_ubig(&self) -> UBig {
-        UBig::from_words(self)
+        UBig::from_words(cast_slice::<u64, Word>(self))
     }
 }
 

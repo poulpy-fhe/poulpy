@@ -22,12 +22,14 @@ mod modulus;
 mod plan;
 mod table_intt;
 mod table_ntt;
+mod words;
 
 pub use kernels::*;
 pub use modulus::*;
 pub use plan::*;
 pub use table_intt::*;
 pub use table_ntt::*;
+pub use words::*;
 
 /// Runs the transform a precomputed table describes on `data`, in place.
 pub trait ZqDFTExecute<Table, W> {

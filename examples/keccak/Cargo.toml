@@ -25,7 +25,7 @@ poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
 poulpy-ckks = {workspace = true}
 anyhow = {workspace = true}
-rand = {workspace = true}
+rand = {workspace = true, features = ["thread_rng"]}
 poulpy-cpu-portable = {workspace = true, features = ["enable-ckks"]}
 poulpy-cpu-rayon = {workspace = true, optional = true, features = ["enable-ckks"]}
 poulpy-cpu-arm = {workspace = true, optional = true, features = ["enable-ckks"]}

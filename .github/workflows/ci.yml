@@ -139,6 +139,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
 
       - name: Cache cargo deps
         uses: actions/cache@v4
@@ -168,6 +169,19 @@ jobs:
       # runtime feature; Vulkan's builds without a vendor toolkit.
       - name: Clippy GPU backend
         run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe -- -D warnings
+
+      - name: Check the portable backend for wasm32
+        run: >-
+          cargo check --target wasm32-unknown-unknown -p poulpy-libm -p poulpy-cpu-portable
+          --features poulpy-cpu-portable/enable-ckks,poulpy-cpu-portable/enable-bin-fhe,poulpy-cpu-portable/enable-mhe,poulpy-cpu-portable/enable-blas,poulpy-cpu-portable/enable-gbfv
+
+      # CubeCL depends on `getrandom`, whose browser source is for the final application to select.
+      - name: Check the GPU backend for wasm32
+        run: >-
+          cargo check --target wasm32-unknown-unknown -p poulpy-gpu-portable
+          --features enable-wgpu,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe
+        env:
+          RUSTFLAGS: --cfg getrandom_backend="custom"
 
       - name: Check scheme documentation
         run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils

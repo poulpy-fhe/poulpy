@@ -1,7 +1,7 @@
 use dashu_int::{UBig, fast_div::ConstDivisor, ops::BitTest};
 use poulpy_hal::bit_reverse;
 
-use super::{ZqDFTExecute, zq_ntt_portable};
+use super::{ZqDFTExecute, from_le_words, le_words, zq_ntt_portable};
 
 /// Portable executor of the forward transform: [`zq_ntt_portable`].
 pub struct ZqNTTPortable;
@@ -28,7 +28,7 @@ impl<const L: usize> ZqNTTTable<[u64; L]> {
     ///
     /// Outside the domain of [`ZqNew::new`](poulpy_hal::api::ZqNew::new).
     pub fn new(n: usize, q: &[u64; L], psi: &[u64; L]) -> Self {
-        let (q_big, psi_big): (UBig, UBig) = (UBig::from_words(q), UBig::from_words(psi));
+        let (q_big, psi_big): (UBig, UBig) = (from_le_words(q), from_le_words(psi));
         check_zq_parameters(n, &q_big, &psi_big);
         let ring: ConstDivisor = ConstDivisor::new(q_big);
         Self {
@@ -86,12 +86,7 @@ pub(super) fn bit_reversed_powers(ring: &ConstDivisor, base: &UBig, n: usize) ->
 pub(super) fn montgomery_words<const L: usize>(ring: &ConstDivisor, values: Vec<UBig>) -> Vec<[u64; L]> {
     values
         .into_iter()
-        .map(|value| {
-            let residue: UBig = ring.reduce(value << (64 * L)).residue();
-            let mut words: [u64; L] = [0; L];
-            words[..residue.as_words().len()].copy_from_slice(residue.as_words());
-            words
-        })
+        .map(|value| le_words(&ring.reduce(value << (64 * L)).residue()))
         .collect()
 }
 

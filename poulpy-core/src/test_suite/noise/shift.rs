@@ -56,7 +56,7 @@ pub fn test_glwe_shift_saturates<BE: crate::test_suite::noise::TestBackend<Rg>, 
     fill(&mut src.data);
     let shift_bytes = module.glwe_shift_tmp_bytes(src.data.size());
 
-    for &k in &[usize::MAX, 1usize << 63, (1usize << 63) + 1] {
+    for &k in &[usize::MAX, 1 << (usize::BITS - 1), (1 << (usize::BITS - 1)) + 1] {
         let mut res: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&layout);
         res.data.raw_mut().copy_from_slice(src.data.raw());
         module.glwe_rsh_assign(k, &mut res, &mut poisoned_scratch::<BE>(shift_bytes).borrow());

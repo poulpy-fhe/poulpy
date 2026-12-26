@@ -7,7 +7,7 @@
 
 use cubecl::prelude::*;
 use dashu_int::UBig;
-use poulpy_cpu_portable::kernels::zq::{ZqINTTTable, ZqNTTTable};
+use poulpy_cpu_portable::kernels::zq::{ZqINTTTable, ZqNTTTable, le_words};
 use poulpy_gbfv::layouts::GBFVResidues;
 use poulpy_hal::GALOIS_GENERATOR_ROTATION;
 
@@ -339,20 +339,15 @@ pub struct GBFVDevicePlans<RT: GpuRuntime> {
 
 /// The words of the table of [`GBFVDevicePlans`], with the first residue of each degree and `-q^(-1) mod 2^64`.
 fn table<const L: usize>(q: &UBig, roots: &[UBig]) -> (Vec<u64>, Vec<usize>, u64) {
-    let words = |value: &UBig| {
-        let mut words = [0u64; L];
-        words[..value.as_words().len()].copy_from_slice(value.as_words());
-        words
-    };
-    let modulus = words(q);
+    let modulus = le_words::<L>(q);
     let mut table = vec![modulus];
-    table.extend((0..POWERS).map(|k| words(&((UBig::ONE << (64 * L + k)) % q))));
+    table.extend((0..POWERS).map(|k| le_words(&((UBig::ONE << (64 * L + k)) % q))));
     let mut inv = 0;
     let degrees = roots
         .iter()
         .enumerate()
         .map(|(log_n, root)| {
-            let (n, root) = (1 << log_n, words(root));
+            let (n, root) = (1 << log_n, le_words::<L>(root));
             let forward = ZqNTTTable::new(n, &modulus, &root);
             let inverse = ZqINTTTable::new(n, &modulus, &root);
             inv = forward.q_neg_inv();

@@ -13,7 +13,7 @@ use poulpy_hal::{
     layouts::{HostDataMut, HostDataRef, VecZnx, ZnxView, ZnxViewMut},
 };
 
-use crate::kernels::zq::ZqPlan;
+use crate::kernels::zq::{ZqPlan, from_le_words, le_words};
 
 /// Writes `values`, one per coefficient, into column 0 of `res` in balanced digits modulo
 /// `2^(base2k * size)`, from the least significant limb, taking each limb slice once; `values` is
@@ -75,31 +75,24 @@ struct WordPlans<const L: usize> {
 
 impl<const L: usize> WordPlans<L> {
     fn new(q: &UBig, roots: &[UBig]) -> Self {
-        let q: [u64; L] = Self::words(q);
+        let q: [u64; L] = le_words(q);
         Self {
             transforms: roots
                 .iter()
                 .enumerate()
-                .map(|(log_degree, root)| ZqPlan::new(1 << log_degree, &q, &Self::words(root)))
+                .map(|(log_degree, root)| ZqPlan::new(1 << log_degree, &q, &le_words(root)))
                 .collect(),
         }
-    }
-
-    /// `value`, below `2^(64 L)`, on `L` words.
-    fn words(value: &UBig) -> [u64; L] {
-        let mut words: [u64; L] = [0; L];
-        words[..value.as_words().len()].copy_from_slice(value.as_words());
-        words
     }
 
     /// The coefficients of the polynomial of degree `2^log_n` taking the residue `a[pos]` at
     /// the transform index `slot_indices[pos]`, a permutation of the `2^log_n` entries of `work`.
     fn intt(&self, log_n: usize, slot_indices: &[usize], a: &[u8], work: &mut [[u64; L]]) -> Vec<IBig> {
         for (pos, &index) in slot_indices.iter().enumerate() {
-            work[index] = Self::words(&GBFVResidues::<&[u8]>::read_residue(a, pos, L));
+            work[index] = le_words(&GBFVResidues::<&[u8]>::read_residue(a, pos, L));
         }
         self.transforms[log_n].zq_intt(work);
-        work.iter().map(|words| IBig::from(UBig::from_words(words))).collect()
+        work.iter().map(|words| IBig::from(from_le_words(words))).collect()
     }
 
     /// Writes to `res[pos]` the value at the transform index `slot_indices[pos]` of the
@@ -107,11 +100,11 @@ impl<const L: usize> WordPlans<L> {
     /// one per entry of `work`.
     fn ntt(&self, log_n: usize, slot_indices: &[usize], res: &mut [u8], values: &[IBig], modulus: &IBig, work: &mut [[u64; L]]) {
         for (words, value) in work.iter_mut().zip(values) {
-            *words = Self::words(&value.rem_euclid(modulus));
+            *words = le_words(&value.rem_euclid(modulus));
         }
         self.transforms[log_n].zq_ntt(work);
         for (pos, &index) in slot_indices.iter().enumerate() {
-            GBFVResidues::<&[u8]>::write_residue(res, pos, L, &UBig::from_words(&work[index]));
+            GBFVResidues::<&[u8]>::write_residue(res, pos, L, &from_le_words(&work[index]));
         }
     }
 }
