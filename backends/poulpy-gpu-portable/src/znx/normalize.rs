@@ -48,7 +48,7 @@ pub(crate) fn shift_right(lo: u64, hi: u64, ab: u64, ab_up: u64) -> (u64, u64) {
 
 /// `(lo, hi) + y` for the `i64` `y`.
 #[cube]
-fn add_word(lo: u64, hi: u64, y: u64) -> (u64, u64) {
+pub(crate) fn add_word(lo: u64, hi: u64, y: u64) -> (u64, u64) {
     let sum = lo + y;
     let mut high = hi + (0u64 - (y >> 63u64));
     if sum < lo {

@@ -266,6 +266,499 @@ fn small_s2c_bootstrap_records_without_host_events() {
     }
 }
 
+/// The device draws the secrets, generates the bootstrapping keys of the portable backend and prepares them with no host
+/// read, write or synchronization.
+#[test]
+fn bootstrapping_keys_stay_on_the_device() {
+    poulpy_ckks::test_suite::presets::test_bootstrapping_keys_parity::<NTT4x30Portable, Gpu>(|label, run| {
+        let tracer = crate::runtime::Tracer::start(false);
+        run();
+        let (trace, _) = tracer.finish();
+        assert!(!trace.launches.is_empty(), "{label}");
+        assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0), "{label}");
+    });
+}
+
+/// Decoding returns the bytes of the portable backend at every slot count, on limbs that need not encode anything, and
+/// once a slot count has its twiddles the slots are computed with no host read, write or synchronization.
+fn decoding_stays_on_the_device<F, R>()
+where
+    F: poulpy_ckks::api::CKKSEncodingScalar,
+    R: Ring + poulpy_ckks::reference::encoding::CKKSSlotEmbedding,
+    Gpu: poulpy_ckks::oep::CKKSEncodingImpl<F, R>,
+    NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F, R>,
+    Module<Gpu>: GLWEFill<Gpu, R>,
+    Module<NTT4x30Portable>: GLWEFill<NTT4x30Portable, R>,
+{
+    use poulpy_ckks::{
+        CKKSLayout, CKKSModuleInfos, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::layouts::Backend;
+
+    // The transform changes its schedule above 2^11 slots.
+    let n = 1 << 14;
+    let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+    let degree_per_slot = n / device.ckks_max_slots::<R>();
+    for log_slots in 0..=device.ckks_max_slots::<R>().ilog2() {
+        let slots = 1usize << log_slots;
+        for (base2k, k, log_delta) in [(19usize, 57usize, 40usize), (52, 104, 45), (52, 104, 90)] {
+            let layout = CKKSLayout {
+                glwe_layout: GLWELayout {
+                    n: (slots * degree_per_slot).into(),
+                    base2k: base2k.into(),
+                    k: k.into(),
+                    rank: 0usize.into(),
+                },
+                meta: GLWEPlaintextMeta {
+                    scale: Scale::Log(log_delta),
+                    ..Default::default()
+                },
+            };
+            let stale = vec![F::nan(); 2 * slots];
+            let pt = fixture_plaintext::<_, R>(&portable, &layout, 29);
+            let mut expected =
+                CKKSEncodingBuffer::<<NTT4x30Portable as Backend>::OwnedBuf, F>::from_host::<NTT4x30Portable>(&stale);
+            NTT4x30Portable::ckks_decode_slots_into(&portable, &pt, &mut expected).unwrap();
+            let expected = expected.to_host::<NTT4x30Portable>();
+
+            let pt = fixture_plaintext::<_, R>(&device, &layout, 29);
+            let mut decoded = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, F>::from_host::<Gpu>(&stale);
+            Gpu::ckks_decode_slots_into(&device, &pt, &mut decoded).unwrap();
+            let tracer = crate::runtime::Tracer::start(false);
+            Gpu::ckks_decode_slots_into(&device, &pt, &mut decoded).unwrap();
+            let (trace, _) = tracer.finish();
+            assert!(!trace.launches.is_empty());
+            assert_eq!(
+                (trace.host.reads, trace.host.writes, trace.host.syncs),
+                (0, 0, 0),
+                "{slots} slots"
+            );
+            assert!(
+                bytemuck::cast_slice::<F, u8>(&decoded.to_host::<Gpu>()) == bytemuck::cast_slice::<F, u8>(&expected),
+                "decoded values differ at {slots} slots, radix {base2k}, scale {log_delta}"
+            );
+        }
+    }
+}
+
+#[test]
+fn quad_decoding_stays_on_the_device() {
+    decoding_stays_on_the_device::<poulpy_ckks::Quad, Standard>();
+    decoding_stays_on_the_device::<poulpy_ckks::Quad, ConjugateInvariant>();
+}
+
+#[test]
+fn f64_decoding_stays_on_the_device() {
+    decoding_stays_on_the_device::<f64, Standard>();
+    decoding_stays_on_the_device::<f64, ConjugateInvariant>();
+}
+
+#[test]
+fn f32_decoding_stays_on_the_device() {
+    decoding_stays_on_the_device::<f32, Standard>();
+    decoding_stays_on_the_device::<f32, ConjugateInvariant>();
+}
+
+/// Encoding returns the plaintexts and the coefficients of the portable backend at every slot count, on full and
+/// replicated layouts, and once a slot count has its tables the host only reads the verdict of the range check.
+fn encoding_stays_on_the_device<F, R>()
+where
+    F: poulpy_ckks::api::CKKSEncodingScalar,
+    R: Ring + poulpy_ckks::reference::encoding::CKKSSlotEmbedding,
+    Gpu: poulpy_ckks::oep::CKKSEncodingImpl<F, R>,
+    NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F, R>,
+    Module<Gpu>: GLWEFill<Gpu, R>,
+    Module<NTT4x30Portable>: GLWEFill<NTT4x30Portable, R>,
+{
+    use poulpy_ckks::{
+        CKKSLayout, CKKSModuleInfos, GLWEPlaintextMeta, Scale, SlotLayout,
+        layouts::CKKSEncodingBuffer,
+        oep::CKKSEncodingImpl,
+        shaping::{ShapingProfile, ShapingUnit},
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::layouts::Backend;
+
+    let n = 1 << 14;
+    let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+    let max_slots = device.ckks_max_slots::<R>();
+    let check = |slots: usize, slot_layout: SlotLayout, base2k: usize, k: usize, log_delta: usize| {
+        let layout = CKKSLayout {
+            glwe_layout: GLWELayout {
+                n: (slots * (n / max_slots)).into(),
+                base2k: base2k.into(),
+                k: k.into(),
+                rank: 0usize.into(),
+            },
+            meta: GLWEPlaintextMeta {
+                scale: Scale::Log(log_delta),
+                slot_layout,
+                ..Default::default()
+            },
+        };
+        let values: Vec<F> = (0..2 * slots as u64)
+            .map(|i| {
+                let word = (i + 11).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(i as u32 % 64) as i64;
+                F::from_i64(word).unwrap() / F::from_f64(9.3e18).unwrap()
+            })
+            .collect();
+        let mut expected = fixture_plaintext::<_, R>(&portable, &layout, 29);
+        let mut coeffs = CKKSEncodingBuffer::<<NTT4x30Portable as Backend>::OwnedBuf, F>::from_host::<NTT4x30Portable>(&values);
+        NTT4x30Portable::ckks_encode_slots_into(&portable, &mut expected, &mut coeffs).unwrap();
+        let coeffs = coeffs.to_host::<NTT4x30Portable>();
+
+        let mut pt = fixture_plaintext::<_, R>(&device, &layout, 29);
+        let mut buffer = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, F>::from_host::<Gpu>(&values);
+        Gpu::ckks_encode_slots_into(&device, &mut pt, &mut buffer).unwrap();
+        let mut pt = fixture_plaintext::<_, R>(&device, &layout, 31);
+        let mut buffer = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, F>::from_host::<Gpu>(&values);
+        let tracer = crate::runtime::Tracer::start(false);
+        Gpu::ckks_encode_slots_into(&device, &mut pt, &mut buffer).unwrap();
+        let (trace, _) = tracer.finish();
+        assert_eq!(
+            (trace.host.reads, trace.host.writes, trace.host.syncs),
+            (1, 0, 0),
+            "{slots} slots"
+        );
+        assert!(
+            snapshot::<Gpu, _, R>(&pt) == snapshot::<NTT4x30Portable, _, R>(&expected),
+            "plaintexts differ at {slots} slots, {slot_layout:?}, radix {base2k}, width {k}, scale {log_delta}"
+        );
+        assert!(
+            bytemuck::cast_slice::<F, u8>(&buffer.to_host::<Gpu>()) == bytemuck::cast_slice::<F, u8>(&coeffs),
+            "coefficients differ at {slots} slots"
+        );
+    };
+    for log_slots in 0..=max_slots.ilog2() {
+        for (base2k, k, log_delta) in [(19usize, 60usize, 40usize), (52, 104, 45), (52, 110, 90)] {
+            check(1 << log_slots, SlotLayout::Full, base2k, k, log_delta);
+        }
+    }
+    let mut replicated = 0;
+    for unit in ShapingUnit::ALL {
+        let layout = unit.layout(2).unwrap();
+        if ShapingProfile::<R>::try_new(&layout).is_err() {
+            continue;
+        }
+        for (base2k, k, log_delta) in [(19usize, 57usize, 40usize), (52, 70, 45)] {
+            check(1 << 9, SlotLayout::Replicated(layout), base2k, k, log_delta);
+        }
+        replicated += 1;
+    }
+    assert!(replicated > 0);
+}
+
+#[test]
+fn quad_encoding_stays_on_the_device() {
+    encoding_stays_on_the_device::<poulpy_ckks::Quad, Standard>();
+    encoding_stays_on_the_device::<poulpy_ckks::Quad, ConjugateInvariant>();
+}
+
+#[test]
+fn f64_encoding_stays_on_the_device() {
+    encoding_stays_on_the_device::<f64, Standard>();
+    encoding_stays_on_the_device::<f64, ConjugateInvariant>();
+}
+
+#[test]
+fn f32_encoding_stays_on_the_device() {
+    encoding_stays_on_the_device::<f32, Standard>();
+    encoding_stays_on_the_device::<f32, ConjugateInvariant>();
+}
+
+/// Coefficients at the ends of the range of a plaintext and of its integers, one ulp and one unit past them, halfway
+/// between two integers and not finite: the device writes the limbs of the portable backend or returns its error,
+/// leaving the plaintext as it was. A replicated plaintext bounds the integers before their shaping.
+#[test]
+fn coefficient_range_matches_portable() {
+    use poulpy_ckks::{
+        CKKSLayout, GLWEPlaintextMeta, Scale, SlotLayout,
+        layouts::CKKSEncodingBuffer,
+        oep::CKKSEncodingImpl,
+        shaping::{ShapingProfile, ShapingUnit},
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::layouts::Backend;
+
+    let n = 64usize;
+    let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+    let (mut accepted, mut refused) = (0, 0);
+    let replicated = SlotLayout::Replicated(ShapingUnit::ALL[0].layout(2).unwrap());
+    for (base2k, k, log_delta, slot_layout) in [
+        (2usize, 7usize, 0usize, SlotLayout::Full),
+        (4, 8, 3, SlotLayout::Full),
+        (13, 39, 20, SlotLayout::Full),
+        (19, 45, 1, SlotLayout::Full),
+        (52, 52, 30, SlotLayout::Full),
+        (31, 62, 0, SlotLayout::Full),
+        (32, 63, 0, SlotLayout::Full),
+        (32, 64, 10, SlotLayout::Full),
+        (52, 104, 60, SlotLayout::Full),
+        (62, 124, 0, SlotLayout::Full),
+        (43, 127, 100, SlotLayout::Full),
+        (62, 127, 127, SlotLayout::Full),
+        (19, 45, 10, replicated),
+        (52, 70, 45, replicated),
+        (52, 104, 60, replicated),
+    ] {
+        let layout = CKKSLayout {
+            glwe_layout: GLWELayout {
+                n: n.into(),
+                base2k: base2k.into(),
+                k: k.into(),
+                rank: 0usize.into(),
+            },
+            meta: GLWEPlaintextMeta {
+                scale: Scale::Log(log_delta),
+                slot_layout,
+                ..Default::default()
+            },
+        };
+        let lambda = match &slot_layout {
+            SlotLayout::Full => 0,
+            SlotLayout::Replicated(layout) => ShapingProfile::<Standard>::try_new(layout)
+                .unwrap()
+                .max_pass_bits()
+                .min(126 - k),
+        };
+        // The balanced digits of a plaintext reach just above and below these powers of two.
+        let width = k.div_ceil(base2k) * base2k;
+        let digits: f64 = (1..=k.div_ceil(base2k))
+            .map(|j| ((base2k - 1) as f64).exp2() * ((width - j * base2k) as f64).exp2())
+            .sum();
+        let mut edges = vec![
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            0.5,
+            1.5,
+            -2.5,
+            -0.0,
+        ];
+        for edge in [digits, 63f64.exp2(), 127f64.exp2(), ((width - 1) as f64).exp2()] {
+            for value in [
+                edge,
+                edge.next_down(),
+                edge.next_up(),
+                edge - 1.0,
+                edge + 1.0,
+                edge - 0.5,
+                edge / 2.0,
+                edge / 3.0,
+            ] {
+                edges.extend([value, -value]);
+            }
+        }
+        for edge in edges {
+            let mut values: Vec<f64> = (0..n).map(|i| (i as f64 - 31.5) / 64.0).collect();
+            values[37] = edge / ((log_delta + lambda) as f64).exp2();
+            if lambda != 0 && edge == -(127f64.exp2()) {
+                // The portable shaping of the smallest `i128` overflows.
+                continue;
+            }
+            let host = CKKSEncodingBuffer::<<NTT4x30Portable as Backend>::OwnedBuf, f64>::from_host::<NTT4x30Portable>(&values);
+            let buffer = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, f64>::from_host::<Gpu>(&values);
+            let mut expected = fixture_plaintext::<_, Standard>(&portable, &layout, 5);
+            let mut pt = fixture_plaintext::<_, Standard>(&device, &layout, 5);
+            let reference = NTT4x30Portable::ckks_encode_coeffs_into(&portable, &mut expected, &host);
+            let result = Gpu::ckks_encode_coeffs_into(&device, &mut pt, &buffer);
+            assert_eq!(
+                result.as_ref().map_err(|e| format!("{e:#}")),
+                reference.as_ref().map_err(|e| format!("{e:#}")),
+                "{edge:e} at radix {base2k}, width {k}, scale {log_delta}"
+            );
+            assert!(
+                snapshot::<Gpu, _, Standard>(&pt) == snapshot::<NTT4x30Portable, _, Standard>(&expected),
+                "{edge:e} at radix {base2k}, width {k}, scale {log_delta}"
+            );
+            if result.is_ok() { accepted += 1 } else { refused += 1 }
+        }
+    }
+    assert!(accepted > 100 && refused > 100, "{accepted} accepted, {refused} refused");
+}
+
+/// The device generates the SHIP keys of the portable backend from its own dense secret. The host writes the slots of
+/// each selector mask and reads the verdict of its encoding, and writes three secrets: the two mux inputs and the
+/// sparse one.
+#[test]
+fn ship_keys_stay_on_the_device() {
+    poulpy_ckks::test_suite::ship::test_ship_keys_parity::<NTT4x30Portable, Gpu>(|masks, run| {
+        let tracer = crate::runtime::Tracer::start(false);
+        run();
+        let (trace, _) = tracer.finish();
+        assert_eq!((trace.host.reads, trace.host.writes), (masks as u32, masks as u32 + 3));
+    });
+}
+
+/// The bytes of a plaintext and its layout.
+fn plaintext_snapshots<BE: poulpy_hal::layouts::Backend<ZnxWord = i64>>(
+    plaintexts: &[poulpy_ckks::layouts::CKKSPlaintextOwned<BE>],
+) -> Vec<poulpy_ckks::test_suite::parity::helpers::Snapshot> {
+    plaintexts.iter().map(snapshot::<BE, _, Standard>).collect()
+}
+
+/// The PaCo coefficient encodings are the plaintexts of the portable backend for every slot order and several block
+/// sizes and radices, and once the twiddles are uploaded they issue no host read, write or synchronization.
+#[test]
+fn f64_paco_encodings_stay_on_the_device() {
+    paco_encodings_stay_on_the_device::<f64>();
+}
+
+#[test]
+fn quad_paco_encodings_stay_on_the_device() {
+    paco_encodings_stay_on_the_device::<poulpy_ckks::Quad>();
+}
+
+fn paco_encodings_stay_on_the_device<F>()
+where
+    F: poulpy_ckks::api::CKKSPaCoScalar,
+    NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F>,
+{
+    use poulpy_ckks::{
+        encoding::ckks_paco_coeff_encodings_host,
+        layouts::{PaCoDFTPlan, PaCoPlan, PaCoSlotOrder},
+    };
+    use poulpy_core::layouts::{GLWEAlloc, GLWELayout, GLWEToBackendRef};
+
+    for (log_n, h, c, log_q, base2k) in [
+        (6usize, 2usize, 2usize, 17u32, 19usize),
+        (8, 2, 8, 30, 13),
+        (12, 16, 4, 38, 52),
+        (12, 16, 4, 62, 52),
+        (13, 32, 64, 36, 45),
+    ] {
+        let n = 1usize << log_n;
+        let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+        for order in [PaCoSlotOrder::Natural, PaCoSlotOrder::BitRevLow] {
+            let plan = PaCoPlan::new(log_n, h, c, log_q).unwrap();
+            let (c2s, stc) = (plan.c2s_units(), plan.stc_units());
+            let plan = plan
+                .with_evaluation(
+                    45.max(log_q as usize + 2),
+                    12,
+                    PaCoDFTPlan::uniform(c2s, 1, 1, 30, 8).unwrap(),
+                    PaCoDFTPlan::uniform(stc, 1, 1, 30, 8).unwrap(),
+                )
+                .unwrap()
+                .with_slot_order(order);
+            let layout = GLWELayout {
+                n: n.into(),
+                base2k: base2k.into(),
+                k: (log_q as usize).into(),
+                rank: 1usize.into(),
+            };
+            let mut ct = device.glwe_alloc_from_infos(&layout);
+            GLWEFill::<Gpu, Standard>::glwe_fill_from_source(&device, &mut ct, &mut device.source([11; 32]));
+            let host = ct.to_host_owned::<Gpu>();
+            let expected =
+                ckks_paco_coeff_encodings_host::<NTT4x30Portable, _, F>(&portable, 52usize.into(), &host, &plan).unwrap();
+            let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
+            let encode = || {
+                crate::ckks_phase::paco_coeff_encodings(
+                    &device,
+                    crate::ckks_decode::format_of::<F>(),
+                    52usize.into(),
+                    &view,
+                    &plan,
+                )
+                .unwrap()
+                .expect("served on the device")
+            };
+            encode();
+            let tracer = crate::runtime::Tracer::start(false);
+            let encoded = encode();
+            let (trace, _) = tracer.finish();
+            assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+            assert!(
+                plaintext_snapshots::<Gpu>(&encoded) == plaintext_snapshots::<NTT4x30Portable>(&expected),
+                "PaCo plaintexts differ at degree {n}, {h} blocks of {c}, {order:?}"
+            );
+        }
+    }
+}
+
+/// The SHIP coefficient encodings are the plaintexts of the portable backend, and once the twiddles are uploaded they
+/// issue no host read, write or synchronization.
+#[test]
+fn f64_ship_encodings_stay_on_the_device() {
+    ship_encodings_stay_on_the_device::<f64>();
+}
+
+#[test]
+fn quad_ship_encodings_stay_on_the_device() {
+    ship_encodings_stay_on_the_device::<poulpy_ckks::Quad>();
+}
+
+fn ship_encodings_stay_on_the_device<F>()
+where
+    F: poulpy_ckks::api::CKKSShipScalar,
+    NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F>,
+{
+    use poulpy_ckks::{encoding::ckks_ship_coeff_encodings_host, layouts::ShipPlan};
+    use poulpy_core::layouts::{GLWEAlloc, GLWELayout, GLWEToBackendRef};
+
+    for (log_n, base2k, theta) in [(6usize, 19usize, 2usize), (12, 40, 4), (10, 52, 16)] {
+        let n = 1usize << log_n;
+        let (device, portable) = (Module::<Gpu>::new(n as u64), Module::<NTT4x30Portable>::new(n as u64));
+        let plan = ShipPlan::new(log_n, 6, 40, 3, 4, theta, 2, theta).unwrap();
+        let layout = GLWELayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            k: base2k.into(),
+            rank: 1usize.into(),
+        };
+        let mut ct = device.glwe_alloc_from_infos(&layout);
+        GLWEFill::<Gpu, Standard>::glwe_fill_from_source(&device, &mut ct, &mut device.source([12; 32]));
+        let host = ct.to_host_owned::<Gpu>();
+        for complex in [false, true] {
+            let radix = base2k.into();
+            let expected =
+                ckks_ship_coeff_encodings_host::<NTT4x30Portable, _, F>(&portable, radix, complex, &host, &plan).unwrap();
+            let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
+            let encode = || {
+                crate::ckks_phase::ship_coeff_encodings(
+                    &device,
+                    crate::ckks_decode::format_of::<F>(),
+                    radix,
+                    complex,
+                    &view,
+                    &plan,
+                )
+                .unwrap()
+                .expect("served on the device")
+            };
+            encode();
+            let tracer = crate::runtime::Tracer::start(false);
+            let encoded = encode();
+            let (trace, _) = tracer.finish();
+            assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+            let at = format!("degree {n}, radix {base2k}, complex {complex}");
+            assert!(
+                snapshot::<Gpu, _, Standard>(&encoded.pt0) == snapshot::<NTT4x30Portable, _, Standard>(&expected.pt0),
+                "SHIP body differs at {at}"
+            );
+            assert!(
+                encoded.pt0_2.as_ref().map(snapshot::<Gpu, _, Standard>)
+                    == expected.pt0_2.as_ref().map(snapshot::<NTT4x30Portable, _, Standard>),
+                "SHIP second body differs at {at}"
+            );
+            assert_eq!(encoded.pi.len(), expected.pi.len());
+            for (encoded, expected) in encoded.pi.iter().zip(&expected.pi) {
+                assert!(
+                    plaintext_snapshots::<Gpu>(encoded) == plaintext_snapshots::<NTT4x30Portable>(expected),
+                    "SHIP masks differ at {at}"
+                );
+            }
+        }
+    }
+}
+
 /// Both replicated conversions, onto the layout and back, record as a graph and issue no host read, write or
 /// synchronization.
 #[test]
@@ -549,4 +1042,79 @@ fn conjugate_invariant_encoding_matches_portable() {
             assert!((got - expected).abs() < 1e-8);
         }
     }
+}
+
+/// The CKKS client runs on the device: the host uploads the slots to encrypt, reads the verdict of their range check and
+/// reads the decrypted ones, and nothing else once the first encoding and decoding have their tables.
+#[test]
+fn client_stays_on_the_device() {
+    use super::host_events;
+    use poulpy_ckks::{
+        CKKSModuleInfos, GLWEPlaintextMeta, Scale, SetCKKSInfos,
+        api::{CKKSDecryptOps, CKKSEncodingHostOps, CKKSEncryptOps},
+        layouts::{CKKSCiphertextAlloc, CKKSPlaintextAlloc},
+    };
+    use poulpy_core::{
+        api::{GLWESecretPreparedFactory, GLWESecretSampling},
+        layouts::{GLWELayout, GLWESecretAlloc},
+    };
+    use poulpy_hal::{
+        api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+        layouts::ScratchOwned,
+    };
+
+    let (n, base2k, k) = (1usize << 14, 52usize, 156usize);
+    let module = Module::<Gpu>::new(n as u64);
+    let slots = module.ckks_max_slots::<Standard>();
+    let layout = GLWELayout {
+        n: n.into(),
+        base2k: base2k.into(),
+        k: k.into(),
+        rank: 1usize.into(),
+    };
+    let meta = GLWEPlaintextMeta {
+        scale: Scale::Log(45),
+        ..Default::default()
+    };
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(slots, base2k.into(), (2 * base2k).into());
+    pt.set_meta(meta);
+    let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&layout);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        CKKSEncodingHostOps::<Gpu, f64>::ckks_encoding_host_tmp_bytes(&module, slots)
+            .max(CKKSEncryptOps::<Gpu, Standard>::ckks_encrypt_sk_tmp_bytes(&module, &ct))
+            .max(CKKSDecryptOps::<Gpu, Standard>::ckks_decrypt_tmp_bytes(&module, &pt, &ct)),
+    );
+
+    let mut sk = module.glwe_secret_prepared_alloc(1usize.into());
+    let events = host_events(|| {
+        let mut secret = module.glwe_secret_alloc(1usize.into());
+        module.glwe_secret_fill_ternary_hw(&mut secret, 192, &mut module.source([1; 32]));
+        module.glwe_secret_prepare(&mut sk, &secret);
+    });
+    assert_eq!(events, (0, 0, 0), "secret");
+
+    let re: Vec<f64> = (0..slots).map(|i| (i as f64).cos()).collect();
+    let im: Vec<f64> = (0..slots).map(|i| (i as f64).sin()).collect();
+    let (mut re_out, mut im_out) = (vec![0.0f64; slots], vec![0.0f64; slots]);
+    for tables in [false, true] {
+        let events = host_events(|| {
+            let scratch = &mut scratch.borrow();
+            module.ckks_encode_slots_host_into(&mut pt, &re, &im, scratch).unwrap();
+            let (mut xe, mut xa) = (module.source([2; 32]), module.source([3; 32]));
+            module.ckks_encrypt_sk(&mut ct, &pt, &sk, &mut xe, &mut xa, scratch).unwrap();
+        });
+        assert!(!tables || events == (1, 2, 0), "encryption: {events:?}");
+        let events = host_events(|| {
+            let scratch = &mut scratch.borrow();
+            module.ckks_decrypt(&mut pt, &ct, &sk, scratch).unwrap();
+            module
+                .ckks_decode_slots_host_into(&pt, &mut re_out, &mut im_out, scratch)
+                .unwrap();
+        });
+        assert!(!tables || events == (2, 0, 0), "decryption: {events:?}");
+    }
+    let error = (re.iter().zip(&re_out).chain(im.iter().zip(&im_out)))
+        .map(|(want, got)| (want - got).abs())
+        .fold(0.0, f64::max);
+    assert!(error < f64::exp2(-30.0), "largest error {error}");
 }

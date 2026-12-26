@@ -46,7 +46,7 @@ let plan = ShipPlan::new(log_n, log_gamma, log_delta_work, log_budget_out,
 let spec = ShipSecretSpec::sample(&plan, &mut source_xs);
 
 let key_set = ShipKeySet::generate::<MyBackend, f64>(
-    &module, &host_module, &plan, base2k, &spec, &sk_dense_host,
+    &module, &host_module, &plan, base2k, &spec, &sk_dense,
     &keys_layout, &mut source_xe, &mut source_xa, &mut scratch,
 )?;
 let keys = key_set.prepare(&module, &mut scratch)?;
@@ -70,6 +70,7 @@ The bundle also carries the dense -> sparse encapsulation key — the only objec
 
 `ShipKeySet::new` and operation preflight validate layouts, mask and mux counts, gadget dimensions, and the `ShipKeyParameters` fingerprint.
 They cannot inspect the secrets: `ShipKeySet::generate` enforces provenance by construction, and custom key material must satisfy the same relationships.
+`ShipKeySet::generate` takes the dense secret in the storage of the backend, where its rotations and the keys stay. The host uploads what it derives from the `ShipSecretSpec`: the sparse secret and the slots of the selector masks.
 
 ## Security and parameter selection
 

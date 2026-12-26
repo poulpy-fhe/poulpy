@@ -9,26 +9,26 @@
 use crate::Scale;
 use poulpy_core::layouts::prepared::GGLWEPreparedToBackendRef;
 use poulpy_core::{
-    GLWECIKeyEncryptSk, GLWEDiagonalProd, GLWELinearTransformationBabyStepsBytesOf, GLWERotate,
-    ScratchArenaTakeGLWELinearTransformationBabySteps,
+    GLWEAutomorphismKeyEncryptSk, GLWECIKeyEncryptSk, GLWEDiagonalProd, GLWELinearTransformationBabyStepsBytesOf, GLWERotate,
+    GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, ScratchArenaTakeGLWELinearTransformationBabySteps,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWECIKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory, TransferInto,
     },
     layouts::{
-        BackendGLWESecret, BackendGLWESecretPrepared, Base2K, GGLWEInfos, GLWEAutomorphismKeyAlloc, GLWECIEmbedKeyAlloc,
-        GLWECITraceKeyAlloc, GLWESecretAlloc, GLWESecretLayout, GLWESecretPrepared, GLWESwitchingKeyAlloc, GLWETensorKeyAlloc,
-        GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, ModuleCoreAlloc, SetK,
+        BackendGLWESecret, BackendGLWESecretPrepared, Base2K, GGLWEInfos, GGLWELayout, GLWEAutomorphismKeyAlloc,
+        GLWECIEmbedKeyAlloc, GLWECITraceKeyAlloc, GLWESecretAlloc, GLWESecretLayout, GLWESecretPrepared, GLWESwitchingKeyAlloc,
+        GLWETensorKeyAlloc, GLWETensorKeyPrepared, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, ModuleCoreAlloc, SetK,
         prepared::GLWETensorKeyPreparedToBackendRef,
     },
     test_suite::assert_refuses_before_scratch,
 };
 use poulpy_hal::layouts::{ConjugateInvariant, Data, Ring, Standard, ZnxWord};
 use poulpy_hal::{
-    api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
+    api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphism, VecZnxSwitchRing},
     layouts::{
-        Backend, HostBytesBackend, HostDataMut, HostDataRef, HostStaged, MaxBase2k, Module, ReaderFrom, ScratchArena,
-        ScratchOwned, WriterTo,
+        Backend, CopyFromHost, CopyToHost, CyclotomicOrder, DataView, HostBytesBackend, HostDataMut, HostDataRef, HostStaged,
+        MaxBase2k, Module, ReaderFrom, ScratchArena, ScratchOwned, WriterTo,
     },
     source::Source,
 };
@@ -1093,6 +1093,192 @@ where
     }
 }
 
+/// The insecure `N = 2^11` S2C-first preset with the degree of its keys, in the forms that change which keys a set
+/// holds: with the encapsulation keys, with the first factor on the raise, with EvalMod on the conjugate-invariant
+/// ring, and with a grouped first factor, whose sparse secret is drawn in a subring.
+fn key_set_presets() -> [(BootstrappingPreset, u64); 4] {
+    let standard = insecure_n11_d35_k180_p20_s2c().unwrap();
+    let on_raise = standard.with_first_factor_on_raise(&[(4, 4), (3, 4), (3, 4)]).unwrap();
+    let folded = EvalModRing::ConjugateInvariant {
+        pre: CIConversion::Folded,
+        post: CIConversion::Product { log_delta: 38 },
+    };
+    let ci = standard.with_eval_mod_ring(folded).unwrap();
+    let grouped = on_raise.with_log_subring_gap(2).unwrap();
+    let n = standard.n() as u64;
+    [(standard, n), (on_raise, n), (ci, 2 * n), (grouped, n)]
+}
+
+/// `Module<BE>` capabilities of a backend that generates and prepares its own bootstrapping keys.
+pub trait KeyOwnerModule<BE: Backend>:
+    ModuleNew<BE>
+    + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+    + CyclotomicOrder
+    + CKKSAllOpsTmpBytes<BE>
+    + GLWESecretSampling<BE>
+    + GLWESecretSampling<BE, ConjugateInvariant>
+    + GLWEAutomorphismKeyEncryptSk<BE>
+    + GLWETensorKeyEncryptSk<BE>
+    + GLWETensorKeyEncryptSk<BE, ConjugateInvariant>
+    + GLWESwitchingKeyEncryptSk<BE>
+    + GLWECIKeyEncryptSk<BE>
+    + VecZnxAutomorphism<BE>
+    + VecZnxSwitchRing<BE>
+    + GLWEAutomorphismKeyPreparedFactory<BE>
+    + GLWETensorKeyPreparedFactory<BE>
+    + GLWETensorKeyPreparedFactory<BE, ConjugateInvariant>
+    + GLWESwitchingKeyPreparedFactory<BE>
+    + GLWECIKeyPreparedFactory<BE>
+{
+}
+
+impl<BE: Backend, M> KeyOwnerModule<BE> for M where
+    M: ModuleNew<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+        + CyclotomicOrder
+        + CKKSAllOpsTmpBytes<BE>
+        + GLWESecretSampling<BE>
+        + GLWESecretSampling<BE, ConjugateInvariant>
+        + GLWEAutomorphismKeyEncryptSk<BE>
+        + GLWETensorKeyEncryptSk<BE>
+        + GLWETensorKeyEncryptSk<BE, ConjugateInvariant>
+        + GLWESwitchingKeyEncryptSk<BE>
+        + GLWECIKeyEncryptSk<BE>
+        + VecZnxAutomorphism<BE>
+        + VecZnxSwitchRing<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
+        + GLWETensorKeyPreparedFactory<BE>
+        + GLWETensorKeyPreparedFactory<BE, ConjugateInvariant>
+        + GLWESwitchingKeyPreparedFactory<BE>
+        + GLWECIKeyPreparedFactory<BE>
+{
+}
+
+/// Key generation and [`BootstrappingKeySet::prepare`] on `BT`, whose storage the host need not reach, for the insecure
+/// `N = 2^11` S2C-first preset, also with its first factor on the raise, with EvalMod on the conjugate-invariant ring
+/// and with a grouped first factor: from the same seeds the keys are those of the host backend `BR`, and prepared in place they
+/// are those of `BR` moved and prepared by [`BootstrappingKeySet::transfer_and_prepare`]. Each step runs on an arena of
+/// exactly its query, and `BT`'s, the draw of the dense secret included, run under `observe`, which can check that they
+/// keep to its storage.
+pub fn test_bootstrapping_keys_parity<BR, BT>(mut observe: impl FnMut(&str, &mut dyn FnMut()))
+where
+    BR: HostStaged + Backend<OwnedBuf: HostDataRef + HostDataMut>,
+    BT: HostStaged,
+    Module<BR>: KeyOwnerModule<BR>,
+    Module<BT>: KeyOwnerModule<BT>,
+{
+    fn generate<BE: Backend<ZnxWord = i64>>(
+        module: &Module<BE>,
+        preset: &BootstrappingPreset,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> BootstrappingKeySet<BE::OwnedBuf, i64>
+    where
+        Module<BE>: KeyOwnerModule<BE>,
+    {
+        let mut sk = module.glwe_secret_alloc_from_infos(&preset.bootstrap_layout().glwe_layout);
+        module.glwe_secret_fill_ternary_hw(&mut sk, preset.dense_secret_hamming_weight(), &mut module.source([0; 32]));
+        let (mut xs, mut xa, mut xe) = (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));
+        let layout = preset.keys_layout();
+        preset
+            .plan()
+            .generate_keys(module, &sk, layout, &mut xs, &mut xe, &mut xa, scratch)
+            .unwrap()
+    }
+
+    for (preset, degree) in key_set_presets() {
+        let label = preset_label(&preset);
+        let (plan, layout) = (preset.plan(), preset.keys_layout());
+        let (host, module) = (Module::<BR>::new(degree), Module::<BT>::new(degree));
+        let want = with_scratch::<BR, _>(layout.generate_tmp_bytes(&host), |s| generate(&host, &preset, s));
+
+        let mut keygen = poisoned_scratch::<BT>(layout.generate_tmp_bytes(&module));
+        let mut preparation = poisoned_scratch::<BT>(layout.prepare_tmp_bytes(&module));
+        let mut made = None;
+        observe(&label, &mut || {
+            let keys = generate(&module, &preset, &mut keygen.arena());
+            let prepared = keys.prepare(&module, &mut preparation.arena()).unwrap();
+            made = Some((keys, prepared));
+        });
+        let (keys, prepared) = made.expect("observe runs its closure");
+
+        let mut got = plan.alloc_keys(&host, layout).unwrap();
+        transfer_key_set(&keys, &mut got);
+        assert_same_keys(&label, &got, &want);
+
+        let moved = with_scratch::<BT, _>(layout.prepare_tmp_bytes(&module), |s| want.transfer_and_prepare(&module, s)).unwrap();
+        assert!(
+            prepared_key_bytes(&prepared) == prepared_key_bytes(&moved),
+            "{label}: prepared keys"
+        );
+    }
+}
+
+/// Moves every key of `from` into its place in `to`, a set of the same shape on another backend.
+fn transfer_key_set<D1, D2>(from: &BootstrappingKeySet<D1, i64>, to: &mut BootstrappingKeySet<D2, i64>)
+where
+    D1: Data + CopyToHost,
+    D2: Data + CopyFromHost,
+{
+    fn optional<K: TransferInto<L>, L>(from: Option<&K>, to: Option<&mut L>) {
+        match (from, to) {
+            (Some(from), Some(to)) => from.transfer_into(to),
+            (None, None) => {}
+            _ => panic!("the sets hold different keys"),
+        }
+    }
+    assert_eq!(key_set_shape(from), key_set_shape(to));
+    for (p, key) in &from.rotation_keys {
+        key.transfer_into(to.rotation_keys.get_mut(p).unwrap());
+    }
+    for (rotation, key) in &from.first_factor_keys {
+        key.transfer_into(to.first_factor_keys.get_mut(rotation).unwrap());
+    }
+    optional(from.tensor_key.as_ref(), to.tensor_key.as_mut());
+    optional(from.ci_tensor_key.as_ref(), to.ci_tensor_key.as_mut());
+    if let (Some(from), Some(to)) = (&from.encapsulation_keys, &mut to.encapsulation_keys) {
+        from.dense_to_sparse.transfer_into(&mut to.dense_to_sparse);
+        optional(from.sparse_to_dense.as_ref(), to.sparse_to_dense.as_mut());
+    }
+    if let (Some(from), Some(to)) = (&from.conversion_keys, &mut to.conversion_keys) {
+        from.0.transfer_into(&mut to.0);
+        from.1.transfer_into(&mut to.1);
+    }
+}
+
+/// The layout and storage of every prepared key of a set, the maps in ascending order of the Galois element.
+fn prepared_key_bytes<BE: Backend>(keys: &BootstrappingKeysPrepared<BE::OwnedBuf, BE>) -> Vec<(GGLWELayout, Vec<u8>)> {
+    fn bytes<BE: Backend, Rg: Ring>(key: &(impl GGLWEPreparedToBackendRef<BE, Rg> + GGLWEInfos)) -> (GGLWELayout, Vec<u8>) {
+        let view = key.to_backend_ref();
+        let matrix = view.data();
+        let len = BE::vmp_pmat_bytes_of(
+            matrix.n(),
+            matrix.rows(),
+            matrix.cols_in(),
+            matrix.cols_out(),
+            matrix.size(),
+            matrix.hint(),
+        );
+        let mut bytes = vec![0; len];
+        BE::copy_view_to_host(matrix.data(), &mut bytes);
+        (key.gglwe_layout(), bytes)
+    }
+    let rotation: std::collections::BTreeMap<_, _> = keys.rotation_keys.iter().collect();
+    let first_factor: std::collections::BTreeMap<_, _> = keys.first_factor_keys.iter().collect();
+    let mut all: Vec<_> = rotation.values().map(|key| bytes::<BE, Standard>(*key)).collect();
+    all.extend(first_factor.values().map(|key| bytes::<BE, Standard>(*key)));
+    all.extend(keys.tensor_key.iter().map(bytes::<BE, Standard>));
+    all.extend(keys.ci_tensor_key.iter().map(bytes::<BE, ConjugateInvariant>));
+    if let Some(keys) = &keys.encapsulation_keys {
+        all.push(bytes::<BE, Standard>(&keys.dense_to_sparse));
+        all.extend(keys.sparse_to_dense.iter().map(bytes::<BE, Standard>));
+    }
+    if let Some((trace, embed)) = &keys.conversion_keys {
+        all.push(bytes::<BE, Standard>(trace));
+        all.push(bytes::<BE, Standard>(embed));
+    }
+    all
+}
+
 /// [`WriterTo`] and [`ReaderFrom`] of a bootstrapping key set: the set [`BootstrappingPlan::alloc_keys`] allocates
 /// holds the keys written, the stream read to its end and opening with the count of rotation keys and the least Galois
 /// element: with the encapsulation keys and without, with the first factor on the raise and with EvalMod on the
@@ -1108,19 +1294,13 @@ where
     Module<BE>: TestContextModule<BE> + GLWECIKeyEncryptSk<BE>,
     Module<BE>: TestContextSharedModule<BE, ConjugateInvariant>,
 {
-    let standard = crate::presets::bootstrapping::insecure_n11_d35_k180_p20_s2c().unwrap();
-    let on_raise = standard.with_first_factor_on_raise(&[(4, 4), (3, 4), (3, 4)]).unwrap();
-    let folded = EvalModRing::ConjugateInvariant {
-        pre: CIConversion::Folded,
-        post: CIConversion::Product { log_delta: 38 },
-    };
-    let ci = standard.with_eval_mod_ring(folded).unwrap();
-    let n = standard.n() as u64;
-    let grouped = on_raise.with_log_subring_gap(2).unwrap();
+    let presets = key_set_presets();
+    let [(standard, n), (on_raise, _), (ci, _), _] = &presets;
+    let n = *n;
     let mut sets = Vec::new();
-    for (preset, degree) in [(&standard, n), (&on_raise, n), (&ci, 2 * n), (&grouped, n)] {
+    for (preset, degree) in &presets {
         let label = preset_label(preset);
-        let module = Module::<BE>::new(degree);
+        let module = Module::<BE>::new(*degree);
         let (sk_raw, _) = dense_secret(&module, preset);
         let (plan, layout) = (preset.plan(), preset.keys_layout());
         let (mut xs, mut xa, mut xe) = (module.source([7; 32]), module.source([1; 32]), module.source([2; 32]));

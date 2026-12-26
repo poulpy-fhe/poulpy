@@ -849,3 +849,12 @@ backend_test_suite! {
         test_vec_znx_mul_xp_minus_one_assign_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_assign_derived,
     }
 }
+
+/// The device buffers read, host writes and synchronizations of `run`.
+#[cfg(any(feature = "enable-ckks", feature = "enable-gbfv", feature = "enable-bin-fhe"))]
+fn host_events(run: impl FnOnce()) -> (u32, u32, u32) {
+    let tracer = crate::runtime::Tracer::start(false);
+    run();
+    let (trace, _) = tracer.finish();
+    (trace.host.reads, trace.host.writes, trace.host.syncs)
+}

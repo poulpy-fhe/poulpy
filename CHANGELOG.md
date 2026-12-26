@@ -209,13 +209,20 @@
 
 - Add `reference::blind_rotation::assert_blind_rotation_execute`, the checks `blind_rotation_execute_reference` runs before its first write. They include the monomials of a block-binary key. An override of `BlindRotationExecuteImpl` calls it.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
+- `FheUint::encrypt_sk`, `FheUint::decrypt`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` run on a backend without host-accessible storage. Encrypting a word uploads one plaintext, and decrypting it reads one back.
+- **Breaking:** The preparation of a block-binary blind-rotation key uploads one polynomial and rotates it into the monomials, where it uploaded each monomial. Callers of `BlindRotationKeyPreparedFactoryReference` need `Module<BE>: VecZnxRotate<BE>`.
 
 ### `poulpy-gpu-portable`
 
+- CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
+- GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`, and return the bytes of the CPU backends. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero.
+- The PaCo and SHIP coefficient encodings of `f64` and `Quad` run on the device, without a host read, and return the bytes of the CPU backends.
+- **Fix:** the host copy of an upload is erased when CubeCL drops it, so that of a secret no longer stays in released memory. The staging memory of CubeCL and of the driver is not erased.
 - **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
 - `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.
 - `enable-bin-fhe` registers `poulpy-bin-fhe` on every backend type. A blind rotation under a block-binary key, with a lookup table of one polynomial, takes one launch for the products of up to eight keys and their monomials, and shares its transforms and normalization between the columns.
 - `fhe_uint_prepare` and its forms run every step on up to 32 bits at once, under a block-binary key and trace and tensor keys of one-limb digits. The scratch holds the ciphertexts of 32 bits, whatever the integer.
+- The binary-FHE client runs on the device: the keys, the secret and the ciphertexts are generated there, and the host uploads each encrypted word or bit and reads each decrypted word.
 - Shaped CKKS rounding overrides `ckks_shaped_round` and takes four launches for all the columns of a ciphertext.
 - The GPU type implements `CKKSShapedRoundingObserveImpl` to report the intermediate values of shaped CKKS rounding.
 - The fused inverse transform and normalization can write the requested rounding witnesses.
@@ -227,7 +234,7 @@
 - **Fix:** Empty operands still undergo logical validation before any destination write. Zero-limb columns need no device address, including DFT views backed by a live allocation. Fused products skip empty addends and use the reference for an empty product. Pairwise convolution preserves the degree of an empty right operand.
 - **Fix:** `vec_znx_idft_normalize` with a zero-limb transform clears the selected output. With a witness it validates a nonempty addend's storage before clearing any output.
 - **Fix:** Normalization keeps bit counts in 64 bits. Dropping or inserting `2^32` bits or more below the precision no longer wraps the count and returns incorrect digits, with or without a witness.
-- `enable-gbfv` registers `poulpy-gbfv` on every backend type: the reference families run on the device, the mod up and the mod raise included. The encoding hooks, exact big-integer work, are staged through host containers of `vec_znx_alloc_zeroed` and computed by the kernels of `poulpy-cpu-portable` (`GBFVEncodingPlans`), so their results are those of every other backend. The tests run `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` against `NTT4x30Portable` and `gbfv_encryption_parity_test_suite!` against `NTT4x30Portable`, and a `gbfv_bootstrapping` bench binary times the device work with `NTT4x30Portable` as the client, on each runtime a feature enables; CI lints the feature.
+- `enable-gbfv` registers `poulpy-gbfv` on every backend type: the reference families run on the device, the mod up and the mod raise included. The tests run `gbfv_backend_test_suite!`, `gbfv_parity_test_suite!` against `NTT4x30Portable` and `gbfv_encryption_parity_test_suite!` against `NTT4x30Portable`, and a `gbfv_bootstrapping` bench binary times the device work with `NTT4x30Portable` as the client, on each runtime a feature enables; CI lints the feature.
 - The GBFV bootstrappings are recorded as a graph by `Replay`: they read, write and synchronize nothing on the host, their temporaries kept by the recording. An ignored test, `gbfv_bootstrap_replay`, records a ring and a field bootstrapping on `GBFVBootstrappingPreset::N14_BASE2K_47`, checks a replay against the client's decryption and the closure against its recording, and the `gbfv_bootstrapping` bench times the group `gbfv_bootstrap_replayed`. On the same device, runtime, release and preset, `NTT4x30Gpu<Cuda>/gbfv/gbfv_bootstrap_replayed/(variant=ring,schedule=on,params=n14_base2k_47)` takes 6.4 ms (7.6 ms with `schedule=off`) and `gbfv_bootstrap_replayed/(variant=field,schedule=on,params=n14_base2k_47)` 10.0 ms (11.7 ms), against 15.9 and 30.2 ms launched call by call (`gbfv_bootstrap` with `schedule=on`); with launches gone, the schedule pays.
 - **Fix:** a buffer dropped by another thread-local's destructor at thread exit, after the crate's own thread-locals are destroyed, is released instead of panicking (which aborted the process): a cache of the caller's, such as `poulpy-bench`'s current point, may hold device buffers. `a_buffer_dropped_at_thread_exit_is_released` drops a buffer a thread-local holds at the exit of its thread.
 - The product of a ciphertext by a sparse integer polynomial, and so the multiplication by the plaintext modulus of GBFV, takes one launch for its rotations, products and normalization over every column.
@@ -304,6 +311,10 @@
 
 ### `poulpy-ckks`
 
+- `BootstrappingPlan::generate_keys`, `BootstrappingContextPrepared::generate_keys`, `BootstrappingKeySet::prepare`, `PaCoKeySet::prepare`, `PaCoKeySet::into_prepare` and `ShipKeySet::prepare` no longer require host-accessible storage, so a device backend generates its CKKS bootstrapping keys and prepares them in place.
+- **Breaking:** `ShipKeySet::generate` takes the dense secret in the storage of the backend, as `&BackendGLWESecret<BE>`, requires `Module<BE>: ScalarZnxAutomorphism<BE>` and no longer requires host-accessible storage.
+- Host values on a replicated layout and SHIP selectors cross to and from an encoding buffer in one copy, in place of one copy per 64 values.
+- **Fix:** the PaCo coefficient encodings convert the residues exactly to `Quad`. They went through `f64`, which rounded those of an input modulus above `2^53`.
 - `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
 - **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.
 - The shared staged PaCo and SHIP coefficient encoders now live in `poulpy_ckks::encoding`. `impl_ckks_paco_coeff_encoding_reference_full!` and `impl_ckks_ship_coeff_encoding_reference_full!` select them for a backend.

@@ -16,8 +16,10 @@ pub(crate) use convolution::right_plan;
 #[cfg(any(test, feature = "enable-core"))]
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use convolution::{cnv_apply_dft_sum_columns, cnv_pvec_self_prepare_left, glwe_mul_columns, glwe_mul_columns_sum};
+#[cfg(any(feature = "enable-ckks", feature = "enable-gbfv"))]
+pub(crate) use operand::assert_holds;
 pub(crate) use operand::column_layout;
-#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
+#[cfg(any(feature = "enable-ckks", feature = "enable-gbfv", feature = "enable-bin-fhe"))]
 pub(crate) use operand::column_mut;
 #[cfg(feature = "enable-bin-fhe")]
 pub(crate) use operand::{all_blocks, pmat};

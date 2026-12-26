@@ -23,7 +23,7 @@ pub(crate) use normalize::{
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use normalize::{ConstTerm, normalize_products};
 #[cfg(feature = "enable-ckks")]
-pub(crate) use normalize::{center, shift_right};
+pub(crate) use normalize::{add_word, center, shift_right};
 pub(crate) use permute::{Map, ci_embed, ci_trace, move_from_temp, permute};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use products::CONST_TERMS;

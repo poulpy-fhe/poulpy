@@ -93,12 +93,15 @@ The implementation is written once, and each CubeCL runtime has its own backend 
 Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv` and `enable-bin-fhe` add the scheme layers.
 A backend type owns one device for the life of the process: the first device of its runtime, or the one chosen with `GpuRuntime::select_device` before the first module or buffer of that runtime is created.
 
-Buffers live on the device, so data moves explicitly: generate keys and encrypt with a host backend, move the layouts with `TransferInto`, prepare and evaluate on the GPU backend, and move results back to decrypt.
+Buffers live on the device, so data moves explicitly.
+The GPU backend generates the CKKS bootstrapping keys and prepares them with `BootstrappingKeySet::prepare`, and neither step moves data through the host.
+The binary-FHE client also generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, and one polynomial to prepare the keys, and reads each decrypted word.
+A host backend can also generate the keys and encrypt: `TransferInto` moves the layouts to the GPU backend, which prepares and evaluates, and moves results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
-CKKS encoding and decoding, the PaCo and SHIP coefficient encodings and the normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+The normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 The GPU draws secrets, noise and uniform masks on the device under ChaCha8. A module requesting Poseidon2 for any role is refused before device setup. With the same generators and seeds, CPU and GPU draws agree.
-CKKS encoding uses the portable transform there, which keeps it byte-identical to every other backend.
-GBFV encoding, exact big-integer work, is staged the same way and computed by the portable kernel; GBFV grid rounding, a reference family of two core products, runs on the device.
+CKKS encoding and decoding of `f32` and `f64` run on the device with the operations of the portable codec computed on integers, which returns the same bytes. An encoding reads the verdict of its range check back before it writes the plaintext.
+GBFV encoding and decoding run on the device, for a plaintext modulus below `2^256`, with the tables that creating the encoder uploads. GBFV grid rounding, a reference family of two core products, runs on the device.
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-gbfv` and `poulpy-bin-fhe`. The backend implements their step hooks with fused launches.
 The gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform. Products of several sources against one key share a launch that reads the key once. One launch normalizes every column of a key switch, a relinearization or a prepared plaintext sum, and that of an automorphism added to its operand applies the automorphism and the addition. A square reads one prepared operand. Each launch writes a batch of giant-step products of a linear transformation, and the gadget operands of the batch share their launches. The normalization of a baby step applies its rotation.
 For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
@@ -202,7 +205,7 @@ A backend implementing `CKKSEncodingImpl` keeps this by following one arithmetic
 
 - The slot transforms are the radix-2 negacyclic FFT of `fft_portable_fused` and `ifft_portable_fused` in `poulpy-cpu-portable`, with the same butterflies on the same pairs.
 - Each butterfly computes `b * w` with one multiply-add per component, as the portable kernels do: the real part is `fma(br, wr, -(bi * wi))` and the imaginary part `fma(bi, wr, br * wi)`, the product in parentheses rounded once. The butterflies by `i * w` and the inverse butterflies follow the portable kernels in the same way, including which sum is computed negated.
-- No other operation is fused or reassociated. On a GPU this means compiling with contraction disabled, such as `--fmad=false`, or writing every operation with the explicitly rounded intrinsics `__fma_rn`, `__fmul_rn` and `__fadd_rn`.
+- No other operation is fused or reassociated. On a GPU this means compiling with contraction disabled, such as `--fmad=false`, or writing every operation with the explicitly rounded intrinsics `__fma_rn`, `__fmul_rn` and `__fadd_rn`, or computing them on integers as `poulpy-gpu-portable` does.
 - The twiddles are the correctly rounded roots of unity of `CKKSFloat::ckks_root_of_unity`, as built by `EncodingFFTTable`.
 - Scalars convert to plaintext integers with `CKKSFloat::ckks_quantize` and back with `CKKSFloat::ckks_dequantize`.
 - Arithmetic runs in the default floating-point environment: round to nearest even, with subnormals kept.
