@@ -313,6 +313,7 @@
 - `BootstrappingPlan::generate_keys`, `BootstrappingContextPrepared::generate_keys`, `BootstrappingKeySet::prepare`, `PaCoKeySet::prepare`, `PaCoKeySet::into_prepare` and `ShipKeySet::prepare` no longer require host-accessible storage, so a device backend generates its CKKS bootstrapping keys and prepares them in place.
 - **Breaking:** `ShipKeySet::generate` takes the dense secret in the storage of the backend, as `&BackendGLWESecret<BE>`, requires `Module<BE>: ScalarZnxAutomorphism<BE>` and no longer requires host-accessible storage.
 - Host values on a replicated layout and SHIP selectors cross to and from an encoding buffer in one copy, in place of one copy per 64 values.
+- **Fix:** the PaCo coefficient encodings convert the residues exactly to `Quad`. They went through `f64`, which rounded those of an input modulus above `2^53`.
 - `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
 - **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.
 - The shared staged PaCo and SHIP coefficient encoders now live in `poulpy_ckks::encoding`. `impl_ckks_paco_coeff_encoding_reference_full!` and `impl_ckks_ship_coeff_encoding_reference_full!` select them for a backend.

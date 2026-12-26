@@ -630,6 +630,7 @@ where
         (6usize, 2usize, 2usize, 17u32, 19usize),
         (8, 2, 8, 30, 13),
         (12, 16, 4, 38, 52),
+        (12, 16, 4, 62, 52),
         (13, 32, 64, 36, 45),
     ] {
         let n = 1usize << log_n;
@@ -639,7 +640,7 @@ where
             let (c2s, stc) = (plan.c2s_units(), plan.stc_units());
             let plan = plan
                 .with_evaluation(
-                    45,
+                    45.max(log_q as usize + 2),
                     12,
                     PaCoDFTPlan::uniform(c2s, 1, 1, 30, 8).unwrap(),
                     PaCoDFTPlan::uniform(stc, 1, 1, 30, 8).unwrap(),
