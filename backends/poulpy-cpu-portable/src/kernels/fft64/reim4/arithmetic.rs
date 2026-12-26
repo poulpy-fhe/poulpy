@@ -15,7 +15,7 @@
 //
 // ----------------------------------------------------------------------
 
-use crate::kernels::fft64::reim::{as_arr, as_arr_mut, reim_zero_portable};
+use crate::kernels::fft64::reim::as_arr;
 use crate::kernels::galois::RightRead;
 
 #[inline(always)]
@@ -142,17 +142,16 @@ pub fn reim4_vec_mat1col_product_portable(
     u: &[f64],       // nrows * 8 doubles: [ur(4) | ui(4)] per row
     v: &[f64],       // nrows * 8 doubles: [ar(4) | ai(4)] per row
 ) {
-    {
-        assert!(dst.len() >= 8, "dst must have at least 8 doubles");
-        assert!(u.len() >= nrows * 8, "u must be at least nrows * 8 doubles");
-        assert!(v.len() >= nrows * 8, "v must be at least nrows * 8 doubles");
-    }
+    assert!(dst.len() >= 8, "dst must have at least 8 doubles");
+    assert!(u.len() >= nrows * 8, "u must be at least nrows * 8 doubles");
+    assert!(v.len() >= nrows * 8, "v must be at least nrows * 8 doubles");
+
+    let (u_rows, _) = u[..nrows * 8].as_chunks::<8>();
+    let (v_rows, _) = v[..nrows * 8].as_chunks::<8>();
 
     let mut acc: [f64; 8] = [0f64; 8];
-    let mut j = 0;
-    for _ in 0..nrows {
-        reim4_add_mul_portable(&mut acc, as_arr(&u[j..]), as_arr(&v[j..]));
-        j += 8;
+    for (u_row, v_row) in u_rows.iter().zip(v_rows.iter()) {
+        reim4_add_mul_portable(&mut acc, u_row, v_row);
     }
     dst[0..8].copy_from_slice(&acc);
 }
@@ -164,21 +163,20 @@ pub fn reim4_vec_mat2cols_product_portable(
     u: &[f64],       // nrows * 8 doubles: [ur(4) | ui(4)] per row
     v: &[f64],       // nrows * 16 doubles: [ar(4) | ai(4) | br(4) | bi(4)] per row
 ) {
-    {
-        assert_eq!(dst.len(), 16, "dst must have 16 doubles");
-        assert!(u.len() >= nrows * 8, "u must be at least nrows * 8 doubles");
-        assert!(v.len() >= nrows * 16, "v must be at least nrows * 16 doubles");
-    }
+    assert_eq!(dst.len(), 16, "dst must have 16 doubles");
+    assert!(u.len() >= nrows * 8, "u must be at least nrows * 8 doubles");
+    assert!(v.len() >= nrows * 16, "v must be at least nrows * 16 doubles");
+
+    let (u_rows, _) = u[..nrows * 8].as_chunks::<8>();
+    let (v_rows, _) = v[..nrows * 16].as_chunks::<16>();
 
     // zero accumulators
     let mut acc_0: [f64; 8] = [0f64; 8];
     let mut acc_1: [f64; 8] = [0f64; 8];
-    for i in 0..nrows {
-        let _1j: usize = i << 3;
-        let _2j: usize = i << 4;
-        let u_j: &[f64; 8] = as_arr(&u[_1j..]);
-        reim4_add_mul_portable(&mut acc_0, u_j, as_arr(&v[_2j..]));
-        reim4_add_mul_portable(&mut acc_1, u_j, as_arr(&v[_2j + 8..]));
+    for (u_row, v_row) in u_rows.iter().zip(v_rows.iter()) {
+        let (v0, v1) = v_row.split_at(8);
+        reim4_add_mul_portable(&mut acc_0, u_row, as_arr(v0));
+        reim4_add_mul_portable(&mut acc_1, u_row, as_arr(v1));
     }
     dst[0..8].copy_from_slice(&acc_0);
     dst[8..16].copy_from_slice(&acc_1);
@@ -191,28 +189,27 @@ pub fn reim4_vec_mat2cols_2ndcol_product_portable(
     u: &[f64],       // nrows * 8 doubles: [ur(4) | ui(4)] per row
     v: &[f64],       // nrows * 16 doubles: [x | x | br(4) | bi(4)] per row
 ) {
-    {
-        assert!(dst.len() >= 8, "dst must be at least 8 doubles but is {}", dst.len());
-        assert!(
-            u.len() >= nrows * 8,
-            "u must be at least nrows={} * 8 doubles but is {}",
-            nrows,
-            u.len()
-        );
-        assert!(
-            v.len() >= nrows * 16,
-            "v must be at least nrows={} * 16 doubles but is {}",
-            nrows,
-            v.len()
-        );
-    }
+    assert!(dst.len() >= 8, "dst must be at least 8 doubles but is {}", dst.len());
+    assert!(
+        u.len() >= nrows * 8,
+        "u must be at least nrows={} * 8 doubles but is {}",
+        nrows,
+        u.len()
+    );
+    assert!(
+        v.len() >= nrows * 16,
+        "v must be at least nrows={} * 16 doubles but is {}",
+        nrows,
+        v.len()
+    );
+
+    let (u_rows, _) = u[..nrows * 8].as_chunks::<8>();
+    let (v_rows, _) = v[..nrows * 16].as_chunks::<16>();
 
     // zero accumulators
     let mut acc: [f64; 8] = [0f64; 8];
-    for i in 0..nrows {
-        let _1j: usize = i << 3;
-        let _2j: usize = i << 4;
-        reim4_add_mul_portable(&mut acc, as_arr(&u[_1j..]), as_arr(&v[_2j + 8..]));
+    for (u_row, v_row) in u_rows.iter().zip(v_rows.iter()) {
+        reim4_add_mul_portable(&mut acc, u_row, as_arr(&v_row[8..]));
     }
     dst[0..8].copy_from_slice(&acc);
 }
@@ -238,21 +235,25 @@ pub fn reim4_real_add_mul_portable(dst: &mut [f64; 8], a: &[f64; 8], b: &[f64; 8
 
 #[inline(always)]
 pub fn reim4_real_vec_mat1col_product_portable(nrows: usize, dst: &mut [f64], u: &[f64], v: &[f64]) {
+    let (u_rows, _) = u[..nrows * 8].as_chunks::<8>();
+    let (v_rows, _) = v[..nrows * 8].as_chunks::<8>();
     let mut acc = [0.0; 8];
-    for i in 0..nrows {
-        reim4_real_add_mul_portable(&mut acc, as_arr(&u[8 * i..]), as_arr(&v[8 * i..]));
+    for (u_row, v_row) in u_rows.iter().zip(v_rows.iter()) {
+        reim4_real_add_mul_portable(&mut acc, u_row, v_row);
     }
     dst[..8].copy_from_slice(&acc);
 }
 
 #[inline(always)]
 pub fn reim4_real_vec_mat2cols_product_portable(nrows: usize, dst: &mut [f64], u: &[f64], v: &[f64]) {
+    let (u_rows, _) = u[..nrows * 8].as_chunks::<8>();
+    let (v_rows, _) = v[..nrows * 16].as_chunks::<16>();
     let mut acc0 = [0.0; 8];
     let mut acc1 = [0.0; 8];
-    for i in 0..nrows {
-        let u = as_arr(&u[8 * i..]);
-        reim4_real_add_mul_portable(&mut acc0, u, as_arr(&v[16 * i..]));
-        reim4_real_add_mul_portable(&mut acc1, u, as_arr(&v[16 * i + 8..]));
+    for (u_row, v_row) in u_rows.iter().zip(v_rows.iter()) {
+        let (v0, v1) = v_row.split_at(8);
+        reim4_real_add_mul_portable(&mut acc0, u_row, as_arr(v0));
+        reim4_real_add_mul_portable(&mut acc1, u_row, as_arr(v1));
     }
     dst[..8].copy_from_slice(&acc0);
     dst[8..16].copy_from_slice(&acc1);
@@ -260,24 +261,34 @@ pub fn reim4_real_vec_mat2cols_product_portable(nrows: usize, dst: &mut [f64], u
 
 #[inline(always)]
 pub fn reim4_real_vec_mat2cols_2ndcol_product_portable(nrows: usize, dst: &mut [f64], u: &[f64], v: &[f64]) {
+    let (u_rows, _) = u[..nrows * 8].as_chunks::<8>();
+    let (v_rows, _) = v[..nrows * 16].as_chunks::<16>();
     let mut acc = [0.0; 8];
-    for i in 0..nrows {
-        reim4_real_add_mul_portable(&mut acc, as_arr(&u[8 * i..]), as_arr(&v[16 * i + 8..]));
+    for (u_row, v_row) in u_rows.iter().zip(v_rows.iter()) {
+        reim4_real_add_mul_portable(&mut acc, u_row, as_arr(&v_row[8..]));
     }
     dst[..8].copy_from_slice(&acc);
 }
 
 #[inline(always)]
 pub fn reim4_real_convolution_1coeff_portable(k: usize, dst: &mut [f64; 8], a: &[f64], a_size: usize, b: &[f64], b_size: usize) {
-    reim_zero_portable(dst);
-    if k >= a_size + b_size {
+    if a_size == 0 || b_size == 0 || k >= a_size + b_size {
+        *dst = [0.0; 8];
         return;
     }
-    let j_min = k.saturating_sub(a_size - 1);
+    let j_min = (k + 1).saturating_sub(a_size);
     let j_max = (k + 1).min(b_size);
-    for j in j_min..j_max {
-        reim4_real_add_mul_portable(dst, as_arr(&a[8 * (k - j)..]), as_arr(&b[8 * j..]));
+    let mut acc = [0.0; 8];
+    if j_min < j_max {
+        let a_lo = (k + 1 - j_max) * 8;
+        let a_hi = (k + 1 - j_min) * 8;
+        let (a_chunks, _) = a[a_lo..a_hi].as_chunks::<8>();
+        let (b_chunks, _) = b[j_min * 8..j_max * 8].as_chunks::<8>();
+        for (a_blk, b_blk) in a_chunks.iter().rev().zip(b_chunks.iter()) {
+            reim4_real_add_mul_portable(&mut acc, a_blk, b_blk);
+        }
     }
+    *dst = acc;
 }
 
 #[inline(always)]
@@ -289,29 +300,170 @@ pub fn reim4_real_convolution_2coeffs_portable(
     b: &[f64],
     b_size: usize,
 ) {
-    reim4_real_convolution_1coeff_portable(k, as_arr_mut(dst), a, a_size, b, b_size);
-    reim4_real_convolution_1coeff_portable(k + 1, as_arr_mut(&mut dst[8..]), a, a_size, b, b_size);
+    let k0 = k;
+    let k1 = k + 1;
+    let bound = a_size + b_size;
+    if a_size == 0 || b_size == 0 || k0 >= bound {
+        *dst = [0.0; 16];
+        return;
+    }
+
+    let j0_min = (k0 + 1).saturating_sub(a_size);
+    let j0_max = (k0 + 1).min(b_size);
+    let mut acc0 = [0.0; 8];
+    let mut acc1 = [0.0; 8];
+
+    if k1 >= bound {
+        if j0_min < j0_max {
+            let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+            let (bs, _) = b[j0_min * 8..j0_max * 8].as_chunks::<8>();
+            for (a_blk, b_blk) in a0.iter().rev().zip(bs.iter()) {
+                reim4_real_add_mul_portable(&mut acc0, a_blk, b_blk);
+            }
+        }
+    } else {
+        let j1_min = (k1 + 1).saturating_sub(a_size);
+        let j1_max = (k1 + 1).min(b_size);
+
+        if j1_min < j0_max {
+            // Region 1: k0 only, j in [j0_min, j1_min)
+            if j0_min < j1_min {
+                let (a0, _) = a[(k0 + 1 - j1_min) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+                let (bs, _) = b[j0_min * 8..j1_min * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a0.iter().rev().zip(bs.iter()) {
+                    reim4_real_add_mul_portable(&mut acc0, a_blk, b_blk);
+                }
+            }
+            // Region 2: overlap, j in [j1_min, j0_max) — share b load across k0 and k1
+            let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j1_min) * 8].as_chunks::<8>();
+            let (a1, _) = a[(k1 + 1 - j0_max) * 8..(k1 + 1 - j1_min) * 8].as_chunks::<8>();
+            let (bs, _) = b[j1_min * 8..j0_max * 8].as_chunks::<8>();
+            for ((a0_blk, a1_blk), b_blk) in a0.iter().rev().zip(a1.iter().rev()).zip(bs.iter()) {
+                reim4_real_add_mul_portable(&mut acc0, a0_blk, b_blk);
+                reim4_real_add_mul_portable(&mut acc1, a1_blk, b_blk);
+            }
+            // Region 3: k1 only, j in [j0_max, j1_max)
+            if j0_max < j1_max {
+                let (a1, _) = a[(k1 + 1 - j1_max) * 8..(k1 + 1 - j0_max) * 8].as_chunks::<8>();
+                let (bs, _) = b[j0_max * 8..j1_max * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a1.iter().rev().zip(bs.iter()) {
+                    reim4_real_add_mul_portable(&mut acc1, a_blk, b_blk);
+                }
+            }
+        } else {
+            if j0_min < j0_max {
+                let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+                let (bs, _) = b[j0_min * 8..j0_max * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a0.iter().rev().zip(bs.iter()) {
+                    reim4_real_add_mul_portable(&mut acc0, a_blk, b_blk);
+                }
+            }
+            if j1_min < j1_max {
+                let (a1, _) = a[(k1 + 1 - j1_max) * 8..(k1 + 1 - j1_min) * 8].as_chunks::<8>();
+                let (bs, _) = b[j1_min * 8..j1_max * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a1.iter().rev().zip(bs.iter()) {
+                    reim4_real_add_mul_portable(&mut acc1, a_blk, b_blk);
+                }
+            }
+        }
+    }
+
+    dst[..8].copy_from_slice(&acc0);
+    dst[8..16].copy_from_slice(&acc1);
 }
 
 #[inline(always)]
 pub fn reim4_convolution_1coeff_portable(k: usize, dst: &mut [f64; 8], a: &[f64], a_size: usize, b: &[f64], b_size: usize) {
-    reim_zero_portable(dst);
-
-    if k >= a_size + b_size {
+    if a_size == 0 || b_size == 0 || k >= a_size + b_size {
+        *dst = [0.0; 8];
         return;
     }
-    let j_min: usize = k.saturating_sub(a_size - 1);
+    let j_min: usize = (k + 1).saturating_sub(a_size);
     let j_max: usize = (k + 1).min(b_size);
 
-    for j in j_min..j_max {
-        reim4_add_mul_portable(dst, as_arr(&a[8 * (k - j)..]), as_arr(&b[8 * j..]));
+    let mut acc = [0.0; 8];
+    if j_min < j_max {
+        let (a_chunks, _) = a[(k + 1 - j_max) * 8..(k + 1 - j_min) * 8].as_chunks::<8>();
+        let (b_chunks, _) = b[j_min * 8..j_max * 8].as_chunks::<8>();
+        for (a_blk, b_blk) in a_chunks.iter().rev().zip(b_chunks.iter()) {
+            reim4_add_mul_portable(&mut acc, a_blk, b_blk);
+        }
     }
+    *dst = acc;
 }
 
 #[inline(always)]
 pub fn reim4_convolution_2coeffs_portable(k: usize, dst: &mut [f64; 16], a: &[f64], a_size: usize, b: &[f64], b_size: usize) {
-    reim4_convolution_1coeff_portable(k, as_arr_mut(dst), a, a_size, b, b_size);
-    reim4_convolution_1coeff_portable(k + 1, as_arr_mut(&mut dst[8..]), a, a_size, b, b_size);
+    let k0 = k;
+    let k1 = k + 1;
+    let bound = a_size + b_size;
+    if a_size == 0 || b_size == 0 || k0 >= bound {
+        *dst = [0.0; 16];
+        return;
+    }
+
+    let j0_min: usize = (k0 + 1).saturating_sub(a_size);
+    let j0_max: usize = (k0 + 1).min(b_size);
+    let mut acc0 = [0.0; 8];
+    let mut acc1 = [0.0; 8];
+
+    if k1 >= bound {
+        if j0_min < j0_max {
+            let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+            let (bs, _) = b[j0_min * 8..j0_max * 8].as_chunks::<8>();
+            for (a_blk, b_blk) in a0.iter().rev().zip(bs.iter()) {
+                reim4_add_mul_portable(&mut acc0, a_blk, b_blk);
+            }
+        }
+    } else {
+        let j1_min: usize = (k1 + 1).saturating_sub(a_size);
+        let j1_max: usize = (k1 + 1).min(b_size);
+
+        if j1_min < j0_max {
+            // Region 1: k0 only, j in [j0_min, j1_min)
+            if j0_min < j1_min {
+                let (a0, _) = a[(k0 + 1 - j1_min) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+                let (bs, _) = b[j0_min * 8..j1_min * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a0.iter().rev().zip(bs.iter()) {
+                    reim4_add_mul_portable(&mut acc0, a_blk, b_blk);
+                }
+            }
+            // Region 2: overlap, j in [j1_min, j0_max) — share b load across k0 and k1
+            let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j1_min) * 8].as_chunks::<8>();
+            let (a1, _) = a[(k1 + 1 - j0_max) * 8..(k1 + 1 - j1_min) * 8].as_chunks::<8>();
+            let (bs, _) = b[j1_min * 8..j0_max * 8].as_chunks::<8>();
+            for ((a0_blk, a1_blk), b_blk) in a0.iter().rev().zip(a1.iter().rev()).zip(bs.iter()) {
+                reim4_add_mul_portable(&mut acc0, a0_blk, b_blk);
+                reim4_add_mul_portable(&mut acc1, a1_blk, b_blk);
+            }
+            // Region 3: k1 only, j in [j0_max, j1_max)
+            if j0_max < j1_max {
+                let (a1, _) = a[(k1 + 1 - j1_max) * 8..(k1 + 1 - j0_max) * 8].as_chunks::<8>();
+                let (bs, _) = b[j0_max * 8..j1_max * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a1.iter().rev().zip(bs.iter()) {
+                    reim4_add_mul_portable(&mut acc1, a_blk, b_blk);
+                }
+            }
+        } else {
+            if j0_min < j0_max {
+                let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+                let (bs, _) = b[j0_min * 8..j0_max * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a0.iter().rev().zip(bs.iter()) {
+                    reim4_add_mul_portable(&mut acc0, a_blk, b_blk);
+                }
+            }
+            if j1_min < j1_max {
+                let (a1, _) = a[(k1 + 1 - j1_max) * 8..(k1 + 1 - j1_min) * 8].as_chunks::<8>();
+                let (bs, _) = b[j1_min * 8..j1_max * 8].as_chunks::<8>();
+                for (a_blk, b_blk) in a1.iter().rev().zip(bs.iter()) {
+                    reim4_add_mul_portable(&mut acc1, a_blk, b_blk);
+                }
+            }
+        }
+    }
+
+    dst[..8].copy_from_slice(&acc0);
+    dst[8..16].copy_from_slice(&acc1);
 }
 
 #[inline(always)]
@@ -326,25 +478,88 @@ pub fn reim4_add_mul_b_real_const_portable(dst: &mut [f64; 8], a: &[f64; 8], b: 
 
 #[inline(always)]
 pub fn reim4_convolution_by_real_const_1coeff_portable(k: usize, dst: &mut [f64; 8], a: &[f64], a_size: usize, b: &[f64]) {
-    reim_zero_portable(dst);
-
     let b_size: usize = b.len();
-
-    if k >= a_size + b_size {
+    if a_size == 0 || b_size == 0 || k >= a_size + b_size {
+        *dst = [0.0; 8];
         return;
     }
-    let j_min: usize = k.saturating_sub(a_size - 1);
+    let j_min: usize = (k + 1).saturating_sub(a_size);
     let j_max: usize = (k + 1).min(b_size);
 
-    for j in j_min..j_max {
-        reim4_add_mul_b_real_const_portable(dst, as_arr(&a[8 * (k - j)..]), b[j]);
+    let mut acc = [0.0; 8];
+    if j_min < j_max {
+        let (a_chunks, _) = a[(k + 1 - j_max) * 8..(k + 1 - j_min) * 8].as_chunks::<8>();
+        for (a_blk, &b_val) in a_chunks.iter().rev().zip(&b[j_min..j_max]) {
+            reim4_add_mul_b_real_const_portable(&mut acc, a_blk, b_val);
+        }
     }
+    *dst = acc;
 }
 
 #[inline(always)]
 pub fn reim4_convolution_by_real_const_2coeffs_portable(k: usize, dst: &mut [f64; 16], a: &[f64], a_size: usize, b: &[f64]) {
-    reim4_convolution_by_real_const_1coeff_portable(k, as_arr_mut(dst), a, a_size, b);
-    reim4_convolution_by_real_const_1coeff_portable(k + 1, as_arr_mut(&mut dst[8..]), a, a_size, b);
+    let b_size: usize = b.len();
+    let k0 = k;
+    let k1 = k + 1;
+    let bound = a_size + b_size;
+    if a_size == 0 || b_size == 0 || k0 >= bound {
+        *dst = [0.0; 16];
+        return;
+    }
+
+    let j0_min: usize = (k0 + 1).saturating_sub(a_size);
+    let j0_max: usize = (k0 + 1).min(b_size);
+    let mut acc0 = [0.0; 8];
+    let mut acc1 = [0.0; 8];
+
+    if k1 >= bound {
+        if j0_min < j0_max {
+            let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+            for (a_blk, &b_val) in a0.iter().rev().zip(&b[j0_min..j0_max]) {
+                reim4_add_mul_b_real_const_portable(&mut acc0, a_blk, b_val);
+            }
+        }
+    } else {
+        let j1_min: usize = (k1 + 1).saturating_sub(a_size);
+        let j1_max: usize = (k1 + 1).min(b_size);
+
+        if j1_min < j0_max {
+            if j0_min < j1_min {
+                let (a0, _) = a[(k0 + 1 - j1_min) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+                for (a_blk, &b_val) in a0.iter().rev().zip(&b[j0_min..j1_min]) {
+                    reim4_add_mul_b_real_const_portable(&mut acc0, a_blk, b_val);
+                }
+            }
+            let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j1_min) * 8].as_chunks::<8>();
+            let (a1, _) = a[(k1 + 1 - j0_max) * 8..(k1 + 1 - j1_min) * 8].as_chunks::<8>();
+            for ((a0_blk, a1_blk), &b_val) in a0.iter().rev().zip(a1.iter().rev()).zip(&b[j1_min..j0_max]) {
+                reim4_add_mul_b_real_const_portable(&mut acc0, a0_blk, b_val);
+                reim4_add_mul_b_real_const_portable(&mut acc1, a1_blk, b_val);
+            }
+            if j0_max < j1_max {
+                let (a1, _) = a[(k1 + 1 - j1_max) * 8..(k1 + 1 - j0_max) * 8].as_chunks::<8>();
+                for (a_blk, &b_val) in a1.iter().rev().zip(&b[j0_max..j1_max]) {
+                    reim4_add_mul_b_real_const_portable(&mut acc1, a_blk, b_val);
+                }
+            }
+        } else {
+            if j0_min < j0_max {
+                let (a0, _) = a[(k0 + 1 - j0_max) * 8..(k0 + 1 - j0_min) * 8].as_chunks::<8>();
+                for (a_blk, &b_val) in a0.iter().rev().zip(&b[j0_min..j0_max]) {
+                    reim4_add_mul_b_real_const_portable(&mut acc0, a_blk, b_val);
+                }
+            }
+            if j1_min < j1_max {
+                let (a1, _) = a[(k1 + 1 - j1_max) * 8..(k1 + 1 - j1_min) * 8].as_chunks::<8>();
+                for (a_blk, &b_val) in a1.iter().rev().zip(&b[j1_min..j1_max]) {
+                    reim4_add_mul_b_real_const_portable(&mut acc1, a_blk, b_val);
+                }
+            }
+        }
+    }
+
+    dst[..8].copy_from_slice(&acc0);
+    dst[8..16].copy_from_slice(&acc1);
 }
 
 /// Rows `0..size` of destination block `blk`, read from `src` through `read`: lane `l` holds slot `4 blk + l`,
