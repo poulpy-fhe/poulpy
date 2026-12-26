@@ -217,6 +217,7 @@
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
 - GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`, and return the bytes of the CPU backends. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero.
 - The PaCo and SHIP coefficient encodings of `f64` and `Quad` run on the device, without a host read, and return the bytes of the CPU backends.
+- **Fix:** the host copy of an upload is erased when CubeCL drops it, so that of a secret no longer stays in released memory. The staging memory of CubeCL and of the driver is not erased.
 - **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
 - `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.
 - `enable-bin-fhe` registers `poulpy-bin-fhe` on every backend type. A blind rotation under a block-binary key, with a lookup table of one polynomial, takes one launch for the products of up to eight keys and their monomials, and shares its transforms and normalization between the columns.
