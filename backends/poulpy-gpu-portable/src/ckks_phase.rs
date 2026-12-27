@@ -26,7 +26,7 @@ use crate::{
     ckks_impl::{device_quantization, quantize_device},
     float::{Format, Soft, add, choose, decode, load, mul, negate_if, normalize_round, pack, store, zero},
     hal_impl::{assert_holds, column_ref},
-    runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch},
+    runtime::{GpuBuf, GpuRuntime, Label, access, launch},
     znx::Column,
 };
 
@@ -217,6 +217,7 @@ fn paco_raw_kernel(
     c: u32,
     k: u32,
     log_q: u32,
+    dst_base: u32,
     body_base: u32,
     mask_base: u32,
     stride: u32,
@@ -246,11 +247,11 @@ fn paco_raw_kernel(
                 residue += integer_of(src, body_base + index, stride, size, base2k, surplus).0;
             }
             let (cos, sin) = phase(residue, log_q, format);
-            store(dst, 0u32, at, &cos, format);
-            store(dst, 0u32, at + width, &sin, format);
+            store(dst, dst_base, at, &cos, format);
+            store(dst, dst_base, at + width, &sin, format);
         } else {
-            store(dst, 0u32, at, &zero(), format);
-            store(dst, 0u32, at + width, &zero(), format);
+            store(dst, dst_base, at, &zero(), format);
+            store(dst, dst_base, at + width, &zero(), format);
         }
     }
 }
@@ -264,6 +265,8 @@ fn paco_pack_kernel(
     log_m: u32,
     log_width: u32,
     log_low: u32,
+    dst_base: u32,
+    src_base: u32,
     generator: u32,
     #[comptime] words: u32,
 ) {
@@ -281,8 +284,8 @@ fn paco_pack_kernel(
         let to = 2u32 * (unit - i) + slot_position(i, log_m, generator);
         #[unroll]
         for word in 0..words {
-            dst[(words * to + word) as usize] = src[(words * from + word) as usize];
-            dst[(words * (to + m) + word) as usize] = src[(words * (from + width) + word) as usize];
+            dst[(dst_base + words * to + word) as usize] = src[(src_base + words * from + word) as usize];
+            dst[(dst_base + words * (to + m) + word) as usize] = src[(src_base + words * (from + width) + word) as usize];
         }
     }
 }
@@ -404,11 +407,11 @@ fn with_twiddles<RT: GpuRuntime, F: CKKSEncodingScalar>(
     })
 }
 
-/// The binding of the `index`-th transform of `bytes` bytes in `data`.
-fn transform<RT: GpuRuntime>(data: &GpuBuf<RT>, index: usize, bytes: usize) -> Binding {
-    data.region(index * bytes, bytes)
-        .binding()
-        .expect("encoding temporary storage")
+/// Bytes for the four raw beta vectors and their four packed slot transforms.
+pub(crate) fn paco_workspace_bytes<F: CKKSPaCoScalar>(plan: &PaCoPlan) -> CKKSResult<usize> {
+    plan.n()
+        .checked_mul(8 * size_of::<F>())
+        .ok_or_else(|| anyhow::anyhow!("PaCo coefficient encoding scratch size overflow").into())
 }
 
 /// The quantization onto `pt` of slots of magnitude at most `bound`, when the device computes it and no value is
@@ -425,10 +428,11 @@ pub(crate) fn paco_coeff_encodings<RT: GpuRuntime>(
     base2k: Base2K,
     ct: &GLWEBackendRef<'_, NTT4x30Gpu<RT>>,
     plan: &PaCoPlan,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) -> CKKSResult<Option<[CKKSPlaintextOwned<NTT4x30Gpu<RT>>; 4]>> {
     match format {
-        Some(Format::F64) => encode_paco::<RT, f64>(module, base2k, ct, plan),
-        Some(Format::F128) => encode_paco::<RT, Quad>(module, base2k, ct, plan),
+        Some(Format::F64) => encode_paco::<RT, f64>(module, base2k, ct, plan, scratch),
+        Some(Format::F128) => encode_paco::<RT, Quad>(module, base2k, ct, plan, scratch),
         _ => Ok(None),
     }
 }
@@ -438,6 +442,7 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
     base2k: Base2K,
     ct: &GLWEBackendRef<'_, NTT4x30Gpu<RT>>,
     plan: &PaCoPlan,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) -> CKKSResult<Option<[CKKSPlaintextOwned<NTT4x30Gpu<RT>>; 4]>> {
     validate_paco_encoding(module, plan, base2k)?;
     let (n, h, c, k) = (plan.n(), plan.h(), plan.c(), plan.k());
@@ -464,26 +469,30 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
         PaCoSlotOrder::BitRevLow => plan.log_c() - 1,
     };
     // Values of a public ciphertext: the temporaries are not wiped.
-    let bytes = 4 * n * format.bytes();
-    let (blocks, data) = (GpuBuf::<RT>::uninit(bytes), GpuBuf::<RT>::uninit(bytes));
-    let blocks = blocks.view().binding().expect("encoding temporary storage");
-    let packed = data.view().binding().expect("encoding temporary storage");
+    let total = paco_workspace_bytes::<F>(plan)?;
+    let bytes = total / 2;
+    let (work, _) = scratch.borrow().take_region(total);
+    let blocks = work.region(0, bytes).binding().expect("PaCo block storage");
+    let data = work.region(bytes, bytes);
+    let packed = data.binding().expect("PaCo slot storage");
+    assert_holds::<u64>(&blocks, bytes / size_of::<u64>());
+    assert_holds::<u64>(&packed, bytes / size_of::<u64>());
     launch!(
         RT, Label::CkksPhases, bytes + n * size * 8, paco_raw_kernel, (2 * n, RT::GROUP, RT::GROUP);
         [blocks => u64, body.binding => u64];
         [
-            n as u32, h as u32, c as u32, k as u32, log_q as u32, body.base, mask.base, body.stride, size as u32,
+            n as u32, h as u32, c as u32, k as u32, log_q as u32, blocks.base::<u64>(), body.base, mask.base, body.stride, size as u32,
             radix as u32, (size * radix - log_q) as u32
         ];
         [format]
     );
     with_twiddles::<RT, F>(module, |twiddles| {
-        forward_stages::<RT, F>(twiddles, &blocks, (&blocks, 0), log_width, n / c, false, format)
+        forward_stages::<RT, F>(twiddles, &blocks, &blocks, log_width, n / c, false, format)
     })?;
     launch!(
         RT, Label::CkksPhaseSlots, 2 * bytes, paco_pack_kernel, (2 * n, RT::GROUP, RT::GROUP);
         [packed => u64, blocks => u64];
-        [log_m, log_width, log_low as u32, GALOIS_GENERATOR_ROTATION as u32];
+        [log_m, log_width, log_low as u32, packed.base::<u64>(), blocks.base::<u64>(), GALOIS_GENERATOR_ROTATION as u32];
         [format.words() as u32]
     );
     with_twiddles::<RT, F>(module, |twiddles| {
@@ -496,7 +505,10 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
             quantize_device::<RT, Standard, _>(
                 module,
                 &mut pt,
-                &transform(&data, t, n * format.bytes()),
+                &data
+                    .region(t * n * format.bytes(), n * format.bytes())
+                    .binding()
+                    .expect("PaCo slot storage"),
                 &quantization,
                 format,
             );

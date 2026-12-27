@@ -20,8 +20,8 @@ use crate::{
 /// The widest modulus served, in 64-bit words, that of the CPU backends.
 const MAX_LIMBS: usize = 4;
 
-/// Powers of two in the table: a radix is below `2^64`.
-const POWERS: usize = 64;
+/// Montgomery residues of powers from 2^0 through the full-word radix 2^64.
+const POWERS: usize = u64::BITS as usize + 1;
 
 /// The `w` words of residue `at` of `src`.
 #[cube]
@@ -269,9 +269,16 @@ fn write_kernel(
                     digit |= src[(first + word + 1u32) as usize] << u64::cast_from(64u32 - shift);
                 }
             }
-            digit = (digit & ((1u64 << bits) - 1u64)) + carry;
-            carry = (digit + (1u64 << (bits - 1u64))) >> bits;
-            dst[(dst_base + (size - 1u32 - from_last) * dst_stride + i) as usize] = digit - (carry << bits);
+            if bits == 64u64 {
+                let sum = digit + carry;
+                carry = u64::cast_from(sum < digit) | (sum >> 63u64);
+                digit = sum;
+            } else {
+                digit = (digit & ((1u64 << bits) - 1u64)) + carry;
+                carry = (digit + (1u64 << (bits - 1u64))) >> bits;
+                digit -= carry << bits;
+            }
+            dst[(dst_base + (size - 1u32 - from_last) * dst_stride + i) as usize] = digit;
         }
     }
 }
@@ -326,7 +333,7 @@ fn read_kernel(
 
 /// The transforms of every degree up to an encoder's, in device storage.
 ///
-/// The table holds, in residues, `q` and `2^k` for `k < 64`, then for each degree `n` the inverse of `n`, its product by
+/// The table holds, in residues, `q` and `2^k` for `k <= 64`, then for each degree `n` the inverse of `n`, its product by
 /// the last inverse twiddle, the `n` forward twiddles and the `n` inverse ones. All but `q` are in Montgomery form.
 pub struct GBFVDevicePlans<RT: GpuRuntime> {
     table: GpuBuf<RT>,

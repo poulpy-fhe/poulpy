@@ -379,6 +379,11 @@ impl<R: Ring> Quantization<R> {
     }
 }
 
+/// A sum of `m` complex values gains at most `log2(m) + 1` bits over its parts.
+pub(crate) fn transform_max_exponent(m: usize, format: Format) -> i32 {
+    format.bias() - m.ilog2() as i32 - 3
+}
+
 /// The verdict of the checks of one encoding.
 pub(crate) struct Verdict<RT: GpuRuntime>(GpuBuf<RT>);
 
@@ -409,10 +414,9 @@ impl<RT: GpuRuntime> Verdict<RT> {
     }
 
     /// Checks the `m` slots at `slots` against the largest magnitude whose transform cannot overflow the format.
-    pub(crate) fn check_slots<R: Ring>(&self, slots: &GpuRef<'_, RT>, m: usize, format: Format) {
+    pub(crate) fn check_transform<R: Ring>(&self, slots: &GpuRef<'_, RT>, m: usize, format: Format) {
         let count = if conjugate_invariant::<R>() { m } else { 2 * m };
-        // A sum of `m` complex values gains `log2(m)` bits and at most one more over their parts.
-        let most = format.bias() - m.ilog2() as i32 - 3;
+        let most = transform_max_exponent(m, format);
         let slots = slots.binding().expect("encoding buffer storage");
         self.check(&slots, count, 127 - most, (u128::MAX, u128::MAX), format);
     }

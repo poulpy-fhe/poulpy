@@ -52,8 +52,14 @@ pub(crate) fn integer_of(src: &[u64], at: u32, stride: u32, size: u32, base2k: u
             let magnitude = (word ^ sign) - sign;
             word = (((magnitude + ((1u64 << by) >> 1u64)) >> by) ^ sign) - sign;
         }
-        high = (high << up) | (low >> (64u64 - up));
-        let sum = add_word(low << up, high, word);
+        if up == 64u64 {
+            high = low;
+            low = 0u64;
+        } else {
+            high = (high << up) | (low >> (64u64 - up));
+            low <<= up;
+        }
+        let sum = add_word(low, high, word);
         low = sum.0;
         high = sum.1;
     }
@@ -112,6 +118,7 @@ fn stage_kernel<W: Int>(
     units: u32,
     log_m: u32,
     stage: u32,
+    dst_base: u32,
     src_base: u32,
     twiddle_base: u32,
     turned: u32,
@@ -138,10 +145,22 @@ fn stage_kernel<W: Int>(
         let di = mul_add(&im_b, &x, &negate_if(&mul(&re_b, &y, format), 1u32), format);
         let plus = turned & block & 1u32;
         let minus = plus ^ 1u32;
-        store(dst, 0u32, first + a, &add(&re_a, &negate_if(&dr, plus), format), format);
-        store(dst, 0u32, first + b, &add(&re_a, &negate_if(&dr, minus), format), format);
-        store(dst, 0u32, first + m + a, &add(&im_a, &negate_if(&di, plus), format), format);
-        store(dst, 0u32, first + m + b, &add(&im_a, &negate_if(&di, minus), format), format);
+        store(dst, dst_base, first + a, &add(&re_a, &negate_if(&dr, plus), format), format);
+        store(dst, dst_base, first + b, &add(&re_a, &negate_if(&dr, minus), format), format);
+        store(
+            dst,
+            dst_base,
+            first + m + a,
+            &add(&im_a, &negate_if(&di, plus), format),
+            format,
+        );
+        store(
+            dst,
+            dst_base,
+            first + m + b,
+            &add(&im_a, &negate_if(&di, minus), format),
+            format,
+        );
     }
 }
 
@@ -281,7 +300,7 @@ pub(crate) fn dequantize<RT: GpuRuntime>(
 ) {
     let size = k.div_ceil(base2k);
     assert!(
-        k > 0 && (1..64).contains(&base2k) && size <= src.size && count <= src.n && src.words == 1,
+        k > 0 && (1..=64).contains(&base2k) && size <= src.size && count <= src.n && src.words == 1,
         "invalid decoding precision or degree"
     );
     let surplus = size * base2k - k;
@@ -308,7 +327,7 @@ pub(crate) fn dequantize<RT: GpuRuntime>(
 pub(crate) fn forward_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
     twiddles: &Twiddles<RT>,
     dst: &Binding,
-    src: (&Binding, u32),
+    src: &Binding,
     log_m: u32,
     count: usize,
     unfold: bool,
@@ -319,15 +338,15 @@ pub(crate) fn forward_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
     let units = count << (log_m - 1);
     macro_rules! run {
         ($word:ty) => {{
-            assert!(dst.base::<$word>() == 0, "the transforms start their buffer");
+            assert_holds::<$word>(src, 4 * units * format.words());
             assert_holds::<$word>(dst, 4 * units * format.words());
             for stage in 0..log_m {
-                let (src, src_base) = if stage == 0 { src } else { (dst, 0) };
+                let src = if stage == 0 { src } else { dst };
                 launch!(
                     RT, Label::CkksDecodeStage, (8 * units + (2 << stage)) * format.bytes(), stage_kernel::<$word>,
                     (units, RT::GROUP, RT::GROUP);
                     [*dst => $word, *src => $word, table => $word];
-                    [units as u32, log_m, stage, src_base, table.base::<$word>(), turned >> stage & 1];
+                    [units as u32, log_m, stage, dst.base::<$word>(), src.base::<$word>(), table.base::<$word>(), turned >> stage & 1];
                     [unfold && stage == 0, format]
                 );
             }
@@ -362,7 +381,7 @@ pub(crate) fn coeffs_to_slots<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
             let bytes = 4 * m * format.bytes();
             GpuHandle::<RT>::with_device_temp(bytes / 2, |temp| {
                 let temp = temp.view().binding().expect("decoding temporary storage");
-                forward_stages::<RT, F>(twiddles, &temp, (&values, base), log_m, 1, real, format);
+                forward_stages::<RT, F>(twiddles, &temp, &values, log_m, 1, real, format);
                 launch!(
                     RT, Label::CkksDecodeSlots, bytes, slots_kernel::<$word>, (m, RT::GROUP, RT::GROUP);
                     [values => $word, temp => $word];

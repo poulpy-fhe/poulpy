@@ -61,19 +61,19 @@ pub(crate) fn upload_coeffs_host<BE: Backend<ZnxWord = i64>>(res: &mut GLWE<BE::
 pub(crate) fn write_coeffs_host(res: &mut VecZnx<&mut [u8], i64>, base2k: usize, values: &[IBig]) {
     let size: usize = res.size();
     let modulus: UBig = UBig::ONE << (base2k * size);
-    let mask: UBig = UBig::from((1u64 << base2k) - 1);
-    let half: u64 = 1 << (base2k - 1);
+    let radix: i128 = 1i128 << base2k;
+    let mask: UBig = UBig::from(u64::try_from(radix - 1).expect("a balanced digit must fit a word"));
     // Balanced digits are unique modulo `2^(base2k * size)`: each value is consumed from its
     // last limb up, carrying into the next.
     let mut rests: Vec<UBig> = values.iter().map(|value| reduce(value, &modulus)).collect();
-    let mut carries: Vec<u64> = vec![0; values.len()];
+    let mut carries: Vec<i128> = vec![0; values.len()];
     for limb in (0..size).rev() {
         let digits: &mut [i64] = res.at_mut(0, limb);
         for ((digit, rest), carry) in digits.iter_mut().zip(rests.iter_mut()).zip(carries.iter_mut()) {
-            let low: u64 = u64::try_from(&*rest & &mask).expect("a digit fits a word") + *carry;
+            let low = i128::from(u64::try_from(&*rest & &mask).expect("a digit fits a word")) + *carry;
             *rest >>= base2k;
-            *carry = u64::from(low >= half);
-            *digit = (i128::from(low) - (i128::from(*carry) << base2k)) as i64;
+            *carry = i128::from(low >= radix / 2);
+            *digit = (low - *carry * radix) as i64;
         }
     }
 }
@@ -129,6 +129,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn full_word_carry_crosses_an_all_ones_limb() {
+        let module: Module<BE> = Module::new(8);
+        let mut pt = module.glwe_alloc_from_infos(&GLWELayout {
+            n: 8usize.into(),
+            base2k: 64usize.into(),
+            k: 192usize.into(),
+            rank: Rank(0),
+        });
+        let value: IBig = (IBig::ONE << 128) - IBig::ONE;
+        upload(&mut pt, std::slice::from_ref(&value));
+        assert_eq!([0, 1, 2].map(|limb| pt.data().at(0, limb)[0]), [1, 0, -1]);
+        assert_eq!(download(&pt).0[0], value);
     }
 
     #[test]

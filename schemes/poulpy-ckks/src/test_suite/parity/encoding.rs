@@ -8,7 +8,7 @@ use crate::Scale;
 use poulpy_core::layouts::GLWEPlaintextInfos;
 use poulpy_core::{
     GLWEFill,
-    layouts::{Diagonals, GLWELayout, IntPolyInfos, LWEInfos, LinearTransformationStrategy, SetK},
+    layouts::{Diagonals, GLWELayout, GLWEToBackendMut, IntPolyInfos, LWEInfos, LinearTransformationStrategy, SetK},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard, ZnxView};
 
@@ -17,8 +17,8 @@ use crate::{
     api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_tmp_bytes},
     layouts::{
-        CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, ComplexDiagonals,
-        PaCoContext, PaCoDFTPlan, PaCoPlan, PaCoSlotOrder, ShipPlan, slot_coeff_count,
+        CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextAlloc, CKKSPlaintextOwned,
+        ComplexDiagonals, PaCoContext, PaCoDFTPlan, PaCoPlan, PaCoSlotOrder, ShipPlan, slot_coeff_count,
     },
     oep::{CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSShipCoeffEncodingImpl},
     reference::encoding::CKKSSlotEmbedding,
@@ -158,6 +158,21 @@ where
     F: CKKSEncodingScalar,
     Module<BE>: GLWEFill<BE, Rg>,
 {
+    // A full-word digit is already a signed integer at scale one.
+    let mut full_word = module.ckks_plaintext_alloc_from_slots::<Rg>(2, 64usize.into(), 64usize.into());
+    let n = full_word.n().as_usize();
+    let digits: Vec<i64> = (0..n).map(|i| if i % 2 == 0 { -17 } else { 23 }).collect();
+    {
+        let mut view = GLWEToBackendMut::<BE, Rg>::to_backend_mut(&mut full_word);
+        BE::copy_host_to_view(view.data_mut().data_mut(), bytemuck::cast_slice(&digits));
+    }
+    let mut decoded = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&vec![F::nan(); n]);
+    module.ckks_decode_coeffs_into(&full_word, &mut decoded).unwrap();
+    assert_eq!(
+        decoded.to_host::<BE>(),
+        digits.into_iter().map(|d| F::from_i64(d).unwrap()).collect::<Vec<_>>()
+    );
+
     let mut observations = Vec::new();
     for (k, log_delta) in [(31usize, 20usize), (65, 40), (91, 70)] {
         for slots in [SlotsKind::Real, SlotsKind::Complex] {
@@ -314,6 +329,18 @@ where
     Module<BT>: GLWEFill<BT, Rg>,
 {
     assert!(params.n >= 8 && params.n.is_power_of_two());
+    // The forward transform can overflow during a butterfly even for entirely finite coefficients.
+    let input = [F::max_value(); 4];
+    let mut r = CKKSEncodingBuffer::<BR::OwnedBuf, F>::from_host::<BR>(&input);
+    let mut t = CKKSEncodingBuffer::<BT::OwnedBuf, F>::from_host::<BT>(&input);
+    <Module<BR> as CKKSEncodingOps<BR, F, Rg>>::ckks_encoding_buffer_coeffs_to_slots_assign(module_ref, &mut r).unwrap();
+    <Module<BT> as CKKSEncodingOps<BT, F, Rg>>::ckks_encoding_buffer_coeffs_to_slots_assign(module_test, &mut t).unwrap();
+    for (expected, actual) in r.to_host::<BR>().into_iter().zip(t.to_host::<BT>()) {
+        assert!(
+            expected == actual || (expected.is_nan() && actual.is_nan()),
+            "forward butterfly overflow differs"
+        );
+    }
     let reference = encoding_transforms::<BR, F, Rg>(module_ref);
     let tested = encoding_transforms::<BT, F, Rg>(module_test);
     assert_eq!(reference.len(), tested.len());
@@ -487,6 +514,12 @@ where
             BT::ckks_paco_coeff_encodings::<F, _>(module_test, &ct, &ctx_t, s)
         })
         .unwrap();
+        if let Some(short) = bytes_t.checked_sub(1) {
+            assert!(matches!(
+                with_scratch::<BT, _>(short, |s| BT::ckks_paco_coeff_encodings::<F, _>(module_test, &ct, &ctx_t, s)),
+                Err(CKKSError::Internal(_))
+            ));
+        }
         for (a, b) in pr.iter().zip(&pt) {
             compare_plaintexts::<BR, BT, F, Standard>(a, b);
             assert!(a.n().as_usize() == plan.n(), "PaCo degree differs");

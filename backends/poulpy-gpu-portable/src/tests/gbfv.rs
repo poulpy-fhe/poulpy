@@ -98,6 +98,7 @@ fn encoding_stays_on_the_device() {
         (full, 4, 11, 52),
         (full, 4, 2, 1),
         (full, 4, 8, 63),
+        (full, 4, 8, 64),
     ] {
         let (q, roots) = prime_power(p, generator, e, log_n);
         let (n, limbs, size) = (1usize << log_n, q.bit_len().div_ceil(64), (q.bit_len() + 2).div_ceil(base2k));

@@ -218,10 +218,10 @@
 ### `poulpy-gpu-portable`
 
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
-  The standalone slots-to-coefficients transform checks the input range and uses the portable path when a butterfly can overflow.
-- GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`, and return the bytes of the CPU backends. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero.
+  The standalone slot transforms check the input range and use the portable path when a butterfly can overflow.
+- GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`, and return the bytes of the CPU backends. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero. Both GBFV transforms and CKKS coefficient decoding support 64-bit limbs.
 - The PaCo and SHIP coefficient encodings of `f64` and `Quad` run on the device for bounded slots and return the bytes of the CPU backends.
-  The SHIP scratch query includes the phase table and transform batch.
+  The SHIP scratch query includes its phase table and transform batch, and the PaCo query includes its block and slot transforms.
 - **Fix:** the host copy of an upload is erased when CubeCL drops it, so that of a secret no longer stays in released memory. The staging memory of CubeCL and of the driver is not erased.
 - **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
 - `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.
@@ -317,6 +317,8 @@
 - `layouts::assert_glwe_mul_prepared_plain_sum`, `assert_glwe_mul_monomial_sum`, `assert_gglwe_product_idft_normalize_automorphism` and `assert_gglwe_gadget_operands_from_dft` are the refusals an override runs first.
 
 ### `poulpy-ckks`
+
+- SHIP key generation includes the mux input and output secrets in its scratch query and wipes them when key generation returns or unwinds.
 
 - **Breaking, behaviour:** `ckks_round` on a replicated layout reads only the limbs its source's `k` covers.
 - `BootstrappingPlan::generate_keys`, `BootstrappingContextPrepared::generate_keys`, `BootstrappingKeySet::prepare`, `PaCoKeySet::prepare`, `PaCoKeySet::into_prepare` and `ShipKeySet::prepare` no longer require host-accessible storage, so a device backend generates its CKKS bootstrapping keys and prepares them in place.

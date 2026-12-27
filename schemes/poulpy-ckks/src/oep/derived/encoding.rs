@@ -105,9 +105,20 @@ where
     P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     C: CKKSEncodingBufferToBackendMut<BE, F>,
 {
-    let count = validate_slot_encoding::<Rg>("ckks_decode_slots_into", module.max_n(), pt, slots.len())?;
-    BE::ckks_decode_coeffs_into(module, pt, &mut encoding_buffer_prefix(&mut slots.to_backend_mut(), count))?;
+    decode_slot_coefficients(module, pt, slots)?;
     BE::ckks_encoding_buffer_coeffs_to_slots_assign(module, slots)
+}
+
+/// Validates a slot decode and writes the independent coefficients into the prefix of its transform buffer.
+pub fn decode_slot_coefficients<BE, F, P, C, Rg: Ring>(module: &Module<BE>, pt: &P, slots: &mut C) -> Result<()>
+where
+    BE: CKKSEncodingImpl<F, Rg>,
+    F: CKKSEncodingScalar,
+    P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
+    C: CKKSEncodingBufferToBackendMut<BE, F>,
+{
+    let count = validate_slot_encoding::<Rg>("ckks_decode_slots_into", module.max_n(), pt, slots.len())?;
+    BE::ckks_decode_coeffs_into(module, pt, &mut encoding_buffer_prefix(&mut slots.to_backend_mut(), count))
 }
 
 pub(crate) fn ckks_encode_coeffs_into_derived<BE, F, P, C, Rg: Ring>(module: &Module<BE>, pt: &mut P, coeffs: &C) -> Result<()>

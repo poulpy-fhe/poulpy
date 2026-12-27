@@ -659,22 +659,27 @@ where
             let expected =
                 ckks_paco_coeff_encodings_host::<NTT4x30Portable, _, F>(&portable, 52usize.into(), &host, &plan).unwrap();
             let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
-            let encode = || {
-                crate::ckks_phase::paco_coeff_encodings(
-                    &device,
-                    crate::ckks_decode::format_of::<F>(),
-                    52usize.into(),
-                    &view,
-                    &plan,
-                )
-                .unwrap()
-                .expect("served on the device")
-            };
-            encode();
-            let tracer = crate::runtime::Tracer::start(false);
-            let encoded = encode();
-            let (trace, _) = tracer.finish();
-            assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+            let bytes = crate::ckks_phase::paco_workspace_bytes::<F>(&plan).unwrap();
+            let encoded = with_scratch::<Gpu, _>(bytes, |scratch| {
+                let mut encode = || {
+                    crate::ckks_phase::paco_coeff_encodings(
+                        &device,
+                        crate::ckks_decode::format_of::<F>(),
+                        52usize.into(),
+                        &view,
+                        &plan,
+                        scratch,
+                    )
+                    .unwrap()
+                    .expect("served on the device")
+                };
+                encode();
+                let tracer = crate::runtime::Tracer::start(false);
+                let encoded = encode();
+                let (trace, _) = tracer.finish();
+                assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+                encoded
+            });
             assert!(
                 plaintext_snapshots::<Gpu>(&encoded) == plaintext_snapshots::<NTT4x30Portable>(&expected),
                 "PaCo plaintexts differ at degree {n}, {h} blocks of {c}, {order:?}"

@@ -12,7 +12,7 @@ use poulpy_core::{
     test_suite::assert_wipes_scratch,
 };
 use poulpy_hal::{
-    api::{ModuleNew, ReimNew, ScalarZnxAutomorphism, ScratchOwnedBorrow},
+    api::{ModuleNew, ReimNew, ScalarZnxAutomorphism, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, DataView, HostBytesBackend, HostStaged, Module, ScratchArena, ScratchOwned, Standard},
     source::Source,
 };
@@ -246,7 +246,8 @@ where
     let (sk_raw, sk) = gen_sk_with_raw::<BE, Standard>(&params, module, host_module, [0u8; 32]);
     let mut scratch = alloc_scratch(&params, module);
 
-    let mut secrets = MuxSecrets::new(module, host_module, &sk_raw);
+    let mux_bytes = MuxSecrets::<BE>::bytes(module, sk_raw.n()).unwrap();
+    let mut mux_storage = ScratchOwned::<BE>::alloc(mux_bytes);
     let mut xe = module.source([21u8; 32]);
     let mut xa = module.source([22u8; 32]);
     // Exercise the multi-limb gadget path. On exact backends this also covers
@@ -256,19 +257,22 @@ where
     // and one bit short of two.
     let b = params.base2k;
     let mut gen_key = |k_digit: usize, beta: bool, rot: usize, scratch: &mut ScratchOwned<BE>| {
-        let key = hmux_rot_key_encrypt_sk(
-            module,
-            &sk_raw,
-            &mut secrets,
-            beta,
-            rot,
-            k,
-            params.base2k.into(),
-            k_digit,
-            &mut xe,
-            &mut xa,
-            &mut scratch.borrow(),
-        );
+        let key = mux_storage.arena().with_wipe(mux_bytes, |arena| {
+            let (mut secrets, _) = MuxSecrets::take(module, host_module, &sk_raw, arena.borrow());
+            hmux_rot_key_encrypt_sk(
+                module,
+                &sk_raw,
+                &mut secrets,
+                beta,
+                rot,
+                k,
+                params.base2k.into(),
+                k_digit,
+                &mut xe,
+                &mut xa,
+                &mut scratch.borrow(),
+            )
+        });
         let mut prepared = module.glwe_switching_key_prepared_alloc_from_infos(key.key());
         module.glwe_switching_key_prepare(&mut prepared, key.key(), &mut scratch.borrow());
         HMuxRotKeyPrepared {
