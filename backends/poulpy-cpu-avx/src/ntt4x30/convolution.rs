@@ -28,6 +28,36 @@ pub(crate) fn cnv_pvec_prepare_tmp_bytes(n: usize) -> usize {
     4 * n * size_of::<u64>()
 }
 
+/// The checks of the prepare of `a` into `left`, `right`, or both, made before any write. Returns the degree, columns
+/// and limbs of the prepared forms.
+pub(crate) fn check_prepare<BE: Backend, Rg: Ring>(
+    module: &Module<BE>,
+    left: Option<&CnvPVecLBackendMut<'_, BE, Rg>>,
+    right: Option<&CnvPVecRBackendMut<'_, BE, Rg>>,
+    a: &VecZnxBackendRef<'_, BE, Rg>,
+) -> (usize, usize, usize) {
+    poulpy_hal::layouts::assert_dense(a, "prepare");
+    let (n, cols, size) = if let Some(res) = left {
+        (res.n(), res.cols(), res.size())
+    } else {
+        let res = right.unwrap();
+        (res.n(), res.cols(), res.size())
+    };
+    check_degree::<BE>(module.n(), n);
+    if left.is_some() {
+        assert_eq!(a.n(), n, "prepare: a.n():{} != res.n():{n}", a.n());
+    } else {
+        embedding_gap_portable(n, a.n());
+    }
+    assert_eq!(a.cols(), cols, "a.cols():{} != res.cols():{cols}", a.cols());
+    if let (Some(l), Some(r)) = (left, right) {
+        assert_eq!(r.n(), n, "prepare: right.n():{} != left.n():{n}", r.n());
+        assert_eq!(r.cols(), l.cols(), "right.cols():{} != left.cols():{}", r.cols(), l.cols());
+        assert_eq!(r.size(), l.size(), "right.size():{} != left.size():{}", r.size(), l.size());
+    }
+    (n, cols, size)
+}
+
 /// Prepares `a` into `left`, `right`, or both; `right` alone takes `a` of any power-of-two degree dividing its own.
 /// `base` is the module of `NTT4x30Avx` that `module` shares its handle with.
 fn prepare<BE, E: TaskExecutor, Rg: Ring>(
@@ -42,25 +72,7 @@ fn prepare<BE, E: TaskExecutor, Rg: Ring>(
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
-    poulpy_hal::layouts::assert_dense(a, "prepare");
-    let (n, cols, size) = if let Some(res) = left.as_ref() {
-        (res.n(), res.cols(), res.size())
-    } else {
-        let res = right.as_ref().unwrap();
-        (res.n(), res.cols(), res.size())
-    };
-    check_degree::<BE>(module.n(), n);
-    if left.is_some() {
-        assert_eq!(a.n(), n, "prepare: a.n():{} != res.n():{n}", a.n());
-    } else {
-        embedding_gap_portable(n, a.n());
-    }
-    assert_eq!(a.cols(), cols, "a.cols():{} != res.cols():{cols}", a.cols());
-    if let (Some(l), Some(r)) = (left.as_ref(), right.as_ref()) {
-        assert_eq!(r.n(), n, "prepare: right.n():{} != left.n():{n}", r.n());
-        assert_eq!(r.cols(), l.cols(), "right.cols():{} != left.cols():{}", r.cols(), l.cols());
-        assert_eq!(r.size(), l.size(), "right.size():{} != left.size():{}", r.size(), l.size());
-    }
+    let (n, cols, size) = check_prepare(module, left.as_deref(), right.as_deref(), a);
     let min_size = size.min(a.size());
     let tables = super::split_tables(base);
     let mut left = left.map(|res| cast_slice_mut::<_, u32>(res.raw_mut()));

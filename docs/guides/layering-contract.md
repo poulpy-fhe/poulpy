@@ -51,6 +51,12 @@ per family and ring:
   families) and the standard-only and cross-ring ones; poulpy-gbfv's forwards
   every family to its reference, polynomial evaluation and bootstrapping
   included, but its encoding hooks, which the backend implements beside it.
+
+  A family's macro may also take functions for hooks it names, which the
+  backend then overrides without writing the family out:
+  `square: prepare, columns` in `impl_glwe_tensoring_reference_full!` replaces
+  the two hooks of the one-pass square. Such a function is an override of its
+  hook, held to the rules below, and every other method is as without it.
 - **A hand-written `unsafe impl` of the family.** It implements the methods it
   replaces, forwards the other required methods and their `_tmp_bytes` queries
   to the reference, and keeps the derived defaults.

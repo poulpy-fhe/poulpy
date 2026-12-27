@@ -1402,6 +1402,27 @@ pub fn cnv_apply_dft_sum<K: FusedKernels, Rg: Ring, BE, E: TaskExecutor>(
     });
 }
 
+/// The checks of [`convolve`], on the same arguments; a single product repeats its columns, `j = i` and `v = u`.
+#[allow(clippy::too_many_arguments)]
+pub fn check_convolve<Rg: Ring, BE: Backend>(
+    m: &Module<BE>,
+    res: &VecZnxDftBackendMut<'_, BE, Rg>,
+    col: usize,
+    a: &CnvPVecLBackendRef<'_, BE, Rg>,
+    i: usize,
+    j: usize,
+    b: &CnvPVecRBackendRef<'_, BE, Rg>,
+    u: usize,
+    v: usize,
+    b_galois: i64,
+) {
+    let n = res.n();
+    check_degree::<BE>(m.n(), n);
+    check_cnv_dft_term::<BE, Rg>(n, a, i, b, u, b_galois);
+    check_cnv_dft_term::<BE, Rg>(n, a, j, b, v, b_galois);
+    assert!(col < res.cols(), "convolution: result column out of range");
+}
+
 /// `cnv_apply_dft` (`a[i]` against `b[u]`), `cnv_apply_dft_add` with `ACC`, and with `PAIR` `cnv_pairwise_apply_dft`
 /// (`a[i] + a[j]` against `b[u] + b[v]`). A full-degree right operand without a Galois element, of at most
 /// [`CENTERED_TERMS`] limbs on each side and a result within the product, takes [`FusedKernels::dense`]; every other
@@ -1424,13 +1445,8 @@ pub fn convolve<K: FusedKernels, Rg: Ring, BE, E: TaskExecutor, const PAIR: bool
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
+    check_convolve(m, res, col, a, i, j, b, u, v, b_galois);
     let (n, o, cols, al, bl) = (res.n(), res.size(), res.cols(), a.size(), b.size());
-    check_degree::<BE>(m.n(), n);
-    check_cnv_dft_term::<BE, Rg>(n, a, i, b, u, b_galois);
-    if PAIR {
-        check_cnv_dft_term::<BE, Rg>(n, a, j, b, v, b_galois);
-    }
-    assert!(col < cols, "convolution: result column out of range");
     let read = right_read_ntt::<Rg>(n, b.n(), b_galois, BE::MIN_DEGREE);
     let dense_shape = read.is_direct()
         && (1..=CENTERED_TERMS).contains(&al)

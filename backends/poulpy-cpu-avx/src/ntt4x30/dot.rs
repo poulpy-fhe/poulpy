@@ -14,12 +14,19 @@ type V = __m256i;
 unsafe fn load(q: &[u64; 4]) -> V {
     unsafe { _mm256_loadu_si256(q.as_ptr().cast()) }
 }
+/// The packed form of the canonical residues of two coefficients.
+#[inline(always)]
+unsafe fn interleave(x: V, y: V) -> V {
+    unsafe {
+        let v = _mm256_blend_epi32::<0xaa>(x, _mm256_slli_epi64::<32>(y));
+        _mm256_permutevar8x32_epi32(v, _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7))
+    }
+}
 #[inline(always)]
 unsafe fn pack(x: V, y: V) -> V {
     unsafe {
         let r = |z| canonical(z, load(&Q_VEC), load(&BARRETT_MU), load(&POW32));
-        let v = _mm256_blend_epi32::<0xaa>(r(x), _mm256_slli_epi64::<32>(r(y)));
-        _mm256_permutevar8x32_epi32(v, _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7))
+        interleave(r(x), r(y))
     }
 }
 /// Limb `k` of `res[res_col]` gets `Σ_t a_t ⊛ b_t` at limb `k`, plus its old value with `ACC`, and 0 past
@@ -237,15 +244,6 @@ pub(super) fn dense<E: TaskExecutor, const PAIR: bool>(
     });
 }
 
-/// [`pack`] of residues already canonical.
-#[inline(always)]
-unsafe fn interleave(x: V, y: V) -> V {
-    unsafe {
-        let v = _mm256_blend_epi32::<0xaa>(x, _mm256_slli_epi64::<32>(y));
-        _mm256_permutevar8x32_epi32(v, _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7))
-    }
-}
-
 /// Limb `t` of the square of the centred rows `x` of `al` limbs, biased as in [`conv4`]: each pair of limbs `i < j`
 /// of the limb once, doubled, and the middle limb once when `t` is even. That is the sum [`conv4`] takes over every
 /// ordered pair, so the same integer.
@@ -284,7 +282,6 @@ unsafe fn square_limb(x: &[[V; 4]; CENTERED_TERMS], al: usize, t: usize, bias: V
 #[allow(clippy::too_many_arguments)]
 unsafe fn square4(
     n: usize,
-    o: usize,
     offset: usize,
     group: usize,
     off: usize,
@@ -293,8 +290,10 @@ unsafe fn square4(
     al: usize,
     diag: *mut u32,
     dcols: usize,
+    dsize: usize,
     cross: *mut u32,
     ccols: usize,
+    csize: usize,
 ) {
     unsafe {
         let mut a = [[_mm256_setzero_si256(); 4]; CENTERED_TERMS];
@@ -305,71 +304,76 @@ unsafe fn square4(
         fill::<true>(&mut s, x0, x1, al, group, off);
         let (q, mu, pow) = (load(&Q_VEC), load(&BARRETT_MU), load(&POW32));
         let bias = _mm256_slli_epi64::<33>(q);
-        let reduce = |z: [V; 4]| z.map(|z| canonical(z, q, mu, pow));
+        // Limbs at and past `2 * al - 1` lie beyond the product: zero, as the reference writes them.
+        let limb = |x: &[[V; 4]; CENTERED_TERMS], t: usize| {
+            if t + 1 < 2 * al {
+                square_limb(x, al, t, bias).map(|z| canonical(z, q, mu, pow))
+            } else {
+                [_mm256_setzero_si256(); 4]
+            }
+        };
         let at = |base: *mut u32, cols: usize, col: usize, k: usize| base.add((k * cols + col) * 4 * n + group * 32 + off);
         let store = |p: *mut u32, c: [V; 4]| {
             _mm256_storeu_si256(p.cast(), interleave(c[0], c[1]));
             _mm256_storeu_si256(p.add(8).cast(), interleave(c[2], c[3]));
         };
-        for k in 0..o {
+        for k in 0..dsize.max(csize) {
             let t = k + offset;
-            let zero = [_mm256_setzero_si256(); 4];
-            // Limbs at and past `2 * al - 1` lie beyond the product: zero, as the reference writes them.
-            let (d0, d2, ds) = if t + 1 < 2 * al {
-                (
-                    reduce(square_limb(&a, al, t, bias)),
-                    reduce(square_limb(&b, al, t, bias)),
-                    reduce(square_limb(&s, al, t, bias)),
-                )
-            } else {
-                (zero, zero, zero)
-            };
-            // (s^2 - d0 - d2) mod q, the reference's two subtractions of canonical residues.
-            let c: [V; 4] = std::array::from_fn(|h| {
-                let x = cond_sub(_mm256_sub_epi64(_mm256_add_epi64(ds[h], q), d0[h]), q);
-                cond_sub(_mm256_sub_epi64(_mm256_add_epi64(x, q), d2[h]), q)
-            });
-            store(at(diag, dcols, 0, k), d0);
-            store(at(diag, dcols, 1, k), d2);
-            store(at(cross, ccols, 0, k), c);
+            let mut c = limb(&s, t);
+            if k < dsize {
+                let (d0, d2) = (limb(&a, t), limb(&b, t));
+                // (s^2 - d0 - d2) mod q, the reference's two subtractions of canonical residues.
+                for (h, c) in c.iter_mut().enumerate() {
+                    for d in [d0[h], d2[h]] {
+                        *c = cond_sub(_mm256_sub_epi64(_mm256_add_epi64(*c, q), d), q);
+                    }
+                }
+                store(at(diag, dcols, 0, k), d0);
+                store(at(diag, dcols, 1, k), d2);
+            }
+            if k < csize {
+                store(at(cross, ccols, 0, k), c);
+            }
         }
     }
 }
 
 /// The columns of the square of the two-column operand whose left form holds `x0` and `x1`, `al` limbs each: `x0 ⊛ x0`
-/// and `x1 ⊛ x1` into columns 0 and 1 of `diag`, and `(x0 + x1) ⊛ (x0 + x1)` less both into column 0 of `cross`, from
-/// limb `offset` of the product over `o` limbs, zero past the product. Those are the reference's convolutions and
-/// subtractions; each square takes each pair of limbs once, about half the products.
+/// and `x1 ⊛ x1` into columns 0 and 1 of `diag`, of `dsize` limbs, and `(x0 + x1) ⊛ (x0 + x1)` less the limbs of both
+/// that `diag` holds into column 0 of `cross`, of `csize` limbs, from limb `offset` of the product, zero past it.
+/// Those are the reference's convolutions and subtractions; each square takes each pair of limbs once, about half the
+/// products.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn square<E: TaskExecutor>(
     n: usize,
-    o: usize,
     offset: usize,
     x0: &[u32],
     x1: &[u32],
     al: usize,
     diag: &mut [u32],
     dcols: usize,
+    dsize: usize,
     cross: &mut [u32],
     ccols: usize,
+    csize: usize,
 ) {
     let holds = |len: usize, words: usize| words.checked_mul(4 * n).is_some_and(|w| len >= w);
     assert!(
         n.is_multiple_of(8)
-            && (1..=CENTERED_TERMS).contains(&al)
+            && al <= CENTERED_TERMS
             && dcols >= 2
             && ccols >= 1
             && holds(x0.len(), al)
             && holds(x1.len(), al)
-            && dcols.checked_mul(o).is_some_and(|w| holds(diag.len(), w))
-            && ccols.checked_mul(o).is_some_and(|w| holds(cross.len(), w)),
+            && dcols.checked_mul(dsize).is_some_and(|w| holds(diag.len(), w))
+            && ccols.checked_mul(csize).is_some_and(|w| holds(cross.len(), w)),
         "square: the operands do not hold the kernel's shape"
     );
     let (d, c) = (SendPtr::new(diag.as_mut_ptr()), SendPtr::new(cross.as_mut_ptr()));
     // SAFETY: the assertion bounds the operands and outputs, and the groups are disjoint.
     spans::<E>(n / 8, |g| unsafe {
         for off in [0, 16] {
-            square4(n, o, offset, g, off, x0, x1, al, d.get(), dcols, c.get(), ccols);
+            square4(n, offset, g, off, x0, x1, al, d.get(), dcols, dsize, c.get(), ccols, csize);
         }
     });
 }
