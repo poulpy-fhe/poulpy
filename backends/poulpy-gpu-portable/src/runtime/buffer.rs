@@ -81,12 +81,11 @@ fn settle_for_write<RT: GpuRuntime>(allocation: &Allocation, offset: usize, writ
 
 /// The buffers a body being recorded dropped, kept for it to allocate again.
 ///
-/// A capture window allocates nothing: the recorded run of a body is served
-/// from what its warm-up run released. Rather than depend on what CubeCL's
-/// pools keep of it, the buffers dropped on the recording thread are parked
-/// here, and an allocation of the same size takes one back. Both runs
-/// allocate and drop in the same order, so the recorded run finds every
-/// buffer it asks for.
+/// The recorded run of a capture allocates nothing on the device. Rather than
+/// depend on what CubeCL's pools keep, the buffers dropped on the recording
+/// thread are parked here, and an allocation of the same size takes one back.
+/// Every run of a body allocates and drops in the same order, so the runs that
+/// follow the first find every buffer they ask for.
 pub(crate) mod parked {
     use std::cell::RefCell;
 
@@ -95,26 +94,26 @@ pub(crate) mod parked {
     thread_local! {
         /// `Some` while this thread records: the parked allocations, by reserved size.
         static PARKED: RefCell<Option<Vec<(usize, Handle)>>> = const { RefCell::new(None) };
-        /// Whether this thread is inside a capture window, where the stream records and answers nothing.
-        static WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether this thread is capturing a graph: its launches do not execute, and the stream answers no query.
+        static CAPTURING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
-    /// Marks this thread inside a capture window until the guard is dropped.
-    pub(crate) struct Window(());
+    /// Marks this thread as capturing until the guard is dropped.
+    pub(crate) struct Capturing(());
 
-    pub(crate) fn window() -> Window {
-        WINDOW.set(true);
-        Window(())
+    pub(crate) fn capturing() -> Capturing {
+        CAPTURING.set(true);
+        Capturing(())
     }
 
-    impl Drop for Window {
+    impl Drop for Capturing {
         fn drop(&mut self) {
-            WINDOW.set(false);
+            CAPTURING.set(false);
         }
     }
 
-    pub(super) fn in_window() -> bool {
-        WINDOW.get()
+    pub(super) fn is_capturing() -> bool {
+        CAPTURING.get()
     }
 
     /// Parks the buffers this thread drops until the guard is dropped, which releases them.
@@ -129,10 +128,6 @@ pub(crate) mod parked {
         fn drop(&mut self) {
             PARKED.with_borrow_mut(|parked| *parked = None);
         }
-    }
-
-    pub(super) fn active() -> bool {
-        PARKED.with_borrow(Option::is_some)
     }
 
     pub(super) fn take(reserved: usize) -> Option<Handle> {
@@ -223,10 +218,8 @@ fn allocate<RT: GpuRuntime>(len: usize) -> Option<Allocation> {
             // the largest one served, and keep them: with a few hundred
             // megabytes per key, a key set reserved half as much again as it
             // holds. The persistent pool is exact-fit, and a freed slice
-            // serves the next request of its size. It does not grow once a
-            // capture is prepared: a recorded body allocates from the
-            // default pools, and reuses what it drops (see `parked`).
-            let handle = if reserved >= EXACT_FIT_FROM && !parked::active() {
+            // serves the next request of its size.
+            let handle = if reserved >= EXACT_FIT_FROM {
                 on_stream(|| client.memory_persistent_allocation((), |()| client.empty(reserved)))
             } else {
                 client.empty(reserved)
@@ -649,9 +642,9 @@ impl<RT: GpuRuntime> Drop for GpuBuf<RT> {
             allocation.owned.store(false, Ordering::Release);
             live().remove(&allocation.id);
             parked::park(allocation.reserved, &allocation.handle);
-            // The capture window records launches and answers no query; the
-            // warm-up run before it executes, and its buffers are checked.
-            if parked::in_window() {
+            // A capture executes nothing and answers no query. The run before
+            // it executes, and its buffers are checked.
+            if parked::is_capturing() {
                 return;
             }
             // The launch failures recorded on the buffer, kept for the next wait or read.
