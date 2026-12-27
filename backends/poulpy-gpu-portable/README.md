@@ -11,11 +11,12 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 | `enable-metal`, `enable-vulkan`, `enable-wgpu` | `NTT4x30Wgpu` | a Metal, Vulkan or WebGPU device |
 | `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` | the scheme layers, on every backend type | none |
 
-The normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
+Normalization at radices above 62 bits uses host staging.
 CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends.
 The PaCo and SHIP coefficient encodings run on the device for `f64` and `Quad`. Their device paths use bounded slots and read nothing back.
 The SHIP scratch query includes its phase table and batch of slot transforms. The PaCo query includes its block and slot transforms.
-GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`. Creating an encoder uploads its tables.
+GBFV batching uses device transforms for plaintext moduli below `2^256`.
+Encoding with a digit width above 64 and a modulus wider than 63 bits stages the balanced-digit conversion through the portable codec to check that each digit fits in an `i64`.
 The first encoding or decoding at a slot count uploads its twiddles, and the first encoding on a slot layout its shaping table.
 An encoding reads one word back from the device, the verdict of its range check, before it writes the plaintext. A refused encoding is repeated on the host, which names the value.
 The standalone transforms also read a range verdict and use the portable transform when an intermediate can overflow. A slot decode skips this read when the plaintext scale and integer width bound the transform.

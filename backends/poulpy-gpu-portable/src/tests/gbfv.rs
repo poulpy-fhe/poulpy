@@ -89,6 +89,7 @@ fn encoding_stays_on_the_device() {
     for ((p, generator), e, log_n, base2k) in [
         (small, 1usize, 14usize, 47usize),
         (small, 3, 0, 17),
+        (small, 3, 4, 65),
         (small, 5, 1, 50),
         (small, 9, 9, 47),
         (small, 13, 6, 62),
@@ -119,6 +120,7 @@ fn encoding_stays_on_the_device() {
             slots.extend_from_slice(value.as_words());
             slots.resize(start + limbs, 0);
         }
+        let size = if base2k > 64 { size + 1 } else { size };
         let digits: Vec<i64> = (0..n * size)
             .map(|i| if i % 11 == 0 { i64::MIN } else { random() as i64 })
             .collect();
@@ -133,6 +135,17 @@ fn encoding_stays_on_the_device() {
         assert!(got.0 == expected.0, "digits differ: {p}^{e}, n={n}, base2k={base2k}");
         assert!(got.1 == expected.1, "slots differ: {p}^{e}, n={n}, base2k={base2k}");
     }
+}
+
+#[test]
+fn wide_radix_balances_across_words() {
+    let (q, roots) = prime_power(0xffff_ffff_0000_0001, 7, 2, 0);
+    // 2^65 - 1 carries into the next digit. Positive 2^63 cannot fit in a signed word.
+    let encode = |words: [u64; 2]| transforms::<crate::tests::Gpu>(&q, &roots, 65, &words, &[1, -1], |run| run());
+    let expected = transforms::<poulpy_cpu_portable::NTT4x30Portable>(&q, &roots, 65, &[u64::MAX, 1], &[1, -1], |run| run());
+    assert_eq!(encode([u64::MAX, 1]), expected);
+    assert_eq!(expected, (vec![1, -1], vec![u64::MAX, 1]));
+    assert!(std::panic::catch_unwind(|| encode([1 << 63, 0])).is_err());
 }
 
 /// The GBFV client runs on the device: the host uploads the slots to encrypt and reads the decrypted ones, and nothing

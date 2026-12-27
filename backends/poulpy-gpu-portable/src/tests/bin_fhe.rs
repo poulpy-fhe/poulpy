@@ -292,13 +292,12 @@ fn client_stays_on_the_device() {
             .max(packed.decrypt_tmp_bytes::<_, Gpu>(&module))
             .max(FheUintPreparedEncryptSk::<u32, Gpu>::fhe_uint_prepared_encrypt_sk_tmp_bytes(
                 &module, &output,
-            ))
-            .max(FheUint::<Buf, u32, i64>::from_fhe_uint_prepared_tmp_bytes::<_, _, _, _, Gpu>(
-                &module, &bits, &bits, &key,
             )),
     );
-    let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
-    assert_eq!(events, (0, 1, 0), "encryption");
+    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.encrypt_sk_tmp_bytes(&module), |work| {
+        let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, work));
+        assert_eq!(events, (0, 1, 0), "encryption");
+    });
     let mut got = 0;
     poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.decrypt_tmp_bytes(&module), |work| {
         let events = host_events(|| got = packed.decrypt(&module, &sk, work));
@@ -309,7 +308,9 @@ fn client_stays_on_the_device() {
         host_events(|| module.fhe_uint_prepared_encrypt_sk(&mut bits, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
     assert_eq!(events, (0, 32, 0), "encryption of the prepared bits");
     got = 0;
-    // The bits select between zero and an uploaded constant one.
-    let events = host_events(|| got = bits.decrypt(&module, &sk, &key, &mut scratch.borrow()));
-    assert_eq!((events, got), ((1, 1, 0), word), "decryption of the prepared bits");
+    // Packing reuses the public unit from preparation. Only the decrypted word is downloaded.
+    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(bits.decrypt_tmp_bytes(&module, &key), |work| {
+        let events = host_events(|| got = bits.decrypt(&module, &sk, &key, work));
+        assert_eq!((events, got), ((1, 0, 0), word), "decryption of the prepared bits");
+    });
 }

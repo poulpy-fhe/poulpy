@@ -4,14 +4,15 @@
 //! significant, as in [`GBFVPlaintext`](super::GBFVPlaintext). Each transfer is one call of the
 //! backend's transfer hooks, and each limb of column 0 is read or written as one slice.
 
-use dashu_int::{IBig, UBig};
+use dashu_int::{
+    IBig,
+    ops::{BitTest, RemEuclid},
+};
 use poulpy_core::layouts::{GLWE, LWEInfos};
 use poulpy_hal::{
     AlignedBuf, alloc_aligned,
-    layouts::{Backend, VecZnx, ZnxView, ZnxViewMut},
+    layouts::{Backend, HostDataMut, VecZnx, ZnxView, ZnxViewMut},
 };
-
-use crate::numerics::reduce;
 
 /// The encoded width that holds, in balanced digits of any `base2k >= 2`, every integer below
 /// `2^bits` in absolute value: `bits + 2`. Balanced digits of a width `E` top out below
@@ -59,21 +60,27 @@ pub(crate) fn upload_coeffs_host<BE: Backend<ZnxWord = i64>>(res: &mut GLWE<BE::
 /// Writes `values`, each modulo `2^(base2k * size)`, as column 0 of the host vector `res` in
 /// balanced digits on every limb, leaving its other columns and the coefficients past `values`.
 pub(crate) fn write_coeffs_host(res: &mut VecZnx<&mut [u8], i64>, base2k: usize, values: &[IBig]) {
-    let size: usize = res.size();
-    let modulus: UBig = UBig::ONE << (base2k * size);
-    let radix: i128 = 1i128 << base2k;
-    let mask: UBig = UBig::from(u64::try_from(radix - 1).expect("a balanced digit must fit a word"));
-    // Balanced digits are unique modulo `2^(base2k * size)`: each value is consumed from its
-    // last limb up, carrying into the next.
-    let mut rests: Vec<UBig> = values.iter().map(|value| reduce(value, &modulus)).collect();
-    let mut carries: Vec<i128> = vec![0; values.len()];
-    for limb in (0..size).rev() {
+    write_balanced_column_host(res, base2k, &mut values.to_vec());
+}
+
+/// Writes `values`, one per coefficient, into column 0 of `res` in balanced digits modulo
+/// `2^(base2k * size)`, from the least significant limb, using `values` as workspace.
+pub fn write_balanced_column_host<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, values: &mut [IBig]) {
+    // A wider radix already holds each value in one digit. Bound the temporary
+    // modulus by the inputs even for an arbitrarily large public radix.
+    let base2k = if base2k > 64 {
+        base2k.min(values.iter().map(BitTest::bit_len).max().unwrap_or(0) + 2)
+    } else {
+        base2k
+    };
+    let base: IBig = IBig::ONE << base2k;
+    let half: IBig = IBig::ONE << (base2k - 1);
+    for limb in (0..res.size()).rev() {
         let digits: &mut [i64] = res.at_mut(0, limb);
-        for ((digit, rest), carry) in digits.iter_mut().zip(rests.iter_mut()).zip(carries.iter_mut()) {
-            let low = i128::from(u64::try_from(&*rest & &mask).expect("a digit fits a word")) + *carry;
-            *rest >>= base2k;
-            *carry = i128::from(low >= radix / 2);
-            *digit = (low - *carry * radix) as i64;
+        for (digit, value) in digits.iter_mut().zip(values.iter_mut()) {
+            let low: IBig = IBig::from((&*value + &half).rem_euclid(&base)) - &half;
+            *value = (&*value - &low) >> base2k;
+            *digit = i64::try_from(low).expect("a balanced digit fits a word");
         }
     }
 }

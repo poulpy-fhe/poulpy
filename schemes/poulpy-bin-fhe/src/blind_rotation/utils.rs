@@ -1,25 +1,28 @@
 use crate::oep::BlindRotationDeclare;
 use poulpy_hal::{
-    api::{SvpPPolAlloc, SvpPPolPrepare, VecZnxRotate},
+    api::{ScratchArenaTakeScalarZnx, SvpPPolAlloc, SvpPPolPrepare, VecZnxRotate},
     layouts::{
-        Module, PrepareHint, ScalarZnx, ScalarZnxToBackendMut, ScalarZnxToBackendRef, SvpPPolOwned, SvpPPolToBackendMut,
-        scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref,
+        Module, PrepareHint, ScalarZnxToBackendMut, ScalarZnxToBackendRef, ScratchArena, Standard, SvpPPolOwned,
+        SvpPPolToBackendMut, scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_ref,
     },
 };
 
 /// The prepared monomials `X^0` to `X^(2n - 1)`, rotations of the constant one, the only value the host uploads.
-pub(crate) fn prepare_monomials<B: BlindRotationDeclare>(module: &Module<B>) -> Vec<SvpPPolOwned<B>>
+pub(crate) fn prepare_monomials<B: BlindRotationDeclare>(
+    module: &Module<B>,
+    scratch: &mut ScratchArena<'_, B>,
+) -> Vec<SvpPPolOwned<B>>
 where
     Module<B>: SvpPPolAlloc<B> + SvpPPolPrepare<B> + VecZnxRotate<B>,
 {
     let n: usize = module.n();
-    let mut one: ScalarZnx<B::OwnedBuf, B::ZnxWord> = module.scalar_znx_alloc(n, 1);
+    let (mut one, rest) = scratch.borrow().take_scalar_znx_scratch::<Standard>(n, 1);
     B::copy_host_to_view(
         &mut ScalarZnxToBackendMut::<B>::to_backend_mut(&mut one).data,
         &1i64.to_ne_bytes(),
     );
     let one = ScalarZnxToBackendRef::<B>::to_backend_ref(&one);
-    let mut monomial: ScalarZnx<B::OwnedBuf, B::ZnxWord> = module.scalar_znx_alloc(n, 1);
+    let (mut monomial, _) = rest.take_scalar_znx_scratch::<Standard>(n, 1);
     (0..2 * n)
         .map(|power| {
             {

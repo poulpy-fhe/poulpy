@@ -4,7 +4,7 @@
 //! plaintexts are compared after downloading and decoding their canonical
 //! coefficients, independently of either backend's floating-point decoder.
 
-use crate::Scale;
+use crate::{Scale, SetCKKSInfos};
 use poulpy_core::layouts::GLWEPlaintextInfos;
 use poulpy_core::{
     GLWEFill,
@@ -172,6 +172,24 @@ where
         decoded.to_host::<BE>(),
         digits.into_iter().map(|d| F::from_i64(d).unwrap()).collect::<Vec<_>>()
     );
+
+    if let Ok(scale) = usize::try_from(1u64 << 32) {
+        let mut pt = module.ckks_plaintext_alloc_from_slots::<Rg>(2, 13usize.into(), 26usize.into());
+        let mut meta = pt.meta();
+        meta.scale = Scale::Log(scale);
+        pt.set_meta(meta);
+        let n = pt.n().as_usize();
+        let mut values = vec![F::zero(); n];
+        values[n - 1] = F::one();
+        let input = CKKSEncodingBuffer::from_host::<BE>(&values);
+        BE::copy_host_to_view(
+            GLWEToBackendMut::<BE, Rg>::to_backend_mut(&mut pt).data_mut().data_mut(),
+            &1i64.to_ne_bytes(),
+        );
+        let before = snapshot::<BE, _, Rg>(&pt);
+        assert!(module.ckks_encode_coeffs_into(&mut pt, &input).is_err());
+        assert!(snapshot::<BE, _, Rg>(&pt) == before);
+    }
 
     let mut observations = Vec::new();
     for (k, log_delta) in [(31usize, 20usize), (65, 40), (91, 70)] {
@@ -656,37 +674,40 @@ where
             snapshot::<BR, _, Standard>(&cr) == sr && snapshot::<BT, _, Standard>(&ct) == st,
             "SHIP encoding changed its input"
         );
-        let mut invalid = layout;
-        invalid.glwe_layout.k = (base2k + 1).into();
-        let ir = fixture_ciphertext(module_ref, &invalid, 84);
-        let it = fixture_ciphertext(module_test, &invalid, 84);
-        let before_r = snapshot::<BR, _, Standard>(&ir);
-        let before_t = snapshot::<BT, _, Standard>(&it);
-        assert!(
-            with_scratch::<BR, _>(bytes_r, |s| BR::ckks_ship_coeff_encodings::<F, _>(
-                module_ref,
-                base2k.into(),
-                complex,
-                &ir,
-                &plan,
-                s
-            ))
-            .is_err()
-        );
-        assert!(
-            with_scratch::<BT, _>(bytes_t, |s| BT::ckks_ship_coeff_encodings::<F, _>(
-                module_test,
-                base2k.into(),
-                complex,
-                &it,
-                &plan,
-                s
-            ))
-            .is_err()
-        );
-        assert!(
-            snapshot::<BR, _, Standard>(&ir) == before_r && snapshot::<BT, _, Standard>(&it) == before_t,
-            "failed SHIP encoding changed its input"
-        );
+        for (width, scale) in [(base2k + 1, base2k - 4), (base2k, base2k + 1)] {
+            let mut invalid = layout;
+            invalid.glwe_layout.k = width.into();
+            invalid.meta.scale = Scale::Log(scale);
+            let ir = fixture_ciphertext(module_ref, &invalid, 84);
+            let it = fixture_ciphertext(module_test, &invalid, 84);
+            let before_r = snapshot::<BR, _, Standard>(&ir);
+            let before_t = snapshot::<BT, _, Standard>(&it);
+            assert!(
+                with_scratch::<BR, _>(bytes_r, |s| BR::ckks_ship_coeff_encodings::<F, _>(
+                    module_ref,
+                    base2k.into(),
+                    complex,
+                    &ir,
+                    &plan,
+                    s
+                ))
+                .is_err()
+            );
+            assert!(
+                with_scratch::<BT, _>(bytes_t, |s| BT::ckks_ship_coeff_encodings::<F, _>(
+                    module_test,
+                    base2k.into(),
+                    complex,
+                    &it,
+                    &plan,
+                    s
+                ))
+                .is_err()
+            );
+            assert!(
+                snapshot::<BR, _, Standard>(&ir) == before_r && snapshot::<BT, _, Standard>(&it) == before_t,
+                "failed SHIP encoding changed its input"
+            );
+        }
     }
 }

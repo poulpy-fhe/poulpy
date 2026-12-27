@@ -1,19 +1,20 @@
 pub use crate::api::{FheUintPrepare, FheUintPreparedEncryptSk};
 use std::{borrow::Borrow, marker::PhantomData};
 
-use poulpy_core::layouts::{GGSWPreparedToBackendMut, GLWEAlloc, GLWEPlaintextAlloc, GetAutomorphismKey};
-use poulpy_core::{GLWECopy, GLWEDecrypt, GLWEPack};
+use poulpy_core::layouts::{GGSWPreparedToBackendMut, GetAutomorphismKey};
+use poulpy_core::{GLWEDecrypt, GLWEPack, ScratchArenaTakeGLWE};
 use poulpy_core::{
     api::GGSWPreparedFactory,
     layouts::{
-        Base2K, Dnum, GGSWInfos, GLWEInfos, LWEInfos, ModuleCoreAlloc, Rank, TorusPrecision,
+        Base2K, Dnum, GGSWInfos, GLWEInfos, LWEInfos, Rank, TorusPrecision,
         prepared::{GGSWPrepared, GGSWPreparedBackendMut},
     },
 };
 
 use poulpy_core::layouts::GLWESecretPreparedToBackendRef;
-use poulpy_hal::api::ModuleLogN;
+use poulpy_hal::api::{ModuleLogN, VecZnxAddAssign};
 use poulpy_hal::layouts::{Backend, Data, Module};
+use poulpy_hal::layouts::{HostBytesBackend, Standard, VecZnx, vec_znx_alloc_zeroed};
 
 use poulpy_hal::{layouts::ScratchArena, source::Source};
 
@@ -48,6 +49,7 @@ use poulpy_core::{GLWEBytesOf, GLWEPlaintextBytesOf};
 /// `FheUintPrepared<&[u8], T, BE>` is `Sync`; multiple evaluation threads may
 /// access separate bits concurrently through [`GetGGSWBit`].
 pub struct FheUintPrepared<D: Data, T: UnsignedInteger, B: Backend> {
+    pub(crate) packing_unit: VecZnx<D, i64>,
     pub(crate) bits: Vec<GGSWPrepared<D, B>>,
     pub(crate) _phantom: PhantomData<T>,
 }
@@ -126,6 +128,13 @@ impl<D: Data, T: UnsignedInteger, BE: Backend> BitSize for FheUintPrepared<D, T,
     }
 }
 
+pub(super) fn packing_unit_host(base2k: Base2K) -> VecZnx<poulpy_hal::AlignedBuf, i64> {
+    let limbs = 2usize.div_ceil(base2k.as_usize());
+    let mut unit = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(1, 1, limbs);
+    unit.encode_coeff_i64(base2k.into(), 0, 2, 0, 1);
+    unit
+}
+
 pub trait FheUintPreparedFactory<T: UnsignedInteger, BE: Backend>
 where
     Self: Sized + GGSWPreparedFactory<BE>,
@@ -138,7 +147,11 @@ where
         k_aux: TorusPrecision,
         rank: Rank,
     ) -> FheUintPrepared<BE::OwnedBuf, T, BE> {
+        // The public selector value occupies only coefficient zero of at most two limbs.
+        let unit = packing_unit_host(base2k);
+        let limbs = unit.size();
         FheUintPrepared {
+            packing_unit: VecZnx::from_data(BE::from_host_bytes(&unit.data()[..limbs * size_of::<i64>()]), 1, 1, limbs),
             bits: (0..T::BITS)
                 .map(|_| self.ggsw_prepared_alloc(base2k, dnum, k_digit, k_aux, rank))
                 .collect(),
@@ -190,26 +203,47 @@ impl<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE
 }
 
 impl<T: UnsignedInteger + FromBits, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBuf, T, BE> {
+    /// Workspace for packing the prepared selectors and decrypting the resulting word.
+    pub fn decrypt_tmp_bytes<M, H>(&self, module: &M, keys: &H) -> usize
+    where
+        M: GLWEBytesOf<BE> + GLWEPlaintextBytesOf<BE> + GLWECmux<BE> + GLWEPack<BE> + GLWEDecrypt<BE>,
+        H: GetAutomorphismKey<BE>,
+    {
+        let pack = FheUint::<BE::OwnedBuf, T, i64>::from_fhe_uint_prepared_tmp_bytes(module, self, self, keys);
+        let decrypt = FheUint::<BE::OwnedBuf, T, i64>::word_decrypt_tmp_bytes(module, self);
+        BE::scratch_aligned(module.glwe_bytes_of_from_infos(self))
+            .checked_add(pack.max(decrypt))
+            .expect("prepared decryption scratch size overflow")
+    }
+
     pub fn decrypt<M, S, H>(&self, module: &M, sk: &S, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> T
     where
         M: Borrow<Module<BE>>
-            + GLWEAlloc
-            + GLWEPlaintextAlloc
-            + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
             + ModuleLogN
             + GLWEDecrypt<BE>
             + GLWECmux<BE>
             + GLWEPack<BE>
-            + GLWECopy<BE>
             + GLWEBytesOf<BE>
             + GLWEPlaintextBytesOf<BE>,
+        Module<BE>: VecZnxAddAssign<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
         H: GetAutomorphismKey<BE>,
     {
-        let mut tmp: FheUint<BE::OwnedBuf, T, BE::ZnxWord> = FheUint::alloc_from_infos(module, self);
-        let mut scratch_1 = scratch.borrow();
-        tmp.from_fhe_uint_prepared(module, self, keys, &mut scratch_1);
-        tmp.decrypt(module, sk, &mut scratch_1)
+        assert!(
+            self.n() == sk.n() && self.rank() == sk.rank(),
+            "invalid prepared decryption key layout"
+        );
+        assert!(
+            self.n().as_usize() == module.n() && module.n().is_multiple_of(T::BITS as usize),
+            "invalid packed word degree"
+        );
+        let bytes = self.decrypt_tmp_bytes(module, keys);
+        assert!(scratch.available() >= bytes, "prepared decryption: insufficient scratch");
+        scratch.with_wipe(bytes, |scratch| {
+            let (mut word, mut work) = scratch.borrow().take_glwe_scratch::<_, Standard>(self);
+            FheUint::<BE::OwnedBuf, T, i64>::pack_prepared_into(module, &mut word, self, keys, &mut work);
+            FheUint::<BE::OwnedBuf, T, i64>::decrypt_word(module, &word, sk, &mut work)
+        })
     }
 }
 

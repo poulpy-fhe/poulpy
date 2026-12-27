@@ -11,7 +11,8 @@
 use anyhow::{Context, Result, ensure};
 use poulpy_core::{Distribution, GetDistribution, GetDistributionMut};
 use poulpy_core::{
-    GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, ScratchArenaTakeGLWESecret, TransferInto,
+    GLWEAutomorphismKeyEncryptSk, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, ScratchArenaTakeGLWESecret,
+    ScratchArenaTakeGLWESecretPrepared,
     api::{
         GLWEAutomorphismKeyPreparedFactory, GLWEPlaintextBytesOf, GLWESecretBytesOf, GLWESecretPreparedFactory,
         GLWESwitchingKeyPreparedFactory, GLWETensorKeyPreparedFactory,
@@ -492,9 +493,17 @@ where
     module.scalar_znx_automorphism(p, dst.data_mut(), 0, src.data(), 0);
 }
 
-/// Zeroes the coefficients of a secret before it is dropped.
-fn wipe_secret<BE: Backend>(sk: &mut BackendGLWESecret<BE>) {
-    BE::wipe_view(GLWESecretToBackendMut::<BE>::to_backend_mut(sk).data_mut().data_mut());
+/// The host transfer buffer for the sparse support, including on an aborted upload.
+struct SparseHostSecret(BackendGLWESecret<HostBytesBackend>);
+
+impl Drop for SparseHostSecret {
+    fn drop(&mut self) {
+        HostBytesBackend::wipe_view(
+            GLWESecretToBackendMut::<HostBytesBackend>::to_backend_mut(&mut self.0)
+                .data_mut()
+                .data_mut(),
+        );
+    }
 }
 
 // Generation is word-pinned, not by choice: `generate` stages its key material
@@ -553,8 +562,10 @@ impl<D: Data> ShipKeySet<D, i64> {
             let mux = switching_layout(n, base2k, Rank(2), mask.k.as_usize(), digit);
             bytes = bytes.max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&mux));
         }
+        let prepared = BE::svp_ppol_bytes_of(n.into(), 1, PrepareHint::Reuse);
         MuxSecrets::<BE>::bytes(module, n)?
-            .checked_add(bytes)
+            .checked_add(BE::scratch_aligned(prepared))
+            .and_then(|total| total.checked_add(bytes))
             .context("SHIP key generation scratch size overflow")
     }
 
@@ -639,14 +650,10 @@ impl<D: Data> ShipKeySet<D, i64> {
             slot_layout: SlotLayout::Full,
         };
 
-        let mut sk_dense_prepared = module.glwe_secret_prepared_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) });
-        module.glwe_secret_prepare(&mut sk_dense_prepared, sk_dense);
-        let mut sk_sparse_host = host_module.glwe_secret_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) });
-        let mut sk_sparse = module.glwe_secret_alloc_from_infos(&sk_sparse_host);
-
-        // Every secret copy is wiped after the keys, on every return.
-        let keys = scratch.with_wipe(bytes, |scratch| -> Result<Self> {
-            let (mut mux_secrets, mut work) = MuxSecrets::take(module, host_module, sk_dense, scratch.borrow());
+        scratch.with_wipe(bytes, |scratch| -> Result<Self> {
+            let (mut sk_dense_prepared, work) = scratch.borrow().take_glwe_secret_prepared_scratch(n, Rank(1));
+            module.glwe_secret_prepare(&mut sk_dense_prepared, sk_dense);
+            let (mut mux_secrets, mut work) = MuxSecrets::take(module, host_module, sk_dense, work);
             let scratch = &mut work;
             let mut index_keys = Vec::with_capacity(h);
             for (slot, &(j, s_j)) in spec.support().iter().enumerate() {
@@ -703,11 +710,19 @@ impl<D: Data> ShipKeySet<D, i64> {
 
             // Dense -> sparse encapsulation key at the bottom modulus: the only
             // object encrypted under the sparse secret.
-            spec.fill_glwe_secret(plan, &mut sk_sparse_host)?;
-            sk_sparse_host.transfer_into(&mut sk_sparse);
+            let sk_sparse = &mut mux_secrets.output;
+            {
+                let mut host = SparseHostSecret(host_module.glwe_secret_alloc_from_infos(&GLWESecretLayout { n, rank: Rank(1) }));
+                spec.fill_glwe_secret(plan, &mut host.0)?;
+                BE::copy_host_to_view(
+                    sk_sparse.data_mut().data_mut(),
+                    &host.0.data().data[..BE::scalar_znx_bytes_of(n.into(), 1)],
+                );
+                *sk_sparse.dist_mut() = *host.0.dist();
+            }
             let d2s_infos = switching_layout(n, base2k, Rank(1), b2k, b2k);
             let mut dense_to_sparse = module.glwe_switching_key_alloc_from_infos(&d2s_infos);
-            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, sk_dense, &sk_sparse, source_xe, source_xa, scratch);
+            module.glwe_switching_key_encrypt_sk(&mut dense_to_sparse, sk_dense, sk_sparse, source_xe, source_xa, scratch);
 
             let tsk_infos = layout.tensor_key;
             let mut tensor_key = module.glwe_tensor_key_alloc_from_infos(&tsk_infos);
@@ -726,12 +741,7 @@ impl<D: Data> ShipKeySet<D, i64> {
                 tensor_key,
                 conjugation_key,
             )
-        });
-        wipe_secret::<HostBytesBackend>(&mut sk_sparse_host);
-        wipe_secret::<BE>(&mut sk_sparse);
-        // The prepared secret's buffer is opaque: preparing a wiped secret overwrites it.
-        module.glwe_secret_prepare(&mut sk_dense_prepared, &sk_sparse);
-        keys
+        })
     }
 }
 

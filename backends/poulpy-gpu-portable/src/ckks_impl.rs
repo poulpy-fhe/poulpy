@@ -10,19 +10,21 @@
 use poulpy_ckks::{
     CKKSCtBounds, CKKSError, CKKSInfos, CKKSModuleInfos, CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, CKKSResult,
     GLWEPlaintextInfos, GLWEPlaintextMeta, SetCKKSInfos, SetGLWEPlaintextInfos, SlotLayout,
-    api::{CKKSEncodingOps, CKKSEncodingScalar, CKKSPaCoScalar, CKKSShipScalar},
-    encoding::{ckks_paco_coeff_encodings_host, ckks_ship_coeff_encodings_host},
-    layouts::{
-        CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef,
-        CKKSEncodingBufferInfos, CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, PaCoContext, PaCoPlan, ShipCoeffEncodings,
-        ShipPlan, ckks_plaintext_one,
+    api::{CKKSEncodingScalar, CKKSPaCoScalar, CKKSShipScalar},
+    encoding::{
+        ckks_paco_coeff_encodings_host, ckks_ship_coeff_encodings_host, paco_coeff_encodings_staged_tmp_bytes,
+        ship_coeff_encodings_staged_tmp_bytes, with_paco_coefficients, with_ship_coefficients,
     },
-    oep::{CKKSEncodingImpl, decode_slot_coefficients, validate_paco_input, validate_slots, with_encoding_plans},
+    layouts::{
+        CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferInfos,
+        CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, PaCoContext, ShipCoeffEncodings, ShipPlan, ckks_plaintext_one,
+    },
+    oep::{CKKSEncodingImpl, decode_slot_coefficients, validate_slots, with_encoding_plans},
     reference::encoding::{CKKSSlotEmbedding, ckks_dequantize_coeffs_into_reference, ckks_quantize_coeffs_into_reference},
     shaping::ShapingProfile,
 };
 use poulpy_core::{
-    ComponentNoise, GLWEBytesOf, GLWECopy, GLWENormalize, ScratchArenaTakeGLWE,
+    ComponentNoise,
     layouts::{
         Base2K, Degree, GLWE, GLWEAlloc, GLWEBackendMut, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEToBackendMut,
         GLWEToBackendRef, IntPolyInfos, LWEInfos, Rank, SetK, TorusPrecision,
@@ -37,8 +39,7 @@ use std::{
 
 use poulpy_hal::{
     AlignedBuf,
-    api::ModuleN,
-    layouts::{HostBytesBackend, Module, ModulePlanCache, Ring, ScratchArena, Standard},
+    layouts::{HostBytesBackend, Module, ModulePlanCache, Ring, ScratchArena, Standard, VecZnxShape},
 };
 
 use crate::{
@@ -55,6 +56,10 @@ use crate::{
 
 /// Largest precision the device decodes, that of the 128-bit integers of the host codec.
 const MAX_DEVICE_BITS: usize = 127;
+
+// Even the least positive binary128 value times 2^16622 is outside signed i128.
+// Above this bound the portable codec decides zero and range errors without narrowing the scale.
+const MAX_QUANTIZE_SCALE: usize = 16494 + 127;
 
 type OneKey = (usize, SlotLayout, usize);
 
@@ -115,7 +120,6 @@ fn host_like<RT: GpuRuntime, R: Ring, D: Data>(
     data: &GLWE<D, i64, R>,
 ) -> GLWE<AlignedBuf, i64, R> {
     let shape = data.data().shape();
-    assert!(shape.is_dense(), "CKKS encoding is staged from dense plaintext storage");
     let base2k = LWEInfos::base2k(data);
     module.glwe_host_alloc_from_infos(&GLWELayout {
         n: Degree(shape.n() as u32),
@@ -123,6 +127,30 @@ fn host_like<RT: GpuRuntime, R: Ring, D: Data>(
         k: TorusPrecision(shape.size() as u32 * base2k.as_u32()),
         rank: Rank(shape.cols() as u32 - 1),
     })
+}
+
+/// Visits the visible bytes of the device view and their positions in dense host storage.
+fn storage_ranges(shape: VecZnxShape, limbs: usize, mut visit: impl FnMut(usize, std::ops::Range<usize>)) {
+    let row = shape.n() * size_of::<i64>();
+    if shape.is_dense() {
+        visit(0, 0..limbs * shape.cols() * row);
+    } else {
+        for limb in 0..limbs {
+            for col in 0..shape.cols() {
+                let start = (limb * shape.cols() + col) * row;
+                visit(shape.scalar_offset(col, limb) * size_of::<i64>(), start..start + row);
+            }
+        }
+    }
+}
+
+fn download_limbs<BE: Backend<ZnxWord = i64>, R: Ring>(src: &GLWEBackendRef<'_, BE, R>, dst: &mut GLWE<AlignedBuf, i64, R>) {
+    storage_ranges(src.data().shape(), dst.data().size(), |offset, range| {
+        BE::copy_view_to_host(
+            &BE::region_ref(src.data().data(), offset, range.len()),
+            &mut dst.data_mut().data_mut()[range],
+        );
+    });
 }
 
 macro_rules! impl_staged {
@@ -223,10 +251,13 @@ where
         .map_err(CKKSError::from)?;
     let Staged { pt, host } = staged;
     let mut device = GLWEToBackendMut::<NTT4x30Gpu<RT>, R>::to_backend_mut(pt);
-    // Host storage is padded; the device view has the exact length.
-    let storage = device.data_mut().data_mut();
-    let bytes = storage.len();
-    storage.write_prefix(&host.data().data()[..bytes]);
+    storage_ranges(device.data().shape(), host.data().size(), |offset, range| {
+        device
+            .data_mut()
+            .data_mut()
+            .region_mut(offset, range.len())
+            .write_prefix(&host.data().data()[range]);
+    });
     Ok(())
 }
 
@@ -245,6 +276,7 @@ where
     let served = pt.rank().as_usize() == 0
         && count == pt.n().as_usize()
         && precision > 0
+        && log_delta <= MAX_QUANTIZE_SCALE
         && (2..=62).contains(&base2k)
         && k > 0
         && k.div_ceil(base2k) <= size;
@@ -443,8 +475,7 @@ where
         let host = {
             let device = GLWEToBackendRef::<Self, R>::to_backend_ref(pt);
             let mut host = host_like(module, &device);
-            let storage = device.data().data();
-            storage.read_prefix(&mut host.data_mut().data_mut()[..storage.len()]);
+            download_limbs::<Self, R>(&device, &mut host);
             host
         };
         let mut host_coeffs = AlignedBuf::from(vec![0u8; bytes]);
@@ -468,7 +499,7 @@ where
         // This bound lets ordinary decodes queue the FFT without reading a verdict.
         let integer_exp = if pt.log_delta() + pt.log_budget() <= 63 { 63 } else { 127 };
         if let Some(format) = format_of::<F>()
-            && integer_exp - pt.log_delta() as i32 <= transform_max_exponent(m, format)
+            && integer_exp - pt.log_delta() as i128 <= i128::from(transform_max_exponent(m, format))
         {
             return with_encoding_plans::<Self, F, R, _>(module, |plans| {
                 coeffs_to_slots::<RT, R, F>(&plans.device, &mut slots.to_backend_mut().data, m, format);
@@ -520,89 +551,28 @@ where
     }
 }
 
-/// A copy of the ciphertext `ct`, whose public coefficients the PaCo and SHIP coefficient encodings read.
-macro_rules! copied_ciphertext {
-    ($module:ident, $ct:ident, $scratch:ident, $stage:ident) => {{
-        let mut owned = $module.ckks_ciphertext_alloc_from_infos($ct);
-        $module.$stage(&mut owned, $ct, $scratch);
-        owned.set_meta_checked($ct.meta())?;
-        owned
-    }};
+/// Downloads the active limbs of a coefficient view, including a strided scratch view.
+fn coefficients_host<BE: Backend<ZnxWord = i64>>(module: &Module<BE>, ct: &GLWEBackendRef<'_, BE>) -> GLWE<AlignedBuf, i64> {
+    let mut host = module.glwe_host_alloc_from_infos(&ct.glwe_layout());
+    download_limbs::<BE, Standard>(ct, &mut host);
+    host
 }
 
-/// The PaCo coefficient encoding: `device`, that of [`ckks_phase`]. The scheme's host routine encodes a host copy of
-/// the ciphertext when `device` does not serve the layout.
-fn paco_coeff_encodings<BE, F, Src>(
-    module: &Module<BE>,
-    ct: &Src,
-    plan: &PaCoPlan,
-    base2k: Base2K,
-    scratch: &mut ScratchArena<'_, BE>,
-    device: impl FnOnce(&GLWEBackendRef<'_, BE>, &mut ScratchArena<'_, BE>) -> CKKSResult<Option<[CKKSPlaintextOwned<BE>; 4]>>,
-) -> CKKSResult<[CKKSPlaintextOwned<BE>; 4]>
-where
-    BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F>,
-    Module<BE>: CKKSCiphertextAlloc<BE> + CKKSEncodingOps<BE, F> + GLWECopy<BE> + GLWENormalize<BE>,
-    F: CKKSPaCoScalar,
-    Src: GLWEToBackendRef<BE> + CKKSCtBounds,
-{
-    let layout = ct.glwe_layout();
-    let (mut copy, mut work) = scratch.borrow().take_glwe_scratch::<_, Standard>(&layout);
-    if ct.is_canonical() {
-        if let Some(encoded) = device(&ct.to_backend_ref(), &mut work)? {
-            return Ok(encoded);
-        }
-        module.glwe_copy(&mut copy, ct, &mut work);
-    } else {
-        module.glwe_normalize(&mut copy, ct, &mut work);
-        if let Some(encoded) = device(&copy.to_backend_ref(), &mut work)? {
-            return Ok(encoded);
-        }
-    }
-    let mut host = module.glwe_host_alloc_from_infos(&layout);
-    let bytes = module.glwe_bytes_of_from_infos(&layout);
-    BE::copy_view_to_host(copy.to_backend_ref().data().data(), &mut host.data_mut().data_mut()[..bytes]);
-    ckks_paco_coeff_encodings_host::<BE, _, F>(module, base2k, &host, plan).map_err(CKKSError::from)
+/// The FFT runs beside any normalized input retained by the scheme.
+fn coefficient_workspace<BE: Backend>(fft: usize, staging: usize) -> CKKSResult<usize> {
+    BE::scratch_aligned(fft)
+        .checked_add(staging)
+        .ok_or_else(|| anyhow::anyhow!("coefficient encoding scratch size overflow").into())
 }
 
-/// The SHIP coefficient encoding, as [`paco_coeff_encodings`].
-#[allow(clippy::too_many_arguments)]
-fn ship_coeff_encodings<BE, F, Src>(
-    module: &Module<BE>,
-    ct: &Src,
-    plan: &ShipPlan,
-    base2k: Base2K,
-    complex: bool,
-    scratch: &mut ScratchArena<'_, BE>,
-    device: impl Fn(&GLWEBackendRef<'_, BE>, &mut ScratchArena<'_, BE>) -> CKKSResult<Option<ShipCoeffEncodings<BE::OwnedBuf, i64>>>,
-) -> CKKSResult<ShipCoeffEncodings<BE::OwnedBuf, i64>>
-where
-    BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F>,
-    Module<BE>: ModuleN + CKKSCiphertextAlloc<BE> + CKKSEncodingOps<BE, F> + GLWECopy<BE>,
-    F: CKKSShipScalar,
-    Src: GLWEToBackendRef<BE> + CKKSCtBounds,
-{
-    if plan.n() > module.n() {
-        return Err(CKKSError::from(anyhow::anyhow!(
-            "SHIP plan degree {} exceeds the module degree {}",
-            plan.n(),
-            module.n()
-        )));
-    }
-    if ct.is_canonical()
-        && let Some(encoded) = device(&ct.to_backend_ref(), scratch)?
-    {
-        return Ok(encoded);
-    }
-    // The copy rounds in the limbs past the width of a lazy ciphertext.
-    let copy = copied_ciphertext!(module, ct, scratch, glwe_copy);
-    if !ct.is_canonical()
-        && let Some(encoded) = device(&GLWEToBackendRef::<BE, Standard>::to_backend_ref(&copy), scratch)?
-    {
-        return Ok(encoded);
-    }
-    ckks_ship_coeff_encodings_host::<BE, _, F>(module, base2k, complex, &copy.to_host_owned::<BE>(), plan)
-        .map_err(CKKSError::from)
+fn split_coefficient_workspace<'a, BE: Backend>(
+    scratch: &'a mut ScratchArena<'_, BE>,
+    fft: usize,
+) -> (ScratchArena<'a, BE>, ScratchArena<'a, BE>) {
+    // Every valid input needs staging space. Leave it empty on a short arena
+    // so the scheme still diagnoses invalid operands before insufficient scratch.
+    let bytes = BE::scratch_aligned(fft).min(scratch.available());
+    scratch.borrow().split_at(bytes)
 }
 
 /// The families of both rings, registered through the upstream macros, which
@@ -662,10 +632,10 @@ macro_rules! impl_ckks_standard {
                 $be: CKKSEncodingImpl<F>,
                 A: ::poulpy_core::layouts::GLWEInfos,
             {
-                let copy = <$be>::scratch_aligned(module.glwe_bytes_of_from_infos(input));
-                let fft = ckks_phase::paco_workspace_bytes::<F>(context.plan())?;
-                copy.checked_add(fft.max(GLWENormalize::<$be>::glwe_normalize_tmp_bytes(module)))
-                    .ok_or_else(|| anyhow::anyhow!("PaCo coefficient encoding scratch size overflow").into())
+                coefficient_workspace::<$be>(
+                    ckks_phase::paco_workspace_bytes::<F>(context.plan())?,
+                    paco_coeff_encodings_staged_tmp_bytes(module, input),
+                )
             }
 
             fn ckks_paco_coeff_encodings<F, Src>(
@@ -680,21 +650,27 @@ macro_rules! impl_ckks_standard {
                 Src: GLWEToBackendRef<$be> + CKKSCtBounds,
             {
                 let (plan, base2k) = (context.plan(), context.base2k());
-                validate_paco_input("ckks_paco_coeff_encodings", module, plan, ct)?;
-                let bytes = Self::ckks_paco_coeff_encodings_tmp_bytes::<F, _>(module, context, ct)?;
-                if scratch.available() < bytes {
-                    return Err(anyhow::anyhow!("PaCo coefficient encoding: scratch below its query").into());
-                }
-                paco_coeff_encodings::<$be, F, Src>(module, ct, plan, base2k, scratch, |ct, work| {
-                    ckks_phase::paco_coeff_encodings(module, format_of::<F>(), base2k, ct, plan, work)
+                let fft = ckks_phase::paco_workspace_bytes::<F>(plan)?;
+                let (mut work, mut staging) = split_coefficient_workspace(scratch, fft);
+                with_paco_coefficients(module, base2k, ct, plan, &mut staging, |ct| {
+                    if let Some(result) = ckks_phase::paco_coeff_encodings(module, format_of::<F>(), base2k, ct, plan, &mut work)?
+                    {
+                        return Ok(result);
+                    }
+                    Ok(ckks_paco_coeff_encodings_host::<$be, _, F>(
+                        module,
+                        base2k,
+                        &coefficients_host(module, ct),
+                        plan,
+                    )?)
                 })
             }
         }
 
         unsafe impl ::poulpy_ckks::oep::CKKSShipCoeffEncodingImpl for $be {
             fn ckks_ship_coeff_encodings_tmp_bytes<F>(
-                _module: &Module<$be>,
-                _base2k: Base2K,
+                module: &Module<$be>,
+                base2k: Base2K,
                 _complex: bool,
                 plan: &ShipPlan,
             ) -> CKKSResult<usize>
@@ -702,7 +678,10 @@ macro_rules! impl_ckks_standard {
                 F: CKKSShipScalar,
                 $be: CKKSEncodingImpl<F>,
             {
-                ckks_phase::ship_workspace_bytes::<F>(plan)
+                coefficient_workspace::<$be>(
+                    ckks_phase::ship_workspace_bytes::<F>(plan)?,
+                    ship_coeff_encodings_staged_tmp_bytes(module, base2k, plan),
+                )
             }
 
             fn ckks_ship_coeff_encodings<F, Src>(
@@ -718,14 +697,21 @@ macro_rules! impl_ckks_standard {
                 $be: CKKSEncodingImpl<F>,
                 Src: GLWEToBackendRef<$be> + CKKSCtBounds,
             {
-                let bytes = ckks_phase::ship_workspace_bytes::<F>(plan)?;
-                if scratch.available() < bytes {
-                    return Err(CKKSError::from(anyhow::anyhow!(
-                        "insufficient SHIP coefficient encoding scratch"
-                    )));
-                }
-                ship_coeff_encodings::<$be, F, Src>(module, ct, plan, base2k, complex, scratch, |ct, scratch| {
-                    ckks_phase::ship_coeff_encodings(module, format_of::<F>(), base2k, complex, ct, plan, scratch)
+                let fft = ckks_phase::ship_workspace_bytes::<F>(plan)?;
+                let (mut work, mut staging) = split_coefficient_workspace(scratch, fft);
+                with_ship_coefficients(module, base2k, ct, plan, &mut staging, |ct| {
+                    if let Some(result) =
+                        ckks_phase::ship_coeff_encodings(module, format_of::<F>(), base2k, complex, ct, plan, &mut work)?
+                    {
+                        return Ok(result);
+                    }
+                    Ok(ckks_ship_coeff_encodings_host::<$be, _, F>(
+                        module,
+                        base2k,
+                        complex,
+                        &coefficients_host(module, ct),
+                        plan,
+                    )?)
                 })
             }
         }

@@ -212,16 +212,16 @@
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
-- `FheUint::encrypt_sk`, `FheUint::decrypt`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` run on a backend without host-accessible storage. Encrypting a word uploads one plaintext, and decrypting it reads one back into wiped host staging.
+- `FheUint::encrypt_sk`, `FheUint::decrypt`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` run on a backend without host-accessible storage. Encrypting a word uploads one plaintext, and decrypting it reads one back into wiped host staging. Prepared words retain their public packing unit. Use `FheUintPrepared::decrypt_tmp_bytes` to size the arena for packing and decryption.
 - **Breaking:** The preparation of a block-binary blind-rotation key uploads one polynomial and rotates it into the monomials, where it uploaded each monomial. Callers of `BlindRotationKeyPreparedFactoryReference` need `Module<BE>: VecZnxRotate<BE>`.
 
 ### `poulpy-gpu-portable`
 
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
   The standalone slot transforms check the input range and use the portable path when a butterfly can overflow.
-- GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`, and return the bytes of the CPU backends. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero. Both GBFV transforms and CKKS coefficient decoding support 64-bit limbs.
+- GBFV transforms run on the device for plaintext moduli below `2^256`. Encoding with a radix wider than 64 bits and a modulus wider than 63 bits checks balanced digits through the portable host conversion. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero. Both GBFV transforms and CKKS coefficient decoding support 64-bit limbs.
 - The PaCo and SHIP coefficient encodings of `f64` and `Quad` run on the device for bounded slots and return the bytes of the CPU backends.
-  The SHIP scratch query includes its phase table and transform batch, and the PaCo query includes its block and slot transforms.
+  The SHIP and PaCo scratch queries include the normalized input alongside their transform workspace.
 - **Fix:** the host copy of an upload is erased when CubeCL drops it, so that of a secret no longer stays in released memory. The staging memory of CubeCL and of the driver is not erased.
 - **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
 - `enable-metal` selects the `wgpu-msl` feature of CubeCL, which its `metal` feature no longer covers. The backend type is still `NTT4x30Wgpu`.

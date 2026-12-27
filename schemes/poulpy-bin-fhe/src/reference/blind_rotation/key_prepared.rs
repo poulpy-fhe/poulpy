@@ -20,7 +20,12 @@ where
     BE: Backend<ZnxWord = i64>,
     Module<BE>: GGSWPreparedFactory<BE> + SvpPPolAlloc<BE> + SvpPPolPrepare<BE> + VecZnxRotate<BE>,
 {
-    module.ggsw_prepare_tmp_bytes(infos)
+    let scalar = BE::scalar_znx_bytes_of(infos.n_glwe().into(), 1);
+    module.ggsw_prepare_tmp_bytes(infos).max(
+        BE::scratch_aligned(scalar)
+            .checked_add(scalar)
+            .expect("monomial scratch size overflow"),
+    )
 }
 
 /// Independently callable canonical implementation of
@@ -60,7 +65,7 @@ pub fn blind_rotation_key_prepare_reference<BE>(
     res.x_pow_a = None;
 
     if let Distribution::BinaryBlock(_) = other.dist {
-        res.x_pow_a = Some(prepare_monomials(module));
+        res.x_pow_a = Some(prepare_monomials(module, scratch));
     }
 }
 

@@ -37,7 +37,7 @@ where
         for log_n in 0..=encoder_ref.log_n() {
             let n: usize = 1 << log_n;
             let values: Vec<UBig> = Host::reduced(&Host::pseudo_random(n, log_n as u64, q.bit_len()), &q);
-            for base2k in BASE2K.into_iter().chain([64]) {
+            for base2k in BASE2K.into_iter().chain([64]).chain((q.bit_len() <= 63).then_some(65)) {
                 let mut pt_ref: GBFVPlaintextOwned<BR> = module_ref.plaintext(&encoder_ref, n, base2k);
                 let mut pt_test: GBFVPlaintextOwned<BT> = module_test.plaintext(&encoder_test, n, base2k);
                 HostPlaintext::upload::<BR>(&mut pt_ref, &Host::pseudo_random(n, 0x11, 8));

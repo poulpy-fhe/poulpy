@@ -6,14 +6,17 @@
 //! radix `2^(64 L)` where a table says so.
 
 use cubecl::prelude::*;
-use dashu_int::UBig;
+use dashu_int::{IBig, UBig, ops::BitTest};
 use poulpy_cpu_portable::kernels::zq::{ZqINTTTable, ZqNTTTable};
-use poulpy_gbfv::layouts::GBFVResidues;
-use poulpy_hal::GALOIS_GENERATOR_ROTATION;
+use poulpy_gbfv::layouts::{GBFVResidues, write_balanced_column_host};
+use poulpy_hal::{
+    GALOIS_GENERATOR_ROTATION,
+    layouts::{HostBytesBackend, Standard, ZnxView, vec_znx_alloc_zeroed},
+};
 
 use crate::{
     hal_impl::assert_holds,
-    runtime::{Binding, GpuBuf, GpuRuntime, Label, launch},
+    runtime::{Binding, GpuBuf, GpuRuntime, Label, launch, read_at, write_at},
     znx::Column,
 };
 
@@ -299,12 +302,27 @@ fn read_kernel(
     q_base: u32,
     inv: u32,
     #[comptime] w: usize,
+    #[comptime] wide_radix: bool,
 ) {
     let i = ABSOLUTE_POS as u32;
     if i < n {
         let q = load(table, q_base, 0u32, w);
         let one = load(table, q_base, 1u32, w);
-        let radix = load(table, q_base, 1u32 + base2k, w);
+        let radix = if comptime!(wide_radix) {
+            let mut r = load(table, q_base, 1u32, w);
+            let mut factor = load(table, q_base, 2u32, w);
+            let mut exponent = base2k;
+            while exponent != 0u32 {
+                if exponent & 1u32 != 0u32 {
+                    r = mont_mul(&r, &factor, &q, inv, w);
+                }
+                exponent >>= 1u32;
+                factor = mont_mul(&factor, &factor, &q, inv, w);
+            }
+            r
+        } else {
+            load(table, q_base, 1u32 + base2k, w)
+        };
         let mut value = Array::<u32>::new(w);
         let mut digit = Array::<u32>::new(w);
         #[unroll]
@@ -340,6 +358,7 @@ pub struct GBFVDevicePlans<RT: GpuRuntime> {
     /// First residue of each degree.
     degrees: Vec<usize>,
     limbs: usize,
+    modulus_bits: usize,
     /// `-q^(-1) mod 2^32`.
     inv: u32,
 }
@@ -388,6 +407,7 @@ impl<RT: GpuRuntime> GBFVDevicePlans<RT> {
             table: GpuBuf::from_host(bytemuck::cast_slice(&table)),
             degrees,
             limbs,
+            modulus_bits: q.bit_len(),
             inv: inv as u32,
         }
     }
@@ -403,7 +423,7 @@ impl<RT: GpuRuntime> GBFVDevicePlans<RT> {
             n.is_power_of_two() && (n.ilog2() as usize) < self.degrees.len(),
             "gbfv encoding: degree outside the plans"
         );
-        assert!((1..POWERS).contains(&base2k), "gbfv encoding: radix outside the plans");
+        assert!(base2k > 0, "gbfv encoding: radix must be positive");
         for view in views {
             assert_holds::<u64>(view, n * self.limbs);
             assert_holds::<u32>(view, n * self.limbs * 2);
@@ -450,6 +470,24 @@ impl<RT: GpuRuntime> GBFVDevicePlans<RT> {
         let log_n = self.check(res.n, base2k, [a, work]);
         self.permute(work, a, log_n, false);
         self.transform(work, log_n, true);
+        // A wide balanced digit may or may not fit i64. Use the same checked
+        // conversion as the portable codec before touching the destination.
+        let base2k = if self.modulus_bits <= 63 { base2k.min(64) } else { base2k };
+        if base2k >= POWERS {
+            let mut words = vec![0u64; res.n * self.limbs];
+            read_at::<RT>(work, work.offset, bytemuck::cast_slice_mut(&mut words));
+            let mut values: Vec<IBig> = words
+                .chunks_exact(self.limbs)
+                .map(|w| IBig::from(UBig::from_words(w)))
+                .collect();
+            let mut digits = vec_znx_alloc_zeroed::<HostBytesBackend, Standard>(res.n, 1, res.size);
+            write_balanced_column_host(&mut digits, base2k, &mut values);
+            for limb in 0..res.size {
+                let at = res.base as usize + limb * res.stride as usize;
+                write_at::<RT>(&res.binding, at * size_of::<i64>(), bytemuck::cast_slice(digits.at(0, limb)));
+            }
+            return;
+        }
         launch!(
             RT, Label::GbfvWrite, self.bytes(res.n) + 8 * res.n * res.size, write_kernel, (res.n, RT::GROUP, RT::GROUP);
             [res.binding => u64, *work => u64];
@@ -469,7 +507,7 @@ impl<RT: GpuRuntime> GBFVDevicePlans<RT> {
                 a.n as u32, work.base::<u32>(), a.base, a.stride, a.size as u32, base2k as u32, table.base::<u32>(),
                 self.inv,
             ];
-            [2 * self.limbs]
+            [2 * self.limbs, base2k >= POWERS]
         );
         self.transform(work, log_n, false);
         self.permute(res, work, log_n, true);
