@@ -47,6 +47,20 @@ pub(crate) struct Bound {
 }
 
 impl Binding {
+    /// A byte subrange of this view, with the same allocation binding.
+    #[cfg(feature = "enable-ckks")]
+    pub(crate) fn region(&self, offset: usize, len: usize) -> Self {
+        assert!(
+            offset <= self.len && len <= self.len - offset,
+            "device binding region out of bounds"
+        );
+        Self {
+            offset: self.offset + offset,
+            len,
+            ..self.clone()
+        }
+    }
+
     /// The allocation as a slice of `T`.
     pub(crate) fn arg<T>(&self) -> BufferArg {
         // SAFETY: the handle spans `reserved` bytes, a whole number of `T`.

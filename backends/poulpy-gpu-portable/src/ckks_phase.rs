@@ -521,6 +521,7 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
                     .region(t * n * format.bytes(), n * format.bytes())
                     .binding()
                     .expect("PaCo slot storage"),
+                None,
                 &quantization,
                 format,
             );
@@ -614,6 +615,7 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
                         .region(index * n * format.bytes(), n * format.bytes())
                         .binding()
                         .expect("slot storage"),
+                    None,
                     &quantization,
                     format,
                 );

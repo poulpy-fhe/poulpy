@@ -22,8 +22,7 @@ use crate::{
     ckks_round::{check_shaping, preimage, product, shaping_table},
     float::{Format, Soft, add, load, load_mut, mul, mul_add, negate_if, power_of_two, store},
     hal_impl::assert_holds,
-    module::GpuHandle,
-    runtime::{Binding, GpuBuf, GpuRef, GpuRuntime, Label, access, launch},
+    runtime::{Binding, GpuRef, GpuRuntime, Label, access, launch, read_at, wipe_binding},
     znx::{Column, Columns, center, shift_right},
 };
 
@@ -114,6 +113,7 @@ fn check_kernel<W: Int>(
     count: u32,
     base: u32,
     shift: i32,
+    flag_base: u32,
     positive_low: u64,
     positive_high: u64,
     negative_low: u64,
@@ -127,7 +127,7 @@ fn check_kernel<W: Int>(
         let most_low = select(x.sign == 0u32, positive_low, negative_low);
         let most_high = select(x.sign == 0u32, positive_high, negative_high);
         if x.exp + shift > 127i32 || high > most_high || (high == most_high && low > most_low) {
-            flag[0].fetch_or(1u32);
+            flag[flag_base as usize].fetch_or(1u32);
         }
     }
 }
@@ -140,6 +140,7 @@ fn gather_kernel<W: Int>(
     src: &[W],
     log_m: u32,
     src_base: u32,
+    dst_base: u32,
     generator: u32,
     #[comptime] real: bool,
     #[comptime] words: u32,
@@ -150,11 +151,11 @@ fn gather_kernel<W: Int>(
         let at = slot_position(i, log_m, generator);
         #[unroll]
         for word in 0..words {
-            dst[(words * at + word) as usize] = src[(src_base + words * i + word) as usize];
+            dst[(dst_base + words * at + word) as usize] = src[(src_base + words * i + word) as usize];
             if comptime!(real) {
-                dst[(words * (m + at) + word) as usize] = W::from_int(0);
+                dst[(dst_base + words * (m + at) + word) as usize] = W::from_int(0);
             } else {
-                dst[(words * (m + at) + word) as usize] = src[(src_base + words * (m + i) + word) as usize];
+                dst[(dst_base + words * (m + at) + word) as usize] = src[(src_base + words * (m + i) + word) as usize];
             }
         }
     }
@@ -217,11 +218,11 @@ fn inverse_stage_kernel<W: Int>(
 
 /// Moves `count` words, the source left zeroed.
 #[cube(launch_unchecked)]
-fn move_kernel<W: Int>(dst: &mut [W], src: &mut [W], count: u32, dst_base: u32) {
+fn move_kernel<W: Int>(dst: &mut [W], src: &mut [W], count: u32, dst_base: u32, src_base: u32) {
     let i = ABSOLUTE_POS as u32;
     if i < count {
-        dst[(dst_base + i) as usize] = src[i as usize];
-        src[i as usize] = W::from_int(0);
+        dst[(dst_base + i) as usize] = src[(src_base + i) as usize];
+        src[(src_base + i) as usize] = W::from_int(0);
     }
 }
 
@@ -385,15 +386,22 @@ pub(crate) fn transform_max_exponent(m: usize, format: Format) -> i32 {
 }
 
 /// The verdict of the checks of one encoding.
-pub(crate) struct Verdict<RT: GpuRuntime>(GpuBuf<RT>);
+pub(crate) struct Verdict<RT: GpuRuntime>(Binding, std::marker::PhantomData<RT>);
+
+impl<RT: GpuRuntime> Drop for Verdict<RT> {
+    fn drop(&mut self) {
+        wipe_binding::<RT>(&self.0);
+    }
+}
 
 impl<RT: GpuRuntime> Verdict<RT> {
-    pub(crate) fn new() -> Self {
-        Self(GpuBuf::zeroed(size_of::<u32>()))
+    pub(crate) fn new(flag: Binding) -> Self {
+        wipe_binding::<RT>(&flag);
+        Self(flag, std::marker::PhantomData)
     }
 
     fn check(&self, src: &Binding, count: usize, shift: i32, bounds: (u128, u128), format: Format) {
-        let flag = self.0.view().binding().expect("verdict storage");
+        let flag = &self.0;
         let (positive, negative) = bounds;
         macro_rules! run {
             ($word:ty) => {{
@@ -401,9 +409,9 @@ impl<RT: GpuRuntime> Verdict<RT> {
                 launch!(
                     RT, Label::CkksEncodeCheck, count * format.bytes(), check_kernel::<$word>,
                     (count, RT::GROUP, RT::GROUP);
-                    [flag => u32, *src => $word];
+                    [*flag => u32, *src => $word];
                     [
-                        count as u32, src.base::<$word>(), shift, positive as u64, (positive >> 64) as u64, negative as u64,
+                        count as u32, src.base::<$word>(), shift, flag.base::<u32>(), positive as u64, (positive >> 64) as u64, negative as u64,
                         (negative >> 64) as u64
                     ];
                     [format]
@@ -429,7 +437,7 @@ impl<RT: GpuRuntime> Verdict<RT> {
     /// Whether every value passed. Waits for the checks.
     pub(crate) fn holds(&self) -> bool {
         let mut flag = [0; size_of::<u32>()];
-        self.0.view().read_prefix(&mut flag);
+        read_at::<RT>(&self.0, self.0.offset, &mut flag);
         u32::from_ne_bytes(flag) == 0
     }
 }
@@ -438,6 +446,7 @@ impl<RT: GpuRuntime> Verdict<RT> {
 pub(crate) fn quantize<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     limbs: &Limbs,
+    shaping: Option<&Binding>,
     coeffs: &Binding,
     quantization: &Quantization<R>,
     format: Format,
@@ -470,9 +479,10 @@ pub(crate) fn quantize<RT: GpuRuntime, R: Ring>(
             };
             check_shaping(n, profile, *lambda);
             let table = shaping_table(module, profile);
-            GpuHandle::<RT>::with_device_temp(2 * n * 8, |temp| {
+            {
+                let temp = shaping.expect("shaped quantization needs its workspace");
                 let part = |index: usize| {
-                    let binding = temp.region(index * n * 8, n * 8).binding().expect("shaping temporary storage");
+                    let binding = temp.region(index * n * 8, n * 8);
                     let first = Column {
                         base: binding.base::<u64>(),
                         binding,
@@ -502,8 +512,8 @@ pub(crate) fn quantize<RT: GpuRuntime, R: Ring>(
                     ];
                     [conjugate_invariant::<R>(), format]
                 );
-                temp.wipe();
-            })
+                wipe_binding::<RT>(temp);
+            }
         }};
     }
     if format == Format::F32 { run!(u32) } else { run!(u64) }
@@ -547,6 +557,7 @@ pub(crate) fn inverse_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
 pub(crate) fn slots_to_coeffs<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     twiddles: &Twiddles<RT>,
     values: &GpuRef<'_, RT>,
+    data: &Binding,
     m: usize,
     format: Format,
     accept: impl FnOnce(&Binding) -> bool,
@@ -560,29 +571,29 @@ pub(crate) fn slots_to_coeffs<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
             assert_holds::<$word>(&values, 2 * m * format.words());
             let base = values.base::<$word>();
             let bytes = 4 * m * format.bytes();
-            GpuHandle::<RT>::with_device_temp(bytes / 2, |temp| {
-                let data = temp.view().binding().expect("encoding temporary storage");
+            {
+                assert_holds::<$word>(data, 2 * m * format.words());
                 launch!(
                     RT, Label::CkksEncodeGather, bytes, gather_kernel::<$word>, (m, RT::GROUP, RT::GROUP);
-                    [data => $word, values => $word];
-                    [log_m, base, GALOIS_GENERATOR_ROTATION as u32];
+                    [*data => $word, values => $word];
+                    [log_m, base, data.base::<$word>(), GALOIS_GENERATOR_ROTATION as u32];
                     [conjugate_invariant::<R>(), format.words() as u32]
                 );
-                inverse_stages::<RT, F>(twiddles, &data, log_m, 1, format);
-                let accepted = accept(&data);
+                inverse_stages::<RT, F>(twiddles, data, log_m, 1, format);
+                let accepted = accept(data);
                 if accepted {
                     launch!(
                         RT, Label::CkksEncodeMove, bytes, move_kernel::<$word>,
                         (2 * m * format.words(), RT::GROUP, RT::GROUP);
-                        [values => $word, data => $word];
-                        [(2 * m * format.words()) as u32, base];
+                        [values => $word, *data => $word];
+                        [(2 * m * format.words()) as u32, base, data.base::<$word>()];
                         []
                     );
                 } else {
-                    temp.wipe();
+                    wipe_binding::<RT>(data);
                 }
                 accepted
-            })
+            }
         }};
     }
     if format == Format::F32 { run!(u32) } else { run!(u64) }

@@ -31,10 +31,7 @@ use crate::layouts::DftScalar;
 use crate::numerics::cpx::Cpx;
 use crate::{
     api::{CKKSEncodingOps, CKKSPaCoScalar},
-    layouts::{
-        CKKSEncodingBuffer, ScratchArenaTakeCKKSEncodingBuffer, copy_encoding_buffer_into_reim_host,
-        copy_host_into_encoding_buffer,
-    },
+    layouts::{ScratchArenaTakeCKKSEncodingBuffer, copy_encoding_buffer_into_reim_host, copy_host_into_encoding_buffer},
 };
 
 /// Packs one raw chunk (length `n = 2hC`, `h` blocks of `2C` complex
@@ -471,14 +468,14 @@ impl PaCoSecretSpec {
         self.check(plan)?;
         ensure!(t < 4, "PaCo sigma group t must be in [0, 4), got {t}");
         let packed = self.sigma_slots_with(plan, t, &mut |coeffs, re, im| {
-            let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(coeffs.len());
+            let required = module.ckks_encoding_buffer_tmp_bytes(coeffs.len());
             ensure!(
                 scratch.available() >= required,
                 "PaCo sigma packing needs {required} scratch bytes, but only {} are available",
                 scratch.available()
             );
             scratch.scope(|arena| {
-                let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(coeffs.len());
+                let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(coeffs.len(), required);
                 copy_host_into_encoding_buffer::<BE, F, _>(&mut values, coeffs)?;
                 module.ckks_encoding_buffer_coeffs_to_slots_assign(&mut values)?;
                 copy_encoding_buffer_into_reim_host::<BE, F, _>(&values, re, im)

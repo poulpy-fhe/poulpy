@@ -39,9 +39,8 @@ use crate::{
     api::{CKKSEncryptOps, CKKSLeftOperandPreparedFactory, CKKSShipScalar},
     encoding::ship::masks::ship_mask_slot_vectors,
     layouts::{
-        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSEncodingBuffer, CKKSLeftOperandPrepared,
-        ScratchArenaTakeCKKSEncodingBuffer, ScratchArenaTakeCKKSPlaintext, plaintext::quantize_coefficient,
-        upload_into_encoding_buffer,
+        CKKSCiphertext, CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSLeftOperandPrepared, ScratchArenaTakeCKKSEncodingBuffer,
+        ScratchArenaTakeCKKSPlaintext, plaintext::quantize_coefficient, upload_into_encoding_buffer,
     },
     oep::CKKSEncodingImpl,
 };
@@ -523,7 +522,7 @@ impl<D: Data> ShipKeySet<D, i64> {
         layout: &ShipKeysLayout,
     ) -> Result<usize>
     where
-        BE: Backend<OwnedBuf = D>,
+        BE: Backend<OwnedBuf = D> + CKKSEncodingImpl<F>,
         F: CKKSShipScalar,
         Module<BE>:
             GLWESwitchingKeyEncryptSk<BE> + GLWEAutomorphismKeyEncryptSk<BE> + GLWETensorKeyEncryptSk<BE> + CKKSEncryptOps<BE>,
@@ -547,7 +546,7 @@ impl<D: Data> ShipKeySet<D, i64> {
             meta: GLWEPlaintextMeta::default(),
         });
         let selector = BE::scratch_aligned(module.glwe_plaintext_bytes_of_from_infos(&mask))
-            .checked_add(CKKSEncodingBuffer::<D, F>::bytes_of(plan.n()).max(encryption))
+            .checked_add(BE::ckks_encoding_buffer_tmp_bytes(plan.n()).max(encryption))
             .context("SHIP selector scratch size overflows usize")?;
         let mut bytes = selector
             .max(module.glwe_switching_key_encrypt_sk_tmp_bytes(&d2s))
@@ -668,7 +667,10 @@ impl<D: Data> ShipKeySet<D, i64> {
                             // Selectors depend on the sparse secret. Use the backend materializer
                             // directly so they never enter the public declaration stream.
                             work.scope(|arena| {
-                                let (mut slots, _) = arena.take_ckks_encoding_buffer_scratch::<F>(plan.n());
+                                let (mut slots, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(
+                                    plan.n(),
+                                    BE::ckks_encoding_buffer_tmp_bytes(plan.n()),
+                                );
                                 slots.disposable();
                                 upload_into_encoding_buffer::<BE, F, _>(&mut slots, mask);
                                 BE::ckks_materialize_slots_into(module, &mut pt, &mut slots)

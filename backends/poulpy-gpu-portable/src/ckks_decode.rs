@@ -16,7 +16,6 @@ use poulpy_hal::{GALOIS_GENERATOR_ROTATION, layouts::Ring};
 use crate::{
     float::{Format, Soft, add, choose, load, mul, mul_add, negate_if, normalize_round, store, zero},
     hal_impl::assert_holds,
-    module::GpuHandle,
     runtime::{Binding, GpuBuf, GpuMut, GpuRuntime, Label, access, launch},
     znx::{Column, add_word},
 };
@@ -207,6 +206,7 @@ fn slots_kernel<W: Int>(
     src: &mut [W],
     log_m: u32,
     dst_base: u32,
+    src_base: u32,
     generator: u32,
     #[comptime] real: bool,
     #[comptime] words: u32,
@@ -217,8 +217,8 @@ fn slots_kernel<W: Int>(
         let at = slot_position(i, log_m, generator);
         #[unroll]
         for word in 0..words {
-            let re = (words * at + word) as usize;
-            let im = (words * (m + at) + word) as usize;
+            let re = (src_base + words * at + word) as usize;
+            let im = (src_base + words * (m + at) + word) as usize;
             dst[(dst_base + words * i + word) as usize] = src[re];
             if comptime!(real) {
                 dst[(dst_base + words * (m + i) + word) as usize] = W::from_int(0);
@@ -359,6 +359,7 @@ pub(crate) fn forward_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
 pub(crate) fn coeffs_to_slots<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     twiddles: &Twiddles<RT>,
     values: &mut GpuMut<'_, RT>,
+    temp: &Binding,
     m: usize,
     format: Format,
 ) {
@@ -379,16 +380,15 @@ pub(crate) fn coeffs_to_slots<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
             assert_holds::<$word>(&values, 2 * m * format.words());
             let base = values.base::<$word>();
             let bytes = 4 * m * format.bytes();
-            GpuHandle::<RT>::with_device_temp(bytes / 2, |temp| {
-                let temp = temp.view().binding().expect("decoding temporary storage");
-                forward_stages::<RT, F>(twiddles, &temp, &values, log_m, 1, real, format);
+            {
+                forward_stages::<RT, F>(twiddles, temp, &values, log_m, 1, real, format);
                 launch!(
                     RT, Label::CkksDecodeSlots, bytes, slots_kernel::<$word>, (m, RT::GROUP, RT::GROUP);
-                    [values => $word, temp => $word];
-                    [log_m, base, GALOIS_GENERATOR_ROTATION as u32];
+                    [values => $word, *temp => $word];
+                    [log_m, base, temp.base::<$word>(), GALOIS_GENERATOR_ROTATION as u32];
                     [real, format.words() as u32]
                 );
-            })
+            }
         }};
     }
     if format == Format::F32 { run!(u32) } else { run!(u64) }

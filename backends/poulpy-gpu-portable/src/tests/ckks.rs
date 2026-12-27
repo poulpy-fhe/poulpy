@@ -330,6 +330,7 @@ where
             Gpu::ckks_decode_slots_into(&device, &pt, &mut decoded).unwrap();
             let (trace, _) = tracer.finish();
             assert!(!trace.launches.is_empty());
+            assert_eq!(trace.host.allocations, 0);
             assert_eq!(
                 (trace.host.reads, trace.host.writes, trace.host.syncs),
                 (0, 0, 0),
@@ -418,6 +419,7 @@ where
         let tracer = crate::runtime::Tracer::start(false);
         Gpu::ckks_encode_slots_into(&device, &mut pt, &mut buffer).unwrap();
         let (trace, _) = tracer.finish();
+        assert_eq!(trace.host.allocations, 0);
         assert_eq!(
             (trace.host.reads, trace.host.writes, trace.host.syncs),
             (1, 0, 0),
@@ -1138,4 +1140,81 @@ fn client_stays_on_the_device() {
         .map(|(want, got)| (want - got).abs())
         .fold(0.0, f64::max);
     assert!(error < f64::exp2(-30.0), "largest error {error}");
+}
+
+#[test]
+fn codec_uses_the_queried_arena() {
+    use poulpy_ckks::{GLWEPlaintextMeta, Scale, SetCKKSInfos, api::CKKSEncodingHostOps, layouts::CKKSPlaintextAlloc};
+    use poulpy_hal::{
+        api::ScratchOwnedAlloc,
+        layouts::{Backend, ScratchOwned},
+    };
+
+    let slots = 32;
+    let module = Module::<Gpu>::new(2 * slots as u64);
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(slots, 19usize.into(), 57usize.into());
+    pt.set_meta(GLWEPlaintextMeta {
+        scale: Scale::Log(32),
+        ..Default::default()
+    });
+    let bytes = CKKSEncodingHostOps::<Gpu, f64>::ckks_encoding_host_tmp_bytes(&module, slots);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+    let (re, im) = ([0.75; 32], [-0.5; 32]);
+    let (mut out_re, mut out_im) = ([0.0; 32], [0.0; 32]);
+    // Run once to populate the immutable transform tables before counting allocations.
+    for warm in [false, true] {
+        let poison = vec![0xa5; Gpu::len_bytes(&scratch.data)];
+        Gpu::copy_from_host(&mut scratch.data, &poison);
+        let before = snapshot::<Gpu, _, Standard>(&pt);
+        let mut short = scratch.arena().split_at(bytes - 1).0;
+        assert!(module.ckks_encode_slots_host_into(&mut pt, &re, &im, &mut short).is_err());
+        assert!(
+            module
+                .ckks_decode_slots_host_into(&pt, &mut out_re, &mut out_im, &mut short)
+                .is_err()
+        );
+        assert_eq!(snapshot::<Gpu, _, Standard>(&pt), before);
+        assert_eq!(Gpu::to_host_bytes(&scratch.data), poison);
+        let mut exact = scratch.arena().split_at(bytes).0;
+        let tracer = crate::runtime::Tracer::start(false);
+        module.ckks_encode_slots_host_into(&mut pt, &re, &im, &mut exact).unwrap();
+        module
+            .ckks_decode_slots_host_into(&pt, &mut out_re, &mut out_im, &mut exact)
+            .unwrap();
+        let (trace, _) = tracer.finish();
+        if warm {
+            assert_eq!(trace.host.allocations, 0);
+        }
+        assert_eq!((out_re, out_im), (re, im));
+        let fft_len = 2 * slots * size_of::<f64>();
+        let fft_start = Gpu::scratch_aligned(fft_len);
+        let used = Gpu::to_host_bytes(&scratch.data);
+        assert!(used[fft_start..fft_start + fft_len].iter().all(|&b| b == 0));
+        assert_eq!(&used[bytes - 4..bytes], &[0; 4]);
+        assert_eq!(used[bytes..], poison[bytes..]);
+    }
+}
+
+#[test]
+fn host_fallback_wipes_stages_on_success_and_refusal() {
+    use poulpy_ckks::{GLWEPlaintextMeta, Scale, SetCKKSInfos, api::CKKSEncodingHostOps, layouts::CKKSPlaintextAlloc};
+    use poulpy_hal::{api::ScratchOwnedAlloc, layouts::ScratchOwned};
+    let module = Module::<Gpu>::new(64);
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 63usize.into(), 63usize.into());
+    pt.set_meta(GLWEPlaintextMeta {
+        scale: Scale::Log(26),
+        ..Default::default()
+    });
+    let mut scratch = ScratchOwned::<Gpu>::alloc(CKKSEncodingHostOps::<Gpu, f64>::ckks_encoding_host_tmp_bytes(&module, 32));
+    let wiped = &crate::ckks_impl::WIPED_HOST_STAGES;
+    for value in [0.5, f64::NAN] {
+        let before = snapshot::<Gpu, _, Standard>(&pt);
+        wiped.set(0);
+        let result = module.ckks_encode_slots_host_into(&mut pt, &[value; 32], &[-0.25; 32], &mut scratch.arena());
+        assert_eq!(result.is_err(), value.is_nan());
+        assert_eq!(wiped.get(), 2, "both scalar and limb staging allocations must be erased");
+        if value.is_nan() {
+            assert_eq!(snapshot::<Gpu, _, Standard>(&pt), before);
+        }
+    }
 }

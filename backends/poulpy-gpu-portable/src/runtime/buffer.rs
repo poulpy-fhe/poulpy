@@ -46,14 +46,20 @@ struct Allocation {
     /// graph keeps the handle, hence the device memory, past that point:
     /// the flag is how it learns that nobody can name the buffer any more.
     owned: Arc<AtomicBool>,
-    /// Whether the allocation still owes its zero fill: a zeroed buffer is
-    /// filled at its first use, unless that use overwrites all of it.
-    fresh: Arc<Mutex<bool>>,
+    state: Arc<AllocationState>,
+}
+
+#[derive(Default)]
+struct AllocationState {
+    /// Whether this allocation still owes its first zero fill.
+    fresh: Mutex<bool>,
+    #[cfg(feature = "enable-ckks")]
+    codec: Mutex<()>,
 }
 
 impl Allocation {
     fn fresh(&self) -> std::sync::MutexGuard<'_, bool> {
-        self.fresh.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.fresh.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -238,7 +244,7 @@ fn allocate<RT: GpuRuntime>(len: usize) -> Option<Allocation> {
         handle,
         reserved,
         owned: Arc::new(AtomicBool::new(true)),
-        fresh: Arc::new(Mutex::new(false)),
+        state: Arc::default(),
     })
 }
 
@@ -317,7 +323,7 @@ fn allocation_of(binding: &Binding) -> Option<Allocation> {
         reserved: binding.reserved,
         owned: binding.owned.clone(),
         // A binding is only made of a settled allocation.
-        fresh: Arc::new(Mutex::new(false)),
+        state: Arc::default(),
     })
 }
 
@@ -331,15 +337,13 @@ pub(crate) fn write_at<RT: GpuRuntime>(binding: &Binding, offset: usize, src: &[
     write::<RT>(&allocation_of(binding), offset, src);
 }
 
+/// Erases the exact byte range of a kernel workspace on the device.
+#[cfg(feature = "enable-ckks")]
+pub(crate) fn wipe_binding<RT: GpuRuntime>(view: &Binding) {
+    zero_range::<RT>(view, view.offset, view.len, Label::BufferZero);
+}
+
 fn zero<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize, label: Label) {
-    if len == 0 {
-        return;
-    }
-    assert!(
-        offset.is_multiple_of(4) && len.is_multiple_of(4),
-        "device zeroing is 32-bit aligned"
-    );
-    let words = len / 4;
     let binding = Binding {
         id: allocation.id,
         handle: allocation.handle.clone(),
@@ -348,7 +352,19 @@ fn zero<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize, labe
         len: allocation.reserved,
         owned: allocation.owned.clone(),
     };
-    launch!(RT, label, len, fill_zero, (words, RT::GROUP, RT::GROUP); [binding => u32]; [
+    zero_range::<RT>(&binding, offset, len, label);
+}
+
+fn zero_range<RT: GpuRuntime>(binding: &Binding, offset: usize, len: usize, label: Label) {
+    if len == 0 {
+        return;
+    }
+    assert!(
+        offset.is_multiple_of(4) && len.is_multiple_of(4),
+        "device zeroing is 32-bit aligned"
+    );
+    let words = len / 4;
+    launch!(RT, label, len, fill_zero, (words, RT::GROUP, RT::GROUP); [*binding => u32]; [
             u32::try_from(offset / 4).expect("device view starts beyond the 32-bit element range"),
             u32::try_from(words).expect("device view longer than the 32-bit element range"),
         ]; []);
@@ -581,12 +597,16 @@ impl<RT: GpuRuntime> GpuRef<'_, RT> {
         self.offset
     }
 
-    // Host staging: the CKKS encoding and the tests.
-    #[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
-    pub(crate) fn to_host(&self) -> Vec<u8> {
-        let mut bytes = vec![0u8; self.len];
-        read::<RT>(&self.allocation, self.offset, &mut bytes);
-        bytes
+    /// Serializes writers to the auxiliary storage of a shared coefficient buffer on this allocation.
+    #[cfg(feature = "enable-ckks")]
+    pub(crate) fn lock_codec(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.allocation
+            .as_ref()
+            .expect("codec workspace storage")
+            .state
+            .codec
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn read_prefix(&self, dst: &mut [u8]) {

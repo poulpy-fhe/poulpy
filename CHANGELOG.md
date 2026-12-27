@@ -218,6 +218,8 @@
 ### `poulpy-gpu-portable`
 
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
+  The host-adapter and SHIP selector scratch queries include the device transform, replicated shaping workspace and range-check word.
+  Host fallback scalar and plaintext-limb copies are wiped on return and unwind.
   The standalone slot transforms check the input range and use the portable path when a butterfly can overflow.
 - GBFV transforms run on the device for plaintext moduli below `2^256`. Encoding with a radix wider than 64 bits and a modulus wider than 63 bits checks balanced digits through the portable host conversion. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero. Both GBFV transforms and CKKS coefficient decoding support 64-bit limbs.
 - The bounded PaCo and SHIP coefficient encodings run on the GPU, with one round trip for portable sine and cosine at `Quad` precision.

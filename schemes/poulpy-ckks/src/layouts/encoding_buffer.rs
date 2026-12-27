@@ -30,6 +30,7 @@ pub trait CKKSEncodingBufferInfos {
 pub struct CKKSEncodingBuffer<D: Data, F> {
     /// Opaque host- or device-resident bytes.
     pub data: D,
+    pub(crate) workspace: Option<D>,
     len: usize,
     _scalar: PhantomData<F>,
     // Reused by direct slot encodes. Disposable staging buffers opt out.
@@ -40,10 +41,16 @@ impl<D: Data, F> CKKSEncodingBuffer<D, F> {
     pub fn from_data(data: D, len: usize) -> Self {
         Self {
             data,
+            workspace: None,
             len,
             _scalar: PhantomData,
             saved: Some(Vec::new()),
         }
+    }
+
+    /// Auxiliary storage supplied by the caller's arena, disjoint from the scalar values.
+    pub fn workspace(&self) -> Option<&D> {
+        self.workspace.as_ref()
     }
 
     pub fn bytes_of(len: usize) -> usize {
@@ -119,6 +126,11 @@ impl<'a, BE: Backend + 'a, F> CKKSEncodingBufferViewMut<'a, BE, F> {
         self.inner.saved = None;
     }
 
+    pub(crate) fn with_workspace(mut self, work: Option<BE::BufMut<'a>>) -> Self {
+        self.inner.workspace = work;
+        self
+    }
+
     pub fn into_inner(self) -> CKKSEncodingBufferBackendMut<'a, BE, F> {
         self.inner
     }
@@ -153,13 +165,19 @@ pub trait CKKSEncodingBufferToBackendMut<BE: Backend, F>: CKKSEncodingBufferToBa
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendRef<BE, F> for CKKSEncodingBuffer<BE::OwnedBuf, F> {
     fn to_backend_ref(&self) -> CKKSEncodingBufferBackendRef<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view(&self.data), self.len)
+        CKKSEncodingBuffer {
+            workspace: self.workspace.as_ref().map(BE::view),
+            ..CKKSEncodingBuffer::from_data(BE::view(&self.data), self.len)
+        }
     }
 }
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBuffer<BE::OwnedBuf, F> {
     fn to_backend_mut(&mut self) -> CKKSEncodingBufferBackendMut<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view_mut(&mut self.data), self.len)
+        CKKSEncodingBuffer {
+            workspace: self.workspace.as_mut().map(BE::view_mut),
+            ..CKKSEncodingBuffer::from_data(BE::view_mut(&mut self.data), self.len)
+        }
     }
 
     fn take_saved_slots(&mut self) -> Option<Vec<u8>> {
@@ -173,13 +191,19 @@ impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBuffe
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendRef<BE, F> for CKKSEncodingBufferViewMut<'_, BE, F> {
     fn to_backend_ref(&self) -> CKKSEncodingBufferBackendRef<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view_ref_mut(&self.inner.data), self.inner.len)
+        CKKSEncodingBuffer {
+            workspace: self.inner.workspace.as_ref().map(BE::view_ref_mut),
+            ..CKKSEncodingBuffer::from_data(BE::view_ref_mut(&self.inner.data), self.inner.len)
+        }
     }
 }
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBufferViewMut<'_, BE, F> {
     fn to_backend_mut(&mut self) -> CKKSEncodingBufferBackendMut<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view_mut_ref(&mut self.inner.data), self.inner.len)
+        CKKSEncodingBuffer {
+            workspace: self.inner.workspace.as_mut().map(BE::view_mut_ref),
+            ..CKKSEncodingBuffer::from_data(BE::view_mut_ref(&mut self.inner.data), self.inner.len)
+        }
     }
 
     fn take_saved_slots(&mut self) -> Option<Vec<u8>> {
@@ -207,7 +231,7 @@ where
 
 /// Host values on their way to or from an encoding buffer, which they cross in one copy. They can be private, as the
 /// SHIP selectors are, so they are erased when dropped.
-struct HostStage<F: Pod>(Vec<F>);
+pub(super) struct HostStage<F: Pod>(pub(super) Vec<F>);
 
 impl<F: Pod> Drop for HostStage<F> {
     fn drop(&mut self) {
@@ -283,6 +307,7 @@ pub(crate) fn encoding_buffer_prefix<'a, BE: Backend + 'a, F>(
         BE::region_mut_ref(&mut buf.data, 0, bytes),
         len,
     ))
+    .with_workspace(buf.workspace.as_mut().map(BE::view_mut_ref))
 }
 
 /// Explicit backend-to-host transfer from an owned or arena-borrowed encoding

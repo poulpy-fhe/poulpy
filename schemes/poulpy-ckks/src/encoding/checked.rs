@@ -17,7 +17,7 @@ use crate::{
     api::{CKKSEncodingOps, CKKSEncodingScalar},
     ckks_ensure, ckks_ensure_operand, invalid_operand,
     layouts::{
-        CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferViewMut, ScratchArenaTakeCKKSEncodingBuffer,
+        CKKSEncodingBufferToBackendMut, CKKSEncodingBufferViewMut, ScratchArenaTakeCKKSEncodingBuffer,
         copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, encoding_buffer_prefix, map_encoding_buffer_host,
         plaintext::{MAX_DECODE_BITS, quantize_coefficient},
         validation::{ensure_coefficients_fit, validate_storage_capacity},
@@ -30,9 +30,7 @@ const OP: &str = "ckks_encode_slots_checked_host_into";
 const RETRIES: u64 = 64;
 
 /// Bytes of the two encoding buffers of [`ckks_encode_slots_checked_host_into`].
-pub(crate) fn ckks_encode_slots_checked_host_tmp_bytes<BE: Backend, F>(slots: usize) -> usize {
-    let len = slots.checked_mul(2).expect("CKKS slot count overflow");
-    let bytes = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
+pub(crate) fn ckks_encode_slots_checked_host_tmp_bytes<BE: Backend>(bytes: usize) -> usize {
     BE::scratch_aligned(bytes)
         .checked_add(bytes)
         .expect("CKKS checked encoding size overflow")
@@ -82,7 +80,8 @@ where
         log_delta <= MAX_DECODE_BITS,
         "checked encoding requires log_delta <= {MAX_DECODE_BITS}"
     );
-    let required = ckks_encode_slots_checked_host_tmp_bytes::<BE, F>(slots);
+    let bytes = module.ckks_encoding_buffer_tmp_bytes(2 * slots);
+    let required = ckks_encode_slots_checked_host_tmp_bytes::<BE>(bytes);
     ckks_ensure!(
         scratch.available() >= required,
         "CKKS checked encoding needs {required} scratch bytes, but only {} are available",
@@ -102,8 +101,8 @@ where
     let max_positive = if base2k == 1 { 0 } else { max_word - (1i128 << (base2k - 1)) };
 
     scratch.scope(|arena| -> Result<()> {
-        let (mut coeffs, arena) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * slots);
-        let (mut work, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * slots);
+        let (mut coeffs, arena) = arena.take_ckks_encoding_buffer_with_workspace::<F>(2 * slots, bytes);
+        let (mut work, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(2 * slots, bytes);
         copy_reim_host_into_encoding_buffer::<BE, F, _>(&mut coeffs, re, im)?;
         module.ckks_encoding_buffer_slots_to_coeffs_assign(&mut coeffs)?;
         let mut coeffs = coeffs.to_backend_mut();
@@ -171,6 +170,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "CKKS checked encoding size overflow")]
     fn checked_encoding_size_rejects_two_buffers_that_overflow_together() {
-        ckks_encode_slots_checked_host_tmp_bytes::<HostBytesBackend, f64>(1usize << (usize::BITS - 5));
+        ckks_encode_slots_checked_host_tmp_bytes::<HostBytesBackend>(1usize << (usize::BITS - 1));
     }
 }
