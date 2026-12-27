@@ -204,8 +204,8 @@ impl Tile {
     }
 }
 
-/// `x mod q` in `[0, q)` for the `i64` of words `(lo, hi)`; `nq` is `-q`
-/// modulo `2^32` (see [`Consts::nq`]).
+/// `x mod q` in `[0, q)` for the `i64` of words `(lo, hi)` and rank `at` in
+/// `src`; `nq` is `-q` modulo `2^32` (see [`Consts::nq`]).
 ///
 /// `x + 2^63 = lo + hb 2^32` with `hb = hi ^ 2^31`, so `x = lo + hb r + c63`
 /// modulo `q`; that sum is below `2^60` and one Barrett step with
@@ -213,9 +213,10 @@ impl Tile {
 /// make the quotient as a high product, and the remainder, below `2q`, is
 /// exact in the low words.
 #[cube]
-fn load_limb<S: Cell, W: Word>(word: S, nq: u32, r: u32, c63: u32, mu: u32) -> u32 {
-    let hb = S::high(word) ^ 0x8000_0000u32;
-    let t = W::of(S::low(word)) + W::product(hb, r) + W::of(c63);
+fn load_limb<S: Cell, W: Word>(src: &[S], at: usize, nq: u32, r: u32, c63: u32, mu: u32) -> u32 {
+    let (lo, hi) = S::halves(src, at);
+    let hb = hi ^ 0x8000_0000u32;
+    let t = W::of(lo) + W::product(hb, r) + W::of(c63);
     let quotient = W::low(W::right(t, 28u32)).mul_hi(mu) >> 1u32;
     let d = W::low(t) + quotient * nq;
     min(d, d + nq)
@@ -543,7 +544,7 @@ fn tile_pass<S: Cell, W: Word>(
                         if embeds {
                             js = j >> src_lg;
                         }
-                        let mut direct = load_limb::<S, W>(src[sbase + js], nq, load_r, load_c63, load_mu);
+                        let mut direct = load_limb::<S, W>(src, sbase + js, nq, load_r, load_c63, load_mu);
                         if embeds {
                             direct = select((j & src_mask) == 0usize, direct, 0u32);
                         }
@@ -554,7 +555,7 @@ fn tile_pass<S: Cell, W: Word>(
                                 // `other` is a multiple of the gap exactly when `j` is.
                                 other >>= src_lg;
                             }
-                            let mut reflected = load_limb::<S, W>(src[sbase + other], nq, load_r, load_c63, load_mu);
+                            let mut reflected = load_limb::<S, W>(src, sbase + other, nq, load_r, load_c63, load_mu);
                             if embeds {
                                 reflected = select((j & src_mask) == 0usize, reflected, 0u32);
                             }
@@ -636,8 +637,9 @@ struct Span<'a> {
 /// longer for its slowest.
 const BUSY_TILES: usize = 1 << 13;
 
-/// A launch of `tile_pass` whose source holds words `S`: `u64` for the
-/// coefficients, `u32` for the residues.
+/// A launch of `tile_pass` whose source holds words `S`: `u32` for the
+/// residues, `u64` for the coefficients, or `u32` pairs without 64-bit
+/// integers.
 #[allow(clippy::too_many_arguments)]
 fn launch<RT: GpuRuntime, S: Cell, W: Word>(
     table: &Table<'_, RT>,
@@ -756,7 +758,8 @@ pub(crate) fn forward<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &DftColum
             if RT::native_words() {
                 launch::<RT, u64, u64>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
             } else {
-                launch::<RT, Pair, Pair>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
+                // The source may share the allocation of the destination, which WebGPU binds once, as one type.
+                launch::<RT, u32, Pair>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
             }
         } else {
             let src = Span {

@@ -28,7 +28,7 @@ use super::{Column, Columns, products::const_term};
 use crate::{
     module::GpuHandle,
     ntt4x30::{Consts, DftColumn, RingTables, crt_at, crt_pair_at},
-    runtime::{Binding, GpuRuntime, Label, Word, launch_words, read_at, write_at},
+    runtime::{Binding, Cell, GpuRuntime, Label, Word, launch_words, read_at, write_at},
 };
 
 /// A degree-one column leaves a single thread reading the entire source. Limit its serial
@@ -138,12 +138,12 @@ pub(crate) fn center<W: Word>(value: W, ab: u32, half: W) -> (W, W) {
     clippy::collapsible_if,
     reason = "CubeCL removes the state reads at compile time before testing the launch index"
 )]
-fn normalize_kernel<W: Word>(
+fn normalize_kernel<W: Word, D: Cell>(
     res: &mut [W],
     // The source limbs, or the addend of a source held in `dft`.
     a: &[W],
-    dft: &[u32],
-    basis: &[u32],
+    dft: &[D],
+    basis: &[D],
     // The operands of a source that is a sum of constant products.
     ta0: &[W],
     ta1: &[W],
@@ -532,13 +532,13 @@ fn normalize_kernel<W: Word>(
                         } else if residues {
                             let block = dft_base + left * dft_stride;
                             if pair {
-                                let (value, value_j) = crt_pair_at::<W>(dft, basis, block, i, n, c);
+                                let (value, value_j) = crt_pair_at::<W, D>(dft, basis, block, i, n, c);
                                 x_lo = value.0;
                                 x_hi = value.1;
                                 y_lo = value_j.0;
                                 y_hi = value_j.1;
                             } else {
-                                let value = crt_at::<W>(dft, block, from, n, c);
+                                let value = crt_at::<W, D>(dft, block, from, n, c);
                                 x_lo = value.0;
                                 x_hi = value.1;
                             }
@@ -772,13 +772,13 @@ fn normalize_kernel<W: Word>(
                 if residues {
                     let block = dft_base + left * dft_stride;
                     if pair {
-                        let (value, value_j) = crt_pair_at::<W>(dft, basis, block, i, n, c);
+                        let (value, value_j) = crt_pair_at::<W, D>(dft, basis, block, i, n, c);
                         x_lo = value.0;
                         x_hi = value.1;
                         y_lo = value_j.0;
                         y_hi = value_j.1;
                     } else {
-                        let value = crt_at::<W>(dft, block, i, n, c);
+                        let value = crt_at::<W, D>(dft, block, i, n, c);
                         x_lo = value.0;
                         x_hi = value.1;
                     }
@@ -1507,13 +1507,14 @@ fn launch<RT: GpuRuntime>(
     let word = |x: u64| u32::try_from(x).expect("normalization walk beyond the 32-bit range");
     let _ = word(passes.max(fields).max(active_size as u64 + tail) + 2 * LIMBS_PER_LAUNCH);
     let issue = |state: &Binding, pass: u64, start: u64, end: u64, drop: u64| {
-        launch_words!(
-            RT, W, label, if pass == 0 { bytes } else { 2 * threads * STATE_WORDS * size_of::<u64>() }, normalize_kernel::<W>, (threads, RT::GROUP, RT::GROUP);
+        macro_rules! launch_reading {
+            ($residue:ty) => { launch_words!(
+            RT, W, label, if pass == 0 { bytes } else { 2 * threads * STATE_WORDS * size_of::<u64>() }, normalize_kernel::<W, $residue>, (threads, RT::GROUP, RT::GROUP);
             [
                 res.binding => W,
                 a.binding => W,
-                *dft.map_or(&a.binding, |dft| &dft.binding) => u32,
-                basis => u32,
+                *dft.map_or(&a.binding, |dft| &dft.binding) => $residue,
+                basis => $residue,
                 *term(0).map_or(&a.binding, |term| &term.a.first.binding) => W,
                 *term(1).map_or(&a.binding, |term| &term.a.first.binding) => W,
                 *term(2).map_or(&a.binding, |term| &term.a.first.binding) => W,
@@ -1608,7 +1609,14 @@ fn launch<RT: GpuRuntime>(
                 limbs_below.pad,
             ];
             [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, rotated, matches!(batch.automorphism, Some(Twist::Output(_))), matches!(batch.automorphism, Some(Twist::Source(_))), carry.is_some(), sum.is_some(), passes > 1]
-        )
+        ) };
+        }
+        // Without residues their arguments repeat `a`, as the words of `a`: one buffer.
+        if dft.is_some() {
+            launch_reading!(u32)
+        } else {
+            launch_reading!(W)
+        }
     };
     if passes == 1 {
         // The unsplit kernel never reads state, so this alias costs no binding.

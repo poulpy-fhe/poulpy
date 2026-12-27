@@ -335,3 +335,49 @@ gpu_runtime!(
     NttGeometry::GPU,
     |id| matches!(id, RuntimeId::Wgpu)
 );
+
+#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
+impl Wgpu {
+    /// Sets the device up without blocking the thread, before the first module or buffer of
+    /// [`NTT4x30Wgpu`](crate::NTT4x30Wgpu). A browser needs it: the setup on first use waits for the device there, which it
+    /// refuses. Elsewhere it is optional.
+    ///
+    /// Does nothing once the device is in use. Call it once: a call made while another is pending fails.
+    pub async fn initialize() -> Result<(), cubecl::wgpu::WgpuInitError> {
+        use cubecl::wgpu::{AutoGraphicsApi, RuntimeOptions, WgpuDevice, try_init_setup_async};
+        let (index, client) = Self::state();
+        if client.get().is_some() {
+            return Ok(());
+        }
+        construct();
+        let device = Device::enumerate_all()
+            .into_iter()
+            .filter_map(|device| match device {
+                Device::Wgpu(device) => Some(device),
+                _ => None,
+            })
+            .nth(*index.get_or_init(|| 0))
+            .unwrap_or_else(WgpuDevice::default);
+        try_init_setup_async::<AutoGraphicsApi>(&device, RuntimeOptions::default()).await?;
+        // The client CubeCL registered for the device.
+        Self::client();
+        Ok(())
+    }
+}
+
+/// Runs the constructors linked into a WebAssembly module, which register the operations of the CubeCL compiler, once.
+///
+/// The linker otherwise runs all of them at each call into the module, several times per launch. It stops when the module calls
+/// them itself.
+#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
+fn construct() {
+    #[cfg(target_family = "wasm")]
+    {
+        unsafe extern "C" {
+            fn __wasm_call_ctors();
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: the linker defines this function, which takes no argument and runs each constructor of the module.
+        ONCE.call_once(|| unsafe { __wasm_call_ctors() });
+    }
+}

@@ -182,15 +182,24 @@ fn released() -> std::sync::MutexGuard<'static, Vec<(TypeId, String)>> {
 /// reports: a device fault, a launch failure an allocation alive at the call
 /// carries, or one a buffer carried when it was released since the last call.
 pub(crate) fn synchronize<RT: GpuRuntime>() {
+    let _access = access::shared();
+    pollster::block_on(synchronized::<RT>());
+}
+
+/// [`synchronize`] without blocking the thread, for the work queued when it is called.
+pub(crate) fn synchronized<RT: GpuRuntime>() -> impl Future<Output = ()> + use<RT> {
     let handles: Vec<Handle> = live()
         .values()
         .filter(|(runtime, _)| *runtime == TypeId::of::<RT>())
         .map(|(_, handle)| handle.clone())
         .collect();
     let _access = access::shared();
-    pollster::block_on(RT::client().sync_buffers(handles.iter()))
-        .unwrap_or_else(|error| panic!("device synchronization failed: {error:?}"));
-    raise_released::<RT>("device synchronization failed");
+    let done = RT::client().sync_buffers(handles.iter());
+    async move {
+        done.await
+            .unwrap_or_else(|error| panic!("device synchronization failed: {error:?}"));
+        raise_released::<RT>("device synchronization failed");
+    }
 }
 
 /// Panics with the first launch failure a buffer of the runtime carried when
@@ -248,6 +257,19 @@ fn allocate<RT: GpuRuntime>(len: usize) -> Option<Allocation> {
     })
 }
 
+/// The `len > 0` bytes at `offset` of `allocation`, for a read.
+fn source<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize) -> Handle {
+    let end = offset + len;
+    assert!(end <= allocation.reserved, "device read out of bounds");
+    settle::<RT>(allocation);
+    host_event(HostEvent::Read, allocation.id);
+    allocation
+        .handle
+        .clone()
+        .offset_start(offset as u64)
+        .offset_end((allocation.reserved - end) as u64)
+}
+
 fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mut [u8]) {
     let Some(allocation) = allocation else {
         assert!(dst.is_empty(), "read from an empty device buffer");
@@ -256,15 +278,7 @@ fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mu
     if dst.is_empty() {
         return;
     }
-    let end = offset + dst.len();
-    assert!(end <= allocation.reserved, "device read out of bounds");
-    settle::<RT>(allocation);
-    let handle = allocation
-        .handle
-        .clone()
-        .offset_start(offset as u64)
-        .offset_end((allocation.reserved - end) as u64);
-    host_event(HostEvent::Read, allocation.id);
+    let handle = source::<RT>(allocation, offset, dst.len());
     let _access = access::shared();
     let bytes = RT::client()
         .read_one(handle)
@@ -485,6 +499,11 @@ impl<RT: GpuRuntime> GpuBuf<RT> {
         bytes
     }
 
+    /// [`GpuRef::download`] of the whole buffer.
+    pub fn download(&self) -> impl Future<Output = Vec<u8>> + use<RT> {
+        self.view().download()
+    }
+
     /// Writes `src` at the start of the buffer and zeroes the rest.
     pub(crate) fn write_prefix(&mut self, src: &[u8]) {
         write_prefix_at::<RT>(&self.allocation, 0, self.len, src);
@@ -595,6 +614,29 @@ impl<RT: GpuRuntime> GpuRef<'_, RT> {
     /// The byte offset for checking a view before binding it can trigger a deferred fill.
     pub(crate) fn offset(&self) -> usize {
         self.offset
+    }
+
+    /// The bytes the view holds once the work queued before the call completes, read without blocking the thread: a browser
+    /// refuses the transfers of [`CopyToHost`], which wait for them.
+    ///
+    /// The future does not borrow the view. Later work on the buffer does not change what it returns.
+    ///
+    /// # Panics
+    ///
+    /// The future panics on a launch failure the buffer carries, as a transfer does.
+    pub fn download(&self) -> impl Future<Output = Vec<u8>> + use<RT> {
+        let len = self.len;
+        let pending = self.allocation.as_ref().filter(|_| len != 0).map(|allocation| {
+            let handle = source::<RT>(allocation, self.offset, len);
+            let _access = access::shared();
+            RT::client().read_async(vec![handle])
+        });
+        async move {
+            let Some(pending) = pending else { return Vec::new() };
+            let read = pending.await.unwrap_or_else(|error| panic!("device read failed: {error:?}"));
+            raise_released::<RT>("device read failed");
+            read[0][..len].to_vec()
+        }
     }
 
     /// Serializes writers to the auxiliary storage of a shared coefficient buffer on this allocation.

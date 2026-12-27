@@ -14,7 +14,7 @@ use super::{
     tables::RingTables,
 };
 use crate::{
-    runtime::{GpuRuntime, Label, Word, launch_words},
+    runtime::{Cell, GpuRuntime, Label, Word, launch_words},
     znx::Column,
 };
 
@@ -100,15 +100,23 @@ fn half_difference(x: u32, y: u32, #[comptime] c: Consts, #[comptime] k: u32) ->
 /// `f[j] = alpha^-j` word `k n + j` of `basis`, `u = f[j] b_i` and `v = f[i] b_j`,
 /// `c_i = (alpha^n u - v) / 2` and `c_j = (alpha^n v - u) / 2`.
 #[cube]
-fn residue_pair(dft: &[u32], basis: &[u32], block: u32, i: u32, n: u32, #[comptime] c: Consts, #[comptime] k: u32) -> (u32, u32) {
+fn residue_pair<D: Cell>(
+    dft: &[D],
+    basis: &[D],
+    block: u32,
+    i: u32,
+    n: u32,
+    #[comptime] c: Consts,
+    #[comptime] k: u32,
+) -> (u32, u32) {
     let q = comptime!(c.q[k as usize]);
     let nq = comptime!(c.nq[k as usize]);
     let plane = block + k * n;
     let j = (n - i) & (n - 1u32);
-    let x = dft[(plane + i) as usize];
-    let y = dft[(plane + j) as usize];
-    let u = mul_lazy(x, basis[(k * n + j) as usize], q, nq);
-    let v = mul_lazy(y, basis[(k * n + i) as usize], q, nq);
+    let x = D::low(dft[(plane + i) as usize]);
+    let y = D::low(dft[(plane + j) as usize]);
+    let u = mul_lazy(x, D::low(basis[(k * n + j) as usize]), q, nq);
+    let v = mul_lazy(y, D::low(basis[(k * n + i) as usize]), q, nq);
     let first = i == 0u32;
     (
         select(first, x, half_difference(u, v, c, k)),
@@ -119,11 +127,11 @@ fn residue_pair(dft: &[u32], basis: &[u32], block: u32, i: u32, n: u32, #[compti
 /// The centered value over the standard ring of coefficient `i` of the block
 /// starting at `block`, as its low and high words.
 #[cube]
-pub(crate) fn crt_at<W: Word>(dft: &[u32], block: u32, i: u32, n: u32, #[comptime] c: Consts) -> (W, W) {
-    let r0 = dft[(block + i) as usize];
-    let r1 = dft[(block + n + i) as usize];
-    let r2 = dft[(block + 2u32 * n + i) as usize];
-    let r3 = dft[(block + 3u32 * n + i) as usize];
+pub(crate) fn crt_at<W: Word, D: Cell>(dft: &[D], block: u32, i: u32, n: u32, #[comptime] c: Consts) -> (W, W) {
+    let r0 = D::low(dft[(block + i) as usize]);
+    let r1 = D::low(dft[(block + n + i) as usize]);
+    let r2 = D::low(dft[(block + 2u32 * n + i) as usize]);
+    let r3 = D::low(dft[(block + 3u32 * n + i) as usize]);
     reconstruct::<W>(r0, r1, r2, r3, c)
 }
 
@@ -131,18 +139,18 @@ pub(crate) fn crt_at<W: Word>(dft: &[u32], block: u32, i: u32, n: u32, #[comptim
 /// and of its reflection `n - i` of the block starting at `block`, in this
 /// order. `basis` is the basis change of degree `n`.
 #[cube]
-pub(crate) fn crt_pair_at<W: Word>(
-    dft: &[u32],
-    basis: &[u32],
+pub(crate) fn crt_pair_at<W: Word, D: Cell>(
+    dft: &[D],
+    basis: &[D],
     block: u32,
     i: u32,
     n: u32,
     #[comptime] c: Consts,
 ) -> ((W, W), (W, W)) {
-    let (r0, s0) = residue_pair(dft, basis, block, i, n, c, 0u32);
-    let (r1, s1) = residue_pair(dft, basis, block, i, n, c, 1u32);
-    let (r2, s2) = residue_pair(dft, basis, block, i, n, c, 2u32);
-    let (r3, s3) = residue_pair(dft, basis, block, i, n, c, 3u32);
+    let (r0, s0) = residue_pair::<D>(dft, basis, block, i, n, c, 0u32);
+    let (r1, s1) = residue_pair::<D>(dft, basis, block, i, n, c, 1u32);
+    let (r2, s2) = residue_pair::<D>(dft, basis, block, i, n, c, 2u32);
+    let (r3, s3) = residue_pair::<D>(dft, basis, block, i, n, c, 3u32);
     (reconstruct::<W>(r0, r1, r2, r3, c), reconstruct::<W>(s0, s1, s2, s3, c))
 }
 
@@ -178,13 +186,13 @@ fn to_big_kernel<W: Word>(
         let mut hi_j = W::of(0u32);
         if limb < dft_size {
             if invariant {
-                let (value, value_j) = crt_pair_at::<W>(dft, basis, block, i, n, c);
+                let (value, value_j) = crt_pair_at::<W, u32>(dft, basis, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
                 lo_j = value_j.0;
                 hi_j = value_j.1;
             } else {
-                let value = crt_at::<W>(dft, block, i, n, c);
+                let value = crt_at::<W, u32>(dft, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
             }
@@ -234,13 +242,13 @@ fn to_big_clearing_kernel<W: Word>(
         let mut hi_j = W::of(0u32);
         if limb < dft_size {
             if invariant {
-                let (value, value_j) = crt_pair_at::<W>(dft, basis, block, i, n, c);
+                let (value, value_j) = crt_pair_at::<W, u32>(dft, basis, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
                 lo_j = value_j.0;
                 hi_j = value_j.1;
             } else {
-                let value = crt_at::<W>(dft, block, i, n, c);
+                let value = crt_at::<W, u32>(dft, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
             }

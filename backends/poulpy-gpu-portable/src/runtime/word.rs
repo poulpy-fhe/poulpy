@@ -16,6 +16,8 @@ pub(crate) trait Cell:
     fn low(x: Self) -> u32;
     /// The high 32 bits of `x`, zero for a 32-bit integer.
     fn high(x: Self) -> u32;
+    /// The low and high halves of the 64-bit integer of rank `at` in `buffer`, two 32-bit integers or one word.
+    fn halves(buffer: &[Self], at: usize) -> (u32, u32);
 }
 
 #[cube]
@@ -26,6 +28,10 @@ impl Cell for u32 {
 
     fn high(_x: Self) -> u32 {
         0u32
+    }
+
+    fn halves(buffer: &[Self], at: usize) -> (u32, u32) {
+        (buffer[2 * at], buffer[2 * at + 1])
     }
 }
 
@@ -38,6 +44,11 @@ impl Cell for u64 {
     fn high(x: Self) -> u32 {
         u32::cast_from(x >> 32u64)
     }
+
+    fn halves(buffer: &[Self], at: usize) -> (u32, u32) {
+        let x = buffer[at];
+        (u64::low(x), u64::high(x))
+    }
 }
 
 #[cube]
@@ -48,6 +59,11 @@ impl Cell for Pair {
 
     fn high(x: Self) -> u32 {
         x.high
+    }
+
+    fn halves(buffer: &[Self], at: usize) -> (u32, u32) {
+        let x = buffer[at];
+        (x.low, x.high)
     }
 }
 

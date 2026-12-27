@@ -95,6 +95,10 @@ impl Binding {
 /// same pointer. Views of one allocation that are disjoint, or bound with
 /// different word types (temporaries carved from one scratch arena), stay
 /// separate arguments.
+///
+/// WebGPU refuses a launch that binds one allocation twice when it writes one
+/// of the bindings. With `merge`, disjoint views of one word type are one
+/// buffer too.
 pub(crate) struct BufferArgs<const N: usize> {
     /// Per argument: the rank, among the buffers bound, of the one it aliases, if any.
     alias: [Option<usize>; N],
@@ -103,14 +107,14 @@ pub(crate) struct BufferArgs<const N: usize> {
 
 impl<const N: usize> BufferArgs<N> {
     /// `bindings` pairs each view with the word type it is bound as.
-    pub(crate) fn new(bindings: [(&Binding, std::any::TypeId); N]) -> Self {
+    pub(crate) fn new(merge: bool, bindings: [(&Binding, std::any::TypeId); N]) -> Self {
         let mut alias = [None; N];
         for later in 1..N {
             let (b, b_word) = bindings[later];
             alias[later] = (0..later).find_map(|earlier| {
                 let (a, a_word) = bindings[earlier];
                 // Aliasing is transitive through the argument an earlier one already aliases.
-                (a.overlaps(b) && a_word == b_word).then(|| alias[earlier].unwrap_or(earlier))
+                ((a.overlaps(b) || merge && a.id == b.id) && a_word == b_word).then(|| alias[earlier].unwrap_or(earlier))
             });
         }
         // CubeCL names the aliased buffer by its rank among the buffers
@@ -657,8 +661,9 @@ macro_rules! launch {
         let _access = $crate::runtime::access::shared();
         #[cfg(test)]
         let profiled = $crate::runtime::profile::start::<$rt>();
+        let merge = !<$rt as $crate::runtime::RuntimeDevice>::native_words();
         #[allow(unused_mut)]
-        let mut buffers = $crate::runtime::BufferArgs::new([$((&$binding, std::any::TypeId::of::<$word>())),*]);
+        let mut buffers = $crate::runtime::BufferArgs::new(merge, [$((&$binding, std::any::TypeId::of::<$word>())),*]);
         #[cfg(test)]
         $crate::runtime::bound($label, buffers.bound());
         // SAFETY: each launcher checks, before it launches, that the indices
@@ -717,7 +722,7 @@ mod tests {
     use crate::runtime::RuntimeDevice;
 
     /// The aliases `BufferArgs` declares for views `(allocation, offset, len)` bound as `u32`.
-    fn aliases<const N: usize>(views: [(u64, usize, usize); N], handle: &Handle) -> [Option<usize>; N] {
+    fn aliases<const N: usize>(merge: bool, views: [(u64, usize, usize); N], handle: &Handle) -> [Option<usize>; N] {
         let bindings = views.map(|(id, offset, len)| Binding {
             id,
             handle: handle.clone(),
@@ -726,19 +731,31 @@ mod tests {
             len,
             owned: Arc::new(AtomicBool::new(true)),
         });
-        BufferArgs::new(std::array::from_fn(|i| (&bindings[i], TypeId::of::<u32>()))).alias
+        BufferArgs::new(merge, std::array::from_fn(|i| (&bindings[i], TypeId::of::<u32>()))).alias
     }
 
     #[test]
     fn overlapping_views_alias_the_first_by_its_rank_among_bound_buffers() {
         let handle = crate::tests::Runtime::client().empty(1024);
         // Distinct allocations and disjoint views of one allocation stay separate.
-        assert_eq!(aliases([(0, 0, 64), (1, 0, 64), (0, 64, 64)], &handle), [None, None, None]);
+        assert_eq!(
+            aliases(false, [(0, 0, 64), (1, 0, 64), (0, 64, 64)], &handle),
+            [None, None, None]
+        );
+        // Disjoint views of one allocation are one buffer where it may be bound once.
+        assert_eq!(
+            aliases(true, [(0, 0, 64), (1, 0, 64), (0, 64, 64)], &handle),
+            [None, None, Some(0)]
+        );
         // An operation in place.
-        assert_eq!(aliases([(0, 0, 64), (0, 0, 64), (1, 0, 64)], &handle), [None, Some(0), None]);
+        assert_eq!(
+            aliases(false, [(0, 0, 64), (0, 0, 64), (1, 0, 64)], &handle),
+            [None, Some(0), None]
+        );
         // Aliases are not bound: the fifth argument is the third buffer, of rank 2.
         assert_eq!(
             aliases(
+                false,
                 [(0, 0, 64), (1, 0, 64), (1, 0, 64), (1, 32, 64), (2, 0, 64), (2, 0, 64)],
                 &handle
             ),
