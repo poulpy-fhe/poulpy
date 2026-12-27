@@ -2,14 +2,14 @@
 
 **Poulpy-GPU-Portable** provides GPU backends for Poulpy on [CubeCL](https://github.com/tracel-ai/cubecl): the NTT4x30 arithmetic of the CPU backends, bit-identical to `NTT4x30Portable`, on CUDA (`NTT4x30Cuda`), HIP (`NTT4x30Hip`) and wgpu (`NTT4x30Wgpu`: Metal, Vulkan, WebGPU).
 
-It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-hal) and, with `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv` and `enable-bin-fhe`, of [`poulpy-core`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-core), [`poulpy-ckks`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-ckks), [`poulpy-blas`](https://github.com/poulpy-fhe/poulpy/tree/main/libs/poulpy-blas), [`poulpy-gbfv`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-gbfv) and [`poulpy-bin-fhe`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-bin-fhe).
+It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-hal) and, with `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` and `enable-mhe`, of [`poulpy-core`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-core), [`poulpy-ckks`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-ckks), [`poulpy-blas`](https://github.com/poulpy-fhe/poulpy/tree/main/libs/poulpy-blas), [`poulpy-gbfv`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-gbfv), [`poulpy-bin-fhe`](https://github.com/poulpy-fhe/poulpy/tree/main/schemes/poulpy-bin-fhe) and [`poulpy-mhe`](https://github.com/poulpy-fhe/poulpy/tree/main/poulpy-mhe).
 
 | Feature | Backend type | Requirement |
 |---|---|---|
 | `enable-cuda` | `NTT4x30Cuda` | CUDA toolkit |
 | `enable-hip` | `NTT4x30Hip` | ROCm/HIP toolkit |
 | `enable-metal`, `enable-vulkan`, `enable-wgpu` | `NTT4x30Wgpu` | a Metal, Vulkan or WebGPU device |
-| `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` | the scheme layers, on every backend type | none |
+| `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe`, `enable-mhe` | the scheme layers, on every backend type | none |
 
 Normalization at radices above 62 bits uses host staging.
 CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends.
@@ -27,7 +27,7 @@ An encoding reads one word back from the device, the verdict of its range check,
 The standalone transforms also read a range verdict and use the portable transform when an intermediate can overflow. A slot decode skips this read when the plaintext scale and integer width bound the transform.
 The host only receives the decoded slots, and averages those of a replicated plaintext.
 Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
-Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-blas`, `poulpy-gbfv` and `poulpy-bin-fhe`. The backend implements their step hooks with fused launches.
+Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-blas`, `poulpy-gbfv`, `poulpy-bin-fhe` and `poulpy-mhe`. The backend implements their step hooks with fused launches.
 The gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform. Products of several sources against one key share a launch that reads the key once. One launch normalizes every column of a key switch, a relinearization or a prepared plaintext sum, and that of an automorphism added to its operand applies the automorphism and the addition. A square reads one prepared operand. Each launch writes a batch of giant-step products of a linear transformation, and the gadget operands of the batch share their launches. The normalization of a baby step applies its rotation.
 For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
 `glwe_mul_monomial_sum` multiplies a ciphertext by a sum of up to eight monomials.
@@ -37,10 +37,12 @@ The GPU backend can generate the CKKS bootstrapping keys and prepare them withou
 SHIP key generation also keeps the dense secret and the keys on the device. The host writes the slots of each selector mask and the sparse secret, and reads one word per mask.
 The kernels of the client run on a device without 64-bit integers, such as a WebGPU one, on pairs of 32-bit words and with the same bytes: the CKKS bootstrapping keys, and the encoding, encryption, decryption and decoding of the three schemes. Most kernels of the evaluation need 64-bit integers.
 The binary-FHE client generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, the seeds of the blind-rotation key, and one polynomial to prepare the keys, and reads each decrypted word.
+A party of a multiparty protocol generates its shares on the device without a host read or write, also without 64-bit integers. The finalization of a collective GGSW key needs them.
+A Gaussian flood of bound above 64 is drawn in sequence within each chunk of 256 coefficients, so it runs one thread per chunk. A uniform flood runs one thread per coefficient.
 A CPU backend such as `NTT4x30Portable` can also generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
 ```bash
-cargo test --release -p poulpy-gpu-portable --features enable-metal,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe
+cargo test --release -p poulpy-gpu-portable --features enable-metal,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe,enable-mhe
 cargo bench -p poulpy-gpu-portable --bench bootstrapping --features enable-metal,enable-ckks
 cargo bench -p poulpy-gpu-portable --bench gbfv_bootstrapping --features enable-metal,enable-gbfv
 ```
@@ -70,6 +72,6 @@ cargo bench --locked -p poulpy-gpu-portable --features enable-vulkan,enable-ckks
 
 ### WebGPU client checks
 
-With `enable-wgpu` alone among the runtimes, `POULPY_TEST_BROWSER=1` runs the tests on a device with the features and default limits of a browser. Add `cubecl/exclusive-memory-only` to the features to bind the buffers as in a browser. Only the tests whose kernels need no 64-bit integers pass there, such as `client_stays_on_the_device` and `bootstrapping_keys_stay_on_the_device`. Name them on the command line: a kernel the device refuses can also fail the tests that run after it.
+With `enable-wgpu` alone among the runtimes, `POULPY_TEST_BROWSER=1` runs the tests on a device with the features and default limits of a browser. Add `cubecl/exclusive-memory-only` to the features to bind the buffers as in a browser. Only the tests whose kernels need no 64-bit integers pass there, such as `client_stays_on_the_device`, `bootstrapping_keys_stay_on_the_device` and `shares_stay_on_the_device`. Name them on the command line: a kernel the device refuses can also fail the tests that run after it.
 
 See `docs/guides/backends.md` for the runtimes, graph replay and the module's tuning.

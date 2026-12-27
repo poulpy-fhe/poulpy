@@ -16,6 +16,7 @@
 //! - `enable-blas`: the `poulpy-blas` reference compositions on every backend type, on both rings.
 //! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type.
 //! - `enable-bin-fhe`: the `poulpy-bin-fhe` families on every backend type.
+//! - `enable-mhe`: the `poulpy-mhe` protocols on every backend type.
 //!
 //! # Fused steps
 //!
@@ -78,6 +79,8 @@ mod gbfv_codec;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_impl;
 mod hal_impl;
+#[cfg(feature = "enable-mhe")]
+mod mhe_impl;
 mod module;
 mod ntt4x30;
 mod replay;
