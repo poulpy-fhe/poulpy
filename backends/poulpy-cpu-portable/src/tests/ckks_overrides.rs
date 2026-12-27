@@ -79,6 +79,8 @@ thread_local! {
  static POLY_EXTRA: Cell<usize> = const { Cell::new(POLY_EXTRA_DEFAULT) };
  static EVAL_MOD_CALLS: Cell<usize> = const { Cell::new(0) };
  static SHAPING_CALLS: Cell<usize> = const { Cell::new(0) };
+ static SHAPED_ROUND_CALLS: Cell<usize> = const { Cell::new(0) };
+ static SHAPED_ROUND_EXTRA: Cell<usize> = const { Cell::new(SHAPED_ROUND_EXTRA_DEFAULT) };
  /// Whether the EvalMod hook runs the reference behind its marked region instead of failing, for probes that need a
  /// whole bootstrap.
  static EVAL_MOD_FORWARD: Cell<bool> = const { Cell::new(false) };
@@ -144,6 +146,8 @@ poulpy_ckks::impl_ckks_mul_add_derived_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_affine_derived_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_mul_sub_derived_full!(OverrideBackend);
 poulpy_ckks::impl_ckks_approximation_derived_full!(OverrideBackend);
+// The shaped round counts its calls and runs the reference behind a marked region its query adds.
+const SHAPED_ROUND_EXTRA_DEFAULT: usize = 448;
 unsafe impl<Rg: poulpy_hal::layouts::Ring> poulpy_ckks::oep::CKKSShapedRoundingImpl<Rg> for OverrideBackend {
     fn ckks_shaped_round_correction(
         _module: &Module<Self>,
@@ -155,6 +159,31 @@ unsafe impl<Rg: poulpy_hal::layouts::Ring> poulpy_ckks::oep::CKKSShapedRoundingI
     ) {
         SHAPING_CALLS.with(|calls| calls.set(calls.get() + 1));
         crate::ckks_round::shaped_round_correction::<Self, Rg>(carry, h, low, profile, lambda);
+    }
+
+    fn ckks_shaped_round_tmp_bytes(module: &Module<Self>, n: usize, _cols: usize, size: usize) -> usize {
+        SHAPED_ROUND_EXTRA.get() + poulpy_ckks::reference::round::shaped_round_tmp_bytes_reference::<Self, Rg>(module, n, size)
+    }
+
+    fn ckks_shaped_round(
+        module: &Module<Self>,
+        res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        a: &poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>,
+        a_base2k: usize,
+        profile: &poulpy_ckks::shaping::ShapingProfile<Rg>,
+        lambda: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        Module<Self>: poulpy_hal::api::VecZnxNormalize<Self, Rg> + poulpy_hal::api::VecZnxAdd<Self, Rg>,
+    {
+        SHAPED_ROUND_CALLS.set(SHAPED_ROUND_CALLS.get() + 1);
+        carry::with_marked_bytes(SHAPED_ROUND_EXTRA.get(), scratch, |rest| {
+            poulpy_ckks::reference::round::shaped_round_reference(
+                module, res, res_base2k, res_k, a, a_base2k, profile, lambda, rest,
+            )
+        })
     }
 }
 // The round of either ring counts its calls and runs behind a marked region its query adds.
@@ -1391,7 +1420,7 @@ fn decrypt_query_is_the_full_plaintext_beside_its_steps() {
 }
 
 #[test]
-fn ckks_round_reference_dispatches_shaping_correction() {
+fn ckks_round_reference_dispatches_shaped_rounding() {
     use poulpy_ckks::test_suite::parity::helpers::{fixture_ciphertext, snapshot, with_scratch};
     use poulpy_ckks::{CKKSLayout, api::CKKSRoundOps, shaping::ShapingUnit};
     use poulpy_core::layouts::GLWELayout;
@@ -1421,13 +1450,18 @@ fn ckks_round_reference_dispatches_shaping_correction() {
     };
     let mut dst = fixture_ciphertext::<_, Standard>(&module, &dst_layout, 93);
     let mut expected = fixture_ciphertext::<_, Standard>(&reference, &dst_layout, 93);
-    SHAPING_CALLS.with(|calls| calls.set(0));
-    with_scratch::<OverrideBackend, _>(
-        CKKSRoundOps::<OverrideBackend, Standard>::ckks_round_tmp_bytes(&module, &dst, &src),
-        |scratch| module.ckks_round(&mut dst, &src, scratch),
-    )
-    .unwrap();
-    assert_eq!(SHAPING_CALLS.with(Cell::get), 2);
+    let query = || CKKSRoundOps::<OverrideBackend, Standard>::ckks_round_tmp_bytes(&module, &dst, &src);
+    carry::assert_query_takes_extra("ckks_round_tmp_bytes", |bytes| SHAPED_ROUND_EXTRA.set(bytes), query);
+    SHAPED_ROUND_EXTRA.set(SHAPED_ROUND_EXTRA_DEFAULT);
+    let bytes = query();
+    let calls = || (SHAPED_ROUND_CALLS.get(), SHAPING_CALLS.get());
+    SHAPED_ROUND_CALLS.set(0);
+    SHAPING_CALLS.set(0);
+    let mut wide = fixture_ciphertext::<_, Standard>(&module, &layout, 95);
+    with_scratch::<OverrideBackend, _>(bytes, |scratch| module.ckks_round(&mut wide, &dst, scratch)).unwrap_err();
+    assert_eq!(calls(), (0, 0), "a refused rounding entered a hook");
+    with_scratch::<OverrideBackend, _>(bytes, |scratch| module.ckks_round(&mut dst, &src, scratch)).unwrap();
+    assert_eq!(calls(), (1, 2));
     with_scratch::<crate::FFT64Portable, _>(
         CKKSRoundOps::<crate::FFT64Portable, Standard>::ckks_round_tmp_bytes(&reference, &expected, &src_ref),
         |scratch| reference.ckks_round(&mut expected, &src_ref, scratch),

@@ -175,7 +175,7 @@ where
 
 /// Bytes the per-rotation routes of the giant-step loop take for products of `prod_size` limbs and `cols` columns,
 /// `batch` held at once, taking `products_bytes` beside them, into `res` with giant keys no wider than `key`: the lazy
-/// route holds the products of a batch and the accumulator, the fallback first normalizes each product into the
+/// route holds the products of a batch, their gadget operands and the accumulator, the fallback first normalizes each product into the
 /// destination layout, then rotates that accumulator in place (both operands therefore use `res`).
 fn giant_routes_tmp_bytes<BE, R, K, Rg: Ring>(
     module: &Module<BE>,
@@ -207,8 +207,8 @@ where
     let prod_dft = module.vec_znx_dft_bytes_of(n, cols, prod_size);
     let lazy_size = key.size().max(prod_size);
     let lazy_acc_dft = module.vec_znx_dft_bytes_of(n, cols, lazy_size);
-    let lazy_acc_big = module.vec_znx_big_bytes_of(n, cols, lazy_size);
-    let lazy_dft = crate::reference::keyswitching::glwe::gglwe_product_from_dft_tmp_bytes(module, cols - 1, prod_size, key);
+    let lazy_dft =
+        crate::reference::keyswitching::glwe::gglwe_product_from_dft_tmp_bytes(module, batch, cols - 1, prod_size, key);
     let fallback_work = products_bytes
         .max(module.glwe_automorphism_tmp_bytes(res, res, key))
         .max(module.vec_znx_normalize_tmp_bytes())
@@ -220,10 +220,7 @@ where
     });
     let fallback_path =
         BE::scratch_aligned(prod_dft) + BE::scratch_aligned(prod_col_big) + BE::scratch_aligned(fallback_acc) + fallback_work;
-    let lazy_final = BE::scratch_aligned(lazy_acc_big)
-        + module
-            .vec_znx_idft_apply_tmp_bytes()
-            .max(module.vec_znx_big_normalize_tmp_bytes());
+    let lazy_final = module.vec_znx_idft_normalize_tmp_bytes(res.max_size(), lazy_size);
     let lazy_dft_path =
         batch * BE::scratch_aligned(prod_dft) + BE::scratch_aligned(lazy_acc_dft) + products_bytes.max(lazy_dft).max(lazy_final);
     fallback_path.max(lazy_dft_path)

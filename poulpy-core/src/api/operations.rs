@@ -786,6 +786,49 @@ pub trait GGSWRotate<BE: Backend> {
         R: GGSWToBackendMut<BE> + GGSWInfos;
 }
 
+/// Maximum number of terms in [`GLWEMulMonomialSum`]. The derived implementation keeps the rotation views on the stack.
+pub const MAX_MONOMIAL_SUM_TERMS: usize = 8;
+
+/// Multiplication of a GLWE ciphertext by a sum of one to [`MAX_MONOMIAL_SUM_TERMS`] monomials on the standard ring.
+pub trait GLWEMulMonomialSum<BE: Backend> {
+    /// Scratch bytes of [`Self::glwe_mul_monomial_sum`] into `res` for a ciphertext of the layout of `a`, at most
+    /// `terms` terms and coefficients encoding at most the limbs of `b`.
+    ///
+    /// # Panics
+    ///
+    /// If `terms` is outside `1..=MAX_MONOMIAL_SUM_TERMS`.
+    fn glwe_mul_monomial_sum_tmp_bytes<R, A, B>(&self, res: &R, a: &A, b: &B, terms: usize) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: IntPolyInfos + GLWEInfos;
+
+    /// `res = a · Σ_t b[t] X^exponents[t]`, each product at `cnv_offset`, that of [`GLWEMulPlain::glwe_mul_plain`],
+    /// summed exactly and normalized once into `res`, canonical at `res.k()`.
+    ///
+    /// `b[t]` is a plaintext of degree 1, read at its [`encoded_k`](IntPolyInfos::encoded_k), and an exponent is taken
+    /// modulo `2n`. `a`, of the degree, rank and radix of `res`, is read at its `k`, normalized once first when its flag
+    /// is clear. The bits of [`GLWEMulPlain::glwe_mul_plain_sum`] over the rotations of `a` bound `base2k`.
+    ///
+    /// # Panics
+    ///
+    /// Before writing `res`, as [`assert_glwe_mul_monomial_sum`](crate::layouts::assert_glwe_mul_monomial_sum)
+    /// refuses, or if `scratch` holds less than the query.
+    #[allow(clippy::too_many_arguments)]
+    fn glwe_mul_monomial_sum<R, A, B>(
+        &self,
+        cnv_offset: usize,
+        res: &mut R,
+        a: &A,
+        exponents: &[usize],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        R: GLWEToBackendMut<BE> + GLWEInfos,
+        A: GLWEToBackendRef<BE> + GLWEInfos,
+        B: GLWEToBackendRef<BE> + IntPolyInfos + GLWEInfos;
+}
+
 /// Multiplies stored polynomial limbs by `X^k - 1` in the negacyclic ring.
 ///
 /// This is raw limb arithmetic: it preserves destination layout metadata and performs

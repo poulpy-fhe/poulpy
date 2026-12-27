@@ -2,7 +2,8 @@
 //! Counting probes of the step hooks of `GGLWEProductDigitsStridedImpl` the linear
 //! transformations reach: a transformation on powers-of-two rotations enters
 //! `gglwe_products_from_dft` and, through the default of `gglwe_products_idft_normalize`,
-//! `gglwe_product_idft_normalize`, on the exact budgets the queries return with the probes'
+//! `gglwe_product_idft_normalize`, and any transformation with rotated baby and giant steps enters
+//! `gglwe_product_idft_normalize_automorphism` and `gglwe_gadget_operands_from_dft`, on the exact budgets the queries return with the probes'
 //! extra scratch, and matches `FFT64Portable`.
 
 mod capacity;
@@ -10,13 +11,18 @@ mod capacity;
 use crate::{FFT64Portable, NTT4x30Portable, hal_impl::delegating_backend::ProductStepsFFT64Portable as Probed};
 use poulpy_core::{
     GGLWEPreparedFactory, GLWEKeyswitch,
+    gadget::gglwe_gadget_dft_apply_from_dft_tmp_bytes,
     layouts::{
         BackendGLWE, Base2K, Degree, Dnum, GGLWEInfos, GGLWELayout, GGLWEPreparedToBackendRef, GLWEAlloc, GLWELayout, LWEInfos,
         Rank, TorusPrecision, assert_gglwe_products_sum, prepared::GGLWEPreparedBackendRef,
     },
-    oep::{GGLWEProductDigitsStridedImpl, gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived},
+    oep::{
+        GGLWEProductDigitsStridedImpl, gglwe_gadget_operands_from_dft_derived, gglwe_product_idft_normalize_automorphism_derived,
+        gglwe_product_idft_normalize_automorphism_tmp_bytes_derived, gglwe_products_sum_derived,
+        gglwe_products_sum_tmp_bytes_derived,
+    },
     reference::keyswitching::GGLWEProductDigitsStridedReference,
-    test_suite::parity::{ParityShapes, test_linear_transformation_powers_of_two_parity},
+    test_suite::parity::{ParityShapes, test_linear_transformation_parity, test_linear_transformation_powers_of_two_parity},
     test_suite::{assert_refuses_before_scratch, with_scratch},
 };
 use poulpy_hal::{
@@ -36,6 +42,8 @@ thread_local! {
     static SUM_CALLS: Cell<usize> = const { Cell::new(0) };
     static PRODUCTS_FROM_DFT: Cell<usize> = const { Cell::new(0) };
     static PRODUCT_IDFT_NORMALIZE: Cell<usize> = const { Cell::new(0) };
+    static PRODUCT_AUTOMORPHISM: Cell<usize> = const { Cell::new(0) };
+    static GADGET_OPERANDS: Cell<usize> = const { Cell::new(0) };
 }
 
 // Make the smaller operand cost more, so a rounded-up limb count cannot stand in for the actual shape.
@@ -294,6 +302,75 @@ unsafe impl poulpy_core::oep::GGLWEProductDigitsStridedImpl<Standard> for Probed
             )
         });
     }
+
+    fn gglwe_gadget_operands_from_dft_tmp_bytes<K>(
+        module: &Module<Self>,
+        _count: usize,
+        a_size: usize,
+        output_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        K: GGLWEInfos,
+    {
+        EXTRA + gglwe_gadget_dft_apply_from_dft_tmp_bytes::<Self, _, _>(module, a_size, output_size, key_infos)
+    }
+
+    fn gglwe_gadget_operands_from_dft<K>(
+        module: &Module<Self>,
+        res: &mut [VecZnxDftBackendMut<'_, Self, Standard>],
+        a: &mut [VecZnxDftBackendMut<'_, Self, Standard>],
+        a_base2k: usize,
+        key_infos: &K,
+        output_size: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        K: GGLWEInfos,
+    {
+        probed(&GADGET_OPERANDS, EXTRA, scratch, |rest| {
+            gglwe_gadget_operands_from_dft_derived(module, res, a, a_base2k, key_infos, output_size, rest);
+        });
+    }
+
+    fn gglwe_product_idft_normalize_automorphism_tmp_bytes<K>(
+        module: &Module<Self>,
+        res_size: usize,
+        product_size: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize
+    where
+        K: GGLWEInfos,
+    {
+        EXTRA
+            + gglwe_product_idft_normalize_automorphism_tmp_bytes_derived::<Self, _, Standard>(
+                module,
+                res_size,
+                product_size,
+                a_size,
+                key_infos,
+            )
+    }
+
+    fn gglwe_product_idft_normalize_automorphism(
+        module: &Module<Self>,
+        p: i64,
+        res: &mut VecZnxBackendMut<'_, Self, Standard>,
+        res_base2k: usize,
+        res_k: usize,
+        res_dft: &mut VecZnxDftBackendMut<'_, Self, Standard>,
+        a: &VecZnxDftBackendRef<'_, Self, Standard>,
+        key: &GGLWEPreparedBackendRef<'_, Self, Standard>,
+        body: Option<(&VecZnxBackendRef<'_, Self, Standard>, usize)>,
+        a_base2k: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        probed(&PRODUCT_AUTOMORPHISM, EXTRA, scratch, |rest| {
+            gglwe_product_idft_normalize_automorphism_derived(
+                module, p, res, res_base2k, res_k, res_dft, a, key, body, a_base2k, rest,
+            )
+        });
+    }
 }
 
 #[test]
@@ -319,6 +396,31 @@ fn powers_of_two_linear_transformation_enters_the_step_hooks() {
     {
         assert!(after > before, "the evaluation did not enter {hook}");
     }
+}
+
+#[test]
+fn linear_transformation_enters_the_baby_and_giant_step_hooks() {
+    let params = TestParams {
+        size: 1 << 8,
+        base2k: 12,
+        n: 1 << 8,
+    };
+    PRODUCT_AUTOMORPHISM.set(0);
+    GADGET_OPERANDS.set(0);
+    test_linear_transformation_parity::<FFT64Portable, Probed, Standard>(
+        &params,
+        &ParityShapes::default(),
+        &Module::<FFT64Portable>::new(params.size as u64),
+        &Module::<Probed>::new(params.size as u64),
+    );
+    assert!(
+        PRODUCT_AUTOMORPHISM.get() > 0,
+        "the evaluation did not enter gglwe_product_idft_normalize_automorphism"
+    );
+    assert!(
+        GADGET_OPERANDS.get() > 0,
+        "the evaluation did not enter gglwe_gadget_operands_from_dft"
+    );
 }
 
 fn sum_layouts() -> (GLWELayout, GGLWELayout) {

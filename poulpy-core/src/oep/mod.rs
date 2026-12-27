@@ -43,7 +43,7 @@
 //! the provided implementations for all core families except
 //! the families without a ring parameter: the standard-only families (LWE conversion,
 //! LWE key switching, the encryption, preparation and decompression of the LWE keys,
-//! packing, GLWE/GGSW rotate, `mul_xp_minus_one`), whose traits take standard-ring
+//! packing, GLWE/GGSW rotate, `mul_monomial_sum`, `mul_xp_minus_one`), whose traits take standard-ring
 //! operands, and
 //! [`GLWECIConversionImpl`], whose conversions take one standard and one
 //! conjugate-invariant operand, and whose degree switch and conjugate-invariant key
@@ -186,8 +186,12 @@ pub use decryption::*;
 pub use derived::factored_evaluation::glwe_eval_factored_derived;
 #[doc(hidden)]
 pub use derived::keyswitching::{
-    gglwe_product_idft_normalize_witnessed_derived, gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived,
+    gglwe_gadget_operands_from_dft_derived, gglwe_product_idft_normalize_automorphism_derived,
+    gglwe_product_idft_normalize_automorphism_tmp_bytes_derived, gglwe_product_idft_normalize_witnessed_derived,
+    gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived,
 };
+#[doc(hidden)]
+pub use derived::operations::{glwe_mul_monomial_sum_derived, glwe_mul_monomial_sum_tmp_bytes_derived};
 pub use encryption::*;
 pub use external_product::*;
 pub use factored_evaluation::*;
@@ -199,7 +203,7 @@ pub use secret::*;
 
 /// Forwards every core family except the standard-only families (LWE conversion,
 /// LWE key switching, the LWE key encryption, preparation and decompression, packing,
-/// GLWE/GGSW rotate, `mul_xp_minus_one`) and the conjugate-invariant conversions.
+/// GLWE/GGSW rotate, `mul_monomial_sum`, `mul_xp_minus_one`) and the conjugate-invariant conversions.
 ///
 /// Select the individual family macros instead when replacing an operation. The
 /// reference gadget-product and external-product bodies require contiguous DFT limbs.

@@ -826,6 +826,47 @@ pub unsafe trait GLWERotateImpl: Backend {
         R: GLWEToBackendMut<Self>;
 }
 
+/// Multiplication by a sum of monomials on the standard ring.
+///
+/// # Safety
+/// Overrides must match the derived result bit for bit, run [`crate::layouts::assert_glwe_mul_monomial_sum`]
+/// before writing, and stay within their scratch query. The query accepts the same term counts as the operation.
+/// The memory, layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
+pub unsafe trait GLWEMulMonomialSumImpl: GLWERotateImpl + GLWEMulPlainImpl + GLWENormalizeImpl {
+    /// Default body: `glwe_mul_monomial_sum_tmp_bytes_derived`, the normalized ciphertext and one rotation per term
+    /// beside the larger of [`GLWENormalizeImpl::glwe_normalize_tmp_bytes`](crate::oep::GLWENormalizeImpl::glwe_normalize_tmp_bytes)
+    /// and [`GLWEMulPlainImpl::glwe_mul_plain_sum_tmp_bytes`].
+    fn glwe_mul_monomial_sum_tmp_bytes<R, A, B>(module: &Module<Self>, res: &R, a: &A, b: &B, terms: usize) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: IntPolyInfos + GLWEInfos,
+    {
+        crate::oep::derived::operations::glwe_mul_monomial_sum_tmp_bytes_derived::<Self, _, _, _>(module, res, a, b, terms)
+    }
+
+    /// Default body: `glwe_mul_monomial_sum_derived`, [`GLWERotateImpl::glwe_rotate`] by each non-zero exponent, then
+    /// [`GLWEMulPlainImpl::glwe_mul_plain_sum`] of the rotations by the coefficients.
+    #[allow(clippy::too_many_arguments)]
+    fn glwe_mul_monomial_sum<R, A, B>(
+        module: &Module<Self>,
+        cnv_offset: usize,
+        res: &mut R,
+        a: &A,
+        exponents: &[usize],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        R: GLWEToBackendMut<Self> + GLWEInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos,
+        B: GLWEToBackendRef<Self> + IntPolyInfos + GLWEInfos,
+    {
+        crate::oep::derived::operations::glwe_mul_monomial_sum_derived::<Self, _, _, _>(
+            module, cnv_offset, res, a, exponents, b, scratch,
+        )
+    }
+}
+
 /// Backend-provided GGSW rotation operations, on the standard ring only.
 ///
 /// # Safety
@@ -1613,6 +1654,15 @@ crate::reference_family! {
     [+ crate::oep::GLWETraceImpl + crate::oep::GLWERotateImpl + crate::oep::GLWESubImpl]
     ($be:ty $(, [$($generics:tt)+])?) => {
         unsafe impl $(<$($generics)+>)? $crate::oep::GLWEPackImpl for $be {}
+    };
+}
+
+crate::reference_family! {
+    /// Selects the sum of products of rotated ciphertexts by constants.
+    impl_glwe_mul_monomial_sum_derived_full
+    [+ crate::oep::GLWERotateImpl + crate::oep::GLWEMulPlainImpl + crate::oep::GLWENormalizeImpl]
+    ($be:ty $(, [$($generics:tt)+])?) => {
+        unsafe impl $(<$($generics)+>)? $crate::oep::GLWEMulMonomialSumImpl for $be {}
     };
 }
 

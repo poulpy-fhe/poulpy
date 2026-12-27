@@ -105,6 +105,7 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64Neon);
 ::poulpy_core::impl_glwe_pack_derived_full!(super::FFT64Neon);
 ::poulpy_core::impl_glwe_rotate_reference_full!(super::FFT64Neon);
 ::poulpy_core::impl_ggsw_rotate_derived_full!(super::FFT64Neon);
+::poulpy_core::impl_glwe_mul_monomial_sum_derived_full!(super::FFT64Neon);
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::FFT64Neon);
 ::poulpy_core::impl_glwe_ci_conversion_reference_full!(super::FFT64Neon);
 poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30Neon);
@@ -116,6 +117,7 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30Neon);
 ::poulpy_core::impl_glwe_pack_derived_full!(super::NTT4x30Neon);
 ::poulpy_core::impl_glwe_rotate_reference_full!(super::NTT4x30Neon);
 ::poulpy_core::impl_ggsw_rotate_derived_full!(super::NTT4x30Neon);
+::poulpy_core::impl_glwe_mul_monomial_sum_derived_full!(super::NTT4x30Neon);
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::NTT4x30Neon);
 ::poulpy_core::impl_glwe_ci_conversion_reference_full!(super::NTT4x30Neon);
 #[cfg(feature = "enable-rayon")]
@@ -136,6 +138,8 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::FFT64NeonRayon);
 ::poulpy_core::impl_glwe_rotate_reference_full!(super::FFT64NeonRayon);
 #[cfg(feature = "enable-rayon")]
 ::poulpy_core::impl_ggsw_rotate_derived_full!(super::FFT64NeonRayon);
+#[cfg(feature = "enable-rayon")]
+::poulpy_core::impl_glwe_mul_monomial_sum_derived_full!(super::FFT64NeonRayon);
 #[cfg(feature = "enable-rayon")]
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::FFT64NeonRayon);
 #[cfg(feature = "enable-rayon")]
@@ -158,6 +162,8 @@ poulpy_cpu_portable::impl_cpu_core_defaults!(super::NTT4x30NeonRayon);
 ::poulpy_core::impl_glwe_rotate_reference_full!(super::NTT4x30NeonRayon);
 #[cfg(feature = "enable-rayon")]
 ::poulpy_core::impl_ggsw_rotate_derived_full!(super::NTT4x30NeonRayon);
+#[cfg(feature = "enable-rayon")]
+::poulpy_core::impl_glwe_mul_monomial_sum_derived_full!(super::NTT4x30NeonRayon);
 #[cfg(feature = "enable-rayon")]
 ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(super::NTT4x30NeonRayon);
 #[cfg(feature = "enable-rayon")]

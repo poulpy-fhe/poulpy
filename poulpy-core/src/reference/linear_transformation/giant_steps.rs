@@ -19,8 +19,8 @@ use poulpy_hal::{
         VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalizeTmpBytes, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes,
     },
     layouts::{
-        Backend, GaloisElement, PrepareHint, Ring, ScratchArena, VecZnxBigToBackendMut, VecZnxBigToBackendRef,
-        VecZnxDftBackendMut, VecZnxDftToBackendMut, VecZnxDftToBackendRef, vec_znx_dft_backend_ref_from_mut,
+        Backend, GaloisElement, PrepareHint, Ring, ScratchArena, VecZnxBigToBackendRef, VecZnxDftBackendMut,
+        VecZnxDftToBackendMut, vec_znx_dft_backend_ref_from_mut,
     },
 };
 
@@ -29,17 +29,17 @@ use std::collections::BTreeMap;
 use crate::{
     GLWEAdd, GLWEAutomorphism, GLWECopy, GLWEMulPlain, LinearTransformation, LinearTransformationGiantStep, ScratchArenaTakeGLWE,
     api::GLWENormalize,
-    gadget::{cnv_offset_to_limb_offset, prod_dft_size},
+    gadget::{cnv_offset_to_limb_offset, gglwe_gadget_dft_operand_size, prod_dft_size},
     layouts::{
         Base2K, DiagonalOperand, GGLWEInfos, GLWEDiagonalProd, GLWEInfos, GLWEToBackendMut, GetAutomorphismKey, LWEInfos,
         LinearTransformationPlan, ModuleCoreAlloc, Scale,
         prepared::{GLWEAutomorphismKeyPreparedBackendRef, PreparedDiagonal},
     },
     reference::{
-        keyswitching::{GGLWEProductReference, GLWEKeyswitchInternal, glwe::gglwe_product_from_dft},
+        keyswitching::{GGLWEProductReference, GLWEKeyswitchInternal},
         linear_transformation::{
             inner_product::glwe_accumulate_prepared_baby_steps_dft_tmp_bytes,
-            lazy::{glwe_dft_add_dft_assign, glwe_dft_copy_dft, glwe_idft_dft_into_big, glwe_normalize_big_into},
+            lazy::{glwe_dft_add_dft_assign, glwe_dft_copy_dft},
         },
     },
 };
@@ -372,68 +372,91 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
 
         let mut res_initialized = false;
         let mut prods: Vec<VecZnxDftBackendMut<'_, BE, Rg>> = prods.iter_mut().map(|prod| prod.to_backend_mut()).collect();
-        for (g, giant_key) in giant_keys.iter().enumerate() {
-            if g % batch == 0 {
-                let steps = g..(g + batch).min(giant_keys.len());
-                products.products(module, &mut prods[..steps.len()], steps, &mut scratch_phase);
-            }
-            let prod_dft = &mut prods[g % batch];
-            let galois = schedule.giant_steps[g].galois;
-            if galois_is_identity(galois) {
-                let prod_dft_ref = poulpy_hal::layouts::vec_znx_dft_backend_ref_from_mut(prod_dft);
-                let mut lazy_acc_dft_backend = lazy_acc_dft.to_backend_mut();
-                if res_initialized {
-                    glwe_dft_add_dft_assign(module, &mut lazy_acc_dft_backend, &prod_dft_ref);
-                } else {
-                    glwe_dft_copy_dft(module, &mut lazy_acc_dft_backend, &prod_dft_ref);
-                }
-            } else {
-                let key = giant_key.as_ref().unwrap();
-                {
+        for start in (0..giant_keys.len()).step_by(batch) {
+            let end = (start + batch).min(giant_keys.len());
+            products.products(module, &mut prods[..end - start], start..end, &mut scratch_phase);
+            let mut g = start;
+            while g < end {
+                let Some(key) = &giant_keys[g] else {
+                    let prod_dft_ref = poulpy_hal::layouts::vec_znx_dft_backend_ref_from_mut(&prods[g - start]);
                     let mut lazy_acc_dft_backend = lazy_acc_dft.to_backend_mut();
+                    if res_initialized {
+                        glwe_dft_add_dft_assign(module, &mut lazy_acc_dft_backend, &prod_dft_ref);
+                    } else {
+                        glwe_dft_copy_dft(module, &mut lazy_acc_dft_backend, &prod_dft_ref);
+                    }
+                    res_initialized = true;
+                    g += 1;
+                    continue;
+                };
+                // The consecutive rotations by keys of one layout lay out their operands together.
+                let layout = key.gglwe_layout();
+                let count = giant_keys[g..end]
+                    .iter()
+                    .take_while(|key| key.as_ref().is_some_and(|key| key.gglwe_layout() == layout))
+                    .count();
+                let sources = &mut prods[g - start..][..count];
+                let output_size = key_output_size.min(key.key.size());
+                let operand_size = gglwe_gadget_dft_operand_size(&key.key, prod_size, output_size);
+                let n = res.n().as_usize();
+                let (mut operands, mut scratch_product) =
+                    scratch_phase
+                        .borrow()
+                        .take_vec_znx_dft_slice_scratch(n, count, cols - 1, operand_size);
+                let mut operands: Vec<VecZnxDftBackendMut<'_, BE, Rg>> =
+                    operands.iter_mut().map(|operand| operand.to_backend_mut()).collect();
+                BE::gglwe_gadget_operands_from_dft(
+                    module,
+                    &mut operands,
+                    sources,
+                    prod_base2k.as_usize(),
+                    &key.key,
+                    output_size,
+                    &mut scratch_product,
+                );
+                for (i, (operand, source)) in operands.iter().zip(sources.iter()).enumerate() {
+                    let key = giant_keys[g + i].as_ref().expect("a rotating step holds its key");
                     crate::layouts::assert_no_row_offset("glwe_linear_transformation_eval", &key.key);
                     // A twist that reduces to the identity on the operand takes no plan.
-                    let n = res.n().as_usize();
-                    let p = operand_galois::<Rg>(n, galois);
+                    let p = operand_galois::<Rg>(n, schedule.giant_steps[g + i].galois);
                     let plan = (p != 1).then(|| BE::vec_znx_dft_automorphism_plan(module, n, p));
-                    gglwe_product_from_dft(
+                    BE::gglwe_product_fused(
                         module,
-                        &mut lazy_acc_dft_backend,
-                        prod_dft,
-                        prod_base2k.as_usize(),
+                        &mut lazy_acc_dft.to_backend_mut(),
+                        output_size,
+                        &vec_znx_dft_backend_ref_from_mut(operand),
                         &key.key,
-                        key_output_size,
                         nonzero_giant_rotations,
+                        &[Some((&vec_znx_dft_backend_ref_from_mut(source), 0))],
                         plan.as_ref(),
                         res_initialized,
-                        &mut scratch_phase,
+                        &mut scratch_product,
                     );
+                    res_initialized = true;
                 }
+                g += count;
             }
-            res_initialized = true;
         }
         assert!(res_initialized, "linear transformation has no giant steps");
 
-        let (mut lazy_acc_big, mut scratch_phase) = scratch_phase.take_vec_znx_big_scratch(res.n().as_usize(), cols, lazy_size);
-        {
-            let mut lazy_acc_big_backend = lazy_acc_big.to_backend_mut();
-            glwe_idft_dft_into_big(
-                module,
-                &mut lazy_acc_big_backend,
-                &lazy_acc_dft.to_backend_ref(),
-                &mut scratch_phase,
+        // The accumulator is read no more: one inverse transform and normalization per column.
+        let mut res_backend = res.to_backend_mut();
+        let mut lazy_acc_dft = lazy_acc_dft.to_backend_mut();
+        for col in 0..cols {
+            module.vec_znx_idft_normalize(
+                &mut res_backend.data,
+                res_base2k.as_usize(),
+                res_k,
+                cnv_offset_lo,
+                col,
+                &mut lazy_acc_dft,
+                col,
+                prod_base2k.as_usize(),
+                None,
+                None,
+                &mut scratch_phase.borrow(),
             );
         }
-
-        let lazy_acc_ref = lazy_acc_big.to_backend_ref();
-        glwe_normalize_big_into(
-            module,
-            res,
-            &lazy_acc_ref,
-            prod_base2k.as_usize(),
-            cnv_offset_lo,
-            &mut scratch_phase,
-        );
         return;
     }
 

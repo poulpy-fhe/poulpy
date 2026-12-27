@@ -248,18 +248,20 @@ pub(crate) use ggsw::*;
 mod gglwe_product {
     use poulpy_hal::{
         api::{
-            VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes,
-            VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeTmpBytes,
+            ScratchArenaTakeVecZnx, VecZnxAutomorphism, VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism,
+            VecZnxDftAutomorphismAddWithPlanTmpBytes, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftNormalize,
+            VecZnxIdftNormalizeTmpBytes,
         },
         layouts::{
             Backend, Module, Ring, ScratchArena, VecZnxBackendMut, VecZnxBackendRef, VecZnxDftBackendMut, VecZnxDftBackendRef,
+            vec_znx_backend_ref_from_mut,
         },
     };
 
     use crate::{
         layouts::{
-            GGLWEInfos, GGLWELayout, assert_gglwe_product_idft_normalize, assert_gglwe_products_sum,
-            prepared::GGLWEPreparedBackendRef,
+            GGLWEInfos, GGLWELayout, assert_gglwe_gadget_operands_from_dft, assert_gglwe_product_idft_normalize,
+            assert_gglwe_product_idft_normalize_automorphism, assert_gglwe_products_sum, prepared::GGLWEPreparedBackendRef,
         },
         oep::{GGLWEProductDigitsStridedImpl, GGLWEProductRoundings},
         reference::keyswitching::glwe::{GGLWEProductReference, gglwe_product_idft_normalize_tmp_bytes_reference},
@@ -332,6 +334,110 @@ mod gglwe_product {
                     None => run(&mut scratch.borrow()),
                 }
             });
+        }
+    }
+
+    /// [`GGLWEProductDigitsStridedImpl::gglwe_gadget_operands_from_dft`] one source at a time.
+    #[doc(hidden)]
+    pub fn gglwe_gadget_operands_from_dft_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, K: GGLWEInfos, Rg: Ring>(
+        module: &Module<BE>,
+        res: &mut [VecZnxDftBackendMut<'_, BE, Rg>],
+        a: &mut [VecZnxDftBackendMut<'_, BE, Rg>],
+        a_base2k: usize,
+        key_infos: &K,
+        output_size: usize,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        Module<BE>: VecZnxDftApply<BE, Rg>
+            + VecZnxIdftNormalize<BE, Rg>
+            + VecZnxGadgetDecompose<BE, Rg>
+            + VecZnxGadgetDecomposeTmpBytes
+            + VecZnxIdftNormalizeTmpBytes,
+    {
+        assert_gglwe_gadget_operands_from_dft(res, a, a_base2k, key_infos, output_size);
+        let a_size = a.iter().map(|a| a.size()).max().unwrap_or(0);
+        assert!(
+            scratch.available()
+                >= crate::gadget::gglwe_gadget_dft_apply_from_dft_tmp_bytes::<BE, _, _>(module, a_size, output_size, key_infos),
+            "gglwe_gadget_operands_from_dft: scratch below its query"
+        );
+        for (res, a) in res.iter_mut().zip(a) {
+            crate::gadget::gglwe_gadget_dft_apply_from_dft(module, res, a, a_base2k, key_infos, output_size, scratch);
+        }
+    }
+
+    /// Scratch of [`gglwe_product_idft_normalize_automorphism_derived`]: the normalized product, then the product.
+    #[doc(hidden)]
+    pub fn gglwe_product_idft_normalize_automorphism_tmp_bytes_derived<
+        BE: GGLWEProductDigitsStridedImpl<Rg>,
+        K: GGLWEInfos,
+        Rg: Ring,
+    >(
+        module: &Module<BE>,
+        res_size: usize,
+        product_size: usize,
+        a_size: usize,
+        key_infos: &K,
+    ) -> usize {
+        let cols = key_infos.rank_out().as_usize() + 1;
+        BE::scratch_aligned(BE::vec_znx_bytes_of(key_infos.n().as_usize(), cols, res_size))
+            + BE::gglwe_product_idft_normalize_tmp_bytes(module, res_size, product_size, a_size, key_infos)
+    }
+
+    /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize_automorphism`] as
+    /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] beside the destination, then the automorphism.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn gglwe_product_idft_normalize_automorphism_derived<BE: GGLWEProductDigitsStridedImpl<Rg>, Rg: Ring>(
+        module: &Module<BE>,
+        p: i64,
+        res: &mut VecZnxBackendMut<'_, BE, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_dft: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        a: &VecZnxDftBackendRef<'_, BE, Rg>,
+        key: &GGLWEPreparedBackendRef<'_, BE, Rg>,
+        body: Option<(&VecZnxBackendRef<'_, BE, Rg>, usize)>,
+        a_base2k: usize,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        Module<BE>: VecZnxAutomorphism<BE, Rg>,
+    {
+        assert_gglwe_product_idft_normalize_automorphism(p, res, res_dft, a, key, body);
+        poulpy_hal::oep::check_rounding_parameters::<BE>(res.size(), res_base2k, res_k, a_base2k, false);
+        assert!(
+            scratch.available()
+                >= gglwe_product_idft_normalize_automorphism_tmp_bytes_derived::<BE, _, Rg>(
+                    module,
+                    res.size(),
+                    res_dft.size(),
+                    a.size(),
+                    key
+                ),
+            "gglwe_product_idft_normalize_automorphism: scratch below its query"
+        );
+        let (mut normalized, mut rest) = scratch
+            .borrow()
+            .take_vec_znx_scratch::<Rg>(res.n(), res_dft.cols(), res.size());
+        BE::gglwe_product_idft_normalize(
+            module,
+            &mut normalized,
+            res_base2k,
+            res_k,
+            0,
+            res_dft,
+            a,
+            key,
+            1,
+            &[],
+            body,
+            a_base2k,
+            None,
+            &mut rest,
+        );
+        let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(&normalized);
+        for col in 0..normalized.cols() {
+            module.vec_znx_automorphism(p, res, col, &normalized, col);
         }
     }
 

@@ -269,6 +269,10 @@ macro_rules! core_backend_test_suite {
                     $crate::test_suite::step_hooks::test_gglwe_product_fused_rejects_invalid_operands,
                 gglwe_product_idft_normalize_rejects_invalid_operands =>
                     $crate::test_suite::step_hooks::test_gglwe_product_idft_normalize_rejects_invalid_operands,
+                gglwe_product_idft_normalize_automorphism_rejects_invalid_operands =>
+                    $crate::test_suite::step_hooks::test_gglwe_product_idft_normalize_automorphism_rejects_invalid_operands,
+                gglwe_gadget_operands_from_dft_rejects_invalid_items =>
+                    $crate::test_suite::step_hooks::test_gglwe_gadget_operands_from_dft_rejects_invalid_items,
                 gglwe_products_idft_normalize_rejects_invalid_items =>
                     $crate::test_suite::step_hooks::test_gglwe_products_idft_normalize_rejects_invalid_items,
                 gglwe_products_from_dft_rejects_invalid_items =>

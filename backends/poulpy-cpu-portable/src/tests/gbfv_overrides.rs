@@ -1,11 +1,12 @@
-//! Counting probes of the GBFV encoding hooks, which run the portable kernels behind a marked region their queries
+//! Counting probes of the GBFV encoding hooks and of the core product by a sparse polynomial, which run the portable kernels behind a marked region their queries
 //! add. Every operation over a hook enters it on exactly its query and matches the oracle, and no call the API refuses
 //! enters it.
 use std::cell::Cell;
 
 use dashu_int::{IBig, UBig};
 use poulpy_core::{
-    layouts::{GLWEBackendMut, GLWEBackendRef, LWEInfos},
+    layouts::{GLWEBackendMut, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos},
+    oep::{GLWEMulMonomialSumImpl, glwe_mul_monomial_sum_derived, glwe_mul_monomial_sum_tmp_bytes_derived},
     test_suite::with_scratch,
 };
 use poulpy_cpu_oracle::FFT64Oracle;
@@ -18,7 +19,7 @@ use poulpy_gbfv::{
     oep::GBFVEncodingImpl,
     test_suite::{
         noise::linear_transformation::test_gbfv_linear_transformation_encode_host,
-        parity::{test_gbfv_bootstrap_parity, test_gbfv_encode_decode_slots_parity},
+        parity::{test_gbfv_bootstrap_parity, test_gbfv_encode_decode_slots_parity, test_gbfv_mul_parity},
     },
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
@@ -49,6 +50,7 @@ const PATTERN: u8 = 0x3C;
 thread_local! {
     static ENCODE_CALLS: Cell<usize> = const { Cell::new(0) };
     static DECODE_CALLS: Cell<usize> = const { Cell::new(0) };
+    static MONOMIAL_SUM_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The probe's counters and its marked region.
@@ -122,6 +124,47 @@ unsafe impl GBFVEncodingImpl for Probe {
             plans.decode_slots(res.data_mut(), a.data(), base2k, tmp);
         });
     }
+}
+
+unsafe impl GLWEMulMonomialSumImpl for Probe {
+    fn glwe_mul_monomial_sum_tmp_bytes<R, A, B>(module: &Module<Self>, res: &R, a: &A, b: &B, terms: usize) -> usize
+    where
+        R: GLWEInfos,
+        A: GLWEInfos,
+        B: IntPolyInfos + GLWEInfos,
+    {
+        EXTRA + glwe_mul_monomial_sum_tmp_bytes_derived::<Self, _, _, _>(module, res, a, b, terms)
+    }
+
+    fn glwe_mul_monomial_sum<R, A, B>(
+        module: &Module<Self>,
+        cnv_offset: usize,
+        res: &mut R,
+        a: &A,
+        exponents: &[usize],
+        b: &[&B],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        R: GLWEToBackendMut<Self> + GLWEInfos,
+        A: GLWEToBackendRef<Self> + GLWEInfos,
+        B: GLWEToBackendRef<Self> + IntPolyInfos + GLWEInfos,
+    {
+        Hooks::count(&MONOMIAL_SUM_CALLS);
+        Hooks::behind_marker(scratch, |rest| {
+            glwe_mul_monomial_sum_derived::<Self, _, _, _>(module, cnv_offset, res, a, exponents, b, rest)
+        });
+    }
+}
+
+/// The product of ciphertexts multiplies by a sparse `t` through the core product by a sparse polynomial, on its query.
+#[test]
+fn gbfv_mul_enters_the_sparse_product() {
+    MONOMIAL_SUM_CALLS.set(0);
+    test_gbfv_mul_parity(&Module::<FFT64Oracle>::new(512), &Module::<Probe>::new(512));
+    assert!(
+        MONOMIAL_SUM_CALLS.get() > 0,
+        "the multiplication by t did not enter glwe_mul_monomial_sum"
+    );
 }
 
 /// The encoder of `t = 29 * 2^57 + 1` with `e = 3` at degree `2^6`: `p^e` has 186 bits, three words.

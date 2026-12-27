@@ -1,10 +1,14 @@
 //! Core-derived arithmetic built from backend-selected core operations.
 
+use crate::MAX_MONOMIAL_SUM_TERMS;
 use crate::layouts::operand_degree;
 use crate::layouts::{
-    GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos,
+    GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GLWEViewRef,
+    IntPolyInfos, LWEInfos,
 };
-use poulpy_hal::layouts::{CnvPVecLBackendRef, CnvPVecRBackendRef, Module, Ring, ScratchArena, VecZnxDftBackendMut};
+use crate::{ScratchArenaTakeGLWE, api::GLWEBytesOf};
+use arrayvec::ArrayVec;
+use poulpy_hal::layouts::{CnvPVecLBackendRef, CnvPVecRBackendRef, Module, Ring, ScratchArena, Standard, VecZnxDftBackendMut};
 
 pub(crate) fn ggsw_rotate_tmp_bytes_derived<BE: crate::oep::GLWERotateImpl>(module: &Module<BE>) -> usize {
     BE::glwe_rotate_tmp_bytes(module)
@@ -56,6 +60,85 @@ pub(crate) fn ggsw_rotate_assign_derived<BE: crate::oep::GLWERotateImpl, R>(
             BE::glwe_rotate_assign(module, k, &mut res_at, &mut scratch_iter);
         }
     }
+}
+
+/// Default query of [`GLWEMulMonomialSumImpl::glwe_mul_monomial_sum`](crate::oep::GLWEMulMonomialSumImpl::glwe_mul_monomial_sum), which
+/// an override that falls back to it can report.
+#[doc(hidden)]
+pub fn glwe_mul_monomial_sum_tmp_bytes_derived<BE, R, A, B>(module: &Module<BE>, res: &R, a: &A, b: &B, terms: usize) -> usize
+where
+    BE: crate::oep::GLWERotateImpl + crate::oep::GLWEMulPlainImpl + crate::oep::GLWENormalizeImpl,
+    R: GLWEInfos,
+    A: GLWEInfos,
+    B: IntPolyInfos + GLWEInfos,
+{
+    assert!(
+        (1..=MAX_MONOMIAL_SUM_TERMS).contains(&terms),
+        "glwe_mul_monomial_sum: expected 1 to {MAX_MONOMIAL_SUM_TERMS} terms"
+    );
+    let copy = BE::scratch_aligned(module.glwe_bytes_of_from_infos(a));
+    let sum = BE::glwe_mul_plain_sum_tmp_bytes(module, res, a, b).max(BE::glwe_normalize_tmp_bytes(module));
+    (terms + 1)
+        .checked_mul(copy)
+        .and_then(|copies| copies.checked_add(sum))
+        .expect("glwe_mul_monomial_sum: scratch size overflows usize")
+}
+
+/// Default body of [`GLWEMulMonomialSumImpl::glwe_mul_monomial_sum`](crate::oep::GLWEMulMonomialSumImpl::glwe_mul_monomial_sum), which
+/// an override can fall back to.
+#[doc(hidden)]
+pub fn glwe_mul_monomial_sum_derived<BE, R, A, B>(
+    module: &Module<BE>,
+    cnv_offset: usize,
+    res: &mut R,
+    a: &A,
+    exponents: &[usize],
+    b: &[&B],
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: crate::oep::GLWERotateImpl + crate::oep::GLWEMulPlainImpl + crate::oep::GLWENormalizeImpl,
+    R: GLWEToBackendMut<BE> + GLWEInfos,
+    A: GLWEToBackendRef<BE> + GLWEInfos,
+    B: GLWEToBackendRef<BE> + IntPolyInfos + GLWEInfos,
+{
+    crate::layouts::assert_glwe_mul_monomial_sum(module, res, a, exponents, b);
+    let widest = b.iter().max_by_key(|b| b.encoded_k()).expect("one term at least");
+    assert!(
+        scratch.available() >= glwe_mul_monomial_sum_tmp_bytes_derived::<BE, _, _, _>(module, res, a, *widest, b.len()),
+        "glwe_mul_monomial_sum: scratch below its query"
+    );
+    let (mut normalized, mut rest) = scratch.borrow().take_glwe_scratch(a);
+    let a = if a.is_canonical() {
+        a.to_backend_ref()
+    } else {
+        BE::glwe_normalize(module, &mut normalized, a, &mut rest.borrow());
+        normalized.to_backend_ref()
+    };
+    let two_n = 2 * a.n().as_usize();
+    let mut rotations = ArrayVec::<_, MAX_MONOMIAL_SUM_TERMS>::new();
+    for &exponent in exponents {
+        let power = exponent % two_n;
+        if power == 0 {
+            rotations.push(None);
+        } else {
+            let (mut rotated, next) = rest.take_glwe_scratch(&a);
+            BE::glwe_rotate(module, power as i64, &mut rotated, &&a);
+            rotations.push(Some(rotated));
+            rest = next;
+        }
+    }
+    let operands: ArrayVec<GLWEViewRef<'_, BE>, MAX_MONOMIAL_SUM_TERMS> = rotations
+        .iter()
+        .map(|rotation| {
+            GLWEViewRef::from_inner(match rotation {
+                Some(rotated) => rotated.to_backend_ref(),
+                None => crate::layouts::glwe_backend_ref_from_ref::<BE, Standard>(&a),
+            })
+        })
+        .collect();
+    let refs: ArrayVec<_, MAX_MONOMIAL_SUM_TERMS> = operands.iter().collect();
+    let offsets = [cnv_offset; MAX_MONOMIAL_SUM_TERMS];
+    BE::glwe_mul_plain_sum(module, res, &refs, b, &offsets[..b.len()], &mut rest);
 }
 
 /// `res = a - res`, with a rank-zero operand affecting the body only.

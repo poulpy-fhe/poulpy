@@ -8,12 +8,13 @@
 //! | [`test_round_error_is_shaped`] | the rounding error is `−g·h·2^-(k+λ)` with `\|\|h\|\|_∞ <= 2^(λ−1)` |
 //! | [`test_round_error_is_shaped_conjugate_invariant`] | the same on the conjugate-invariant ring, for the invariant shift of `U` |
 //! | [`test_round_beyond_pass_rounds_plainly_first`] | a drop beyond the pass size rounds plainly to `k + λ`, then shaped |
+//! | [`test_round_reads_live_limbs`] | a source lowered below its allocation rounds as one allocated at its precision |
 //! | [`test_round_rejects_incompatible_layouts`] | mismatched ranks and degrees, and an arena one byte short, leave operands unchanged |
 //! | [`test_round_rejects_invalid_widths`] | a wider destination and a drop beyond `log_delta`, leaving operands unchanged |
 
 use crate::oep::CKKSShapedRoundingObserveImpl;
 use anyhow::Result;
-use poulpy_core::layouts::{GLWEInfos, GLWEToBackendRef, LWEInfos};
+use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, SetK};
 use poulpy_hal::{
     api::{ReimNew, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxNormalize, VecZnxNormalizeTmpBytes},
     layouts::{
@@ -330,6 +331,53 @@ where
     let plain = round(module, &src, &params, k + pass)?;
     let staged = round(module, &with_layout::<BE>(&plain, layout), &params, k)?;
     assert_eq!(digits::<BE>(&direct), digits::<BE>(&staged));
+    Ok(())
+}
+
+pub fn test_round_reads_live_limbs<BE, F, E>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) -> Result<()>
+where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: poulpy_hal::layouts::HostDataRef,
+    for<'a> BE::BufMut<'a>: poulpy_hal::layouts::HostDataMut,
+    Module<BE>: TestContextModule<BE>,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let mut lowered = encrypted::<BE, F, E>(&params, module, host_module);
+    let live = lowered.size() - 1;
+    let k = live * params.base2k;
+    // Dropping two bits with U = 1 rounds a last digit of 1 down. Reading the
+    // extra limb would carry a unit into that digit and round it up instead.
+    {
+        let mut wide = GLWEToBackendMut::<BE>::to_backend_mut(&mut lowered);
+        for col in 0..wide.rank().as_usize() + 1 {
+            wide.data_mut().at_mut(col, live - 1)[0] = 1;
+            wide.data_mut().at_mut(col, live)[0] = 1 << params.base2k;
+        }
+    }
+    lowered.set_k(k.into());
+    let mut compact = alloc_ct(&params, module, k);
+    compact.set_meta(lowered.meta());
+    {
+        let source = GLWEToBackendRef::<BE>::to_backend_ref(&lowered);
+        let mut twin = GLWEToBackendMut::<BE>::to_backend_mut(&mut compact);
+        for col in 0..source.rank().as_usize() + 1 {
+            for limb in 0..live {
+                twin.data_mut().at_mut(col, limb).copy_from_slice(source.data().at(col, limb));
+            }
+        }
+    }
+    GLWEToBackendMut::<BE>::set_canonical(&mut compact, false);
+    assert!(lowered.max_size() > compact.max_size());
+    let dst_k = k - 2;
+    let shaped = SlotLayout::Replicated(ReplicatedLayout::new(0, 1, &[1, 0, 0, 0])?);
+    let have = round(module, &with_layout::<BE>(&lowered, shaped), &params, dst_k)?;
+    let want = round(module, &with_layout::<BE>(&compact, shaped), &params, dst_k)?;
+    assert_eq!(digits::<BE>(&have), digits::<BE>(&want));
     Ok(())
 }
 

@@ -15,6 +15,8 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// and `λ = min(drop, max_pass_bits)` the shaping depth
 /// ([`ShapingProfile`](crate::shaping::ShapingProfile)).
 ///
+/// Shaped rounding reads only the first `ceil(a.k() / a.base2k())` limbs of each column, even if the buffer is wider.
+///
 /// Shaped rounding is how a replicated layout leaves its extra bits. Replicated
 /// encryption rounds through it after encrypting `λ` bits wider. A caller rounds
 /// the finer of two replicated operands to the other's scale before a sum, which

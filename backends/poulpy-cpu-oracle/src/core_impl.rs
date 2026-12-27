@@ -38,6 +38,7 @@ macro_rules! impl_oracle_core_standard {
         ::poulpy_core::impl_glwe_pack_derived_full!($be);
         ::poulpy_core::impl_glwe_rotate_reference_full!($be);
         ::poulpy_core::impl_ggsw_rotate_derived_full!($be);
+        ::poulpy_core::impl_glwe_mul_monomial_sum_derived_full!($be);
         ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!($be);
     };
 }
