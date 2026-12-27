@@ -164,10 +164,10 @@ pub fn assert_blind_rotation_execute<BE, R, L>(
             brk.dist,
         );
     }
-    assert!(
-        (brk.block_size() == 1 && lut.extension_factor() == 1) || brk.x_pow_a.is_some(),
-        "invalid key: x_pow_a has not been initialized"
-    );
+    if brk.block_size() > 1 || lut.extension_factor() > 1 {
+        let powers = brk.monomials().expect("invalid key: x_pow_a has not been initialized");
+        assert!(powers.len() >= 2 * module.n(), "invalid key: incomplete monomial table");
+    }
     assert!(
         scratch.available()
             >= module.blind_rotation_execute_tmp_bytes_reference(brk.block_size(), lut.extension_factor(), res, brk),

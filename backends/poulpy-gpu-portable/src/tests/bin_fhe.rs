@@ -199,6 +199,23 @@ fn blind_rotation_falls_back() {
     }
 }
 
+#[test]
+fn blind_rotation_zero_rows_matches_reference() {
+    let rotation = Rotation::new(layout(64, 6, 17, 0, 17, 1), Distribution::BinaryBlock(3), 1, 17);
+    let [got, expected] = rotation.outputs();
+    assert!(got == expected, "zero-row blind rotation differs from its reference");
+}
+
+#[test]
+#[should_panic(expected = "incomplete monomial table")]
+fn blind_rotation_refuses_empty_monomials() {
+    let mut rotation = Rotation::new(layout(64, 6, 17, 3, 17, 1), Distribution::BinaryBlock(3), 1, 34);
+    rotation.key.set_monomials(Some(Vec::new()));
+    let mut res = rotation.module.glwe_alloc_from_infos(&rotation.output);
+    let mut scratch = rotation.scratch();
+    rotation.run(&mut res, &mut scratch);
+}
+
 /// An output narrowed to no precision keeps its limbs, as with the reference body.
 #[test]
 fn blind_rotation_without_precision() {
@@ -487,6 +504,21 @@ fn fhe_uint_prepare_matches_reference() {
     let word = Preparation::<u64>::new(64, 4, 2, 1, true);
     assert_eq!(word.check(0, 64, 1).0, 4);
     assert_eq!(word.check(5, 33, 1).0, 4);
+}
+
+#[test]
+fn fhe_uint_prepare_extended_scratch_bound() {
+    let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
+    let module = &byte.module;
+    let size = module.fhe_uint_prepare_tmp_bytes(3, 2, &byte.output, &byte.input, &byte.layout);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(size);
+    let mut res: FheUintPrepared<Buf, u8, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&byte.output);
+    module.fhe_uint_prepare(&mut res, &byte.input, &byte.key, &mut scratch.borrow());
+    let expected = byte.run(true, 0, 8, 1);
+    for (bit, want) in expected.iter().enumerate() {
+        let got = Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data());
+        assert!(&got == want, "bit {bit} differs from its reference");
+    }
 }
 
 /// Every key and the outputs at a radix of their own, the last limb of the outputs partial: the steps after the rotations

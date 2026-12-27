@@ -16,8 +16,8 @@ use poulpy_core::{
     GLWECopy, GLWEKeyswitch, GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE,
     api::GGSWPreparedFactory,
     layouts::{
-        Base2K, GGSWInfos, GGSWPreparedViewMut, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEAlloc, LWEInfos,
-        LWELayout, LWEToBackendRef, Rank, prepared::GGLWEPreparedToBackendRef,
+        GGSWInfos, GGSWPreparedViewMut, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEAlloc, LWEInfos, LWELayout,
+        LWEToBackendRef, Rank, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -74,7 +74,7 @@ where
         L: LWEToBackendRef<Self> + LWEInfos,
     {
         // An output without limbs holds no storage to rotate in.
-        if fused(brk.block_size(), lut.extension_factor(), brk.base2k()) && res.size() > 0 {
+        if fused(brk.block_size(), lut.extension_factor(), brk) && res.size() > 0 {
             assert_blind_rotation_execute(module, res, lwe, lut, brk, scratch);
             let switched = [switched(module, lut, lwe)];
             let (mut acc, mut scratch) = scratch.borrow().take_glwe_scratch(res);
@@ -88,10 +88,9 @@ where
     }
 }
 
-/// Whether [`rotate_by_blocks`] takes the rotations: a block-binary key of several coefficients per block, a table of one
-/// polynomial, and a radix of the normalization kernel.
-fn fused(block_size: usize, extension_factor: usize, base2k: Base2K) -> bool {
-    block_size > 1 && extension_factor == 1 && (1..=KERNEL_RADIX).contains(&base2k.as_usize())
+/// A block product needs at least one key row to bind the prepared matrices.
+fn fused(block_size: usize, extension_factor: usize, brk: &impl BlindRotationKeyInfos) -> bool {
+    block_size > 1 && extension_factor == 1 && brk.dnum().as_usize() > 0 && (1..=KERNEL_RADIX).contains(&brk.base2k().as_usize())
 }
 
 /// The body and mask of `lwe` at the modulus of the rotation by `lut`.
@@ -220,7 +219,14 @@ where
         A: GLWEInfos,
         B: BDDKeyInfos,
     {
-        prepare_tmp_bytes(module, block_size, extension_factor, res_infos, bits_infos, bdd_infos)
+        // Integer preparation always executes with extension factor one. Cover that path even
+        // when the caller also asks for the scratch of an extended rotation.
+        let bytes = prepare_tmp_bytes(module, block_size, res_infos, bits_infos, bdd_infos);
+        if extension_factor == 1 {
+            bytes
+        } else {
+            bytes.max(module.fhe_uint_prepare_tmp_bytes_reference(block_size, extension_factor, res_infos, bits_infos, bdd_infos))
+        }
     }
 
     fn fhe_uint_prepare_custom_multi_thread<K, T: UnsignedInteger>(
@@ -236,7 +242,7 @@ where
         K: BDDKeyHelper<Self::OwnedBuf, CGGI, Self> + BDDKeyInfos,
     {
         let (cbt, _, _) = key.get_cbt_key();
-        if prepared(cbt.block_size(), 1, res, cbt) {
+        if prepared(cbt.block_size(), res, cbt) {
             prepare_batches(module, threads, res, bits, bit_start, bit_count, key, scratch)
         } else {
             module.fhe_uint_prepare_custom_multi_thread_reference(threads, res, bits, bit_start, bit_count, key, scratch)
@@ -245,15 +251,14 @@ where
 }
 
 /// Whether [`prepare_batches`] takes the keys: a rotation that [`fused`] takes, and steps that [`batched`] takes.
-fn prepared<R: GGSWInfos, B: CircuitBootstrappingKeyInfos>(block_size: usize, extension_factor: usize, res: &R, cbt: &B) -> bool {
-    fused(block_size, extension_factor, cbt.brk_infos().base2k()) && batched(cbt, res)
+fn prepared<R: GGSWInfos, B: CircuitBootstrappingKeyInfos>(block_size: usize, res: &R, cbt: &B) -> bool {
+    fused(block_size, 1, &cbt.brk_infos()) && batched(cbt, res)
 }
 
 /// Scratch bytes of [`prepare_batches`] where [`prepared`] takes the keys, of the reference elsewhere.
 fn prepare_tmp_bytes<RT: GpuRuntime, R, A, B>(
     module: &Module<BE<RT>>,
     block_size: usize,
-    extension_factor: usize,
     res_infos: &R,
     bits_infos: &A,
     bdd_infos: &B,
@@ -264,9 +269,9 @@ where
     B: BDDKeyInfos,
     Module<BE<RT>>: FheUintPrepareReference<CGGI, BE<RT>>,
 {
-    let reference = module.fhe_uint_prepare_tmp_bytes_reference(block_size, extension_factor, res_infos, bits_infos, bdd_infos);
+    let reference = module.fhe_uint_prepare_tmp_bytes_reference(block_size, 1, res_infos, bits_infos, bdd_infos);
     let cbt = bdd_infos.cbt_infos();
-    if !prepared(block_size, extension_factor, res_infos, &cbt) {
+    if !prepared(block_size, res_infos, &cbt) {
         return reference;
     }
     let brk = cbt.brk_infos();
@@ -374,7 +379,7 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
     // One worker, and none for no bit.
     let workers = worker_count::<<BE<RT> as Backend>::TaskExecutor>(threads, bit_count);
     assert!(
-        scratch.available() >= workers * prepare_tmp_bytes(module, cbt.block_size(), 1, res, bits, key),
+        scratch.available() >= workers * prepare_tmp_bytes(module, cbt.block_size(), res, bits, key),
         "fhe_uint_prepare: insufficient scratch"
     );
     let ggsw = res.ggsw_layout();
