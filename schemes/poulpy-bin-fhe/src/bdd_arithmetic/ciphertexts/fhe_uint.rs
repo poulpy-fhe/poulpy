@@ -317,6 +317,10 @@ impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
             sk_glwe.n() == module.n() as u32,
             "the secret degree differs from the module degree"
         );
+        assert!(
+            word.rank() == sk_glwe.rank(),
+            "the ciphertext rank differs from the secret's rank"
+        );
         let bytes = Self::word_decrypt_tmp_bytes(module, word);
         assert!(scratch.available() >= bytes, "decrypt: insufficient scratch");
 
