@@ -200,8 +200,19 @@ fn another_thread_keeps_its_launches_while_a_closure_is_recorded() {
 fn a_closure_that_panics_leaves_the_device_usable() {
     let module = Module::<Gpu>::new(N as u64);
     let a = vector(|i| i as i64, 2);
-    // The calls after the first are the runs of the capture.
-    for failing in [2, 3] {
+    // The number of planning passes depends on the runtime.
+    let mut runs = 0;
+    {
+        let mut res = vector(|_| 1, 2);
+        let replay = Replay::<Runtime>::record(|| {
+            runs += 1;
+            body(&module, &mut res, &a);
+        });
+        assert!(replay.is_graph());
+    }
+    assert!(runs > 1);
+    // The first call executes normally. Fail each subsequent capture pass in turn.
+    for failing in 2..=runs {
         let mut res = vector(|_| 1, 2);
         let mut calls = 0;
         let panicked = catch_unwind(AssertUnwindSafe(|| {
@@ -212,9 +223,14 @@ fn a_closure_that_panics_leaves_the_device_usable() {
             });
         }));
         assert!(panicked.is_err());
-        // Launches execute again, and reads are served.
-        add_assign(&module, &mut res, &a);
-        let want: Vec<i64> = (0..2 * N).map(|i| 1 + 2 * i as i64).collect();
+        assert_eq!(calls, failing);
+        // A fresh graph can be recorded and replayed after the failed capture.
+        {
+            let mut replay = Replay::<Runtime>::record(|| body(&module, &mut res, &a));
+            assert!(replay.is_graph());
+            replay.replay();
+        }
+        let want: Vec<i64> = (0..2 * N).map(|i| 1 + 3 * i as i64).collect();
         assert_eq!(read(&res), want);
     }
 }

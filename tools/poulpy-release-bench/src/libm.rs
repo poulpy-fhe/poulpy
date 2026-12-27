@@ -24,8 +24,9 @@ use poulpy_core::{
     api::TransferInto,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling, GLWETensorKeyPreparedFactory},
     layouts::{
-        BackendGLWESecret, Base2K, Degree, Dsize, GGLWELayout, GLWEAutomorphismKeyLayout, GLWELayout, GLWETensorKeyLayout,
-        LWEInfos, GLWEAutomorphismKeyAlloc, GLWESecretAlloc, GLWETensorKeyAlloc, ModuleCoreAlloc, Rank, SetK, TorusPrecision, k_digit_of,
+        BackendGLWESecret, Base2K, Degree, Dsize, GGLWELayout, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout,
+        GLWESecretAlloc, GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
+        k_digit_of,
         prepared::{GLWEAutomorphismKeyPrepared, GLWESecretPrepared, GLWETensorKeyPrepared},
     },
 };
@@ -298,7 +299,6 @@ where
             .max(module.glwe_automorphism_key_prepare_tmp_bytes(&atk));
         Self {
             module,
-            client,
             k,
             sk_raw,
             sk,
@@ -306,6 +306,7 @@ where
             prepare: ScratchOwned::alloc(prepare),
             xe: client.source([2u8; 32]),
             xa: client.source([1u8; 32]),
+            client,
         }
     }
 
@@ -351,9 +352,9 @@ where
     /// A fresh ciphertext of width `k` holding `values` in its real parts, encrypted on the client and moved to the
     /// evaluated module.
     fn encrypt(&mut self, values: &[f64]) -> CKKSCiphertextOwned<BE> {
-        let mut pt = self
-            .client
-            .ckks_plaintext_alloc_from_slots(slots(), base2k(), TorusPrecision((LOG_DELTA + HEADROOM) as u32));
+        let mut pt =
+            self.client
+                .ckks_plaintext_alloc_from_slots(slots(), base2k(), TorusPrecision((LOG_DELTA + HEADROOM) as u32));
         pt.set_meta(layout(self.k).meta);
         self.client
             .ckks_encode_slots_host_into(&mut pt, values, &vec![0.0; slots()], &mut self.arena.borrow())
@@ -383,9 +384,9 @@ where
         (**ct).transfer_into(&mut *moved);
         moved.set_meta(ct.meta());
         let log_delta = moved.log_delta();
-        let mut pt = self
-            .client
-            .ckks_plaintext_alloc_from_slots(slots(), base2k(), TorusPrecision((log_delta + DECODE_HEADROOM) as u32));
+        let mut pt =
+            self.client
+                .ckks_plaintext_alloc_from_slots(slots(), base2k(), TorusPrecision((log_delta + DECODE_HEADROOM) as u32));
         pt.set_meta(GLWEPlaintextMeta {
             scale: Scale::Log(log_delta),
             slots: SlotsKind::Complex,
@@ -452,7 +453,9 @@ where
         module
             .ckks_polynomial_approximation_eval(y, &ct_x, &approximation, &tsk, &mut scratch.borrow())
             .unwrap();
-        module.ckks_rsqrt_assign(steps, y, &ct_half, &tsk, &mut scratch.borrow()).unwrap();
+        module
+            .ckks_rsqrt_assign(steps, y, &ct_half, &tsk, &mut scratch.borrow())
+            .unwrap();
         module.synchronize();
     };
     op(&client.module, &mut y, &mut scratch);

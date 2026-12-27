@@ -25,7 +25,7 @@ fn gbfv_bootstrap_replay() {
         api::{ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
         layouts::{Module, ScratchOwned},
     };
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     type Gpu = crate::tests::Gpu;
 
     for ring in [true, false] {
@@ -48,7 +48,11 @@ fn gbfv_bootstrap_replay() {
         let plain: f64 = run.check(&module, &dst.borrow());
 
         crate::reset_launch_counters();
-        let mut replay = crate::Replay::<super::Runtime>::record(bootstrap);
+        let calls = Cell::new(0u64);
+        let mut replay = crate::Replay::<super::Runtime>::record(|| {
+            calls.set(calls.get() + 1);
+            bootstrap();
+        });
         let recording = crate::launch_counters();
         // The trace leaves out the deferred zero fills of fresh buffers, which the counters include.
         let fills = crate::launch_breakdown()
@@ -65,8 +69,10 @@ fn gbfv_bootstrap_replay() {
             replay.retained_bytes()
         );
         assert!(replay.is_graph(), "ring={ring}: the bootstrapping is recorded as a graph");
-        assert!(
-            (recording.launches - fills).is_multiple_of(replay.launches() as u64),
+        assert!(replay.launches() > 0);
+        assert_eq!(
+            recording.launches - fills,
+            calls.get() * replay.launches() as u64,
             "ring={ring}: the recording holds every launch of the bootstrapping"
         );
         for _ in 0..3 {
