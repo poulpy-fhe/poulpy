@@ -84,18 +84,25 @@ impl PackedTable {
             n.is_power_of_two() && (MIN_DEGREE..=MAX_DEGREE).contains(&n),
             "packed transform: degree outside the range it takes"
         );
-        // Block b of the layer of m blocks reduces modulo X^(n/m) - z, z of phase (1/order + bitrev(b)) / m: the odd
-        // powers of a root of order 2n for the standard ring, of order 4n for the conjugate-invariant one.
+        // Block b of the layer of m blocks reduces modulo X^(n/m) - z, z = s * s^(order * bitrev(b)) for s a root of
+        // order 2 * order * m: the odd powers of a root of order 2n for the standard ring, of order 4n for the
+        // conjugate-invariant one. Each layer runs through its blocks in bit-reversed order, one product per entry.
         let order = if ci { 4 } else { 2 };
+        let root = |e: i64| -> [u64; 4] { std::array::from_fn(|i| pow(ROOT[i], e, Q[i]) as u64) };
+        let product = |x: [u64; 4], y: [u64; 4]| -> [u64; 4] { std::array::from_fn(|i| x[i] * y[i] % Q[i] as u64) };
         let mut fwd = vec![W::default(); n];
         let mut inv = vec![W::default(); n];
         for log in 0..n.ilog2() {
             let m = 1usize << log;
-            for b in 0..m {
-                let rev = (b as u32).reverse_bits().checked_shr(32 - log).unwrap_or(0) as usize;
-                let exp = ((1 + order * rev) * ((1 << LOG_ROOT_ORDER) / (2 * m * order))) as i64;
-                fwd[m + b] = W::new(|i| pow(ROOT[i], exp, Q[i]));
-                inv[m + b] = W::new(|i| pow(ROOT[i], -exp, Q[i]));
+            let e = ((1 << LOG_ROOT_ORDER) / (2 * order * m)) as i64;
+            let (step, step_inv) = (root(order as i64 * e), root(-(order as i64) * e));
+            let (mut z, mut z_inv) = (root(e), root(-e));
+            for j in 0..m {
+                let b = (j as u32).reverse_bits().checked_shr(32 - log).unwrap_or(0) as usize;
+                fwd[m + b] = W::new(|i| z[i] as u32);
+                inv[m + b] = W::new(|i| z_inv[i] as u32);
+                z = product(z, step);
+                z_inv = product(z_inv, step_inv);
             }
         }
         let scale = |den: usize| W::new(|i| ((pow(den as u32, -1, Q[i]) as u64 * CRT[i] as u64) % Q[i] as u64) as u32);

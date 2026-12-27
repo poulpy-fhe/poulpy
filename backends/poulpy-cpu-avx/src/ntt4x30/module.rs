@@ -9,7 +9,7 @@
 //! - The [`NttHandleFactory`] implementation, which allocates the handle on the heap
 //!   and verifies AVX2 availability at runtime.
 
-use std::{any::TypeId, ptr::NonNull, sync::OnceLock};
+use std::{any::TypeId, ptr::NonNull};
 
 use poulpy_cpu_portable::kernels::ntt4x30::{
     fused::SplitTables,
@@ -26,7 +26,7 @@ use super::{NTT4x30Avx, packed::PackedTable};
 
 /// Opaque handle for the [`NTT4x30Avx`](super::NTT4x30Avx) backend.
 ///
-/// Holds the tables of the split transform that every AVX2 transform runs, built with the module,
+/// Holds the tables of the split and packed transforms on both rings, built with the module,
 /// and the lazy-accumulation metadata for `q120b × q120c` and `q120b × q120b` products.
 ///
 /// This struct is heap-allocated during module creation and freed when the
@@ -34,8 +34,8 @@ use super::{NTT4x30Avx, packed::PackedTable};
 #[repr(C)]
 pub struct NTT4x30AvxHandle {
     split: SplitTables,
-    /// The packed transform's tables of the module's degree, standard ring first, built on first use.
-    packed: [OnceLock<PackedTable>; 2],
+    /// The packed transform's tables of the module's degree, standard ring first.
+    packed: [PackedTable; 2],
     meta_bbc: BbcMeta<Primes30>,
     meta_bbb: BbbMeta<Primes30>,
     table_cache: ::poulpy_cpu_portable::table_cache::ModuleTableCache,
@@ -201,7 +201,7 @@ unsafe impl NttHandleFactory for NTT4x30AvxHandle {
         NTT4x30AvxHandle {
             table_cache: Default::default(),
             split: SplitTables::new(NTT4x30Avx::MIN_DEGREE, n),
-            packed: Default::default(),
+            packed: [PackedTable::new(n, false), PackedTable::new(n, true)],
             meta_bbc: BbcMeta::new(),
             meta_bbb: BbbMeta::new(),
         }
@@ -233,12 +233,12 @@ unsafe impl ::poulpy_cpu_portable::table_cache::ModuleTableCacheProvider for NTT
     }
 }
 
-/// The packed transform's table of `module` on ring `R`, built on first use, which serves every degree the module does.
+/// The packed transform's table of `module` on ring `R`, built with it, which serves every degree the module does.
 pub(crate) fn packed_table<R: Ring>(module: &Module<NTT4x30Avx>) -> &PackedTable {
     let ci = TypeId::of::<R>() == TypeId::of::<ConjugateInvariant>();
     // SAFETY: `ptr()` points to the handle `create_ntt_handle` built, which lives as long as `module`.
     let handle = unsafe { &*module.ptr() };
-    handle.packed[ci as usize].get_or_init(|| PackedTable::new(module.n(), ci))
+    &handle.packed[ci as usize]
 }
 
 /// The split transform's tables of `module`, built with it.
