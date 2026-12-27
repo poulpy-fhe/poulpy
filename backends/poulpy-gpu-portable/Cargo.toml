@@ -19,7 +19,7 @@ test-utils = []
 enable-cuda = ["cubecl/cuda"]
 enable-hip = ["cubecl/hip"]
 # The wgpu runtime, with the shader compiler of each target.
-enable-metal = ["cubecl/metal"]
+enable-metal = ["cubecl/wgpu-msl"]
 enable-vulkan = ["cubecl/vulkan"]
 enable-wgpu = ["cubecl/webgpu"]
 enable-core = ["dep:poulpy-core", "poulpy-cpu-portable/enable-core"]
