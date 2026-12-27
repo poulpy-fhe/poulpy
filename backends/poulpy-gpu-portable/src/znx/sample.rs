@@ -43,10 +43,6 @@ const COUNTER: usize = 17;
 
 const CHUNK: u32 = STREAM_CHUNK as u32;
 
-/// 32-bit words of a key.
-#[cfg(feature = "enable-bin-fhe")]
-const KEY_WORDS: u32 = 8;
-
 #[cube]
 fn rotl(v: u32, #[comptime] by: u32) -> u32 {
     (v << by) | (v >> comptime!(32 - by))
@@ -151,11 +147,13 @@ fn new_key(k0: u32, k1: u32, k2: u32, k3: u32, k4: u32, k5: u32, k6: u32, k7: u3
 /// The key stored from word `at` of `seeds`.
 #[cfg(feature = "enable-bin-fhe")]
 #[cube]
-fn stored_key(seeds: &[u32], at: u32) -> Array<u32> {
+fn stored_key<W: Word>(seeds: &[W], at: u32) -> Array<u32> {
     let mut key = Array::<u32>::new(8usize);
     #[unroll]
-    for i in 0..8usize {
-        key[i] = seeds[at as usize + i];
+    for i in 0..4usize {
+        let word = seeds[at as usize + i];
+        key[2 * i] = W::low(word);
+        key[2 * i + 1] = W::high(word);
     }
     key
 }
@@ -645,7 +643,7 @@ fn binomial_kernel<W: Word>(
 #[allow(clippy::too_many_arguments)]
 fn binomials_kernel<W: Word>(
     res: &mut [W],
-    seeds: &[u32],
+    seeds: &[W],
     n: u32,
     cols: u32,
     res_base: u32,
@@ -663,7 +661,7 @@ fn binomials_kernel<W: Word>(
     let pos = ABSOLUTE_POS as u32;
     if pos < n * cols {
         let col = pos / n;
-        let key = stored_key(seeds, seeds_base + KEY_WORDS * col);
+        let key = stored_key::<W>(seeds, seeds_base + SEED_WORDS * col);
         let base = res_base + col * res_step;
         binomial::<W>(
             res,
@@ -1205,7 +1203,7 @@ fn mask_kernel<W: Word>(
 #[allow(clippy::too_many_arguments)]
 fn masks_kernel<W: Word>(
     res: &mut [W],
-    seeds: &[u32],
+    seeds: &[W],
     n: u32,
     cols: u32,
     res_base: u32,
@@ -1221,7 +1219,7 @@ fn masks_kernel<W: Word>(
     let blocks = mask_blocks(draws);
     if pos < cols * blocks {
         let col = pos / blocks;
-        let key = stored_key(seeds, seeds_base + KEY_WORDS * col);
+        let key = stored_key::<W>(seeds, seeds_base + SEED_WORDS * col);
         let base = res_base + col * res_step;
         mask_block::<W>(res, &key, pos - col * blocks, n, base, res_stride, live, draws, base2k, pad);
     }
@@ -1487,7 +1485,15 @@ pub(crate) fn fill_mask<RT: GpuRuntime>(res: &Column, live: usize, base2k: usize
     wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
-/// Seeds in a device buffer, 32 bytes each, those of a launch side by side.
+/// Bytes of a stored seed.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) const SEED_BYTES: usize = 32;
+
+/// 64-bit words of a stored seed.
+#[cfg(feature = "enable-bin-fhe")]
+const SEED_WORDS: u32 = (SEED_BYTES / size_of::<u64>()) as u32;
+
+/// Seeds in device storage, [`SEED_BYTES`] each, those of a launch side by side.
 #[cfg(feature = "enable-bin-fhe")]
 pub(crate) struct StoredSeeds {
     pub(crate) binding: Binding,
@@ -1501,12 +1507,12 @@ impl StoredSeeds {
     /// The word the first starts at, for a launch over `cols` columns.
     fn base(&self, cols: usize) -> u32 {
         assert!(self.count == cols, "one seed per column");
-        let base = self.binding.base::<u32>() as usize + self.first * KEY_WORDS as usize;
+        let base = self.binding.base::<u64>() as usize + self.first * SEED_WORDS as usize;
         assert!(
-            (self.first + self.count) * 32 <= self.binding.len,
+            (self.first + self.count) * SEED_BYTES <= self.binding.len,
             "seed selection out of range"
         );
-        u32::try_from(base + cols * KEY_WORDS as usize).expect("seeds beyond the 32-bit word range");
+        u32::try_from(base + cols * SEED_WORDS as usize).expect("seeds beyond the 32-bit word range");
         base as u32
     }
 }
@@ -1521,7 +1527,7 @@ pub(crate) fn fill_masks<RT: GpuRuntime>(res: &Columns, live: usize, base2k: usi
         RT, W, Label::SampleMasks, count * draws * 8, masks_kernel::<W>, (count * draws.div_ceil(8), RT::GROUP, RT::GROUP);
         [
             first.binding => W,
-            seeds.binding => u32,
+            seeds.binding => W,
         ];
         [
             first.n as u32,
@@ -1556,7 +1562,7 @@ pub(crate) fn add_binomials<RT: GpuRuntime>(
         RT, W, Label::SampleBinomials, units * ((place.size - first_limb) * 16 * first.words as usize + 16), binomials_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
             first.binding => W,
-            seeds.binding => u32,
+            seeds.binding => W,
         ];
         [
             first.n as u32,

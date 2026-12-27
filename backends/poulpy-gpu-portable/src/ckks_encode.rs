@@ -21,7 +21,7 @@ use crate::{
     ckks_decode::{Twiddles, floats, slot_position, turned_stages},
     ckks_round::{check_shaping, preimage, product, shaping_table},
     float::{FloatCell, Format, Soft, add, load, load_mut, mul, mul_add, negate, negate_if, power_of_two, store},
-    runtime::{Binding, GpuRef, GpuRuntime, Label, Word, access, launch_floats, read_at, wipe_binding},
+    runtime::{Binding, GpuBuf, GpuRef, GpuRuntime, Label, Word, access, launch_floats, read_at, wipe_binding},
     znx::{Column, Columns, center, shift_right},
 };
 
@@ -223,12 +223,14 @@ fn inverse_stage_kernel<C: FloatCell, W: Word>(
 
 /// Moves `count` words, the source left zeroed.
 #[cube(launch_unchecked)]
-fn move_kernel<C: FloatCell>(dst: &mut [C], src: &mut [C], count: u32, dst_base: u32, src_base: u32) {
+fn move_kernel<C: FloatCell>(dst: &mut [C], src: &mut [C], count: u32, dst_base: u32, src_base: u32, #[comptime] erase: bool) {
     let i = ABSOLUTE_POS as u32;
     if i < count {
         let (low, high) = C::parts(src[(src_base + i) as usize]);
         C::put(dst, (dst_base + i) as usize, low, high);
-        C::put(src, (src_base + i) as usize, 0u32, 0u32);
+        if comptime!(erase) {
+            C::put(src, (src_base + i) as usize, 0u32, 0u32);
+        }
     }
 }
 
@@ -355,7 +357,7 @@ pub(crate) struct Quantization<R: Ring> {
     /// The largest integer held, and the magnitude of the smallest one.
     bounds: (u128, u128),
     /// The shaping of a replicated layout, with its depth.
-    shaping: Option<(ShapingProfile<R>, usize)>,
+    pub(crate) shaping: Option<(ShapingProfile<R>, usize)>,
 }
 
 impl<R: Ring> Quantization<R> {
@@ -449,8 +451,6 @@ impl<RT: GpuRuntime> Verdict<RT> {
         read_at::<RT>(&self.0, self.0.offset, &mut flag);
         u32::from_ne_bytes(flag) == 0
     }
-
-
 }
 
 /// Writes the `n` values at `coeffs`, checked against `quantization`, to `limbs`.
@@ -556,17 +556,57 @@ pub(crate) fn inverse_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
     }
 }
 
-/// The `2m` coefficients of `m` slots, in a temporary zeroed when it is released.
+/// Whether a launch between the floats at `values` and the words at `limbs` would bind their allocation under two word
+/// types, which a device without 64-bit integers refuses.
+pub(crate) fn conflict<RT: GpuRuntime>(values: &Binding, limbs: &Binding, format: Format) -> bool {
+    values.id == limbs.id && format.bytes() == size_of::<u32>() && !RT::native_words()
+}
+
+/// `len` coefficients, in a temporary zeroed when it is released.
 pub(crate) struct Coefficients<RT: GpuRuntime> {
     pub(crate) data: Binding,
-    runtime: std::marker::PhantomData<RT>,
-    m: usize,
+    _owner: Option<GpuBuf<RT>>,
+    len: usize,
     format: Format,
     /// Whether [`Self::store`] zeroed the temporary.
     stored: bool,
 }
 
 impl<RT: GpuRuntime> Coefficients<RT> {
+    /// A temporary for `len` coefficients.
+    pub(crate) fn uninit(len: usize, format: Format) -> Self {
+        let buffer = GpuBuf::<RT>::uninit(len * format.bytes());
+        Self {
+            data: buffer.view().binding().expect("encoding temporary storage"),
+            _owner: Some(buffer),
+            len,
+            format,
+            stored: false,
+        }
+    }
+
+    /// A copy of the `len` coefficients at `values`.
+    pub(crate) fn copy_of(values: &Binding, len: usize, format: Format) -> Self {
+        let _access = access::shared();
+        let copy = Self::uninit(len, format);
+        copy.transfer(values, &copy.data, false);
+        copy
+    }
+
+    /// Moves the values at `src` to `dst`, erasing the former with `erase`.
+    fn transfer(&self, src: &Binding, dst: &Binding, erase: bool) {
+        let (len, format) = (self.len, self.format);
+        let (src_base, dst_base) = (floats(src, len, format), floats(dst, len, format));
+        let words = len * format.words();
+        launch_floats!(
+            RT, format, C, W, Label::CkksEncodeMove, 2 * len * format.bytes(), move_kernel::<C>,
+            (words, RT::GROUP, RT::GROUP);
+            [*dst => C, *src => C];
+            [words as u32, dst_base, src_base];
+            [erase]
+        );
+    }
+
     /// The coefficients of the `m` slots at `values`, real parts first, as `CKKSSlotEmbedding::slots_to_coeffs_assign`.
     /// The slots stay as they are.
     pub(crate) fn of<R: Ring, F: CKKSEncodingScalar>(
@@ -584,8 +624,8 @@ impl<RT: GpuRuntime> Coefficients<RT> {
         let bytes = 2 * m * format.bytes();
         let coefficients = Self {
             data: data.clone(),
-            runtime: std::marker::PhantomData,
-            m,
+            _owner: None,
+            len: 2 * m,
             format,
             stored: false,
         };
@@ -600,20 +640,11 @@ impl<RT: GpuRuntime> Coefficients<RT> {
         coefficients
     }
 
-    /// Writes the coefficients to `values`, in the place of the slots.
+    /// Writes the coefficients to `values`.
     pub(crate) fn store(mut self, values: &GpuRef<'_, RT>) {
         let _access = access::shared();
         let values = values.binding().expect("encoding buffer storage");
-        let base = floats(&values, 2 * self.m, self.format);
-        let words = 2 * self.m * self.format.words();
-        let (data, format) = (&self.data, self.format);
-        launch_floats!(
-            RT, format, C, W, Label::CkksEncodeMove, 4 * self.m * format.bytes(), move_kernel::<C>,
-            (words, RT::GROUP, RT::GROUP);
-            [values => C, *data => C];
-            [words as u32, base, floats(data, 2 * self.m, format)];
-            []
-        );
+        self.transfer(&self.data, &values, true);
         self.stored = true;
     }
 }

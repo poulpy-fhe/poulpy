@@ -387,12 +387,12 @@ pub(crate) fn coeffs_to_slots<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     let bytes = 4 * m * format.bytes();
     let temp_base = floats(temp, 2 * m, format);
     forward_stages::<RT, F>(twiddles, temp, &values, log_m, 1, real, format);
-        launch_floats!(
-            RT, format, C, W, Label::CkksDecodeSlots, bytes, slots_kernel::<C>, (m, RT::GROUP, RT::GROUP);
-            [values => C, *temp => C];
-            [log_m, base, temp_base, GALOIS_GENERATOR_ROTATION as u32];
-            [real, format.words() as u32]
-        );
+    launch_floats!(
+        RT, format, C, W, Label::CkksDecodeSlots, bytes, slots_kernel::<C>, (m, RT::GROUP, RT::GROUP);
+        [values => C, *temp => C];
+        [log_m, base, temp_base, GALOIS_GENERATOR_ROTATION as u32];
+        [real, format.words() as u32]
+    );
 }
 
 #[cfg(all(

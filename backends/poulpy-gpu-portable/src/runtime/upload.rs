@@ -49,11 +49,10 @@ impl MemoryProvider for WipedCopy {
     }
 }
 
-/// A copy of `src`, zero-padded to `len` bytes, that is erased when dropped.
-pub(super) fn wiped_copy(src: &[u8], len: usize) -> Bytes {
-    assert!(src.len() <= len, "host slice longer than its padded copy");
+/// `len` zero bytes that `fill` writes, erased when dropped, also by a panic of `fill`.
+pub(super) fn wiped_bytes(len: usize, fill: impl FnOnce(&mut [u8])) -> Bytes {
     let mut copy = WipedCopy(vec![0u128; len.div_ceil(size_of::<u128>())]);
-    bytemuck::cast_slice_mut::<_, u8>(&mut copy.0)[..src.len()].copy_from_slice(src);
+    fill(&mut bytemuck::cast_slice_mut(&mut copy.0)[..len]);
     // SAFETY: the copy holds at least `len` bytes, all initialized. `provide` and `provide_mut` serve that one memory,
     // which never moves, and the other methods keep their defaults, which refuse.
     unsafe { Bytes::from_provider(Box::new(copy), len) }

@@ -22,7 +22,8 @@ poulpy_mhe::mhe_parity_test_suite!(
     backend_test = crate::tests::Gpu,
 );
 
-/// A party generates its share of every protocol without a host transfer, from the secret to the share.
+/// A party generates its share of every protocol without a host transfer, from the secret to the share. The first Gaussian
+/// flood of a `sigma` uploads its table.
 #[test]
 fn shares_stay_on_the_device() {
     const N: u32 = 256;
@@ -168,4 +169,27 @@ fn shares_stay_on_the_device() {
         );
     };
     assert_eq!(host_events(run), (0, 0, 0));
+
+    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 20);
+    let mut secret = module.glwe_secret_alloc(rank);
+    module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut source(1));
+    let mut sk = module.glwe_secret_prepared_alloc(rank);
+    module.glwe_secret_prepare(&mut sk, &secret);
+    let mut a = module.glwe_alloc_from_infos(&ct);
+    module.glwe_encrypt_zero_sk(&mut a, &sk, &mut source(6), &mut source(7), &mut scratch.borrow());
+    let mut share = module.mhe_glwe_private_keyswitch_share_alloc_from_infos(&glwe(156, 0));
+    for writes in [1, 0] {
+        let events = host_events(|| {
+            module.mhe_glwe_private_keyswitch_share_gen(
+                &mut share,
+                &a,
+                &sk,
+                &sk,
+                Noise::Gaussian { sigma: 1024.0 },
+                &mut source(8),
+                &mut scratch.borrow(),
+            )
+        });
+        assert_eq!(events, (0, writes, 0));
+    }
 }

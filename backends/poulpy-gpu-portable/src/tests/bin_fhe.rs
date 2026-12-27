@@ -6,7 +6,9 @@ poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::te
 use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
 use poulpy_bin_fhe::{
     api::{BDDKeyEncryptSk, FheUintPrepare, FheUintPreparedEncryptSk},
-    bdd_arithmetic::{BDDKey, BDDKeyPreparedFactory, FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
+    bdd_arithmetic::{
+        BDDKey, BDDKeyPreparedFactory, FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger,
+    },
     blind_rotation::{BlindRotationKey, BlindRotationKeyLayout, CGGI},
     reference::bdd::FheUintPrepareReference,
 };
@@ -17,7 +19,7 @@ use poulpy_core::{
     test_suite::assert_refuses_before_scratch,
 };
 use poulpy_hal::{
-    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    api::{ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, DataView, Module, ScratchOwned},
 };
 
@@ -354,8 +356,8 @@ fn client_stays_on_the_device() {
     } = Preparation::<u32>::new(256, 77, 7, 2, true);
     let mut keys = None;
     let events = host_events(|| keys = Some(Preparation::<u32>::keys(&module, &layout, 7)));
-    // The base of the LWE secret, and the seeds of the blind-rotation key.
-    assert_eq!(events, (0, 2, 0), "keys");
+    // The base of the LWE secret, and the seeds of the three batches of the blind-rotation key.
+    assert_eq!(events, (0, 4, 0), "keys");
     let (secret, key) = keys.unwrap();
     let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
     module.glwe_secret_prepare(&mut sk, &secret);
@@ -401,12 +403,14 @@ fn blind_rotation_key_matches_portable() {
     use poulpy_core::{layouts::LWEInfos, test_suite::assert_wipes_scratch};
     use poulpy_cpu_portable::NTT4x30Portable;
 
-    // More coefficients than a batch, an incomplete last limb, one coefficient, and noise wider than the last limb.
+    // More coefficients than a batch, an incomplete last limb, one coefficient, noise wider than the last limb, and a batch
+    // that the largest buffer of a browser does not hold whole.
     for infos in [
         layout(256, 35, 17, 3, 17, 1),
         layout(64, 33, 12, 2, 5, 2),
         layout(64, 1, 52, 1, 60, 3),
         layout(64, 3, 62, 2, 3, 1),
+        layout(4096, 33, 17, 3, 17, 1),
     ] {
         macro_rules! key {
             ($backend:ty) => {{
@@ -446,10 +450,54 @@ fn blind_rotation_key_matches_portable() {
     }
 }
 
+/// A key without elements, a layout without rows and one past the module degree meet the outcome of `NTT4x30Portable`.
+#[test]
+fn blind_rotation_key_refusals_match_portable() {
+    use poulpy_bin_fhe::api::BlindRotationKeyEncryptSk;
+    use poulpy_cpu_portable::NTT4x30Portable;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    macro_rules! outcome {
+        ($backend:ty, $degree:expr, $infos:expr) => {{
+            let infos: BlindRotationKeyLayout = $infos;
+            catch_unwind(AssertUnwindSafe(|| {
+                let module = Module::<$backend>::new($degree);
+                let mut scratch = ScratchOwned::<$backend>::alloc(module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos));
+                let mut secret = module.glwe_secret_alloc(infos.rank);
+                module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut module.source([7; 32]));
+                let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+                module.glwe_secret_prepare(&mut sk, &secret);
+                let mut sk_lwe = module.lwe_secret_alloc(1usize.into());
+                module.lwe_secret_fill_binary_prob(&mut sk_lwe, 0.5, &mut module.source([6; 32]));
+                let mut key = BlindRotationKey::<<$backend as Backend>::OwnedBuf, CGGI, i64>::alloc(&module, &infos);
+                let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+                module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+            }))
+            .map_err(|panic| match panic.downcast::<String>() {
+                Ok(message) => *message,
+                Err(panic) => panic.downcast_ref::<&str>().expect("a message").to_string(),
+            })
+        }};
+    }
+    for (degree, infos, refused) in [
+        (64, layout(64, 0, 17, 3, 17, 1), true),
+        (64, layout(64, 1, 17, 0, 17, 1), false),
+        (64, layout(128, 1, 17, 3, 17, 1), true),
+    ] {
+        let (expected, got) = (outcome!(NTT4x30Portable, degree, infos), outcome!(Gpu, degree, infos));
+        assert_eq!(expected.is_err(), refused, "{infos:?}");
+        assert_eq!(expected, got, "{infos:?}");
+    }
+}
+
 /// The encryption of a packed word and its decryption are those of `NTT4x30Portable`, limb for limb.
 #[test]
 fn client_matches_portable() {
-    use poulpy_core::{GLWECopy, api::GLWEDecrypt, layouts::{GLWELayout, GLWEPlaintextAlloc}};
+    use poulpy_core::{
+        GLWECopy,
+        api::GLWEDecrypt,
+        layouts::{GLWELayout, GLWEPlaintextAlloc},
+    };
     use poulpy_cpu_portable::NTT4x30Portable;
 
     let input = GLWELayout {

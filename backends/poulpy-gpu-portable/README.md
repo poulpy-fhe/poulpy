@@ -37,7 +37,7 @@ The GPU backend can generate the CKKS bootstrapping keys and prepare them withou
 SHIP key generation also keeps the dense secret and the keys on the device. The host writes the slots of each selector mask and the sparse secret, and reads one word per mask.
 The kernels of the client run on a device without 64-bit integers, such as a WebGPU one, on pairs of 32-bit words and with the same bytes: the CKKS bootstrapping keys, and the encoding, encryption, decryption and decoding of the three schemes. Most kernels of the evaluation need 64-bit integers.
 The binary-FHE client generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, the seeds of the blind-rotation key, and one polynomial to prepare the keys, and reads each decrypted word.
-A party of a multiparty protocol generates its shares on the device without a host read or write, also without 64-bit integers. The finalization of a collective GGSW key needs them.
+A party of a multiparty protocol generates its shares on the device, also without 64-bit integers. The host only writes a small table before the first Gaussian flood of each `sigma` on a module. The finalization of a collective GGSW key needs 64-bit integers.
 A Gaussian flood of bound above 64 is drawn in sequence within each chunk of 256 coefficients, so it runs one thread per chunk. A uniform flood runs one thread per coefficient.
 A CPU backend such as `NTT4x30Portable` can also generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 

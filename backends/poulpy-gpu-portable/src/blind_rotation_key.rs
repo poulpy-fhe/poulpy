@@ -1,7 +1,7 @@
 //! The encryption of a blind-rotation key, the GGSW ciphertexts of several LWE coefficients in the same launches.
 //!
-//! The seeds are drawn on the host in the order of the reference and uploaded once: one per mask column, then one for the
-//! noise, of every GLWE ciphertext. A ciphertext that encrypts `m * s_c` for a column `c` of the secret takes its
+//! The seeds of a batch are drawn on the host in the order of the reference and uploaded together: one per mask column, then
+//! one for the noise, of every GLWE ciphertext. A ciphertext that encrypts `m * s_c` for a column `c` of the secret takes its
 //! message from its mask: `b = sum_c (m_c - a_c) * s_c + e`, `m_c` the message where the ciphertext has it and zero
 //! elsewhere, is the integer the reference normalizes, limb by limb.
 
@@ -22,7 +22,6 @@ use poulpy_hal::{
     layouts::{Backend, DataView, Module, ScratchArena, Standard},
     prng::{PRNGId, refuse_prng},
     source::Source,
-    wipe_bytes,
 };
 
 use crate::{
@@ -34,14 +33,14 @@ use crate::{
     runtime::{GpuBuf, GpuRuntime, Label, Word, launch_words},
     znx::{
         Addend, Column, Columns, KERNEL_RADIX, Term, lincomb, normalize_columns, normalize_residues_columns,
-        sample::{StoredSeeds, fill_masks},
+        sample::{SEED_BYTES, StoredSeeds, fill_masks},
     },
 };
 use cubecl::prelude::*;
 
 type BE<RT> = NTT4x30Gpu<RT>;
 
-/// GGSW ciphertexts encrypted at once. The scratch holds the ciphertexts of as many, whatever the LWE dimension.
+/// Most GGSW ciphertexts encrypted at once. The scratch holds the ciphertexts of a batch, whatever the LWE dimension.
 const BATCH: usize = 32;
 
 unsafe impl<RT: GpuRuntime> BlindRotationKeyEncryptSkImpl<CGGI> for BE<RT>
@@ -52,11 +51,9 @@ where
     where
         A: GGSWInfos,
     {
-        if batched(infos) {
-            tmp_bytes(module, &infos.ggsw_layout())
-        } else {
-            module.blind_rotation_key_encrypt_sk_tmp_bytes_reference(infos)
-        }
+        // The reference refuses the layouts it does not take.
+        let reference = module.blind_rotation_key_encrypt_sk_tmp_bytes_reference(infos);
+        batch_of(module, &infos.ggsw_layout()).map_or(reference, |(_, bytes)| bytes)
     }
 
     fn blind_rotation_key_encrypt_sk<S0, S1>(
@@ -71,17 +68,27 @@ where
         S0: LWESecretToBackendRef<Self> + LWEInfos + GetDistribution,
         S1: GLWESecretPreparedToBackendRef<Self> + GLWEInfos,
     {
-        if batched(res) {
-            encrypt(module, res, sk_lwe, sk_glwe, source_xe, source_xa, scratch)
+        if let Some(batch) = res.keys().first().and_then(|key| batch_of(module, &key.ggsw_layout())) {
+            encrypt(module, res, batch, sk_lwe, sk_glwe, source_xe, source_xa, scratch)
         } else {
             module.blind_rotation_key_encrypt_sk_reference(res, sk_lwe, sk_glwe, source_xe, source_xa, scratch)
         }
     }
 }
 
-/// Whether [`encrypt`] takes keys of the layout of `infos`: a radix of the normalization kernel.
-fn batched<A: GGSWInfos>(infos: &A) -> bool {
-    infos.rank().as_usize() > 0 && (1..=KERNEL_RADIX).contains(&infos.base2k().as_usize())
+/// The GGSW ciphertexts of layout `key` that [`encrypt`] takes at once, and its scratch bytes: at most [`BATCH`], as many
+/// as one buffer of the device holds the scratch of. `None` leaves the key to the reference: it has no row or no mask, its
+/// radix is not one of the normalization kernel, or no buffer holds the scratch of one ciphertext.
+fn batch_of<RT: GpuRuntime>(module: &Module<BE<RT>>, key: &GGSWLayout) -> Option<(usize, usize)> {
+    if key.rank().as_usize() == 0 || key.dnum().as_usize() == 0 || !(1..=KERNEL_RADIX).contains(&key.base2k().as_usize()) {
+        return None;
+    }
+    let largest = RT::client().properties().memory.max_page_size;
+    (1..=BATCH).rev().find_map(|count| {
+        tmp_bytes(module, key, count)
+            .filter(|&bytes| bytes as u64 <= largest)
+            .map(|bytes| (count, bytes))
+    })
 }
 
 /// The GLWE ciphertexts of `count` GGSW ciphertexts of layout `key`.
@@ -89,73 +96,57 @@ fn ciphertexts(count: usize, key: &GGSWLayout) -> usize {
     count * key.dnum().as_usize() * (key.rank().as_usize() + 1)
 }
 
-/// Scratch bytes of [`encrypt`] for keys of layout `key`.
-fn tmp_bytes<RT: GpuRuntime>(module: &Module<BE<RT>>, key: &GGSWLayout) -> usize {
-    let n = module.n();
-    let vector = |limbs| BE::<RT>::scratch_aligned(BE::<RT>::vec_znx_bytes_of(n, 1, limbs));
-    let (count, size) = (ciphertexts(BATCH, key), key.size());
-    let masks = count * key.rank().as_usize() * size;
-    vector(BATCH)
-        + vector(BATCH * key.dnum().as_usize() * size)
-        + vector(Batch::blocks(count, &key.glwe_layout()))
-        + vector(masks)
-        + BE::<RT>::scratch_aligned(module.vec_znx_dft_bytes_of(n, 1, masks))
+/// Bytes of the seeds of `count` GGSW ciphertexts of layout `key`: one per column of each GLWE ciphertext.
+fn seed_bytes(count: usize, key: &GGSWLayout) -> usize {
+    ciphertexts(count, key) * (key.rank().as_usize() + 1) * SEED_BYTES
 }
 
-/// The seeds of a key, erased when dropped.
-struct Seeds<RT: GpuRuntime>(GpuBuf<RT>);
-
-impl<RT: GpuRuntime> Drop for Seeds<RT> {
-    fn drop(&mut self) {
-        self.0.wipe();
-    }
+/// Scratch bytes of [`encrypt`] for `count` ciphertexts of layout `key` at once, or `None` past `usize::MAX`.
+fn tmp_bytes<RT: GpuRuntime>(module: &Module<BE<RT>>, key: &GGSWLayout, count: usize) -> Option<usize> {
+    let (rank, dnum, size) = (key.rank().as_usize(), key.dnum().as_usize(), key.size());
+    let limb = BE::<RT>::vec_znx_bytes_of(module.n(), 1, 1);
+    let dft_limb = module.vec_znx_dft_bytes_of(module.n(), 1, 1);
+    let bytes = |factors: &[usize]| {
+        factors
+            .iter()
+            .try_fold(1usize, |product, &factor| product.checked_mul(factor))?
+            .checked_next_multiple_of(BE::<RT>::SCRATCH_ALIGN)
+    };
+    let cols = rank + 1;
+    [
+        bytes(&[count, dnum, cols, cols, SEED_BYTES]),
+        bytes(&[count, dnum, size, limb]),
+        bytes(&[count, limb]),
+        bytes(&[count, dnum, cols, cols, size, limb]),
+        bytes(&[count, dnum, cols, rank, size, limb]),
+        bytes(&[count, dnum, cols, rank, size, dft_limb]),
+    ]
+    .into_iter()
+    .try_fold(0usize, |sum, region| sum.checked_add(region?))
 }
 
-impl<RT: GpuRuntime> Seeds<RT> {
-    /// Bytes of a seed.
-    const LEN: usize = 32;
-
-    /// The seeds of `keys` GGSW ciphertexts of layout `key`, drawn as the reference draws them. Those of each batch of
-    /// [`BATCH`] follow one another: seed `i` of a column is that of ciphertext `i` of the [`Batch`], the mask columns
-    /// first and the noise last.
-    fn draw(keys: usize, key: &GGSWLayout, source_xe: &mut Source, source_xa: &mut Source) -> Self {
-        let (dnum, cols) = (key.dnum().as_usize(), key.rank().as_usize() + 1);
-        let mut bytes = vec![0u8; ciphertexts(keys, key) * cols * Self::LEN];
-        for (chunk, start) in bytes
-            .chunks_mut(ciphertexts(BATCH, key) * cols * Self::LEN)
-            .zip((0..keys).step_by(BATCH))
-        {
-            let count = BATCH.min(keys - start);
-            for (rank, row, col_in) in
-                (0..count).flat_map(|rank| (0..dnum).flat_map(move |row| (0..cols).map(move |col_in| (rank, row, col_in))))
-            {
-                let ciphertext = (col_in * dnum + row) * count + rank;
-                for col in 0..cols {
-                    let source = if col + 1 < cols { &mut *source_xa } else { &mut *source_xe };
-                    let at = (col * ciphertexts(count, key) + ciphertext) * Self::LEN;
-                    chunk[at..at + Self::LEN].copy_from_slice(source.new_private_seed().as_bytes());
-                }
-            }
-        }
-        let seeds = Self(GpuBuf::from_host(&bytes));
-        wipe_bytes(&mut bytes);
-        seeds
-    }
-
-    /// `count` seeds from the one of rank `first`.
-    fn select(&self, first: usize, count: usize) -> StoredSeeds {
-        StoredSeeds {
-            binding: self.0.view().binding().expect("a key has a seed"),
-            first,
-            count,
+/// Writes the seeds of `count` GGSW ciphertexts of layout `key` to `bytes`, drawn as the reference draws them. Seed `i` of
+/// a column is that of ciphertext `i` of the [`Batch`], the mask columns first and the noise last.
+fn draw_seeds(bytes: &mut [u8], count: usize, key: &GGSWLayout, source_xe: &mut Source, source_xa: &mut Source) {
+    let (dnum, cols) = (key.dnum().as_usize(), key.rank().as_usize() + 1);
+    for (rank, row, col_in) in
+        (0..count).flat_map(|rank| (0..dnum).flat_map(move |row| (0..cols).map(move |col_in| (rank, row, col_in))))
+    {
+        let ciphertext = (col_in * dnum + row) * count + rank;
+        for col in 0..cols {
+            let source = if col + 1 < cols { &mut *source_xa } else { &mut *source_xe };
+            let at = (col * ciphertexts(count, key) + ciphertext) * SEED_BYTES;
+            bytes[at..at + SEED_BYTES].copy_from_slice(source.new_private_seed().as_bytes());
         }
     }
 }
 
-/// `blind_rotation_key_encrypt_sk_reference` where [`batched`] takes the key.
+/// `blind_rotation_key_encrypt_sk_reference` in batches of `batch`, the count and the scratch bytes of [`batch_of`].
+#[allow(clippy::too_many_arguments)]
 fn encrypt<RT: GpuRuntime, S0, S1>(
     module: &Module<BE<RT>>,
     res: &mut BlindRotationKey<GpuBuf<RT>, CGGI, i64>,
+    (count, bytes): (usize, usize),
     sk_lwe: &S0,
     sk_glwe: &S1,
     source_xe: &mut Source,
@@ -168,7 +159,6 @@ fn encrypt<RT: GpuRuntime, S0, S1>(
     let secret = sk_glwe.to_backend_ref();
     assert_blind_rotation_key_encrypt_sk(module.n(), res.keys(), sk_lwe, &secret);
     let key = res.keys()[0].ggsw_layout();
-    let bytes = tmp_bytes(module, &key);
     assert!(
         scratch.available() >= bytes,
         "blind_rotation_key_encrypt_sk: insufficient scratch"
@@ -185,11 +175,9 @@ fn encrypt<RT: GpuRuntime, S0, S1>(
         .map(|col| svp_column(secret.data(), col).expect("a prepared secret holds storage"))
         .collect();
     let noise = ComponentNoise::from_secret_at(*sk_glwe.to_backend_ref().dist(), key.k(), key.rank().as_usize());
-    let seeds = Seeds::<RT>::draw(res.keys().len(), &key, source_xe, source_xa);
-    let per_key = ciphertexts(1, &key) * (key.rank().as_usize() + 1);
     scratch.with_wipe(bytes, |work| {
-        for (batch, keys) in res.keys_mut().chunks_mut(BATCH).enumerate() {
-            let start = batch * BATCH;
+        for (batch, keys) in res.keys_mut().chunks_mut(count).enumerate() {
+            let start = batch * count;
             // A coefficient of the LWE secret is a limb of degree one.
             let coefficients = Column {
                 binding: coefficients.binding.clone(),
@@ -199,8 +187,15 @@ fn encrypt<RT: GpuRuntime, S0, S1>(
                 size: keys.len(),
                 ..coefficients
             };
-            let seeds = |first: usize, count: usize| seeds.select(start * per_key + first, count);
-            let encrypted = encrypt_batch(module, &key, &coefficients, &secret, seeds, work);
+            let (mut stored, mut work) = work.borrow().take_region(seed_bytes(keys.len(), &key));
+            stored.write_with(|bytes| draw_seeds(bytes, keys.len(), &key, source_xe, source_xa));
+            let binding = stored.binding().expect("a key has a seed");
+            let seeds = |first: usize, count: usize| StoredSeeds {
+                binding: binding.clone(),
+                first,
+                count,
+            };
+            let encrypted = encrypt_batch(module, &key, &coefficients, &secret, seeds, &mut work);
             for (rank, res) in keys.iter_mut().enumerate() {
                 {
                     let view = GGSWToBackendMut::<BE<RT>>::to_backend_mut(res);

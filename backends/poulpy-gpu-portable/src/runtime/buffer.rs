@@ -18,7 +18,7 @@ use std::{
 use cubecl::{prelude::*, server::Handle};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost};
 
-use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream, upload::wiped_copy};
+use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream, upload::wiped_bytes};
 
 /// Owned allocations are padded like host ones (`poulpy_hal::layouts::padded_bytes`):
 /// a host-staged transfer moves an owned buffer byte for byte, so both sides
@@ -292,8 +292,13 @@ fn write<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src: &[
     write_padded::<RT>(allocation, offset, src.len(), src);
 }
 
-/// [`write`] of `src` and the zeros up to `len` bytes, as one host copy, erased once CubeCL is done with it.
+/// [`write`] of `src` and the zeros up to `len` bytes, as one host copy.
 fn write_padded<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, len: usize, src: &[u8]) {
+    write_filled::<RT>(allocation, offset, len, |bytes| bytes[..src.len()].copy_from_slice(src));
+}
+
+/// [`write`] of the `len` bytes that `fill` writes over zeros, to one host copy erased once CubeCL is done with it.
+fn write_filled<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, len: usize, fill: impl FnOnce(&mut [u8])) {
     let Some(allocation) = allocation else {
         assert!(len == 0, "write to an empty device buffer");
         return;
@@ -311,7 +316,7 @@ fn write_padded<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, 
         .offset_end((allocation.reserved - end) as u64);
     host_event(HostEvent::Write, allocation.id);
     let _access = access::shared();
-    RT::client().write(&handle, wiped_copy(src, len));
+    RT::client().write(&handle, wiped_bytes(len, fill));
 }
 
 /// Writes `src` at byte `offset` of `allocation` and zeroes the following
@@ -682,6 +687,12 @@ impl<RT: GpuRuntime> GpuMut<'_, RT> {
     /// Writes `src` at the start of the view and zeroes the rest.
     pub(crate) fn write_prefix(&mut self, src: &[u8]) {
         write_prefix_at::<RT>(&self.allocation, self.offset, self.len, src);
+    }
+
+    /// Writes the view with the bytes that `fill` writes over zeros. Their host copy is erased, so they can be secret.
+    #[cfg(feature = "enable-bin-fhe")]
+    pub(crate) fn write_with(&mut self, fill: impl FnOnce(&mut [u8])) {
+        write_filled::<RT>(&self.allocation, self.offset, self.len, fill);
     }
 }
 

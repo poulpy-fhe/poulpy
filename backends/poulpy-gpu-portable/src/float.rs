@@ -260,7 +260,10 @@ pub(crate) fn pack<W: Word>(x: &Soft<W>, #[comptime] format: Format) -> W {
     let mut bits = W::of(0u32);
     if x.mant != W::of(0u32) {
         if x.exp < min_exp {
-            bits = W::right(x.mant, u32::cast_from(comptime!(format.spare() as i32) + min_exp - x.exp) & 63u32);
+            bits = W::right(
+                x.mant,
+                u32::cast_from(comptime!(format.spare() as i32) + min_exp - x.exp) & 63u32,
+            );
         } else if x.exp > comptime!(format.bias()) {
             bits = literal::<W>(comptime!(
                 ((1u64 << (format.width - format.precision)) - 1) << (format.precision - 1)
