@@ -52,7 +52,7 @@ use crate::{
     polynomial::SplitStrategy,
     presets::bootstrapping::{
         PresetScales, PresetSpec, all, build, insecure_n11_d35_k180_p20_s2c, n14_d20_k109_p22_s2c, n15_d20_k389_p21_s2c,
-        n16_d20_k763_p22_s2c_ffr_factored_subring, paper_eval_mod_spec, paper_spec,
+        n16_d20_k763_p22_s2c_ffr_factored_subring, n16_d35_k685_p19_s2c_ffr_ci_subring, paper_eval_mod_spec, paper_spec,
     },
     shaping::ShapingUnit,
     test_suite::bootstrapping::{assert_eval_mod_refuses, assert_mod_raise_refuses},
@@ -854,6 +854,19 @@ where
         let precision = re.min_log2_prec.min(im.min_log2_prec);
         assert!(precision >= 19.0, "CI raise split={split} measured {precision} bits");
     }
+    // The circuit of `n16_d35_k685_p19_s2c_ffr_ci_subring`: the compact cosine behind the split raise.
+    let spec = PresetSpec {
+        eval_mod: n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap().spec.eval_mod,
+        ..grouped.with_split_first_factor(true).unwrap().spec
+    };
+    let compact = build("small_s2c_preset_meets_precision", spec).unwrap();
+    assert!(compact.plan().splits_first_factor());
+    let (re, im) = BootstrappingPresetRun::<BE>::setup(compact).precision();
+    let precision = re.min_log2_prec.min(im.min_log2_prec);
+    assert!(
+        precision >= 19.0,
+        "a compact cosine behind the split raise measured {precision} bits"
+    );
     BootstrappingPresetRun::<BE>::setup(preset).check(backend);
     // The radix model does not cover the maps of a replicated layout.
     let layout = ShapingUnit::U16_40.layout(3).unwrap();

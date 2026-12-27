@@ -35,7 +35,8 @@ pub struct SparseSecretEncapsulation {
 
 /// EvalRound+ (<https://eprint.iacr.org/2024/1379>): a high-precision CoeffsToSlots bypasses EvalMod, and cancels the
 /// error of the low-precision transform that feeds it. Takes a power-of-two `f_mod_interval`, and excludes the functional
-/// bootstrap, whose LUT step runs no bypass, and [`EvalModType::ExpCmplx`], which holds on one EvalMod.
+/// bootstrap, whose LUT step runs no bypass, [`EvalModType::ExpCmplx`], which holds on one EvalMod, and
+/// [`EvalModType::CompactCos`], whose transform does not scale by `1/K`.
 ///
 /// [`ckks_bootstrap_eval_mod`](crate::api::CKKSBootstrappingOps::ckks_bootstrap_eval_mod) then returns `EvalMod(x) -
 /// K·x`, on every route, with its working label and the guard bits still on, and the composer finishes the step: it
@@ -321,6 +322,10 @@ impl BootstrappingPlan {
                     eval_mod.f_mod_interval
                 )));
             }
+            // The bypass subtracts `K·x`, which the gain of the compact cosine's transform would offset.
+            if eval_mod.eval_mod_type == EvalModType::CompactCos {
+                return Err(invalid("EvalRound+ takes no CompactCos EvalMod".to_string()));
+            }
         }
         Ok(Self {
             pipeline,
@@ -489,7 +494,8 @@ impl BootstrappingPlan {
     /// # Errors
     ///
     /// [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan) on a plan with [`EvalRoundPlus`], whose bypass the
-    /// LUT step does not run, with a gap, or on a replicated layout with a packed EvalMod.
+    /// LUT step does not run, with an [`EvalModType::CompactCos`] EvalMod, whose transform does not scale by `1/K`,
+    /// with a gap, or on a replicated layout with a packed EvalMod.
     pub fn with_functional_bootstrap<P>(mut self, lut: &EncodedLut<P>) -> Result<Self> {
         ensure!(
             self.pipeline == BootstrappingPipeline::S2CFirst,
@@ -501,6 +507,9 @@ impl BootstrappingPlan {
         );
         if self.techniques.eval_round_plus.is_some() {
             return Err(invalid_plan("the functional bootstrap does not run the EvalRound+ bypass"));
+        }
+        if let Some(reason) = self.eval_mod.lut_refusal() {
+            return Err(invalid_plan(reason));
         }
         if self.log_secret_gap() > 0 {
             return Err(invalid_plan("functional bootstrapping takes a plan without a gap"));
@@ -1582,5 +1591,43 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("power-of-two"));
+    }
+
+    /// The transform feeding a compact cosine carries its gain on top of `1/K`: the bypass of EvalRound+ and a LUT, which
+    /// read the input at `1/K`, are refused.
+    #[test]
+    fn a_compact_cosine_takes_no_reader_of_its_input_at_one_over_k() {
+        let compact = *crate::presets::bootstrapping::n16_d35_k685_p19_s2c_ffr_ci_subring()
+            .unwrap()
+            .plan()
+            .eval_mod();
+        let new = |eval_round_plus| {
+            BootstrappingPlan::new(
+                BootstrappingPipeline::S2CFirst,
+                BootstrappingTechniques {
+                    sparse_secret_encapsulation: None,
+                    eval_round_plus,
+                },
+                dft(DFTType::Encode),
+                compact,
+                dft(DFTType::Decode),
+            )
+        };
+        let bypass = EvalRoundPlus {
+            coeffs_to_slots_bypass: dft(DFTType::Encode),
+        };
+        assert_eq!(
+            refusal(new(Some(bypass)).unwrap_err()),
+            "EvalRound+ takes no CompactCos EvalMod"
+        );
+        let plan = new(None).unwrap();
+        assert_eq!(plan.coeffs_to_slots().scaling(), Some(compact.input_scaling().unwrap()));
+        let module = Module::<poulpy_hal::layouts::HostBytesBackend>::new(16);
+        let meta = CoeffsMeta::from_delta_budget(22, 4);
+        let lut = EncodedLut::binary(&module, 1.0f64, 0.0, 31, 16, 3, 12usize.into(), meta, SplitStrategy::MinDepth).unwrap();
+        assert_eq!(
+            refusal(plan.with_functional_bootstrap(&lut).unwrap_err()),
+            compact.lut_refusal().unwrap()
+        );
     }
 }

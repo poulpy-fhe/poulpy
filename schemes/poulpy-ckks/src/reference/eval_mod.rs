@@ -27,16 +27,16 @@ use poulpy_hal::{
 use crate::{
     CKKSCtBounds, CKKSInfos, CKKSLayout, SetCKKSInfos, SlotLayout,
     api::{
-        CKKSAddOps, CKKSCopyOps, CKKSMulAddOps, CKKSMulOps, CKKSPolynomialEvaluationOps, CKKSPow2Ops, CKKSRoundOps, CKKSSubOps,
-        PolynomialInputTransform,
+        CKKSAddOps, CKKSCopyOps, CKKSFactoredPolynomialEvaluationOps, CKKSMulAddOps, CKKSMulOps, CKKSPolynomialEvaluationOps,
+        CKKSPow2Ops, CKKSRoundOps, CKKSSubOps, PolynomialInputTransform,
     },
     layouts::{
         CKKSCiphertextOwned, CKKSCiphertextViewMut, ScratchArenaTakeCKKSCiphertext,
-        eval_mod::{EvalMod, EvalModType},
+        eval_mod::{EvalMod, EvalModBase, EvalModType},
         validation::{ensure_masked_constants, ensure_scratch},
     },
     oep::derived::polynomial_evaluation::{eval_poly_in, eval_poly_on_power},
-    polynomial::BSGSPolynomial,
+    polynomial::{BSGSPolynomial, program_has_products},
     reference::mul::{square_wide_into, tensor_key_at},
     shaping::conjugate_invariant,
 };
@@ -108,6 +108,7 @@ pub trait CKKSEvalModReference<BE: Backend, Rg: Ring = Standard> {
 impl<BE: Backend, Rg: Ring> CKKSEvalModReference<BE, Rg> for Module<BE>
 where
     Module<BE>: CKKSPolynomialEvaluationOps<BE, Rg>
+        + CKKSFactoredPolynomialEvaluationOps<BE, Rg>
         + CKKSAddOps<BE, Rg>
         + CKKSSubOps<BE, Rg>
         + CKKSMulOps<BE, Rg>
@@ -227,6 +228,16 @@ where
             "the range extension takes one constant per step, got {constants} for {steps} steps"
         );
     }
+    if let EvalModBase::Factored { program, constants } = &params.f_mod_base {
+        ckks_ensure_operand!(
+            OP,
+            program.input_count() == 1 && program.table_sizes() == [constants.len()],
+            "the base program takes one input and one table holding its constants, got {} inputs and {} constants for tables of {:?}",
+            program.input_count(),
+            constants.len(),
+            program.table_sizes()
+        );
+    }
     checked_log_budget_sub(OP, ct.log_budget(), params.consumed_bits())?;
     ensure_masked_constants(OP, ct.slot_layout(), ct.n().as_usize(), params.constants())
 }
@@ -236,9 +247,11 @@ where
 fn relinearizes<F, P>(params: &EvalMod<F, P>) -> bool {
     let products = |poly: &BSGSPolynomial<P>| poly.degree() > 1 || poly.input_transform() != PolynomialInputTransform::Identity;
     let squares = params.plan.squares_to_extend() || params.range_extension_consts.is_some();
-    products(&params.f_mod_bsgs)
-        || (squares && params.plan.f_mod_log_interval_reduction > 0)
-        || params.f_mod_inv_bsgs.as_ref().is_some_and(products)
+    let base = match &params.f_mod_base {
+        EvalModBase::Bsgs(bsgs) => products(bsgs),
+        EvalModBase::Factored { program, .. } => program_has_products(program),
+    };
+    base || (squares && params.plan.f_mod_log_interval_reduction > 0) || params.f_mod_inv_bsgs.as_ref().is_some_and(products)
 }
 
 /// The evaluation [`EvalModPlan`](crate::layouts::eval_mod::EvalModPlan) describes, on `ct` when its allocation holds the
@@ -257,6 +270,7 @@ fn eval_mod<R, C, P, F, BE, H, Rg: Ring>(
 where
     BE: Backend,
     Module<BE>: CKKSPolynomialEvaluationOps<BE, Rg>
+        + CKKSFactoredPolynomialEvaluationOps<BE, Rg>
         + CKKSAddOps<BE, Rg>
         + CKKSSubOps<BE, Rg>
         + CKKSMulOps<BE, Rg>
@@ -414,6 +428,7 @@ fn eval_mod_base<'a, R, P, F, BE, H, Rg: Ring>(
 where
     BE: Backend + 'a,
     Module<BE>: CKKSPolynomialEvaluationOps<BE, Rg>
+        + CKKSFactoredPolynomialEvaluationOps<BE, Rg>
         + CKKSAddOps<BE, Rg>
         + CKKSSubOps<BE, Rg>
         + CKKSMulOps<BE, Rg>
@@ -425,7 +440,16 @@ where
     H: GetTensorKey<BE, Rg>,
     CKKSCiphertextOwned<BE, Rg>: GLWEToBackendMut<BE, Rg> + GLWEToBackendRef<BE, Rg> + CKKSCtBounds + SetCKKSInfos,
 {
-    let bsgs = &params.f_mod_bsgs;
+    let bsgs = match &params.f_mod_base {
+        EvalModBase::Bsgs(bsgs) => bsgs,
+        EvalModBase::Factored { program, constants } => {
+            if let Some(offset) = params.f_mod_input_offset.as_ref() {
+                module.ckks_add_assign(&mut input, offset, &mut scratch)?;
+            }
+            let encoded = program.bind(vec![constants.as_slice()])?;
+            return module.ckks_eval_poly_factored(res, &[&input], &encoded, tsk, &mut scratch);
+        }
+    };
     ensure_baby_steps::<BE, _, Rg>(OP, bsgs)?;
     // The identity transform takes `input` itself as the first power, with no copy.
     if bsgs.input_transform() == PolynomialInputTransform::Identity {

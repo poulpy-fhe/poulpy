@@ -37,7 +37,7 @@ use crate::{
     polynomial::SplitStrategy,
     reference::ckks_dft_matrices_gen,
     shaping::ShapingUnit,
-    test_suite::{helpers::TestScalar, parity::helpers::with_scratch, presets::paper_eval_mod},
+    test_suite::{eval_mod::compact_cosine_plan, helpers::TestScalar, parity::helpers::with_scratch, presets::paper_eval_mod},
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/test_suite/determinism.txt");
@@ -273,9 +273,10 @@ where
         EvalModType::CosCheby,
         EvalModType::CosHK,
         EvalModType::CosHKEven,
+        EvalModType::CompactCos,
         EvalModType::ExpCmplx,
     ] {
-        let plan = EvalModPlan {
+        let fitted = EvalModPlan {
             eval_mod_type: kind,
             log_msg_ratio: 6,
             f_mod_degree: 30,
@@ -287,6 +288,10 @@ where
             coeffs_meta: CoeffsMeta::from_delta_budget(100, 10),
             f_mod_log_delta: 110,
             packed: false,
+        };
+        let plan = match kind {
+            EvalModType::CompactCos => compact_cosine_plan(fitted.f_mod_log_delta),
+            _ => fitted,
         };
         let compiled = with_scratch::<BE, _>(compile_bytes, |s| {
             ckks_eval_mod_compile::<BE, F, Rg>(Base2K(20), plan, module, s)

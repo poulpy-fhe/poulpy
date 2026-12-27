@@ -35,6 +35,7 @@ use poulpy_hal::{
 
 use super::{
     CKKSTestParams,
+    eval_mod::compact_cosine_plan,
     fold::{decrypt_coeffs, folded_message, message},
     helpers::{
         TestContextBackend, TestContextModule, TestContextSharedModule, alloc_ct, alloc_scratch, assert_ckks_error,
@@ -746,8 +747,8 @@ macro_rules! conjugate_invariant_ckks_test_suite {
     };
 }
 
-/// EvalMod on the conjugate-invariant ring: one ciphertext reduces `n` real slots,
-/// against the ideal `sin(2π·x)/(2π)`, and the complex-exponential variant, which
+/// EvalMod on the conjugate-invariant ring, by the even Han–Ki fit and by the compact cosine: one ciphertext reduces
+/// `n` real slots, against the ideal `sin(2π·x)/(2π)`, and the complex-exponential variant, which
 /// needs complex slots, is rejected by the compiler and, built by hand, by the
 /// evaluation. `module` may exceed the operands' degree `params.n`,
 /// as on the module of degree `2n` of the bootstrap.
@@ -760,7 +761,7 @@ where
         + CKKSEncodingHostOps<BE, f64, ConjugateInvariant>
         + CKKSEvalModOps<BE, ConjugateInvariant>,
 {
-    let lit = EvalModPlan {
+    let han_ki = EvalModPlan {
         eval_mod_type: EvalModType::CosHKEven,
         log_msg_ratio: 8,
         f_mod_degree: 30,
@@ -773,7 +774,28 @@ where
         f_mod_log_delta: 60,
         packed: false,
     };
-    let input_log_delta = 40;
+    // On average on the portable FFT64 and NTT backends, 18.5 and 22.0 bits measured: half a bit of margin.
+    eval_mod_case(params, module, host_module, han_ki, 40, 18.0);
+    eval_mod_case(params, module, host_module, compact_cosine_plan(60), 45, 21.5);
+}
+
+/// [`test_conjugate_invariant_eval_mod`] by the plan `lit` on an input at scale `2^input_log_delta`, to
+/// `required_log2_prec` bits on average.
+fn eval_mod_case<BE>(
+    params: CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+    lit: EvalModPlan,
+    input_log_delta: usize,
+    required_log2_prec: f64,
+) where
+    BE: TestContextBackend,
+    for<'a> BE::BufRef<'a>: HostDataRef,
+    for<'a> BE::BufMut<'a>: HostDataMut,
+    Module<BE>: TestContextSharedModule<BE, ConjugateInvariant>
+        + CKKSEncodingHostOps<BE, f64, ConjugateInvariant>
+        + CKKSEvalModOps<BE, ConjugateInvariant>,
+{
     let dsize = 2;
     let params = CKKSTestParams {
         k: (lit.consumed_bits() + input_log_delta + 2 * params.base2k).next_multiple_of(dsize * params.base2k),
@@ -806,10 +828,10 @@ where
     let mut scratch = alloc_scratch(&params, module);
     let tsk = gen_tsk(&tsk_params, module, &sk_raw, &mut scratch.borrow());
 
-    // `I·ratio + m` over the interval, at the input scaling `1/K`.
+    // `I·ratio + m` over the interval, at the input scaling of the plan.
     let slots = params.n;
     let ratio = (1u64 << lit.log_msg_ratio) as f64;
-    let bound = (lit.input_scaling().unwrap().recip() - ratio.recip()).floor();
+    let bound = (lit.f_mod_interval as f64 - ratio.recip()).floor();
     let mut source = module.source(next_test_seed(5));
     let x: Vec<f64> = (0..slots)
         .map(|_| {
@@ -849,10 +871,10 @@ where
         .collect();
     let got: Vec<f64> = re.iter().map(|v| v * ratio).collect();
     let stats = precision_stats(&got, &want, input_log_delta);
-    // 18.5 bits measured on average on the portable FFT64 and NTT backends: half a bit of margin.
     assert!(
-        stats.avg_log2_prec >= 18.0,
-        "CI EvalMod: avg precision {:.1} bits",
+        stats.avg_log2_prec >= required_log2_prec,
+        "CI EvalMod by {:?}: avg precision {:.1} bits",
+        lit.eval_mod_type,
         stats.avg_log2_prec
     );
 

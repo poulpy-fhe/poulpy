@@ -29,8 +29,8 @@ use crate::{
 ///   module of another degree than `2N` with EvalMod on the conjugate-invariant ring, a width too narrow for a stage,
 ///   an input holding fewer bits than its scale plus the plan's message ratio, or a plan whose EvalMod scale is below
 ///   that input scale plus the message ratio (the lifts of a C2S-first raise), a LUT on a plan with the EvalRound+
-///   bypass, a complex message under an [`ExpCmplx`](crate::layouts::eval_mod::EvalModType::ExpCmplx) EvalMod, an
-///   input off the slot layout of the plan
+///   bypass or a [`CompactCos`](crate::layouts::eval_mod::EvalModType::CompactCos) EvalMod, a complex message under an
+///   [`ExpCmplx`](crate::layouts::eval_mod::EvalModType::ExpCmplx) EvalMod, an input off the slot layout of the plan
 ///   ([`BootstrappingPlan::with_slot_layout`](crate::layouts::BootstrappingPlan::with_slot_layout)), and on that
 ///   layout an EvalMod input whose raised scale sits another ratio than the plan's above the message, and LUT constants
 ///   finer than the output's scale or wider than its budget.

@@ -14,7 +14,7 @@ use crate::{
     oep::{CKKSEncodingImpl, CKKSImpl, CKKSPolynomialEvaluationImpl},
     polynomial::{Basis, CKKSPolynomialEncode, ComplexPolynomial, Parity, Polynomial, SplitStrategy},
     power_basis::{CKKSPowerBasisGen, CKKSPowerBasisInsert, PowerBasis},
-    test_suite::CKKSTestParams,
+    test_suite::{CKKSTestParams, eval_mod::compact_cosine_plan},
 };
 use poulpy_core::{
     GLWEAdd, GLWEFill,
@@ -287,13 +287,14 @@ where
         EvalModType::SinCheby,
         EvalModType::CosCheby,
         EvalModType::CosHK,
+        EvalModType::CompactCos,
         EvalModType::ExpCmplx,
     ] {
         for inverse in [None, Some(3)] {
-            if kind == EvalModType::ExpCmplx && inverse.is_some() {
+            if matches!(kind, EvalModType::CompactCos | EvalModType::ExpCmplx) && inverse.is_some() {
                 continue;
             }
-            let plan = EvalModPlan {
+            let fitted = EvalModPlan {
                 eval_mod_type: kind,
                 log_msg_ratio: 3,
                 f_mod_degree: 7,
@@ -305,6 +306,10 @@ where
                 coeffs_meta: coeff_meta,
                 f_mod_log_delta: 10,
                 packed: false,
+            };
+            let plan = match kind {
+                EvalModType::CompactCos => compact_cosine_plan(fitted.f_mod_log_delta),
+                _ => fitted,
             };
             let encoding =
                 <Module<BE> as CKKSEncodingHostOps<BE, F, Standard>>::ckks_encoding_host_tmp_bytes(module, module.n() / 2);

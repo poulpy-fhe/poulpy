@@ -14,7 +14,7 @@ use crate::{
     api::{CKKSAllOpsTmpBytes, CKKSEncodingHostOps, CKKSEvalModOps},
     layouts::{
         CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextOwned,
-        eval_mod::{EvalMod, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile},
+        eval_mod::{EvalMod, EvalModBase, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile},
     },
     polynomial::SplitStrategy,
     test_suite::CKKSTestParams,
@@ -122,6 +122,23 @@ where
     (amp * y, F::zero())
 }
 
+/// The one [`EvalModType::CompactCos`] plan at the evaluation scale `2^f_mod_log_delta`.
+pub(crate) fn compact_cosine_plan(f_mod_log_delta: usize) -> EvalModPlan {
+    EvalModPlan {
+        eval_mod_type: EvalModType::CompactCos,
+        log_msg_ratio: 13,
+        f_mod_degree: 32,
+        f_mod_interval: 16,
+        f_mod_log_interval_reduction: 3,
+        f_mod_inv_degree: None,
+        scaling: None,
+        split_strategy: SplitStrategy::MinDepth,
+        coeffs_meta: CoeffsMeta::from_delta_budget(44, 8),
+        f_mod_log_delta,
+        packed: false,
+    }
+}
+
 fn run_eval_mod_case<BE, F, E>(
     params: super::CKKSTestParams,
     module: &Module<BE>,
@@ -138,9 +155,12 @@ fn run_eval_mod_case<BE, F, E>(
     F: TestScalar,
     E: ReimNew<F>,
 {
-    // Coefficients are encoded at the scale EvalMod runs at (`f_mod_log_delta`).
+    // Coefficients are encoded at the scale EvalMod runs at (`f_mod_log_delta`), the fixed ones of the compact cosine at
+    // their own.
     let mut lit = lit;
-    lit.coeffs_meta = CoeffsMeta::from_delta_budget(lit.f_mod_log_delta, params.base2k);
+    if lit.eval_mod_type != EvalModType::CompactCos {
+        lit.coeffs_meta = CoeffsMeta::from_delta_budget(lit.f_mod_log_delta, params.base2k);
+    }
     let compile_bytes = CKKSEncodingHostOps::<BE, F>::ckks_encoding_host_tmp_bytes(module, params.n / 2);
     let mut params_be = with_scratch::<BE, _>(compile_bytes, |s| {
         ckks_eval_mod_compile::<BE, F, Standard>(params.base2k.into(), lit, module, s)
@@ -150,8 +170,8 @@ fn run_eval_mod_case<BE, F, E>(
     assert_eq!(lit.eval_depth(), params_be.eval_depth(), "{label}: eval depth");
 
     // Input message scale, below the plan scale so EvalMod's internal raise to
-    // `f_mod_log_delta` is exercised.
-    let input_log_delta = 40;
+    // `f_mod_log_delta` is exercised, and holding the message ratio above the precision asked for.
+    let input_log_delta = 40.max(32 + lit.log_msg_ratio);
     let dsize = 2;
     let test_params = CKKSTestParams {
         n: params.n,
@@ -177,7 +197,7 @@ fn run_eval_mod_case<BE, F, E>(
     // Sample I·q + m over the input range represented by the plan scaling.
     let mr = (1u64 << lit.log_msg_ratio) as f64;
     let input_scaling = lit.input_scaling().unwrap();
-    let integer_bound = (input_scaling.recip() - mr.recip()).floor().max(0.0);
+    let integer_bound = (lit.f_mod_interval as f64 - mr.recip()).floor().max(0.0);
     let mut source = module.source([0u8; 32]);
     let mut x_re_raw: Vec<F> = (0..slots)
         .map(|_| {
@@ -273,6 +293,31 @@ fn run_eval_mod_case<BE, F, E>(
             "{label}: a short range extension: a refused EvalMod wrote an operand"
         );
         params_be.range_extension_consts.as_mut().expect("popped above").push(last);
+    }
+    // A program short of a constant is refused on an empty arena.
+    if let EvalModBase::Factored { constants, .. } = &mut params_be.f_mod_base {
+        let last = constants.pop().expect("a table of constants");
+        let short = constants.len();
+        let mut input = fixture_ciphertext(module, &test_params.prec(), 76);
+        let before = (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input));
+        let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_mod(&mut res, &mut input, &params_be, &tsk, s)).unwrap_err();
+        let want = CKKSCompositionError::InvalidOperand {
+            op: "ckks_eval_mod",
+            reason: format!(
+                "the base program takes one input and one table holding its constants, got 1 inputs and {short} constants \
+                 for tables of [{}]",
+                short + 1
+            ),
+        };
+        assert_ckks_error(&format!("{label}: a short table"), &err, want);
+        assert_eq!(
+            (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input)),
+            before,
+            "{label}: a short table: a refused EvalMod wrote an operand"
+        );
+        if let EvalModBase::Factored { constants, .. } = &mut params_be.f_mod_base {
+            constants.push(last);
+        }
     }
     // A tensor key of one digit, narrower than the width EvalMod relinearizes at, is refused before `ct` or `res` is
     // written.
@@ -593,4 +638,23 @@ pub fn test_eval_mod_cos_discrete_even<BE, F, E>(
     };
     assert!(lit.folds_even_base());
     run_eval_mod_case::<BE, F, E>(params, module, host_module, "eval_mod_cos_discrete_even", lit, 18.0);
+}
+
+pub fn test_eval_mod_compact_cos<BE, F, E>(
+    params: super::CKKSTestParams,
+    module: &Module<BE>,
+    host_module: &Module<HostBytesBackend>,
+) where
+    BE: TestContextBackend,
+    Module<BE>: TestContextModule<BE> + CKKSEncodingOps<BE, F, Standard> + CKKSEvalModOps<BE, Standard>,
+    CKKSCiphertextOwned<BE, Standard>:
+        GLWEToBackendMut<BE, Standard> + GLWEToBackendRef<BE, Standard> + CKKSCtBounds + SetCKKSInfos,
+    CKKSPlaintextOwned<BE, Standard>: GLWEToBackendRef<BE, Standard> + LWEInfos,
+    GLWETensorKeyPrepared<BE::OwnedBuf, BE, Standard>: GLWETensorKeyPreparedToBackendRef<BE, Standard> + GGLWEInfos,
+    F: TestScalar,
+    E: ReimNew<F>,
+{
+    let lit = compact_cosine_plan(58);
+    assert_eq!((lit.eval_depth(), lit.max_ciphertext_products()), (8, 9));
+    run_eval_mod_case::<BE, F, E>(params, module, host_module, "eval_mod_compact_cos", lit, 18.0);
 }
