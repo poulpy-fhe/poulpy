@@ -19,8 +19,11 @@ pub(crate) use convolution::{cnv_apply_dft_sum_columns, cnv_pvec_self_prepare_le
 pub(crate) use operand::column_layout;
 #[cfg(feature = "enable-ckks")]
 pub(crate) use operand::column_mut;
+#[cfg(any(test, feature = "enable-core"))]
+#[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
+pub(crate) use operand::column_ref;
 #[cfg(feature = "enable-core")]
-pub(crate) use operand::{all_dft_blocks, cnv_left_column, cnv_right_column, column_ref, dft_column_mut};
+pub(crate) use operand::{all_dft_blocks, cnv_left_column, cnv_right_column, dft_column_mut};
 #[cfg(feature = "enable-core")]
 pub(crate) use operand::{columns_mut, columns_ref};
 #[cfg(feature = "enable-core")]

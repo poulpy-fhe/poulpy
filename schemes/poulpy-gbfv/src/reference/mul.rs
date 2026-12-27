@@ -15,7 +15,7 @@
 
 use anyhow::Result;
 use poulpy_core::{
-    GLWEAdd, GLWEMulPreparedPlainSum, GLWEMulSparsePlain, GLWENormalize, GLWEPreparedTensoring, GLWETensoring,
+    GLWEAdd, GLWEMulMonomialSum, GLWEMulPreparedPlainSum, GLWENormalize, GLWEPreparedTensoring, GLWETensoring,
     ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
     api::{GLWEBytesOf, GLWEPlaintextBytesOf},
     glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare,
@@ -269,7 +269,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
             + CnvOps<BE>
@@ -307,7 +307,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
             + CnvOps<BE>
@@ -348,7 +348,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
             + CnvOps<BE>
@@ -384,7 +384,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         M: GBFVPlaintextModulusPreparedInfos,
         T: GGLWEInfos,
         Self: GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
             + CnvOps<BE>
@@ -422,7 +422,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
             + GLWEPreparedTensoring<BE>
@@ -464,7 +464,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         H: GetTensorKey<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + GLWETensoring<BE>
             + GLWEPreparedTensoring<BE>
@@ -498,7 +498,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         C: GLWEInfos,
         M: GBFVPlaintextModulusPreparedInfos,
         Self: GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + CnvOps<BE>
             + CnvPVecBytesOf
@@ -535,7 +535,7 @@ pub trait GBFVMulReference<BE: Backend<ZnxWord = i64>> {
         A: GBFVCiphertextToBackendRef<BE>,
         Self: ModuleN
             + GLWEMulPreparedPlainSum<BE>
-            + GLWEMulSparsePlain<BE>
+            + GLWEMulMonomialSum<BE>
             + GLWEAdd<BE>
             + CnvOps<BE>
             + CnvPVecBytesOf
@@ -783,7 +783,7 @@ fn product<BE, M, R, AP, BP>(
 fn scale_by_t_tmp_bytes<BE, M, A, Q>(module: &M, a_infos: &A, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
-    M: GLWEMulPreparedPlainSum<BE> + GLWEMulSparsePlain<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
+    M: GLWEMulPreparedPlainSum<BE> + GLWEMulMonomialSum<BE> + CnvOps<BE> + CnvPVecBytesOf + GLWENormalize<BE> + GLWEBytesOf<BE>,
     A: GLWEInfos,
     Q: GBFVPlaintextModulusPreparedInfos,
 {
@@ -824,7 +824,7 @@ fn scale_by_t<BE, M, R, A>(
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
-    M: GLWEMulPreparedPlainSum<BE> + GLWEMulSparsePlain<BE> + CnvOps<BE> + GLWENormalize<BE>,
+    M: GLWEMulPreparedPlainSum<BE> + GLWEMulMonomialSum<BE> + CnvOps<BE> + GLWENormalize<BE>,
     R: GLWEToBackendMut<BE> + GLWEInfos,
     A: GLWEToBackendRef<BE> + GLWEInfos,
 {
@@ -867,11 +867,11 @@ pub(crate) fn scale_by_t_dense<BE, M, R, A>(
 pub(crate) fn scale_by_t_sparse_tmp_bytes<BE, M, A, Q>(module: &M, a_infos: &A, ptxt_mod_infos: &Q) -> usize
 where
     BE: Backend<ZnxWord = i64>,
-    M: GLWEMulSparsePlain<BE>,
+    M: GLWEMulMonomialSum<BE>,
     A: GLWEInfos,
     Q: GBFVPlaintextModulusPreparedInfos,
 {
-    module.glwe_mul_sparse_plain_tmp_bytes(
+    module.glwe_mul_monomial_sum_tmp_bytes(
         &ptxt_mod_infos.scaled_by_t_layout(a_infos),
         a_infos,
         &ptxt_mod_infos.t_term_layout(),
@@ -880,7 +880,7 @@ where
 }
 
 /// [`scale_by_t`] in the coefficient domain, for a sparse `t = sum_i c_i X^(e_i)`: the core
-/// `glwe_mul_sparse_plain` of `a` by the terms of `t`, at the offset 0, summed and normalized
+/// `glwe_mul_monomial_sum` of `a` by the terms of `t`, at the offset 0, summed and normalized
 /// once at the precision of `res`, exact.
 pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
     module: &M,
@@ -890,14 +890,14 @@ pub(crate) fn scale_by_t_sparse<BE, M, R, A>(
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
-    M: GLWEMulSparsePlain<BE>,
+    M: GLWEMulMonomialSum<BE>,
     R: GLWEToBackendMut<BE> + GLWEInfos,
     A: GLWEToBackendRef<BE> + GLWEInfos,
 {
     let terms: &[usize] = ptxt_mod.t_terms();
     let coeffs: [&GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord>; SPARSE_T_MAX_TERMS] =
         std::array::from_fn(|index| &ptxt_mod.t_term_coeffs()[index]);
-    module.glwe_mul_sparse_plain(0, res, a, terms, &coeffs[..terms.len()], scratch);
+    module.glwe_mul_monomial_sum(0, res, a, terms, &coeffs[..terms.len()], scratch);
 }
 
 /// Scratch of [`mul`] for a destination of the layout of `res_infos`, ciphertexts of the layouts
@@ -917,7 +917,7 @@ fn mul_tmp_bytes<BE, M, R, A, B, Q, T>(
 where
     BE: Backend<ZnxWord = i64>,
     M: GLWEMulPreparedPlainSum<BE>
-        + GLWEMulSparsePlain<BE>
+        + GLWEMulMonomialSum<BE>
         + GLWETensoring<BE>
         + CnvOps<BE>
         + CnvPVecBytesOf
@@ -953,7 +953,7 @@ fn mul<BE, M, D, A, B, H>(
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: Backend<ZnxWord = i64>,
-    M: GLWEMulPreparedPlainSum<BE> + GLWEMulSparsePlain<BE> + GLWEAdd<BE> + GLWETensoring<BE> + CnvOps<BE> + GLWENormalize<BE>,
+    M: GLWEMulPreparedPlainSum<BE> + GLWEMulMonomialSum<BE> + GLWEAdd<BE> + GLWETensoring<BE> + CnvOps<BE> + GLWENormalize<BE>,
     D: GLWEToBackendMut<BE> + GLWEInfos,
     A: GLWEToBackendRef<BE> + GLWEInfos,
     B: GLWEToBackendRef<BE> + GLWEInfos,

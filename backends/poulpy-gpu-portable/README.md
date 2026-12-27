@@ -16,7 +16,8 @@ Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, 
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-blas` and `poulpy-gbfv`. The backend implements their step hooks with fused launches.
 The gadget product adds, rotates and accumulates as it stores, or runs the first launch of its inverse transform. Products of several sources against one key share a launch that reads the key once. One launch normalizes every column of a key switch, a relinearization or a prepared plaintext sum, and that of an automorphism added to its operand applies the automorphism and the addition. A square reads one prepared operand. Each launch writes a batch of giant-step products of a linear transformation, and the gadget operands of the batch share their launches. The normalization of a baby step applies its rotation.
 For sums of products by constants (`glwe_mul_plain_sum` by plaintexts of degree 1, or of degree 2 over the standard ring), the kernel adds the terms as it normalizes each column. Long columns take multiple launches.
-A product by a sparse integer polynomial (`glwe_mul_sparse_plain`) is such a sum, and the same kernel applies the rotations.
+`glwe_mul_monomial_sum` multiplies a ciphertext by a sum of up to eight monomials.
+For up to four terms, the same kernel can apply the rotations as it normalizes the sum.
 A CPU backend such as `NTT4x30Portable` can generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
 ```bash

@@ -6,8 +6,7 @@ use std::cell::Cell;
 use dashu_int::{IBig, UBig};
 use poulpy_core::{
     layouts::{GLWEBackendMut, GLWEBackendRef, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, IntPolyInfos, LWEInfos},
-    oep::{GLWERotateImpl, glwe_mul_sparse_plain_derived, glwe_mul_sparse_plain_tmp_bytes_derived},
-    reference::operations::GLWERotateReference,
+    oep::{GLWEMulMonomialSumImpl, glwe_mul_monomial_sum_derived, glwe_mul_monomial_sum_tmp_bytes_derived},
     test_suite::with_scratch,
 };
 use poulpy_cpu_oracle::FFT64Oracle;
@@ -38,6 +37,7 @@ poulpy_core::impl_lwe_key_encryption_reference_full!(Probe);
 poulpy_core::impl_lwe_key_preparation_derived_full!(Probe);
 poulpy_core::impl_lwe_key_decompression_derived_full!(Probe);
 poulpy_core::impl_glwe_pack_derived_full!(Probe);
+poulpy_core::impl_glwe_rotate_reference_full!(Probe);
 poulpy_core::impl_ggsw_rotate_derived_full!(Probe);
 poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!(Probe);
 poulpy_core::impl_glwe_ci_conversion_reference_full!(Probe);
@@ -50,7 +50,7 @@ const PATTERN: u8 = 0x3C;
 thread_local! {
     static ENCODE_CALLS: Cell<usize> = const { Cell::new(0) };
     static DECODE_CALLS: Cell<usize> = const { Cell::new(0) };
-    static SPARSE_CALLS: Cell<usize> = const { Cell::new(0) };
+    static MONOMIAL_SUM_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The probe's counters and its marked region.
@@ -126,36 +126,17 @@ unsafe impl GBFVEncodingImpl for Probe {
     }
 }
 
-unsafe impl GLWERotateImpl for Probe {
-    fn glwe_rotate_tmp_bytes(module: &Module<Self>) -> usize {
-        module.glwe_rotate_tmp_bytes_reference()
-    }
-
-    fn glwe_rotate<R, A>(module: &Module<Self>, k: i64, res: &mut R, a: &A)
-    where
-        R: GLWEToBackendMut<Self>,
-        A: GLWEToBackendRef<Self>,
-    {
-        module.glwe_rotate_reference(k, res, a);
-    }
-
-    fn glwe_rotate_assign<R>(module: &Module<Self>, k: i64, res: &mut R, scratch: &mut ScratchArena<'_, Self>)
-    where
-        R: GLWEToBackendMut<Self>,
-    {
-        module.glwe_rotate_assign_reference(k, res, scratch);
-    }
-
-    fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(module: &Module<Self>, res: &R, a: &A, b: &B, terms: usize) -> usize
+unsafe impl GLWEMulMonomialSumImpl for Probe {
+    fn glwe_mul_monomial_sum_tmp_bytes<R, A, B>(module: &Module<Self>, res: &R, a: &A, b: &B, terms: usize) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
         B: IntPolyInfos + GLWEInfos,
     {
-        EXTRA + glwe_mul_sparse_plain_tmp_bytes_derived::<Self, _, _, _>(module, res, a, b, terms)
+        EXTRA + glwe_mul_monomial_sum_tmp_bytes_derived::<Self, _, _, _>(module, res, a, b, terms)
     }
 
-    fn glwe_mul_sparse_plain<R, A, B>(
+    fn glwe_mul_monomial_sum<R, A, B>(
         module: &Module<Self>,
         cnv_offset: usize,
         res: &mut R,
@@ -168,9 +149,9 @@ unsafe impl GLWERotateImpl for Probe {
         A: GLWEToBackendRef<Self> + GLWEInfos,
         B: GLWEToBackendRef<Self> + IntPolyInfos + GLWEInfos,
     {
-        Hooks::count(&SPARSE_CALLS);
+        Hooks::count(&MONOMIAL_SUM_CALLS);
         Hooks::behind_marker(scratch, |rest| {
-            glwe_mul_sparse_plain_derived::<Self, _, _, _>(module, cnv_offset, res, a, exponents, b, rest)
+            glwe_mul_monomial_sum_derived::<Self, _, _, _>(module, cnv_offset, res, a, exponents, b, rest)
         });
     }
 }
@@ -178,11 +159,11 @@ unsafe impl GLWERotateImpl for Probe {
 /// The product of ciphertexts multiplies by a sparse `t` through the core product by a sparse polynomial, on its query.
 #[test]
 fn gbfv_mul_enters_the_sparse_product() {
-    SPARSE_CALLS.set(0);
+    MONOMIAL_SUM_CALLS.set(0);
     test_gbfv_mul_parity(&Module::<FFT64Oracle>::new(512), &Module::<Probe>::new(512));
     assert!(
-        SPARSE_CALLS.get() > 0,
-        "the multiplication by t did not enter glwe_mul_sparse_plain"
+        MONOMIAL_SUM_CALLS.get() > 0,
+        "the multiplication by t did not enter glwe_mul_monomial_sum"
     );
 }
 

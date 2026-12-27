@@ -786,11 +786,18 @@ pub trait GGSWRotate<BE: Backend> {
         R: GGSWToBackendMut<BE> + GGSWInfos;
 }
 
-/// Multiplication of a GLWE ciphertext by a sparse integer polynomial, on the standard ring.
-pub trait GLWEMulSparsePlain<BE: Backend> {
-    /// Scratch bytes of [`Self::glwe_mul_sparse_plain`] into `res` for a ciphertext of the layout of `a`, at most
+/// Maximum number of terms in [`GLWEMulMonomialSum`]. The derived implementation keeps the rotation views on the stack.
+pub const MAX_MONOMIAL_SUM_TERMS: usize = 8;
+
+/// Multiplication of a GLWE ciphertext by a sum of one to [`MAX_MONOMIAL_SUM_TERMS`] monomials on the standard ring.
+pub trait GLWEMulMonomialSum<BE: Backend> {
+    /// Scratch bytes of [`Self::glwe_mul_monomial_sum`] into `res` for a ciphertext of the layout of `a`, at most
     /// `terms` terms and coefficients encoding at most the limbs of `b`.
-    fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(&self, res: &R, a: &A, b: &B, terms: usize) -> usize
+    ///
+    /// # Panics
+    ///
+    /// If `terms` is outside `1..=MAX_MONOMIAL_SUM_TERMS`.
+    fn glwe_mul_monomial_sum_tmp_bytes<R, A, B>(&self, res: &R, a: &A, b: &B, terms: usize) -> usize
     where
         R: GLWEInfos,
         A: GLWEInfos,
@@ -805,10 +812,10 @@ pub trait GLWEMulSparsePlain<BE: Backend> {
     ///
     /// # Panics
     ///
-    /// Before writing `res`, as [`assert_glwe_mul_sparse_plain`](crate::layouts::assert_glwe_mul_sparse_plain)
+    /// Before writing `res`, as [`assert_glwe_mul_monomial_sum`](crate::layouts::assert_glwe_mul_monomial_sum)
     /// refuses, or if `scratch` holds less than the query.
     #[allow(clippy::too_many_arguments)]
-    fn glwe_mul_sparse_plain<R, A, B>(
+    fn glwe_mul_monomial_sum<R, A, B>(
         &self,
         cnv_offset: usize,
         res: &mut R,

@@ -837,8 +837,8 @@ fn folded_shift(splits: &mut [(usize, usize)], base2k: usize) -> Option<i64> {
     Some((base2k - shift) as i64)
 }
 
-/// Scratch of [`const_mul_sparse_plain`]: the normalized ciphertext beside that of the sum.
-pub(crate) fn const_mul_sparse_plain_tmp_bytes<RT: GpuRuntime, A: GLWEInfos>(
+/// Scratch of [`const_mul_monomial_sum`]: the normalized ciphertext beside that of the sum.
+pub(crate) fn const_mul_monomial_sum_tmp_bytes<RT: GpuRuntime, A: GLWEInfos>(
     module: &Module<NTT4x30Gpu<RT>>,
     a: &A,
     b_size: usize,
@@ -850,20 +850,20 @@ where
         + const_mul_plain_sum_tmp_bytes(module, 1, b_size).max(GLWENormalize::<_, Standard>::glwe_normalize_tmp_bytes(module))
 }
 
-/// Whether [`const_mul_sparse_plain`] takes `terms` coefficients into `res`, for its query and its body: no more terms
+/// Whether [`const_mul_monomial_sum`] takes `terms` coefficients into `res`, for its query and its body: no more terms
 /// than one launch takes, a radix the kernel handles and a result with limbs.
-pub(crate) fn sparse_plain_fused<R: GLWEInfos>(res: &R, terms: usize) -> bool {
-    terms <= CONST_TERMS && res.base2k().as_usize() <= KERNEL_RADIX && res.size() > 0
+pub(crate) fn monomial_sum_fused<R: GLWEInfos>(res: &R, terms: usize) -> bool {
+    (1..=CONST_TERMS).contains(&terms) && res.base2k().as_usize() <= KERNEL_RADIX && res.size() > 0
 }
 
-/// `GLWERotateImpl::glwe_mul_sparse_plain`, on operands it accepts and [`sparse_plain_fused`] takes, by the launch of
+/// `GLWEMulMonomialSumImpl::glwe_mul_monomial_sum`, on operands it accepts and [`monomial_sum_fused`] takes, by the launch of
 /// [`const_mul_plain_sum`]: the terms read one ciphertext, each at its rotation, normalized into `scratch` first when
 /// its flag is clear.
 ///
 /// # Panics
 ///
 /// For a ciphertext or a coefficient without limbs, as the derived body.
-pub(crate) fn const_mul_sparse_plain<RT: GpuRuntime, R, A, B>(
+pub(crate) fn const_mul_monomial_sum<RT: GpuRuntime, R, A, B>(
     module: &Module<NTT4x30Gpu<RT>>,
     cnv_offset: usize,
     res: &mut R,
@@ -903,7 +903,7 @@ pub(crate) fn const_mul_sparse_plain<RT: GpuRuntime, R, A, B>(
         acc_size,
         &mut scratch,
     );
-    assert!(launched, "glwe_mul_sparse_plain: an operand without limbs");
+    assert!(launched, "glwe_mul_monomial_sum: an operand without limbs");
 }
 
 /// Scratch of [`mul_prepared_plain_sum`]: the sums of every column, then what the inverse transform with
@@ -1170,37 +1170,11 @@ macro_rules! impl_mul_plain {
     };
 }
 
-/// `GLWERotateImpl` as `poulpy_core::impl_glwe_rotate_reference_full!` registers it, with a ciphertext multiplied by a
-/// sparse polynomial in the launch that normalizes the product.
-macro_rules! impl_rotate {
+/// Fuse the rotations into the launch that normalizes the sum of products.
+macro_rules! impl_mul_monomial_sum {
     ($be:ty) => {
-        unsafe impl ::poulpy_core::oep::GLWERotateImpl for $be {
-            fn glwe_rotate_tmp_bytes(module: &::poulpy_hal::layouts::Module<$be>) -> usize {
-                ::poulpy_core::reference::operations::GLWERotateReference::<$be>::glwe_rotate_tmp_bytes_reference(module)
-            }
-
-            fn glwe_rotate<R, A>(module: &::poulpy_hal::layouts::Module<$be>, k: i64, res: &mut R, a: &A)
-            where
-                R: ::poulpy_core::layouts::GLWEToBackendMut<$be>,
-                A: ::poulpy_core::layouts::GLWEToBackendRef<$be>,
-            {
-                ::poulpy_core::reference::operations::GLWERotateReference::<$be>::glwe_rotate_reference(module, k, res, a)
-            }
-
-            fn glwe_rotate_assign<R>(
-                module: &::poulpy_hal::layouts::Module<$be>,
-                k: i64,
-                res: &mut R,
-                scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, $be>,
-            ) where
-                R: ::poulpy_core::layouts::GLWEToBackendMut<$be>,
-            {
-                ::poulpy_core::reference::operations::GLWERotateReference::<$be>::glwe_rotate_assign_reference(
-                    module, k, res, scratch,
-                )
-            }
-
-            fn glwe_mul_sparse_plain_tmp_bytes<R, A, B>(
+        unsafe impl ::poulpy_core::oep::GLWEMulMonomialSumImpl for $be {
+            fn glwe_mul_monomial_sum_tmp_bytes<R, A, B>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 res: &R,
                 a: &A,
@@ -1213,16 +1187,16 @@ macro_rules! impl_rotate {
                 B: ::poulpy_core::layouts::IntPolyInfos + ::poulpy_core::layouts::GLWEInfos,
             {
                 // The launch takes these shapes without the rotations the default body stores.
-                if $crate::core_impl::sparse_plain_fused(res, terms) {
+                if $crate::core_impl::monomial_sum_fused(res, terms) {
                     let encoded = ::poulpy_core::layouts::IntPolyInfos::encoded_k(b)
                         .as_usize()
                         .div_ceil(b.base2k().as_usize());
-                    return $crate::core_impl::const_mul_sparse_plain_tmp_bytes(module, a, encoded);
+                    return $crate::core_impl::const_mul_monomial_sum_tmp_bytes(module, a, encoded);
                 }
-                ::poulpy_core::oep::glwe_mul_sparse_plain_tmp_bytes_derived::<$be, R, A, B>(module, res, a, b, terms)
+                ::poulpy_core::oep::glwe_mul_monomial_sum_tmp_bytes_derived::<$be, R, A, B>(module, res, a, b, terms)
             }
 
-            fn glwe_mul_sparse_plain<R, A, B>(
+            fn glwe_mul_monomial_sum<R, A, B>(
                 module: &::poulpy_hal::layouts::Module<$be>,
                 cnv_offset: usize,
                 res: &mut R,
@@ -1237,26 +1211,26 @@ macro_rules! impl_rotate {
                     + ::poulpy_core::layouts::IntPolyInfos
                     + ::poulpy_core::layouts::GLWEInfos,
             {
-                ::poulpy_core::layouts::assert_glwe_mul_sparse_plain(module, res, a, exponents, b);
+                ::poulpy_core::layouts::assert_glwe_mul_monomial_sum(module, res, a, exponents, b);
                 let widest = b
                     .iter()
                     .max_by_key(|b| ::poulpy_core::layouts::IntPolyInfos::encoded_k(**b))
                     .expect("one term at least");
                 assert!(
                     scratch.available()
-                        >= <Self as ::poulpy_core::oep::GLWERotateImpl>::glwe_mul_sparse_plain_tmp_bytes(
+                        >= <Self as ::poulpy_core::oep::GLWEMulMonomialSumImpl>::glwe_mul_monomial_sum_tmp_bytes(
                             module,
                             res,
                             a,
                             *widest,
                             b.len()
                         ),
-                    "glwe_mul_sparse_plain: scratch below its query"
+                    "glwe_mul_monomial_sum: scratch below its query"
                 );
-                if $crate::core_impl::sparse_plain_fused(res, b.len()) {
-                    $crate::core_impl::const_mul_sparse_plain(module, cnv_offset, res, a, exponents, b, scratch)
+                if $crate::core_impl::monomial_sum_fused(res, b.len()) {
+                    $crate::core_impl::const_mul_monomial_sum(module, cnv_offset, res, a, exponents, b, scratch)
                 } else {
-                    ::poulpy_core::oep::glwe_mul_sparse_plain_derived::<$be, R, A, B>(
+                    ::poulpy_core::oep::glwe_mul_monomial_sum_derived::<$be, R, A, B>(
                         module, cnv_offset, res, a, exponents, b, scratch,
                     )
                 }
@@ -1466,7 +1440,8 @@ macro_rules! impl_core_standard {
         ::poulpy_core::impl_lwe_key_preparation_derived_full!($be);
         ::poulpy_core::impl_lwe_key_decompression_derived_full!($be);
         ::poulpy_core::impl_glwe_pack_derived_full!($be);
-        impl_rotate!($be);
+        ::poulpy_core::impl_glwe_rotate_reference_full!($be);
+        impl_mul_monomial_sum!($be);
         ::poulpy_core::impl_ggsw_rotate_derived_full!($be);
         ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!($be);
         ::poulpy_core::impl_glwe_ci_conversion_reference_full!($be);

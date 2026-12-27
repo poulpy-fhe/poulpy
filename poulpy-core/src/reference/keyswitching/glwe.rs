@@ -920,7 +920,6 @@ where
     let operand = BE::scratch_aligned(operand);
     let product = BE::gglwe_product_idft_normalize_tmp_bytes(module, res_infos.size(), output_size, operand_size, key_infos);
     let normalize: usize = module.glwe_normalize_tmp_bytes();
-    let a_bytes: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(a_infos));
     if a_infos.base2k() != key_infos.base2k() || key_infos.k_offset().0 > 0 {
         let a_conv: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&GLWELayout {
             n: a_infos.n(),
@@ -932,8 +931,9 @@ where
         let body: usize = BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, a_infos.size()))
             + BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, output_size));
         let column: usize = module.vec_znx_normalize_tmp_bytes();
-        a_bytes + res_dft + a_conv + normalize.max(column).max(operand + transform.max(body + column.max(product)))
+        res_dft + a_conv + normalize.max(column).max(operand + transform.max(body + column.max(product)))
     } else {
+        let a_bytes: usize = BE::scratch_aligned(module.glwe_bytes_of_from_infos(a_infos));
         a_bytes + normalize.max(res_dft + operand + transform.max(product))
     }
 }

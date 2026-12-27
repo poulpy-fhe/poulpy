@@ -348,7 +348,17 @@ where
     E: ReimNew<F>,
 {
     let mut lowered = encrypted::<BE, F, E>(&params, module, host_module);
-    let k = lowered.k().as_usize() - 2 * params.base2k;
+    let live = lowered.size() - 1;
+    let k = live * params.base2k;
+    // Dropping two bits with U = 1 rounds a last digit of 1 down. Reading the
+    // extra limb would carry a unit into that digit and round it up instead.
+    {
+        let mut wide = GLWEToBackendMut::<BE>::to_backend_mut(&mut lowered);
+        for col in 0..wide.rank().as_usize() + 1 {
+            wide.data_mut().at_mut(col, live - 1)[0] = 1;
+            wide.data_mut().at_mut(col, live)[0] = 1 << params.base2k;
+        }
+    }
     lowered.set_k(k.into());
     let mut compact = alloc_ct(&params, module, k);
     compact.set_meta(lowered.meta());
@@ -356,15 +366,15 @@ where
         let source = GLWEToBackendRef::<BE>::to_backend_ref(&lowered);
         let mut twin = GLWEToBackendMut::<BE>::to_backend_mut(&mut compact);
         for col in 0..source.rank().as_usize() + 1 {
-            for limb in 0..source.size() {
+            for limb in 0..live {
                 twin.data_mut().at_mut(col, limb).copy_from_slice(source.data().at(col, limb));
             }
         }
     }
     GLWEToBackendMut::<BE>::set_canonical(&mut compact, false);
     assert!(lowered.max_size() > compact.max_size());
-    let dst_k = k - lowered.log_delta() / 2;
-    let shaped = SlotLayout::Replicated(ShapingUnit::U32_45.layout(0)?);
+    let dst_k = k - 2;
+    let shaped = SlotLayout::Replicated(ReplicatedLayout::new(0, 1, &[1, 0, 0, 0])?);
     let have = round(module, &with_layout::<BE>(&lowered, shaped), &params, dst_k)?;
     let want = round(module, &with_layout::<BE>(&compact, shaped), &params, dst_k)?;
     assert_eq!(digits::<BE>(&have), digits::<BE>(&want));

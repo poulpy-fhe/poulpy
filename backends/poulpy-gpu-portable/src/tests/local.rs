@@ -6,7 +6,10 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use once_cell::sync::Lazy;
-use poulpy_core::reference::{keyswitching::GGLWEProductDigitsStridedReference, operations::GLWETensoringReference};
+use poulpy_core::reference::{
+    keyswitching::glwe::{gglwe_product_digits_strided_reference, gglwe_product_digits_strided_tmp_bytes_reference},
+    operations::GLWETensoringReference,
+};
 use poulpy_hal::{
     AlignedBuf,
     api::{
@@ -19,10 +22,9 @@ use poulpy_hal::{
         VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
-        Backend, ConjugateInvariant, DataView, DataViewMut, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness,
-        ScratchOwned, Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned,
-        VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView,
-        rounding_remainder_size,
+        Backend, ConjugateInvariant, DataView, MatZnx, Module, PrepareHint, Ring, RoundingCarry, RoundingWitness, ScratchOwned,
+        Standard, VecZnx, VecZnxBigOwned, VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftOwned, VecZnxDftToBackendMut,
+        VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView, rounding_remainder_size,
     },
     sampling::Noise,
     source::PrivateSeed,
@@ -87,7 +89,7 @@ fn digits_case<R: Ring>(
 ) {
     let mut seed = 0x1234_5678_9abc_def0u64 ^ ((a_size * 131 + dsize * 17 + rows * 7 + res_size) as u64);
     let mut scratch = ScratchOwned::<Gpu>::alloc(module.vmp_pmat_prepare_tmp_bytes(rows, cols_in, cols_out, key_size).max(
-        <Module<Gpu> as GGLWEProductDigitsStridedReference<Gpu, R>>::gglwe_product_digits_strided_tmp_bytes_reference(
+        gglwe_product_digits_strided_tmp_bytes_reference(
             module, res_size, cols_in, a_size, dsize, rows, cols_in, cols_out, key_size,
         ),
     ));
@@ -137,7 +139,8 @@ fn digits_case<R: Ring>(
     let mut destination_seed = seed;
     let mut want = transformed::<R>(module, n, cols_out, res_size, &mut destination_seed);
     let mut have = transformed::<R>(module, n, cols_out, res_size, &mut seed);
-    module.gglwe_product_digits_strided_reference(
+    gglwe_product_digits_strided_reference(
+        module,
         &mut want.to_backend_mut(),
         &a.to_backend_ref(),
         dsize,
@@ -1155,8 +1158,8 @@ macro_rules! bootstrap_shapes {
         crate::hal_impl::gglwe_product_digits_strided($res, $a, $dsize, $limbs, $pmat)
     }};
     (@digits reference, $module:expr, $res:expr, $a:expr, $dsize:expr, $limbs:expr, $pmat:expr, $bytes:expr) => {
-        $module.gglwe_product_digits_strided_reference(
-            $res, $a, $dsize, $limbs, $pmat, &mut ScratchOwned::alloc($bytes).arena(),
+        gglwe_product_digits_strided_reference(
+            $module, $res, $a, $dsize, $limbs, $pmat, &mut ScratchOwned::alloc($bytes).arena(),
         )
     };
     (@tensor kernel, $module:expr, $offset:expr, $diag:expr, $cross:expr, $left:expr, $right:expr, $bytes:expr) => {{
@@ -1243,10 +1246,9 @@ macro_rules! bootstrap_shapes {
                     0,
                 );
                 let mut switched = module.vec_znx_dft_alloc(n, 2, a_size + 2);
-                let bytes =
-                    <Module<B> as GGLWEProductDigitsStridedReference<B>>::gglwe_product_digits_strided_tmp_bytes_reference(
-                        &module, a_size + 2, 1, a_size, dsize, rows, 1, 2, key_size,
-                    );
+                let bytes = gglwe_product_digits_strided_tmp_bytes_reference(
+                    &module, a_size + 2, 1, a_size, dsize, rows, 1, 2, key_size,
+                );
                 bootstrap_shapes!(@digits $path, &module, &mut switched.to_backend_mut(), &a_dft.to_backend_ref(), dsize, 3,
                     &pmat.to_backend_ref(), bytes);
                 results.push((format!("key switch dsize={dsize} a_size={a_size}"), normalized(&switched)));
@@ -3035,7 +3037,10 @@ fn accumulating_automorphism_refuses_an_even_power() {
 fn fill_key<R: Ring>(key: &mut poulpy_core::layouts::GGLWEBackendMut<'_, Gpu, R>, seed: &mut u64) {
     let shape = key.data().shape();
     let count = shape.n() * shape.rows() * shape.cols_in() * shape.cols_out() * shape.size();
-    poulpy_hal::layouts::CopyFromHost::copy_from_host(DataViewMut::data_mut(key.data_mut()), &coefficients(count, seed));
+    poulpy_hal::layouts::CopyFromHost::copy_from_host(
+        poulpy_hal::layouts::DataViewMut::data_mut(key.data_mut()),
+        &coefficients(count, seed),
+    );
 }
 
 /// The batched giant steps of a linear transformation (`cnv.scale_many` on
@@ -3220,11 +3225,11 @@ fn const_mul_plain_sum_matches_reference() {
 /// offsets the normalization takes with either sign.
 #[cfg(feature = "enable-core")]
 #[test]
-fn mul_sparse_plain_takes_one_launch() {
+fn mul_monomial_sum_takes_one_launch() {
     use poulpy_core::{
-        GLWEFill, GLWEMulSparsePlain,
+        GLWEFill, GLWEMulMonomialSum,
         layouts::{GLWEAlloc, GLWELayout, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWEToBackendMut},
-        oep::{glwe_mul_sparse_plain_derived, glwe_mul_sparse_plain_tmp_bytes_derived},
+        oep::{glwe_mul_monomial_sum_derived, glwe_mul_monomial_sum_tmp_bytes_derived},
     };
 
     use crate::runtime::{Label, Tracer};
@@ -3266,13 +3271,13 @@ fn mul_sparse_plain_takes_one_launch() {
             GLWEToBackendMut::<Gpu>::set_canonical(&mut a, canonical);
             let mut want = module.glwe_alloc_from_infos::<_, Standard>(&layout(res_k));
             let mut have = module.glwe_alloc_from_infos::<_, Standard>(&layout(res_k));
-            let bytes = glwe_mul_sparse_plain_tmp_bytes_derived::<Gpu, _, _, _>(module, &want, &a, &b_layout, count);
+            let bytes = glwe_mul_monomial_sum_tmp_bytes_derived::<Gpu, _, _, _>(module, &want, &a, &b_layout, count);
             let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
-            glwe_mul_sparse_plain_derived::<Gpu, _, _, _>(module, cnv_offset, &mut want, &a, exponents, &b, &mut scratch.arena());
-            let bytes = module.glwe_mul_sparse_plain_tmp_bytes(&have, &a, &b_layout, count);
+            glwe_mul_monomial_sum_derived::<Gpu, _, _, _>(module, cnv_offset, &mut want, &a, exponents, &b, &mut scratch.arena());
+            let bytes = module.glwe_mul_monomial_sum_tmp_bytes(&have, &a, &b_layout, count);
             let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
             let tracer = Tracer::start(false);
-            module.glwe_mul_sparse_plain(cnv_offset, &mut have, &a, exponents, &b, &mut scratch.arena());
+            module.glwe_mul_monomial_sum(cnv_offset, &mut have, &a, exponents, &b, &mut scratch.arena());
             let (trace, _) = tracer.finish();
             let context = format!("rank={rank} terms={count} cnv_offset={cnv_offset} canonical={canonical}");
             assert!(want == have, "{context}");

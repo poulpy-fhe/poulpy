@@ -17,7 +17,7 @@ use poulpy_hal::{
 };
 
 use crate::{
-    GGSWRotate, GLWEAdd, GLWEBytesOf, GLWECopy, GLWEFill, GLWEMulPlain, GLWEMulPreparedPlainSum, GLWEMulSparsePlain,
+    GGSWRotate, GLWEAdd, GLWEBytesOf, GLWECopy, GLWEFill, GLWEMulMonomialSum, GLWEMulPlain, GLWEMulPreparedPlainSum,
     GLWEMulXpMinusOne, GLWENegate, GLWENormalize, GLWEPreparedTensoring, GLWERotate, GLWEShift, GLWESub, GLWETensoring, GLWEZero,
     api::TransferInto,
     gadget::cnv_offset_to_limb_offset,
@@ -413,11 +413,11 @@ pub fn test_glwe_rotate_parity<BR, BT>(
     }
 }
 
-/// `glwe_mul_sparse_plain` agrees across backends and with the sum of rotations it stands for, each side on exactly its
-/// query, poisoned, into flag-clear destinations holding other bits: over one to six terms, at offsets below, at and
+/// `glwe_mul_monomial_sum` agrees across backends and with the sum of rotations it stands for, each side on exactly its
+/// query, poisoned, into flag-clear destinations holding other bits: over one to eight terms, at offsets below, at and
 /// above a limb, at exponents of zero, below and above the degree and past twice the degree, the test side reading
 /// flag-clear twins and canonical copies of the ciphertext and flag-clear copies of the coefficients.
-pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
+pub fn test_glwe_mul_monomial_sum_parity<BR, BT>(
     params: &TestParams,
     shapes: &ParityShapes,
     module_ref: &Module<BR>,
@@ -426,14 +426,15 @@ pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
     BR: ParityBackend,
     BT: ParityBackend,
     BR::OwnedBuf: HostDataMut,
-    Module<BR>: GLWEMulSparsePlain<BR> + GLWEMulPlain<BR> + GLWERotate<BR>,
-    Module<BT>: GLWEMulSparsePlain<BT>,
+    Module<BR>: GLWEMulMonomialSum<BR> + GLWEMulPlain<BR> + GLWERotate<BR>,
+    Module<BT>: GLWEMulMonomialSum<BT>,
     ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
     ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
 {
     let (n, base2k) = (params.n, params.base2k);
     let mut source = module_ref.source([71; 32]);
-    let exponents = [0, 5, n + 3, 2 * n - 1, 2 * n, 3 * n + 1];
+    const MAX: usize = crate::MAX_MONOMIAL_SUM_TERMS;
+    let exponents = [0, 5, n + 3, 2 * n - 1, 2 * n, 3 * n + 1, n, 1];
     // A narrower operand, equal precisions, and a narrower result on a partial limb.
     let widths = [
         (base2k + 1, 2 * base2k + 3),
@@ -476,6 +477,36 @@ pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
                 .collect()
         };
         let (b_copy, b_clear) = (copies(true), copies(false));
+        if rank == shapes.ranks[0] && (a_k, res_k) == widths[0] {
+            let start = ref_glwe(module_ref, &res_infos, &mut source);
+            let mut out = module_test.glwe_alloc_from_infos(&res_infos);
+            start.transfer_into(&mut out);
+            let bytes = module_test.glwe_mul_monomial_sum_tmp_bytes(&res_infos, &a_infos, &b_infos, MAX);
+            let polynomial = module_test.glwe_plaintext_alloc_from_infos(&GLWEPlaintextLayout { n: n.into(), ..b_infos });
+            let constant = &b_copy[0];
+            for (powers, coefficients, reason) in [
+                (&[][..], &[][..], "empty slices"),
+                (&[0, 1], &[constant], "different lengths"),
+                (&[0, 1], &[constant, &polynomial], "coefficient 1 is no plaintext of degree 1"),
+                (&[0; MAX + 1], &[constant; MAX + 1], "too many terms"),
+            ] {
+                crate::test_suite::assert_refuses_before_scratch::<BT>(bytes, reason, |scratch| {
+                    module_test.glwe_mul_monomial_sum(0, &mut out, &a_copy, powers, coefficients, scratch);
+                });
+                let mut after = module_ref.glwe_alloc_from_infos(&res_infos);
+                out.transfer_into(&mut after);
+                assert_eq!(start, after, "changed the output before rejecting {reason}");
+            }
+            for terms in [0, MAX + 1] {
+                assert!(
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        module_test.glwe_mul_monomial_sum_tmp_bytes(&res_infos, &a_infos, &b_infos, terms)
+                    }))
+                    .is_err(),
+                    "query accepted {terms} terms"
+                );
+            }
+        }
         for (terms, cnv_offset) in [
             (1, 0),
             (2, base2k),
@@ -483,6 +514,7 @@ pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
             (3, base2k - 1),
             (4, 2 * base2k + 1),
             (6, base2k + 1),
+            (MAX, 0),
         ] {
             let msg = format!("rank={rank} a_k={a_k} res_k={res_k} terms={terms} cnv_offset={cnv_offset}");
             let mut start = ref_glwe(module_ref, &res_infos, &mut source);
@@ -510,8 +542,8 @@ pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
 
             let mut out_ref = module_ref.glwe_alloc_from_infos(&res_infos);
             start.transfer_into(&mut out_ref);
-            let bytes = module_ref.glwe_mul_sparse_plain_tmp_bytes(&res_infos, &a_infos, &b_infos, terms);
-            module_ref.glwe_mul_sparse_plain(
+            let bytes = module_ref.glwe_mul_monomial_sum_tmp_bytes(&res_infos, &a_infos, &b_infos, terms);
+            module_ref.glwe_mul_monomial_sum(
                 cnv_offset,
                 &mut out_ref,
                 &a,
@@ -521,7 +553,7 @@ pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
             );
             assert_glwe_eq!(want, out_ref, "reference, {msg}");
 
-            let bytes = module_test.glwe_mul_sparse_plain_tmp_bytes(&res_infos, &a_infos, &b_infos, terms);
+            let bytes = module_test.glwe_mul_monomial_sum_tmp_bytes(&res_infos, &a_infos, &b_infos, terms);
             for (form, a, b) in [
                 ("canonical", &a_copy, &b_copy),
                 ("flag-clear ciphertext", &a_twin, &b_copy),
@@ -529,7 +561,7 @@ pub fn test_glwe_mul_sparse_plain_parity<BR, BT>(
             ] {
                 let mut out_test = module_test.glwe_alloc_from_infos(&res_infos);
                 start.transfer_into(&mut out_test);
-                module_test.glwe_mul_sparse_plain(
+                module_test.glwe_mul_monomial_sum(
                     cnv_offset,
                     &mut out_test,
                     a,

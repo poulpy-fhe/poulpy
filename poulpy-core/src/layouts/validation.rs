@@ -502,14 +502,14 @@ where
     }
 }
 
-/// The refusals of [`GLWEMulSparsePlain::glwe_mul_sparse_plain`](crate::api::GLWEMulSparsePlain::glwe_mul_sparse_plain),
+/// The refusals of [`GLWEMulMonomialSum::glwe_mul_monomial_sum`](crate::api::GLWEMulMonomialSum::glwe_mul_monomial_sum),
 /// which its default body and every override run first.
 ///
 /// # Panics
 ///
-/// If the slices are empty or of different lengths, for a coefficient that is no plaintext of degree 1, or as
-/// [`assert_glwe_mul_plain_sum`] refuses the term.
-pub fn assert_glwe_mul_sparse_plain<BE, R, A, B>(module: &Module<BE>, res: &R, a: &A, exponents: &[usize], b: &[&B])
+/// If the slices differ in length, the term count is outside `1..=MAX_MONOMIAL_SUM_TERMS`, a coefficient has degree
+/// other than 1, or [`assert_glwe_mul_plain_sum`] refuses a term.
+pub fn assert_glwe_mul_monomial_sum<BE, R, A, B>(module: &Module<BE>, res: &R, a: &A, exponents: &[usize], b: &[&B])
 where
     BE: Backend,
     R: GLWEInfos,
@@ -518,12 +518,16 @@ where
 {
     assert!(
         !b.is_empty() && exponents.len() == b.len(),
-        "glwe_mul_sparse_plain: empty slices or slices of different lengths"
+        "glwe_mul_monomial_sum: empty slices or slices of different lengths"
+    );
+    assert!(
+        b.len() <= crate::MAX_MONOMIAL_SUM_TERMS,
+        "glwe_mul_monomial_sum: too many terms"
     );
     for (t, b) in b.iter().enumerate() {
         assert!(
             b.n().as_usize() == 1,
-            "glwe_mul_sparse_plain: coefficient {t} is no plaintext of degree 1"
+            "glwe_mul_monomial_sum: coefficient {t} is no plaintext of degree 1"
         );
         assert_glwe_mul_plain_sum::<BE, _, _, _, poulpy_hal::layouts::Standard>(module, res, &[a], &[*b], &[0]);
     }
