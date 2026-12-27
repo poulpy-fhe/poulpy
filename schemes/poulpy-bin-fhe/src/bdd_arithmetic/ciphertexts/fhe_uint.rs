@@ -4,9 +4,9 @@ use poulpy_core::{
     Distribution, GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub,
     GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
-        Base2K, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWENarrowedLayout, GLWEPlaintext,
-        GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef,
-        GetAutomorphismKey, LWEInfos, LWEToBackendMut, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
+        Base2K, Degree, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWENarrowedLayout,
+        GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut,
+        GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LWEToBackendMut, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
     },
 };
 use poulpy_hal::AlignedBuf;
@@ -740,6 +740,17 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> FheUint<D, T, W> {
         self.with_extraction_input(module, ks_glwe, ks_lwe, scratch, |a, scratch| {
             module.lwe_from_glwe(res, &a, idx, ks_lwe, scratch)
         });
+    }
+
+    /// Validates a preparation range and the dimension extracted from each selected bit.
+    pub fn prepare_bit_end(&self, start: usize, count: usize, n_lwe: Degree) -> usize {
+        let end = start.checked_add(count).expect("FheUint bit range overflow");
+        assert!(end <= T::BITS as usize);
+        assert!(
+            count == 0 || n_lwe <= self.n(),
+            "fhe_uint_prepare: more LWE coefficients than the integer has"
+        );
+        end
     }
 
     /// The coefficient of the integer that [`FheUint::get_bit_lwe`] extracts for `bit`.

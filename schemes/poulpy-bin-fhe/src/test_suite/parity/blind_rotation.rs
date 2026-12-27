@@ -221,6 +221,20 @@ where
                     assert_eq!(want, snapshot_glwe::<BT, _>(&output_t), "blind-rotation parity");
                 }
             }
+            if distribution == Distribution::BinaryBlock(2) && extension == 1 {
+                let table = lut(module_test, &output_layout, extension, LookUpTableRotationDirection::Right);
+                let mut out = output_fixture(module_test, &output_layout, output_layout.k);
+                let before = snapshot_glwe::<BT, _>(&out);
+                prepared_t.x_pow_a.as_mut().unwrap().pop();
+                for message in ["incomplete monomial table", "x_pow_a has not been initialized"] {
+                    let bytes = module_test.blind_rotation_execute_tmp_bytes(2, 1, &out, &key_layout);
+                    assert_refuses_before_scratch::<BT>(bytes, message, |s| {
+                        module_test.blind_rotation_execute(&mut out, &lwe_t, &table, &prepared_t, s)
+                    });
+                    assert_eq!(snapshot_glwe::<BT, _>(&out), before);
+                    prepared_t.set_monomials(None);
+                }
+            }
         }
         reject_mismatched_preparation(module_ref, &mut prepared_r, &key_layout);
         reject_mismatched_preparation(module_test, &mut prepared_t, &key_layout);

@@ -81,3 +81,8 @@ required-features = ["enable-ckks"]
 name = "gbfv_bootstrapping"
 harness = false
 required-features = ["enable-gbfv"]
+
+[[bench]]
+name = "bin_fhe"
+harness = false
+required-features = ["enable-bin-fhe"]

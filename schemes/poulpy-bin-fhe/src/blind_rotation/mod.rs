@@ -65,3 +65,8 @@ pub use algorithms::*;
 pub use encryption::*;
 pub use layouts::*;
 pub use lut::*;
+
+mod mod_switch;
+mod validation;
+pub use mod_switch::mod_switch_from_limbs;
+pub use validation::assert_blind_rotation_execute;

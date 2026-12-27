@@ -51,6 +51,22 @@ fn check_prepared_allocation<BE: ParityBackend>(
         module.circuit_bootstrapping_key_prepared_bytes_of_from_infos(layout),
         prepared_key_bytes(key)
     );
+    let mut trace_layout = *layout;
+    trace_layout.atk_layout.base2k = 17usize.into();
+    let mut mixed = module.circuit_bootstrapping_key_prepared_alloc_from_infos(&trace_layout);
+    let id = *mixed.atk.keys().max().unwrap();
+    assert!(mixed.atk.len() > 1);
+    trace_layout.atk_layout.base2k = 13usize.into();
+    mixed.atk.insert(
+        id,
+        module.glwe_automorphism_key_prepared_alloc_from_infos(&trace_layout.atk_layout),
+    );
+    assert_panics_with("inconsistent circuit-bootstrap automorphism key layouts", || {
+        mixed.atk_infos()
+    });
+    assert_panics_with("inconsistent circuit-bootstrap automorphism key layouts", || {
+        CircuitBootstrappingKeyPrepared::from_parts(mixed.brk, mixed.tsk, mixed.atk)
+    });
     let half = (module.n() / 2).into();
     let foreign_atk = CircuitBootstrappingKeyLayout {
         atk_layout: GLWEAutomorphismKeyLayout {

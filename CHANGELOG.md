@@ -209,7 +209,8 @@
 
 ### `poulpy-bin-fhe`
 
-- Add `reference::blind_rotation::assert_blind_rotation_execute`, the checks `blind_rotation_execute_reference` runs before its first write. They include the monomials of a block-binary key. An override of `BlindRotationExecuteImpl` calls it.
+- Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
+- Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
 
 ### `poulpy-gpu-portable`
@@ -242,6 +243,7 @@
 
 ### `poulpy-bench`
 
+- The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.
 
 - Add `bench_gbfv_bootstrapping_replayed_with_client::<BE, BC, S>(c, record)`: the ring and field bootstrappings of `bench_gbfv_bootstrapping_with_client`, without and on the set's schedule, timing replays of a bootstrapping `record` recorded once, in the group `<backend>/gbfv/gbfv_bootstrap_replayed`, the plain group's name with `_replayed` and its ids, through the body of the plain bootstrappings, its first replay checked on the client, as `bench_ckks_bootstrapping_replayed_with_client` does for CKKS.

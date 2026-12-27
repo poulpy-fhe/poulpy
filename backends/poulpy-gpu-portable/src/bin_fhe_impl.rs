@@ -4,26 +4,25 @@
 use poulpy_bin_fhe::{
     api::{BlindRotationModSwitch, CircuitBootstrappingExecute},
     bdd_arithmetic::{BDDKeyHelper, BDDKeyInfos, FheUint, FheUintPrepared, GetGGSWBitMut, UnsignedInteger},
-    blind_rotation::{BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, LookupTable},
+    blind_rotation::{
+        BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, LookupTable, assert_blind_rotation_execute, mod_switch_from_limbs,
+    },
     circuit_bootstrapping::CircuitBootstrappingKeyInfos,
     oep::{BlindRotationExecuteImpl, FheUintPrepareImpl},
-    reference::{
-        bdd::FheUintPrepareReference,
-        blind_rotation::{BlindRotationExecuteReference, assert_blind_rotation_execute, blind_rotation_mod_switch_reference},
-    },
+    reference::{bdd::FheUintPrepareReference, blind_rotation::BlindRotationExecuteReference},
 };
 use poulpy_core::{
-    GLWECopy, GLWEKeyswitch, GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE,
+    GLWEBytesOf, GLWECopy, GLWEKeyswitch, GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE,
     api::GGSWPreparedFactory,
     layouts::{
-        GGSWInfos, GGSWPreparedViewMut, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEAlloc, LWEInfos, LWELayout,
+        GGSWInfos, GGSWPreparedViewMut, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, LWELayout,
         LWEToBackendRef, Rank, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
     api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxDftBytesOf, VecZnxRotate},
     execution::{worker_count, worker_scratch_bytes},
-    layouts::{Backend, HostBytesBackend, Module, ScratchArena, Standard, VecZnxBackendMut, VmpPMatToBackendRef, ZnxViewMut},
+    layouts::{Backend, Module, ScratchArena, Standard, VecZnxBackendMut, VmpPMatToBackendRef},
 };
 
 use crate::{
@@ -58,8 +57,14 @@ where
         G: GLWEInfos,
         B: BlindRotationKeyInfos,
     {
-        // The fused rotation holds fewer transforms than the reference.
-        module.blind_rotation_execute_tmp_bytes_reference(block_size, extension_factor, glwe_infos, brk_infos)
+        if fused(block_size, extension_factor, brk_infos) && glwe_infos.size() > 0 {
+            let compact = glwe_infos.glwe_layout();
+            Self::scratch_aligned(module.glwe_bytes_of_from_infos(&compact))
+                + rotate_by_blocks_tmp_bytes(module, 1, compact.size(), brk_infos)
+                    .max(module.glwe_copy_tmp_bytes(glwe_infos, &compact))
+        } else {
+            module.blind_rotation_execute_tmp_bytes_reference(block_size, extension_factor, glwe_infos, brk_infos)
+        }
     }
 
     fn blind_rotation_execute<R, L>(
@@ -75,7 +80,12 @@ where
     {
         // An output without limbs holds no storage to rotate in.
         if fused(brk.block_size(), lut.extension_factor(), brk) && res.size() > 0 {
-            assert_blind_rotation_execute(module, res, lwe, lut, brk, scratch);
+            assert_blind_rotation_execute(module, res, lwe, lut, brk);
+            assert!(
+                scratch.available()
+                    >= Self::blind_rotation_execute_tmp_bytes(module, brk.block_size(), lut.extension_factor(), res, brk),
+                "blind_rotation_execute: insufficient scratch"
+            );
             let switched = [switched(module, lut, lwe)];
             let (mut acc, mut scratch) = scratch.borrow().take_glwe_scratch(res);
             let (base2k, k) = (acc.base2k().as_usize(), acc.k().as_usize());
@@ -198,8 +208,6 @@ fn rotated_layout(brk: &impl BlindRotationKeyInfos) -> GLWELayout {
 unsafe impl<RT: GpuRuntime> FheUintPrepareImpl<CGGI> for BE<RT>
 where
     Module<BE<RT>>: FheUintPrepareReference<CGGI, BE<RT>>
-        + BlindRotationExecuteReference<CGGI, BE<RT>>
-        + BlindRotationModSwitch<BE<RT>>
         + CircuitBootstrappingExecute<CGGI, BE<RT>>
         + GGSWPreparedFactory<BE<RT>>
         + LWEFromGLWE<BE<RT>>
@@ -321,25 +329,23 @@ where
     let view = GLWEToBackendRef::<BE<RT>>::to_backend_ref(&source);
     BE::<RT>::copy_view_to_host(&BE::<RT>::region_ref(view.data().data(), 0, bytes.len()), bytes);
 
-    let host = Module::<HostBytesBackend>::new(n as u64);
-    let mut lwe = host.lwe_alloc_from_infos::<_, Standard>(lwe_infos);
     (start..start + count)
         .map(|bit| {
             let index = FheUint::<GpuBuf<RT>, T, i64>::bit_lwe_index(module, bit);
-            // Coefficient `i` of limb `limb` of column `col` times `X^-index`.
-            let word = |limb: usize, col: usize, i: usize| {
-                let at = i + index;
-                let word = words[(2 * limb + col) * n + (at & (n - 1))];
-                if at < n { word } else { word.wrapping_neg() }
-            };
-            for (limb, body) in lwe.body_mut().raw_mut()[..size].iter_mut().enumerate() {
-                *body = word(limb, 0, 0);
-            }
-            for (at, mask) in lwe.mask_mut().raw_mut()[..size * n_lwe].iter_mut().enumerate() {
-                *mask = word(at / n_lwe, 1, at % n_lwe);
-            }
             let mut switched = vec![0i64; n_lwe + 1];
-            blind_rotation_mod_switch_reference(&host, 2 * lut.domain_size(), lut.rotation_direction(), &mut switched, &lwe);
+            mod_switch_from_limbs(
+                2 * lut.domain_size(),
+                lut.rotation_direction(),
+                &mut switched,
+                lwe_infos,
+                |col, limb| {
+                    // Sample extract after multiplying the switched GLWE by X^-index.
+                    let (component, coefficient) = if col == 0 { (0, 0) } else { (1, col - 1) };
+                    let at = coefficient + index;
+                    let word = words[(2 * limb + component) * n + (at & (n - 1))];
+                    if at < n { word } else { word.wrapping_neg() }
+                },
+            );
             switched
         })
         .collect()
@@ -360,22 +366,15 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
 ) where
     K: BDDKeyHelper<GpuBuf<RT>, CGGI, BE<RT>> + BDDKeyInfos,
     Module<BE<RT>>: FheUintPrepareReference<CGGI, BE<RT>>
-        + BlindRotationExecuteReference<CGGI, BE<RT>>
-        + BlindRotationModSwitch<BE<RT>>
         + CircuitBootstrappingExecute<CGGI, BE<RT>>
         + GGSWPreparedFactory<BE<RT>>
         + LWEFromGLWE<BE<RT>>
         + GLWEKeyswitch<BE<RT>>
         + GLWETrace<BE<RT>>,
 {
-    let bit_end = bit_start.checked_add(bit_count).expect("FheUint bit range overflow");
     let (cbt, _, _) = key.get_cbt_key();
     let brk = cbt.blind_rotation_key();
-    assert!(bit_end <= T::BITS as usize);
-    assert!(
-        bit_count == 0 || brk.n_lwe() <= bits.n(),
-        "fhe_uint_prepare: more LWE coefficients than the integer has"
-    );
+    let bit_end = bits.prepare_bit_end(bit_start, bit_count, brk.n_lwe());
     // One worker, and none for no bit.
     let workers = worker_count::<<BE<RT> as Backend>::TaskExecutor>(threads, bit_count);
     assert!(
@@ -383,10 +382,13 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
         "fhe_uint_prepare: insufficient scratch"
     );
     let ggsw = res.ggsw_layout();
-    for bit in (0..bit_start).chain(bit_end..T::BITS as usize) {
-        module.ggsw_prepared_zero(&mut GGSWPreparedViewMut::from_inner(res.get_bit(bit)));
-    }
+    let clear = |res: &mut FheUintPrepared<_, T, BE<RT>>| {
+        for bit in (0..bit_start).chain(bit_end..T::BITS as usize) {
+            module.ggsw_prepared_zero(&mut GGSWPreparedViewMut::from_inner(res.get_bit(bit)));
+        }
+    };
     if bit_count == 0 {
+        clear(res);
         return;
     }
     let plan = module.circuit_bootstrapping_prepare_to_constant(1, 1, &ggsw, cbt);
@@ -399,7 +401,8 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
     let (dnum, traced) = (ggsw.dnum().as_usize(), traced_layout(&rotated_infos, cbt));
     // The rotation from a row to the next.
     let gap = 2 * lut.drift();
-    assert_blind_rotation_execute(module, &rotated_infos, &lwe_infos, lut, brk, scratch);
+    assert_blind_rotation_execute(module, &rotated_infos, &lwe_infos, lut, brk);
+    clear(res);
     for start in (bit_start..bit_end).step_by(PREPARED_BITS) {
         let count = PREPARED_BITS.min(bit_end - start);
         let switched = switched_bits(module, lut, bits, start, count, key, &lwe_infos, scratch);

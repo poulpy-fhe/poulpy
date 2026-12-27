@@ -59,12 +59,11 @@ pub fn fhe_uint_prepare_custom_multi_thread_reference<BRA: BlindRotationAlgo, BE
     Module<BE>: LWEFromGLWE<BE> + GLWEKeyswitch<BE> + CircuitBootstrappingExecute<BRA, BE> + GGSWPreparedFactory<BE>,
     BE: Backend<ZnxWord = i64>,
 {
-    let bit_end = bit_start.checked_add(bit_count).expect("FheUint bit range overflow");
     let (cbt, ks_glwe, ks_lwe) = key.get_cbt_key();
     let mut lwe_infos = bits.lwe_layout();
     lwe_infos.n = cbt.brk_infos().n_lwe();
 
-    assert!(bit_end <= T::BITS as usize);
+    let bit_end = bits.prepare_bit_end(bit_start, bit_count, lwe_infos.n);
 
     let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, bit_count);
     let scratch_thread_size =
