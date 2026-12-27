@@ -341,7 +341,8 @@ fn client_stays_on_the_device() {
 /// The encryption of a packed word and its decryption are those of `NTT4x30Portable`, limb for limb.
 #[test]
 fn client_matches_portable() {
-    use poulpy_core::{api::GLWEDecrypt, layouts::GLWEPlaintextAlloc};
+    use poulpy_core::{GLWECopy, api::{GLWEDecrypt, GLWESecretSampling}, layouts::{GLWELayout, GLWEPlaintextAlloc, GLWESecretAlloc}};
+    use poulpy_hal::layouts::Module;
     use poulpy_cpu_portable::NTT4x30Portable;
 
     let input = GLWELayout {

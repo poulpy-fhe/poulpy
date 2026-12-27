@@ -14,9 +14,9 @@ use poulpy_ckks::{Quad, api::CKKSEncodingScalar, shaping::conjugate_invariant};
 use poulpy_hal::{GALOIS_GENERATOR_ROTATION, layouts::Ring};
 
 use crate::{
-    float::{Format, Soft, add, choose, load, mul, mul_add, negate_if, normalize_round, store, zero},
+    float::{FloatCell, Format, Soft, add, choose, load, mul, mul_add, negate, negate_if, normalize_round, store, zero},
     hal_impl::assert_holds,
-    runtime::{Binding, GpuBuf, GpuMut, GpuRuntime, Label, access, launch},
+    runtime::{Binding, GpuBuf, GpuMut, GpuRuntime, Label, Word, access, launch_floats},
     znx::{Column, add_word},
 };
 
@@ -37,28 +37,27 @@ pub(crate) fn format_of<F: CKKSEncodingScalar>() -> Option<Format> {
 /// The integer the first `size` limbs of radix `base2k` hold at coefficient `at`, 128 bits of two's complement, low
 /// word first. The last limb is rounded `surplus` bits above its end.
 #[cube]
-pub(crate) fn integer_of(src: &[u64], at: u32, stride: u32, size: u32, base2k: u32, surplus: u32) -> (u64, u64) {
-    let mut low = 0u64;
-    let mut high = 0u64;
+pub(crate) fn integer_of<W: Word>(src: &[W], at: u32, stride: u32, size: u32, base2k: u32, surplus: u32) -> (W, W) {
+    let mut low = W::of(0u32);
+    let mut high = W::of(0u32);
     for limb in 0..size {
         let mut word = src[(at + limb * stride) as usize];
-        let mut up = u64::cast_from(base2k);
+        let mut up = base2k;
         if surplus != 0u32 && limb + 1u32 == size {
             // Rounded to nearest, ties away from zero.
-            let by = u64::cast_from(surplus);
-            up -= by;
-            let sign = 0u64 - (word >> 63u64);
+            up -= surplus;
+            let sign = W::of(0u32) - W::right(word, 63u32);
             let magnitude = (word ^ sign) - sign;
-            word = (((magnitude + ((1u64 << by) >> 1u64)) >> by) ^ sign) - sign;
+            word = (W::right(magnitude + W::right(W::left(W::of(1u32), surplus), 1u32), surplus) ^ sign) - sign;
         }
-        if up == 64u64 {
+        if up == 64u32 {
             high = low;
-            low = 0u64;
+            low = W::of(0u32);
         } else {
-            high = (high << up) | (low >> (64u64 - up));
-            low <<= up;
+            high = W::left(high, up) | W::right(low, 64u32 - up);
+            low = W::left(low, up);
         }
-        let sum = add_word::<u64>(low, high, word);
+        let sum = add_word::<W>(low, high, word);
         low = sum.0;
         high = sum.1;
     }
@@ -69,9 +68,9 @@ pub(crate) fn integer_of(src: &[u64], at: u32, stride: u32, size: u32, base2k: u
 /// `2^-log_delta`.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn dequantize_kernel<W: Int>(
-    dst: &mut [W],
-    src: &[u64],
+fn dequantize_kernel<C: FloatCell, W: Word>(
+    dst: &mut [C],
+    src: &[W],
     count: u32,
     dst_base: u32,
     src_base: u32,
@@ -88,17 +87,15 @@ fn dequantize_kernel<W: Int>(
     if i < count {
         let (mut low, mut high) = integer_of(src, src_base + i, src_stride, size, base2k, surplus);
         if comptime!(!wide) {
-            high = 0u64 - (low >> 63u64);
+            high = W::of(0u32) - W::right(low, 63u32);
         }
-        let sign = u32::cast_from(high >> 63u64);
+        let sign = W::high(high) >> 31u32;
         if sign != 0u32 {
-            low = 0u64 - low;
-            high = !high;
-            if low == 0u64 {
-                high += 1u64;
-            }
+            let opposite = negate::<W>(low, high);
+            low = opposite.0;
+            high = opposite.1;
         }
-        let value = normalize_round(sign, 0u32, 127i32 - i32::cast_from(log_delta), high, low, format);
+        let value = normalize_round::<W>(sign, 0u32, 127i32 - i32::cast_from(log_delta), high, low, format);
         store(dst, dst_base, i, &value, format);
     }
 }
@@ -110,10 +107,10 @@ fn dequantize_kernel<W: Int>(
 /// the coefficients of the conjugate-invariant ring.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn stage_kernel<W: Int>(
-    dst: &mut [W],
-    src: &[W],
-    twiddles: &[W],
+fn stage_kernel<C: FloatCell, W: Word>(
+    dst: &mut [C],
+    src: &[C],
+    twiddles: &[C],
     units: u32,
     log_m: u32,
     stage: u32,
@@ -134,10 +131,10 @@ fn stage_kernel<W: Int>(
         let a = unit + (block << log_half);
         let b = a + (1u32 << log_half);
         let twiddle = 2u32 * ((1u32 << stage) + block);
-        let x = load(twiddles, twiddle_base, twiddle, format);
-        let y = load(twiddles, twiddle_base, twiddle + 1u32, format);
-        let re_a = load(src, src_base, a, format);
-        let re_b = load(src, src_base, b, format);
+        let x = load::<C, W>(twiddles, twiddle_base, twiddle, format);
+        let y = load::<C, W>(twiddles, twiddle_base, twiddle + 1u32, format);
+        let re_a = load::<C, W>(src, src_base, a, format);
+        let re_b = load::<C, W>(src, src_base, b, format);
         let im_a = imaginary(src, src_base, m, a, unfold, format);
         let im_b = imaginary(src, src_base, m, b, unfold, format);
         let dr = mul_add(&re_b, &x, &mul(&im_b, &y, format), format);
@@ -166,16 +163,23 @@ fn stage_kernel<W: Int>(
 /// The imaginary part of value `at`. Over the conjugate-invariant ring, the coefficient `m + at` is minus the
 /// coefficient `m - at`, and that of degree `m` is zero.
 #[cube]
-fn imaginary<W: Int>(src: &[W], base: u32, m: u32, at: u32, #[comptime] unfold: bool, #[comptime] format: Format) -> Soft {
+fn imaginary<C: FloatCell, W: Word>(
+    src: &[C],
+    base: u32,
+    m: u32,
+    at: u32,
+    #[comptime] unfold: bool,
+    #[comptime] format: Format,
+) -> Soft<W> {
     let mut index = m + at;
     let mut negate = 0u32;
     if comptime!(unfold) {
         index = select(at == 0u32, 0u32, m - at);
         negate = select(at == 0u32, 0u32, 1u32);
     }
-    let value = load(src, base, index, format);
+    let value = load::<C, W>(src, base, index, format);
     if comptime!(unfold) {
-        negate_if(&choose(at == 0u32, &zero(), &value), negate)
+        negate_if(&choose(at == 0u32, &zero::<W>(), &value), negate)
     } else {
         value
     }
@@ -201,9 +205,9 @@ pub(crate) fn slot_position(i: u32, log_m: u32, generator: u32) -> u32 {
 
 /// The slots in their order, the source left zeroed. With `real`, the imaginary parts of the slots are zero.
 #[cube(launch_unchecked)]
-fn slots_kernel<W: Int>(
-    dst: &mut [W],
-    src: &mut [W],
+fn slots_kernel<C: FloatCell>(
+    dst: &mut [C],
+    src: &mut [C],
     log_m: u32,
     dst_base: u32,
     src_base: u32,
@@ -219,14 +223,16 @@ fn slots_kernel<W: Int>(
         for word in 0..words {
             let re = (src_base + words * at + word) as usize;
             let im = (src_base + words * (m + at) + word) as usize;
-            dst[(dst_base + words * i + word) as usize] = src[re];
+            let (low, high) = C::parts(src[re]);
+            C::put(dst, (dst_base + words * i + word) as usize, low, high);
             if comptime!(real) {
-                dst[(dst_base + words * (m + i) + word) as usize] = W::from_int(0);
+                C::put(dst, (dst_base + words * (m + i) + word) as usize, 0u32, 0u32);
             } else {
-                dst[(dst_base + words * (m + i) + word) as usize] = src[im];
+                let (low, high) = C::parts(src[im]);
+                C::put(dst, (dst_base + words * (m + i) + word) as usize, low, high);
             }
-            src[re] = W::from_int(0);
-            src[im] = W::from_int(0);
+            C::put(src, re, 0u32, 0u32);
+            C::put(src, im, 0u32, 0u32);
         }
     }
 }
@@ -268,6 +274,17 @@ fn twiddles<F: CKKSEncodingScalar>(log_m: u32) -> Vec<F> {
     words
 }
 
+/// The first cell of the `count` values of `format` that `binding` holds.
+pub(crate) fn floats(binding: &Binding, count: usize, format: Format) -> u32 {
+    if format.bytes() == size_of::<u32>() {
+        assert_holds::<u32>(binding, count);
+        binding.base::<u32>()
+    } else {
+        assert_holds::<u64>(binding, count * format.words());
+        binding.base::<u64>()
+    }
+}
+
 /// The device twiddles of each slot count, by its logarithm, uploaded by the first transform that reads them.
 pub(crate) struct Twiddles<RT: GpuRuntime>(Mutex<HashMap<u32, GpuBuf<RT>>>);
 
@@ -304,22 +321,17 @@ pub(crate) fn dequantize<RT: GpuRuntime>(
         "invalid decoding precision or degree"
     );
     let surplus = size * base2k - k;
-    macro_rules! run {
-        ($word:ty) => {{
-            assert_holds::<$word>(dst, count * format.words());
-            launch!(
-                RT, Label::CkksDequantize, count * (size * 8 + format.bytes()), dequantize_kernel::<$word>,
-                (count, RT::GROUP, RT::GROUP);
-                [dst => $word, src.binding => u64];
-                [
-                    count as u32, dst.base::<$word>(), src.base, src.stride, size as u32, base2k as u32, surplus as u32,
-                    log_delta as u32
-                ];
-                [wide, format]
-            )
-        }};
-    }
-    if format == Format::F32 { run!(u32) } else { run!(u64) }
+    let dst_base = floats(dst, count, format);
+    launch_floats!(
+        RT, format, C, W, Label::CkksDequantize, count * (size * 8 + format.bytes()), dequantize_kernel::<C, W>,
+        (count, RT::GROUP, RT::GROUP);
+        [dst => C, src.binding => W];
+        [
+            count as u32, dst_base, src.base, src.stride, size as u32, base2k as u32, surplus as u32,
+            log_delta as u32
+        ];
+        [wide, format]
+    )
 }
 
 /// The stages of `count` transforms of `2^log_m >= 2` values, from the words at `src` to those at the start of `dst`. With
@@ -336,23 +348,19 @@ pub(crate) fn forward_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
     let table = twiddles.of::<F>(log_m);
     let turned = turned_stages(log_m);
     let units = count << (log_m - 1);
-    macro_rules! run {
-        ($word:ty) => {{
-            assert_holds::<$word>(src, 4 * units * format.words());
-            assert_holds::<$word>(dst, 4 * units * format.words());
-            for stage in 0..log_m {
-                let src = if stage == 0 { src } else { dst };
-                launch!(
-                    RT, Label::CkksDecodeStage, (8 * units + (2 << stage)) * format.bytes(), stage_kernel::<$word>,
-                    (units, RT::GROUP, RT::GROUP);
-                    [*dst => $word, *src => $word, table => $word];
-                    [units as u32, log_m, stage, dst.base::<$word>(), src.base::<$word>(), table.base::<$word>(), turned >> stage & 1];
-                    [unfold && stage == 0, format]
-                );
-            }
-        }};
+    let dst_base = floats(dst, 4 * units, format);
+    let table_base = floats(&table, 2 << log_m, format);
+    for stage in 0..log_m {
+        let src = if stage == 0 { src } else { dst };
+        let src_base = floats(src, 4 * units, format);
+        launch_floats!(
+            RT, format, C, W, Label::CkksDecodeStage, (8 * units + (2 << stage)) * format.bytes(), stage_kernel::<C, W>,
+            (units, RT::GROUP, RT::GROUP);
+            [*dst => C, *src => C, table => C];
+            [units as u32, log_m, stage, dst_base, src_base, table_base, turned >> stage & 1];
+            [unfold && stage == 0, format]
+        );
     }
-    if format == Format::F32 { run!(u32) } else { run!(u64) }
 }
 
 /// The `2m` coefficients at `values` to `m` slots, real parts first, as `CKKSSlotEmbedding::coeffs_to_slots_assign`.
@@ -375,23 +383,16 @@ pub(crate) fn coeffs_to_slots<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     let log_m = m.ilog2();
     let _access = access::shared();
     let values = values.binding().expect("encoding buffer storage");
-    macro_rules! run {
-        ($word:ty) => {{
-            assert_holds::<$word>(&values, 2 * m * format.words());
-            let base = values.base::<$word>();
-            let bytes = 4 * m * format.bytes();
-            {
-                forward_stages::<RT, F>(twiddles, temp, &values, log_m, 1, real, format);
-                launch!(
-                    RT, Label::CkksDecodeSlots, bytes, slots_kernel::<$word>, (m, RT::GROUP, RT::GROUP);
-                    [values => $word, *temp => $word];
-                    [log_m, base, temp.base::<$word>(), GALOIS_GENERATOR_ROTATION as u32];
-                    [real, format.words() as u32]
-                );
-            }
-        }};
-    }
-    if format == Format::F32 { run!(u32) } else { run!(u64) }
+    let base = floats(&values, 2 * m, format);
+    let bytes = 4 * m * format.bytes();
+    let temp_base = floats(temp, 2 * m, format);
+    forward_stages::<RT, F>(twiddles, temp, &values, log_m, 1, real, format);
+        launch_floats!(
+            RT, format, C, W, Label::CkksDecodeSlots, bytes, slots_kernel::<C>, (m, RT::GROUP, RT::GROUP);
+            [values => C, *temp => C];
+            [log_m, base, temp_base, GALOIS_GENERATOR_ROTATION as u32];
+            [real, format.words() as u32]
+        );
 }
 
 #[cfg(all(

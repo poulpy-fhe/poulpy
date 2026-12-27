@@ -84,6 +84,8 @@ mod znx;
 mod tests;
 
 pub use backend::NTT4x30Gpu;
+#[cfg(feature = "enable-ckks")]
+pub use ckks_impl::encode_slots;
 pub use module::{GpuHandle, MAX_CAPACITY_STEP, handle};
 pub use ntt4x30::AutomorphismPlan;
 pub use replay::Replay;

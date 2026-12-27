@@ -471,6 +471,61 @@ fn f32_encoding_stays_on_the_device() {
     encoding_stays_on_the_device::<f32, ConjugateInvariant>();
 }
 
+/// [`crate::encode_slots`] writes the plaintext and the coefficients of the blocking encoding, and returns its refusal,
+/// the slots and the plaintext left as they were.
+#[test]
+fn asynchronous_encoding_matches_the_blocking_one() {
+    use poulpy_ckks::{
+        CKKSLayout, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::layouts::Backend;
+
+    type Buffer = CKKSEncodingBuffer<<Gpu as Backend>::OwnedBuf, f64>;
+
+    let n = 64;
+    let module = Module::<Gpu>::new(n);
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: (n as usize).into(),
+            base2k: 52usize.into(),
+            k: 104usize.into(),
+            rank: 0usize.into(),
+        },
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(45),
+            ..Default::default()
+        },
+    };
+    let mut values: Vec<f64> = (0..n).map(|i| (i as f64 * 0.7).sin()).collect();
+    for held in [true, false] {
+        if !held {
+            values[5] = 1e30;
+        }
+        let encode = |blocking: bool| {
+            let mut pt = fixture_plaintext::<_, Standard>(&module, &layout, 31);
+            let mut slots = Buffer::from_host::<Gpu>(&values);
+            let result = if blocking {
+                <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_encode_slots_into(&module, &mut pt, &mut slots)
+            } else {
+                pollster::block_on(crate::encode_slots(&module, &mut pt, &mut slots))
+            };
+            (
+                result.map_err(|error| error.to_string()),
+                snapshot::<Gpu, _, Standard>(&pt),
+                slots.to_host::<Gpu>(),
+            )
+        };
+        let (blocking, asynchronous) = (encode(true), encode(false));
+        assert_eq!(asynchronous.0.is_ok(), held);
+        assert_eq!(asynchronous.0.is_ok(), blocking.0.is_ok());
+        assert!(asynchronous.1 == blocking.1, "plaintexts differ");
+        assert_eq!(asynchronous.2, blocking.2);
+        assert_eq!(asynchronous.2 == values, !held);
+    }
+}
+
 /// Coefficients at the ends of the range of a plaintext and of its integers, one ulp and one unit past them, halfway
 /// between two integers and not finite: the device writes the limbs of the portable backend or returns its error,
 /// leaving the plaintext as it was. A replicated plaintext bounds the integers before their shaping.

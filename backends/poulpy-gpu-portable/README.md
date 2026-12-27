@@ -35,7 +35,7 @@ For up to four terms, the same kernel can apply the rotations as it normalizes t
 A blind rotation under a block-binary key multiplies the accumulator by the keys and monomials of a block in one launch. A block of more than eight coefficients or a result of more than eight limbs over its columns takes multiple launches. The rotation reads the switched mask on the host. The preparation of an integer under such a key, with trace and tensor keys of one-limb digits, runs every step on up to 32 bits at once: one key switch before the extractions, then the rotations, the traces and the row expansion. Its scratch holds the ciphertexts of 32 bits whatever the integer.
 The GPU backend can generate the CKKS bootstrapping keys and prepare them without moving them through the host.
 SHIP key generation also keeps the dense secret and the keys on the device. The host writes the slots of each selector mask and the sparse secret, and reads one word per mask.
-The kernels of CKKS bootstrapping key generation also run on a device without 64-bit integers, such as a WebGPU one, on pairs of 32-bit words and with the same bytes. Most other kernels need 64-bit integers.
+The kernels of the client run on a device without 64-bit integers, such as a WebGPU one, on pairs of 32-bit words and with the same bytes: the CKKS bootstrapping keys, and the encoding, encryption, decryption and decoding of the three schemes. Most kernels of the evaluation need 64-bit integers.
 The binary-FHE client generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, and one polynomial to prepare the keys, and reads each decrypted word.
 A CPU backend such as `NTT4x30Portable` can also generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
@@ -68,6 +68,8 @@ cargo bench --locked -p poulpy-gpu-portable --features enable-vulkan,enable-ckks
   'ckks_decode_slots_into/.*n=32768|ckks_ship_coeff_encodings/' --sample-size 20 --warm-up-time 1 --measurement-time 3 --noplot
 ```
 
-With `enable-wgpu` alone among the runtimes, `POULPY_TEST_BROWSER=1` runs the tests on a device with the features and default limits of a browser. Add `cubecl/exclusive-memory-only` to the features to bind the buffers as in a browser. Only the tests whose kernels need no 64-bit integers pass there, such as `bootstrapping_keys_stay_on_the_device` and `client_matches_portable`. Name them on the command line: a kernel the device refuses can also fail the tests that run after it.
+### WebGPU client checks
+
+With `enable-wgpu` alone among the runtimes, `POULPY_TEST_BROWSER=1` runs the tests on a device with the features and default limits of a browser. Add `cubecl/exclusive-memory-only` to the features to bind the buffers as in a browser. Only the tests whose kernels need no 64-bit integers pass there, such as `client_stays_on_the_device` and `bootstrapping_keys_stay_on_the_device`. Name them on the command line: a kernel the device refuses can also fail the tests that run after it.
 
 See `docs/guides/backends.md` for the runtimes, graph replay and the module's tuning.

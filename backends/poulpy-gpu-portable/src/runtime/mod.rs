@@ -22,6 +22,8 @@ pub use device::Wgpu;
 pub(crate) use device::on_stream;
 pub(crate) use device::{NttGeometry, RuntimeDevice};
 pub use launch::HostEvents;
+#[cfg(feature = "enable-ckks")]
+pub(crate) use launch::launch_floats;
 pub(crate) use launch::{
     Binding, Bound, BufferArgs, HostEvent, Label, Trace, Tracer, cubes, host_event, launch, launch_words, launched, replayed,
     trace_launch, tracing,

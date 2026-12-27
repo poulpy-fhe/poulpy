@@ -9,6 +9,8 @@
 
 use cubecl::prelude::*;
 
+use crate::runtime::{Cell, Pair, Word};
+
 /// A binary interchange format of `width` bits, with a significand of `precision` bits.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Format {
@@ -60,7 +62,59 @@ impl Format {
     }
 }
 
-pub(crate) const TOP: u64 = 1 << 63;
+/// What a buffer of floats holds: the encodings of 32 bits, or the words of the wider ones.
+#[cube]
+pub(crate) trait FloatCell: Cell {
+    /// The low and high halves of `x`, the latter zero for a 32-bit integer.
+    fn parts(x: Self) -> (u32, u32);
+    /// Writes the element of rank `at` from its halves.
+    fn put(buffer: &mut [Self], at: usize, low: u32, high: u32);
+}
+
+#[cube]
+impl FloatCell for u32 {
+    fn parts(x: Self) -> (u32, u32) {
+        (x, 0u32)
+    }
+
+    fn put(buffer: &mut [Self], at: usize, low: u32, _high: u32) {
+        buffer[at] = low;
+    }
+}
+
+#[cube]
+impl FloatCell for u64 {
+    fn parts(x: Self) -> (u32, u32) {
+        (<u64 as Word>::low(x), <u64 as Word>::high(x))
+    }
+
+    fn put(buffer: &mut [Self], at: usize, low: u32, high: u32) {
+        buffer[at] = <u64 as Word>::join(low, high);
+    }
+}
+
+#[cube]
+impl FloatCell for Pair {
+    fn parts(x: Self) -> (u32, u32) {
+        (<Pair as Word>::low(x), <Pair as Word>::high(x))
+    }
+
+    fn put(buffer: &mut [Self], at: usize, low: u32, high: u32) {
+        buffer[at] = <Pair as Word>::join(low, high);
+    }
+}
+
+/// The word `value`.
+#[cube]
+pub(crate) fn literal<W: Word>(#[comptime] value: u64) -> W {
+    W::join(comptime!(value as u32).runtime(), comptime!((value >> 32) as u32).runtime())
+}
+
+/// `2^63`.
+#[cube]
+pub(crate) fn high_bit<W: Word>() -> W {
+    W::join(0u32, 0x8000_0000u32)
+}
 
 /// Exponent of a zero, below that of every product.
 const ZERO_EXP: i32 = -(1 << 20);
@@ -68,237 +122,222 @@ const ZERO_EXP: i32 = -(1 << 20);
 /// The value `(-1)^sign * (mant + low * 2^-64) * 2^(exp - 63)`. The top bit of `mant` is set, except for a zero, whose
 /// exponent is [`ZERO_EXP`]. Only a wide format has a non-zero `low`.
 #[derive(CubeType, Clone, Copy)]
-pub(crate) struct Soft {
+pub(crate) struct Soft<W: Word> {
     pub(crate) sign: u32,
     pub(crate) exp: i32,
-    pub(crate) mant: u64,
-    pub(crate) low: u64,
+    pub(crate) mant: W,
+    pub(crate) low: W,
 }
 
 /// `2^exp`.
 #[cube]
-pub(crate) fn power_of_two(exp: i32) -> Soft {
-    Soft {
+pub(crate) fn power_of_two<W: Word>(exp: i32) -> Soft<W> {
+    Soft::<W> {
         sign: 0u32,
         exp,
-        mant: TOP,
-        low: 0u64,
+        mant: high_bit::<W>(),
+        low: W::of(0u32),
     }
 }
 
 #[cube]
-pub(crate) fn zero() -> Soft {
-    Soft {
+pub(crate) fn zero<W: Word>() -> Soft<W> {
+    Soft::<W> {
         sign: 0u32,
         exp: ZERO_EXP,
-        mant: 0u64,
-        low: 0u64,
+        mant: W::of(0u32),
+        low: W::of(0u32),
     }
 }
 
 #[cube]
-pub(crate) fn choose(first: bool, x: &Soft, y: &Soft) -> Soft {
-    Soft {
+pub(crate) fn choose<W: Word>(first: bool, x: &Soft<W>, y: &Soft<W>) -> Soft<W> {
+    Soft::<W> {
         sign: select(first, x.sign, y.sign),
         exp: select(first, x.exp, y.exp),
-        mant: select(first, x.mant, y.mant),
-        low: select(first, x.low, y.low),
+        mant: W::pick(first, x.mant, y.mant),
+        low: W::pick(first, x.low, y.low),
     }
 }
 
 #[cube]
-fn leading_zeros(x: u64) -> u32 {
-    let high = u32::cast_from(x >> 32u64);
+fn leading_zeros<W: Word>(x: W) -> u32 {
+    let high = W::high(x);
     let mut zeros = high.leading_zeros();
     if high == 0u32 {
-        zeros = 32u32 + u32::cast_from(x & 0xFFFF_FFFFu64).leading_zeros();
+        zeros = 32u32 + W::low(x).leading_zeros();
     }
     zeros
 }
 
 /// `x >> by`, its lowest bit set when a bit is lost.
 #[cube]
-fn shift_right_sticky(x: u64, by: u32) -> u64 {
-    let mut out = 0u64;
+fn shift_right_sticky<W: Word>(x: W, by: u32) -> W {
+    let mut out = W::of(0u32);
     let mut lost = x;
     if by < 64u32 {
-        let by = u64::cast_from(by);
-        out = x >> by;
-        lost = x - (out << by);
+        out = W::right(x, by);
+        lost = x - W::left(out, by);
     }
-    if lost != 0u64 {
-        out |= 1u64;
+    if lost != W::of(0u32) {
+        out |= W::of(1u32);
     }
     out
 }
 
-/// The 128-bit product, high word first.
-#[cube]
-fn mul_wide(x: u64, y: u64) -> (u64, u64) {
-    let mask = 0xFFFF_FFFFu64;
-    let x0 = x & mask;
-    let x1 = x >> 32u64;
-    let y0 = y & mask;
-    let y1 = y >> 32u64;
-    let p00 = x0 * y0;
-    let p01 = x0 * y1;
-    let p10 = x1 * y0;
-    let p11 = x1 * y1;
-    let middle = (p00 >> 32u64) + (p01 & mask) + (p10 & mask);
-    (
-        p11 + (p01 >> 32u64) + (p10 >> 32u64) + (middle >> 32u64),
-        (middle << 32u64) | (p00 & mask),
-    )
-}
-
-// CubeCL folds shifts even on branches skipped for a zero with exponent ZERO_EXP.
-#[cube]
-pub(crate) fn word_shift(by: i32) -> u64 {
-    u64::cast_from(by) & 63u64
-}
-
 /// The nearest value to a normalized or zero significand, `sticky` telling that bits below it are set.
 #[cube]
-fn round_narrow(sign: u32, exp: i32, mant: u64, sticky: bool, #[comptime] format: Format) -> Soft {
+fn round_narrow<W: Word>(sign: u32, exp: i32, mant: W, sticky: bool, #[comptime] format: Format) -> Soft<W> {
     let mut drop = comptime!(format.spare() as i32).runtime();
     let min_exp = comptime!(format.min_exp());
     if exp < min_exp {
         drop += min_exp - exp;
     }
-    let mut out = 0u64;
+    let mut out = W::of(0u32);
     let mut out_exp = exp;
-    if mant != 0u64 {
+    if mant != W::of(0u32) {
         if drop < 64i32 {
-            let unit = 1u64 << word_shift(drop);
-            let rest = mant & (unit - 1u64);
-            let half = unit >> 1u64;
+            let unit = W::left(W::of(1u32), u32::cast_from(drop) & 63u32);
+            let rest = mant & (unit - W::of(1u32));
+            let half = W::right(unit, 1u32);
             out = mant - rest;
-            if rest > half || (rest == half && (sticky || (mant & unit) != 0u64)) {
+            if rest > half || (rest == half && (sticky || (mant & unit) != W::of(0u32))) {
                 out += unit;
-                if out == 0u64 {
-                    out = TOP;
+                if out == W::of(0u32) {
+                    out = high_bit::<W>();
                     out_exp += 1i32;
                 }
             }
-        } else if drop == 64i32 && (mant > TOP || sticky) {
+        } else if drop == 64i32 && (mant > high_bit::<W>() || sticky) {
             // Above half of the smallest value.
-            out = TOP;
+            out = high_bit::<W>();
             out_exp += 1i32;
         }
     }
-    if out == 0u64 {
+    if out == W::of(0u32) {
         out_exp = ZERO_EXP;
     }
-    Soft {
+    Soft::<W> {
         sign,
         exp: out_exp,
         mant: out,
-        low: 0u64,
+        low: W::of(0u32),
     }
 }
 
 /// The value of the encoding `bits` of a narrow format.
 #[cube]
-pub(crate) fn unpack(bits: u64, #[comptime] format: Format) -> Soft {
-    let fraction_bits = comptime!((format.precision - 1) as u64);
-    let sign = u32::cast_from(bits >> comptime!((format.width - 1) as u64));
+pub(crate) fn unpack<W: Word>(bits: W, #[comptime] format: Format) -> Soft<W> {
+    let fraction_bits = comptime!(format.precision - 1);
+    let sign = W::low(W::right(bits, comptime!(format.width - 1)));
     let field =
-        i32::cast_from(u32::cast_from(bits >> fraction_bits) & comptime!((1u32 << (format.width - format.precision)) - 1));
-    let fraction = bits & comptime!((1u64 << (format.precision - 1)) - 1);
+        i32::cast_from(W::low(W::right(bits, fraction_bits)) & comptime!((1u32 << (format.width - format.precision)) - 1));
+    let fraction = bits & literal::<W>(comptime!((1u64 << (format.precision - 1)) - 1));
     let mut exp = field - comptime!(format.bias());
-    let mut mant = TOP | (fraction << comptime!(format.spare() as u64));
+    let mut mant = high_bit::<W>() | W::left(fraction, comptime!(format.spare()));
     if field == 0i32 {
         exp = ZERO_EXP;
-        mant = 0u64;
-        if fraction != 0u64 {
-            let zeros = leading_zeros(fraction);
-            mant = fraction << u64::cast_from(zeros);
+        mant = W::of(0u32);
+        if fraction != W::of(0u32) {
+            let zeros = leading_zeros::<W>(fraction);
+            mant = W::left(fraction, zeros);
             exp = comptime!(format.min_exp() + format.spare() as i32) - i32::cast_from(zeros);
         }
     }
-    Soft {
+    Soft::<W> {
         sign,
         exp,
         mant,
-        low: 0u64,
+        low: W::of(0u32),
     }
 }
 
 /// The encoding of `x`, a rounded value of a narrow format.
 #[cube]
-pub(crate) fn pack(x: &Soft, #[comptime] format: Format) -> u64 {
-    let fraction_bits = comptime!((format.precision - 1) as u64);
+pub(crate) fn pack<W: Word>(x: &Soft<W>, #[comptime] format: Format) -> W {
+    let fraction_bits = comptime!(format.precision - 1);
     let min_exp = comptime!(format.min_exp());
-    let mut bits = 0u64;
-    if x.mant != 0u64 {
+    let mut bits = W::of(0u32);
+    if x.mant != W::of(0u32) {
         if x.exp < min_exp {
-            bits = x.mant >> word_shift(comptime!(format.spare() as i32) + min_exp - x.exp);
+            bits = W::right(x.mant, u32::cast_from(comptime!(format.spare() as i32) + min_exp - x.exp) & 63u32);
         } else if x.exp > comptime!(format.bias()) {
-            bits = comptime!((1u64 << (format.width - format.precision)) - 1) << fraction_bits;
+            bits = literal::<W>(comptime!(
+                ((1u64 << (format.width - format.precision)) - 1) << (format.precision - 1)
+            ));
         } else {
-            bits = (u64::cast_from(x.exp + comptime!(format.bias())) << fraction_bits)
-                | ((x.mant - TOP) >> comptime!(format.spare() as u64));
+            bits = W::left(W::of(u32::cast_from(x.exp + comptime!(format.bias()))), fraction_bits)
+                | W::right(x.mant - high_bit::<W>(), comptime!(format.spare()));
         }
     }
-    bits | (u64::cast_from(x.sign) << comptime!((format.width - 1) as u64))
+    bits | W::left(W::of(x.sign), comptime!(format.width - 1))
 }
 
 /// The value of the encoding of words `low` and `high`, the latter read by a wide format only.
 #[cube]
-pub(crate) fn decode(low: u64, high: u64, #[comptime] format: Format) -> Soft {
+pub(crate) fn decode<W: Word>(low: W, high: W, #[comptime] format: Format) -> Soft<W> {
     if comptime!(format.wide()) {
-        wide::unpack(low, high, format)
+        wide::unpack::<W>(low, high, format)
     } else {
-        unpack(low, format)
+        unpack::<W>(low, format)
     }
 }
 
 /// The value of encoding `at` of those that start at word `base` of `src`.
 #[cube]
-pub(crate) fn load<W: Int>(src: &[W], base: u32, at: u32, #[comptime] format: Format) -> Soft {
+pub(crate) fn load<C: FloatCell, W: Word>(src: &[C], base: u32, at: u32, #[comptime] format: Format) -> Soft<W> {
     if comptime!(format.wide()) {
-        let word = base + 2u32 * at;
-        wide::unpack(
-            u64::cast_from(src[word as usize]),
-            u64::cast_from(src[(word + 1u32) as usize]),
-            format,
-        )
+        let word = (base + 2u32 * at) as usize;
+        wide::unpack::<W>(widen::<C, W>(src[word]), widen::<C, W>(src[word + 1]), format)
     } else {
-        unpack(u64::cast_from(src[(base + at) as usize]), format)
+        unpack::<W>(widen::<C, W>(src[(base + at) as usize]), format)
     }
 }
 
 /// [`load`] from an output.
 #[cube]
-pub(crate) fn load_mut<W: Int>(src: &mut [W], base: u32, at: u32, #[comptime] format: Format) -> Soft {
+pub(crate) fn load_mut<C: FloatCell, W: Word>(src: &mut [C], base: u32, at: u32, #[comptime] format: Format) -> Soft<W> {
     if comptime!(format.wide()) {
-        let word = base + 2u32 * at;
-        wide::unpack(
-            u64::cast_from(src[word as usize]),
-            u64::cast_from(src[(word + 1u32) as usize]),
-            format,
-        )
+        let word = (base + 2u32 * at) as usize;
+        wide::unpack::<W>(widen::<C, W>(src[word]), widen::<C, W>(src[word + 1]), format)
     } else {
-        unpack(u64::cast_from(src[(base + at) as usize]), format)
+        unpack::<W>(widen::<C, W>(src[(base + at) as usize]), format)
     }
+}
+
+/// The word of the bits of `x`.
+#[cube]
+fn widen<C: FloatCell, W: Word>(x: C) -> W {
+    let (low, high) = C::parts(x);
+    W::join(low, high)
 }
 
 /// Writes the encoding of `x`, a rounded value, where [`load`] reads it.
 #[cube]
-pub(crate) fn store<W: Int>(dst: &mut [W], base: u32, at: u32, x: &Soft, #[comptime] format: Format) {
+pub(crate) fn store<C: FloatCell, W: Word>(dst: &mut [C], base: u32, at: u32, x: &Soft<W>, #[comptime] format: Format) {
     if comptime!(format.wide()) {
-        let word = base + 2u32 * at;
+        let word = (base + 2u32 * at) as usize;
         let (low, high) = wide::pack(x, format);
-        dst[word as usize] = W::cast_from(low);
-        dst[(word + 1u32) as usize] = W::cast_from(high);
+        C::put(dst, word, W::low(low), W::high(low));
+        C::put(dst, word + 1, W::low(high), W::high(high));
     } else {
-        dst[(base + at) as usize] = W::cast_from(pack(x, format));
+        let bits = pack(x, format);
+        C::put(dst, (base + at) as usize, W::low(bits), W::high(bits));
     }
 }
 
+/// The opposite of the 128-bit integer of words `low` and `high`.
 #[cube]
-pub(crate) fn negate_if(x: &Soft, negate: u32) -> Soft {
-    Soft {
+pub(crate) fn negate<W: Word>(low: W, high: W) -> (W, W) {
+    (
+        W::of(0u32) - low,
+        W::of(0u32) - high - W::of(u32::cast_from(low != W::of(0u32))),
+    )
+}
+
+#[cube]
+pub(crate) fn negate_if<W: Word>(x: &Soft<W>, negate: u32) -> Soft<W> {
+    Soft::<W> {
         sign: x.sign ^ negate,
         exp: x.exp,
         mant: x.mant,
@@ -308,7 +347,7 @@ pub(crate) fn negate_if(x: &Soft, negate: u32) -> Soft {
 
 /// `x * y`.
 #[cube]
-pub(crate) fn mul(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
+pub(crate) fn mul<W: Word>(x: &Soft<W>, y: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
     if comptime!(format.wide()) {
         wide::mul(x, y, format)
     } else {
@@ -317,22 +356,22 @@ pub(crate) fn mul(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
 }
 
 #[cube]
-fn mul_narrow(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
-    let (high, low) = mul_wide(x.mant, y.mant);
+fn mul_narrow<W: Word>(x: &Soft<W>, y: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
+    let (high, low) = (W::times_high(x.mant, y.mant), W::times(x.mant, y.mant));
     let mut mant = high;
     let mut rest = low;
     let mut exp = x.exp + y.exp + 1i32;
-    if (high >> 63u64) == 0u64 {
-        mant = (high << 1u64) | (low >> 63u64);
-        rest = low << 1u64;
+    if W::high(high) >> 31u32 == 0u32 {
+        mant = W::left(high, 1u32) | W::right(low, 63u32);
+        rest = W::left(low, 1u32);
         exp -= 1i32;
     }
-    round_narrow(x.sign ^ y.sign, exp, mant, rest != 0u64, format)
+    round_narrow(x.sign ^ y.sign, exp, mant, rest != W::of(0u32), format)
 }
 
 /// `x + y`.
 #[cube]
-pub(crate) fn add(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
+pub(crate) fn add<W: Word>(x: &Soft<W>, y: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
     if comptime!(format.wide()) {
         wide::add(x, y, format)
     } else {
@@ -341,24 +380,24 @@ pub(crate) fn add(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
 }
 
 #[cube]
-fn add_narrow(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
+fn add_narrow<W: Word>(x: &Soft<W>, y: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
     let first = x.exp > y.exp || (x.exp == y.exp && x.mant >= y.mant);
     let exp = select(first, x.exp, y.exp);
     let sign = select(first, x.sign, y.sign);
     // One bit of headroom for the carry. The spare bits keep the difference exact enough to round.
-    let big = select(first, x.mant, y.mant) >> 1u64;
+    let big = W::right(W::pick(first, x.mant, y.mant), 1u32);
     let gap = select(first, x.exp - y.exp, y.exp - x.exp);
-    let small = shift_right_sticky(select(first, y.mant, x.mant), u32::cast_from(gap) + 1u32);
+    let small = shift_right_sticky::<W>(W::pick(first, y.mant, x.mant), u32::cast_from(gap) + 1u32);
     let mut sum = big + small;
     if x.sign != y.sign {
         sum = big - small;
     }
-    normalize_round_narrow(sign, x.sign & y.sign, exp + 1i32, sum, 0u64, format)
+    normalize_round_narrow::<W>(sign, x.sign & y.sign, exp + 1i32, sum, W::of(0u32), format)
 }
 
 /// `x * y + z`, rounded once.
 #[cube]
-pub(crate) fn mul_add(x: &Soft, y: &Soft, z: &Soft, #[comptime] format: Format) -> Soft {
+pub(crate) fn mul_add<W: Word>(x: &Soft<W>, y: &Soft<W>, z: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
     if comptime!(format.wide()) {
         wide::mul_add(x, y, z, format)
     } else {
@@ -367,14 +406,14 @@ pub(crate) fn mul_add(x: &Soft, y: &Soft, z: &Soft, #[comptime] format: Format) 
 }
 
 #[cube]
-fn mul_add_narrow(x: &Soft, y: &Soft, z: &Soft, #[comptime] format: Format) -> Soft {
-    let (product_high, product_low) = mul_wide(x.mant, y.mant);
+fn mul_add_narrow<W: Word>(x: &Soft<W>, y: &Soft<W>, z: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
+    let (product_high, product_low) = (W::times_high(x.mant, y.mant), W::times(x.mant, y.mant));
     let mut high = product_high;
     let mut low = product_low;
     let mut product_exp = x.exp + y.exp + 1i32;
-    if (high >> 63u64) == 0u64 {
-        high = (high << 1u64) | (low >> 63u64);
-        low <<= 1u64;
+    if W::high(high) >> 31u32 == 0u32 {
+        high = W::left(high, 1u32) | W::right(low, 63u32);
+        low = W::left(low, 1u32);
         product_exp -= 1i32;
     }
     let product_sign = x.sign ^ y.sign;
@@ -382,78 +421,83 @@ fn mul_add_narrow(x: &Soft, y: &Soft, z: &Soft, #[comptime] format: Format) -> S
     let exp = select(first, product_exp, z.exp);
     let sign = select(first, product_sign, z.sign);
     let gap = u32::cast_from(select(first, product_exp - z.exp, z.exp - product_exp)) + 1u32;
-    let big_high = select(first, high, z.mant);
-    let big_low = select(first, low, 0u64);
-    let small_high = select(first, z.mant, high);
-    let small_low = select(first, 0u64, low);
+    let big_high = W::pick(first, high, z.mant);
+    let big_low = W::pick(first, low, W::of(0u32));
+    let small_high = W::pick(first, z.mant, high);
+    let small_low = W::pick(first, W::of(0u32), low);
     // One bit of headroom for the carry: neither operand fills its low word.
-    let a_low = (big_low >> 1u64) | (big_high << 63u64);
-    let a_high = big_high >> 1u64;
+    let a_low = W::right(big_low, 1u32) | W::left(big_high, 63u32);
+    let a_high = W::right(big_high, 1u32);
     // `gap` is at least one.
-    let mut b_low = shift_right_sticky(small_low, gap);
-    let mut b_high = 0u64;
+    let mut b_low = shift_right_sticky::<W>(small_low, gap);
+    let mut b_high = W::of(0u32);
     if gap < 64u32 {
-        let by = u64::cast_from(gap);
-        b_low |= small_high << (64u64 - by);
-        b_high = small_high >> by;
+        b_low |= W::left(small_high, 64u32 - gap);
+        b_high = W::right(small_high, gap);
     } else {
-        b_low |= shift_right_sticky(small_high, gap - 64u32);
+        b_low |= shift_right_sticky::<W>(small_high, gap - 64u32);
     }
     let mut sum_low = a_low + b_low;
     let mut sum_high = a_high + b_high;
     if product_sign == z.sign {
         if sum_low < a_low {
-            sum_high += 1u64;
+            sum_high += W::of(1u32);
         }
     } else {
         sum_low = a_low - b_low;
         sum_high = a_high - b_high;
         if a_low < b_low {
-            sum_high -= 1u64;
+            sum_high -= W::of(1u32);
         }
     }
-    normalize_round_narrow(sign, product_sign & z.sign, exp + 1i32, sum_high, sum_low, format)
+    normalize_round_narrow::<W>(sign, product_sign & z.sign, exp + 1i32, sum_high, sum_low, format)
 }
 
 /// The nearest value to `(-1)^sign * (high, low) * 2^(exp - 127)`, and `zero_sign` the sign of a zero.
 #[cube]
-pub(crate) fn normalize_round(sign: u32, zero_sign: u32, exp: i32, high: u64, low: u64, #[comptime] format: Format) -> Soft {
+pub(crate) fn normalize_round<W: Word>(
+    sign: u32,
+    zero_sign: u32,
+    exp: i32,
+    high: W,
+    low: W,
+    #[comptime] format: Format,
+) -> Soft<W> {
     if comptime!(format.wide()) {
-        let words = wide::Words {
+        let words = wide::Words::<W> {
             w3: high,
             w2: low,
-            w1: 0u64,
-            w0: 0u64,
+            w1: W::of(0u32),
+            w0: W::of(0u32),
         };
-        wide::normalize_round(sign, zero_sign, exp, &words, format)
+        wide::normalize_round::<W>(sign, zero_sign, exp, &words, format)
     } else {
-        normalize_round_narrow(sign, zero_sign, exp, high, low, format)
+        normalize_round_narrow::<W>(sign, zero_sign, exp, high, low, format)
     }
 }
 
 #[cube]
-fn normalize_round_narrow(sign: u32, zero_sign: u32, exp: i32, high: u64, low: u64, #[comptime] format: Format) -> Soft {
+fn normalize_round_narrow<W: Word>(sign: u32, zero_sign: u32, exp: i32, high: W, low: W, #[comptime] format: Format) -> Soft<W> {
     let mut mant = high;
     let mut rest = low;
     let mut top = exp;
-    if mant == 0u64 {
+    if mant == W::of(0u32) {
         mant = low;
-        rest = 0u64;
+        rest = W::of(0u32);
         top -= 64i32;
     }
     let mut out_sign = sign;
-    if mant == 0u64 {
+    if mant == W::of(0u32) {
         out_sign = zero_sign;
     } else {
-        let zeros = leading_zeros(mant);
+        let zeros = leading_zeros::<W>(mant);
         if zeros != 0u32 {
-            let by = u64::cast_from(zeros);
-            mant = (mant << by) | (rest >> (64u64 - by));
-            rest <<= by;
+            mant = W::left(mant, zeros) | W::right(rest, 64u32 - zeros);
+            rest = W::left(rest, zeros);
             top -= i32::cast_from(zeros);
         }
     }
-    round_narrow(out_sign, top, mant, rest != 0u64, format)
+    round_narrow(out_sign, top, mant, rest != W::of(0u32), format)
 }
 
 /// The operations of a format whose significand takes two words.
@@ -462,33 +506,33 @@ mod wide {
 
     /// A 256-bit integer, `w0` its low word.
     #[derive(CubeType, Clone, Copy)]
-    pub(crate) struct Words {
-        pub(crate) w3: u64,
-        pub(crate) w2: u64,
-        pub(crate) w1: u64,
-        pub(crate) w0: u64,
+    pub(crate) struct Words<W: Word> {
+        pub(crate) w3: W,
+        pub(crate) w2: W,
+        pub(crate) w1: W,
+        pub(crate) w0: W,
     }
 
     /// `x + y + carry` and its carry, for a carry of at most one.
     #[cube]
-    fn add_carry(x: u64, y: u64, carry: u64) -> (u64, u64) {
+    fn add_carry<W: Word>(x: W, y: W, carry: W) -> (W, W) {
         let partial = x + y;
         let sum = partial + carry;
-        (sum, u64::cast_from(partial < x) + u64::cast_from(sum < partial))
+        (sum, W::of(u32::cast_from(partial < x) + u32::cast_from(sum < partial)))
     }
 
     /// The product of two significands.
     #[cube]
-    fn product(x: &Soft, y: &Soft) -> Words {
-        let (a1, w0) = mul_wide(x.low, y.low);
-        let (b2, b1) = mul_wide(x.low, y.mant);
-        let (c2, c1) = mul_wide(x.mant, y.low);
-        let (d3, d2) = mul_wide(x.mant, y.mant);
-        let (partial1, carry1) = add_carry(a1, b1, 0u64);
-        let (w1, carry2) = add_carry(partial1, c1, 0u64);
-        let (partial2, carry3) = add_carry(d2, b2, carry1);
-        let (w2, carry4) = add_carry(partial2, c2, carry2);
-        Words {
+    fn product<W: Word>(x: &Soft<W>, y: &Soft<W>) -> Words<W> {
+        let (a1, w0) = (W::times_high(x.low, y.low), W::times(x.low, y.low));
+        let (b2, b1) = (W::times_high(x.low, y.mant), W::times(x.low, y.mant));
+        let (c2, c1) = (W::times_high(x.mant, y.low), W::times(x.mant, y.low));
+        let (d3, d2) = (W::times_high(x.mant, y.mant), W::times(x.mant, y.mant));
+        let (partial1, carry1) = add_carry::<W>(a1, b1, W::of(0u32));
+        let (w1, carry2) = add_carry::<W>(partial1, c1, W::of(0u32));
+        let (partial2, carry3) = add_carry::<W>(d2, b2, carry1);
+        let (w2, carry4) = add_carry::<W>(partial2, c2, carry2);
+        Words::<W> {
             w3: d3 + carry3 + carry4,
             w2,
             w1,
@@ -498,26 +542,25 @@ mod wide {
 
     /// `x << by`, for `by < 64`.
     #[cube]
-    fn shift_left(x: &Words, by: u32) -> Words {
-        let by = u64::cast_from(by);
+    fn shift_left<W: Word>(x: &Words<W>, by: u32) -> Words<W> {
         // Two shifts: none reaches the width of a word.
-        let back = 63u64 - by;
-        Words {
-            w3: (x.w3 << by) | ((x.w2 >> 1u64) >> back),
-            w2: (x.w2 << by) | ((x.w1 >> 1u64) >> back),
-            w1: (x.w1 << by) | ((x.w0 >> 1u64) >> back),
-            w0: x.w0 << by,
+        let back = 63u32 - by;
+        Words::<W> {
+            w3: W::left(x.w3, by) | W::right(W::right(x.w2, 1u32), back),
+            w2: W::left(x.w2, by) | W::right(W::right(x.w1, 1u32), back),
+            w1: W::left(x.w1, by) | W::right(W::right(x.w0, 1u32), back),
+            w0: W::left(x.w0, by),
         }
     }
 
     /// `x >> by`, its lowest bit set when a bit is lost.
     #[cube]
-    fn shift_right_sticky(x: &Words, by: u32) -> Words {
+    fn shift_right_sticky<W: Word>(x: &Words<W>, by: u32) -> Words<W> {
         let mut w3 = x.w3;
         let mut w2 = x.w2;
         let mut w1 = x.w1;
         let mut w0 = x.w0;
-        let mut lost = 0u64;
+        let mut lost = W::of(0u32);
         let mut left = by;
         for _ in 0..4u32 {
             if left >= 64u32 {
@@ -525,74 +568,74 @@ mod wide {
                 w0 = w1;
                 w1 = w2;
                 w2 = w3;
-                w3 = 0u64;
+                w3 = W::of(0u32);
                 left -= 64u32;
             }
         }
         // Past four words nothing is left.
-        let bits = u64::cast_from(left & 63u32);
-        let up = 63u64 - bits;
-        lost |= (w0 << 1u64) << up;
-        w0 = (w0 >> bits) | ((w1 << 1u64) << up);
-        w1 = (w1 >> bits) | ((w2 << 1u64) << up);
-        w2 = (w2 >> bits) | ((w3 << 1u64) << up);
-        w3 >>= bits;
-        if lost != 0u64 {
-            w0 |= 1u64;
+        let bits = left & 63u32;
+        let up = 63u32 - bits;
+        lost |= W::left(W::left(w0, 1u32), up);
+        w0 = W::right(w0, bits) | W::left(W::left(w1, 1u32), up);
+        w1 = W::right(w1, bits) | W::left(W::left(w2, 1u32), up);
+        w2 = W::right(w2, bits) | W::left(W::left(w3, 1u32), up);
+        w3 = W::right(w3, bits);
+        if lost != W::of(0u32) {
+            w0 |= W::of(1u32);
         }
-        Words { w3, w2, w1, w0 }
+        Words::<W> { w3, w2, w1, w0 }
     }
 
     /// The nearest value to a normalized or zero significand, `sticky` telling that bits below it are set.
     #[cube]
-    fn round(sign: u32, exp: i32, high: u64, low: u64, sticky: bool, #[comptime] format: Format) -> Soft {
+    fn round<W: Word>(sign: u32, exp: i32, high: W, low: W, sticky: bool, #[comptime] format: Format) -> Soft<W> {
         let mut drop = comptime!(format.spare() as i32).runtime();
         let min_exp = comptime!(format.min_exp());
         if exp < min_exp {
             drop += min_exp - exp;
         }
-        let mut out_high = 0u64;
-        let mut out_low = 0u64;
+        let mut out_high = W::of(0u32);
+        let mut out_low = W::of(0u32);
         let mut out_exp = exp;
-        if high != 0u64 {
+        if high != W::of(0u32) {
             if drop < 64i32 {
-                let unit = 1u64 << u64::cast_from(drop);
-                let rest = low & (unit - 1u64);
-                let half = unit >> 1u64;
+                let unit = W::left(W::of(1u32), u32::cast_from(drop));
+                let rest = low & (unit - W::of(1u32));
+                let half = W::right(unit, 1u32);
                 out_high = high;
                 out_low = low - rest;
-                if rest > half || (rest == half && (sticky || (low & unit) != 0u64)) {
+                if rest > half || (rest == half && (sticky || (low & unit) != W::of(0u32))) {
                     out_low += unit;
-                    if out_low == 0u64 {
-                        out_high += 1u64;
+                    if out_low == W::of(0u32) {
+                        out_high += W::of(1u32);
                     }
                 }
             } else if drop < 128i32 {
-                let unit = 1u64 << u64::cast_from(drop - 64i32);
-                let rest = high & (unit - 1u64);
+                let unit = W::left(W::of(1u32), u32::cast_from(drop - 64i32));
+                let rest = high & (unit - W::of(1u32));
                 // The bit below the unit is the top one of the low word when the unit is one.
                 let whole = drop == 64i32;
-                let half = select(whole, TOP, unit >> 1u64);
-                let top = select(whole, low, rest);
-                let tail = !whole && low != 0u64;
+                let half = W::pick(whole, high_bit::<W>(), W::right(unit, 1u32));
+                let top = W::pick(whole, low, rest);
+                let tail = !whole && low != W::of(0u32);
                 out_high = high - rest;
-                if top > half || (top == half && (sticky || tail || (high & unit) != 0u64)) {
+                if top > half || (top == half && (sticky || tail || (high & unit) != W::of(0u32))) {
                     out_high += unit;
                 }
-            } else if drop == 128i32 && (high > TOP || low != 0u64 || sticky) {
+            } else if drop == 128i32 && (high > high_bit::<W>() || low != W::of(0u32) || sticky) {
                 // Above half of the smallest value.
-                out_high = TOP;
+                out_high = high_bit::<W>();
                 out_exp += 1i32;
             }
-            if out_high == 0u64 && drop < 128i32 {
-                out_high = TOP;
+            if out_high == W::of(0u32) && drop < 128i32 {
+                out_high = high_bit::<W>();
                 out_exp += 1i32;
             }
         }
-        if out_high == 0u64 {
+        if out_high == W::of(0u32) {
             out_exp = ZERO_EXP;
         }
-        Soft {
+        Soft::<W> {
             sign,
             exp: out_exp,
             mant: out_high,
@@ -602,63 +645,68 @@ mod wide {
 
     /// The nearest value to `(-1)^sign * x * 2^(exp - 255)`, and `zero_sign` the sign of a zero.
     #[cube]
-    pub(crate) fn normalize_round(sign: u32, zero_sign: u32, exp: i32, x: &Words, #[comptime] format: Format) -> Soft {
+    pub(crate) fn normalize_round<W: Word>(
+        sign: u32,
+        zero_sign: u32,
+        exp: i32,
+        x: &Words<W>,
+        #[comptime] format: Format,
+    ) -> Soft<W> {
         let mut w3 = x.w3;
         let mut w2 = x.w2;
         let mut w1 = x.w1;
         let mut w0 = x.w0;
         let mut top = exp;
         for _ in 0..3u32 {
-            if w3 == 0u64 {
+            if w3 == W::of(0u32) {
                 w3 = w2;
                 w2 = w1;
                 w1 = w0;
-                w0 = 0u64;
+                w0 = W::of(0u32);
                 top -= 64i32;
             }
         }
-        let zeros = leading_zeros(w3);
+        let zeros = leading_zeros::<W>(w3);
         // A zero stays one whatever the shift.
         let by = zeros & 63u32;
-        let words = shift_left(&Words { w3, w2, w1, w0 }, by);
-        round(
-            select(w3 == 0u64, zero_sign, sign),
+        let words = shift_left(&Words::<W> { w3, w2, w1, w0 }, by);
+        round::<W>(
+            select(w3 == W::of(0u32), zero_sign, sign),
             top - i32::cast_from(by),
             words.w3,
             words.w2,
-            (words.w1 | words.w0) != 0u64,
+            (words.w1 | words.w0) != W::of(0u32),
             format,
         )
     }
 
     /// The value of the encoding of words `low` and `high`.
     #[cube]
-    pub(super) fn unpack(low: u64, high: u64, #[comptime] format: Format) -> Soft {
-        let fraction_bits = comptime!((format.precision - 65) as u64);
-        let spare = comptime!(format.spare() as u64);
+    pub(super) fn unpack<W: Word>(low: W, high: W, #[comptime] format: Format) -> Soft<W> {
+        let fraction_bits = comptime!(format.precision - 65);
+        let spare = comptime!(format.spare());
         let field =
-            i32::cast_from(u32::cast_from(high >> fraction_bits) & comptime!((1u32 << (format.width - format.precision)) - 1));
-        let fraction = high & comptime!((1u64 << (format.precision - 65)) - 1);
+            i32::cast_from(W::low(W::right(high, fraction_bits)) & comptime!((1u32 << (format.width - format.precision)) - 1));
+        let fraction = high & literal::<W>(comptime!((1u64 << (format.precision - 65)) - 1));
         let mut exp = field - comptime!(format.bias());
-        let mut mant = TOP | (fraction << spare) | (low >> comptime!(64 - format.spare() as u64));
-        let mut rest = low << spare;
+        let mut mant = high_bit::<W>() | W::left(fraction, spare) | W::right(low, comptime!(64 - format.spare()));
+        let mut rest = W::left(low, spare);
         if field == 0i32 {
             exp = ZERO_EXP;
-            mant = 0u64;
-            rest = 0u64;
-            if (fraction | low) != 0u64 {
-                let small = fraction == 0u64;
-                let first = select(small, low, fraction);
-                let zeros = leading_zeros(first);
-                let by = u64::cast_from(zeros);
-                let second = select(small, 0u64, low);
-                mant = (first << by) | ((second >> 1u64) >> (63u64 - by));
-                rest = second << by;
+            mant = W::of(0u32);
+            rest = W::of(0u32);
+            if (fraction | low) != W::of(0u32) {
+                let small = fraction == W::of(0u32);
+                let first = W::pick(small, low, fraction);
+                let zeros = leading_zeros::<W>(first);
+                let second = W::pick(small, W::of(0u32), low);
+                mant = W::left(first, zeros) | W::right(W::right(second, 1u32), 63u32 - zeros);
+                rest = W::left(second, zeros);
                 exp = comptime!(format.min_exp() + format.spare() as i32) - i32::cast_from(zeros + select(small, 64u32, 0u32));
             }
         }
-        Soft {
-            sign: u32::cast_from(high >> 63u64),
+        Soft::<W> {
+            sign: W::high(high) >> 31u32,
             exp,
             mant,
             low: rest,
@@ -667,16 +715,18 @@ mod wide {
 
     /// The encoding of `x`, a rounded value, low word first.
     #[cube]
-    pub(super) fn pack(x: &Soft, #[comptime] format: Format) -> (u64, u64) {
-        let fraction_bits = comptime!((format.precision - 65) as u64);
+    pub(super) fn pack<W: Word>(x: &Soft<W>, #[comptime] format: Format) -> (W, W) {
+        let fraction_bits = comptime!(format.precision - 65);
         let min_exp = comptime!(format.min_exp());
-        let mut high = 0u64;
-        let mut low = 0u64;
-        if x.mant != 0u64 {
+        let mut high = W::of(0u32);
+        let mut low = W::of(0u32);
+        if x.mant != W::of(0u32) {
             if x.exp > comptime!(format.bias()) {
-                high = comptime!((1u64 << (format.width - format.precision)) - 1) << fraction_bits;
+                high = literal::<W>(comptime!(
+                    ((1u64 << (format.width - format.precision)) - 1) << (format.precision - 65)
+                ));
             } else {
-                let mut mant = x.mant - TOP;
+                let mut mant = x.mant - high_bit::<W>();
                 let mut drop = comptime!(format.spare()).runtime();
                 let mut field = x.exp + comptime!(format.bias());
                 if x.exp < min_exp {
@@ -684,73 +734,81 @@ mod wide {
                     drop += u32::cast_from(min_exp - x.exp);
                     field = 0i32;
                 }
-                let by = u64::cast_from(drop & 63u32);
+                let by = drop & 63u32;
                 if drop < 64u32 {
-                    high = mant >> by;
-                    low = (x.low >> by) | ((mant << 1u64) << (63u64 - by));
+                    high = W::right(mant, by);
+                    low = W::right(x.low, by) | W::left(W::left(mant, 1u32), 63u32 - by);
                 } else {
-                    low = mant >> by;
+                    low = W::right(mant, by);
                 }
-                high |= u64::cast_from(field) << fraction_bits;
+                high |= W::left(W::of(u32::cast_from(field)), fraction_bits);
             }
         }
-        (low, high | (u64::cast_from(x.sign) << 63u64))
+        (low, high | W::left(W::of(x.sign), 63u32))
     }
 
     #[cube]
-    pub(super) fn mul(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
+    pub(super) fn mul<W: Word>(x: &Soft<W>, y: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
         let words = product(x, y);
-        let up = 1u32 - u32::cast_from(words.w3 >> 63u64);
+        let up = 1u32 - (W::high(words.w3) >> 31u32);
         let words = shift_left(&words, up);
-        round(
+        round::<W>(
             x.sign ^ y.sign,
             x.exp + y.exp + 1i32 - i32::cast_from(up),
             words.w3,
             words.w2,
-            (words.w1 | words.w0) != 0u64,
+            (words.w1 | words.w0) != W::of(0u32),
             format,
         )
     }
 
     /// Whether `x`, of exponent `x_exp`, has a magnitude of at least that of `y`, by the two top words of each.
     #[cube]
-    fn at_least(x_exp: i32, x: &Words, y_exp: i32, y: &Words) -> bool {
+    fn at_least<W: Word>(x_exp: i32, x: &Words<W>, y_exp: i32, y: &Words<W>) -> bool {
         x_exp > y_exp || (x_exp == y_exp && (x.w3 > y.w3 || (x.w3 == y.w3 && x.w2 >= y.w2)))
     }
 
     /// The sum of the values of signs, exponents and significands `x` and `y`, whose low bits are zero past the
     /// precision of a product.
     #[cube]
-    fn sum(x_sign: u32, x_exp: i32, x: &Words, y_sign: u32, y_exp: i32, y: &Words, #[comptime] format: Format) -> Soft {
+    fn sum<W: Word>(
+        x_sign: u32,
+        x_exp: i32,
+        x: &Words<W>,
+        y_sign: u32,
+        y_exp: i32,
+        y: &Words<W>,
+        #[comptime] format: Format,
+    ) -> Soft<W> {
         let first = at_least(x_exp, x, y_exp, y);
-        let big = Words {
-            w3: select(first, x.w3, y.w3),
-            w2: select(first, x.w2, y.w2),
-            w1: select(first, x.w1, y.w1),
-            w0: select(first, x.w0, y.w0),
+        let big = Words::<W> {
+            w3: W::pick(first, x.w3, y.w3),
+            w2: W::pick(first, x.w2, y.w2),
+            w1: W::pick(first, x.w1, y.w1),
+            w0: W::pick(first, x.w0, y.w0),
         };
-        let small = Words {
-            w3: select(first, y.w3, x.w3),
-            w2: select(first, y.w2, x.w2),
-            w1: select(first, y.w1, x.w1),
-            w0: select(first, y.w0, x.w0),
+        let small = Words::<W> {
+            w3: W::pick(first, y.w3, x.w3),
+            w2: W::pick(first, y.w2, x.w2),
+            w1: W::pick(first, y.w1, x.w1),
+            w0: W::pick(first, y.w0, x.w0),
         };
         let gap = u32::cast_from(select(first, x_exp - y_exp, y_exp - x_exp));
         // One bit of headroom for the carry.
-        let a = shift_right_sticky(&big, 1u32);
-        let b = shift_right_sticky(&small, gap + 1u32);
+        let a = shift_right_sticky::<W>(&big, 1u32);
+        let b = shift_right_sticky::<W>(&small, gap + 1u32);
         // A difference adds the two's complement.
-        let flip = u64::cast_from(x_sign ^ y_sign);
-        let mask = 0u64 - flip;
-        let (out0, carry0) = add_carry(a.w0, b.w0 ^ mask, flip);
-        let (out1, carry1) = add_carry(a.w1, b.w1 ^ mask, carry0);
-        let (out2, carry2) = add_carry(a.w2, b.w2 ^ mask, carry1);
+        let flip = W::of(x_sign ^ y_sign);
+        let mask = W::of(0u32) - flip;
+        let (out0, carry0) = add_carry::<W>(a.w0, b.w0 ^ mask, flip);
+        let (out1, carry1) = add_carry::<W>(a.w1, b.w1 ^ mask, carry0);
+        let (out2, carry2) = add_carry::<W>(a.w2, b.w2 ^ mask, carry1);
         let out3 = a.w3 + (b.w3 ^ mask) + carry2;
-        normalize_round(
+        normalize_round::<W>(
             select(first, x_sign, y_sign),
             x_sign & y_sign,
             select(first, x_exp, y_exp) + 1i32,
-            &Words {
+            &Words::<W> {
                 w3: out3,
                 w2: out2,
                 w1: out1,
@@ -761,24 +819,24 @@ mod wide {
     }
 
     #[cube]
-    fn significand(x: &Soft) -> Words {
-        Words {
+    fn significand<W: Word>(x: &Soft<W>) -> Words<W> {
+        Words::<W> {
             w3: x.mant,
             w2: x.low,
-            w1: 0u64,
-            w0: 0u64,
+            w1: W::of(0u32),
+            w0: W::of(0u32),
         }
     }
 
     #[cube]
-    pub(super) fn add(x: &Soft, y: &Soft, #[comptime] format: Format) -> Soft {
+    pub(super) fn add<W: Word>(x: &Soft<W>, y: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
         sum(x.sign, x.exp, &significand(x), y.sign, y.exp, &significand(y), format)
     }
 
     #[cube]
-    pub(super) fn mul_add(x: &Soft, y: &Soft, z: &Soft, #[comptime] format: Format) -> Soft {
+    pub(super) fn mul_add<W: Word>(x: &Soft<W>, y: &Soft<W>, z: &Soft<W>, #[comptime] format: Format) -> Soft<W> {
         let words = product(x, y);
-        let up = 1u32 - u32::cast_from(words.w3 >> 63u64);
+        let up = 1u32 - (W::high(words.w3) >> 31u32);
         let words = shift_left(&words, up);
         sum(
             x.sign ^ y.sign,
@@ -807,17 +865,17 @@ mod tests {
 
     use super::*;
     use crate::{
-        runtime::{GpuBuf, GpuRuntime, Label, launch},
+        runtime::{GpuBuf, GpuRuntime, Label, RuntimeDevice, launch},
         tests::Runtime,
     };
 
     #[cube(launch_unchecked)]
-    fn operations(out: &mut [u64], input: &[u64], count: u32, #[comptime] format: Format) {
+    fn operations<C: FloatCell, W: Word>(out: &mut [C], input: &[C], count: u32, #[comptime] format: Format) {
         let i = ABSOLUTE_POS as u32;
         if i < count {
-            let x = load(input, 0u32, 3u32 * i, format);
-            let y = load(input, 0u32, 3u32 * i + 1u32, format);
-            let z = load(input, 0u32, 3u32 * i + 2u32, format);
+            let x = load::<C, W>(input, 0u32, 3u32 * i, format);
+            let y = load::<C, W>(input, 0u32, 3u32 * i + 1u32, format);
+            let z = load::<C, W>(input, 0u32, 3u32 * i + 2u32, format);
             store(out, 0u32, 4u32 * i, &x, format);
             store(out, 0u32, 4u32 * i + 1u32, &mul(&x, &y, format), format);
             store(out, 0u32, 4u32 * i + 2u32, &add(&x, &y, format), format);
@@ -825,21 +883,20 @@ mod tests {
         }
     }
 
-    fn run<RT: GpuRuntime>(input: &[u128], format: Format) -> Vec<u128> {
+    fn run<RT: GpuRuntime, C: FloatCell, W: Word>(input: &[u128], format: Format) -> Vec<u128> {
         let count = input.len() / 3;
-        let words = format.words();
-        let split = |x: &u128| [*x as u64, (*x >> 64) as u64].into_iter().take(words);
-        let input: Vec<u64> = input.iter().flat_map(split).collect();
-        let source = GpuBuf::<RT>::from_host(bytemuck::cast_slice(&input));
-        let out = GpuBuf::<RT>::uninit(count * words * 32);
+        let bytes = format.bytes();
+        let input: Vec<u8> = input.iter().flat_map(|x| x.to_le_bytes().into_iter().take(bytes)).collect();
+        let source = GpuBuf::<RT>::from_host(&input);
+        let out = GpuBuf::<RT>::uninit(4 * count * bytes);
         let (source, target) = (source.view().binding().unwrap(), out.view().binding().unwrap());
         launch!(
-            RT, Label::BufferFill, count * words * 56, operations, (count, RT::GROUP, RT::GROUP);
-            [target => u64, source => u64]; [count as u32]; [format]
+            RT, Label::BufferFill, 7 * count * bytes, operations::<C, W>, (count, RT::GROUP, RT::GROUP);
+            [target => C, source => C]; [count as u32]; [format]
         );
-        bytemuck::cast_slice::<u8, u64>(&out.to_host())[..4 * count * words]
-            .chunks_exact(words)
-            .map(|x| x.iter().rev().fold(0, |value, &word| value << 64 | u128::from(word)))
+        out.to_host()[..4 * count * bytes]
+            .chunks_exact(bytes)
+            .map(|x| x.iter().rev().fold(0, |value, &byte| value << 8 | u128::from(byte)))
             .collect()
     }
 
@@ -917,27 +974,39 @@ mod tests {
         x.mul_add(y, z)
     }
 
-    #[test]
-    fn operations_match_the_cpu_bit_for_bit() {
-        fn check(format: Format, expected: impl Fn(u128, u128, u128) -> [u128; 4]) {
+    /// The operations of every format on words `W`.
+    fn matches_the_cpu<W: Word + FloatCell>(name: &str) {
+        fn check<C: FloatCell, W: Word>(name: &str, format: Format, expected: impl Fn(u128, u128, u128) -> [u128; 4]) {
             let input = triples(format);
-            let out = run::<Runtime>(&input, format);
+            let out = run::<Runtime, C, W>(&input, format);
             for (i, (inputs, outputs)) in input.chunks_exact(3).zip(out.chunks_exact(4)).enumerate() {
                 let [x, y, z] = std::array::from_fn(|j| inputs[j]);
-                assert_eq!(outputs, expected(x, y, z), "{format:?}, case {i}: {x:#x} {y:#x} {z:#x}");
+                assert_eq!(
+                    outputs,
+                    expected(x, y, z),
+                    "{name}, {format:?}, case {i}: {x:#x} {y:#x} {z:#x}"
+                );
             }
         }
-        check(Format::F64, |x, y, z| {
+        check::<W, W>(name, Format::F64, |x, y, z| {
             let [x, y, z] = [x, y, z].map(|bits| f64::from_bits(bits as u64));
             [x, x * y, x + y, x.mul_add(y, z)].map(|v| u128::from(v.to_bits()))
         });
-        check(Format::F32, |x, y, z| {
+        check::<u32, W>(name, Format::F32, |x, y, z| {
             let [x, y, z] = [x, y, z].map(|bits| f32::from_bits(bits as u32));
             [x, x * y, x + y, x.mul_add(y, z)].map(|v| u128::from(v.to_bits()))
         });
-        check(Format::F128, |x, y, z| {
+        check::<W, W>(name, Format::F128, |x, y, z| {
             let [x, y, z] = [x, y, z].map(Quad::from_bits);
             [x, x * y, x + y, fused(x, y, z)].map(Quad::to_bits)
         });
+    }
+
+    #[test]
+    fn operations_match_the_cpu_bit_for_bit() {
+        matches_the_cpu::<Pair>("Pair");
+        if Runtime::native_words() {
+            matches_the_cpu::<u64>("u64");
+        }
     }
 }

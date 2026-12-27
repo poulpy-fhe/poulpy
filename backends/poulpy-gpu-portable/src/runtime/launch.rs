@@ -713,6 +713,42 @@ macro_rules! launch_words {
 }
 pub(crate) use launch_words;
 
+/// [`launch_words!`] of a kernel on floats of `$format`, whose buffers hold `$cell`: `u32` for the encodings of 32
+/// bits, `$word` for the wider ones. A kernel that only moves floats leaves `$word` out.
+#[cfg(feature = "enable-ckks")]
+macro_rules! launch_floats {
+    ($rt:ty, $format:expr, $cell:ident, $word:ident, $($launch:tt)*) => {
+        match ($format.bytes() == 4, <$rt as $crate::runtime::RuntimeDevice>::native_words()) {
+            (true, true) => {
+                type $cell = u32;
+                #[allow(dead_code)]
+                type $word = u64;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+            (true, false) => {
+                type $cell = u32;
+                #[allow(dead_code)]
+                type $word = $crate::runtime::Pair;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+            (false, true) => {
+                type $cell = u64;
+                #[allow(dead_code)]
+                type $word = u64;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+            (false, false) => {
+                type $cell = $crate::runtime::Pair;
+                #[allow(dead_code)]
+                type $word = $crate::runtime::Pair;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+        }
+    };
+}
+#[cfg(feature = "enable-ckks")]
+pub(crate) use launch_floats;
+
 // The test needs a device handle to build bindings from.
 #[cfg(all(
     test,
