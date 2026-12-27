@@ -97,7 +97,7 @@ pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks(
     sk_lwe: &(impl GetDistribution + LWEInfos),
     sk_glwe: &(impl GLWEInfos + GetDistribution),
 ) {
-    super::blind_rotation::check_key_encryption(n, res.brk.keys(), sk_lwe, sk_glwe);
+    super::blind_rotation::assert_blind_rotation_key_encrypt_sk(n, res.brk.keys(), sk_lwe, sk_glwe);
     let atk = res.atk_infos();
     let tsk = res.tsk_infos();
     assert!(

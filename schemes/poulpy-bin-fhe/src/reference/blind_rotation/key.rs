@@ -15,7 +15,9 @@ use poulpy_core::{
 
 use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey, CGGI};
 
-pub(crate) fn check_key_encryption(
+/// The checks [`blind_rotation_key_encrypt_sk_reference`] runs before its first write, that of its scratch excepted, for
+/// a module of degree `n`.
+pub fn assert_blind_rotation_key_encrypt_sk(
     n: usize,
     keys: &[impl GGSWInfos],
     sk_lwe: &(impl LWEInfos + GetDistribution),
@@ -104,7 +106,7 @@ pub fn blind_rotation_key_encrypt_sk_reference<BE, S0, S1>(
     BE: Backend<ZnxWord = i64> + BlindRotationDeclare,
     Module<BE>: GGSWEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {
-    check_key_encryption(module.n(), &res.keys, sk_lwe, &sk_glwe.to_backend_ref());
+    assert_blind_rotation_key_encrypt_sk(module.n(), &res.keys, sk_lwe, &sk_glwe.to_backend_ref());
     let bytes = blind_rotation_key_encrypt_sk_tmp_bytes_reference(module, &res.keys[0]);
     assert!(
         scratch.available() >= bytes,

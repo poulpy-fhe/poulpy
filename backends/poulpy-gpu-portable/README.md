@@ -36,7 +36,7 @@ A blind rotation under a block-binary key multiplies the accumulator by the keys
 The GPU backend can generate the CKKS bootstrapping keys and prepare them without moving them through the host.
 SHIP key generation also keeps the dense secret and the keys on the device. The host writes the slots of each selector mask and the sparse secret, and reads one word per mask.
 The kernels of the client run on a device without 64-bit integers, such as a WebGPU one, on pairs of 32-bit words and with the same bytes: the CKKS bootstrapping keys, and the encoding, encryption, decryption and decoding of the three schemes. Most kernels of the evaluation need 64-bit integers.
-The binary-FHE client generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, and one polynomial to prepare the keys, and reads each decrypted word.
+The binary-FHE client generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, the seeds of the blind-rotation key, and one polynomial to prepare the keys, and reads each decrypted word.
 A CPU backend such as `NTT4x30Portable` can also generate the keys and encrypt, and the GPU backend compiles the bootstrapping context, prepares the keys and bootstraps.
 
 ```bash

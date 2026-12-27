@@ -11,7 +11,7 @@ use poulpy_hal::{
     source::{PublicSeed, Source},
 };
 
-use super::key::{check_key_encryption, project_secret};
+use super::key::{assert_blind_rotation_key_encrypt_sk, project_secret};
 use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyCompressed, CGGI};
 
 /// Independently callable canonical implementation of
@@ -43,7 +43,7 @@ pub fn blind_rotation_key_compressed_encrypt_sk_reference<BE, S0, S1>(
     BE: Backend<ZnxWord = i64> + BlindRotationDeclare,
     Module<BE>: GGSWCompressedEncryptSk<BE> + VecZnxSwitchRing<BE>,
 {
-    check_key_encryption(module.n(), &res.keys, sk_lwe, &sk_glwe.to_backend_ref());
+    assert_blind_rotation_key_encrypt_sk(module.n(), &res.keys, sk_lwe, &sk_glwe.to_backend_ref());
     let bytes = blind_rotation_key_compressed_encrypt_sk_tmp_bytes_reference(module, &res.keys[0]);
     assert!(
         scratch.available() >= bytes,

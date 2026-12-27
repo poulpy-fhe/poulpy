@@ -270,6 +270,8 @@ labels! {
     BigCombine => "big.combine",
     ZnxPermute => "znx.permute",
     ZnxMove => "znx.move",
+    #[cfg(feature = "enable-bin-fhe")]
+    GgswStore => "ggsw.store",
     BigPermute => "big.permute",
     ZnxRingMap => "znx.ci_map",
     BigScalarProduct => "big.scalar_product",
@@ -277,10 +279,14 @@ labels! {
     BigInnerSum => "big.inner_sum",
     SampleUniform => "sample.uniform",
     SampleBinomial => "sample.binomial",
+    #[cfg(feature = "enable-bin-fhe")]
+    SampleBinomials => "sample.binomials",
     SampleTable => "sample.table",
     SampleRejection => "sample.rejection",
     SampleSecret => "sample.secret",
     SampleMask => "sample.mask",
+    #[cfg(feature = "enable-bin-fhe")]
+    SampleMasks => "sample.masks",
 }
 
 impl Label {

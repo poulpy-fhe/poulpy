@@ -122,6 +122,11 @@ pub struct GGSW<D: Data, W: ZnxWord, Rg: Ring = Standard> {
 }
 
 impl<D: Data, W: ZnxWord, Rg: Ring> GGSW<D, W, Rg> {
+    /// Returns a shared reference to the underlying [`MatZnx`].
+    pub fn data(&self) -> &MatZnx<D, W, Rg> {
+        &self.data
+    }
+
     /// The statement this ciphertext carries, `None` for none.
     pub fn statement(&self) -> Option<&crate::layouts::Statement> {
         self.statement.as_ref()

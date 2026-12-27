@@ -30,6 +30,10 @@ pub(crate) use operand::{all_blocks, pmat};
 pub(crate) use operand::{all_dft_blocks, cnv_left_column, cnv_right_column, dft_column_mut};
 #[cfg(feature = "enable-core")]
 pub(crate) use operand::{columns_mut, columns_ref};
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) use operand::{mat_blocks, scalar_column, svp_column};
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) use sampling::add_encryption_noise;
 #[cfg(feature = "enable-core")]
 pub(crate) use vec_znx::copy_columns;
 #[cfg(feature = "enable-bin-fhe")]

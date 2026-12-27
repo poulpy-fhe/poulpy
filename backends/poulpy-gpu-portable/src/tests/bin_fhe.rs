@@ -5,20 +5,20 @@ poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::te
 
 use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
 use poulpy_bin_fhe::{
-    api::{FheUintPrepare, FheUintPreparedEncryptSk},
-    bdd_arithmetic::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
-    blind_rotation::BlindRotationKeyLayout,
+    api::{BDDKeyEncryptSk, FheUintPrepare, FheUintPreparedEncryptSk},
+    bdd_arithmetic::{BDDKey, BDDKeyPreparedFactory, FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
+    blind_rotation::{BlindRotationKey, BlindRotationKeyLayout, CGGI},
     reference::bdd::FheUintPrepareReference,
 };
 use poulpy_core::{
     Distribution,
-    api::GLWESecretPreparedFactory,
-    layouts::{GLWEAlloc, SetK},
+    api::{GLWESecretPreparedFactory, GLWESecretSampling, LWESecretSampling},
+    layouts::{GLWEAlloc, GLWESecretAlloc, LWESecretAlloc, SetK},
     test_suite::assert_refuses_before_scratch,
 };
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, DataView, ScratchOwned},
+    layouts::{Backend, DataView, Module, ScratchOwned},
 };
 
 type Gpu = crate::tests::Gpu;
@@ -285,6 +285,60 @@ fn fhe_uint_prepare_falls_back() {
     }
 }
 
+/// The keys of the BDD example, encrypted and prepared: the launches and the time of each.
+#[test]
+#[ignore = "measurement: run in release, alone"]
+fn bdd_keys_launches() {
+    let layout = Preparation::<u32>::new(1024, 567, 7, 1, true).layout;
+    let module = Module::<Gpu>::new(1024);
+    let mut source = module.source([5; 32]);
+    let mut sk = module.glwe_secret_alloc(layout.cbt_layout.brk_layout.rank);
+    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);
+    let mut sk_lwe = module.lwe_secret_alloc(layout.cbt_layout.brk_layout.n_lwe);
+    module.lwe_secret_fill_binary_block(&mut sk_lwe, 7, &mut source);
+    let mut raw: BDDKey<Buf, CGGI, i64> = BDDKey::alloc_from_infos(&module, &layout);
+    let mut key = module.bdd_key_prepared_alloc_from_infos(&layout);
+    let [encrypt, prepare] = [
+        module.bdd_key_encrypt_sk_tmp_bytes(&layout),
+        module.bdd_key_prepare_tmp_bytes(&layout),
+    ];
+    let mut scratch = ScratchOwned::<Gpu>::alloc(encrypt.max(prepare));
+    for prepared in [false, true] {
+        let mut run = || {
+            if prepared {
+                module.bdd_key_prepare(&mut key, &raw, &mut scratch.borrow());
+            } else {
+                let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
+                module.bdd_key_encrypt_sk(&mut raw, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+            }
+            module.synchronize();
+        };
+        run();
+        crate::reset_launch_counters();
+        run();
+        let (counters, breakdown) = (crate::launch_counters(), crate::launch_breakdown());
+        let mut times: Vec<f64> = (0..5)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                run();
+                start.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "KEYS prepared={prepared} launches={} MB={:.1} min={:.2} median={:.2} ms scratch={} bytes",
+            counters.launches,
+            counters.bytes as f64 / 1e6,
+            times[0],
+            times[times.len() / 2],
+            if prepared { prepare } else { encrypt },
+        );
+        for kernel in breakdown {
+            println!("  {} {} {:.1} MB", kernel.label, kernel.launches, kernel.bytes as f64 / 1e6);
+        }
+    }
+}
+
 /// The binary-FHE client runs on the device. The host uploads one polynomial to prepare the keys, the encoded word or
 /// each of its bits, and reads the decrypted plaintext.
 #[test]
@@ -300,7 +354,8 @@ fn client_stays_on_the_device() {
     } = Preparation::<u32>::new(256, 77, 7, 2, true);
     let mut keys = None;
     let events = host_events(|| keys = Some(Preparation::<u32>::keys(&module, &layout, 7)));
-    assert_eq!(events, (0, 1, 0), "keys");
+    // The base of the LWE secret, and the seeds of the blind-rotation key.
+    assert_eq!(events, (0, 2, 0), "keys");
     let (secret, key) = keys.unwrap();
     let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
     module.glwe_secret_prepare(&mut sk, &secret);
@@ -338,11 +393,63 @@ fn client_stays_on_the_device() {
     });
 }
 
+/// The blind-rotation key is that of `NTT4x30Portable`, limb for limb, with its noise estimates and its distribution. The
+/// sources advance alike, and the scratch is left erased.
+#[test]
+fn blind_rotation_key_matches_portable() {
+    use poulpy_bin_fhe::api::BlindRotationKeyEncryptSk;
+    use poulpy_core::{layouts::LWEInfos, test_suite::assert_wipes_scratch};
+    use poulpy_cpu_portable::NTT4x30Portable;
+
+    // More coefficients than a batch, an incomplete last limb, one coefficient, and noise wider than the last limb.
+    for infos in [
+        layout(256, 35, 17, 3, 17, 1),
+        layout(64, 33, 12, 2, 5, 2),
+        layout(64, 1, 52, 1, 60, 3),
+        layout(64, 3, 62, 2, 3, 1),
+    ] {
+        macro_rules! key {
+            ($backend:ty) => {{
+                let module = Module::<$backend>::new(infos.n_glwe.as_usize() as u64);
+                let mut secret = module.glwe_secret_alloc(infos.rank);
+                module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut module.source([7; 32]));
+                let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+                module.glwe_secret_prepare(&mut sk, &secret);
+                let mut sk_lwe = module.lwe_secret_alloc(infos.n_lwe);
+                module.lwe_secret_fill_binary_prob(&mut sk_lwe, 0.5, &mut module.source([6; 32]));
+                let mut key = BlindRotationKey::<<$backend as Backend>::OwnedBuf, CGGI, i64>::alloc(&module, &infos);
+                let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+                assert_wipes_scratch::<$backend>(module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos), |scratch| {
+                    module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut xe, &mut xa, scratch)
+                });
+                (
+                    key.keys()
+                        .iter()
+                        .map(|key| (<$backend>::to_host_bytes(key.data().data()), key.noise()))
+                        .collect::<Vec<_>>(),
+                    key.distribution(),
+                    [*xe.new_private_seed().as_bytes(), *xa.new_private_seed().as_bytes()],
+                )
+            }};
+        }
+        let (expected, got) = (key!(NTT4x30Portable), key!(Gpu));
+        for (i, (expected, got)) in expected.0.iter().zip(&got.0).enumerate() {
+            assert!(expected.0 == got.0, "{infos:?}: element {i} differs");
+            assert!(
+                got.1.is_some() && expected.1 == got.1,
+                "{infos:?}: the noise of element {i} differs"
+            );
+        }
+        assert_eq!(expected.0.len(), got.0.len());
+        assert!(expected.1 == got.1, "{infos:?}: the distributions differ");
+        assert!(expected.2 == got.2, "{infos:?}: the sources differ");
+    }
+}
+
 /// The encryption of a packed word and its decryption are those of `NTT4x30Portable`, limb for limb.
 #[test]
 fn client_matches_portable() {
-    use poulpy_core::{GLWECopy, api::{GLWEDecrypt, GLWESecretSampling}, layouts::{GLWELayout, GLWEPlaintextAlloc, GLWESecretAlloc}};
-    use poulpy_hal::layouts::Module;
+    use poulpy_core::{GLWECopy, api::GLWEDecrypt, layouts::{GLWELayout, GLWEPlaintextAlloc}};
     use poulpy_cpu_portable::NTT4x30Portable;
 
     let input = GLWELayout {
