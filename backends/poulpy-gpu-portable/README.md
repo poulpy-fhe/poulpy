@@ -13,7 +13,9 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 
 Normalization at radices above 62 bits uses host staging.
 CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends.
-The PaCo and SHIP coefficient encodings run on the device for `f64` and `Quad`. Their device paths use bounded slots and read nothing back.
+The bounded PaCo and SHIP coefficient encodings run on the device for `f64`.
+For `Quad` they download the public coefficient residues once and upload their portable sines and cosines once.
+Packing, transforms and quantization run on the device.
 The SHIP scratch query includes its phase table and batch of slot transforms. The PaCo query includes its block and slot transforms.
 GBFV batching uses device transforms for plaintext moduli below `2^256`.
 Encoding with a digit width above 64 and a modulus wider than 63 bits stages the balanced-digit conversion through the portable codec to check that each digit fits in an `i64`.

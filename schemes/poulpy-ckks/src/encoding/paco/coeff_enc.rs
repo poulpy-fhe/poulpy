@@ -34,7 +34,7 @@ use crate::layouts::paco::{
     plan::PaCoPlan,
     secret::{PaCoPackingWorkspace, pack_chunk_into_with},
 };
-use crate::numerics::cpx::Cpx;
+use crate::numerics::{coefficient_phase, cpx::Cpx};
 
 /// The circle-group embedding `ψ(a) = exp(2πi·a / 2^log_q)`, computed at the
 /// working precision `F`.
@@ -48,9 +48,7 @@ pub(crate) fn psi<F: DftScalar>(a: i64, log_q: u32) -> Result<Cpx<F>> {
         .with_context(|| format!("psi modulus 2^{log_q} does not fit u64"))?;
     let a = F::from_i64(a).context("psi input cannot be represented by the working scalar")?;
     let modulus = F::from_u64(modulus).context("psi modulus cannot be represented by the working scalar")?;
-    let two = F::one() + F::one();
-    let theta = two * F::PI() * a / modulus;
-    let (sin, cos) = theta.ckks_sin_cos();
+    let (sin, cos) = coefficient_phase(a, modulus);
     Ok(Cpx::new(cos, sin))
 }
 

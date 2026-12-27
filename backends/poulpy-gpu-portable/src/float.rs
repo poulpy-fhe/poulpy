@@ -450,8 +450,6 @@ fn normalize_round_narrow(sign: u32, zero_sign: u32, exp: i32, high: u64, low: u
     round_narrow(out_sign, top, mant, rest != 0u64, format)
 }
 
-pub(crate) use wide::{Words, normalize_round as normalize_round_words};
-
 /// The operations of a format whose significand takes two words.
 mod wide {
     use super::*;

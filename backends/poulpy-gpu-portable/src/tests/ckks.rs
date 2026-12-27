@@ -607,15 +607,15 @@ fn plaintext_snapshots<BE: poulpy_hal::layouts::Backend<ZnxWord = i64>>(
 /// sizes and radices, and once the twiddles are uploaded they issue no host read, write or synchronization.
 #[test]
 fn f64_paco_encodings_stay_on_the_device() {
-    paco_encodings_stay_on_the_device::<f64>();
+    paco_encodings::<f64>(0);
 }
 
 #[test]
-fn quad_paco_encodings_stay_on_the_device() {
-    paco_encodings_stay_on_the_device::<poulpy_ckks::Quad>();
+fn quad_paco_encodings_match_portable_with_one_phase_transfer() {
+    paco_encodings::<poulpy_ckks::Quad>(1);
 }
 
-fn paco_encodings_stay_on_the_device<F>()
+fn paco_encodings<F>(phase_transfers: u32)
 where
     F: poulpy_ckks::api::CKKSPaCoScalar,
     NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F>,
@@ -677,7 +677,10 @@ where
                 let tracer = crate::runtime::Tracer::start(false);
                 let encoded = encode();
                 let (trace, _) = tracer.finish();
-                assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+                assert_eq!(
+                    (trace.host.reads, trace.host.writes, trace.host.syncs),
+                    (phase_transfers, phase_transfers, 0)
+                );
                 encoded
             });
             assert!(
@@ -692,15 +695,15 @@ where
 /// issue no host read, write or synchronization.
 #[test]
 fn f64_ship_encodings_stay_on_the_device() {
-    ship_encodings_stay_on_the_device::<f64>();
+    ship_encodings::<f64>(0);
 }
 
 #[test]
-fn quad_ship_encodings_stay_on_the_device() {
-    ship_encodings_stay_on_the_device::<poulpy_ckks::Quad>();
+fn quad_ship_encodings_match_portable_with_one_phase_transfer() {
+    ship_encodings::<poulpy_ckks::Quad>(1);
 }
 
-fn ship_encodings_stay_on_the_device<F>()
+fn ship_encodings<F>(phase_transfers: u32)
 where
     F: poulpy_ckks::api::CKKSShipScalar,
     NTT4x30Portable: poulpy_ckks::oep::CKKSEncodingImpl<F>,
@@ -745,7 +748,10 @@ where
                 let tracer = crate::runtime::Tracer::start(false);
                 let encoded = encode();
                 let (trace, _) = tracer.finish();
-                assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+                assert_eq!(
+                    (trace.host.reads, trace.host.writes, trace.host.syncs),
+                    (phase_transfers, phase_transfers, 0)
+                );
                 encoded
             });
             let at = format!("degree {n}, radix {base2k}, complex {complex}");

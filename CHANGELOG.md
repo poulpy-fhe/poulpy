@@ -220,7 +220,7 @@
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
   The standalone slot transforms check the input range and use the portable path when a butterfly can overflow.
 - GBFV transforms run on the device for plaintext moduli below `2^256`. Encoding with a radix wider than 64 bits and a modulus wider than 63 bits checks balanced digits through the portable host conversion. `gbfv_encoding_tmp_bytes` counts one residue per coefficient, in place of zero. Both GBFV transforms and CKKS coefficient decoding support 64-bit limbs.
-- The PaCo and SHIP coefficient encodings of `f64` and `Quad` run on the device for bounded slots and return the bytes of the CPU backends.
+- The bounded PaCo and SHIP coefficient encodings run on the GPU, with one round trip for portable sine and cosine at `Quad` precision.
   The SHIP and PaCo scratch queries include the normalized input alongside their transform workspace.
 - **Fix:** the host copy of an upload is erased when CubeCL drops it, so that of a secret no longer stays in released memory. The staging memory of CubeCL and of the driver is not erased.
 - **Behaviour:** `Replay::record` calls its closure once for its effect, then several times while CubeCL captures the graph, in place of two calls in all. The launches of the later calls do not execute.
@@ -324,6 +324,7 @@
 - `BootstrappingPlan::generate_keys`, `BootstrappingContextPrepared::generate_keys`, `BootstrappingKeySet::prepare`, `PaCoKeySet::prepare`, `PaCoKeySet::into_prepare` and `ShipKeySet::prepare` no longer require host-accessible storage, so a device backend generates its CKKS bootstrapping keys and prepares them in place.
 - **Breaking:** `ShipKeySet::generate` takes the dense secret in the storage of the backend, as `&BackendGLWESecret<BE>`, requires `Module<BE>: ScalarZnxAutomorphism<BE>` and no longer requires host-accessible storage.
 - Host values on a replicated layout and SHIP selectors cross to and from an encoding buffer in one copy, in place of one copy per 64 values.
+- **Fix:** SHIP encodes a positive gap for exponents of 63 and above and refuses an unrepresentable gap.
 - **Fix:** the PaCo coefficient encodings convert the residues exactly to `Quad`. They went through `f64`, which rounded those of an input modulus above `2^53`.
 - `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
 - **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.

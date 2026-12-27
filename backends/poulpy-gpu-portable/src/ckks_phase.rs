@@ -1,9 +1,9 @@
 //! The PaCo and SHIP coefficient encodings on the device: the phases of the coefficients of a public ciphertext, their
 //! arrangement in slots, and the encoding of these slots by the kernels of [`crate::ckks_encode`].
 //!
-//! The plaintexts are byte for byte those of the host definitions. The sine and the cosine of `f64` are those of the
-//! pure-Rust libm, by the same operations computed on integers ([`crate::float`]), and those of `Quad` come from
-//! [`crate::ckks_angle`]. The slots are bounded by the plan, so no encoding reads a verdict back.
+//! The device evaluates `f64` phases using the integer operations of the portable libm ([`crate::float`]).
+//! For `Quad`, the portable scalar evaluates the phases of the public coefficient residues in one host batch.
+//! Both paths pack, transform and quantize bounded slots on the device.
 
 use cubecl::prelude::*;
 use poulpy_ckks::{
@@ -11,6 +11,7 @@ use poulpy_ckks::{
     api::{CKKSEncodingScalar, CKKSPaCoScalar, CKKSShipScalar},
     encoding::paco_beta_plaintext,
     layouts::{CKKSPlaintextAlloc, CKKSPlaintextOwned, PaCoPlan, PaCoSlotOrder, ShipCoeffEncodings, ShipPlan},
+    numerics::coefficient_phase,
     oep::{validate_paco_encoding, with_encoding_plans},
 };
 use poulpy_core::layouts::{Base2K, GLWEBackendRef, GLWEInfos, LWEInfos};
@@ -20,13 +21,13 @@ use poulpy_hal::{
 };
 
 use crate::{
-    NTT4x30Gpu, ckks_angle,
+    NTT4x30Gpu,
     ckks_decode::{Twiddles, format_of, forward_stages, integer_of, slot_position},
     ckks_encode::{Quantization, inverse_stages},
     ckks_impl::{device_quantization, quantize_device},
     float::{Format, Soft, add, choose, decode, load, mul, negate_if, normalize_round, pack, store, zero},
     hal_impl::{assert_holds, column_ref},
-    runtime::{GpuBuf, GpuRuntime, Label, access, launch},
+    runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch, read_at, write_at},
     znx::Column,
 };
 
@@ -163,24 +164,9 @@ fn cos_sin(x: &Soft) -> (Soft, Soft) {
     )
 }
 
-/// `2 pi`, rounded.
+/// The cosine and sine for f64, or the exact Quad integer in the real component for the portable phase pass.
 #[cube]
-fn tau(#[comptime] format: Format) -> Soft {
-    if comptime!(format.wide()) {
-        Soft {
-            sign: 0u32,
-            exp: 2i32,
-            mant: 0xC90F_DAA2_2168_C234u64,
-            low: 0xC4C6_628B_80DC_0000u64,
-        }
-    } else {
-        constant(0x4019_21FB_5444_2D18u64)
-    }
-}
-
-/// The cosine and the sine of the phase `2 pi residue / 2^log_q`, for the signed `residue`.
-#[cube]
-fn phase(residue: u64, log_q: u32, #[comptime] format: Format) -> (Soft, Soft) {
+fn phase_or_residue(residue: u64, log_q: u32, #[comptime] format: Format) -> (Soft, Soft) {
     let sign = 0u64 - (residue >> 63u64);
     let value = normalize_round(
         u32::cast_from(residue >> 63u64),
@@ -190,18 +176,40 @@ fn phase(residue: u64, log_q: u32, #[comptime] format: Format) -> (Soft, Soft) {
         0u64,
         format,
     );
-    let turns = mul(&tau(format), &value, format);
-    let angle = Soft {
-        sign: turns.sign,
-        exp: select(turns.mant == 0u64, turns.exp, turns.exp - i32::cast_from(log_q)),
-        mant: turns.mant,
-        low: turns.low,
-    };
     if comptime!(format.wide()) {
-        ckks_angle::cos_sin(&angle)
+        (value, zero())
     } else {
+        let turns = mul(&constant(0x4019_21FB_5444_2D18u64), &value, format);
+        let angle = Soft {
+            sign: turns.sign,
+            exp: select(turns.mant == 0u64, turns.exp, turns.exp - i32::cast_from(log_q)),
+            mant: turns.mant,
+            low: turns.low,
+        };
         cos_sin(&angle)
     }
+}
+
+/// Completes the wide phases in place using the same scalar operation as both scheme encoders.
+fn finish_phases_host<RT: GpuRuntime, F: CKKSEncodingScalar>(
+    data: &Binding,
+    count: usize,
+    width: usize,
+    active: usize,
+    log_q: usize,
+) {
+    let modulus = F::from_u64(1u64 << log_q).expect("a phase modulus fits the scalar");
+    let mut values = vec![F::zero(); count];
+    read_at::<RT>(data, data.offset, bytemuck::cast_slice_mut(&mut values));
+    for block in values.chunks_exact_mut(2 * width) {
+        let (real, imag) = block.split_at_mut(width);
+        for (residue, imaginary) in real[..active].iter_mut().zip(imag) {
+            let (sin, cos) = coefficient_phase(*residue, modulus);
+            *residue = cos;
+            *imaginary = sin;
+        }
+    }
+    write_at::<RT>(data, data.offset, bytemuck::cast_slice(&values));
 }
 
 /// The raw blocks of the four beta vectors: slot `j < c` of block `v` of chunk `r` of vector `t` is the phase of the
@@ -246,7 +254,7 @@ fn paco_raw_kernel(
             if class == 0u32 {
                 residue += integer_of(src, body_base + index, stride, size, base2k, surplus).0;
             }
-            let (cos, sin) = phase(residue, log_q, format);
+            let (cos, sin) = phase_or_residue(residue, log_q, format);
             store(dst, dst_base, at, &cos, format);
             store(dst, dst_base, at + width, &sin, format);
         } else {
@@ -308,7 +316,7 @@ fn ship_phases_kernel(
     if unit < 2u32 * n {
         let at = select(unit < n, body_base + unit, mask_base + unit - n);
         let residue = integer_of(src, at, stride, 1u32, base2k, 0u32).0;
-        let (cos, sin) = phase(residue & ((1u64 << u64::cast_from(base2k)) - 1u64), base2k, format);
+        let (cos, sin) = phase_or_residue(residue & ((1u64 << u64::cast_from(base2k)) - 1u64), base2k, format);
         store(dst, phases_base, 2u32 * unit, &cos, format);
         store(dst, phases_base, 2u32 * unit + 1u32, &sin, format);
     }
@@ -486,6 +494,10 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
         ];
         [format]
     );
+    if format == Format::F128 {
+        // Each raw PaCo block has c phases followed by c padding slots.
+        finish_phases_host::<RT, F>(&blocks, 4 * n, 2 * c, c, log_q);
+    }
     with_twiddles::<RT, F>(module, |twiddles| {
         forward_stages::<RT, F>(twiddles, &blocks, &blocks, log_width, n / c, false, format)
     })?;
@@ -554,18 +566,15 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
     scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) -> CKKSResult<Option<ShipCoeffEncodings<GpuBuf<RT>, i64>>> {
     let (n, m, radix) = (plan.n(), plan.half_n(), base2k.as_usize());
-    if ct.base2k() != base2k || radix >= F::MANTISSA_BITS as usize {
+    if ct.base2k() != base2k || !(1..63).contains(&radix) || radix >= F::MANTISSA_BITS as usize {
         return Ok(None);
     }
     let (Some(format), Some((body, mask))) = (format_of::<F>(), residues(ct, n, radix)) else {
         return Ok(None);
     };
     let scale = plan.log_delta_work();
-    let (Some(gamma), Some(four)) = (F::from_i64(1i64 << plan.log_gamma()), F::from_f64(4.0)) else {
-        return Ok(None);
-    };
-    let gamma = gamma / (F::PI() * four);
-    let bound = gamma.abs().to_f64().unwrap_or(f64::INFINITY);
+    let gamma = plan.body_factor::<F>()?;
+    let bound = gamma.to_f64().unwrap_or(f64::INFINITY);
     let gamma: &[u64] = bytemuck::cast_slice(std::slice::from_ref(&gamma));
     let alloc = |k: usize, bound: f64| -> CKKSResult<_> {
         let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(m, base2k, k.into());
@@ -626,6 +635,10 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
         [n as u32, phases.base::<u64>(), body.base, mask.base, body.stride, radix as u32];
         [format]
     );
+    if format == Format::F128 {
+        // SHIP stores one adjacent cosine and sine per body or mask coefficient.
+        finish_phases_host::<RT, F>(&phases, 4 * n, 1, 1, radix);
+    }
     launch!(
         RT, Label::CkksPhaseSlots, 2 * halves * n * format.bytes(), ship_body_kernel, (halves * m, RT::GROUP, RT::GROUP);
         [slots => u64, phases => u64];
@@ -670,21 +683,16 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
     )
 ))]
 mod tests {
-    use poulpy_ckks::numerics::CKKSFloat;
-
     use super::*;
     use crate::{runtime::RuntimeDevice, tests::Runtime};
+    use poulpy_ckks::numerics::CKKSFloat;
 
     #[cube(launch_unchecked)]
     fn cos_sin_kernel(out: &mut [u64], input: &[u64], count: u32, #[comptime] format: Format) {
         let i = ABSOLUTE_POS as u32;
         if i < count {
             let x = load(input, 0u32, i, format);
-            let (cos, sin) = if comptime!(format.wide()) {
-                ckks_angle::cos_sin(&x)
-            } else {
-                cos_sin(&x)
-            };
+            let (cos, sin) = cos_sin(&x);
             store(out, 0u32, 2u32 * i, &cos, format);
             store(out, 0u32, 2u32 * i + 1u32, &sin, format);
         }
@@ -748,44 +756,5 @@ mod tests {
             let (sin, cos) = x.ckks_sin_cos();
             assert_eq!(got, bytemuck::cast_slice::<F, u8>(&[cos, sin]), "at {x:?}");
         }
-    }
-
-    /// `2 pi r`, rounded.
-    fn turns<F: CKKSEncodingScalar>(r: i64) -> F {
-        F::TAU() * F::from_i64(r).unwrap()
-    }
-
-    /// The angles `2 pi r / 2^q` of random, small and near-quarter residues, the multiples of `pi / 4` with their
-    /// neighbors, and random angles of every magnitude served.
-    #[test]
-    fn quad_cosine_and_sine_match_the_host() {
-        let mut state = 1u64;
-        let mut word = || {
-            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
-            state ^ state >> 29
-        };
-        let power = |e: i32| Quad::from_bits(((16383 + e) as u128) << 112);
-        let mut angles = vec![Quad::from_bits(0)];
-        for q in 1..=63i32 {
-            let quarter = 1i64 << (q - 1) >> 1;
-            let mut residues = vec![0, 1, 2, 3, (1i64 << (q - 1)) - 1];
-            residues.extend((0..5).flat_map(|k| [k * (quarter / 2) - 1, k * (quarter / 2), k * (quarter / 2) + 1]));
-            residues.extend((0..100).map(|_| (word() >> (64 - q)) as i64));
-            for r in residues {
-                angles.push(turns::<Quad>(r) * power(-q));
-            }
-        }
-        for n in 0..64 {
-            let near = (turns::<Quad>(n) * power(-3)).to_bits();
-            angles.extend((0..7).map(|ulps| Quad::from_bits((near + ulps).saturating_sub(3))));
-        }
-        let zero = Quad::default();
-        angles.retain(|&x| x == zero || x >= power(-61));
-        for i in 0..8000 {
-            let fraction = (u128::from(word()) << 64 | u128::from(word())) >> 16;
-            angles.push(Quad::from_bits((16383 - 61 + i % 67) << 112 | fraction));
-        }
-        angles.extend(angles.clone().into_iter().filter(|&x| x != zero).map(|x| -x));
-        matches_the_host(&angles);
     }
 }

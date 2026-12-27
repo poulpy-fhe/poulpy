@@ -583,14 +583,13 @@ where
     Module<BR>: GLWEFill<BR>,
     Module<BT>: GLWEFill<BT>,
 {
-    // The signed representative of gamma at log_gamma = 63 has a large magnitude.
-    // Even the constant body of a zero ciphertext exceeds the destination at this scale.
-    fn overflow<BE, F>(module: &Module<BE>) -> CKKSError
+    // A zero body has phase zero, so every imaginary slot is -gamma/(4 pi).
+    // Check the formula as well as the refusal when the destination is too narrow.
+    fn check_gap<BE, F>(module: &Module<BE>) -> CKKSError
     where
         BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F> + CKKSShipCoeffEncodingImpl,
         F: CKKSShipScalar,
     {
-        let plan = ShipPlan::new(4, 63, 10, 1, 1, 1, 2, 1).unwrap();
         let radix = 8usize.into();
         let layout = GLWELayout {
             n: 16usize.into(),
@@ -599,15 +598,30 @@ where
             rank: 1usize.into(),
         };
         let ct = module.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&layout);
-        let bytes = BE::ckks_ship_coeff_encodings_tmp_bytes::<F>(module, radix, false, &plan).unwrap();
-        with_scratch::<BE, _>(bytes, |s| {
-            BE::ckks_ship_coeff_encodings::<F, _>(module, radix, false, &ct, &plan, s)
-        })
-        .err()
-        .expect("oversized SHIP coefficient must be refused")
+        let encode = |exponent, budget| {
+            let plan = ShipPlan::new(4, exponent, 10, budget, 1, 1, 2, 1).unwrap();
+            let bytes = BE::ckks_ship_coeff_encodings_tmp_bytes::<F>(module, radix, false, &plan).unwrap();
+            with_scratch::<BE, _>(bytes, |s| {
+                BE::ckks_ship_coeff_encodings::<F, _>(module, radix, false, &ct, &plan, s)
+            })
+        };
+        for exponent in [63, 64] {
+            let encoded = encode(exponent, 70).unwrap();
+            let (mut re, mut im) = ([F::zero(); 8], [F::zero(); 8]);
+            with_scratch::<BE, _>(module.ckks_encoding_host_tmp_bytes(8), |s| {
+                module.ckks_decode_slots_host_into(&encoded.pt0, &mut re, &mut im, s)
+            })
+            .unwrap();
+            let expected = -F::from_u128(1u128 << exponent).unwrap() / (F::from_u32(4).unwrap() * F::PI());
+            // Account for coefficient quantization at scale 2^10.
+            let expected = F::ckks_dequantize(expected.ckks_quantize(10).unwrap(), 10);
+            assert_eq!(im, [expected; 8]);
+            assert_eq!(re, [F::zero(); 8]);
+        }
+        encode(63, 1).err().expect("oversized SHIP coefficient must be refused")
     }
-    let reference = overflow::<BR, F>(module_ref);
-    let tested = overflow::<BT, F>(module_test);
+    let reference = check_gap::<BR, F>(module_ref);
+    let tested = check_gap::<BT, F>(module_test);
     assert!(matches!(reference, CKKSError::Internal(_)) && matches!(tested, CKKSError::Internal(_)));
     assert_eq!(reference.to_string(), tested.to_string());
 

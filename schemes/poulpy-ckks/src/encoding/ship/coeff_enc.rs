@@ -10,13 +10,13 @@ use anyhow::{Context, Result, ensure};
 use poulpy_core::layouts::{Base2K, GLWE, GLWEInfos, LWEInfos};
 use poulpy_hal::layouts::{Backend, HostDataRef, Module, Standard};
 
-use crate::SlotsKind;
 use crate::{
     GLWEPlaintextMeta, Scale, SlotLayout,
     api::{CKKSEncodingOps, CKKSShipScalar},
     encoding::paco::coeff_enc::glwe_column_residues,
     layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc, CKKSPlaintextOwned, ShipCoeffEncodings, ShipPlan},
 };
+use crate::{SlotsKind, numerics::coefficient_phase};
 
 /// Phases `(cos, sin)(2*pi*x/q0)` of a residue vector.
 fn phases<F: CKKSShipScalar>(residues: &[i64], base2k: usize) -> Result<(Vec<F>, Vec<F>)> {
@@ -25,8 +25,8 @@ fn phases<F: CKKSShipScalar>(residues: &[i64], base2k: usize) -> Result<(Vec<F>,
     let mut cos = Vec::with_capacity(residues.len());
     let mut sin = Vec::with_capacity(residues.len());
     for &x in residues {
-        let phase = F::TAU() * F::from_i64(x.rem_euclid(q0)).expect("residues fit the scalar") / q0_f;
-        let (s, c) = phase.ckks_sin_cos();
+        let residue = F::from_i64(x.rem_euclid(q0)).expect("residues fit the scalar");
+        let (s, c) = coefficient_phase(residue, q0_f);
         cos.push(c);
         sin.push(s);
     }
@@ -114,8 +114,7 @@ where
 
     let kk = plan.raised_k(b2k);
     let ld = plan.log_delta_work();
-    let gamma_4pi = F::from_i64(1i64 << plan.log_gamma()).context("SHIP gamma is not representable by the working scalar")?
-        / (F::PI() * F::from_f64(4.0).expect("4 is exact"));
+    let gamma_4pi = plan.body_factor::<F>()?;
 
     // pt0 carries gamma/(4*i*pi): (gamma/4pi) * (sin(phi_b), -cos(phi_b)).
     let (body_cos, body_sin) = phases::<F>(&body, b2k)?;

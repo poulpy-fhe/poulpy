@@ -101,6 +101,7 @@ Operations are queued; `Module::synchronize` returns once they have completed, a
 Normalization at radices above 62 bits uses host staging.
 The GPU draws secrets, noise and uniform masks on the device under ChaCha8. A module requesting Poseidon2 for any role is refused before device setup. With the same generators and seeds, CPU and GPU draws agree.
 CKKS encoding and decoding of `f32` and `f64` run on the device with the operations of the portable codec computed on integers, which returns the same bytes. An encoding reads the verdict of its range check back before it writes the plaintext.
+The bounded PaCo and SHIP encoders evaluate `Quad` phases with one host round trip and pack and transform the results on the GPU.
 GBFV batching uses device transforms for plaintext moduli below `2^256`.
 Encoding with a digit width above 64 and a modulus wider than 63 bits stages the balanced-digit conversion through the portable codec to check that each digit fits in an `i64`.
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-gbfv` and `poulpy-bin-fhe`. The backend implements their step hooks with fused launches.
