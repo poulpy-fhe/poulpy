@@ -489,8 +489,8 @@ where
         super::ntt4x30::svp::svp_ppol_copy(res, res_col, a, a_col);
     }
 
-    fn svp_apply_dft_tmp_bytes(module: &Module<Self>, _b_size: usize) -> usize {
-        super::ntt4x30::svp::svp_apply_dft_tmp_bytes(module.n())
+    fn svp_apply_dft_tmp_bytes(_module: &Module<Self>, _b_size: usize) -> usize {
+        0
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -502,11 +502,9 @@ where
         a_col: usize,
         b: &VecZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
+        _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let bytes = super::ntt4x30::svp::svp_apply_dft_tmp_bytes(res.n());
-        let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        super::ntt4x30::svp::svp_apply_dft(module, res, res_col, a, a_col, b, b_col, tmp);
+        super::ntt4x30::svp::svp_apply_dft(module, res, res_col, a, a_col, b, b_col);
     }
 
     fn svp_apply_dft_to_dft(
