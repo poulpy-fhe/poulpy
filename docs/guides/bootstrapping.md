@@ -90,7 +90,7 @@ No low-degree polynomial computes `mod`, so EvalMod approximates it with a **per
 Because `f` is only locally linear in `m`, it can be post-composed with its inverse `f⁻¹` (the arcsine for the trigonometric families) to recover a value linear in `m` across the whole interval.
 
 Six approximations are available, selected by `EvalModType`.
-`CosHK` is a discrete cosine fit (the Han & Ki method) that is best for a small interval `K`; `CosHKEven` fits it in a centred variable so the base polynomial is even, and is the variant most presets use; `CompactCos` is a fixed even fit of degree 32, for `K = 16` and a message ratio of 13 bits only, whose base takes six ciphertext products where that of the presets' `CosHKEven` takes nine, and which folds in the arcsine of the message; `SinCheby` and `CosCheby` are continuous Chebyshev fits, with `CosCheby` overtaking `CosHK` as `K` grows; `ExpCmplx` is the complex exponential.
+`CosHK` is a discrete cosine fit (the Han & Ki method) that is best for a small interval `K`; `CosHKEven` fits it in a centred variable so the base polynomial is even, and is the variant most presets use; `CompactCos` is a fixed even fit of degree 32, for `K = 16` and a message ratio of 13 bits only, whose base takes six ciphertext products where that of the presets' `CosHKEven` takes nine; `SinCheby` and `CosCheby` are continuous Chebyshev fits, with `CosCheby` overtaking `CosHK` as `K` grows; `ExpCmplx` is the complex exponential.
 
 The evaluation has up to three sub-stages.
 

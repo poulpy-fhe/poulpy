@@ -116,10 +116,9 @@ pub enum EvalModType {
     CosHKEven,
     /// A fixed even base of degree 32 for `K = 16`, three range-extension steps and a 13-bit message ratio, evaluated
     /// with six ciphertext products rather than a baby-step giant-step schedule. The transform feeding EvalMod scales
-    /// by a gain of about `0.94` on top of `1/K`, which makes the base monic, and the fit folds in the arcsine of the
-    /// message, so the result is the centred `x mod 1` rather than `sin(2π·x)/(2π)`. It takes the full layout,
-    /// coefficients at scale `2^44` with 8 bits of budget, and no inverse, scaling or packing. That gain excludes
-    /// EvalRound+ and LUTs, which read the input at `1/K`.
+    /// by a gain of about `0.94` on top of `1/K`, which makes the base monic. It takes the full layout, coefficients at
+    /// scale `2^44` with 8 bits of budget, and no inverse, scaling or packing. That gain excludes EvalRound+ and LUTs,
+    /// which read the input at `1/K`.
     CompactCos,
     /// Continuous Chebyshev approximation of `1/(2π)·sin(2π·x)` over `[−K, K]`.
     /// Implemented as the equivalent shifted cosine
@@ -608,7 +607,7 @@ impl EvalModPlan {
     /// Bits the base of a [`EvalModType::CompactCos`] plan spends and its depth, `None` for another type.
     fn compact_cost(&self) -> Option<(usize, usize)> {
         (self.eval_mod_type == EvalModType::CompactCos)
-            .then(|| compact_cosine::cost(compact_cosine::program(), self.f_mod_log_delta, self.coeffs_meta.log_delta()))
+            .then(|| compact_cosine::program_cost(self.f_mod_log_delta, self.coeffs_meta.log_delta()))
     }
 
     /// Constant added before evaluating the centred base polynomial.
@@ -989,6 +988,7 @@ where
         (inv_two_pi * scaling).ckks_powf(F::one() / sc_fac)
     };
 
+    let mut compact = None;
     let mut f_mod_poly: Polynomial<F> = match lit.eval_mod_type {
         EvalModType::SinCheby => {
             // Use the equivalent shifted cosine rather than an odd-only sine
@@ -1042,12 +1042,12 @@ where
         }
         // The program is an even polynomial of degree 32 in `x`, which its interpolation at that degree recovers.
         EvalModType::CompactCos => {
-            let table = compact_table::<F>()?;
+            let (program, table) = compact.insert((compact_cosine::program()?, compact_table::<F>()?));
             let base = Polynomial::chebyshev_interpolate_with_cos(
                 lit.f_mod_degree,
                 -F::one(),
                 F::one(),
-                |x| compact_cosine::evaluate(compact_cosine::program(), &table, x),
+                |x| compact_cosine::evaluate(program, table, x),
                 F::ckks_cos,
             )?;
             Polynomial::new_with_parity(Basis::Chebyshev, base.coeffs, Parity::Even)
@@ -1069,10 +1069,10 @@ where
 
     let polynomial = &mut |values: &[F]| encode(values, EvalModConstant::Polynomial);
     // The compact fit carries the scaling of the range extension.
-    let f_mod_base = if lit.eval_mod_type == EvalModType::CompactCos {
+    let f_mod_base = if let Some((program, table)) = compact {
         EvalModBase::Factored {
-            program: compact_cosine::program().clone(),
-            constants: polynomial(&compact_table::<F>()?)?,
+            program,
+            constants: polynomial(&table)?,
         }
     } else {
         for c in f_mod_poly.coeffs.iter_mut() {

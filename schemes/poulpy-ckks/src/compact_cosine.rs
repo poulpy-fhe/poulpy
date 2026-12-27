@@ -4,10 +4,8 @@
 //! With `z = x² − c₀`, `t = z²` and `q = t²`, four monic quartics `F_j = q + a_j·t + b_j·z + c_j` share the three
 //! powers and the base is `(F₀·F₁ + k₀)·(F₂·F₃ + k₁) + r`: six ciphertext products at depth five, where the folded
 //! baby-step giant-step evaluation of the Han–Ki fit of degree 30 takes nine. The transform feeding EvalMod scales its
-//! input by [`GAIN`] on top of `1/16`, which makes the base monic. The fit folds in the arcsine of the message, so the
-//! doublings return `m/2^13` rather than its sine.
-
-use std::sync::OnceLock;
+//! input by [`GAIN`] on top of `1/16`, which makes the base monic. The doublings return `sin(2π·x)/(2π)`, as those of the
+//! other cosines.
 
 use anyhow::Result;
 use poulpy_core::layouts::{Factor, FactorStep, FactorUpdate, FactoredPolynomial};
@@ -49,13 +47,8 @@ pub(crate) fn constants() -> [f64; 16] {
     TABLE.map(|c| (c * unit).round() / unit)
 }
 
-/// The program on its one input `x`, reading [`constants`] as its one table.
-pub(crate) fn program() -> &'static FactoredPolynomial {
-    static PROGRAM: OnceLock<FactoredPolynomial> = OnceLock::new();
-    PROGRAM.get_or_init(|| build().expect("the compact cosine program is well formed"))
-}
-
-fn build() -> Result<FactoredPolynomial> {
+/// Builds the program on its one input `x`, reading [`constants`] as its one table.
+pub(crate) fn program() -> Result<FactoredPolynomial> {
     use Factor::{Product, Square, WeightedSum};
     use FactorUpdate::{Add, AddPlaintext};
     // Values 1, 2 and 3 are z, t and q; the quartic at `i` reads a, b and c at i, i + 1 and i + 2.
@@ -86,6 +79,12 @@ fn build() -> Result<FactoredPolynomial> {
             FactorStep::new(Product(6, 9), [AddPlaintext((0, 15))]),
         ],
     )
+}
+
+/// [`cost`] of [`program`] in closed form, for the queries of a plan. A quartic spends the more of `a_j·t` and `q = t²`,
+/// and two products follow it.
+pub(crate) fn program_cost(log_delta: usize, coeff_log_delta: usize) -> (usize, usize) {
+    (4 * log_delta + log_delta.max(coeff_log_delta), 5)
 }
 
 /// The program of one input on a scalar, its constants read from `table`.
@@ -159,39 +158,46 @@ mod tests {
     use super::*;
     use crate::{CoeffsMeta, SlotLayout, layouts::EvalModPlan, shaping::ShapingUnit};
 
-    /// The base and its three doublings decode every message of every wrap within `2^-22` of it.
+    /// The base and its three doublings return the sine of the message on every wrap, within `2^-23` up to magnitude 1
+    /// and in proportion up to 4, where the message itself is over ten times further from its sine.
     #[test]
-    fn decodes_every_wrap() -> Result<()> {
-        let (program, table) = (program(), constants());
+    fn evaluates_the_sine_on_every_wrap() -> Result<()> {
+        let (program, table) = (program()?, constants());
         let ratio = 8192.0;
         let s = std::f64::consts::TAU.recip().powf(0.125);
         let unit = (1u64 << COEFF_LOG_DELTA) as f64;
         let mut worst = 0.0f64;
         for wrap in -16..=16 {
-            for i in -64..=64 {
+            for i in -256..=256 {
                 let m = f64::from(i) / 64.0;
                 let x = GAIN * (f64::from(wrap) + m / ratio) / 16.0 - GAIN / 64.0;
-                let mut y = evaluate(program, &table, x);
+                let mut y = evaluate(&program, &table, x);
                 for j in 0..3 {
                     y = 2.0 * y * y - (s.powi(2 << j) * unit).round() / unit;
                 }
-                worst = worst.max((y * ratio - m).abs());
+                let sine = (std::f64::consts::TAU * m / ratio).sin() / std::f64::consts::TAU;
+                worst = worst.max((y - sine).abs() * ratio / m.abs().max(1.0));
             }
         }
-        assert!(worst < 2f64.powi(-22), "worst error {worst:e}");
+        assert!(worst < 2f64.powi(-23), "worst error {worst:e}");
         Ok(())
     }
 
     #[test]
-    fn six_products_at_depth_five() {
-        let program = program();
+    fn six_products_at_depth_five() -> Result<()> {
+        let program = program()?;
         let products = program
             .steps()
             .iter()
             .filter(|s| matches!(s.factor, Factor::Square(_) | Factor::Product(..)))
             .count();
         assert_eq!(products, PRODUCTS);
-        assert_eq!(cost(program, 58, COEFF_LOG_DELTA), (5 * 58, 5));
+        // The products by constants are the longer path below the scale of the constants.
+        for (log_delta, spent) in [(10, 84), (COEFF_LOG_DELTA, 220), (58, 290)] {
+            assert_eq!(cost(&program, log_delta, COEFF_LOG_DELTA), (spent, 5));
+            assert_eq!(program_cost(log_delta, COEFF_LOG_DELTA), (spent, 5));
+        }
+        Ok(())
     }
 
     /// A plan takes the parameters of the fit and any evaluation scale, and is refused with any other parameter.
