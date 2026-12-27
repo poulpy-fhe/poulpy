@@ -3,27 +3,17 @@
 use cubecl::prelude::*;
 
 use super::Column;
-use crate::runtime::{Binding, GpuRuntime, Label, launch};
+use crate::runtime::{Binding, GpuRuntime, Label, Word, launch};
 
 /// High 64 bits of the signed product `x * y`.
 #[cube]
-fn mul_hi_signed(x: u64, y: u64) -> u64 {
-    let mask = 0xFFFF_FFFFu64;
-    let x0 = x & mask;
-    let x1 = x >> 32u64;
-    let y0 = y & mask;
-    let y1 = y >> 32u64;
-    let p00 = x0 * y0;
-    let p01 = x0 * y1;
-    let p10 = x1 * y0;
-    let p11 = x1 * y1;
-    let middle = (p00 >> 32u64) + (p01 & mask) + (p10 & mask);
-    let mut hi = p11 + (p01 >> 32u64) + (p10 >> 32u64) + (middle >> 32u64);
+fn mul_hi_signed<W: Word>(x: W, y: W) -> W {
+    let mut hi = W::times_high(x, y);
     // Signed correction of the unsigned product.
-    if (x >> 63u64) != 0u64 {
+    if W::high(x) >> 31u32 != 0u32 {
         hi -= y;
     }
-    if (y >> 63u64) != 0u64 {
+    if W::high(y) >> 31u32 != 0u32 {
         hi -= x;
     }
     hi
@@ -51,7 +41,7 @@ fn scalar_product_kernel(
         let y = b[(b_base + i) as usize];
         let index = res_base + limb * res_stride + 2u32 * i;
         res[index as usize] = x * y;
-        res[(index + 1u32) as usize] = mul_hi_signed(x, y);
+        res[(index + 1u32) as usize] = mul_hi_signed::<u64>(x, y);
     }
 }
 
@@ -112,7 +102,7 @@ fn col_weighted_sum_kernel(
                 let w = weights[(weights_base + c) as usize];
                 let p_lo = x * w;
                 let sum = lo + p_lo;
-                hi += mul_hi_signed(x, w);
+                hi += mul_hi_signed::<u64>(x, w);
                 if sum < lo {
                     hi += 1u64;
                 }
@@ -256,7 +246,7 @@ fn by_const_kernel(
             let x = a[(a_base + (top - v) * a_stride + i) as usize];
             let y = b[(b_base + v * b_stride) as usize];
             let sum = lo + x * y;
-            hi += mul_hi_signed(x, y);
+            hi += mul_hi_signed::<u64>(x, y);
             if sum < lo {
                 hi += 1u64;
             }
@@ -281,9 +271,9 @@ fn by_const_kernel(
 /// sums [`normalize_products`](super::normalize_products) normalizes.
 #[cube]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn const_product(
-    a: &[u64],
-    b: &[u64],
+pub(crate) fn const_product<W: Word>(
+    a: &[W],
+    b: &[W],
     i: u32,
     top: u32,
     a_base: u32,
@@ -292,18 +282,18 @@ pub(crate) fn const_product(
     b_base: u32,
     b_stride: u32,
     b_size: u32,
-) -> (u64, u64) {
+) -> (W, W) {
     let first = top + 1u32 - min(top + 1u32, a_size);
     let end = min(top + 1u32, b_size);
-    let mut lo = 0u64;
-    let mut hi = 0u64;
+    let mut lo = W::of(0u32);
+    let mut hi = W::of(0u32);
     for v in first..end {
         let x = a[(a_base + (top - v) * a_stride + i) as usize];
         let y = b[(b_base + v * b_stride) as usize];
-        let sum = lo + x * y;
-        hi += mul_hi_signed(x, y);
+        let sum = lo + W::times(x, y);
+        hi += mul_hi_signed::<W>(x, y);
         if sum < lo {
-            hi += 1u64;
+            hi += W::of(1u32);
         }
         lo = sum;
     }
@@ -316,9 +306,9 @@ pub(crate) fn const_product(
 /// rotated by half its degree, coefficient `i ^ (n / 2)`, negated where the rotation wraps.
 #[cube]
 #[allow(clippy::too_many_arguments, clippy::collapsible_if)]
-pub(crate) fn const_term(
-    a: &[u64],
-    b: &[u64],
+pub(crate) fn const_term<W: Word>(
+    a: &[W],
+    b: &[W],
     i: u32,
     n: u32,
     top: u32,
@@ -331,7 +321,7 @@ pub(crate) fn const_term(
     rotation: u32,
     #[comptime] b_n: u32,
     #[comptime] rotated: bool,
-) -> (u64, u64) {
+) -> (W, W) {
     // Coefficient `i` of `X^rotation * p` is that of `p` at `i - rotation` modulo `2n`, negated from `n` on.
     let mut at = i;
     let mut wrapped = 0u32;
@@ -340,12 +330,12 @@ pub(crate) fn const_term(
         wrapped = place & n;
         at = place & (n - 1u32);
     }
-    let product = const_product(a, b, at, top, a_base, a_stride, a_size, b_base, b_stride, b_size);
+    let product = const_product::<W>(a, b, at, top, a_base, a_stride, a_size, b_base, b_stride, b_size);
     let mut lo = product.0;
     let mut hi = product.1;
     if comptime!(b_n == 2) {
         let half = n >> 1u32;
-        let second = const_product(
+        let second = const_product::<W>(
             a,
             b,
             at ^ half,
@@ -361,25 +351,25 @@ pub(crate) fn const_term(
             let difference = lo - second.0;
             hi -= second.1;
             if lo < second.0 {
-                hi -= 1u64;
+                hi -= W::of(1u32);
             }
             lo = difference;
         } else {
             let sum = lo + second.0;
             hi += second.1;
             if sum < lo {
-                hi += 1u64;
+                hi += W::of(1u32);
             }
             lo = sum;
         }
     }
     if comptime!(rotated) {
         if wrapped != 0u32 {
-            hi = 0u64 - hi;
-            if lo != 0u64 {
-                hi -= 1u64;
+            hi = W::of(0u32) - hi;
+            if lo != W::of(0u32) {
+                hi -= W::of(1u32);
             }
-            lo = 0u64 - lo;
+            lo = W::of(0u32) - lo;
         }
     }
     (lo, hi)

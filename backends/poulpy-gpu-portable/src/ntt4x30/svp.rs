@@ -11,11 +11,11 @@ use super::{
     DftColumn,
     primes::{Consts, mul_mod_canonical, sel4},
 };
-use crate::runtime::{GpuRuntime, Label, launch};
+use crate::runtime::{GpuRuntime, Label, Word, launch_words};
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn scale_kernel(
+fn scale_kernel<W: Word>(
     res: &mut [u32],
     ppol: &[u32],
     b: &[u32],
@@ -37,7 +37,7 @@ fn scale_kernel(
         let plane = word >> (log_block - 2u32);
         let mut x = 0u32;
         if limb < b_size {
-            x = mul_mod_canonical(
+            x = mul_mod_canonical::<W>(
                 b[(b_base + limb * b_stride + word) as usize],
                 ppol[(ppol_base + word) as usize],
                 sel4(plane, c.q),
@@ -60,8 +60,8 @@ pub(crate) fn scale<RT: GpuRuntime>(res: &DftColumn, ppol: &DftColumn, b: &DftCo
         return;
     }
     let units = 4 * res.n * res.size;
-    launch!(
-        RT, Label::SvpScale, units * 4 + 4 * res.n * res.size.min(b.size) * 8, scale_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::SvpScale, units * 4 + 4 * res.n * res.size.min(b.size) * 8, scale_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
             res.binding => u32,
             ppol.binding => u32,

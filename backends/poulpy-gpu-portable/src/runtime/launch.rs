@@ -684,6 +684,21 @@ macro_rules! launch {
 }
 pub(crate) use launch;
 
+/// [`launch!`] of a kernel generic over the [`Word`](crate::runtime::Word) `$word` names in the
+/// launch: `u64` on a device with 64-bit integers, `Pair` otherwise.
+macro_rules! launch_words {
+    ($rt:ty, $word:ident, $($launch:tt)*) => {
+        if <$rt as $crate::runtime::RuntimeDevice>::native_words() {
+            type $word = u64;
+            $crate::runtime::launch!($rt, $($launch)*)
+        } else {
+            type $word = $crate::runtime::Pair;
+            $crate::runtime::launch!($rt, $($launch)*)
+        }
+    };
+}
+pub(crate) use launch_words;
+
 // The test needs a device handle to build bindings from.
 #[cfg(all(
     test,

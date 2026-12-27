@@ -850,7 +850,7 @@ impl Walk {
     /// columns, which is not that count.
     fn assert_fits<RT: GpuRuntime>(&self, mt: u32) {
         assert!(
-            (self.steps * self.sources) << mt <= 1 << RT::NTT.log_shared_lanes,
+            (self.steps * self.sources) << mt <= 1 << RT::ntt().log_shared_lanes,
             "fused product: the inverse passes take more workgroup memory than the runtime has"
         );
     }

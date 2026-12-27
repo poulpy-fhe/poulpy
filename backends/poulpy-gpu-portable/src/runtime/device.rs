@@ -50,6 +50,8 @@ pub struct NttGeometry {
     pub log_strided_tiles: u32,
     /// log2 of the most lanes, 32-bit words, a workgroup holds in shared memory.
     pub log_shared_lanes: u32,
+    /// log2 of the most threads a workgroup has.
+    pub log_max_threads: u32,
 }
 
 impl NttGeometry {
@@ -69,6 +71,7 @@ impl NttGeometry {
         log_tiles: 3,
         log_strided_tiles: 3,
         log_shared_lanes: 12,
+        log_max_threads: 10,
     };
 
     /// [`Self::GPU`] with 16 tiles at least on strided columns.
@@ -113,11 +116,23 @@ pub trait RuntimeDevice: Send + Sync + 'static {
     /// Threads per workgroup of the kernels whose threads are independent.
     const GROUP: u32;
 
-    /// The launches and workgroups of the transform.
+    /// The launches and workgroups of the transform, on a device that allows them.
     const NTT: NttGeometry;
 
     /// The client of this runtime's device, created on first use.
     fn client() -> &'static Client;
+
+    /// Whether the kernels of this runtime's device have 64-bit integers.
+    fn native_words() -> bool;
+
+    /// [`Self::NTT`] within the threads this runtime's device allows in a workgroup.
+    fn ntt() -> NttGeometry {
+        let allowed = Self::client().properties().hardware.max_units_per_cube.ilog2();
+        NttGeometry {
+            log_max_threads: Self::NTT.log_max_threads.min(allowed),
+            ..Self::NTT
+        }
+    }
 }
 
 /// Runs `task` with the client's stream as the current one of the thread,
@@ -152,11 +167,81 @@ pub(crate) fn on_stream<T>(task: impl FnOnce() -> T) -> T {
     feature = "enable-vulkan",
     feature = "enable-wgpu"
 ))]
+fn has_native_words(client: &Client) -> bool {
+    use cubecl::ir::{ElemType, UIntKind};
+    client.properties().supports_type(ElemType::UInt(UIntKind::U64))
+}
+
+/// Whether the tests run on [`browser_device`]: with `POULPY_TEST_BROWSER` set.
+#[cfg(all(
+    test,
+    feature = "enable-wgpu",
+    not(any(feature = "enable-metal", feature = "enable-vulkan"))
+))]
+fn tests_browser() -> bool {
+    std::env::var_os("POULPY_TEST_BROWSER").is_some()
+}
+
+/// An adapter with the features a browser can report, so no 64-bit integers, and the limits it grants by default,
+/// and its device.
+#[cfg(all(
+    test,
+    feature = "enable-wgpu",
+    not(any(feature = "enable-metal", feature = "enable-vulkan"))
+))]
+fn browser_device() -> Device {
+    use cubecl::wgpu::{RuntimeOptions, WgpuSetup, init_device, wgpu};
+    use wgpu::hal::Instance as _;
+    #[cfg(target_vendor = "apple")]
+    type Api = wgpu::hal::api::Metal;
+    #[cfg(not(target_vendor = "apple"))]
+    type Api = wgpu::hal::api::Vulkan;
+    let instance = wgpu::Instance::default();
+    // SAFETY: the adapter comes from this instance and is handed to it once.
+    let adapter = unsafe {
+        let hal = instance.as_hal::<Api>().expect("no wgpu instance");
+        let mut exposed = hal.enumerate_adapters(None).into_iter().next().expect("no wgpu adapter");
+        exposed.features &= wgpu::Features::all_webgpu_mask();
+        exposed.capabilities.limits = wgpu::Limits::default();
+        instance.create_adapter_from_hal::<Api>(exposed)
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: adapter.features(),
+        required_limits: wgpu::Limits::default(),
+        ..Default::default()
+    }))
+    .expect("no wgpu device");
+    let backend = adapter.get_info().backend;
+    Device::Wgpu(init_device(
+        WgpuSetup {
+            instance,
+            adapter,
+            device,
+            queue,
+            backend,
+        },
+        RuntimeOptions::default(),
+    ))
+}
+
+#[cfg(any(
+    feature = "enable-cuda",
+    feature = "enable-hip",
+    feature = "enable-metal",
+    feature = "enable-vulkan",
+    feature = "enable-wgpu"
+))]
 fn device_client(name: &str, index: usize, accept: impl Fn(RuntimeId) -> bool) -> Client {
     let devices: Vec<Device> = Device::enumerate_all()
         .into_iter()
         .filter(|device| accept(device.runtime()))
         .collect();
+    #[cfg(all(
+        test,
+        feature = "enable-wgpu",
+        not(any(feature = "enable-metal", feature = "enable-vulkan"))
+    ))]
+    let devices = if tests_browser() { vec![browser_device()] } else { devices };
     let device = devices
         .get(index)
         .unwrap_or_else(|| panic!("no {name} device at index {index} ({} found)", devices.len()));
@@ -202,6 +287,11 @@ macro_rules! gpu_runtime {
             fn client() -> &'static Client {
                 let (index, client) = Self::state();
                 client.get_or_init(|| device_client($name, *index.get_or_init(|| 0), $accept))
+            }
+
+            fn native_words() -> bool {
+                static NATIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *NATIVE.get_or_init(|| has_native_words(Self::client()))
             }
         }
 

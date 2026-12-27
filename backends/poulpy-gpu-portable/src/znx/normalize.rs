@@ -28,7 +28,7 @@ use super::{Column, Columns, products::const_term};
 use crate::{
     module::GpuHandle,
     ntt4x30::{Consts, DftColumn, RingTables, crt_at, crt_pair_at},
-    runtime::{Binding, GpuRuntime, Label, launch, read_at, write_at},
+    runtime::{Binding, GpuRuntime, Label, Word, launch_words, read_at, write_at},
 };
 
 /// A degree-one column leaves a single thread reading the entire source. Limit its serial
@@ -41,18 +41,18 @@ const STATE_WORDS: usize = 4 + 2 * 8;
 /// `(lo, hi) >> a_base2k` for the 128-bit two's complement value `(lo, hi)`,
 /// with `ab = a_base2k` and `ab_up = 64 - a_base2k`.
 #[cube]
-pub(crate) fn shift_right(lo: u64, hi: u64, ab: u64, ab_up: u64) -> (u64, u64) {
-    let sign = 0u64 - (hi >> 63u64);
-    ((lo >> ab) | (hi << ab_up), (hi >> ab) | (sign << ab_up))
+pub(crate) fn shift_right<W: Word>(lo: W, hi: W, ab: u32, ab_up: u32) -> (W, W) {
+    let sign = W::of(0u32) - W::right(hi, 63u32);
+    (W::right(lo, ab) | W::left(hi, ab_up), W::right(hi, ab) | W::left(sign, ab_up))
 }
 
 /// `(lo, hi) + y` for the `i64` `y`.
 #[cube]
-pub(crate) fn add_word(lo: u64, hi: u64, y: u64) -> (u64, u64) {
+pub(crate) fn add_word<W: Word>(lo: W, hi: W, y: W) -> (W, W) {
     let sum = lo + y;
-    let mut high = hi + (0u64 - (y >> 63u64));
+    let mut high = hi + (W::of(0u32) - W::right(y, 63u32));
     if sum < lo {
-        high += 1u64;
+        high += W::of(1u32);
     }
     (sum, high)
 }
@@ -63,50 +63,40 @@ pub(crate) fn add_word(lo: u64, hi: u64, y: u64) -> (u64, u64) {
 /// and the pending bits `low mod 2^a_base2k`.
 #[cube]
 #[allow(clippy::too_many_arguments)]
-fn absorb(
-    x_lo: u64,
-    x_hi: u64,
-    carry_lo: u64,
-    shifted_lo: u64,
-    shifted_hi: u64,
-    ab: u64,
-    ab_up: u64,
-    mask: u64,
-) -> (u64, u64, u64) {
+fn absorb<W: Word>(x_lo: W, x_hi: W, carry_lo: W, shifted_lo: W, shifted_hi: W, ab: u32, ab_up: u32, mask: W) -> (W, W, W) {
     let low = (x_lo & mask) + (carry_lo & mask);
-    let (xs_lo, xs_hi) = shift_right(x_lo, x_hi, ab, ab_up);
+    let (xs_lo, xs_hi) = shift_right::<W>(x_lo, x_hi, ab, ab_up);
     let sum_lo = xs_lo + shifted_lo;
     let mut sum_hi = xs_hi + shifted_hi;
     if sum_lo < xs_lo {
-        sum_hi += 1u64;
+        sum_hi += W::of(1u32);
     }
-    let next_lo = sum_lo + (low >> ab);
+    let next_lo = sum_lo + W::right(low, ab);
     let mut next_hi = sum_hi;
     if next_lo < sum_lo {
-        next_hi += 1u64;
+        next_hi += W::of(1u32);
     }
     (next_lo, next_hi, low & mask)
 }
 
 /// Whether the 128-bit two's complement value `(lo, hi)` is 0 or -1.
 #[cube]
-fn sign_only(lo: u64, hi: u64) -> bool {
-    let ones = 0xFFFF_FFFF_FFFF_FFFFu64;
-    (lo == 0u64 && hi == 0u64) || (lo == ones && hi == ones)
+fn sign_only<W: Word>(lo: W, hi: W) -> bool {
+    let ones = W::join(u32::MAX, u32::MAX);
+    (lo == W::of(0u32) && hi == W::of(0u32)) || (lo == ones && hi == ones)
 }
 
 /// The digit of field `field >= 2` and the carry into the next: its bits
 /// `result` above `zeroes` zero bits plus `rounding`, the carry of the previous
 /// field or, into the first digit, the rounding bit, rounding ties to even.
 #[cube]
-fn emit(result: u64, rounding: u64, sticky: u64, field: u64, width: u32, zeroes: u32, precision_padding: u32) -> (u64, u64) {
-    let w = width as u64;
-    let mut value = result << (zeroes as u64);
-    if field == 2u64 {
+fn emit<W: Word>(result: W, rounding: W, sticky: W, field: u32, width: u32, zeroes: u32, precision_padding: u32) -> (W, W) {
+    let mut value = W::left(result, zeroes);
+    if field == 2u32 {
         // Ties to even: up past a half, and at a half onto an odd digit.
-        let odd = value & 1u64;
-        let mut up = 0u64;
-        if sticky != 0u64 || odd != 0u64 {
+        let odd = value & W::of(1u32);
+        let mut up = W::of(0u32);
+        if sticky != W::of(0u32) || odd != W::of(0u32) {
             up = rounding;
         }
         value += up;
@@ -114,10 +104,10 @@ fn emit(result: u64, rounding: u64, sticky: u64, field: u64, width: u32, zeroes:
         value += rounding;
     }
     // `1 << (w - 1)`, whose plain form overflows when the compiler folds it at a transient zero width.
-    let carry = (value + ((1u64 << w) >> 1u64)) >> w;
-    let mut digit = value - (carry << w);
-    if field == 2u64 && precision_padding != 0u32 {
-        digit <<= precision_padding as u64;
+    let carry = W::right(value + W::right(W::left(W::of(1u32), width), 1u32), width);
+    let mut digit = value - W::left(carry, width);
+    if field == 2u32 && precision_padding != 0u32 {
+        digit = W::left(digit, precision_padding);
     }
     (digit, carry)
 }
@@ -125,10 +115,10 @@ fn emit(result: u64, rounding: u64, sticky: u64, field: u64, width: u32, zeroes:
 /// Whether the rounding of the first digit goes up: `rounding`, the rounding bit, past a half, and at a half
 /// onto an odd digit, whose bits are `result` above `zeroes` zero bits.
 #[cube]
-fn round_up(result: u64, rounding: u64, sticky: u64, zeroes: u32) -> u64 {
-    let odd = (result << (zeroes as u64)) & 1u64;
-    let mut up = 0u64;
-    if sticky != 0u64 || odd != 0u64 {
+fn round_up<W: Word>(result: W, rounding: W, sticky: W, zeroes: u32) -> W {
+    let odd = W::left(result, zeroes) & W::of(1u32);
+    let mut up = W::of(0u32);
+    if sticky != W::of(0u32) || odd != W::of(0u32) {
         up = rounding;
     }
     up
@@ -137,9 +127,9 @@ fn round_up(result: u64, rounding: u64, sticky: u64, zeroes: u32) -> u64 {
 /// The limb of a remainder of bits `value`, at most `2^ab`, centered, and the carry into the next, with
 /// `half = 2^(ab - 1)`.
 #[cube]
-pub(crate) fn center(value: u64, ab: u64, half: u64) -> (u64, u64) {
-    let carry = (value + half) >> ab;
-    (value - (carry << ab), carry)
+pub(crate) fn center<W: Word>(value: W, ab: u32, half: W) -> (W, W) {
+    let carry = W::right(value + half, ab);
+    (value - W::left(carry, ab), carry)
 }
 
 #[cube(launch_unchecked)]
@@ -148,31 +138,31 @@ pub(crate) fn center(value: u64, ab: u64, half: u64) -> (u64, u64) {
     clippy::collapsible_if,
     reason = "CubeCL removes the state reads at compile time before testing the launch index"
 )]
-fn normalize_kernel(
-    res: &mut [u64],
+fn normalize_kernel<W: Word>(
+    res: &mut [W],
     // The source limbs, or the addend of a source held in `dft`.
-    a: &[u64],
+    a: &[W],
     dft: &[u32],
     basis: &[u32],
     // The operands of a source that is a sum of constant products.
-    ta0: &[u64],
-    ta1: &[u64],
-    ta2: &[u64],
-    ta3: &[u64],
-    tb0: &[u64],
-    tb1: &[u64],
-    tb2: &[u64],
-    tb3: &[u64],
+    ta0: &[W],
+    ta1: &[W],
+    ta2: &[W],
+    ta3: &[W],
+    tb0: &[W],
+    tb1: &[W],
+    tb2: &[W],
+    tb3: &[W],
     // What a launch hands over beside its output: the limbs of the quotient and of the remainder of its
     // rounding, or, in `quotient`, the wide words of the sum it rounds.
-    quotient: &mut [u64],
-    remainder: &mut [u64],
-    state: &mut [u64],
-    pass: u64,
-    passes: u64,
-    field_start: u64,
-    field_end: u64,
-    tail_start: u64,
+    quotient: &mut [W],
+    remainder: &mut [W],
+    state: &mut [W],
+    pass: u32,
+    passes: u32,
+    field_start: u32,
+    field_end: u32,
+    tail_start: u32,
     tail_size: u32,
     n: u32,
     // `n`, or `n / 2 + 1` reading residues over the conjugate-invariant ring.
@@ -204,8 +194,9 @@ fn normalize_kernel(
     precision_padding: u32,
     // Bits of `a` below the output precision, and zero bits to insert
     // below `a`: one of the two is zero.
-    drop: u64,
-    insert: u64,
+    drop: u32,
+    insert_low: u32,
+    insert_high: u32,
     dft_base: u32,
     dft_stride: u32,
     dft_size: u32,
@@ -251,7 +242,7 @@ fn normalize_kernel(
     r_stride: u32,
     r_size: u32,
     // The limbs of the remainder below its first, least significant first.
-    rem_stream: u64,
+    rem_stream: u32,
     // Whether the remainder has a limb, the bits its first limb takes below the precision, and the zero bits
     // below the source in its last limb.
     rem_top: u32,
@@ -306,10 +297,10 @@ fn normalize_kernel(
         // Every value is two's complement in unsigned registers, with the
         // arithmetic shifts and sign extensions written out: the runtimes do
         // not agree on signed 64-bit shifts.
-        let ab = a_base2k as u64;
-        let ab_up = 64u64 - ab;
-        let mask = (1u64 << ab) - 1u64;
-        let ones = 0xFFFF_FFFF_FFFF_FFFFu64;
+        let ab = a_base2k;
+        let ab_up = 64u32 - ab;
+        let mask = W::left(W::of(1u32), ab) - W::of(1u32);
+        let ones = W::join(u32::MAX, u32::MAX);
 
         // Bit stream over the limbs of `a`, least significant first. The
         // carry between limbs is a 128-bit two's complement value.
@@ -322,20 +313,20 @@ fn normalize_kernel(
         if comptime!(carry) {
             stop = a_first;
         }
-        let mut carry_lo = 0u64;
-        let mut carry_hi = 0u64;
-        let mut pending = 0u64;
-        let mut carry_lo_j = 0u64;
-        let mut carry_hi_j = 0u64;
-        let mut pending_j = 0u64;
+        let mut carry_lo = W::of(0u32);
+        let mut carry_hi = W::of(0u32);
+        let mut pending = W::of(0u32);
+        let mut carry_lo_j = W::of(0u32);
+        let mut carry_hi_j = W::of(0u32);
+        let mut pending_j = W::of(0u32);
         let mut available = 0u32;
 
-        let mut rounding = 0u64;
-        let mut rounding_j = 0u64;
+        let mut rounding = W::of(0u32);
+        let mut rounding_j = W::of(0u32);
         // Any one among the bits below the rounding bit.
-        let mut sticky = 0u64;
-        let mut sticky_j = 0u64;
-        let mut padding = insert;
+        let mut sticky = W::of(0u32);
+        let mut sticky_j = W::of(0u32);
+        let mut padding = W::join(insert_low, insert_high);
 
         // Field 0 discards `drop - 1` bits, field 1 reads the rounding bit, and
         // each later field reads one output digit, least significant first.
@@ -344,28 +335,28 @@ fn normalize_kernel(
         // the limbs of the remainder instead, one field each from the least
         // significant, the first limb last, and the digits of the quotient after
         // those of the output.
-        let mut lead = 2u64;
+        let mut lead = 2u32;
         if comptime!(carry) {
-            lead = rem_stream + rem_top as u64;
+            lead = rem_stream + rem_top;
         }
         // `2^(a_base2k - 1)`, which centers a limb of the remainder.
-        let half = (1u64 << ab) >> 1u64;
+        let half = W::right(W::left(W::of(1u32), ab), 1u32);
         let mut rem_zeroes = rem_pad;
         // The bits of the limb of the remainder under the one in hand, the carry into the one in hand, and its
         // first limb before the rounding is taken off it.
-        let mut below = 0u64;
-        let mut below_j = 0u64;
-        let mut rem_carry = 0u64;
-        let mut rem_carry_j = 0u64;
-        let mut top = 0u64;
-        let mut top_j = 0u64;
+        let mut below = W::of(0u32);
+        let mut below_j = W::of(0u32);
+        let mut rem_carry = W::of(0u32);
+        let mut rem_carry_j = W::of(0u32);
+        let mut top = W::of(0u32);
+        let mut top_j = W::of(0u32);
         let at = unit as usize * STATE_WORDS;
         if comptime!(split) {
-            if pass != 0u64 {
-                left = state[at] as u32;
-                available = state[at + 1] as u32;
+            if pass != 0u32 {
+                left = W::low(state[at]);
+                available = W::low(state[at + 1]);
                 padding = state[at + 2];
-                rem_zeroes = state[at + 3] as u32;
+                rem_zeroes = W::low(state[at + 3]);
                 carry_lo = state[at + 4];
                 carry_hi = state[at + 5];
                 pending = state[at + 6];
@@ -387,12 +378,12 @@ fn normalize_kernel(
             }
         }
         for field in field_start..field_end {
-            let mut count = 0u64;
+            let mut count = 0u32;
             let mut width = 0u32;
             let mut zeroes = 0u32;
             // The place of the field in the plain walk: 0 and 1 before the digits, 2 for the first digit.
             let mut place = field;
-            let mut discard = field == 0u64;
+            let mut discard = field == 0u32;
             // The field reads a limb of the remainder.
             let mut limb_below = false;
             if comptime!(carry) {
@@ -405,54 +396,57 @@ fn normalize_kernel(
                     }
                     zeroes = min(rem_zeroes, width);
                     rem_zeroes -= zeroes;
-                    count = (width - zeroes) as u64;
+                    count = width - zeroes;
                 } else {
-                    place = field - lead + 2u64;
+                    place = field - lead + 2u32;
                 }
             }
             if !limb_below {
-                if place == 0u64 {
-                    if drop > 1u64 {
-                        count = drop - 1u64;
+                if place == 0u32 {
+                    if drop > 1u32 {
+                        count = drop - 1u32;
                     }
-                } else if place == 1u64 {
-                    if drop > 0u64 {
-                        count = 1u64;
+                } else if place == 1u32 {
+                    if drop > 0u32 {
+                        count = 1u32;
                     }
                 } else {
                     width = res_base2k;
-                    if place == 2u64 && precision_padding != 0u32 {
+                    if place == 2u32 && precision_padding != 0u32 {
                         width = res_base2k - precision_padding;
                     }
-                    if padding > 0u64 {
-                        zeroes = min(padding, width as u64) as u32;
-                        padding -= zeroes as u64;
+                    if padding != W::of(0u32) {
+                        zeroes = width;
+                        if W::high(padding) == 0u32 {
+                            zeroes = min(W::low(padding), width);
+                        }
+                        padding -= W::of(zeroes);
                     }
-                    count = (width - zeroes) as u64;
+                    count = width - zeroes;
                 }
             }
 
-            let mut result = 0u64;
-            let mut result_j = 0u64;
+            let mut result = W::of(0u32);
+            let mut result_j = W::of(0u32);
             let mut written = 0u32;
-            while count != 0u64 {
+            while count != 0u32 {
                 if available == 0u32 {
                     // `carry >> a_base2k`, shared by both refills.
-                    let shifted = shift_right(carry_lo, carry_hi, ab, ab_up);
-                    let shifted_j = shift_right(carry_lo_j, carry_hi_j, ab, ab_up);
+                    let shifted = shift_right::<W>(carry_lo, carry_hi, ab, ab_up);
+                    let shifted_j = shift_right::<W>(carry_lo_j, carry_hi_j, ab, ab_up);
                     if left != stop {
                         left -= 1u32;
-                        let mut x_lo = 0u64;
-                        let mut x_hi = 0u64;
-                        let mut y_lo = 0u64;
-                        let mut y_hi = 0u64;
+                        let mut x_lo = W::of(0u32);
+                        let mut x_hi = W::of(0u32);
+                        let mut y_lo = W::of(0u32);
+                        let mut y_hi = W::of(0u32);
                         if comptime!(products > 0) {
                             #[unroll]
                             for term in 0..products {
-                                let mut p_lo = 0u64;
-                                let mut p_hi = 0u64;
+                                let mut p_lo = W::of(0u32);
+                                let mut p_hi = W::of(0u32);
                                 if comptime!(term == 0) {
-                                    let product = const_term(
+                                    let product = const_term::<W>(
                                         ta0,
                                         tb0,
                                         i,
@@ -471,7 +465,7 @@ fn normalize_kernel(
                                     p_lo = product.0;
                                     p_hi = product.1;
                                 } else if comptime!(term == 1) {
-                                    let product = const_term(
+                                    let product = const_term::<W>(
                                         ta1,
                                         tb1,
                                         i,
@@ -490,7 +484,7 @@ fn normalize_kernel(
                                     p_lo = product.0;
                                     p_hi = product.1;
                                 } else if comptime!(term == 2) {
-                                    let product = const_term(
+                                    let product = const_term::<W>(
                                         ta2,
                                         tb2,
                                         i,
@@ -509,7 +503,7 @@ fn normalize_kernel(
                                     p_lo = product.0;
                                     p_hi = product.1;
                                 } else {
-                                    let product = const_term(
+                                    let product = const_term::<W>(
                                         ta3,
                                         tb3,
                                         i,
@@ -531,44 +525,44 @@ fn normalize_kernel(
                                 let sum = x_lo + p_lo;
                                 x_hi += p_hi;
                                 if sum < x_lo {
-                                    x_hi += 1u64;
+                                    x_hi += W::of(1u32);
                                 }
                                 x_lo = sum;
                             }
                         } else if residues {
                             let block = dft_base + left * dft_stride;
                             if pair {
-                                let (value, value_j) = crt_pair_at(dft, basis, block, i, n, c);
+                                let (value, value_j) = crt_pair_at::<W>(dft, basis, block, i, n, c);
                                 x_lo = value.0;
                                 x_hi = value.1;
                                 y_lo = value_j.0;
                                 y_hi = value_j.1;
                             } else {
-                                let value = crt_at(dft, block, from, n, c);
+                                let value = crt_at::<W>(dft, block, from, n, c);
                                 x_lo = value.0;
                                 x_hi = value.1;
                             }
                             if comptime!(mapped) {
                                 if left < a_size && col < bodies {
-                                    let sum = add_word(x_lo, x_hi, a[(a_base + left * a_stride + from) as usize]);
+                                    let sum = add_word::<W>(x_lo, x_hi, a[(a_base + left * a_stride + from) as usize]);
                                     x_lo = sum.0;
                                     x_hi = sum.1;
                                 }
                                 if opposite {
-                                    x_hi = 0u64 - x_hi;
-                                    if x_lo != 0u64 {
-                                        x_hi -= 1u64;
+                                    x_hi = W::of(0u32) - x_hi;
+                                    if x_lo != W::of(0u32) {
+                                        x_hi -= W::of(1u32);
                                     }
-                                    x_lo = 0u64 - x_lo;
+                                    x_lo = W::of(0u32) - x_lo;
                                 }
                             }
                             if left < a_size && col < a_cols {
                                 let row = a_base + left * a_stride;
-                                let sum = add_word(x_lo, x_hi, a[(row + i) as usize]);
+                                let sum = add_word::<W>(x_lo, x_hi, a[(row + i) as usize]);
                                 x_lo = sum.0;
                                 x_hi = sum.1;
                                 if pair {
-                                    let sum_j = add_word(y_lo, y_hi, a[(row + j) as usize]);
+                                    let sum_j = add_word::<W>(y_lo, y_hi, a[(row + j) as usize]);
                                     y_lo = sum_j.0;
                                     y_hi = sum_j.1;
                                 }
@@ -589,7 +583,7 @@ fn normalize_kernel(
                             if a_words == 2u32 {
                                 x_hi = a[(index + 1u32) as usize];
                             } else {
-                                x_hi = 0u64 - (x_lo >> 63u64);
+                                x_hi = W::of(0u32) - W::right(x_lo, 63u32);
                             }
                             if comptime!(sum) {
                                 let limb = q_base + left * q_stride;
@@ -597,31 +591,31 @@ fn normalize_kernel(
                                 quotient[(limb + 2u32 * i + 1u32) as usize] = x_hi;
                             }
                         }
-                        let next = absorb(x_lo, x_hi, carry_lo, shifted.0, shifted.1, ab, ab_up, mask);
+                        let next = absorb::<W>(x_lo, x_hi, carry_lo, shifted.0, shifted.1, ab, ab_up, mask);
                         carry_lo = next.0;
                         carry_hi = next.1;
                         pending = next.2;
                         if pair {
-                            let next_j = absorb(y_lo, y_hi, carry_lo_j, shifted_j.0, shifted_j.1, ab, ab_up, mask);
+                            let next_j = absorb::<W>(y_lo, y_hi, carry_lo_j, shifted_j.0, shifted_j.1, ab, ab_up, mask);
                             carry_lo_j = next_j.0;
                             carry_hi_j = next_j.1;
                             pending_j = next_j.2;
                         }
                         available = a_base2k;
                     } else {
-                        let mut settled = discard && sign_only(carry_lo, carry_hi);
+                        let mut settled = discard && sign_only::<W>(carry_lo, carry_hi);
                         if pair {
-                            settled = settled && sign_only(carry_lo_j, carry_hi_j);
+                            settled = settled && sign_only::<W>(carry_lo_j, carry_hi_j);
                         }
                         if settled {
                             // Only the sign extension is left to discard: ones below a negative value.
                             if carry_lo == ones {
-                                sticky = 1u64;
+                                sticky = W::of(1u32);
                             }
                             if pair {
-                                sticky_j = select(carry_lo_j == ones, 1u64, sticky_j);
+                                sticky_j = W::pick(carry_lo_j == ones, W::of(1u32), sticky_j);
                             }
-                            count = 0u64;
+                            count = 0u32;
                         } else {
                             pending = carry_lo & mask;
                             carry_lo = shifted.0;
@@ -635,73 +629,73 @@ fn normalize_kernel(
                         }
                     }
                 }
-                if count != 0u64 {
-                    let take = min(count, available as u64) as u32;
-                    let keep = (1u64 << (take as u64)) - 1u64;
+                if count != 0u32 {
+                    let take = min(count, available);
+                    let keep = W::left(W::of(1u32), take) - W::of(1u32);
                     if discard {
                         sticky |= pending & keep;
                         if pair {
                             sticky_j |= pending_j & keep;
                         }
                     } else {
-                        result |= (pending & keep) << (written as u64);
+                        result |= W::left(pending & keep, written);
                         if pair {
-                            result_j |= (pending_j & keep) << (written as u64);
+                            result_j |= W::left(pending_j & keep, written);
                         }
                         written += take;
                     }
-                    pending >>= take as u64;
+                    pending = W::right(pending, take);
                     if pair {
-                        pending_j >>= take as u64;
+                        pending_j = W::right(pending_j, take);
                     }
                     available -= take;
-                    count -= take as u64;
+                    count -= take;
                 }
             }
 
             if comptime!(carry) {
                 if limb_below {
-                    let raw = result << (zeroes as u64);
-                    let raw_j = result_j << (zeroes as u64);
+                    let raw = W::left(result, zeroes);
+                    let raw_j = W::left(result_j, zeroes);
                     if field < rem_stream {
                         // A limb below the first: its bits and the carry into it, centered.
                         let limb = rem_stream - field;
                         sticky |= below;
                         below = raw;
-                        let (digit, next) = center(raw + rem_carry, ab, half);
+                        let (digit, next) = center::<W>(raw + rem_carry, ab, half);
                         rem_carry = next;
-                        if limb < r_size as u64 {
-                            let row = r_base + limb as u32 * r_stride;
+                        if limb < r_size {
+                            let row = r_base + limb * r_stride;
                             remainder[(row + i) as usize] = digit;
                         }
                         if pair {
                             sticky_j |= below_j;
                             below_j = raw_j;
-                            let (digit_j, next_j) = center(raw_j + rem_carry_j, ab, half);
+                            let (digit_j, next_j) = center::<W>(raw_j + rem_carry_j, ab, half);
                             rem_carry_j = next_j;
-                            if limb < r_size as u64 {
-                                let row = r_base + limb as u32 * r_stride;
+                            if limb < r_size {
+                                let row = r_base + limb * r_stride;
                                 remainder[(row + j) as usize] = digit_j;
                             }
                         }
                     } else {
                         // The first limb: its top bit below the precision is the rounding bit, which is the
                         // top bit of the limb under it when it takes no bit. Its digit waits for the rounding.
-                        let wt = rem_top_bits as u64;
+                        let wt = rem_top_bits;
                         if rem_top_bits != 0u32 {
-                            let low = ((1u64 << wt) >> 1u64) - 1u64;
-                            rounding = (raw << 1u64) >> wt;
+                            let low = W::right(W::left(W::of(1u32), wt), 1u32) - W::of(1u32);
+                            rounding = W::right(W::left(raw, 1u32), wt);
                             sticky |= below | (raw & low);
                             if pair {
-                                rounding_j = (raw_j << 1u64) >> wt;
+                                rounding_j = W::right(W::left(raw_j, 1u32), wt);
                                 sticky_j |= below_j | (raw_j & low);
                             }
                         } else {
-                            rounding = (below << 1u64) >> ab;
-                            sticky |= below & (half - 1u64);
+                            rounding = W::right(W::left(below, 1u32), ab);
+                            sticky |= below & (half - W::of(1u32));
                             if pair {
-                                rounding_j = (below_j << 1u64) >> ab;
-                                sticky_j |= below_j & (half - 1u64);
+                                rounding_j = W::right(W::left(below_j, 1u32), ab);
+                                sticky_j |= below_j & (half - W::of(1u32));
                             }
                         }
                         top = raw + rem_carry;
@@ -710,56 +704,57 @@ fn normalize_kernel(
                         }
                     }
                 } else {
-                    if place == 2u64 && rem_top != 0u32 && r_size != 0u32 {
+                    if place == 2u32 && rem_top != 0u32 && r_size != 0u32 {
                         // The rounding is known: the first limb of the remainder is less it.
-                        let wt = rem_top_bits as u64;
-                        let up = round_up(result, rounding, sticky, zeroes);
-                        remainder[(r_base + i) as usize] = ((top - (up << wt) + half) & mask) - half;
+                        let wt = rem_top_bits;
+                        let up = round_up::<W>(result, rounding, sticky, zeroes);
+                        remainder[(r_base + i) as usize] = ((top - W::left(up, wt) + half) & mask) - half;
                         if pair {
-                            let up_j = round_up(result_j, rounding_j, sticky_j, zeroes);
-                            remainder[(r_base + j) as usize] = ((top_j - (up_j << wt) + half) & mask) - half;
+                            let up_j = round_up::<W>(result_j, rounding_j, sticky_j, zeroes);
+                            remainder[(r_base + j) as usize] = ((top_j - W::left(up_j, wt) + half) & mask) - half;
                         }
                     }
                     // The digits of the output, then those of the quotient above them.
-                    let rank = place - 2u64;
-                    let (digit, carry) = emit(result, rounding, sticky, place, width, zeroes, precision_padding);
+                    let rank = place - 2u32;
+                    let (digit, carry) = emit::<W>(result, rounding, sticky, place, width, zeroes, precision_padding);
                     rounding = carry;
-                    let mut digit_j = 0u64;
+                    let mut digit_j = W::of(0u32);
                     if pair {
-                        let (emitted_j, carry_j) = emit(result_j, rounding_j, sticky_j, place, width, zeroes, precision_padding);
+                        let (emitted_j, carry_j) =
+                            emit::<W>(result_j, rounding_j, sticky_j, place, width, zeroes, precision_padding);
                         digit_j = emitted_j;
                         rounding_j = carry_j;
                     }
-                    if rank < active_size as u64 {
-                        let row = res_base + (active_size - 1u32 - rank as u32) * res_stride;
+                    if rank < active_size {
+                        let row = res_base + (active_size - 1u32 - rank) * res_stride;
                         res[(row + i) as usize] = digit;
                         if pair {
                             res[(row + j) as usize] = digit_j;
                         }
                     } else {
-                        let row = q_base + (q_size - 1u32 - (rank - active_size as u64) as u32) * q_stride;
+                        let row = q_base + (q_size - 1u32 - (rank - active_size)) * q_stride;
                         quotient[(row + i) as usize] = digit;
                         if pair {
                             quotient[(row + j) as usize] = digit_j;
                         }
                     }
                 }
-            } else if field == 1u64 {
+            } else if field == 1u32 {
                 rounding = result;
                 if pair {
                     rounding_j = result_j;
                 }
-            } else if field >= 2u64 {
-                let row = res_base + (active_size + 1u32 - field as u32) * res_stride;
-                let (digit, carry) = emit(result, rounding, sticky, field, width, zeroes, precision_padding);
+            } else if field >= 2u32 {
+                let row = res_base + (active_size + 1u32 - field) * res_stride;
+                let (digit, carry) = emit::<W>(result, rounding, sticky, field, width, zeroes, precision_padding);
                 rounding = carry;
                 let mut stored = digit;
                 if comptime!(permuted) {
-                    stored = select(negate, 0u64 - digit, digit);
+                    stored = W::pick(negate, W::of(0u32) - digit, digit);
                 }
                 res[(row + to) as usize] = stored;
                 if pair {
-                    let (digit_j, carry_j) = emit(result_j, rounding_j, sticky_j, field, width, zeroes, precision_padding);
+                    let (digit_j, carry_j) = emit::<W>(result_j, rounding_j, sticky_j, field, width, zeroes, precision_padding);
                     rounding_j = carry_j;
                     res[(row + j) as usize] = digit_j;
                 }
@@ -770,30 +765,30 @@ fn normalize_kernel(
             let stop = left - min(left, tail_size);
             while left != stop {
                 left -= 1u32;
-                let mut x_lo = 0u64;
-                let mut x_hi = 0u64;
-                let mut y_lo = 0u64;
-                let mut y_hi = 0u64;
+                let mut x_lo = W::of(0u32);
+                let mut x_hi = W::of(0u32);
+                let mut y_lo = W::of(0u32);
+                let mut y_hi = W::of(0u32);
                 if residues {
                     let block = dft_base + left * dft_stride;
                     if pair {
-                        let (value, value_j) = crt_pair_at(dft, basis, block, i, n, c);
+                        let (value, value_j) = crt_pair_at::<W>(dft, basis, block, i, n, c);
                         x_lo = value.0;
                         x_hi = value.1;
                         y_lo = value_j.0;
                         y_hi = value_j.1;
                     } else {
-                        let value = crt_at(dft, block, i, n, c);
+                        let value = crt_at::<W>(dft, block, i, n, c);
                         x_lo = value.0;
                         x_hi = value.1;
                     }
                     if left < a_size {
                         let row = a_base + left * a_stride;
-                        let with = add_word(x_lo, x_hi, a[(row + i) as usize]);
+                        let with = add_word::<W>(x_lo, x_hi, a[(row + i) as usize]);
                         x_lo = with.0;
                         x_hi = with.1;
                         if pair {
-                            let with_j = add_word(y_lo, y_hi, a[(row + j) as usize]);
+                            let with_j = add_word::<W>(y_lo, y_hi, a[(row + j) as usize]);
                             y_lo = with_j.0;
                             y_hi = with_j.1;
                         }
@@ -813,45 +808,45 @@ fn normalize_kernel(
             }
             // A column of more limbs than the source is zero past them.
             if comptime!(!residues) {
-                let first = a_size as u64 + tail_start;
-                for limb in first..min(q_size as u64, first + tail_size as u64) {
-                    let row = q_base + limb as u32 * q_stride;
-                    quotient[(row + 2u32 * i) as usize] = 0u64;
-                    quotient[(row + 2u32 * i + 1u32) as usize] = 0u64;
+                let first = a_size + tail_start;
+                for limb in first..min(q_size, first + tail_size) {
+                    let row = q_base + limb * q_stride;
+                    quotient[(row + 2u32 * i) as usize] = W::of(0u32);
+                    quotient[(row + 2u32 * i + 1u32) as usize] = W::of(0u32);
                 }
             }
         }
         if comptime!(carry) {
             // A remainder of fewer limbs than its column leaves the rest zero.
-            let first = rem_stream + rem_top as u64 + tail_start;
-            for limb in first..min(r_size as u64, first + tail_size as u64) {
-                let row = r_base + limb as u32 * r_stride;
-                remainder[(row + i) as usize] = 0u64;
+            let first = rem_stream + rem_top + tail_start;
+            for limb in first..min(r_size, first + tail_size) {
+                let row = r_base + limb * r_stride;
+                remainder[(row + i) as usize] = W::of(0u32);
                 if pair {
-                    remainder[(row + j) as usize] = 0u64;
+                    remainder[(row + j) as usize] = W::of(0u32);
                 }
             }
         }
 
-        let first = active_size as u64 + tail_start;
-        for limb in first..min(res_size as u64, first + tail_size as u64) {
-            let row = res_base + limb as u32 * res_stride;
-            res[(row + i) as usize] = 0u64;
+        let first = active_size + tail_start;
+        for limb in first..min(res_size, first + tail_size) {
+            let row = res_base + limb * res_stride;
+            res[(row + i) as usize] = W::of(0u32);
             if pair {
-                res[(row + j) as usize] = 0u64;
+                res[(row + j) as usize] = W::of(0u32);
             }
         }
         if comptime!(split) {
-            if pass + 1u64 == passes {
+            if pass + 1u32 == passes {
                 // No scratch wipe by the caller reaches this temporary.
                 for index in 0..STATE_WORDS {
-                    state[at + index] = 0u64;
+                    state[at + index] = W::of(0u32);
                 }
             } else {
-                state[at] = left as u64;
-                state[at + 1] = available as u64;
+                state[at] = W::of(left);
+                state[at + 1] = W::of(available);
                 state[at + 2] = padding;
-                state[at + 3] = rem_zeroes as u64;
+                state[at + 3] = W::of(rem_zeroes);
                 state[at + 4] = carry_lo;
                 state[at + 5] = carry_hi;
                 state[at + 6] = pending;
@@ -1508,32 +1503,35 @@ fn launch<RT: GpuRuntime>(
     tail = tail.max((r_size as u64).saturating_sub(lead));
     let passes = walk + tail.div_ceil(LIMBS_PER_LAUNCH).saturating_sub(1);
     let bytes = res.n * (batch.cols * res.size * 8 + source_bytes + carry_bytes);
+    // The kernel counts passes, fields and limbs in 32 bits.
+    let word = |x: u64| u32::try_from(x).expect("normalization walk beyond the 32-bit range");
+    let _ = word(passes.max(fields).max(active_size as u64 + tail) + 2 * LIMBS_PER_LAUNCH);
     let issue = |state: &Binding, pass: u64, start: u64, end: u64, drop: u64| {
-        launch!(
-            RT, label, if pass == 0 { bytes } else { 2 * threads * STATE_WORDS * size_of::<u64>() }, normalize_kernel, (threads, RT::GROUP, RT::GROUP);
+        launch_words!(
+            RT, W, label, if pass == 0 { bytes } else { 2 * threads * STATE_WORDS * size_of::<u64>() }, normalize_kernel::<W>, (threads, RT::GROUP, RT::GROUP);
             [
-                res.binding => u64,
-                a.binding => u64,
+                res.binding => W,
+                a.binding => W,
                 *dft.map_or(&a.binding, |dft| &dft.binding) => u32,
                 basis => u32,
-                *term(0).map_or(&a.binding, |term| &term.a.first.binding) => u64,
-                *term(1).map_or(&a.binding, |term| &term.a.first.binding) => u64,
-                *term(2).map_or(&a.binding, |term| &term.a.first.binding) => u64,
-                *term(3).map_or(&a.binding, |term| &term.a.first.binding) => u64,
-                *term(0).map_or(&a.binding, |term| &term.b.binding) => u64,
-                *term(1).map_or(&a.binding, |term| &term.b.binding) => u64,
-                *term(2).map_or(&a.binding, |term| &term.b.binding) => u64,
-                *term(3).map_or(&a.binding, |term| &term.b.binding) => u64,
-                quotient.binding => u64,
-                *carry_binding => u64,
-                *state => u64,
+                *term(0).map_or(&a.binding, |term| &term.a.first.binding) => W,
+                *term(1).map_or(&a.binding, |term| &term.a.first.binding) => W,
+                *term(2).map_or(&a.binding, |term| &term.a.first.binding) => W,
+                *term(3).map_or(&a.binding, |term| &term.a.first.binding) => W,
+                *term(0).map_or(&a.binding, |term| &term.b.binding) => W,
+                *term(1).map_or(&a.binding, |term| &term.b.binding) => W,
+                *term(2).map_or(&a.binding, |term| &term.b.binding) => W,
+                *term(3).map_or(&a.binding, |term| &term.b.binding) => W,
+                quotient.binding => W,
+                *carry_binding => W,
+                *state => W,
             ];
             [
-                pass,
-                passes,
-                start,
-                end,
-                (pass + 1).saturating_sub(walk) * LIMBS_PER_LAUNCH,
+                word(pass),
+                word(passes),
+                word(start),
+                word(end),
+                word((pass + 1).saturating_sub(walk) * LIMBS_PER_LAUNCH),
                 if pass + 1 >= walk { LIMBS_PER_LAUNCH as u32 } else { 0u32 },
                 res.n as u32,
                 units as u32,
@@ -1558,8 +1556,10 @@ fn launch<RT: GpuRuntime>(
                 res_base2k as u32,
                 active_size as u32,
                 precision_padding as u32,
-                drop,
-                insert,
+                // The fields of a carry hold every bit: it reads no `drop`.
+                if carry.is_some() { 0 } else { word(drop) },
+                insert as u32,
+                (insert >> 32) as u32,
                 dft.map_or(0, |dft| dft.base),
                 dft.map_or(0, |dft| dft.stride),
                 dft.map_or(0, |dft| dft.size as u32),
@@ -1602,7 +1602,7 @@ fn launch<RT: GpuRuntime>(
                 remainder.base,
                 remainder.stride,
                 r_size as u32,
-                limbs_below.stream,
+                word(limbs_below.stream),
                 limbs_below.top,
                 limbs_below.top_bits,
                 limbs_below.pad,

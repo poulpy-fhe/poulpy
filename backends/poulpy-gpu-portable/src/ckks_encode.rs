@@ -242,10 +242,10 @@ fn write_digits(dst: &mut [u64], at: u32, stride: u32, size: u32, limbs: u32, ba
             let up = u64::cast_from(select(left + 1u32 == size, surplus, 0u32));
             let bits = u64::cast_from(base2k) - up;
             let unit = 1u64 << bits;
-            let (digit, next) = center((low & (unit - 1u64)) + carry, bits, unit >> 1u64);
+            let (digit, next) = center::<u64>((low & (unit - 1u64)) + carry, bits as u32, unit >> 1u64);
             word = digit << up;
             carry = next;
-            let shifted = shift_right(low, high, bits, 64u64 - bits);
+            let shifted = shift_right::<u64>(low, high, bits as u32, 64u32 - bits as u32);
             low = shifted.0;
             high = shifted.1;
         }
@@ -323,7 +323,7 @@ fn shaped_kernel<W: Int>(
             up -= 1u64;
         }
         let by = u64::cast_from(lambda);
-        let (low, high) = shift_right(low - gh, up, by, 64u64 - by);
+        let (low, high) = shift_right::<u64>(low - gh, up, by as u32, 64u32 - by as u32);
         write_digits(dst, dst_base + i, dst_stride, size, limbs, base2k, surplus, low, high);
     }
 }

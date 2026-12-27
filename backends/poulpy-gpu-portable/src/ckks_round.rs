@@ -156,10 +156,10 @@ fn sum_kernel(
             left -= 1u32;
             let mut word = a[(a_at + left * a_stride) as usize];
             if left <= limb {
-                let (digit, next) = center((lo & mask) + carry, ab, half);
+                let (digit, next) = center::<u64>((lo & mask) + carry, ab as u32, half);
                 word -= digit;
                 carry = next;
-                let shifted = shift_right(lo, hi, ab, ab_up);
+                let shifted = shift_right::<u64>(lo, hi, ab as u32, ab_up as u32);
                 lo = shifted.0;
                 hi = shifted.1;
             }

@@ -7,6 +7,8 @@ use cubecl::prelude::*;
 use poulpy_cpu_portable::kernels::ntt4x30::{ntt::modq_pow_portable, primes::Primes30};
 use poulpy_hal::layouts::PrimeSet;
 
+use crate::runtime::Word;
+
 pub(crate) const Q: [u32; 4] = <Primes30 as PrimeSet>::Q;
 
 /// log2 of the order of `Primes30::OMEGA` is `MAX_LOG_N + 1`.
@@ -70,10 +72,15 @@ pub(crate) struct Consts {
     pub(crate) w2: [u32; 2],
     pub(crate) w3: [u32; 3],
     /// `Q = q0 q1 q2 q3` and `(Q + 1) / 2`, the smallest value mapped to a negative one.
-    pub(crate) q_lo: u64,
-    pub(crate) q_hi: u64,
-    pub(crate) half_lo: u64,
-    pub(crate) half_hi: u64,
+    pub(crate) q_lo: [u32; 2],
+    pub(crate) q_hi: [u32; 2],
+    pub(crate) half_lo: [u32; 2],
+    pub(crate) half_hi: [u32; 2],
+}
+
+/// The low and the high half of a 64-bit word.
+fn halves(x: u64) -> [u32; 2] {
+    [x as u32, (x >> 32) as u32]
 }
 
 impl Consts {
@@ -112,10 +119,10 @@ impl Consts {
             w1: q[0],
             w2: [w2 as u32, (w2 >> 32) as u32],
             w3: [w3 as u32, (w3 >> 32) as u32, (w3 >> 64) as u32],
-            q_lo: product as u64,
-            q_hi: (product >> 64) as u64,
-            half_lo: half as u64,
-            half_hi: (half >> 64) as u64,
+            q_lo: halves(product as u64),
+            q_hi: halves((product >> 64) as u64),
+            half_lo: halves(half as u64),
+            half_hi: halves((half >> 64) as u64),
         }
     }
 
@@ -157,14 +164,20 @@ pub(crate) fn fold64(v: u64, r: u32) -> u64 {
 /// estimate is at most two short, so the remainder fits a word.
 #[cube]
 pub(crate) fn barrett60(v: u64, q: u32, mu: u32) -> u32 {
-    let quotient = ((v >> 29u64) * u64::cast_from(mu)) >> 31u64;
-    let r = u32::cast_from(v) - u32::cast_from(quotient) * q;
+    reduce60::<u64>(v, q, mu)
+}
+
+/// [`barrett60`] of a [`Word`].
+#[cube]
+fn reduce60<W: Word>(v: W, q: u32, mu: u32) -> u32 {
+    let quotient = W::right(W::product(W::low(W::right(v, 29u32)), mu), 31u32);
+    let r = W::low(v) - W::low(quotient) * q;
     let r = min(r, r - q);
     min(r, r - q)
 }
 
 /// `x * y mod q` in `[0, q)` for canonical `x` and `y`.
 #[cube]
-pub(crate) fn mul_mod_canonical(x: u32, y: u32, q: u32, mu: u32) -> u32 {
-    barrett60(u64::cast_from(x) * u64::cast_from(y), q, mu)
+pub(crate) fn mul_mod_canonical<W: Word>(x: u32, y: u32, q: u32, mu: u32) -> u32 {
+    reduce60::<W>(W::product(x, y), q, mu)
 }

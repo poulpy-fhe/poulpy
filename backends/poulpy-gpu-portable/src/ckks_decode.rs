@@ -58,7 +58,7 @@ pub(crate) fn integer_of(src: &[u64], at: u32, stride: u32, size: u32, base2k: u
             high = (high << up) | (low >> (64u64 - up));
             low <<= up;
         }
-        let sum = add_word(low, high, word);
+        let sum = add_word::<u64>(low, high, word);
         low = sum.0;
         high = sum.1;
     }

@@ -6,7 +6,7 @@ use cubecl::prelude::*;
 use poulpy_hal::layouts::check_embedded_degree;
 
 use super::Column;
-use crate::runtime::{GpuRuntime, Label, launch};
+use crate::runtime::{GpuRuntime, Label, Word, launch_words};
 
 /// How an operand enters the combination.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,10 +48,10 @@ impl<'a> Term<'a> {
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn lincomb_kernel(
-    res: &mut [u64],
-    a: &[u64],
-    b: &[u64],
+fn lincomb_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
+    b: &[W],
     n: u32,
     limbs: u32,
     res_base: u32,
@@ -80,8 +80,8 @@ fn lincomb_kernel(
         let i = pos - limb * n;
 
         // Each operand as a 128-bit two's complement value.
-        let mut x_lo = 0u64;
-        let mut x_hi = 0u64;
+        let mut x_lo = W::of(0u32);
+        let mut x_hi = W::of(0u32);
         let mut a_index = i;
         if a_gap != 1u32 {
             a_index = i / a_gap;
@@ -92,18 +92,18 @@ fn lincomb_kernel(
             if a_words == 2u32 {
                 x_hi = a[(index + 1u32) as usize];
             } else {
-                x_hi = 0u64 - (x_lo >> 63u64);
+                x_hi = W::of(0u32) - W::right(x_lo, 63u32);
             }
             if a_sign == 2u32 {
-                x_hi = 0u64 - x_hi;
-                if x_lo != 0u64 {
-                    x_hi -= 1u64;
+                x_hi = W::of(0u32) - x_hi;
+                if x_lo != W::of(0u32) {
+                    x_hi -= W::of(1u32);
                 }
-                x_lo = 0u64 - x_lo;
+                x_lo = W::of(0u32) - x_lo;
             }
         }
-        let mut y_lo = 0u64;
-        let mut y_hi = 0u64;
+        let mut y_lo = W::of(0u32);
+        let mut y_hi = W::of(0u32);
         let mut b_index = i;
         if b_gap != 1u32 {
             b_index = i / b_gap;
@@ -114,21 +114,21 @@ fn lincomb_kernel(
             if b_words == 2u32 {
                 y_hi = b[(index + 1u32) as usize];
             } else {
-                y_hi = 0u64 - (y_lo >> 63u64);
+                y_hi = W::of(0u32) - W::right(y_lo, 63u32);
             }
             if b_sign == 2u32 {
-                y_hi = 0u64 - y_hi;
-                if y_lo != 0u64 {
-                    y_hi -= 1u64;
+                y_hi = W::of(0u32) - y_hi;
+                if y_lo != W::of(0u32) {
+                    y_hi -= W::of(1u32);
                 }
-                y_lo = 0u64 - y_lo;
+                y_lo = W::of(0u32) - y_lo;
             }
         }
 
         let lo = x_lo + y_lo;
         let mut hi = x_hi + y_hi;
         if lo < x_lo {
-            hi += 1u64;
+            hi += W::of(1u32);
         }
         let index = res_base + limb * res_stride + i * res_words;
         res[index as usize] = lo;
@@ -192,12 +192,12 @@ fn lincomb_with<RT: GpuRuntime>(res: &Column, limbs: usize, a: Term<'_>, b: Term
             bytes += units * 8 * term.column.words as usize;
         }
     }
-    launch!(
-        RT, label, bytes, lincomb_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, label, bytes, lincomb_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
-            a.column.binding => u64,
-            b.column.binding => u64,
+            res.binding => W,
+            a.column.binding => W,
+            b.column.binding => W,
         ];
         [
             res.n as u32,
