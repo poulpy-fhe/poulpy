@@ -34,6 +34,7 @@ use crate::{
     shaping::ShapingUnit,
     test_suite::{
         CKKSTestParams,
+        eval_mod::compact_cosine_plan,
         helpers::{
             LoggedBootstrappingKeys, TestContextBackend, TestContextModule, TestContextSharedModule, TestScalar,
             assert_ckks_error, assert_invalid_operand, ckks_decrypt_decode, ckks_encrypt_with_prec, ckks_spec, gen_sk_with_raw,
@@ -871,6 +872,57 @@ fn run_case<BE, F, E>(
                 module.ckks_functional_bootstrap(std::slice::from_mut(&mut wide_output), &ct, &ctx, &backend_luts, &keys, s)
             })
             .unwrap();
+        }
+
+        // The transform feeding a compact cosine does not scale by the `1/K` the cosine of a binary LUT reads: an
+        // identity context with one refuses the functional bootstrap and the LUT step.
+        if slots_kind == SlotsKind::Complex && matches!(case, Case::Binary(_)) {
+            let identity = fbt_plan(params.base2k, guard_bits, first_factor_on_raise);
+            let compact = BootstrappingPlan::new(
+                BootstrappingPipeline::S2CFirst,
+                BootstrappingTechniques {
+                    sparse_secret_encapsulation: Some(SparseSecretEncapsulation { hamming_weight: 32 }),
+                    eval_round_plus: None,
+                },
+                identity.coeffs_to_slots().clone(),
+                compact_cosine_plan(EVAL_LOG_DELTA),
+                identity.slots_to_coeffs().clone(),
+            )
+            .and_then(|plan| plan.with_c2s_guard_bits(guard_bits))
+            .unwrap();
+            let reason = compact.eval_mod().lut_refusal().unwrap();
+            let compact_ctx = compile_context::<BE, F>(module, params.base2k.into(), &compact);
+            let mut output = [fixture_ciphertext(module, &output_spec, 61)];
+            let before = snapshot::<BE, _, Standard>(&output[0]);
+            let error = with_scratch::<BE, _>(0, |s| {
+                module.ckks_functional_bootstrap(&mut output, &ct, &compact_ctx, &backend_luts, &keys, s)
+            })
+            .unwrap_err();
+            assert_ckks_error(
+                "a functional bootstrap on a compact cosine",
+                &error,
+                CKKSCompositionError::InvalidOperand {
+                    op: "ckks_functional_bootstrap",
+                    reason: reason.into(),
+                },
+            );
+            assert_eq!(
+                snapshot::<BE, _, Standard>(&output[0]),
+                before,
+                "a refused functional bootstrap wrote its output"
+            );
+            let compact_run = compact_ctx.run(ct.meta());
+            let error = eval_lut_refusal(&mut refused, &raised, |res, a, s| {
+                module.ckks_eval_lut(res, a, &compact_run, &backend_luts, &keys, s)
+            });
+            assert_ckks_error(
+                "a LUT step on a compact cosine",
+                &error,
+                CKKSCompositionError::InvalidOperand {
+                    op: "ckks_eval_lut",
+                    reason: reason.into(),
+                },
+            );
         }
 
         if slots_kind == SlotsKind::Complex && matches!(case, Case::Multi | Case::MultiModulus(_)) {

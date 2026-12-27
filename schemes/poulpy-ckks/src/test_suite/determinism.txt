@@ -189,6 +189,8 @@ setup-f128-dft-replicated-dense-Decode 8b93207672f22c01
 setup-f128-dft-replicated-dense-Encode c86e4ec83c675275
 setup-f128-dft-replicated-factored-Decode ccd69050034c0ca1
 setup-f128-dft-replicated-factored-Encode 6dfb67a474054da1
+setup-f128-evalmod-CompactCos-plaintexts 204ebbe1b022f34b
+setup-f128-evalmod-CompactCos-polynomial 7b3ab26eb9970354
 setup-f128-evalmod-CosCheby-plaintexts 3d3239cf916fb8ad
 setup-f128-evalmod-CosCheby-polynomial f19094b464478cbb
 setup-f128-evalmod-CosHK-plaintexts 33edb41c098eb69c
@@ -210,6 +212,8 @@ setup-f32-dft-replicated-dense-Decode 269ecf332bf7af4d
 setup-f32-dft-replicated-dense-Encode 6f0242eb73cf3975
 setup-f32-dft-replicated-factored-Decode 3ccd7a5c97e50e41
 setup-f32-dft-replicated-factored-Encode 2902abc216d7cdf9
+setup-f32-evalmod-CompactCos-plaintexts 6e7a9f17f168d30f
+setup-f32-evalmod-CompactCos-polynomial a569f858bc1ed9a0
 setup-f32-evalmod-CosCheby-plaintexts f366c1ce182e29e2
 setup-f32-evalmod-CosCheby-polynomial e818fe482d79dad9
 setup-f32-evalmod-CosHK-plaintexts f92c877e692c0454
@@ -231,6 +235,8 @@ setup-f64-dft-replicated-dense-Decode 53bb555be6c4d2e5
 setup-f64-dft-replicated-dense-Encode 140a2e8b85373285
 setup-f64-dft-replicated-factored-Decode 312a6636053f5aa9
 setup-f64-dft-replicated-factored-Encode 9f7f83b69f890039
+setup-f64-evalmod-CompactCos-plaintexts 204ebbe1b022f34b
+setup-f64-evalmod-CompactCos-polynomial ea22f77a7aedb34f
 setup-f64-evalmod-CosCheby-plaintexts 749d6d0e04e4a18c
 setup-f64-evalmod-CosCheby-polynomial a720a3a05944c6b6
 setup-f64-evalmod-CosHK-plaintexts c74f19ae4f28f48a

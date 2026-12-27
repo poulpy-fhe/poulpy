@@ -14,7 +14,7 @@ use crate::{
     api::{CKKSAllOpsTmpBytes, CKKSEncodingHostOps, CKKSEvalModOps},
     layouts::{
         CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSPlaintextOwned,
-        eval_mod::{EvalMod, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile},
+        eval_mod::{EvalMod, EvalModBase, EvalModPlan, EvalModPoly, EvalModType, ckks_eval_mod_compile},
     },
     polynomial::SplitStrategy,
     test_suite::CKKSTestParams,
@@ -120,6 +120,23 @@ where
         y = y.asin();
     }
     (amp * y, F::zero())
+}
+
+/// The one [`EvalModType::CompactCos`] plan at the evaluation scale `2^f_mod_log_delta`.
+pub(crate) fn compact_cosine_plan(f_mod_log_delta: usize) -> EvalModPlan {
+    EvalModPlan {
+        eval_mod_type: EvalModType::CompactCos,
+        log_msg_ratio: 13,
+        f_mod_degree: 32,
+        f_mod_interval: 16,
+        f_mod_log_interval_reduction: 3,
+        f_mod_inv_degree: None,
+        scaling: None,
+        split_strategy: SplitStrategy::MinDepth,
+        coeffs_meta: CoeffsMeta::from_delta_budget(44, 8),
+        f_mod_log_delta,
+        packed: false,
+    }
 }
 
 fn run_eval_mod_case<BE, F, E>(
@@ -276,6 +293,31 @@ fn run_eval_mod_case<BE, F, E>(
             "{label}: a short range extension: a refused EvalMod wrote an operand"
         );
         params_be.range_extension_consts.as_mut().expect("popped above").push(last);
+    }
+    // A program short of a constant is refused on an empty arena.
+    if let EvalModBase::Factored { constants, .. } = &mut params_be.f_mod_base {
+        let last = constants.pop().expect("a table of constants");
+        let short = constants.len();
+        let mut input = fixture_ciphertext(module, &test_params.prec(), 76);
+        let before = (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input));
+        let err = with_scratch::<BE, _>(0, |s| module.ckks_eval_mod(&mut res, &mut input, &params_be, &tsk, s)).unwrap_err();
+        let want = CKKSCompositionError::InvalidOperand {
+            op: "ckks_eval_mod",
+            reason: format!(
+                "the base program takes one input and one table holding its constants, got 1 inputs and {short} constants \
+                 for tables of [{}]",
+                short + 1
+            ),
+        };
+        assert_ckks_error(&format!("{label}: a short table"), &err, want);
+        assert_eq!(
+            (snapshot::<BE, _, Standard>(&res), snapshot::<BE, _, Standard>(&input)),
+            before,
+            "{label}: a short table: a refused EvalMod wrote an operand"
+        );
+        if let EvalModBase::Factored { constants, .. } = &mut params_be.f_mod_base {
+            constants.push(last);
+        }
     }
     // A tensor key of one digit, narrower than the width EvalMod relinearizes at, is refused before `ct` or `res` is
     // written.
@@ -612,19 +654,7 @@ pub fn test_eval_mod_compact_cos<BE, F, E>(
     F: TestScalar,
     E: ReimNew<F>,
 {
-    let lit = EvalModPlan {
-        eval_mod_type: EvalModType::CompactCos,
-        log_msg_ratio: 13,
-        f_mod_degree: 32,
-        f_mod_interval: 16,
-        f_mod_log_interval_reduction: 3,
-        f_mod_inv_degree: None,
-        scaling: None,
-        split_strategy: SplitStrategy::MinDepth,
-        coeffs_meta: CoeffsMeta::from_delta_budget(44, 8),
-        f_mod_log_delta: 58,
-        packed: false,
-    };
+    let lit = compact_cosine_plan(58);
     assert_eq!((lit.eval_depth(), lit.max_ciphertext_products()), (8, 9));
     run_eval_mod_case::<BE, F, E>(params, module, host_module, "eval_mod_compact_cos", lit, 18.0);
 }

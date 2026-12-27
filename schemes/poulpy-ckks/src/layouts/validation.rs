@@ -1213,8 +1213,8 @@ fn ensure_unit_circle_exp_context(op: &'static str, plan: &EvalModPlan) -> CKKSR
 }
 
 /// What a batch of LUTs asks of its operands, before any write: at least one LUT and as many outputs, one message
-/// modulus, a unit-circle complex exponential on the standard ring when a LUT needs EvalMod, and one rank-1
-/// layout for the input and the outputs.
+/// modulus, a unit-circle complex exponential on the standard ring when a LUT needs EvalMod, an input scaled by `1/K`,
+/// and one rank-1 layout for the input and the outputs.
 pub(crate) fn ensure_lut_batch<BE, F, P, A, R>(
     op: &'static str,
     module_n: usize,
@@ -1251,6 +1251,10 @@ where
     if luts.iter().any(EncodedLut::requires_eval_mod) {
         ensure_unit_circle_exp_context(op, plan.eval_mod_plan())?;
         eval_mod_standard(op, plan)?;
+    }
+    if let Some(reason) = plan.eval_mod_plan().lut_refusal() {
+        let reason = reason.into();
+        return Err(CKKSCompositionError::InvalidOperand { op, reason }.into());
     }
     let head = &outs[0];
     ckks_ensure_operand!(

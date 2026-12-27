@@ -2,10 +2,10 @@
 //! degree 32 over the wraps `|I| ≤ 16` of a 13-bit message ratio, followed by three angle doublings.
 //!
 //! With `z = x² − c₀`, `t = z²` and `q = t²`, four monic quartics `F_j = q + a_j·t + b_j·z + c_j` share the three
-//! powers and the base is `(F₀·F₁ + k₀)·(F₂·F₃ + k₁) + r`: six ciphertext products at depth five, where a baby-step
-//! giant-step evaluation of the same degree takes nine. The transform feeding EvalMod scales its input by [`GAIN`] on
-//! top of `1/16`, which makes the base monic. The fit folds in the arcsine of the message, so the doublings return
-//! `m/2^13` rather than its sine.
+//! powers and the base is `(F₀·F₁ + k₀)·(F₂·F₃ + k₁) + r`: six ciphertext products at depth five, where the folded
+//! baby-step giant-step evaluation of the Han–Ki fit of degree 30 takes nine. The transform feeding EvalMod scales its
+//! input by [`GAIN`] on top of `1/16`, which makes the base monic. The fit folds in the arcsine of the message, so the
+//! doublings return `m/2^13` rather than its sine.
 
 use std::sync::OnceLock;
 
@@ -157,6 +157,7 @@ pub(crate) fn cost(program: &FactoredPolynomial, log_delta: usize, coeff_log_del
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CoeffsMeta, SlotLayout, layouts::EvalModPlan, shaping::ShapingUnit};
 
     /// The base and its three doublings decode every message of every wrap within `2^-22` of it.
     #[test]
@@ -191,6 +192,78 @@ mod tests {
             .count();
         assert_eq!(products, PRODUCTS);
         assert_eq!(cost(program, 58, COEFF_LOG_DELTA), (5 * 58, 5));
+    }
+
+    /// A plan takes the parameters of the fit and any evaluation scale, and is refused with any other parameter.
+    #[test]
+    fn a_plan_takes_the_parameters_of_the_fit() {
+        let preset = crate::presets::bootstrapping::n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap();
+        let fit = *preset.plan().eval_mod();
+        EvalModPlan {
+            f_mod_log_delta: 50,
+            ..fit
+        }
+        .validate()
+        .unwrap();
+        let replicated = SlotLayout::Replicated(ShapingUnit::U16_40.layout(3).unwrap());
+        let coeffs = |log_delta, log_budget| CoeffsMeta::from_delta_budget(log_delta, log_budget);
+        let (scale, budget) = (COEFF_LOG_DELTA, COEFF_LOG_BUDGET);
+        for (case, plan) in [
+            (
+                "interval",
+                EvalModPlan {
+                    f_mod_interval: 8,
+                    ..fit
+                },
+            ),
+            ("degree", EvalModPlan { f_mod_degree: 30, ..fit }),
+            (
+                "range extension",
+                EvalModPlan {
+                    f_mod_log_interval_reduction: 2,
+                    ..fit
+                },
+            ),
+            (
+                "message ratio",
+                EvalModPlan {
+                    log_msg_ratio: 12,
+                    ..fit
+                },
+            ),
+            (
+                "inverse",
+                EvalModPlan {
+                    f_mod_inv_degree: Some(3),
+                    ..fit
+                },
+            ),
+            (
+                "scaling",
+                EvalModPlan {
+                    scaling: Some(1.0),
+                    ..fit
+                },
+            ),
+            (
+                "coefficient scale",
+                EvalModPlan {
+                    coeffs_meta: coeffs(scale - 1, budget),
+                    ..fit
+                },
+            ),
+            (
+                "coefficient budget",
+                EvalModPlan {
+                    coeffs_meta: coeffs(scale, budget - 1),
+                    ..fit
+                },
+            ),
+            ("slot layout", fit.with_slot_layout(replicated)),
+        ] {
+            let err = plan.validate().unwrap_err().to_string();
+            assert!(err.starts_with("CompactCos takes K = 16"), "{case}: {err}");
+        }
     }
 
     #[test]

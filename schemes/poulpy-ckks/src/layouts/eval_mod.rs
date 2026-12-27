@@ -118,7 +118,8 @@ pub enum EvalModType {
     /// with six ciphertext products rather than a baby-step giant-step schedule. The transform feeding EvalMod scales
     /// by a gain of about `0.94` on top of `1/K`, which makes the base monic, and the fit folds in the arcsine of the
     /// message, so the result is the centred `x mod 1` rather than `sin(2π·x)/(2π)`. It takes the full layout,
-    /// coefficients at scale `2^44` with 8 bits of budget, and no inverse, scaling or packing.
+    /// coefficients at scale `2^44` with 8 bits of budget, and no inverse, scaling or packing. That gain excludes
+    /// EvalRound+ and LUTs, which read the input at `1/K`.
     CompactCos,
     /// Continuous Chebyshev approximation of `1/(2π)·sin(2π·x)` over `[−K, K]`.
     /// Implemented as the equivalent shifted cosine
@@ -163,8 +164,9 @@ pub enum EvalModType {
 ///
 /// The parameters act in this order, with `K = f_mod_interval` and `r = f_mod_log_interval_reduction`:
 ///
-/// 1. **Input.** The transform feeding EvalMod carries [`Self::input_scaling`], `1/K`. The input is relabelled at
-///    `f_mod_log_delta`, keeping its budget, and every product runs at that scale.
+/// 1. **Input.** The transform feeding EvalMod carries [`Self::input_scaling`], `1/K` times the gain of
+///    [`EvalModType::CompactCos`] for that type. The input is relabelled at `f_mod_log_delta`, keeping its budget, and
+///    every product runs at that scale.
 /// 2. **Base polynomial.** `eval_mod_type` picks `f` and how it is fitted over `[-K/2^r, K/2^r]`, at degree
 ///    `f_mod_degree` with coefficients at `coeffs_meta`, and `split_strategy` trades depth against rotations.
 /// 3. **Range extension.** `r` squarings, each consuming `f_mod_log_delta` bits, extend the range back to `[-K, K]`: a
@@ -179,7 +181,8 @@ pub enum EvalModType {
 /// `f_mod_log_delta` is at least the lifted input's scale plus `log_msg_ratio`.
 ///
 /// The choice of `eval_mod_type` restricts the rest: the discrete fits take `f_mod_degree >= 2·(K - 1)`,
-/// [`EvalModType::SinCheby`] takes no range extension and [`EvalModType::ExpCmplx`] no inverse.
+/// [`EvalModType::SinCheby`] takes no range extension, [`EvalModType::ExpCmplx`] no inverse, and
+/// [`EvalModType::CompactCos`] fixes all but `f_mod_log_delta`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EvalModPlan {
     /// Which periodic-function approximation and output form to use.
@@ -342,6 +345,13 @@ impl EvalModPlan {
             "EvalModPlan: input scaling must be finite and > 0"
         );
         Ok(scaling)
+    }
+
+    /// Why a LUT cannot take its input from the transform feeding this EvalMod, `None` when it can: a LUT reads it at
+    /// `1/K`, without the gain of [`EvalModType::CompactCos`].
+    pub(crate) fn lut_refusal(&self) -> Option<&'static str> {
+        (self.eval_mod_type == EvalModType::CompactCos)
+            .then_some("a LUT reads its input scaled by 1/K, and a CompactCos EvalMod scales it by another factor")
     }
 
     pub(crate) fn validate(&self) -> Result<()> {

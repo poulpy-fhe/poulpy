@@ -228,6 +228,16 @@ where
             "the range extension takes one constant per step, got {constants} for {steps} steps"
         );
     }
+    if let EvalModBase::Factored { program, constants } = &params.f_mod_base {
+        ckks_ensure_operand!(
+            OP,
+            program.input_count() == 1 && program.table_sizes() == [constants.len()],
+            "the base program takes one input and one table holding its constants, got {} inputs and {} constants for tables of {:?}",
+            program.input_count(),
+            constants.len(),
+            program.table_sizes()
+        );
+    }
     checked_log_budget_sub(OP, ct.log_budget(), params.consumed_bits())?;
     ensure_masked_constants(OP, ct.slot_layout(), ct.n().as_usize(), params.constants())
 }

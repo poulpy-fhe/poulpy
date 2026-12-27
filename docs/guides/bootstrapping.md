@@ -81,7 +81,7 @@ The split forward transform also applies the automorphism for Galois element `�
 Scale accounting is implicit.
 Poulpy's torus plaintext-multiply already realigns its result to the input `log_delta` through its `cnv_offset`, so the rescale is folded into each linear-transform evaluation: the transform is simply one prepared linear transformation per factor, chained, with no explicit rescale between factors.
 Each factor consumes its per-factor `log_delta` of budget, so the whole transform consumes `num_factors × factor_log_delta` bits.
-Two constant scalings ride along the matrices for free. CoeffsToSlots is pre-scaled by `1/K`. C2S-first uses `2^log_msg_ratio` on its final SlotsToCoeffs; S2C-first uses `1/2` on its initial SlotsToCoeffs to cancel the real/imaginary split.
+Two constant scalings ride along the matrices for free. CoeffsToSlots is pre-scaled by `EvalModPlan::input_scaling`, `1/K` for every EvalMod type but `CompactCos`, which takes a gain of about `0.94` on top. C2S-first uses `2^log_msg_ratio` on its final SlotsToCoeffs; S2C-first uses `1/2` on its initial SlotsToCoeffs to cancel the real/imaginary split.
 
 ## EvalMod
 
@@ -89,12 +89,12 @@ EvalMod is the homomorphic `x mod 1`, the pipeline's only non-linear stage.
 No low-degree polynomial computes `mod`, so EvalMod approximates it with a **periodic** function `f` whose period matches `q`: periodicity collapses every `I·q`, so `f(I·q + Δ·m)` depends on `m` alone.
 Because `f` is only locally linear in `m`, it can be post-composed with its inverse `f⁻¹` (the arcsine for the trigonometric families) to recover a value linear in `m` across the whole interval.
 
-Five approximation families are available, selected by `EvalModType`.
-`CosHK` is a discrete cosine fit (the Han & Ki method) that is best for a small interval `K`; `CosHKEven` fits it in a centred variable so the base polynomial is even, and is the variant the presets use; `SinCheby` and `CosCheby` are continuous Chebyshev fits, with `CosCheby` overtaking `CosHK` as `K` grows; `ExpCmplx` is the complex exponential.
+Six approximations are available, selected by `EvalModType`.
+`CosHK` is a discrete cosine fit (the Han & Ki method) that is best for a small interval `K`; `CosHKEven` fits it in a centred variable so the base polynomial is even, and is the variant most presets use; `CompactCos` is a fixed even fit of degree 32, for `K = 16` and a message ratio of 13 bits only, whose base takes six ciphertext products where that of the presets' `CosHKEven` takes nine, and which folds in the arcsine of the message; `SinCheby` and `CosCheby` are continuous Chebyshev fits, with `CosCheby` overtaking `CosHK` as `K` grows; `ExpCmplx` is the complex exponential.
 
 The evaluation has up to three sub-stages.
 
-1. **Base polynomial.** A baby-step/giant-step evaluation (see [polynomial_evaluation.md](polynomial_evaluation.md)) of `f` over the reduced range `[−K/2^r, K/2^r]`, where `K = f_mod_interval` and `r = f_mod_log_interval_reduction`.
+1. **Base polynomial.** A baby-step/giant-step evaluation (see [polynomial_evaluation.md](polynomial_evaluation.md)), or the fixed program of products of `CompactCos`, of `f` over the reduced range `[−K/2^r, K/2^r]`, where `K = f_mod_interval` and `r = f_mod_log_interval_reduction`.
 2. **Range extension.** `r` doubling steps (`cos 2θ = 2cos²θ − 1` for the cosine families, `exp 2θ = (exp θ)²` for the complex one) extend the reduced range back to `[−K, K]`, trading multiplicative depth for a cheaper low-degree base polynomial. These squarings use the tensor (relinearization) key.
 3. **Inverse.** An optional `f⁻¹` post-composition that linearizes the result in `m`.
 
@@ -211,11 +211,12 @@ Real slots are selected by the input's metadata rather than by a separate entry 
 `EncodedLut::binary` is specialized for two entries.
 Its cosine polynomial is controlled by `degree`, `k_interval`, and `log_interval_reduction`; it skips EvalMod and is cheaper than the general construction.
 The map from the cosine to `[f0, f1]` is folded into the polynomial and the double-angle steps, so it consumes no scale.
+The cosine reads its input at `1/K`, so the plan and the LUT step refuse a `CompactCos` EvalMod.
 For now it still uses a `BootstrappingPlan` containing an EvalMod plan because EvalMod is not optional in the compiled context, although those tables are not evaluated by the binary path.
 
 ### A trigonometric polynomial on the raise
 
-`BootstrappingPreset::with_eval_mod_exponential` replaces the Han–Ki fit by the complex exponential, fitted on the whole interval, so the message may fill the modulus: at a message ratio of 1 bit, `ckks_bootstrap_eval_mod` leaves `exp(iπ·m)` of a real message in complex slots, on the unit circle, for a trigonometric polynomial of the caller's, real once its conjugate is added. Such a context refreshes nothing, so `ckks_bootstrap` refuses it, and a run labels the output complex. The exponential holds on the real part alone, so the plan refuses it on a C2S-first preset or with EvalRound+, and the step on a complex message. The exponential costs more products than the even Han–Ki base at the same levels; the scales it runs at may be lower, since its output is not amplified by the message ratio.
+`BootstrappingPreset::with_eval_mod_exponential` replaces the cosine fit by the complex exponential, fitted on the whole interval, so the message may fill the modulus: at a message ratio of 1 bit, `ckks_bootstrap_eval_mod` leaves `exp(iπ·m)` of a real message in complex slots, on the unit circle, for a trigonometric polynomial of the caller's, real once its conjugate is added. Such a context refreshes nothing, so `ckks_bootstrap` refuses it, and a run labels the output complex. The exponential holds on the real part alone, so the plan refuses it on a C2S-first preset or with EvalRound+, and the step on a complex message. The exponential costs more products than the even Han–Ki base at the same levels; the scales it runs at may be lower, since its output is not amplified by the message ratio.
 
 ### EvalMod on the conjugate-invariant ring
 
@@ -319,7 +320,7 @@ let bootstrap_layout = preset.bootstrap_layout();
 Presets are named by what they offer, one token per axis: `n{log_n}_d{log_delta}_k{output_k}_p{log2_precision}_{circuit}`, i.e. ring-degree exponent, input scale exponent, output width in bits, guaranteed output precision in bits, and circuit (`c2s` for C2S-first, `s2c` for S2C-first), followed by a suffix per further technique: `ffr` for the first CoeffsToSlots factor on the raise, `ci` for EvalMod on the conjugate-invariant ring and `factored` for the maps of a replicated layout factored into DFT and placement factors.
 All output layouts use the input scale. The net usable budget is `output_k - input_k`: the application must stop consuming at `input_k`.
 This matters for S2C-first presets: their SlotsToCoeffs runs before ModUp on the application's width, so `input_k` includes that consumption and a larger tail of the output is reserved than for a C2S-first preset; compare presets across circuits by their usable budget, never by `k`.
-The presets of the full layout take inputs at scale `2^35` and use an optimized Han–Ki EvalMod (those of a replicated layout are in [its guide](replicated.md#presets)):
+The presets of the full layout take inputs at scale `2^35` and use an optimized Han–Ki EvalMod, but for `n16_d35_k685_p19_s2c_ffr_ci_subring`, which uses `CompactCos` (those of a replicated layout are in [its guide](replicated.md#presets)):
 
 | Constructor | Pipeline | Input `k` | Output `k` | Minimum precision | Net usable bits (levels) | Bootstrap `k` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -355,7 +356,7 @@ The widest accumulations are the giant-step passes of the transforms: an output 
 The test and benchmark runner takes, for a failure probability of `2^-128` per bootstrap, radix 53 on NTT4x30, 56 on NTT3x42 and 17 on FFT64, and for a preset with EvalMod on the CI ring 52 on NTT4x30 and 14 on FFT64. At 56 the logN15 preset's high-modulus keys reach its dense-secret bound exactly. Below the nominal radix it caps the high-modulus digits at 7 limbs: at FFT64's radix the keys of the raised width take digits of 2 limbs for logN15 and 7 for logN16, and the dense-to-sparse key of a full-degree secret takes a digit of 1 limb.
 A plan can leave the first CoeffsToSlots factor to the modulus raise (`DFTPlan::with_first_factor_on_raise`, `BootstrappingPreset::with_first_factor_on_raise`). A raised ciphertext is small until its first key switch, so a plaintext product followed by a division keeps it at the same precision: the factor consumes no modulus, and the raised width drops by one CoeffsToSlots scale. By default each diagonal's term is rotated with no key and switched to the dense secret by a switching key of its own, from the rotated raise secret, whose rows sit under the term's few limbs and end at the width the raise works at, at least 16 guard bits above the raised width and rounded up to a limb (`k_offset`); the sparse-to-dense switch is not used and its key is not generated (`EncapsulationKeysLayout::sparse_to_dense` is `None`). The switches are summed in the transform domain and rounded once. The technique follows ePrint 2025/1403.
 Applied to `n16_d35_k636_p20_c2s` with the CoeffsToSlots schedule `[(3, 1), (6, 512), (6, 8)]`, it lowers the raised width by 51 bits, from 1381 to 1330, but its eight first-factor keys and the 60 rotation keys of two six-layer factors grow the key set only from 7380 to 7388 MiB, and a bootstrap takes about 6% longer on the NEON Rayon backend.
-`n16_d35_k685_p19_s2c_ffr_ci_subring` combines it with EvalMod on the CI ring, three CoeffsToSlots factors of 3, 3 and 4 layers at scale `2^48` after the raise, `u` and `v` at `2^46` and `2^38`, and four SlotsToCoeffs factors at `2^28`.
+`n16_d35_k685_p19_s2c_ffr_ci_subring` combines it with a `CompactCos` EvalMod on the CI ring, three CoeffsToSlots factors of 3, 3 and 4 layers at scale `2^48` after the raise, `u` and `v` at `2^46` and `2^38`, and four SlotsToCoeffs factors at `2^28`.
 The raised width drops from 1,431 to 1,383 bits and the key coefficients from 5,351 to 4,391 MiB.
 
 With `with_log_subring_gap(s)` on full slots, first-factor rotations that agree on the ephemeral secret `u(X^(2^s))` share a return key (ePrint 2026/3333).
@@ -367,7 +368,7 @@ The first two layers use four rotations that fix the secret, so the raise prepar
 The next three layers switch the identity and seven pairs of rotations differing by 8,192 slots, for 19 products and eight switches overall.
 The two passes need `54 + 21 + 2 × (16 + 4 + 2) + 2 + 1 = 122` bits for the lift, guard, products and group sums, rounded to three 52-bit limbs.
 Use `with_split_first_factor(false)` to merge the two passes at the same scales, with 32 products and eight switches.
-Changing the CoeffsToSlots schedule or scale, secret gap or EvalMod interval also restores the merged pass on the preset.
+Changing the CoeffsToSlots schedule or scale, secret gap, or EvalMod type or interval also restores the merged pass on the preset.
 Use `with_split_first_factor(true)` after these changes to select the split again, then regenerate keys and remeasure precision because the split adds a rounding step.
 On [factored replicated layouts](replicated.md#bootstrapping), the secret gap instead removes trace rotations.
 
