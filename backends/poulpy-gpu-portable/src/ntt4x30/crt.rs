@@ -113,10 +113,10 @@ fn residue_pair<D: Cell>(
     let nq = comptime!(c.nq[k as usize]);
     let plane = block + k * n;
     let j = (n - i) & (n - 1u32);
-    let x = D::low(dft[(plane + i) as usize]);
-    let y = D::low(dft[(plane + j) as usize]);
-    let u = mul_lazy(x, D::low(basis[(k * n + j) as usize]), q, nq);
-    let v = mul_lazy(y, D::low(basis[(k * n + i) as usize]), q, nq);
+    let x = D::half(dft, (plane + i) as usize);
+    let y = D::half(dft, (plane + j) as usize);
+    let u = mul_lazy(x, D::half(basis, (k * n + j) as usize), q, nq);
+    let v = mul_lazy(y, D::half(basis, (k * n + i) as usize), q, nq);
     let first = i == 0u32;
     (
         select(first, x, half_difference(u, v, c, k)),
@@ -128,10 +128,10 @@ fn residue_pair<D: Cell>(
 /// starting at `block`, as its low and high words.
 #[cube]
 pub(crate) fn crt_at<W: Word, D: Cell>(dft: &[D], block: u32, i: u32, n: u32, #[comptime] c: Consts) -> (W, W) {
-    let r0 = D::low(dft[(block + i) as usize]);
-    let r1 = D::low(dft[(block + n + i) as usize]);
-    let r2 = D::low(dft[(block + 2u32 * n + i) as usize]);
-    let r3 = D::low(dft[(block + 3u32 * n + i) as usize]);
+    let r0 = D::half(dft, (block + i) as usize);
+    let r1 = D::half(dft, (block + n + i) as usize);
+    let r2 = D::half(dft, (block + 2u32 * n + i) as usize);
+    let r3 = D::half(dft, (block + 3u32 * n + i) as usize);
     reconstruct::<W>(r0, r1, r2, r3, c)
 }
 

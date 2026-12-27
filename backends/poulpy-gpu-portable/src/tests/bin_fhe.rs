@@ -337,3 +337,50 @@ fn client_stays_on_the_device() {
         assert_eq!((events, got), ((1, 0, 0), word), "decryption of the prepared bits");
     });
 }
+
+/// The encryption of a packed word and its decryption are those of `NTT4x30Portable`, limb for limb.
+#[test]
+fn client_matches_portable() {
+    use poulpy_core::{api::GLWEDecrypt, layouts::GLWEPlaintextAlloc};
+    use poulpy_cpu_portable::NTT4x30Portable;
+
+    let input = GLWELayout {
+        n: 256usize.into(),
+        base2k: 17usize.into(),
+        k: 34usize.into(),
+        rank: 2usize.into(),
+    };
+    let word = 0x9e37_79b9u32;
+    macro_rules! client {
+        ($backend:ty) => {{
+            let module = Module::<$backend>::new(256);
+            let mut secret = module.glwe_secret_alloc(input.rank);
+            module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut module.source([7; 32]));
+            let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+            module.glwe_secret_prepare(&mut sk, &secret);
+            let mut packed: FheUint<<$backend as Backend>::OwnedBuf, u32, i64> = FheUint::alloc_from_infos(&module, &input);
+            let mut scratch = ScratchOwned::<$backend>::alloc(
+                packed
+                    .encrypt_sk_tmp_bytes::<_, $backend>(&module)
+                    .max(packed.decrypt_tmp_bytes::<_, $backend>(&module))
+                    .max(GLWEDecrypt::<$backend>::glwe_decrypt_tmp_bytes(&module, &packed))
+                    .max(GLWECopy::<$backend>::glwe_copy_tmp_bytes(&module, &input, &packed)),
+            );
+            let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+            packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+            let mut phase = module.glwe_plaintext_alloc_from_infos(&packed);
+            module.glwe_decrypt(&packed, &mut phase, &sk, &mut scratch.borrow());
+            let mut ciphertext = module.glwe_alloc_from_infos(&input);
+            module.glwe_copy(&mut ciphertext, &packed, &mut scratch.borrow());
+            (
+                <$backend>::to_host_bytes(ciphertext.data().data()),
+                <$backend>::to_host_bytes(phase.data().data()),
+                packed.decrypt(&module, &sk, &mut scratch.borrow()),
+            )
+        }};
+    }
+    let (expected, got) = (client!(NTT4x30Portable), client!(Gpu));
+    assert!(expected.0 == got.0, "the ciphertexts differ");
+    assert!(expected.1 == got.1, "the phases differ");
+    assert_eq!((expected.2, got.2), (word, word));
+}

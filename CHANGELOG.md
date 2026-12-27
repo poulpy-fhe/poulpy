@@ -226,7 +226,7 @@
 
 - The crate compiles for `wasm32-unknown-unknown` with `enable-wgpu` once the application selects a `getrandom` source.
 - `Wgpu::initialize` sets the device up, `GpuBuf::download` and `GpuRef::download` read a buffer, and `GpuHandle::synchronized` waits for the queued work, all without blocking the thread, which a browser refuses. The transfers and `synchronize` of `poulpy-hal` still block.
-- The kernels of CKKS bootstrapping key generation run without 64-bit integers on a device that has none, and write the same bytes.
+- The kernels of CKKS bootstrapping key generation, and those of encryption and decryption in CKKS, GBFV and binary FHE, run without 64-bit integers on a device that has none, and write the same bytes. The slot encodings and decodings still need them.
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
   On a Radeon RX 7900 XTX with a Ryzen 9 9950X (Vulkan, CubeCL 0.12.0-pre.4), the `poulpy-bench` standard runner `NTT4x30Gpu<Wgpu>/ckks/ckks_decode_slots_into/(n=32768,base2k=52,k=624,log_delta=40,dsize=3)` takes 210–211 µs on device and 503–517 µs with host staging. The runner decodes a 127-bit plaintext. Ranges cover two runs of 20 samples in reversed order.
   The host-adapter and SHIP selector scratch queries include the device transform, replicated shaping workspace and range-check word.

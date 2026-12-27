@@ -68,6 +68,6 @@ cargo bench --locked -p poulpy-gpu-portable --features enable-vulkan,enable-ckks
   'ckks_decode_slots_into/.*n=32768|ckks_ship_coeff_encodings/' --sample-size 20 --warm-up-time 1 --measurement-time 3 --noplot
 ```
 
-With `enable-wgpu` alone among the runtimes, `POULPY_TEST_BROWSER=1` runs the tests on a device with the features and default limits of a browser. Add `cubecl/exclusive-memory-only` to the features to bind the buffers as in a browser. Only the tests whose kernels need no 64-bit integers pass there, such as `bootstrapping_keys_stay_on_the_device`. Name them on the command line: a kernel the device refuses can also fail the tests that run after it.
+With `enable-wgpu` alone among the runtimes, `POULPY_TEST_BROWSER=1` runs the tests on a device with the features and default limits of a browser. Add `cubecl/exclusive-memory-only` to the features to bind the buffers as in a browser. Only the tests whose kernels need no 64-bit integers pass there, such as `bootstrapping_keys_stay_on_the_device` and `client_matches_portable`. Name them on the command line: a kernel the device refuses can also fail the tests that run after it.
 
 See `docs/guides/backends.md` for the runtimes, graph replay and the module's tuning.

@@ -497,7 +497,7 @@ fn tile_pass<S: Cell, W: Word>(
             let at = slot(w, r, g);
             #[unroll]
             for l in 0..comptime!(1usize << (mt - ltp)) {
-                sh[slot_from(at, comptime!(l << ltp), g)] = S::low(src[sbase + plane + first + r + (l << ltp)]);
+                sh[slot_from(at, comptime!(l << ltp), g)] = S::half(src, sbase + plane + first + r + (l << ltp));
             }
         }
         sync_cube();
@@ -537,7 +537,7 @@ fn tile_pass<S: Cell, W: Word>(
                     if step > 0u32 || g.gather {
                         x.push(sh[slot_from(at, comptime!(l << ltl), g)]);
                     } else if source == SOURCE_RESIDUES {
-                        x.push(S::low(src[sbase + plane + first + (e << lgs)]));
+                        x.push(S::half(src, sbase + plane + first + (e << lgs)));
                     } else {
                         let j = first + (e << lgs);
                         let mut js = j;

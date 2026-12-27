@@ -31,9 +31,9 @@ use cubecl::prelude::*;
 use super::{
     DftColumn, Substitution,
     ntt::gs,
-    primes::{Consts, FOLD_TERMS, barrett60, fold64, sel4},
+    primes::{Consts, FOLD_TERMS, barrett60, fold, fold64, reduce60, sel4},
 };
-use crate::runtime::{Binding, GpuBuf, GpuRuntime, Label, launch};
+use crate::runtime::{Binding, GpuBuf, GpuRuntime, Label, Word, launch, launch_words};
 
 /// A prepared matrix as a kernel addresses it.
 pub(crate) struct Pmat {
@@ -188,7 +188,7 @@ fn refresh(xs: &Sequence<u32>, jb: u32, #[comptime] count: u32) -> Sequence<u32>
 /// so that the products stay one block.
 #[cube]
 #[allow(clippy::too_many_arguments)]
-fn limb_sum(
+fn limb_sum<W: Word>(
     xs: &Sequence<u32>,
     window: &Sequence<RuntimeCell<u32>>,
     j: u32,
@@ -200,11 +200,11 @@ fn limb_sum(
     #[comptime] s: u32,
     #[comptime] ts: u32,
     #[comptime] checked: bool,
-) -> u64 {
+) -> W {
     let dsize = t.dsize;
     let cols_in = t.cols_in;
     let shifted = j + dropped;
-    let mut acc = 0u64;
+    let mut acc = W::of(0u32);
     #[unroll]
     for di in 0..dsize {
         let mut live = true;
@@ -216,7 +216,7 @@ fn limb_sum(
             #[unroll]
             for col in 0..cols_in {
                 if comptime!(Terms::fold_at(t.term(di, row, col))) {
-                    acc = fold64(acc, r);
+                    acc = fold::<W>(acc, r);
                 }
                 let x = *xs.index(comptime!(
                     ((s * t.limbs + dsize - 1 - di + row * dsize) * cols_in + col) as usize
@@ -227,7 +227,7 @@ fn limb_sum(
                 if comptime!(checked && di > 0) {
                     kw = select(live, kw, 0u32);
                 }
-                acc += u64::cast_from(x) * u64::cast_from(kw);
+                acc += W::product(x, kw);
             }
         }
     }
@@ -243,7 +243,7 @@ fn limb_sum(
 /// completes.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments, clippy::collapsible_if)]
-fn product_kernel(
+fn product_kernel<W: Word>(
     res: &mut [u32],
     a: &[u32],
     key: &[u32],
@@ -389,8 +389,8 @@ fn product_kernel(
                                 if wanted {
                                     #[unroll]
                                     for s in 0..m {
-                                        let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
-                                        let mut value = barrett60(fold64(acc, r), q, mu);
+                                        let acc = limb_sum::<W>(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
+                                        let mut value = reduce60::<W>(fold::<W>(acc, r), q, mu);
                                         if j < first {
                                             if comptime!(t.addend & 1 == 1) {
                                                 if d == 0u32 && j < add0_size {
@@ -581,8 +581,8 @@ pub(crate) fn digit_product<RT: GpuRuntime>(
         + pmat.cols_out * (terms.rows() as usize * pmat.cols_in * key_limbs + res.size * (1 + accumulate as usize))
         + add0_size
         + add1_size;
-    launch!(
-        RT, if accumulate { Label::VmpDigitProductAdd } else { Label::VmpDigitProduct }, units * 4 * words, product_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, if accumulate { Label::VmpDigitProductAdd } else { Label::VmpDigitProduct }, units * 4 * words, product_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
             res.binding => u32,
             a.binding => u32,
@@ -713,8 +713,8 @@ pub(crate) fn digit_products<RT: GpuRuntime>(
         .bound(res[0].size.min(pmat.size) + dsize - 1, pmat.size)
         .copies(res[0].size.min(pmat.size), pmat.size, dsize, product_limbs);
     // No addend on output column 1: the sources stand in for it.
-    launch!(
-        RT, if accumulate { Label::VmpDigitProductsAdd } else { Label::VmpDigitProducts }, block * 4 * words, product_kernel, (block, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, if accumulate { Label::VmpDigitProductsAdd } else { Label::VmpDigitProducts }, block * 4 * words, product_kernel::<W>, (block, RT::GROUP, RT::GROUP);
         [
             res[0].binding => u32,
             a[0].binding => u32,
@@ -1080,7 +1080,8 @@ fn product_inverse_kernel(
                                     }
                                     #[unroll]
                                     for s in 0..m {
-                                        let acc = limb_sum(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
+                                        let acc =
+                                            limb_sum::<u64>(&xr, &window, j, key_size, dropped, r, t, cells, s, ts, checked);
                                         let mut value = barrett60(fold64(acc, r), q, mu);
                                         if comptime!(t.addend != 0) {
                                             let sum = value + y;

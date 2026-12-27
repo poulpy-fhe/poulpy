@@ -317,7 +317,7 @@ fn shaped_kernel<W: Int>(
     if i < n {
         let x = load(src, src_base, i, format);
         let (low, high) = integer(&x, shift, format);
-        let gh = product(h, table, i, n, h_base, table_base + terms, terms, invariant);
+        let gh = product::<u64>(h, table, i, n, h_base, table_base + terms, terms, invariant);
         let mut up = high - (0u64 - (gh >> 63u64));
         if low < gh {
             up -= 1u64;

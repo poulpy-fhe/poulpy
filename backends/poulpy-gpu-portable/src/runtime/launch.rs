@@ -98,7 +98,8 @@ impl Binding {
 ///
 /// WebGPU refuses a launch that binds one allocation twice when it writes one
 /// of the bindings. With `merge`, disjoint views of one word type are one
-/// buffer too.
+/// buffer too, and the first argument, which every kernel writes, must share its
+/// allocation with no view of another word type.
 pub(crate) struct BufferArgs<const N: usize> {
     /// Per argument: the rank, among the buffers bound, of the one it aliases, if any.
     alias: [Option<usize>; N],
@@ -107,7 +108,15 @@ pub(crate) struct BufferArgs<const N: usize> {
 
 impl<const N: usize> BufferArgs<N> {
     /// `bindings` pairs each view with the word type it is bound as.
+    #[track_caller]
     pub(crate) fn new(merge: bool, bindings: [(&Binding, std::any::TypeId); N]) -> Self {
+        assert!(
+            !merge
+                || bindings
+                    .iter()
+                    .all(|(b, word)| b.id != bindings[0].0.id || *word == bindings[0].1),
+            "the launch writes an allocation it also reads as another word type"
+        );
         let mut alias = [None; N];
         for later in 1..N {
             let (b, b_word) = bindings[later];

@@ -12,22 +12,16 @@ use cubecl::prelude::*;
 pub(crate) trait Cell:
     SliceElement + CubeType<ExpandType: Copy + DerefExpand<Target = <Self as CubeType>::ExpandType>> + Copy + Send + Sync + 'static
 {
-    /// The low 32 bits of `x`.
-    fn low(x: Self) -> u32;
-    /// The high 32 bits of `x`, zero for a 32-bit integer.
-    fn high(x: Self) -> u32;
+    /// The 32-bit integer of rank `at` in `buffer`.
+    fn half(buffer: &[Self], at: usize) -> u32;
     /// The low and high halves of the 64-bit integer of rank `at` in `buffer`, two 32-bit integers or one word.
     fn halves(buffer: &[Self], at: usize) -> (u32, u32);
 }
 
 #[cube]
 impl Cell for u32 {
-    fn low(x: Self) -> u32 {
-        x
-    }
-
-    fn high(_x: Self) -> u32 {
-        0u32
+    fn half(buffer: &[Self], at: usize) -> u32 {
+        buffer[at]
     }
 
     fn halves(buffer: &[Self], at: usize) -> (u32, u32) {
@@ -37,12 +31,9 @@ impl Cell for u32 {
 
 #[cube]
 impl Cell for u64 {
-    fn low(x: Self) -> u32 {
-        u32::cast_from(x)
-    }
-
-    fn high(x: Self) -> u32 {
-        u32::cast_from(x >> 32u64)
+    fn half(buffer: &[Self], at: usize) -> u32 {
+        let x = buffer[at / 2];
+        select(at % 2 == 1, u64::high(x), u64::low(x))
     }
 
     fn halves(buffer: &[Self], at: usize) -> (u32, u32) {
@@ -53,12 +44,9 @@ impl Cell for u64 {
 
 #[cube]
 impl Cell for Pair {
-    fn low(x: Self) -> u32 {
-        x.low
-    }
-
-    fn high(x: Self) -> u32 {
-        x.high
+    fn half(buffer: &[Self], at: usize) -> u32 {
+        let x = buffer[at / 2];
+        select(at % 2 == 1, x.high, x.low)
     }
 
     fn halves(buffer: &[Self], at: usize) -> (u32, u32) {
@@ -101,6 +89,10 @@ pub(crate) trait Word:
     + PartialEq
     + PartialOrd
 {
+    /// The low 32 bits of `x`.
+    fn low(x: Self) -> u32;
+    /// The high 32 bits of `x`.
+    fn high(x: Self) -> u32;
     /// The word `x`.
     fn of(x: u32) -> Self;
     /// The word `low + 2^32 high`.
@@ -121,6 +113,14 @@ pub(crate) trait Word:
 
 #[cube]
 impl Word for u64 {
+    fn low(x: Self) -> u32 {
+        u32::cast_from(x)
+    }
+
+    fn high(x: Self) -> u32 {
+        u32::cast_from(x >> 32u64)
+    }
+
     fn of(x: u32) -> Self {
         u64::cast_from(x)
     }
@@ -228,6 +228,14 @@ fn lt(x: Pair, y: Pair) -> bool {
 
 #[cube]
 impl Word for Pair {
+    fn low(x: Self) -> u32 {
+        x.low
+    }
+
+    fn high(x: Self) -> u32 {
+        x.high
+    }
+
     fn of(x: u32) -> Self {
         Pair { low: x, high: 0u32 }
     }

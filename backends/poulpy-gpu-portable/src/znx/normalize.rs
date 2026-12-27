@@ -1611,8 +1611,9 @@ fn launch<RT: GpuRuntime>(
             [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, rotated, matches!(batch.automorphism, Some(Twist::Output(_))), matches!(batch.automorphism, Some(Twist::Source(_))), carry.is_some(), sum.is_some(), passes > 1]
         ) };
         }
-        // Without residues their arguments repeat `a`, as the words of `a`: one buffer.
-        if dft.is_some() {
+        // Without residues their arguments repeat `a`, as the words of `a`: one buffer. A device without 64-bit
+        // integers reads the residues as words too: `res` may be of their allocation.
+        if dft.is_some() && RT::native_words() {
             launch_reading!(u32)
         } else {
             launch_reading!(W)

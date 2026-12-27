@@ -157,7 +157,13 @@ pub(crate) const FOLD_TERMS: u32 = 15;
 /// congruent to `v` and below `2^60` (`2^32 mod q < 2^27`).
 #[cube]
 pub(crate) fn fold64(v: u64, r: u32) -> u64 {
-    (v & 0xFFFF_FFFFu64) + (v >> 32u64) * u64::cast_from(r)
+    fold::<u64>(v, r)
+}
+
+/// [`fold64`] of a [`Word`].
+#[cube]
+pub(crate) fn fold<W: Word>(v: W, r: u32) -> W {
+    (v & W::of(0xFFFF_FFFFu32)) + W::times(W::right(v, 32u32), W::of(r))
 }
 
 /// `v mod q` in `[0, q)` for `v < 2^60`, `mu = floor(2^60 / q)`: the quotient
@@ -169,7 +175,7 @@ pub(crate) fn barrett60(v: u64, q: u32, mu: u32) -> u32 {
 
 /// [`barrett60`] of a [`Word`].
 #[cube]
-fn reduce60<W: Word>(v: W, q: u32, mu: u32) -> u32 {
+pub(crate) fn reduce60<W: Word>(v: W, q: u32, mu: u32) -> u32 {
     let quotient = W::right(W::product(W::low(W::right(v, 29u32)), mu), 31u32);
     let r = W::low(v) - W::low(quotient) * q;
     let r = min(r, r - q);

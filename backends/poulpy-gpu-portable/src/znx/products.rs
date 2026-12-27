@@ -3,7 +3,7 @@
 use cubecl::prelude::*;
 
 use super::Column;
-use crate::runtime::{Binding, GpuRuntime, Label, Word, launch};
+use crate::runtime::{Binding, GpuRuntime, Label, Word, launch_words};
 
 /// High 64 bits of the signed product `x * y`.
 #[cube]
@@ -21,10 +21,10 @@ fn mul_hi_signed<W: Word>(x: W, y: W) -> W {
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn scalar_product_kernel(
-    res: &mut [u64],
-    a: &[u64],
-    b: &[u64],
+fn scalar_product_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
+    b: &[W],
     n: u32,
     limbs: u32,
     res_base: u32,
@@ -40,8 +40,8 @@ fn scalar_product_kernel(
         let x = a[(a_base + limb * a_stride + i) as usize];
         let y = b[(b_base + i) as usize];
         let index = res_base + limb * res_stride + 2u32 * i;
-        res[index as usize] = x * y;
-        res[(index + 1u32) as usize] = mul_hi_signed::<u64>(x, y);
+        res[index as usize] = W::times(x, y);
+        res[(index + 1u32) as usize] = mul_hi_signed::<W>(x, y);
     }
 }
 
@@ -52,12 +52,12 @@ pub(crate) fn scalar_product<RT: GpuRuntime>(res: &Column, a: &Column, b: &Bindi
         return;
     }
     let units = a.n * res.size;
-    launch!(
-        RT, Label::BigScalarProduct, units * 32, scalar_product_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::BigScalarProduct, units * 32, scalar_product_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
-            a.binding => u64,
-            b => u64,
+            res.binding => W,
+            a.binding => W,
+            b => W,
         ];
         [
             a.n as u32,
@@ -74,10 +74,10 @@ pub(crate) fn scalar_product<RT: GpuRuntime>(res: &Column, a: &Column, b: &Bindi
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn col_weighted_sum_kernel(
-    res: &mut [u64],
-    a: &[u64],
-    weights: &[u64],
+fn col_weighted_sum_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
+    weights: &[W],
     res_n: u32,
     limbs: u32,
     res_base: u32,
@@ -94,17 +94,17 @@ fn col_weighted_sum_kernel(
     if pos < res_n * limbs {
         let limb = pos / res_n;
         let i = pos - limb * res_n;
-        let mut lo = 0u64;
-        let mut hi = 0u64;
+        let mut lo = W::of(0u32);
+        let mut hi = W::of(0u32);
         if i < coeffs {
             for c in 0..cols {
                 let x = a[(a_base + limb * a_stride + c * a_col_stride + i) as usize];
                 let w = weights[(weights_base + c) as usize];
-                let p_lo = x * w;
+                let p_lo = W::times(x, w);
                 let sum = lo + p_lo;
-                hi += mul_hi_signed::<u64>(x, w);
+                hi += mul_hi_signed::<W>(x, w);
                 if sum < lo {
-                    hi += 1u64;
+                    hi += W::of(1u32);
                 }
                 lo = sum;
             }
@@ -131,12 +131,12 @@ pub(crate) fn col_weighted_sum<RT: GpuRuntime>(
         return;
     }
     let units = res.n * res.size;
-    launch!(
-        RT, Label::BigColWeightedSum, units * 16 + coeffs * res.size * cols * 8, col_weighted_sum_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::BigColWeightedSum, units * 16 + coeffs * res.size * cols * 8, col_weighted_sum_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
-            a_col0.binding => u64,
-            weights => u64,
+            res.binding => W,
+            a_col0.binding => W,
+            weights => W,
         ];
         [
             res.n as u32,
@@ -156,9 +156,9 @@ pub(crate) fn col_weighted_sum<RT: GpuRuntime>(
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn inner_sum_kernel(
-    res: &mut [u64],
-    a: &[u64],
+fn inner_sum_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
     limbs: u32,
     res_base: u32,
     res_stride: u32,
@@ -169,15 +169,15 @@ fn inner_sum_kernel(
 ) {
     let limb = ABSOLUTE_POS as u32;
     if limb < limbs {
-        let mut lo = 0u64;
-        let mut hi = 0u64;
+        let mut lo = W::of(0u32);
+        let mut hi = W::of(0u32);
         let src = a_base + limb * a_stride;
         for i in 0..a_n {
             let x_lo = a[(src + 2u32 * i) as usize];
             let sum = lo + x_lo;
             hi += a[(src + 2u32 * i + 1u32) as usize];
             if sum < lo {
-                hi += 1u64;
+                hi += W::of(1u32);
             }
             lo = sum;
         }
@@ -193,11 +193,11 @@ pub(crate) fn inner_sum<RT: GpuRuntime>(res: &Column, res_coeff: usize, a: &Colu
     if res.size == 0 {
         return;
     }
-    launch!(
-        RT, Label::BigInnerSum, res.size * (a.n + 1) * 16, inner_sum_kernel, (res.size, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::BigInnerSum, res.size * (a.n + 1) * 16, inner_sum_kernel::<W>, (res.size, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
-            a.binding => u64,
+            res.binding => W,
+            a.binding => W,
         ];
         [
             res.size as u32,
@@ -214,10 +214,10 @@ pub(crate) fn inner_sum<RT: GpuRuntime>(res: &Column, res_coeff: usize, a: &Colu
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn by_const_kernel(
-    res: &mut [u64],
-    a: &[u64],
-    b: &[u64],
+fn by_const_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
+    b: &[W],
     n: u32,
     limbs: u32,
     res_base: u32,
@@ -240,15 +240,15 @@ fn by_const_kernel(
         let top = limb + offset;
         let first = top + 1u32 - min(top + 1u32, a_size);
         let end = min(top + 1u32, b_size);
-        let mut lo = 0u64;
-        let mut hi = 0u64;
+        let mut lo = W::of(0u32);
+        let mut hi = W::of(0u32);
         for v in first..end {
             let x = a[(a_base + (top - v) * a_stride + i) as usize];
             let y = b[(b_base + v * b_stride) as usize];
-            let sum = lo + x * y;
-            hi += mul_hi_signed::<u64>(x, y);
+            let sum = lo + W::times(x, y);
+            hi += mul_hi_signed::<W>(x, y);
             if sum < lo {
-                hi += 1u64;
+                hi += W::of(1u32);
             }
             lo = sum;
         }
@@ -257,7 +257,7 @@ fn by_const_kernel(
             let sum = lo + res[index as usize];
             hi += res[(index + 1u32) as usize];
             if sum < lo {
-                hi += 1u64;
+                hi += W::of(1u32);
             }
             lo = sum;
         }
@@ -389,12 +389,12 @@ pub(crate) fn convolution_by_const<RT: GpuRuntime>(res: &Column, a: &Column, b: 
         return;
     }
     let units = res.n * res.size;
-    launch!(
-        RT, if accumulate { Label::CnvByConstAdd } else { Label::CnvByConst }, units * (16 + 16 * a.size.min(b.size)), by_const_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, if accumulate { Label::CnvByConstAdd } else { Label::CnvByConst }, units * (16 + 16 * a.size.min(b.size)), by_const_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
-            a.binding => u64,
-            b.binding => u64,
+            res.binding => W,
+            a.binding => W,
+            b.binding => W,
         ];
         [
             res.n as u32,

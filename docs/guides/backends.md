@@ -99,6 +99,7 @@ The binary-FHE client also generates and prepares its keys, encrypts and decrypt
 A host backend can also generate the keys and encrypt: `TransferInto` moves the layouts to the GPU backend, which prepares and evaluates, and moves results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
 A browser refuses to block. There, await `Wgpu::initialize` before the first module or buffer, `download` on a buffer or a view in place of a transfer to the host, and `handle(&module).synchronized()` in place of `Module::synchronize`.
+`FheUint::decrypt` blocks as well: call `glwe_decrypt`, download the plaintext and pass it to `FheUint::decode_plaintext_host`.
 Normalization at radices above 62 bits uses host staging.
 The GPU draws secrets, noise and uniform masks on the device under ChaCha8. A module requesting Poseidon2 for any role is refused before device setup. With the same generators and seeds, CPU and GPU draws agree.
 CKKS encoding and decoding of `f32` and `f64` run on the device with the operations of the portable codec computed on integers, which returns the same bytes. An encoding reads the verdict of its range check back before it writes the plaintext.
