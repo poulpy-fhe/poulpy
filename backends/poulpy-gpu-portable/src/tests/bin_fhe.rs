@@ -300,8 +300,10 @@ fn client_stays_on_the_device() {
     let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
     assert_eq!(events, (0, 1, 0), "encryption");
     let mut got = 0;
-    let events = host_events(|| got = packed.decrypt(&module, &sk, &mut scratch.borrow()));
-    assert_eq!((events, got), ((1, 0, 0), word), "decryption");
+    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.decrypt_tmp_bytes(&module), |work| {
+        let events = host_events(|| got = packed.decrypt(&module, &sk, work));
+        assert_eq!((events, got), ((1, 0, 0), word), "decryption");
+    });
 
     let events =
         host_events(|| module.fhe_uint_prepared_encrypt_sk(&mut bits, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));

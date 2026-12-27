@@ -17,8 +17,8 @@ use crate::{
     api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_tmp_bytes},
     layouts::{
-        CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, ComplexDiagonals, PaCoContext, PaCoDFTPlan,
-        PaCoPlan, PaCoSlotOrder, ShipPlan, slot_coeff_count,
+        CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, ComplexDiagonals,
+        PaCoContext, PaCoDFTPlan, PaCoPlan, PaCoSlotOrder, ShipPlan, slot_coeff_count,
     },
     oep::{CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSShipCoeffEncodingImpl},
     reference::encoding::CKKSSlotEmbedding,
@@ -86,6 +86,12 @@ where
     BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F, Rg>,
     F: CKKSEncodingScalar,
 {
+    // The final division by two happens after the butterfly has overflowed.
+    let max = F::max_value();
+    let mut overflowing = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&[max, max, F::zero(), F::zero()]);
+    <Module<BE> as CKKSEncodingOps<BE, F, Rg>>::ckks_encoding_buffer_slots_to_coeffs_assign(module, &mut overflowing).unwrap();
+    assert_eq!(overflowing.to_host::<BE>()[0], F::infinity());
+
     let plans = BE::ckks_encoding_plans_create(module).unwrap();
     // Repeat the geometric family in reverse order to reuse the same cached
     // plans after their first production-dispatch construction.
@@ -526,6 +532,34 @@ where
     Module<BR>: GLWEFill<BR>,
     Module<BT>: GLWEFill<BT>,
 {
+    // The signed representative of gamma at log_gamma = 63 has a large magnitude.
+    // Even the constant body of a zero ciphertext exceeds the destination at this scale.
+    fn overflow<BE, F>(module: &Module<BE>) -> CKKSError
+    where
+        BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F> + CKKSShipCoeffEncodingImpl,
+        F: CKKSShipScalar,
+    {
+        let plan = ShipPlan::new(4, 63, 10, 1, 1, 1, 2, 1).unwrap();
+        let radix = 8usize.into();
+        let layout = GLWELayout {
+            n: 16usize.into(),
+            base2k: radix,
+            k: 8usize.into(),
+            rank: 1usize.into(),
+        };
+        let ct = module.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&layout);
+        let bytes = BE::ckks_ship_coeff_encodings_tmp_bytes::<F>(module, radix, false, &plan).unwrap();
+        with_scratch::<BE, _>(bytes, |s| {
+            BE::ckks_ship_coeff_encodings::<F, _>(module, radix, false, &ct, &plan, s)
+        })
+        .err()
+        .expect("oversized SHIP coefficient must be refused")
+    }
+    let reference = overflow::<BR, F>(module_ref);
+    let tested = overflow::<BT, F>(module_test);
+    assert!(matches!(reference, CKKSError::Internal(_)) && matches!(tested, CKKSError::Internal(_)));
+    assert_eq!(reference.to_string(), tested.to_string());
+
     let plan = ShipPlan::new(params.log_n(), 4, 40, 3, 2, 2, 2, 2).unwrap();
     let base2k = params.base2k;
     let layout = CKKSLayout {

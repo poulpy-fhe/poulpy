@@ -2,7 +2,7 @@ use poulpy_core::GetDistribution;
 use poulpy_core::layouts::prepared::GGLWEPreparedBackendRef;
 use poulpy_core::{
     Distribution, GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub,
-    GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
+    GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext, TransferInto,
     layouts::{
         Base2K, Degree, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWENarrowedLayout,
         GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut,
@@ -13,12 +13,14 @@ use poulpy_hal::layouts::ZnxWord;
 #[cfg(feature = "capture")]
 use poulpy_hal::layouts::{EncodedRole, vec_znx_backend_mut};
 use poulpy_hal::{
+    alloc_aligned,
     api::{ModuleLogN, ModuleN},
     layouts::{
         Backend, CopyFromHost, CopyToHost, Data, HostBackend, HostBytesBackend, HostDataMut, HostDataRef, Module, ScratchArena,
-        Standard, Stats, vec_znx_alloc_zeroed,
+        Standard, Stats, VecZnx, vec_znx_alloc_zeroed,
     },
     source::Source,
+    wipe_bytes,
 };
 use std::{borrow::Borrow, collections::HashMap, marker::PhantomData, ops::Range};
 
@@ -210,6 +212,15 @@ impl<D: Data, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
     }
 }
 
+/// Clears host staging on return and on unwind, including in a caller-provided bit decoder.
+struct WipeOnDrop<B: AsMut<[u8]>>(B);
+
+impl<B: AsMut<[u8]>> Drop for WipeOnDrop<B> {
+    fn drop(&mut self) {
+        wipe_bytes(self.0.as_mut());
+    }
+}
+
 impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
     pub fn noise_stats<S, M, BE>(&self, module: &M, want: u32, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Stats
     where
@@ -278,10 +289,8 @@ impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
             sk_glwe.n() == module.n() as u32,
             "the secret degree differs from the module degree"
         );
-        assert!(
-            scratch.available() >= self.decrypt_tmp_bytes(module),
-            "decrypt: insufficient scratch"
-        );
+        let bytes = self.decrypt_tmp_bytes(module);
+        assert!(scratch.available() >= bytes, "decrypt: insufficient scratch");
 
         let pt_infos = GLWEPlaintextLayout {
             n: self.n(),
@@ -289,11 +298,17 @@ impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
             k: 2_usize.into(),
         };
 
-        let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&pt_infos);
-        let mut scratch_1 = scratch.borrow();
-        module.glwe_decrypt(self, &mut pt, sk_glwe, &mut scratch_1);
+        scratch.with_wipe(bytes, |scratch| {
+            let (mut pt, mut work) = scratch.borrow().take_glwe_plaintext_scratch::<_, Standard>(&pt_infos);
+            module.glwe_decrypt(self, &mut pt, sk_glwe, &mut work);
 
-        Self::decode_plaintext_host(&pt.to_host_owned::<BE>())
+            let data = pt.data();
+            let len = VecZnx::<&[u8], i64>::bytes_of(data.n(), 1, data.size());
+            let mut host = WipeOnDrop(alloc_aligned::<u8>(len));
+            BE::copy_view_to_host(&BE::view_ref_mut(data.data()), &mut host.0[..len]);
+            let digits = VecZnx::from_shape(&host.0[..len], data.shape());
+            Self::decode_bits_host(&digits, pt.base2k())
+        })
     }
 
     /// Reassembles the interleaved bits of [`encode_word_host`] from a checked plaintext.
@@ -307,19 +322,16 @@ impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
             pt.k().as_usize() == 2 && pt.n().as_usize().is_multiple_of(T::BITS as usize),
             "invalid packed word"
         );
-        let mut data_bits: Vec<i64> = vec![0i64; pt.n().as_usize()];
-        pt.decode_vec_i64(&mut data_bits, TorusPrecision(2));
+        Self::decode_bits_host(pt.data(), pt.base2k())
+    }
 
-        let mut bits: Vec<u8> = vec![0u8; T::BITS as usize];
-
-        let log_gap: usize = pt.log_n() - T::LOG_BITS as usize;
-
-        // Retrieves from interleaved bytes
-        for i in 0..T::BITS as usize {
-            bits[i] = data_bits[T::bit_index(i) << log_gap] as u8
+    fn decode_bits_host<P: HostDataRef>(data: &VecZnx<P, i64>, base2k: Base2K) -> T {
+        let log_gap = data.n().ilog2() - T::LOG_BITS;
+        let mut bits = WipeOnDrop(vec![0u8; T::BITS as usize]);
+        for (i, bit) in bits.0.iter_mut().enumerate() {
+            *bit = data.decode_coeff_i64(base2k.into(), 0, 2, T::bit_index(i) << log_gap) as u8;
         }
-
-        T::from_bits(&bits)
+        T::from_bits(&bits.0)
     }
 
     pub fn decrypt_tmp_bytes<M, BE: Backend>(&self, module: &M) -> usize
@@ -331,7 +343,9 @@ impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
             base2k: self.base2k(),
             k: 2_usize.into(),
         };
-        module.glwe_plaintext_bytes_of_from_infos(&pt_infos) + module.glwe_decrypt_tmp_bytes(self)
+        BE::scratch_aligned(module.glwe_plaintext_bytes_of_from_infos(&pt_infos))
+            .checked_add(module.glwe_decrypt_tmp_bytes(self))
+            .expect("decryption scratch size overflow")
     }
 }
 

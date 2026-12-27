@@ -13,10 +13,12 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 
 The normalizations at radices above 62 bits are staged through the host, and everything else runs on the device, sampling included.
 CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends. Slot transforms whose values pass the largest finite one are outside this guarantee.
-The PaCo and SHIP coefficient encodings run on the device for `f64` and `Quad`. Their slots are bounded, so they read nothing back.
+The PaCo and SHIP coefficient encodings run on the device for `f64` and `Quad`. Their device paths use bounded slots and read nothing back.
+The SHIP scratch query includes its phase table and batch of slot transforms.
 GBFV encoding and decoding run on the device without a host read or write, for a plaintext modulus below `2^256`. Creating an encoder uploads its tables.
 The first encoding or decoding at a slot count uploads its twiddles, and the first encoding on a slot layout its shaping table.
 An encoding reads one word back from the device, the verdict of its range check, before it writes the plaintext. A refused encoding is repeated on the host, which names the value.
+The standalone slots-to-coefficients transform also reads a range verdict and uses the portable transform when an intermediate can overflow.
 The host only receives the decoded slots, and averages those of a replicated plaintext.
 Secrets and noise are drawn on the device by the sampling laws of `poulpy-hal`, and uniform masks as the contract of `vec_znx_fill_uniform_source` fixes them, so a seed gives the same values as on the CPU backends.
 Scheme operations are the reference bodies of `poulpy-core`, `poulpy-ckks`, `poulpy-blas`, `poulpy-gbfv` and `poulpy-bin-fhe`. The backend implements their step hooks with fused launches.

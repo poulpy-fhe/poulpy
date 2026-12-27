@@ -721,23 +721,28 @@ where
             let expected =
                 ckks_ship_coeff_encodings_host::<NTT4x30Portable, _, F>(&portable, radix, complex, &host, &plan).unwrap();
             let view = GLWEToBackendRef::<Gpu, Standard>::to_backend_ref(&ct);
-            let encode = || {
-                crate::ckks_phase::ship_coeff_encodings(
-                    &device,
-                    crate::ckks_decode::format_of::<F>(),
-                    radix,
-                    complex,
-                    &view,
-                    &plan,
-                )
-                .unwrap()
-                .expect("served on the device")
-            };
-            encode();
-            let tracer = crate::runtime::Tracer::start(false);
-            let encoded = encode();
-            let (trace, _) = tracer.finish();
-            assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+            let bytes = crate::ckks_phase::ship_workspace_bytes::<F>(&plan).unwrap();
+            let encoded = with_scratch::<Gpu, _>(bytes, |scratch| {
+                let mut encode = || {
+                    crate::ckks_phase::ship_coeff_encodings(
+                        &device,
+                        crate::ckks_decode::format_of::<F>(),
+                        radix,
+                        complex,
+                        &view,
+                        &plan,
+                        scratch,
+                    )
+                    .unwrap()
+                    .expect("served on the device")
+                };
+                encode();
+                let tracer = crate::runtime::Tracer::start(false);
+                let encoded = encode();
+                let (trace, _) = tracer.finish();
+                assert_eq!((trace.host.reads, trace.host.writes, trace.host.syncs), (0, 0, 0));
+                encoded
+            });
             let at = format!("degree {n}, radix {base2k}, complex {complex}");
             assert!(
                 snapshot::<Gpu, _, Standard>(&encoded.pt0) == snapshot::<NTT4x30Portable, _, Standard>(&expected.pt0),

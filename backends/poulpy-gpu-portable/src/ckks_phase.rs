@@ -16,7 +16,7 @@ use poulpy_ckks::{
 use poulpy_core::layouts::{Base2K, GLWEBackendRef, GLWEInfos, LWEInfos};
 use poulpy_hal::{
     GALOIS_GENERATOR_ROTATION,
-    layouts::{Module, Standard},
+    layouts::{Module, ScratchArena, Standard},
 };
 
 use crate::{
@@ -25,7 +25,7 @@ use crate::{
     ckks_encode::{Quantization, inverse_stages},
     ckks_impl::{device_quantization, quantize_device},
     float::{Format, Soft, add, choose, decode, load, mul, negate_if, normalize_round, pack, store, zero},
-    hal_impl::column_ref,
+    hal_impl::{assert_holds, column_ref},
     runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch},
     znx::Column,
 };
@@ -294,6 +294,7 @@ fn ship_phases_kernel(
     dst: &mut [u64],
     src: &[u64],
     n: u32,
+    phases_base: u32,
     body_base: u32,
     mask_base: u32,
     stride: u32,
@@ -305,8 +306,8 @@ fn ship_phases_kernel(
         let at = select(unit < n, body_base + unit, mask_base + unit - n);
         let residue = integer_of(src, at, stride, 1u32, base2k, 0u32).0;
         let (cos, sin) = phase(residue & ((1u64 << u64::cast_from(base2k)) - 1u64), base2k, format);
-        store(dst, 0u32, 2u32 * unit, &cos, format);
-        store(dst, 0u32, 2u32 * unit + 1u32, &sin, format);
+        store(dst, phases_base, 2u32 * unit, &cos, format);
+        store(dst, phases_base, 2u32 * unit + 1u32, &sin, format);
     }
 }
 
@@ -319,6 +320,8 @@ fn ship_body_kernel(
     phases: &[u64],
     log_m: u32,
     vectors: u32,
+    slots_base: u32,
+    phases_base: u32,
     gamma_low: u64,
     gamma_high: u64,
     generator: u32,
@@ -330,10 +333,10 @@ fn ship_body_kernel(
         let i = unit & (m - 1u32);
         let to = 2u32 * (unit - i) + slot_position(i, log_m, generator);
         let gamma = decode(gamma_low, gamma_high, format);
-        let cos = load(phases, 0u32, 2u32 * unit, format);
-        let sin = load(phases, 0u32, 2u32 * unit + 1u32, format);
-        store(dst, 0u32, to, &mul(&gamma, &sin, format), format);
-        store(dst, 0u32, to + m, &mul(&negate_if(&gamma, 1u32), &cos, format), format);
+        let cos = load(phases, phases_base, 2u32 * unit, format);
+        let sin = load(phases, phases_base, 2u32 * unit + 1u32, format);
+        store(dst, slots_base, to, &mul(&gamma, &sin, format), format);
+        store(dst, slots_base, to + m, &mul(&negate_if(&gamma, 1u32), &cos, format), format);
     }
 }
 
@@ -346,6 +349,8 @@ fn ship_mask_kernel(
     phases: &[u64],
     log_m: u32,
     vectors: u32,
+    slots_base: u32,
+    phases_base: u32,
     first: u32,
     rotation: u32,
     generator: u32,
@@ -362,8 +367,9 @@ fn ship_mask_kernel(
         #[unroll]
         for word in 0..words {
             let sign = u64::cast_from(vector & u32::cast_from(word + 1u32 == words)) << 63u64;
-            dst[(words * to + word) as usize] = phases[(words * from + word) as usize];
-            dst[(words * (to + m) + word) as usize] = phases[(words * (from + 1u32) + word) as usize] ^ sign;
+            dst[(slots_base + words * to + word) as usize] = phases[(phases_base + words * from + word) as usize];
+            dst[(slots_base + words * (to + m) + word) as usize] =
+                phases[(phases_base + words * (from + 1u32) + word) as usize] ^ sign;
         }
     }
 }
@@ -500,6 +506,15 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
     Ok(out.try_into().ok())
 }
 
+/// Space for four phase scalars per coefficient and one batch of slot transforms.
+pub(crate) fn ship_workspace_bytes<F: CKKSShipScalar>(plan: &ShipPlan) -> CKKSResult<usize> {
+    let batch = 4 * plan.theta().min(SHIP_BATCH / 4);
+    plan.n()
+        .checked_mul(size_of::<F>())
+        .and_then(|bytes| bytes.checked_mul(4 + batch))
+        .ok_or_else(|| anyhow::anyhow!("SHIP coefficient encoding scratch size overflow").into())
+}
+
 /// The plaintext material of the bottom ciphertext `ct`, as `ckks_ship_coeff_encodings_host`. `None` when the device
 /// does not serve the scalar of `format` or the layout, which the host then encodes or refuses.
 pub(crate) fn ship_coeff_encodings<RT: GpuRuntime>(
@@ -509,10 +524,11 @@ pub(crate) fn ship_coeff_encodings<RT: GpuRuntime>(
     complex: bool,
     ct: &GLWEBackendRef<'_, NTT4x30Gpu<RT>>,
     plan: &ShipPlan,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) -> CKKSResult<Option<ShipCoeffEncodings<GpuBuf<RT>, i64>>> {
     match format {
-        Some(Format::F64) => encode_ship::<RT, f64>(module, base2k, complex, ct, plan),
-        Some(Format::F128) => encode_ship::<RT, Quad>(module, base2k, complex, ct, plan),
+        Some(Format::F64) => encode_ship::<RT, f64>(module, base2k, complex, ct, plan, scratch),
+        Some(Format::F128) => encode_ship::<RT, Quad>(module, base2k, complex, ct, plan, scratch),
         _ => Ok(None),
     }
 }
@@ -523,6 +539,7 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
     complex: bool,
     ct: &GLWEBackendRef<'_, NTT4x30Gpu<RT>>,
     plan: &ShipPlan,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) -> CKKSResult<Option<ShipCoeffEncodings<GpuBuf<RT>, i64>>> {
     let (n, m, radix) = (plan.n(), plan.half_n(), base2k.as_usize());
     if ct.base2k() != base2k || radix >= F::MANTISSA_BITS as usize {
@@ -536,7 +553,7 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
         return Ok(None);
     };
     let gamma = gamma / (F::PI() * four);
-    let bound = gamma.to_f64().unwrap_or(f64::INFINITY);
+    let bound = gamma.abs().to_f64().unwrap_or(f64::INFINITY);
     let gamma: &[u64] = bytemuck::cast_slice(std::slice::from_ref(&gamma));
     let alloc = |k: usize, bound: f64| -> CKKSResult<_> {
         let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(m, base2k, k.into());
@@ -552,12 +569,15 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
     let _access = access::shared();
     let log_m = m.ilog2();
     let generator = GALOIS_GENERATOR_ROTATION as u32;
-    // Values of a public ciphertext: the temporaries are not wiped.
-    let phases = GpuBuf::<RT>::uninit(4 * n * format.bytes());
-    let phases = phases.view().binding().expect("encoding temporary storage");
     let vectors = 4 * plan.theta();
-    let data = GpuBuf::<RT>::uninit(vectors.min(SHIP_BATCH) * n * format.bytes());
-    let slots = data.view().binding().expect("encoding temporary storage");
+    let bytes = ship_workspace_bytes::<F>(plan)?;
+    let (work, _) = scratch.borrow().take_region(bytes);
+    let phase_bytes = 4 * n * size_of::<F>();
+    let phases = work.region(0, phase_bytes).binding().expect("phase storage");
+    let data = work.region(phase_bytes, bytes - phase_bytes);
+    let slots = data.binding().expect("slot storage");
+    assert_holds::<u64>(&phases, phase_bytes / size_of::<u64>());
+    assert_holds::<u64>(&slots, (bytes - phase_bytes) / size_of::<u64>());
     let encode = |targets: Vec<(CKKSPlaintextOwned<NTT4x30Gpu<RT>>, Quantization<Standard>)>| -> CKKSResult<Vec<_>> {
         with_twiddles::<RT, F>(module, |twiddles| {
             inverse_stages::<RT, F>(twiddles, &slots, log_m, targets.len(), format)
@@ -569,7 +589,10 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
                 quantize_device::<RT, Standard, _>(
                     module,
                     &mut pt,
-                    &transform(&data, index, n * format.bytes()),
+                    &data
+                        .region(index * n * format.bytes(), n * format.bytes())
+                        .binding()
+                        .expect("slot storage"),
                     &quantization,
                     format,
                 );
@@ -588,13 +611,13 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
     launch!(
         RT, Label::CkksPhases, 2 * n * (8 + 2 * format.bytes()), ship_phases_kernel, (2 * n, RT::GROUP, RT::GROUP);
         [phases => u64, body.binding => u64];
-        [n as u32, body.base, mask.base, body.stride, radix as u32];
+        [n as u32, phases.base::<u64>(), body.base, mask.base, body.stride, radix as u32];
         [format]
     );
     launch!(
         RT, Label::CkksPhaseSlots, 2 * halves * n * format.bytes(), ship_body_kernel, (halves * m, RT::GROUP, RT::GROUP);
         [slots => u64, phases => u64];
-        [log_m, halves as u32, gamma[0], gamma[format.words() - 1], generator];
+        [log_m, halves as u32, slots.base::<u64>(), phases.base::<u64>(), gamma[0], gamma[format.words() - 1], generator];
         [format]
     );
     let mut body = encode(targets)?.into_iter();
@@ -614,7 +637,7 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
             launch!(
                 RT, Label::CkksPhaseSlots, 2 * count * n * format.bytes(), ship_mask_kernel, (count * m, RT::GROUP, RT::GROUP);
                 [slots => u64, phases => u64];
-                [log_m, count as u32, first as u32, plan.mask_rotation(slot) as u32, generator];
+                [log_m, count as u32, slots.base::<u64>(), phases.base::<u64>(), first as u32, plan.mask_rotation(slot) as u32, generator];
                 [format.words() as u32]
             );
             encoded.extend(encode(targets)?);

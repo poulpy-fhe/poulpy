@@ -463,14 +463,14 @@ where
     ) -> CKKSResult<()> {
         let len = CKKSEncodingBufferInfos::len(values);
         if let Some(format) = format_of::<F>() {
-            slots_to_coeffs::<RT, R, F>(
-                &plans.device,
-                &values.data.region(0, len * size_of::<F>()),
-                len / 2,
-                format,
-                |_| true,
-            );
-            return Ok(());
+            let slots = values.data.region(0, len * size_of::<F>());
+            let verdict = Verdict::<RT>::new();
+            verdict.check_slots::<R>(&slots, len / 2, format);
+            // The portable transform preserves IEEE overflow at each butterfly before the final scaling.
+            if verdict.holds() {
+                slots_to_coeffs::<RT, R, F>(&plans.device, &slots, len / 2, format, |_| true);
+                return Ok(());
+            }
         }
         let plans = plans.host()?;
         let (map, fft) = plans.for_slots(len / 2)?;
@@ -544,7 +544,7 @@ fn ship_coeff_encodings<BE, F, Src>(
     base2k: Base2K,
     complex: bool,
     scratch: &mut ScratchArena<'_, BE>,
-    device: impl Fn(&GLWEBackendRef<'_, BE>) -> CKKSResult<Option<ShipCoeffEncodings<BE::OwnedBuf, i64>>>,
+    device: impl Fn(&GLWEBackendRef<'_, BE>, &mut ScratchArena<'_, BE>) -> CKKSResult<Option<ShipCoeffEncodings<BE::OwnedBuf, i64>>>,
 ) -> CKKSResult<ShipCoeffEncodings<BE::OwnedBuf, i64>>
 where
     BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F>,
@@ -560,14 +560,14 @@ where
         )));
     }
     if ct.is_canonical()
-        && let Some(encoded) = device(&ct.to_backend_ref())?
+        && let Some(encoded) = device(&ct.to_backend_ref(), scratch)?
     {
         return Ok(encoded);
     }
     // The copy rounds in the limbs past the width of a lazy ciphertext.
     let copy = copied_ciphertext!(module, ct, scratch, glwe_copy);
     if !ct.is_canonical()
-        && let Some(encoded) = device(&GLWEToBackendRef::<BE, Standard>::to_backend_ref(&copy))?
+        && let Some(encoded) = device(&GLWEToBackendRef::<BE, Standard>::to_backend_ref(&copy), scratch)?
     {
         return Ok(encoded);
     }
@@ -658,13 +658,13 @@ macro_rules! impl_ckks_standard {
                 _module: &Module<$be>,
                 _base2k: Base2K,
                 _complex: bool,
-                _plan: &ShipPlan,
+                plan: &ShipPlan,
             ) -> CKKSResult<usize>
             where
                 F: CKKSShipScalar,
                 $be: CKKSEncodingImpl<F>,
             {
-                Ok(0)
+                ckks_phase::ship_workspace_bytes::<F>(plan)
             }
 
             fn ckks_ship_coeff_encodings<F, Src>(
@@ -680,8 +680,14 @@ macro_rules! impl_ckks_standard {
                 $be: CKKSEncodingImpl<F>,
                 Src: GLWEToBackendRef<$be> + CKKSCtBounds,
             {
-                ship_coeff_encodings::<$be, F, Src>(module, ct, plan, base2k, complex, scratch, |ct| {
-                    ckks_phase::ship_coeff_encodings(module, format_of::<F>(), base2k, complex, ct, plan)
+                let bytes = ckks_phase::ship_workspace_bytes::<F>(plan)?;
+                if scratch.available() < bytes {
+                    return Err(CKKSError::from(anyhow::anyhow!(
+                        "insufficient SHIP coefficient encoding scratch"
+                    )));
+                }
+                ship_coeff_encodings::<$be, F, Src>(module, ct, plan, base2k, complex, scratch, |ct, scratch| {
+                    ckks_phase::ship_coeff_encodings(module, format_of::<F>(), base2k, complex, ct, plan, scratch)
                 })
             }
         }

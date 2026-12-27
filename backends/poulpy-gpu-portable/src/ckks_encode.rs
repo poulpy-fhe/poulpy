@@ -180,6 +180,7 @@ fn inverse_stage_kernel<W: Int>(
     units: u32,
     log_m: u32,
     stage: u32,
+    data_base: u32,
     twiddle_base: u32,
     turned: u32,
     #[comptime] last: bool,
@@ -197,20 +198,20 @@ fn inverse_stage_kernel<W: Int>(
         let flip = turned & block & 1u32;
         let x = negate_if(&load(twiddles, twiddle_base, twiddle, format), flip);
         let y = negate_if(&load(twiddles, twiddle_base, twiddle + 1u32, format), flip);
-        let re_a = load_mut(data, 0u32, a, format);
-        let re_b = load_mut(data, 0u32, b, format);
-        let im_a = load_mut(data, 0u32, m + a, format);
-        let im_b = load_mut(data, 0u32, m + b, format);
+        let re_a = load_mut(data, data_base, a, format);
+        let re_b = load_mut(data, data_base, b, format);
+        let im_a = load_mut(data, data_base, m + a, format);
+        let im_b = load_mut(data, data_base, m + b, format);
         let dr = add(&re_a, &negate_if(&re_b, 1u32), format);
         let di = add(&im_a, &negate_if(&im_b, 1u32), format);
         let sum_re = add(&re_a, &re_b, format);
         let sum_im = add(&im_a, &im_b, format);
         let turned_re = mul_add(&dr, &x, &negate_if(&mul(&di, &y, format), 1u32), format);
         let turned_im = mul_add(&di, &x, &mul(&dr, &y, format), format);
-        store(data, 0u32, a, &scaled(&sum_re, log_m, last, format), format);
-        store(data, 0u32, b, &scaled(&turned_re, log_m, last, format), format);
-        store(data, 0u32, m + a, &scaled(&sum_im, log_m, last, format), format);
-        store(data, 0u32, m + b, &scaled(&turned_im, log_m, last, format), format);
+        store(data, data_base, a, &scaled(&sum_re, log_m, last, format), format);
+        store(data, data_base, b, &scaled(&turned_re, log_m, last, format), format);
+        store(data, data_base, m + a, &scaled(&sum_im, log_m, last, format), format);
+        store(data, data_base, m + b, &scaled(&turned_im, log_m, last, format), format);
     }
 }
 
@@ -423,7 +424,9 @@ impl<RT: GpuRuntime> Verdict<RT> {
 
     /// Whether every value passed. Waits for the checks.
     pub(crate) fn holds(&self) -> bool {
-        self.0.to_host().iter().all(|&byte| byte == 0)
+        let mut flag = [0; size_of::<u32>()];
+        self.0.view().read_prefix(&mut flag);
+        u32::from_ne_bytes(flag) == 0
     }
 }
 
@@ -519,14 +522,13 @@ pub(crate) fn inverse_stages<RT: GpuRuntime, F: CKKSEncodingScalar>(
     let units = count << (log_m - 1);
     macro_rules! run {
         ($word:ty) => {{
-            assert!(data.base::<$word>() == 0, "the transforms start their buffer");
             assert_holds::<$word>(data, 4 * units * format.words());
             for stage in (0..log_m).rev() {
                 launch!(
                     RT, Label::CkksEncodeStage, (8 * units + (2 << stage)) * format.bytes(),
                     inverse_stage_kernel::<$word>, (units, RT::GROUP, RT::GROUP);
                     [*data => $word, table => $word];
-                    [units as u32, log_m, stage, table.base::<$word>(), turned >> stage & 1];
+                    [units as u32, log_m, stage, data.base::<$word>(), table.base::<$word>(), turned >> stage & 1];
                     [stage == 0, format]
                 );
             }
