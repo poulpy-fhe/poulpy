@@ -1,7 +1,7 @@
 //! Independent bin-FHE overrides and host staging with opaque storage.
 use crate::hal_impl::delegating_backend::BinFheOverrideFFT64 as OverrideBackend;
 use crate::hal_impl::delegating_backend::take_declarations;
-use poulpy_bin_fhe::{api::*, blind_rotation::*, oep::*};
+use poulpy_bin_fhe::{api::*, blind_rotation::*, oep::*, reference::blind_rotation::BlindRotationExecuteReference};
 use poulpy_bin_fhe::{
     bdd_arithmetic::{FheUint, encode_word_host},
     circuit_bootstrapping::CircuitBootstrappingKeyInfos,
@@ -343,10 +343,7 @@ unsafe impl BlindRotationExecuteImpl<CGGI> for OverrideBackend {
         key: &K,
     ) -> usize {
         QUERY_CALLS.set(QUERY_CALLS.get() + 1);
-        EXTRA
-            + <Module<Self> as poulpy_bin_fhe::reference::blind_rotation::BlindRotationExecuteReference<CGGI, Self>>::blind_rotation_execute_tmp_bytes_reference(
-                module, block_size, extension, output, key,
-            )
+        EXTRA + module.blind_rotation_execute_tmp_bytes_reference(block_size, extension, output, key)
     }
     fn blind_rotation_execute<R: GLWEToBackendMut<Self, Standard> + GLWEInfos, L: LWEToBackendRef<Self, Standard> + LWEInfos>(
         module: &Module<Self>,
@@ -357,11 +354,15 @@ unsafe impl BlindRotationExecuteImpl<CGGI> for OverrideBackend {
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         EXECUTION_CALLS.set(EXECUTION_CALLS.get() + 1);
+        assert_blind_rotation_execute(module, res, lwe, lut, key);
         let (mut marker, mut rest) = scratch.borrow().take_region(EXTRA);
-        Self::copy_host_to_view(&mut marker, &[0x5A; EXTRA]);
-        <Module<Self> as poulpy_bin_fhe::reference::blind_rotation::BlindRotationExecuteReference<CGGI, Self>>::blind_rotation_execute_reference(
-            module, res, lwe, lut, key, &mut rest,
+        assert!(
+            rest.available()
+                >= module.blind_rotation_execute_tmp_bytes_reference(key.block_size(), lut.extension_factor(), res, key),
+            "blind_rotation_execute: insufficient scratch"
         );
+        Self::copy_host_to_view(&mut marker, &[0x5A; EXTRA]);
+        module.blind_rotation_execute_reference(res, lwe, lut, key, &mut rest);
         let mut marker_after = [0u8; EXTRA];
         Self::copy_view_to_host(&Self::view_ref_mut(&marker), &mut marker_after);
         assert_eq!(marker_after, [0x5A; EXTRA]);
@@ -387,10 +388,7 @@ fn independent_blind_rotation_override_and_query_preserve_parity() {
         rank: 1usize.into(),
     };
     let before = QUERY_CALLS.get();
-    let plain = <Module<OverrideBackend> as poulpy_bin_fhe::reference::blind_rotation::BlindRotationExecuteReference<
-        CGGI,
-        OverrideBackend,
-    >>::blind_rotation_execute_tmp_bytes_reference(&tested, 1, 1, &layout, &layout);
+    let plain = tested.blind_rotation_execute_tmp_bytes_reference(1, 1, &layout, &layout);
     assert_eq!(QUERY_CALLS.get(), before);
     assert_eq!(tested.blind_rotation_execute_tmp_bytes(1, 1, &layout, &layout), plain + EXTRA);
 }

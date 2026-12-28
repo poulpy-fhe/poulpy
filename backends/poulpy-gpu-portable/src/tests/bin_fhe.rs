@@ -1,0 +1,262 @@
+//! The upstream `poulpy-bin-fhe` suites, with `NTT4x30Portable` as the comparison backend.
+
+poulpy_bin_fhe::bin_fhe_parity_test_suite!(mod parity, backend_ref = poulpy_cpu_portable::NTT4x30Portable, backend_test = crate::tests::Gpu);
+poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::tests::Gpu);
+
+use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
+use poulpy_bin_fhe::{
+    api::FheUintPrepare,
+    bdd_arithmetic::{FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
+    blind_rotation::BlindRotationKeyLayout,
+    reference::bdd::FheUintPrepareReference,
+};
+use poulpy_core::{
+    Distribution,
+    layouts::{GLWEAlloc, SetK},
+    test_suite::assert_refuses_before_scratch,
+};
+use poulpy_hal::{
+    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+    layouts::{Backend, DataView, ScratchOwned},
+};
+
+type Gpu = crate::tests::Gpu;
+type Buf = <Gpu as Backend>::OwnedBuf;
+type Rotation = poulpy_bench::schemes::bdd::Rotation<Gpu>;
+type Preparation<T> = poulpy_bench::schemes::bdd::Preparation<T, Gpu>;
+
+/// The output of the backend and of the reference body on the same operands.
+fn outputs(rotation: &Rotation) -> [Vec<u8>; 2] {
+    [false, true].map(|reference| {
+        let mut res = rotation.module.glwe_alloc_from_infos(&rotation.output);
+        let mut scratch = rotation.scratch(reference, &res);
+        rotation.execute(reference, &mut res, &mut scratch.borrow());
+        Gpu::to_host_bytes(res.data().data())
+    })
+}
+fn layout(n: usize, n_lwe: usize, base2k: usize, dnum: usize, k_aux: usize, rank: usize) -> BlindRotationKeyLayout {
+    BlindRotationKeyLayout {
+        n_glwe: n.into(),
+        n_lwe: n_lwe.into(),
+        base2k: base2k.into(),
+        dnum: dnum.into(),
+        k_aux: k_aux.into(),
+        rank: rank.into(),
+    }
+}
+
+/// The launches of the block product of a rotation.
+fn block_products(rotation: &Rotation) -> u64 {
+    crate::reset_launch_counters();
+    let [fused, reference] = outputs(rotation);
+    assert_eq!(fused, reference, "blind rotation differs from its reference");
+    crate::launch_breakdown()
+        .iter()
+        .find(|kernel| kernel.label == crate::runtime::Label::VmpBlockProduct.name())
+        .map_or(0, |kernel| kernel.launches)
+}
+
+/// The fused rotation against the reference body: blocks within a launch and past it, results of one run of limbs and of
+/// several, accumulators of fewer limbs than the keys have rows and of more, and transforms of one launch and of two.
+#[test]
+fn blind_rotation_matches_reference() {
+    for (n, block, dnum, k_aux, rank, k, launches) in [
+        (64, 7, 3, 17, 1, 34, 1),
+        (64, 8, 2, 17, 1, 34, 1),
+        (64, 9, 2, 17, 1, 34, 2),
+        (64, 2, 2, 17, 1, 51, 1),
+        (64, 7, 3, 17, 2, 45, 2),
+        (64, 17, 4, 34, 3, 60, 9),
+        (4096, 7, 3, 17, 1, 34, 1),
+    ] {
+        let layout = layout(n, 2 * block, 17, dnum, k_aux, rank);
+        let rotation = Rotation::new(layout, Distribution::BinaryBlock(block), 1, k);
+        assert_eq!(
+            block_products(&rotation),
+            2 * launches,
+            "launches at n={n} block={block} rank={rank}"
+        );
+    }
+}
+
+#[test]
+fn blind_rotation_refuses_short_fused_scratch_before_writing() {
+    let rotation = Rotation::new(layout(64, 14, 17, 3, 17, 1), Distribution::BinaryBlock(7), 1, 34);
+    let mut res = rotation.module.glwe_alloc_from_infos(&rotation.output);
+    let mut exact = rotation.scratch(false, &res);
+    let bytes = exact.borrow().available();
+    assert!(bytes < rotation.scratch(true, &res).borrow().available());
+    let before = Gpu::to_host_bytes(res.data().data());
+    assert_refuses_before_scratch::<Gpu>(bytes - 1, "insufficient scratch", |s| rotation.execute(false, &mut res, s));
+    assert_eq!(before, Gpu::to_host_bytes(res.data().data()));
+    rotation.execute(false, &mut res, &mut exact.borrow());
+    assert_ne!(before, Gpu::to_host_bytes(res.data().data()));
+}
+
+/// The rotations left to the reference: an extended table, blocks of one coefficient and a key without blocks.
+#[test]
+fn blind_rotation_falls_back() {
+    for (distribution, extension) in [
+        (Distribution::BinaryBlock(4), 2),
+        (Distribution::BinaryBlock(1), 1),
+        (Distribution::BinaryProb(0.5), 1),
+    ] {
+        let rotation = Rotation::new(layout(64, 8, 17, 3, 17, 1), distribution, extension, 34);
+        assert_eq!(block_products(&rotation), 0, "{distribution:?} extended by {extension}");
+    }
+}
+
+#[test]
+fn blind_rotation_zero_rows_matches_reference() {
+    let rotation = Rotation::new(layout(64, 6, 17, 0, 17, 1), Distribution::BinaryBlock(3), 1, 17);
+    let [got, expected] = outputs(&rotation);
+    assert!(got == expected, "zero-row blind rotation differs from its reference");
+}
+
+/// An output narrowed to no precision keeps its limbs, as with the reference body.
+#[test]
+fn blind_rotation_without_precision() {
+    let rotation = Rotation::new(layout(64, 14, 17, 3, 17, 1), Distribution::BinaryBlock(7), 1, 34);
+    let [fused, reference] = [false, true].map(|reference| {
+        let mut res = rotation.module.glwe_alloc_from_infos(&rotation.output);
+        rotation.execute(false, &mut res, &mut rotation.scratch(false, &rotation.output).borrow());
+        res.set_k(0usize.into());
+        let mut scratch = rotation.scratch(reference, &res);
+        rotation.execute(reference, &mut res, &mut scratch.borrow());
+        Gpu::to_host_bytes(res.data().data())
+    });
+    assert_eq!(fused, reference);
+}
+
+/// The words of every prepared bit, from the backend or from the reference body on the same operands.
+fn prepared_bits<T: UnsignedInteger>(
+    prep: &Preparation<T>,
+    reference: bool,
+    start: usize,
+    count: usize,
+    threads: usize,
+) -> Vec<Vec<u8>> {
+    let mut res: FheUintPrepared<Buf, T, Gpu> = prep.module.fhe_uint_prepared_alloc_from_infos(&prep.output);
+    let (module, input, key, mut scratch) = (&prep.module, &prep.input, &prep.key, prep.scratch(reference));
+    let scratch = &mut scratch.borrow();
+    if reference {
+        module.fhe_uint_prepare_custom_multi_thread_reference(threads, &mut res, input, start, count, key, scratch);
+    } else {
+        module.fhe_uint_prepare_custom_multi_thread(threads, &mut res, input, start, count, key, scratch);
+    }
+    (0..T::BITS as usize)
+        .map(|bit| Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data()))
+        .collect()
+}
+
+/// Compares the bits `start..start + count` with the reference body, and returns the launches of the block
+/// product, and of the batch product of the steps after the rotations.
+fn check<T: UnsignedInteger>(prep: &Preparation<T>, start: usize, count: usize, threads: usize) -> (u64, u64) {
+    crate::reset_launch_counters();
+    let bits = prepared_bits(prep, false, start, count, threads);
+    let breakdown = crate::launch_breakdown();
+    let launches = |label: crate::runtime::Label| {
+        breakdown
+            .iter()
+            .find(|kernel| kernel.label == label.name())
+            .map_or(0, |kernel| kernel.launches)
+    };
+    let launches = (
+        launches(crate::runtime::Label::VmpBlockProduct),
+        launches(crate::runtime::Label::VmpBatchProduct),
+    );
+    let expected = prepared_bits(prep, true, start, count, threads);
+    for (bit, (got, want)) in bits.iter().zip(&expected).enumerate() {
+        assert!(
+            got == want,
+            "bit {bit} of {start}..{} differs from its reference",
+            start + count
+        );
+    }
+    if count > 1 {
+        assert_ne!(bits[start], bits[start + 1], "the bits do not tell their rotations apart");
+    }
+    launches
+}
+
+/// The rotations of an integer against the reference body, which rotates bit after bit: batches of one bit, of part of a
+/// batch, of a whole one and of several, both ranks of the switched integer, and every thread count in the same launches.
+#[test]
+fn fhe_uint_prepare_matches_reference() {
+    // Two blocks: two products per batch, and twice as many past eight result limbs.
+    let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
+    for (start, count, threads, launches) in [(0, 8, 1, 2), (0, 8, 4, 2), (3, 1, 1, 2), (2, 5, 2, 2), (4, 0, 1, 0)] {
+        let (blocks, batches) = check(&byte, start, count, threads);
+        assert_eq!(blocks, launches, "bits {start}+{count}");
+        assert_eq!(batches > 0, count > 0, "bits {start}+{count}");
+    }
+    let switched = Preparation::<u8>::new(64, 6, 3, 2, true);
+    assert_eq!(check(&switched, 0, 8, 1).0, 4);
+    let word = Preparation::<u64>::new(64, 4, 2, 1, true);
+    assert_eq!(check(&word, 0, 64, 1).0, 4);
+    assert_eq!(check(&word, 5, 33, 1).0, 4);
+}
+
+#[test]
+fn fhe_uint_prepare_extended_scratch_bound() {
+    let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
+    let module = &byte.module;
+    let size = module.fhe_uint_prepare_tmp_bytes(3, 2, &byte.output, &byte.input, &byte.layout);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(size);
+    let mut res: FheUintPrepared<Buf, u8, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&byte.output);
+    module.fhe_uint_prepare(&mut res, &byte.input, &byte.key, &mut scratch.borrow());
+    let expected = prepared_bits(&byte, true, 0, 8, 1);
+    for (bit, want) in expected.iter().enumerate() {
+        let got = Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data());
+        assert!(&got == want, "bit {bit} differs from its reference");
+    }
+}
+
+/// Every key and the outputs at a radix of their own, the last limb of the outputs partial: the steps after the rotations
+/// change radix and precision as the reference body.
+#[test]
+fn fhe_uint_prepare_changes_radix() {
+    let gadget = |base2k, dnum| Gadget {
+        base2k,
+        k_digit: base2k,
+        dnum,
+    };
+    let (atk, tsk) = (gadget(13, 5), gadget(11, 5));
+    for (atk, tsk, res, k_aux) in [
+        (atk, tsk, gadget(15, 2), 22),
+        (tsk, atk, gadget(12, 3), 16),
+        (atk, gadget(15, 4), gadget(15, 2), 20),
+    ] {
+        for (rank, bridge) in [(1, false), (2, true)] {
+            let gadgets = Gadgets { atk, tsk, res, k_aux };
+            let byte = Preparation::<u8>::with_gadgets(64, 6, 3, rank, bridge, gadgets);
+            assert!(check(&byte, 0, 8, 1).1 > 0);
+        }
+    }
+}
+
+/// A key of one coefficient per block, and digits of several limbs, prepare through the reference body.
+#[test]
+fn fhe_uint_prepare_falls_back() {
+    let single = Preparation::<u8>::new(64, 4, 1, 1, false);
+    assert_eq!(check(&single, 0, 8, 1), (0, 0));
+    let two_limbs = Gadget {
+        base2k: 17,
+        k_digit: 34,
+        dnum: 2,
+    };
+    let gadgets = Gadgets::default();
+    for gadgets in [
+        Gadgets {
+            atk: two_limbs,
+            ..gadgets
+        },
+        Gadgets {
+            tsk: two_limbs,
+            ..gadgets
+        },
+    ] {
+        let wide = Preparation::<u8>::with_gadgets(64, 6, 3, 1, false, gadgets);
+        assert_eq!(check(&wide, 0, 8, 1).1, 0);
+    }
+}

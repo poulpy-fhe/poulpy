@@ -231,7 +231,11 @@ fn accumulate<RT: GpuRuntime, R, Rg: Ring>(
         0,
         res_dft,
         a.base2k().as_usize(),
-        Some(Addend::Mapped(live.as_ref().and_then(columns_ref), p)),
+        Some(Addend::Mapped {
+            a: live.as_ref().and_then(columns_ref),
+            bodies: 1,
+            p,
+        }),
         None,
     );
 }

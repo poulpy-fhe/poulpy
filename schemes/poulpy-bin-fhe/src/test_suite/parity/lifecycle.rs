@@ -19,19 +19,19 @@ use crate::{
 };
 use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{
-    GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEExternalProduct, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk,
-    GLWEToLWEKeyEncryptSk, TransferInto,
+    GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEExternalProduct, GLWEKeyswitch, GLWERotate, GLWESwitchingKeyEncryptSk,
+    GLWETensorKeyEncryptSk, GLWEToLWEKeyEncryptSk, LWEFromGLWE, LWESampleExtract, TransferInto,
     api::{
         GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory,
         GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory, LWESecretSampling,
     },
     layouts::{
-        GGLWEInfos, GGSWInfos, GGSWLayout, GGSWPreparedToBackendRef, GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout,
-        GLWESecretAlloc, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, GLWETensorKeyLayout, GLWEToLWEKeyAlloc,
-        GLWEToLWEKeyLayout, LWEInfos, LWESecretAlloc,
+        GGLWEInfos, GGLWEPreparedToBackendRef, GGSWInfos, GGSWLayout, GGSWPreparedToBackendRef, GLWEAlloc,
+        GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout,
+        GLWETensorKeyLayout, GLWEToLWEKeyAlloc, GLWEToLWEKeyLayout, LWEAlloc, LWEInfos, LWESecretAlloc,
     },
 };
-use poulpy_hal::layouts::{HostBytesBackend, Module, WriterTo};
+use poulpy_hal::layouts::{DataView, HostBytesBackend, Module, WriterTo};
 
 struct SelectBits {
     nodes: [[Node; 2]; 8],
@@ -197,6 +197,50 @@ where
     )
 }
 
+/// Switching once and extracting each bit must agree with eight independent single-bit extractions.
+fn check_bit_extraction<BE: ParityBackend>(
+    module: &Module<BE>,
+    input: &FheUint<BE::OwnedBuf, u8, i64>,
+    key: &BDDKeyPrepared<BE::OwnedBuf, CGGI, BE>,
+) where
+    Module<BE>: GLWERotate<BE> + GLWEKeyswitch<BE> + LWEFromGLWE<BE> + LWESampleExtract<BE>,
+{
+    let ks = key.ks_glwe.as_ref().map(GGLWEPreparedToBackendRef::to_backend_ref);
+    let kl = key.ks_lwe.to_backend_ref();
+    let mut switched = module.glwe_alloc_from_infos(&GLWELayout {
+        rank: 1usize.into(),
+        ..input.glwe_layout()
+    });
+    let mut rotated = module.glwe_alloc_from_infos(&switched);
+    let mut lwe_layout = input.lwe_layout();
+    lwe_layout.n = key.cbt.brk_infos().n_lwe;
+    let mut single = module.lwe_alloc_from_infos(&lwe_layout);
+    let mut extracted = module.lwe_alloc_from_infos(&lwe_layout);
+    let bytes = FheUint::<BE::OwnedBuf, u8, i64>::get_bit_lwe_tmp_bytes(module, &single, input, ks.as_ref(), &kl);
+    with_scratch::<BE, _>(bytes, |s| input.switch_to_lwe_key(module, &mut switched, ks.as_ref(), &kl, s));
+    for bit in 0..8 {
+        let index = bit * module.n() / 8;
+        assert_eq!(FheUint::<BE::OwnedBuf, u8, i64>::bit_lwe_index(module, bit), index);
+        for (logical, offset) in [(bit, 2 * bit), (bit + 8, 2 * bit + 1)] {
+            assert_eq!(
+                FheUint::<BE::OwnedBuf, u16, i64>::bit_lwe_index(module, logical),
+                offset * module.n() / 16
+            );
+        }
+        module.glwe_rotate(-(index as i64), &mut rotated, &switched);
+        module.lwe_sample_extract(&mut extracted, &rotated);
+        with_scratch::<BE, _>(bytes, |s| input.get_bit_lwe(module, bit, &mut single, ks.as_ref(), &kl, s));
+        assert_eq!(
+            BE::to_host_bytes(single.body().data()),
+            BE::to_host_bytes(extracted.body().data())
+        );
+        assert_eq!(
+            BE::to_host_bytes(single.mask().data()),
+            BE::to_host_bytes(extracted.mask().data())
+        );
+    }
+}
+
 /// Transfers a single raw BDD key and packed input, prepares independently, and
 /// checks every prepared bit through a coefficient-domain external product.
 /// Covers optional rank switching, full/custom ranges, empty ranges, reuse, and
@@ -226,6 +270,10 @@ where
         + GLWESwitchingKeyPreparedFactory<BT>
         + GLWEToLWEKeyPreparedFactory<BT>
         + FheUintPrepare<CGGI, BT>
+        + GLWERotate<BT>
+        + GLWEKeyswitch<BT>
+        + LWEFromGLWE<BT>
+        + LWESampleExtract<BT>
         + GGSWPreparedFactory<BT>
         + GLWEExternalProduct<BT>
         + BDDCircuitExecute1WTo1W<BT>
@@ -309,6 +357,7 @@ where
         };
         let mut input_test = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &bits_layout);
         input_ref.transfer_into(&mut input_test);
+        check_bit_extraction(module_test, &input_test, &key_test);
         let mut res_ref = module_ref.fhe_uint_prepared_alloc_from_infos(&output);
         let mut res_test = module_test.fhe_uint_prepared_alloc_from_infos(&output);
         let br_bytes = module_ref.fhe_uint_prepare_tmp_bytes(3, 1, &output, &bits_layout, &layout);
@@ -425,6 +474,26 @@ where
                 assert_eq!(snapshot_glwe::<BR, _>(&expected), snapshot_glwe::<BT, _>(&actual));
             }
         }
+        // A nonempty partial range would clear bits on both sides before a late extraction failure.
+        let mut wide = layout;
+        wide.cbt_layout.brk_layout.n_lwe = (module_test.n() + 2).into();
+        let mut wide_brk = module_test.blind_rotation_key_prepared_alloc_from_infos(&wide.cbt_layout.brk_layout);
+        wide_brk.set_distribution(key_test.cbt.brk.distribution());
+        wide_brk.set_monomials(key_test.cbt.brk.x_pow_a.take());
+        key_test.cbt.brk = wide_brk;
+        let bytes = module_test.fhe_uint_prepare_tmp_bytes(key_test.cbt.block_size(), 1, &output, &bits_layout, &wide);
+        let snapshot = |res: &FheUintPrepared<BT::OwnedBuf, u8, BT>| {
+            res.bits
+                .iter()
+                .map(|bit| BT::to_host_bytes(bit.data().data()))
+                .collect::<Vec<_>>()
+        };
+        let before = snapshot(&res_test);
+        assert!(before[0].iter().any(|&byte| byte != 0));
+        assert_refuses_before_scratch::<BT>(bytes, "more LWE coefficients", |s| {
+            module_test.fhe_uint_prepare_custom(&mut res_test, &input_test, 3, 1, &key_test, s)
+        });
+        assert_eq!(before, snapshot(&res_test));
     }
 }
 

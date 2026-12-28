@@ -41,6 +41,7 @@ pub trait FheUintPrepare<BRA: BlindRotationAlgo, BE: Backend> {
         scratch: &mut ScratchArena<'_, BE>,
     ) where
         K: BDDKeyHelper<BE::OwnedBuf, BRA, BE> + BDDKeyInfos;
+    /// Refuses a nonempty range whose extraction dimension exceeds the packed degree before writing any bits or scratch.
     #[allow(clippy::too_many_arguments)]
     fn fhe_uint_prepare_custom_multi_thread<K, T: UnsignedInteger>(
         &self,

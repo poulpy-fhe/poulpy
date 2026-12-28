@@ -4,9 +4,9 @@ use poulpy_core::{
     Distribution, GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack, GLWERotate, GLWESub,
     GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, TransferInto,
     layouts::{
-        Base2K, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWENarrowedLayout, GLWEPlaintext,
-        GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut, GLWEToBackendRef,
-        GetAutomorphismKey, LWEInfos, LWEToBackendMut, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
+        Base2K, Degree, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWENarrowedLayout,
+        GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut,
+        GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LWEToBackendMut, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
     },
 };
 use poulpy_hal::AlignedBuf;
@@ -736,7 +736,67 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> FheUint<D, T, W> {
             scratch.available() >= Self::get_bit_lwe_tmp_bytes(module, res, self, ks_glwe, ks_lwe),
             "get_bit_lwe: insufficient scratch"
         );
-        let log_gap: usize = module.log_n() - T::LOG_BITS as usize;
+        let idx = Self::bit_lwe_index(module, bit);
+        self.with_extraction_input(module, ks_glwe, ks_lwe, scratch, |a, scratch| {
+            module.lwe_from_glwe(res, &a, idx, ks_lwe, scratch)
+        });
+    }
+
+    /// Validates a preparation range and the dimension extracted from each selected bit.
+    pub fn prepare_bit_end(&self, start: usize, count: usize, n_lwe: Degree) -> usize {
+        let end = start.checked_add(count).expect("FheUint bit range overflow");
+        assert!(end <= T::BITS as usize);
+        assert!(
+            count == 0 || n_lwe <= self.n(),
+            "fhe_uint_prepare: more LWE coefficients than the integer has"
+        );
+        end
+    }
+
+    /// The coefficient of the integer that [`FheUint::get_bit_lwe`] extracts for `bit`.
+    pub fn bit_lwe_index<M: ModuleLogN>(module: &M, bit: usize) -> usize {
+        T::bit_index(bit) << (module.log_n() - T::LOG_BITS as usize)
+    }
+
+    /// The integer under the key of the LWE ciphertexts of [`FheUint::get_bit_lwe`], into `res`, of rank 1 and of their
+    /// radix and precision: the LWE ciphertext of a bit is the sample extract of `res` rotated by minus
+    /// [`FheUint::bit_lwe_index`]. An override that extracts several bits switches once. Takes the scratch of
+    /// [`FheUint::get_bit_lwe`].
+    pub fn switch_to_lwe_key<R, M, BE>(
+        &self,
+        module: &M,
+        res: &mut R,
+        ks_glwe: Option<&GGLWEPreparedBackendRef<'_, BE>>,
+        ks_lwe: &GGLWEPreparedBackendRef<'_, BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        BE: Backend<OwnedBuf = D, ZnxWord = i64>,
+        R: GLWEToBackendMut<BE> + GLWEInfos,
+        Self: GLWEToBackendRef<BE>,
+        M: GLWEBytesOf<BE> + LWEFromGLWE<BE> + GLWEKeyswitch<BE>,
+    {
+        assert!(
+            scratch.available() >= Self::get_bit_lwe_tmp_bytes(module, res, self, ks_glwe, ks_lwe),
+            "switch_to_lwe_key: insufficient scratch"
+        );
+        self.with_extraction_input(module, ks_glwe, ks_lwe, scratch, |a, scratch| {
+            module.glwe_keyswitch(res, &a, ks_lwe, scratch)
+        });
+    }
+
+    /// Runs `switch`, the switch by `ks_lwe`, on its input: the narrowed integer, switched by `ks_glwe` when given.
+    fn with_extraction_input<M, BE>(
+        &self,
+        module: &M,
+        ks_glwe: Option<&GGLWEPreparedBackendRef<'_, BE>>,
+        ks_lwe: &GGLWEPreparedBackendRef<'_, BE>,
+        scratch: &mut ScratchArena<'_, BE>,
+        switch: impl FnOnce(&GLWEBackendRef<'_, BE>, &mut ScratchArena<'_, BE>),
+    ) where
+        BE: Backend<OwnedBuf = D, ZnxWord = i64>,
+        Self: GLWEToBackendRef<BE>,
+        M: GLWEBytesOf<BE> + GLWEKeyswitch<BE>,
+    {
         let mut a = GLWEToBackendRef::<BE>::to_backend_ref(self);
         a.set_k(extraction_input_k(self, ks_glwe, ks_lwe));
         // The keyswitch reads a lazy sum as is, which its margin tolerates.
@@ -750,9 +810,9 @@ impl<D: Data, T: UnsignedInteger, W: ZnxWord> FheUint<D, T, W> {
             };
             let (mut res_tmp, mut scratch_1) = scratch.borrow().take_glwe_scratch(&switched);
             module.glwe_keyswitch(&mut res_tmp, &&a, ks_glwe, &mut scratch_1);
-            module.lwe_from_glwe(res, &res_tmp, T::bit_index(bit) << log_gap, ks_lwe, &mut scratch_1);
+            switch(&GLWEToBackendRef::<BE>::to_backend_ref(&res_tmp), &mut scratch_1);
         } else {
-            module.lwe_from_glwe(res, &&a, T::bit_index(bit) << log_gap, ks_lwe, scratch);
+            switch(&a, scratch);
         }
     }
 
