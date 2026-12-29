@@ -23,22 +23,11 @@ where
         BE::bdd_circuit_execute_2w_to_1w::<C, H, T>(self, out, a, b, circuit, key, scratch)
     }
     #[allow(clippy::too_many_arguments)]
-    fn bdd_circuit_execute_2w_to_1w_tmp_bytes<C, T, R, G, H>(&self, res_infos: &R, ggsw_infos: &G, circuit: &C, key: &H) -> usize
-    where
-        C: GetBitCircuitInfo,
-        T: UnsignedInteger,
-        R: GLWEInfos,
-        G: GGSWInfos,
-        H: GetAutomorphismKey<BE>,
-    {
-        BE::bdd_circuit_execute_2w_to_1w_tmp_bytes::<C, T, R, G, H>(self, res_infos, ggsw_infos, circuit, key)
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, G, H>(
+    fn bdd_circuit_execute_2w_to_1w_tmp_bytes<C, T, R, A, B, H>(
         &self,
-        threads: usize,
         res_infos: &R,
-        ggsw_infos: &G,
+        a_infos: &A,
+        b_infos: &B,
         circuit: &C,
         key: &H,
     ) -> usize
@@ -46,11 +35,32 @@ where
         C: GetBitCircuitInfo,
         T: UnsignedInteger,
         R: GLWEInfos,
-        G: GGSWInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
         H: GetAutomorphismKey<BE>,
     {
-        BE::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<C, T, R, G, H>(
-            self, threads, res_infos, ggsw_infos, circuit, key,
+        BE::bdd_circuit_execute_2w_to_1w_tmp_bytes::<C, T, R, A, B, H>(self, res_infos, a_infos, b_infos, circuit, key)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, A, B, H>(
+        &self,
+        threads: usize,
+        res_infos: &R,
+        a_infos: &A,
+        b_infos: &B,
+        circuit: &C,
+        key: &H,
+    ) -> usize
+    where
+        C: GetBitCircuitInfo,
+        T: UnsignedInteger,
+        R: GLWEInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
+        H: GetAutomorphismKey<BE>,
+    {
+        BE::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<C, T, R, A, B, H>(
+            self, threads, res_infos, a_infos, b_infos, circuit, key,
         )
     }
     #[allow(clippy::too_many_arguments)]

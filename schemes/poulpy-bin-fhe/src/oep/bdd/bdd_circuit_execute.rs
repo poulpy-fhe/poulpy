@@ -16,10 +16,15 @@ pub unsafe trait BDDCircuitExecuteImpl: Backend {
     where
         R: GLWEInfos,
         G: GGSWInfos;
-    /// Default body: `bdd_circuit_execute_circuit_tmp_bytes_derived`, the selected [`Self::bdd_circuit_execute_tmp_bytes`] at
-    /// `circuit.max_state_size()`.
+    /// `bdd_circuit_execute_circuit_tmp_bytes_derived` takes the maximum selected
+    /// [`Self::bdd_circuit_execute_tmp_bytes`] across input layouts at `circuit.max_state_size()`.
     #[allow(clippy::too_many_arguments)]
-    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(module: &Module<Self>, res_infos: &R, ggsw_infos: &G, circuit: &C) -> usize
+    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(
+        module: &Module<Self>,
+        res_infos: &R,
+        ggsw_infos: &[G],
+        circuit: &C,
+    ) -> usize
     where
         R: GLWEInfos,
         G: GGSWInfos,
@@ -47,7 +52,7 @@ pub unsafe trait BDDCircuitExecuteImpl: Backend {
     }
     /// Reproduces
     /// [`bdd_circuit_execute_multi_thread_reference`](crate::reference::bdd::bdd_circuit_execute_multi_thread_reference)
-    /// bit for bit, within [`Self::bdd_circuit_execute_tmp_bytes`]; free in kernels, scheduling and scratch use within
+    /// bit for bit, within [`Self::bdd_circuit_execute_circuit_tmp_bytes`]; free in kernels, scheduling and scratch use within
     /// one worker bound per active worker, output bit-identical for every `threads` and executor.
     #[allow(clippy::too_many_arguments)]
     fn bdd_circuit_execute_multi_thread<C, G, O>(

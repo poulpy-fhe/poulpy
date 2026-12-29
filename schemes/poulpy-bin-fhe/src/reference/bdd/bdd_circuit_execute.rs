@@ -1,5 +1,4 @@
 use crate::bdd_arithmetic::*;
-use itertools::Itertools;
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
 #[allow(clippy::too_many_arguments)]
@@ -101,14 +100,7 @@ trait BddTrivialOne<BE: Backend> {
         R: GLWEToBackendMut<BE> + GLWEInfos;
 }
 
-pub(super) fn max_selector_tmp_bytes(
-    layouts: impl IntoIterator<Item = GGSWLayout>,
-    query: impl Fn(&GGSWLayout) -> usize,
-) -> usize {
-    layouts.into_iter().dedup().map(|layout| query(&layout)).max().unwrap_or(0)
-}
-
-fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worker_bytes: usize) -> usize {
+pub(super) fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worker_bytes: usize) -> usize {
     let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, output_size);
     workers
         .checked_mul(poulpy_hal::execution::worker_scratch_bytes::<BE>(worker_bytes))

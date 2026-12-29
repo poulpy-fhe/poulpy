@@ -1,6 +1,9 @@
 //! Exact coefficient and metadata parity for selection and BDD operations.
 
-use super::{GlweSnapshot, ParityBackend, assert_short_scratch_panics, fixture_ggsw, fixture_glwe, snapshot_ggsw, snapshot_glwe};
+use super::{
+    GlweSnapshot, ParityBackend, assert_panics_with, assert_short_scratch_panics, fixture_ggsw, fixture_glwe, snapshot_ggsw,
+    snapshot_glwe, snapshot_prepared_bits,
+};
 use crate::{api::*, bdd_arithmetic::*};
 use poulpy_core::test_suite::with_scratch;
 use poulpy_core::{GLWECopy, api::GGSWPreparedFactory, layouts::*};
@@ -474,6 +477,9 @@ where
         ..key
     };
     let mut outputs = Vec::new();
+    assert_panics_with("bdd_circuit_execute: missing input layouts", || {
+        module.bdd_circuit_execute_circuit_tmp_bytes(&layout, &[] as &[GGSWLayout], &TinyCircuit)
+    });
     for keys in [[key, key], [key, wide], [wide, key]] {
         let bits = [0, 1].map(|i| {
             let raw = fixture_ggsw(module, &keys[i], 31 + i as u8);
@@ -484,19 +490,22 @@ where
             bit
         });
         let inputs = BorrowedBits::<BE>(&bits);
-        let [a, b] = keys.map(|k| module.bdd_circuit_execute_circuit_tmp_bytes(&layout, &k, &TinyCircuit));
+        let inputs_before = snapshot_prepared_bits(&bits);
+        let per_worker = module.bdd_circuit_execute_circuit_tmp_bytes(&layout, &keys, &TinyCircuit);
         for threads in [1, 2, 8] {
             let mut out: Vec<_> = (0..3).map(|i| fixture_glwe(module, &layout, 50 + i)).collect();
             let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, 2);
-            let bytes = workers * poulpy_hal::execution::worker_scratch_bytes::<BE>(a.max(b));
+            let bytes = workers * poulpy_hal::execution::worker_scratch_bytes::<BE>(per_worker);
             let before: Vec<_> = out.iter().map(snapshot_glwe::<BE, _>).collect();
             assert_short_scratch_panics::<BE, _>(bytes, "bdd_circuit_execute: insufficient scratch", |s| {
                 module.bdd_circuit_execute_multi_thread(threads, &mut out, &inputs, &TinyCircuit, s)
             });
             assert_eq!(before, out.iter().map(snapshot_glwe::<BE, _>).collect::<Vec<_>>());
+            assert!(inputs_before == snapshot_prepared_bits(&bits));
             with_scratch::<BE, _>(bytes, |s| {
                 module.bdd_circuit_execute_multi_thread(threads, &mut out, &inputs, &TinyCircuit, s)
             });
+            assert!(inputs_before == snapshot_prepared_bits(&bits));
             outputs.extend(out.iter().map(snapshot_glwe::<BE, _>));
         }
     }

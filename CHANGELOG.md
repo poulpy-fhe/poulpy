@@ -209,7 +209,7 @@
 
 ### `poulpy-bin-fhe`
 
-- **Fix:** BDD workers reserve enough scratch for every input GGSW layout. Two-word operations accept either operand order with the larger of the two scratch query results ([#646](https://github.com/poulpy-fhe/poulpy/issues/646)).
+- **Breaking:** Two-word BDD scratch queries now take `a_infos, b_infos` in place of `ggsw_infos` so workers have enough space in either operand order ([#646](https://github.com/poulpy-fhe/poulpy/issues/646)). Pass the layout twice for matching inputs. This applies to the serial and multi-thread queries on the two-word `FheUint` arithmetic traits and `BDDCircuitExecute2WTo1W`. Custom `BDDCircuitExecute2WTo1WImpl` implementations must accept both layouts and cover both in each worker's budget. Callers and overrides of `bdd_circuit_execute_circuit_tmp_bytes` pass a slice of input layouts in place of a single layout.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.

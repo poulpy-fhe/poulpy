@@ -5,20 +5,37 @@ use crate::{
         FheUintSltu, FheUintSub,
     },
     blind_rotation::BlindRotationAlgo,
-    test_suite::parity::{assert_short_scratch_panics, snapshot_glwe},
+    test_suite::parity::{ParityBackend, assert_short_scratch_panics, fixture_glwe, snapshot_glwe, snapshot_prepared_bits},
 };
 use poulpy_core::{
     GLWEDecrypt,
-    layouts::{Base2K, GGSWLayout, GLWELayout, TorusPrecision},
+    layouts::{Base2K, GGSWInfos, GGSWLayout, GLWELayout, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{Backend, HostBackend, HostDataMut, HostDataRef, Module};
+use poulpy_hal::layouts::{Backend, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena};
+use std::marker::PhantomData;
+
+fn check_scratch<BE: Backend<ZnxWord = i64>>(
+    res: &mut FheUint<BE::OwnedBuf, u32, i64>,
+    inputs: [&FheUintPrepared<BE::OwnedBuf, u32, BE>; 2],
+    bytes: usize,
+    run: impl Fn(&mut FheUint<BE::OwnedBuf, u32, i64>, &mut ScratchArena<'_, BE>),
+) {
+    let snapshot = || inputs.map(|word| snapshot_prepared_bits(&word.bits));
+    let inputs_before = snapshot();
+    let before = snapshot_glwe::<BE, _>(res);
+    assert_short_scratch_panics::<BE, _>(bytes, "bdd_circuit_execute_2w_to_1w: insufficient scratch", |s| run(res, s));
+    assert_eq!(before, snapshot_glwe::<BE, _>(res));
+    assert!(inputs_before == snapshot());
+    with_scratch::<BE, _>(bytes, |s| run(res, s));
+    assert!(inputs_before == snapshot());
+}
 
 /// Checks two-word circuits in both orders across a selector limb boundary.
 pub fn test_bdd_mixed_layouts<BRA, BE>(ctx: &TestContext<BRA, BE>)
 where
     BRA: BlindRotationAlgo,
-    BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
+    BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend + ParityBackend,
     Module<BE>:
         GLWEDecrypt<BE> + FheUintPreparedFactory<u32, BE> + FheUintPreparedEncryptSk<u32, BE> + BDDCircuitExecute2WTo1W<BE>,
 {
@@ -49,24 +66,25 @@ where
     let (x, y) = (u32::MAX - 1, 7u32);
     let a = encrypt(x, &small);
     let b = encrypt(y, &large);
-    let mut res = FheUint::<_, u32, i64>::alloc_from_infos(module, &glwe);
+    let mut res = FheUint::<_, u32, i64> {
+        bits: fixture_glwe(module, &glwe, 15),
+        _phantom: PhantomData,
+    };
     let threads = 4;
-    let layouts = [&small, &large];
-    let [add_a, add_b] = layouts.map(|g| res.add_multi_thread_tmp_bytes(module, threads, &glwe, g, key));
-    let [sub_a, sub_b] = layouts.map(|g| res.sub_tmp_bytes(module, &glwe, g, key));
-    let [sltu_a, sltu_b] = layouts.map(|g| res.sltu_tmp_bytes(module, &glwe, g, key));
-    let add_bytes = add_a.max(add_b);
     for (a, b, x, y) in [(&a, &b, x, y), (&b, &a, y, x)] {
-        let before = snapshot_glwe::<BE, _>(&res);
-        assert_short_scratch_panics::<BE, _>(add_bytes, "bdd_circuit_execute_2w_to_1w: insufficient scratch", |s| {
+        let (left, right) = (a.ggsw_layout(), b.ggsw_layout());
+        let add_bytes = res.add_multi_thread_tmp_bytes(module, threads, &glwe, &left, &right, key);
+        check_scratch(&mut res, [a, b], add_bytes, |res, s| {
             res.add_multi_thread(module, threads, a, b, key, s)
         });
-        assert_eq!(before, snapshot_glwe::<BE, _>(&res));
-        with_scratch::<BE, _>(add_bytes, |s| res.add_multi_thread(module, threads, a, b, key, s));
         assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), x.wrapping_add(y));
-        with_scratch::<BE, _>(sub_a.max(sub_b), |s| res.sub(module, a, b, key, s));
+
+        let sub_bytes = res.sub_tmp_bytes(module, &glwe, &left, &right, key);
+        check_scratch(&mut res, [a, b], sub_bytes, |res, s| res.sub(module, a, b, key, s));
         assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), x.wrapping_sub(y));
-        with_scratch::<BE, _>(sltu_a.max(sltu_b), |s| res.sltu(module, a, b, key, s));
+
+        let sltu_bytes = res.sltu_tmp_bytes(module, &glwe, &left, &right, key);
+        check_scratch(&mut res, [a, b], sltu_bytes, |res, s| res.sltu(module, a, b, key, s));
         assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), u32::from(x < y));
     }
 }

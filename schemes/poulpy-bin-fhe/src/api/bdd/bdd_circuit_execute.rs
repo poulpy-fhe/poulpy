@@ -13,15 +13,20 @@ pub trait BDDCircuitExecute<BE: Backend> {
     /// thread of BDD circuit evaluation.
     ///
     /// `state_size` is the maximum number of live intermediate GLWE values
-    /// (i.e. `max_inter_state` from [`BitCircuit`]). For mixed inputs, take the
-    /// maximum query result across the GGSW layouts of the circuit's input bits.
+    /// (i.e. `max_inter_state` from [`BitCircuit`]). This bound covers one
+    /// selector layout. For mixed inputs use [`Self::bdd_circuit_execute_circuit_tmp_bytes`].
     fn bdd_circuit_execute_tmp_bytes<R, G>(&self, state_size: usize, res_infos: &R, ggsw_infos: &G) -> usize
     where
         R: GLWEInfos,
         G: GGSWInfos;
     #[allow(clippy::too_many_arguments)]
-    /// [`Self::bdd_circuit_execute_tmp_bytes`] at `circuit.max_state_size()`.
-    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(&self, res_infos: &R, ggsw_infos: &G, circuit: &C) -> usize
+    /// Per-worker scratch for the circuit. Include every distinct GGSW input
+    /// layout in `ggsw_infos`. Repeated layouts are allowed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the circuit takes inputs and no layouts are supplied.
+    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(&self, res_infos: &R, ggsw_infos: &[G], circuit: &C) -> usize
     where
         R: GLWEInfos,
         G: GGSWInfos,
@@ -46,7 +51,7 @@ pub trait BDDCircuitExecute<BE: Backend> {
     /// Partitions the output bits across at most `threads` workers using the
     /// selected backend's task executor. Each worker receives a dedicated slice of the
     /// scratch arena of size
-    /// [`bdd_circuit_execute_tmp_bytes`][Self::bdd_circuit_execute_tmp_bytes].
+    /// [`Self::bdd_circuit_execute_circuit_tmp_bytes`].
     ///
     /// # Panics
     ///

@@ -9,9 +9,9 @@ use poulpy_hal::layouts::*;
 /// `[0, T::BITS)` and `b` occupying `[T::BITS, 2*T::BITS)`.  After BDD
 /// evaluation the output bits are repacked into a single [`FheUint`].
 ///
-/// The words may use different GGSW layouts. Query scratch for each layout
-/// and use the larger byte count. Both execution forms reject insufficient
-/// scratch before writing to `out`.
+/// Pass both input GGSW layouts to the scratch query, in operand order.
+/// Each worker can process either layout. Both execution forms reject
+/// insufficient scratch before writing to `out`.
 pub trait BDDCircuitExecute2WTo1W<BE: Backend> {
     #[allow(clippy::too_many_arguments)]
     fn bdd_circuit_execute_2w_to_1w<C, H, T>(
@@ -30,21 +30,11 @@ pub trait BDDCircuitExecute2WTo1W<BE: Backend> {
     #[allow(clippy::too_many_arguments)]
     /// Minimum scratch size in bytes for [`bdd_circuit_execute_2w_to_1w`][Self::bdd_circuit_execute_2w_to_1w]
     /// (one BDD worker).
-    fn bdd_circuit_execute_2w_to_1w_tmp_bytes<C, T, R, G, H>(&self, res_infos: &R, ggsw_infos: &G, circuit: &C, key: &H) -> usize
-    where
-        C: GetBitCircuitInfo,
-        T: UnsignedInteger,
-        R: GLWEInfos,
-        G: GGSWInfos,
-        H: GetAutomorphismKey<BE>;
-    #[allow(clippy::too_many_arguments)]
-    /// Minimum scratch size in bytes for [`bdd_circuit_execute_2w_to_1w_multi_thread`][Self::bdd_circuit_execute_2w_to_1w_multi_thread].
-    /// Operations Z x Z -> Z
-    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, G, H>(
+    fn bdd_circuit_execute_2w_to_1w_tmp_bytes<C, T, R, A, B, H>(
         &self,
-        threads: usize,
         res_infos: &R,
-        ggsw_infos: &G,
+        a_infos: &A,
+        b_infos: &B,
         circuit: &C,
         key: &H,
     ) -> usize
@@ -52,7 +42,26 @@ pub trait BDDCircuitExecute2WTo1W<BE: Backend> {
         C: GetBitCircuitInfo,
         T: UnsignedInteger,
         R: GLWEInfos,
-        G: GGSWInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
+        H: GetAutomorphismKey<BE>;
+    #[allow(clippy::too_many_arguments)]
+    /// Minimum scratch size in bytes for [`bdd_circuit_execute_2w_to_1w_multi_thread`][Self::bdd_circuit_execute_2w_to_1w_multi_thread].
+    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, A, B, H>(
+        &self,
+        threads: usize,
+        res_infos: &R,
+        a_infos: &A,
+        b_infos: &B,
+        circuit: &C,
+        key: &H,
+    ) -> usize
+    where
+        C: GetBitCircuitInfo,
+        T: UnsignedInteger,
+        R: GLWEInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
         H: GetAutomorphismKey<BE>;
     #[allow(clippy::too_many_arguments)]
     fn bdd_circuit_execute_2w_to_1w_multi_thread<C, H, T>(
