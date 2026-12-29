@@ -10,6 +10,9 @@ macro_rules! define_bdd_2w_to_1w_trait {
     ($(#[$meta:meta])* $vis:vis $trait_name:ident, $method_name:ident) => {
         paste::paste! {
             $(#[$meta])*
+            ///
+            /// For different input layouts, use the larger of the two scratch
+            /// queries as described by [`BDDCircuitExecute2WTo1W`].
             $vis trait $trait_name<T: UnsignedInteger, BE: Backend> {
 
                 /// Single-threaded version

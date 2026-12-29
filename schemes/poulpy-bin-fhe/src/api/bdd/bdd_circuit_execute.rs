@@ -13,7 +13,20 @@ pub trait BDDCircuitExecute<BE: Backend> {
     /// thread of BDD circuit evaluation.
     ///
     /// `state_size` is the maximum number of live intermediate GLWE values
-    /// (i.e. `max_inter_state` from [`BitCircuit`]).
+    /// (i.e. `max_inter_state` from [`BitCircuit`]). For mixed inputs, take the
+    /// maximum query result across the GGSW layouts of the circuit's input bits.
+    fn bdd_circuit_execute_tmp_bytes<R, G>(&self, state_size: usize, res_infos: &R, ggsw_infos: &G) -> usize
+    where
+        R: GLWEInfos,
+        G: GGSWInfos;
+    #[allow(clippy::too_many_arguments)]
+    /// [`Self::bdd_circuit_execute_tmp_bytes`] at `circuit.max_state_size()`.
+    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(&self, res_infos: &R, ggsw_infos: &G, circuit: &C) -> usize
+    where
+        R: GLWEInfos,
+        G: GGSWInfos,
+        C: GetBitCircuitInfo;
+    #[allow(clippy::too_many_arguments)]
     /// Single-threaded BDD circuit evaluation.
     ///
     /// Evaluates `circuit` on `inputs`, writing one GLWE ciphertext per output
@@ -22,17 +35,6 @@ pub trait BDDCircuitExecute<BE: Backend> {
     ///
     /// Delegates to [`bdd_circuit_execute_multi_thread`][Self::bdd_circuit_execute_multi_thread]
     /// with `threads = 1`.
-    fn bdd_circuit_execute_tmp_bytes<R, G>(&self, state_size: usize, res_infos: &R, ggsw_infos: &G) -> usize
-    where
-        R: GLWEInfos,
-        G: GGSWInfos;
-    #[allow(clippy::too_many_arguments)]
-    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(&self, res_infos: &R, ggsw_infos: &G, circuit: &C) -> usize
-    where
-        R: GLWEInfos,
-        G: GGSWInfos,
-        C: GetBitCircuitInfo;
-    #[allow(clippy::too_many_arguments)]
     fn bdd_circuit_execute<C, G, O>(&self, out: &mut [O], inputs: &G, circuit: &C, scratch: &mut ScratchArena<'_, BE>)
     where
         G: GetGGSWBit<BE> + BitSize,
@@ -48,7 +50,7 @@ pub trait BDDCircuitExecute<BE: Backend> {
     ///
     /// # Panics
     ///
-    /// Panics if the arena cannot provide one scratch slice per active worker.
+    /// Panics before writing to `out` if the arena cannot provide one scratch slice per active worker.
     fn bdd_circuit_execute_multi_thread<C, G, O>(
         &self,
         threads: usize,

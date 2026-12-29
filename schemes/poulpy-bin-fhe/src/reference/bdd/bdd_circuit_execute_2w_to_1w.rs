@@ -1,11 +1,10 @@
+use super::max_selector_tmp_bytes;
 use crate::bdd_arithmetic::*;
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
-use std::marker::PhantomData;
 
 struct FheUintHelper<'a, T: UnsignedInteger, BE: Backend<ZnxWord = i64>> {
-    data: Vec<&'a dyn GetGGSWBit<BE>>,
-    _phantom: PhantomData<T>,
+    data: [&'a FheUintPrepared<BE::OwnedBuf, T, BE>; 2],
 }
 
 impl<'a, T: UnsignedInteger, BE: Backend<ZnxWord = i64>> GetGGSWBit<BE> for FheUintHelper<'a, T, BE> {
@@ -73,23 +72,14 @@ pub fn bdd_circuit_execute_2w_to_1w_multi_thread_reference<BE, C, H, T>(
     BE: Backend<ZnxWord = i64>,
     Module<BE>: Sized + GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
 {
-    // Collects inputs into a single array
-    let inputs: Vec<&dyn GetGGSWBit<BE>> = [a as &dyn GetGGSWBit<BE>, b as &dyn GetGGSWBit<BE>].to_vec();
-    let helper: FheUintHelper<'_, T, BE> = FheUintHelper {
-        data: inputs,
-        _phantom: PhantomData,
-    };
-
+    let helper = FheUintHelper { data: [a, b] };
+    let bytes = max_selector_tmp_bytes(helper.data.map(GGSWInfos::ggsw_layout), |layout| {
+        bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<BE, C, T, _, _, _>(
+            module, threads, out, layout, circuit, key,
+        )
+    });
     assert!(
-        scratch.available()
-            >= bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<BE, C, T, _, _, _>(
-                module,
-                threads,
-                out,
-                a.get_bit(0),
-                circuit,
-                key
-            ),
+        scratch.available() >= bytes,
         "bdd_circuit_execute_2w_to_1w: insufficient scratch"
     );
     let (mut out_bits, mut scratch_1) = scratch.borrow().take_glwe_slice_scratch(T::BITS as usize, out);

@@ -1,4 +1,5 @@
 use crate::bdd_arithmetic::*;
+use itertools::Itertools;
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
 #[allow(clippy::too_many_arguments)]
@@ -48,11 +49,17 @@ pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C,
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + Sync,
 {
-    assert!(inputs.bit_size() >= circuit.input_size());
+    let input_size = circuit.input_size();
+    assert!(inputs.bit_size() >= input_size);
     assert!(out.len() >= circuit.output_size());
     let output_size = circuit.output_size();
-    let scratch_thread_size = (output_size > 0)
-        .then(|| bdd_circuit_execute_tmp_bytes_reference(module, circuit.max_state_size(), &out[0], inputs.get_bit(0)));
+    let scratch_thread_size = (output_size > 0).then(|| {
+        let state_size = circuit.max_state_size();
+        let layouts = (0..input_size).map(|i| inputs.get_bit(i).ggsw_layout());
+        max_selector_tmp_bytes(layouts, |layout| {
+            bdd_circuit_execute_tmp_bytes_reference(module, state_size, &out[0], layout)
+        })
+    });
     if let Some(scratch_thread_size) = scratch_thread_size {
         assert!(
             scratch.available() >= bdd_parallel_tmp_bytes::<BE>(threads, output_size, scratch_thread_size),
@@ -92,6 +99,13 @@ trait BddTrivialOne<BE: Backend> {
     fn set_bdd_trivial_one<R>(&self, res: &mut R, prepared: &Self::Prepared)
     where
         R: GLWEToBackendMut<BE> + GLWEInfos;
+}
+
+pub(super) fn max_selector_tmp_bytes(
+    layouts: impl IntoIterator<Item = GGSWLayout>,
+    query: impl Fn(&GGSWLayout) -> usize,
+) -> usize {
+    layouts.into_iter().dedup().map(|layout| query(&layout)).max().unwrap_or(0)
 }
 
 fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worker_bytes: usize) -> usize {

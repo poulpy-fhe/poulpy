@@ -8,6 +8,10 @@ use poulpy_hal::layouts::*;
 /// concatenated into a virtual bit-array, with `a` occupying bits
 /// `[0, T::BITS)` and `b` occupying `[T::BITS, 2*T::BITS)`.  After BDD
 /// evaluation the output bits are repacked into a single [`FheUint`].
+///
+/// The words may use different GGSW layouts. Query scratch for each layout
+/// and use the larger byte count. Both execution forms reject insufficient
+/// scratch before writing to `out`.
 pub trait BDDCircuitExecute2WTo1W<BE: Backend> {
     #[allow(clippy::too_many_arguments)]
     fn bdd_circuit_execute_2w_to_1w<C, H, T>(
