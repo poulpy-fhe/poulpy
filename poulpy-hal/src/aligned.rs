@@ -277,6 +277,35 @@ mod tests {
         assert!(is_aligned(AlignedBuf::default().as_ptr()));
     }
 
+    /// glibc puts a header before a large buffer, so its first byte is not on a
+    /// page boundary. The advice must cover the buffer without splitting its
+    /// mapping.
+    #[cfg(all(target_os = "linux", not(miri)))]
+    #[test]
+    fn large_buffers_are_advised_for_huge_pages() {
+        let buf = AlignedVec::<u8>::zeroed(64 << 20, DEFAULTALIGN);
+        let first = buf.as_ptr() as usize;
+        let last = first + buf.len() - 1;
+        // Without this file the kernel has no transparent huge pages.
+        let supported = std::path::Path::new("/sys/kernel/mm/transparent_hugepage/enabled").exists();
+        let Some(smaps) = std::fs::read_to_string("/proc/self/smaps").ok().filter(|_| supported) else {
+            return;
+        };
+        let mut inside = false;
+        for line in smaps.lines() {
+            let range = line.split_whitespace().next().and_then(|range| range.split_once('-'));
+            let bounds = range.map(|(start, end)| [start, end].map(|bound| usize::from_str_radix(bound, 16)));
+            if let Some([Ok(start), Ok(end)]) = bounds {
+                inside = (start..end).contains(&first);
+                assert!(!inside || last < end, "the buffer is split over several mappings");
+            } else if let Some(flags) = line.strip_prefix("VmFlags:").filter(|_| inside) {
+                assert!(flags.split_whitespace().any(|flag| flag == "hg"), "no advice in{flags}");
+                return;
+            }
+        }
+        panic!("the buffer is not mapped");
+    }
+
     #[test]
     fn drop_frees_with_the_allocating_layout() {
         // Every size and alignment below is a distinct layout Miri checks on drop.

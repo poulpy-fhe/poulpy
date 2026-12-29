@@ -271,9 +271,12 @@ fn hugepage_min_bytes() -> usize {
     *THRESH
 }
 
-/// `madvise(MADV_HUGEPAGE)` on a freshly-allocated range. Skipped if the
-/// pointer is not page-aligned (non-mmap'd heap arenas) or the size is
-/// below the threshold. Failure is silently ignored — advisory only.
+/// `madvise(MADV_HUGEPAGE)` on the pages of a freshly-allocated range. The call
+/// refuses an address inside a page, and glibc returns one for a large
+/// allocation, because it puts a header at the start of the mapping. The range
+/// is extended to the pages it touches: advice on a part of a mapping splits it,
+/// and Linux limits the mappings of a process. Skipped if the size is below the
+/// threshold. Failure is silently ignored — advisory only.
 #[cfg(all(target_os = "linux", not(miri)))]
 fn advise_hugepage(ptr: *mut u8, size: usize) {
     if size < hugepage_min_bytes() {
@@ -284,14 +287,11 @@ fn advise_hugepage(ptr: *mut u8, size: usize) {
         return;
     }
     let page_size = page_size as usize;
-    if !(ptr as usize).is_multiple_of(page_size) {
-        return;
-    }
-    let len = size - (size % page_size);
-    if len == 0 {
-        return;
-    }
-    let _ = unsafe { libc::madvise(ptr.cast(), len, libc::MADV_HUGEPAGE) };
+    let lead = ptr as usize % page_size;
+    let len = (lead + size).next_multiple_of(page_size);
+    // SAFETY: each page holds a byte of the allocation, so it is mapped, and the
+    // advice does not change its contents.
+    let _ = unsafe { libc::madvise(ptr.wrapping_sub(lead).cast(), len, libc::MADV_HUGEPAGE) };
 }
 
 #[cfg(not(all(target_os = "linux", not(miri))))]
