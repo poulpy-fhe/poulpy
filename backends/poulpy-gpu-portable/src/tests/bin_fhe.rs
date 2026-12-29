@@ -5,10 +5,8 @@ poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::te
 
 use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
 use poulpy_bin_fhe::{
-    api::{BDDKeyEncryptSk, FheUintPrepare, FheUintPreparedEncryptSk},
-    bdd_arithmetic::{
-        BDDKey, BDDKeyPreparedFactory, FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger,
-    },
+    api::{FheUintPrepare, FheUintPreparedEncryptSk},
+    bdd_arithmetic::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
     blind_rotation::{BlindRotationKey, BlindRotationKeyLayout, CGGI},
     reference::bdd::FheUintPrepareReference,
 };
@@ -19,7 +17,7 @@ use poulpy_core::{
     test_suite::assert_refuses_before_scratch,
 };
 use poulpy_hal::{
-    api::{ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
+    api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, DataView, Module, ScratchOwned},
 };
 
@@ -287,60 +285,6 @@ fn fhe_uint_prepare_falls_back() {
     }
 }
 
-/// The keys of the BDD example, encrypted and prepared: the launches and the time of each.
-#[test]
-#[ignore = "measurement: run in release, alone"]
-fn bdd_keys_launches() {
-    let layout = Preparation::<u32>::new(1024, 567, 7, 1, true).layout;
-    let module = Module::<Gpu>::new(1024);
-    let mut source = module.source([5; 32]);
-    let mut sk = module.glwe_secret_alloc(layout.cbt_layout.brk_layout.rank);
-    module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);
-    let mut sk_lwe = module.lwe_secret_alloc(layout.cbt_layout.brk_layout.n_lwe);
-    module.lwe_secret_fill_binary_block(&mut sk_lwe, 7, &mut source);
-    let mut raw: BDDKey<Buf, CGGI, i64> = BDDKey::alloc_from_infos(&module, &layout);
-    let mut key = module.bdd_key_prepared_alloc_from_infos(&layout);
-    let [encrypt, prepare] = [
-        module.bdd_key_encrypt_sk_tmp_bytes(&layout),
-        module.bdd_key_prepare_tmp_bytes(&layout),
-    ];
-    let mut scratch = ScratchOwned::<Gpu>::alloc(encrypt.max(prepare));
-    for prepared in [false, true] {
-        let mut run = || {
-            if prepared {
-                module.bdd_key_prepare(&mut key, &raw, &mut scratch.borrow());
-            } else {
-                let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
-                module.bdd_key_encrypt_sk(&mut raw, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
-            }
-            module.synchronize();
-        };
-        run();
-        crate::reset_launch_counters();
-        run();
-        let (counters, breakdown) = (crate::launch_counters(), crate::launch_breakdown());
-        let mut times: Vec<f64> = (0..5)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                run();
-                start.elapsed().as_secs_f64() * 1e3
-            })
-            .collect();
-        times.sort_by(f64::total_cmp);
-        println!(
-            "KEYS prepared={prepared} launches={} MB={:.1} min={:.2} median={:.2} ms scratch={} bytes",
-            counters.launches,
-            counters.bytes as f64 / 1e6,
-            times[0],
-            times[times.len() / 2],
-            if prepared { prepare } else { encrypt },
-        );
-        for kernel in breakdown {
-            println!("  {} {} {:.1} MB", kernel.label, kernel.launches, kernel.bytes as f64 / 1e6);
-        }
-    }
-}
-
 /// The binary-FHE client runs on the device. The host uploads one polynomial to prepare the keys, the encoded word or
 /// each of its bits, and reads the decrypted plaintext.
 #[test]
@@ -407,9 +351,9 @@ fn blind_rotation_key_matches_portable() {
     // that the largest buffer of a browser does not hold whole.
     for infos in [
         layout(256, 35, 17, 3, 17, 1),
-        layout(64, 33, 12, 2, 5, 2),
+        layout(64, 33, 12, 2, 17, 2),
         layout(64, 1, 52, 1, 60, 3),
-        layout(64, 3, 62, 2, 3, 1),
+        layout(64, 3, 62, 2, 65, 1),
         layout(4096, 33, 17, 3, 17, 1),
     ] {
         macro_rules! key {

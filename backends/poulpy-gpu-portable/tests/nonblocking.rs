@@ -8,41 +8,89 @@ use poulpy_hal::{
     layouts::{Backend, CopyFromHost, Module, Standard, VecZnx, VecZnxToBackendMut, VecZnxToBackendRef},
 };
 
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_client_never_blocks() {
-    pollster::block_on(async {
-        Wgpu::initialize().await.expect("no device");
-        // The device is set up: nothing to do.
-        Wgpu::initialize().await.expect("no device");
-        let (n, cols, size) = (1usize << 12, 2, 3);
-        let module = Module::<NTT4x30Wgpu>::new(n as u64);
-        let mut a = VecZnxAlloc::<NTT4x30Wgpu>::vec_znx_alloc::<Standard>(&module, n, cols, size);
-        let words: Vec<i64> = (0..(n * cols * size) as i64).map(|i| i - 1000).collect();
-        a.data_mut().copy_from_host(bytemuck::cast_slice(&words));
-        let mut sum = VecZnxAlloc::<NTT4x30Wgpu>::vec_znx_alloc::<Standard>(&module, n, cols, size);
-        let add = |sum: &mut VecZnx<<NTT4x30Wgpu as Backend>::OwnedBuf, i64>, col| {
-            module.vec_znx_add_assign(
-                &mut VecZnxToBackendMut::<NTT4x30Wgpu>::to_backend_mut(sum),
-                col,
-                &VecZnxToBackendRef::<NTT4x30Wgpu>::to_backend_ref(&a),
-                col,
-            )
-        };
-        for col in 0..cols {
-            for _ in 0..3 {
-                add(&mut sum, col);
-            }
+    pollster::block_on(client());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn client() {
+    Wgpu::initialize().await.expect("no device");
+    // The device is set up: nothing to do.
+    Wgpu::initialize().await.expect("no device");
+    let (n, cols, size) = (1usize << 12, 2, 3);
+    let module = Module::<NTT4x30Wgpu>::new(n as u64);
+    let mut a = VecZnxAlloc::<NTT4x30Wgpu>::vec_znx_alloc::<Standard>(&module, n, cols, size);
+    let words: Vec<i64> = (0..(n * cols * size) as i64).map(|i| i - 1000).collect();
+    a.data_mut().copy_from_host(bytemuck::cast_slice(&words));
+    let mut sum = VecZnxAlloc::<NTT4x30Wgpu>::vec_znx_alloc::<Standard>(&module, n, cols, size);
+    let add = |sum: &mut VecZnx<<NTT4x30Wgpu as Backend>::OwnedBuf, i64>, col| {
+        module.vec_znx_add_assign(
+            &mut VecZnxToBackendMut::<NTT4x30Wgpu>::to_backend_mut(sum),
+            col,
+            &VecZnxToBackendRef::<NTT4x30Wgpu>::to_backend_ref(&a),
+            col,
+        )
+    };
+    for col in 0..cols {
+        for _ in 0..3 {
+            add(&mut sum, col);
         }
-        let download = sum.data().download();
-        // Work queued after the call does not reach it.
-        add(&mut sum, 0);
-        let expected: Vec<i64> = words.iter().map(|word| 3 * word).collect();
-        assert!(download.await == bytemuck::cast_slice::<i64, u8>(&expected), "download");
-        handle(&module).synchronized().await;
-        assert!(
-            sum.data().download().await == NTT4x30Wgpu::to_host_bytes(sum.data()),
-            "download and transfer"
-        );
-        assert!(NTT4x30Wgpu::alloc_bytes(0).download().await.is_empty(), "empty buffer");
-    });
+    }
+    let download = sum.data().download();
+    // Work queued after the call does not reach it.
+    for col in 0..cols {
+        add(&mut sum, col);
+    }
+    let mut expected: Vec<i64> = words.iter().map(|word| 3 * word).collect();
+    assert!(download.await == bytemuck::cast_slice::<i64, u8>(&expected), "download");
+    handle(&module).synchronized().await;
+    for (sum, word) in expected.iter_mut().zip(&words) {
+        *sum += word;
+    }
+    assert_eq!(sum.data().download().await, bytemuck::cast_slice::<i64, u8>(&expected));
+    assert!(NTT4x30Wgpu::alloc_bytes(0).download().await.is_empty(), "empty buffer");
+    #[cfg(feature = "enable-ckks")]
+    decode_wide_plaintext().await;
+}
+
+#[cfg(feature = "enable-ckks")]
+async fn decode_wide_plaintext() {
+    use poulpy_ckks::{
+        GLWEPlaintextMeta, Scale, SetCKKSInfos,
+        api::CKKSEncodingOps,
+        layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc},
+    };
+    use poulpy_gpu_portable::{decode_slots, encode_slots};
+
+    let module = Module::<NTT4x30Wgpu>::new(64);
+    let mut values = [0.0f32; 64];
+    values[..32].fill(1.0);
+    for k in [104usize, 127] {
+        let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 52usize.into(), k.into());
+        pt.set_meta(GLWEPlaintextMeta {
+            scale: Scale::Log(0),
+            ..Default::default()
+        });
+        if k == 104 {
+            let mut buffer = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&values);
+            module.ckks_decode_slots_into(&pt, &mut buffer).unwrap();
+            assert!(buffer.data.download().await.iter().all(|&b| b == 0));
+        }
+        let mut buffer = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&values);
+        #[cfg(target_arch = "wasm32")]
+        if k == 127 {
+            assert!(module.ckks_decode_slots_into(&pt, &mut buffer).is_err());
+            assert_eq!(buffer.data.download().await, bytemuck::cast_slice::<f32, u8>(&values));
+        }
+        encode_slots(&module, &mut pt, &mut buffer).await.unwrap();
+        decode_slots(&module, &pt, &mut buffer).await.unwrap();
+        for (bytes, expected) in buffer.data.download().await.chunks_exact(4).zip(values) {
+            assert_eq!(f32::from_ne_bytes(bytes.try_into().unwrap()), expected);
+        }
+    }
 }

@@ -46,7 +46,11 @@ cubecl = {workspace = true}
 cubecl-environment = {workspace = true}
 pollster = {workspace = true}
 
-[dev-dependencies]
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+getrandom = {workspace = true, features = ["wasm_js"]}
+wasm-bindgen-test = {workspace = true}
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Shared test helpers and the portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-blas"]}
 # The parity of the device sampler with the official ChaCha8.

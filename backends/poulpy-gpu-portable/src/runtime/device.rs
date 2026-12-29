@@ -245,6 +245,17 @@ fn device_client(name: &str, index: usize, accept: impl Fn(RuntimeId) -> bool) -
     let device = devices
         .get(index)
         .unwrap_or_else(|| panic!("no {name} device at index {index} ({} found)", devices.len()));
+    pinned_client(device)
+}
+
+#[cfg(any(
+    feature = "enable-cuda",
+    feature = "enable-hip",
+    feature = "enable-metal",
+    feature = "enable-vulkan",
+    feature = "enable-wgpu"
+))]
+fn pinned_client(device: &Device) -> Client {
     let mut client = device.client();
     // Every thread reaches the device through this one client. Pinned to its
     // own stream, the launches, the host transfers and the replays of
@@ -338,29 +349,31 @@ gpu_runtime!(
 
 #[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
 impl Wgpu {
-    /// Sets the device up without blocking the thread, before the first module or buffer of
-    /// [`NTT4x30Wgpu`](crate::NTT4x30Wgpu). A browser needs it: the setup on first use waits for the device there, which it
-    /// refuses. Elsewhere it is optional.
+    /// Initializes the selected WebGPU device without blocking. In a browser, await this before
+    /// creating any [`NTT4x30Wgpu`](crate::NTT4x30Wgpu) module or buffer. Subsequent calls do nothing.
     ///
-    /// Does nothing once the device is in use. Call it once: a call made while another is pending fails.
+    /// # Errors
+    /// Returns an error if the selected device is unavailable or CubeCL cannot initialize it.
     pub async fn initialize() -> Result<(), cubecl::wgpu::WgpuInitError> {
-        use cubecl::wgpu::{AutoGraphicsApi, RuntimeOptions, WgpuDevice, try_init_setup_async};
+        use cubecl::wgpu::{AutoGraphicsApi, RuntimeOptions, WgpuInitError, try_init_setup_async};
         let (index, client) = Self::state();
         if client.get().is_some() {
             return Ok(());
         }
         construct();
+        let index = *index.get_or_init(|| 0);
         let device = Device::enumerate_all()
             .into_iter()
             .filter_map(|device| match device {
                 Device::Wgpu(device) => Some(device),
                 _ => None,
             })
-            .nth(*index.get_or_init(|| 0))
-            .unwrap_or_else(WgpuDevice::default);
+            .nth(index)
+            .ok_or_else(|| WgpuInitError::InvalidConfiguration {
+                message: format!("no wgpu device at index {index}"),
+            })?;
         try_init_setup_async::<AutoGraphicsApi>(&device, RuntimeOptions::default()).await?;
-        // The client CubeCL registered for the device.
-        Self::client();
+        client.get_or_init(|| pinned_client(&Device::Wgpu(device)));
         Ok(())
     }
 }

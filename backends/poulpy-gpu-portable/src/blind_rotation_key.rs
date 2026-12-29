@@ -40,7 +40,8 @@ use cubecl::prelude::*;
 
 type BE<RT> = NTT4x30Gpu<RT>;
 
-/// Most GGSW ciphertexts encrypted at once. The scratch holds the ciphertexts of a batch, whatever the LWE dimension.
+/// At the BDD benchmark dimensions on RX 7900 XTX, 32 saves 21% over 16.
+/// A batch of 64 doubles scratch for another 8% (see the bin_fhe measurements in CHANGELOG.md).
 const BATCH: usize = 32;
 
 unsafe impl<RT: GpuRuntime> BlindRotationKeyEncryptSkImpl<CGGI> for BE<RT>

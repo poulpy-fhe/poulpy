@@ -526,6 +526,53 @@ fn asynchronous_encoding_matches_the_blocking_one() {
     }
 }
 
+#[test]
+fn test_decode_slots_wide_f32() {
+    use poulpy_ckks::{
+        CKKSLayout, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+
+    fn check<R: Ring + poulpy_ckks::reference::encoding::CKKSSlotEmbedding>()
+    where
+        Module<Gpu>: GLWEFill<Gpu, R>,
+        Module<NTT4x30Portable>: GLWEFill<NTT4x30Portable, R>,
+        NTT4x30Portable: CKKSEncodingImpl<f32, R>,
+    {
+        use poulpy_ckks::CKKSModuleInfos;
+        let device = Module::<Gpu>::new(64);
+        let portable = Module::<NTT4x30Portable>::new(64);
+        for k in [104usize, 127] {
+            let layout = CKKSLayout {
+                glwe_layout: GLWELayout {
+                    n: 64usize.into(),
+                    base2k: 52usize.into(),
+                    k: k.into(),
+                    rank: 0usize.into(),
+                },
+                meta: GLWEPlaintextMeta {
+                    scale: Scale::Log(0),
+                    ..Default::default()
+                },
+            };
+            let dirty = vec![f32::NAN; 2 * device.ckks_max_slots::<R>()];
+            let mut expected = CKKSEncodingBuffer::from_host::<NTT4x30Portable>(&dirty);
+            let host = fixture_plaintext::<_, R>(&portable, &layout, 29);
+            NTT4x30Portable::ckks_decode_slots_into(&portable, &host, &mut expected).unwrap();
+            let pt = fixture_plaintext::<_, R>(&device, &layout, 29);
+            let mut slots = CKKSEncodingBuffer::from_host::<Gpu>(&dirty);
+            pollster::block_on(crate::decode_slots(&device, &pt, &mut slots)).unwrap();
+            assert_eq!(
+                bytemuck::cast_slice::<f32, u32>(&slots.to_host::<Gpu>()),
+                bytemuck::cast_slice::<f32, u32>(&expected.to_host::<NTT4x30Portable>())
+            );
+        }
+    }
+    check::<Standard>();
+    check::<ConjugateInvariant>();
+}
+
 /// A refusal names the operation called, blocking or not, and the decoding of a precision that the host codec refuses reads
 /// nothing back.
 #[test]
@@ -578,7 +625,10 @@ fn codec_refusals_match_the_blocking_ones() {
     let mut slots = buffer(0.0);
     let events = super::host_events(|| {
         let result = <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_decode_slots_into(&module, &pt, &mut slots);
-        assert!(result.unwrap_err().to_string().contains("at most 127 torus bits"));
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("at most 127 torus bits"));
+        let result = pollster::block_on(crate::decode_slots(&module, &pt, &mut slots));
+        assert_eq!(result.unwrap_err().to_string(), error);
     });
     assert_eq!(events, (0, 0, 0));
 }

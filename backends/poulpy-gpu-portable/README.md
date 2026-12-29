@@ -47,6 +47,22 @@ cargo bench -p poulpy-gpu-portable --bench bootstrapping --features enable-metal
 cargo bench -p poulpy-gpu-portable --bench gbfv_bootstrapping --features enable-metal,enable-gbfv
 ```
 
+### WebGPU browser tests
+
+Use `Wgpu::initialize().await` before creating a module. The CKKS client awaits `encode_slots` and `decode_slots`, then reads the result with `buffer.data.download().await`.
+
+From the workspace root with Chrome and ChromeDriver on the path, run the tests on SwiftShader with the same settings as CI.
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.129 --bin wasm-bindgen-test-runner
+CHROMEDRIVER="$(command -v chromedriver)" \
+WASM_BINDGEN_TEST_WEBDRIVER_JSON="$PWD/backends/poulpy-gpu-portable/tests/webdriver.json" \
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+cargo test --locked --target wasm32-unknown-unknown -p poulpy-gpu-portable \
+  --features enable-wgpu,enable-ckks --test invalid_device --test nonblocking
+```
+
 ### Vulkan client checks
 
 Run the client tests in the debug profile to exercise overflow checks during kernel compilation. The release run includes the full-degree parity cases.

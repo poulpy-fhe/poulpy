@@ -373,6 +373,126 @@ fn transformed<RT: GpuRuntime, R: Ring, F: CKKSEncodingScalar>(
     (coeffs, verdict)
 }
 
+fn device_dequantization(pt: &(impl CKKSInfos + IntPolyInfos + GLWEInfos), len: usize, limbs: usize) -> bool {
+    let (base2k, k) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
+    pt.rank().as_usize() == 0
+        && len == pt.n().as_usize()
+        && (1..=MAX_DEVICE_BITS).contains(&(pt.log_delta() + pt.log_budget()))
+        && k > 0
+        && (1..=64).contains(&base2k)
+        && k.div_ceil(base2k) <= limbs
+}
+
+fn decode_format<F: CKKSEncodingScalar>(pt: &(impl CKKSInfos + IntPolyInfos), m: usize) -> Option<Format> {
+    let format = format_of::<F>()?;
+    if !m.is_power_of_two() {
+        return None;
+    }
+    let width = if pt.log_delta() + pt.log_budget() <= 63 { 63 } else { 127 };
+    // Each signed limb contributes at most 2^63. The first is shifted by k - base2k,
+    // and the sum of all lower weights is at most the first weight.
+    let shift = pt.encoded_k().as_usize().saturating_sub(pt.base2k().as_usize());
+    let exponent = width.min(64 + shift as i128) - pt.log_delta() as i128;
+    (exponent <= i128::from(transform_max_exponent(m, format))).then_some(format)
+}
+
+fn decode_transform<RT, R, F, C>(module: &Module<NTT4x30Gpu<RT>>, slots: &mut C, format: Format) -> CKKSResult<()>
+where
+    RT: GpuRuntime,
+    R: Ring + CKKSSlotEmbedding,
+    F: CKKSEncodingScalar,
+    C: CKKSEncodingBufferToBackendMut<NTT4x30Gpu<RT>, F>,
+{
+    let m = slots.len() / 2;
+    with_encoding_plans::<NTT4x30Gpu<RT>, F, R, _>(module, |plans| {
+        let mut view = slots.to_backend_mut();
+        plans.with_workspace(view.workspace().and_then(GpuMut::binding), 2 * m, |work| {
+            coeffs_to_slots::<RT, R, F>(&plans.device, &mut view.data, &work.fft, m, format)
+        });
+        Ok(())
+    })
+}
+
+fn validate_decode<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    pt: &impl GLWEInfos,
+    len: usize,
+) -> CKKSResult<usize> {
+    validate_slots::<NTT4x30Gpu<RT>, R>(module, pt, len).map_err(|mut error| {
+        if let CKKSError::Composition(CKKSCompositionError::InvalidOperand { op, .. }) = &mut error {
+            *op = "ckks_decode_slots_into";
+        }
+        error
+    })
+}
+
+/// Decodes `pt` into planar `slots` without blocking. The portable codec handles scalars and
+/// transforms outside the device range on an asynchronously downloaded copy.
+///
+/// # Errors
+/// Invalid shapes and unsupported precisions are rejected before writing `slots`.
+pub async fn decode_slots<RT, R, F, P, C>(module: &Module<NTT4x30Gpu<RT>>, pt: &P, slots: &mut C) -> CKKSResult<()>
+where
+    RT: GpuRuntime,
+    R: Ring + CKKSSlotEmbedding,
+    F: CKKSEncodingScalar,
+    P: CKKSPlaintextToBackendRef<NTT4x30Gpu<RT>, R> + IntPolyInfos,
+    C: CKKSEncodingBufferToBackendMut<NTT4x30Gpu<RT>, F>,
+{
+    let len = slots.len();
+    let count = validate_decode::<RT, R>(module, pt, len)?;
+    let device = GLWEToBackendRef::<NTT4x30Gpu<RT>, R>::to_backend_ref(pt);
+    if let Some(format) = format_of::<F>()
+        && device_dequantization(pt, count, device.data().size())
+    {
+        decode_slot_coefficients(module, pt, slots)?;
+        let m = len / 2;
+        if decode_format::<F>(pt, m).is_some() {
+            return decode_transform::<RT, R, F, C>(module, slots, format);
+        }
+        let flag = GpuBuf::<RT>::uninit(4);
+        let verdict = Verdict::<RT>::new(flag.view().binding().expect("decoding verdict"));
+        verdict.check_transform::<R>(&slots.to_backend_ref().data, m, format);
+        if flag.download().await.iter().all(|&b| b == 0) {
+            return decode_transform::<RT, R, F, C>(module, slots, format);
+        }
+    }
+
+    let mut staged = Staged {
+        pt,
+        host: host_like(module, &device),
+    };
+    if pt.log_delta() + pt.log_budget() <= MAX_DEVICE_BITS {
+        let mut reads = Vec::new();
+        storage_ranges(device.data().shape(), staged.host.data().size(), |offset, range| {
+            reads.push((device.data().data().region(offset, range.len()).download(), range));
+        });
+        for (read, range) in reads {
+            let mut data = read.await;
+            staged.host.data_mut().data_mut()[range].copy_from_slice(&data);
+            wipe_host_stage(&mut data);
+        }
+    }
+    let bytes = len * size_of::<F>();
+    let mut host = HostScalars(poulpy_hal::alloc_aligned(bytes));
+    ckks_dequantize_coeffs_into_reference::<Host, F, _, R>(
+        &staged,
+        &mut CKKSEncodingBuffer::from_data(&mut host.0[..count * size_of::<F>()], count),
+    )?;
+    with_encoding_plans::<NTT4x30Gpu<RT>, F, R, _>(module, |plans| {
+        let plans = plans.host()?;
+        let (map, fft) = plans.for_slots(len / 2)?;
+        R::coeffs_to_slots_assign(map, fft, bytemuck::cast_slice_mut(&mut host.0[..bytes]))?;
+        Ok(())
+    })?;
+    slots
+        .to_backend_mut()
+        .data
+        .region_mut(0, bytes)
+        .write_prefix(&host.0[..bytes]);
+    Ok(())
+}
+
 /// The encoding by the host of `slots`, whose values are `host`. On refusal the device still holds the slots.
 fn encode_host<RT, R, F, P, C>(
     module: &Module<NTT4x30Gpu<RT>>,
@@ -405,10 +525,11 @@ where
     Ok(())
 }
 
-/// `CKKSEncodingOps::ckks_encode_slots_into` without blocking the thread, which a browser refuses: the range check of
-/// an encoding is read back before the plaintext is written.
+/// Encodes planar `slots` into `pt` and replaces them with its coefficients. The range check
+/// completes asynchronously before the plaintext is written.
 ///
-/// As there, the slots become the coefficients of the plaintext, and a refusal leaves them as they were.
+/// # Errors
+/// Invalid shapes and unrepresentable coefficients leave the plaintext and slots unchanged.
 pub async fn encode_slots<RT, R, F, P, C>(module: &Module<NTT4x30Gpu<RT>>, pt: &mut P, slots: &mut C) -> CKKSResult<()>
 where
     RT: GpuRuntime,
@@ -686,13 +807,8 @@ where
             let device = GLWEToBackendRef::<Self, R>::to_backend_ref(pt);
             let (base2k, k) = (pt.base2k().as_usize(), pt.encoded_k().as_usize());
             // The reference states every refusal.
-            if pt.rank().as_usize() == 0
-                && len == pt.n().as_usize()
-                && (1..=MAX_DEVICE_BITS).contains(&precision)
-                && k > 0
-                && (1..=64).contains(&base2k)
-                && let Some(source) = column_ref(device.data(), 0)
-                && k.div_ceil(base2k) <= source.size
+            if let Some(source) = column_ref(device.data(), 0)
+                && device_dequantization(pt, len, source.size)
             {
                 let values = coeffs.data.region_mut(0, bytes);
                 let binding = values.binding_overwritten(bytes).expect("encoding buffer storage");
@@ -713,6 +829,9 @@ where
             host: host_like(module, &device),
         };
         if precision <= MAX_DEVICE_BITS {
+            if cfg!(target_family = "wasm") {
+                return Err(anyhow::anyhow!("CKKS decoding requires host staging, await decode_slots").into());
+            }
             download_limbs::<Self, R>(&device, &mut staged.host);
         }
         let mut host_coeffs = HostScalars(poulpy_hal::alloc_aligned(bytes));
@@ -730,21 +849,14 @@ where
         P: CKKSPlaintextToBackendRef<Self, R> + IntPolyInfos,
         C: CKKSEncodingBufferToBackendMut<Self, F>,
     {
+        let format = decode_format::<F>(pt, slots.len() / 2);
+        if cfg!(target_family = "wasm") && format.is_none() {
+            validate_decode::<RT, R>(module, pt, slots.len())?;
+            return Err(anyhow::anyhow!("CKKS decoding requires a range check, await decode_slots").into());
+        }
         decode_slot_coefficients(module, pt, slots)?;
-        let m = slots.len() / 2;
-        // Decoding yields a signed 64- or 128-bit integer scaled by 2^-log_delta.
-        // This bound lets ordinary decodes queue the FFT without reading a verdict.
-        let integer_exp = if pt.log_delta() + pt.log_budget() <= 63 { 63 } else { 127 };
-        if let Some(format) = format_of::<F>()
-            && integer_exp - pt.log_delta() as i128 <= i128::from(transform_max_exponent(m, format))
-        {
-            return with_encoding_plans::<Self, F, R, _>(module, |plans| {
-                let mut view = slots.to_backend_mut();
-                plans.with_workspace(view.workspace().and_then(GpuMut::binding), 2 * m, |work| {
-                    coeffs_to_slots::<RT, R, F>(&plans.device, &mut view.data, &work.fft, m, format)
-                });
-                Ok(())
-            });
+        if let Some(format) = format {
+            return decode_transform::<RT, R, F, C>(module, slots, format);
         }
         <Self as CKKSEncodingImpl<F, R>>::ckks_encoding_buffer_coeffs_to_slots_assign(module, slots)
     }
