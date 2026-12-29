@@ -19,9 +19,9 @@ test-utils = []
 enable-cuda = ["cubecl/cuda"]
 enable-hip = ["cubecl/hip"]
 # The wgpu runtime, with the shader compiler of each target.
-enable-metal = ["cubecl/wgpu-msl"]
-enable-vulkan = ["cubecl/vulkan"]
-enable-wgpu = ["cubecl/webgpu"]
+enable-metal = ["cubecl/wgpu-msl", "dep:tokio", "dep:wasm-bindgen-futures"]
+enable-vulkan = ["cubecl/vulkan", "dep:tokio", "dep:wasm-bindgen-futures"]
+enable-wgpu = ["cubecl/webgpu", "dep:tokio", "dep:wasm-bindgen-futures"]
 enable-core = ["dep:poulpy-core", "poulpy-cpu-portable/enable-core"]
 enable-ckks = ["enable-core", "dep:poulpy-ckks", "dep:anyhow", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
@@ -45,6 +45,10 @@ cubecl = {workspace = true}
 # `StreamId`, to pin the client: `cubecl` does not re-export it.
 cubecl-environment = {workspace = true}
 pollster = {workspace = true}
+tokio = {workspace = true, optional = true}
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen-futures = {workspace = true, optional = true}
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 getrandom = {workspace = true, features = ["wasm_js"]}

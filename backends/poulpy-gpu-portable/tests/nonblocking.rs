@@ -2,6 +2,9 @@
 //! of the device.
 #![cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
 
+#[cfg(any(target_arch = "wasm32", feature = "enable-ckks"))]
+use std::{future::poll_fn, pin::pin, task::Poll};
+
 use poulpy_gpu_portable::{NTT4x30Wgpu, Wgpu, handle};
 use poulpy_hal::{
     api::{VecZnxAddAssign, VecZnxAlloc},
@@ -14,12 +17,28 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_client_never_blocks() {
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                start.wait();
+                pollster::block_on(Wgpu::initialize()).expect("concurrent initialization");
+            });
+        }
+    });
     pollster::block_on(client());
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn client() {
-    Wgpu::initialize().await.expect("no device");
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Pause the first caller until the second has acquired the same device.
+        let mut first = pin!(Wgpu::initialize());
+        assert!(poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx))).await.is_pending());
+        Wgpu::initialize().await.expect("concurrent initialization");
+        first.await.expect("first initialization");
+    }
     // The device is set up: nothing to do.
     Wgpu::initialize().await.expect("no device");
     let (n, cols, size) = (1usize << 12, 2, 3);
@@ -102,7 +121,6 @@ async fn decode_wide_plaintext() {
             assert_eq!(buffer.data.download().await, bytemuck::cast_slice::<f32, u8>(&values));
         }
         {
-            use std::{future::poll_fn, pin::pin, task::Poll};
             // Finish another encode while the first one's range check is pending in the browser.
             let mut first = pin!(encode_slots(&module, &mut pt, &mut buffer));
             let started = poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx))).await;

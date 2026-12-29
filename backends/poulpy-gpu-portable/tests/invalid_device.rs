@@ -15,8 +15,10 @@ fn invalid_index_returns_an_error() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn invalid_device() {
     assert!(Wgpu::select_device(usize::MAX));
-    assert!(matches!(
-        Wgpu::initialize().await,
-        Err(cubecl::wgpu::WgpuInitError::InvalidConfiguration { .. })
-    ));
+    for _ in 0..2 {
+        assert!(matches!(
+            Wgpu::initialize().await,
+            Err(cubecl::wgpu::WgpuInitError::InvalidConfiguration { .. })
+        ));
+    }
 }

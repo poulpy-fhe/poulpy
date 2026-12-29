@@ -6,6 +6,8 @@
 //! side on the same card.
 
 use cubecl::prelude::Client;
+#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
+use cubecl::wgpu::{AutoGraphicsApi, RuntimeOptions, WgpuInitError, try_init_setup_async};
 #[cfg(any(
     feature = "enable-cuda",
     feature = "enable-hip",
@@ -22,6 +24,8 @@ use cubecl::{Device, RuntimeId};
     feature = "enable-wgpu"
 ))]
 use cubecl_environment::stream::StreamId;
+#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
+use tokio::sync::Mutex;
 
 /// The stream of the backend clients (`"poulpy"` in ASCII).
 #[cfg(any(
@@ -181,7 +185,7 @@ fn has_native_words(client: &Client) -> bool {
     not(any(feature = "enable-metal", feature = "enable-vulkan"))
 ))]
 fn browser_device() -> Device {
-    use cubecl::wgpu::{RuntimeOptions, WgpuSetup, init_device, wgpu};
+    use cubecl::wgpu::{WgpuSetup, init_device, wgpu};
     use wgpu::hal::Instance as _;
     #[cfg(target_vendor = "apple")]
     type Api = wgpu::hal::api::Metal;
@@ -346,13 +350,15 @@ gpu_runtime!(
 #[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
 impl Wgpu {
     /// Initializes the selected WebGPU device without blocking. In a browser, await this before
-    /// creating any [`NTT4x30Wgpu`](crate::NTT4x30Wgpu) module or buffer. Subsequent calls do nothing.
+    /// creating any [`NTT4x30Wgpu`](crate::NTT4x30Wgpu) module or buffer. Concurrent calls share
+    /// one device setup. A failed initialization can be retried.
     ///
     /// # Errors
     /// Returns an error if the selected device is unavailable or CubeCL cannot initialize it.
-    pub async fn initialize() -> Result<(), cubecl::wgpu::WgpuInitError> {
-        use cubecl::wgpu::{AutoGraphicsApi, RuntimeOptions, WgpuInitError, try_init_setup_async};
+    pub async fn initialize() -> Result<(), WgpuInitError> {
+        static SETUP: Mutex<()> = Mutex::const_new(());
         let (index, client) = Self::state();
+        let guard = SETUP.lock().await;
         if client.get().is_some() {
             return Ok(());
         }
@@ -368,9 +374,25 @@ impl Wgpu {
             .ok_or_else(|| WgpuInitError::InvalidConfiguration {
                 message: format!("no wgpu device at index {index}"),
             })?;
-        try_init_setup_async::<AutoGraphicsApi>(&device, RuntimeOptions::default()).await?;
-        client.get_or_init(|| pinned_client(&Device::Wgpu(device)));
-        Ok(())
+        let setup = async move {
+            let _guard = guard;
+            try_init_setup_async::<AutoGraphicsApi>(&device, RuntimeOptions::try_default()?).await?;
+            client.get_or_init(|| pinned_client(&Device::Wgpu(device)));
+            Ok(())
+        };
+        #[cfg(not(target_family = "wasm"))]
+        {
+            setup.await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            // The browser must keep driving setup even if the first caller stops polling.
+            let (send, receive) = tokio::sync::oneshot::channel();
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = send.send(setup.await);
+            });
+            receive.await.expect("WebGPU setup task stopped")
+        }
     }
 }
 

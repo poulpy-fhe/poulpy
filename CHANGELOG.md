@@ -226,7 +226,7 @@
 ### `poulpy-gpu-portable`
 
 - The crate compiles for `wasm32-unknown-unknown` with `enable-wgpu` once the application selects a `getrandom` source.
-- `Wgpu::initialize` sets the device up, `GpuBuf::download` and `GpuRef::download` read a buffer, and `GpuHandle::synchronized` waits for the queued work, all without blocking the thread, which a browser refuses. The transfers and `synchronize` of `poulpy-hal` still block.
+- Concurrent calls to `Wgpu::initialize` share one device setup. Initialization, buffer reads with `GpuBuf::download` and `GpuRef::download`, and waiting for queued work with `GpuHandle::synchronized` are nonblocking. The transfers and `synchronize` of `poulpy-hal` still block.
 - The kernels of CKKS bootstrapping key generation, and those of encryption and decryption in CKKS, GBFV and binary FHE, run without 64-bit integers on a device that has none, and write the same bytes. So do those of the CKKS, PaCo, SHIP and GBFV encodings and decodings.
 - `encode_slots` and `decode_slots` provide nonblocking CKKS encoding and decoding in a browser, using caller scratch or reusable module workspaces. `Wgpu::initialize` returns an error for an unavailable device index.
 - **Behaviour:** `blind_rotation_key_encrypt_sk_tmp_bytes` reserves scratch for up to 32 GGSW ciphertexts, limited by the device buffer size. Encryption uploads the seeds once per batch.
