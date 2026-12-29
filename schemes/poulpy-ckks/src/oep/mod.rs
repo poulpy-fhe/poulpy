@@ -89,7 +89,9 @@ pub use copy::CKKSCopyImpl;
 pub use copy::impl_ckks_copy_reference_full;
 pub(crate) use derived::encoding::validate_slot_encoding;
 #[doc(hidden)]
-pub use derived::encoding::{decode_slot_coefficients, validate_coefficients, validate_slots, with_encoding_plans};
+pub use derived::encoding::{
+    decode_slot_coefficients, validate_coefficients, validate_decode_slots, validate_slots, with_encoding_plans,
+};
 #[doc(hidden)]
 pub use derived::paco::{with_paco_branch, with_paco_branch_tmp_bytes};
 #[doc(hidden)]

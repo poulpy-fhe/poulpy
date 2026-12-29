@@ -9,9 +9,9 @@ mod replay;
 mod upload;
 mod word;
 
-#[cfg(feature = "enable-ckks")]
-pub(crate) use buffer::wipe_binding;
 pub(crate) use buffer::{GpuBuf, GpuMut, GpuRef, read_at, synchronize, synchronized, write_at};
+#[cfg(feature = "enable-ckks")]
+pub(crate) use buffer::{download_binding, wipe_binding};
 #[cfg(feature = "enable-cuda")]
 pub use device::Cuda;
 pub use device::GpuRuntime;

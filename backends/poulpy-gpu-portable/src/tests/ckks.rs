@@ -527,6 +527,62 @@ fn asynchronous_encoding_matches_the_blocking_one() {
 }
 
 #[test]
+fn asynchronous_codec_reuses_workspace() {
+    use poulpy_ckks::{
+        GLWEPlaintextMeta, Scale, SetCKKSInfos,
+        layouts::{
+            CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextAlloc, CKKSPlaintextOwned,
+            ScratchArenaTakeCKKSEncodingBuffer,
+        },
+        oep::CKKSEncodingImpl,
+    };
+    use poulpy_hal::{
+        api::ScratchOwnedAlloc,
+        layouts::{Backend, CopyFromHost, ScratchOwned},
+    };
+
+    fn run(
+        module: &Module<Gpu>,
+        pt: &mut CKKSPlaintextOwned<Gpu, Standard>,
+        buffer: &mut impl CKKSEncodingBufferToBackendMut<Gpu, f32>,
+    ) {
+        pollster::block_on(crate::encode_slots(module, pt, buffer)).unwrap();
+        pollster::block_on(crate::decode_slots(module, pt, buffer)).unwrap();
+    }
+
+    let module = Module::<Gpu>::new(64);
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 52usize.into(), 127usize.into());
+    pt.set_meta(GLWEPlaintextMeta {
+        scale: Scale::Log(0),
+        ..Default::default()
+    });
+    let mut values = [0.0f32; 64];
+    values[..32].fill(1.0);
+    let mut owned = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, f32>::from_host::<Gpu>(&values);
+    run(&module, &mut pt, &mut owned);
+    let bytes = <Gpu as CKKSEncodingImpl<f32, Standard>>::ckks_encoding_buffer_tmp_bytes(values.len());
+    let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+    let poison = vec![0xa5; Gpu::len_bytes(&scratch.data)];
+    Gpu::copy_from_host(&mut scratch.data, &poison);
+    let (mut carved, _) = scratch
+        .arena()
+        .take_ckks_encoding_buffer_with_workspace::<f32>(values.len(), bytes);
+    carved.to_backend_mut().data.copy_from_host(bytemuck::cast_slice(&values));
+    let tracer = crate::runtime::Tracer::start(false);
+    run(&module, &mut pt, &mut owned);
+    run(&module, &mut pt, &mut carved);
+    let (trace, _) = tracer.finish();
+    assert_eq!(trace.host.allocations, 0);
+    assert_eq!(owned.to_host::<Gpu>(), values);
+    let used = Gpu::to_host_bytes(&scratch.data);
+    let decoded = bytemuck::cast_slice::<u8, f32>(&used[..size_of_val(&values)]);
+    assert_eq!(decoded, values);
+    let fft = Gpu::scratch_aligned(size_of_val(&values));
+    assert!(used[fft..fft + size_of_val(&values)].iter().all(|&b| b == 0));
+    assert_eq!(&used[bytes - 4..bytes], &[0; 4]);
+}
+
+#[test]
 fn test_decode_slots_wide_f32() {
     use poulpy_ckks::{
         CKKSLayout, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,

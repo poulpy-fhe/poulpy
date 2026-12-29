@@ -61,7 +61,7 @@ async fn client() {
 #[cfg(feature = "enable-ckks")]
 async fn decode_wide_plaintext() {
     use poulpy_ckks::{
-        GLWEPlaintextMeta, Scale, SetCKKSInfos,
+        CKKSCompositionError, GLWEPlaintextMeta, Scale, SetCKKSInfos,
         api::CKKSEncodingOps,
         layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc},
     };
@@ -71,11 +71,25 @@ async fn decode_wide_plaintext() {
     let mut values = [0.0f32; 64];
     values[..32].fill(1.0);
     for k in [104usize, 127] {
-        let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 52usize.into(), k.into());
-        pt.set_meta(GLWEPlaintextMeta {
-            scale: Scale::Log(0),
-            ..Default::default()
-        });
+        let plaintext = || {
+            let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 52usize.into(), k.into());
+            pt.set_meta(GLWEPlaintextMeta {
+                scale: Scale::Log(0),
+                ..Default::default()
+            });
+            pt
+        };
+        let mut pt = plaintext();
+        let mut short = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&values[..32]);
+        let error = decode_slots(&module, &pt, &mut short).await.unwrap_err();
+        assert!(matches!(
+            error.composition(),
+            Some(CKKSCompositionError::InvalidOperand {
+                op: "ckks_decode_slots_into",
+                ..
+            })
+        ));
+        assert_eq!(short.data.download().await, bytemuck::cast_slice::<f32, u8>(&values[..32]));
         if k == 104 {
             let mut buffer = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&values);
             module.ckks_decode_slots_into(&pt, &mut buffer).unwrap();
@@ -87,7 +101,19 @@ async fn decode_wide_plaintext() {
             assert!(module.ckks_decode_slots_into(&pt, &mut buffer).is_err());
             assert_eq!(buffer.data.download().await, bytemuck::cast_slice::<f32, u8>(&values));
         }
-        encode_slots(&module, &mut pt, &mut buffer).await.unwrap();
+        {
+            use std::{future::poll_fn, pin::pin, task::Poll};
+            // Finish another encode while the first one's range check is pending in the browser.
+            let mut first = pin!(encode_slots(&module, &mut pt, &mut buffer));
+            let started = poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx))).await;
+            let mut other = plaintext();
+            let mut zero = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&[0.0f32; 64]);
+            encode_slots(&module, &mut other, &mut zero).await.unwrap();
+            match started {
+                Poll::Pending => first.await.unwrap(),
+                Poll::Ready(result) => result.unwrap(),
+            }
+        }
         decode_slots(&module, &pt, &mut buffer).await.unwrap();
         for (bytes, expected) in buffer.data.download().await.chunks_exact(4).zip(values) {
             assert_eq!(f32::from_ne_bytes(bytes.try_into().unwrap()), expected);

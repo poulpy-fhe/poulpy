@@ -6,9 +6,9 @@
 //! elsewhere, is the integer the reference normalizes, limb by limb.
 
 use poulpy_bin_fhe::{
-    blind_rotation::{BlindRotationKey, CGGI},
+    blind_rotation::{BlindRotationKey, CGGI, assert_blind_rotation_key_encrypt_sk},
     oep::BlindRotationKeyEncryptSkImpl,
-    reference::blind_rotation::{BlindRotationKeyEncryptSkReference, assert_blind_rotation_key_encrypt_sk},
+    reference::blind_rotation::BlindRotationKeyEncryptSkReference,
 };
 use poulpy_core::{
     ComponentNoise, GetDistribution,
@@ -27,7 +27,7 @@ use poulpy_hal::{
 use crate::{
     NTT4x30Gpu,
     circuit_bootstrap::{Batch, run},
-    hal_impl::{add_encryption_noise, column_mut, dft_column_mut, mat_blocks, scalar_column, svp_column},
+    hal_impl::{add_encryption_noise, all_dft_blocks, column_mut, dft_column_mut, mat_blocks, scalar_column, svp_column},
     module::handle,
     ntt4x30::{DftColumn, DftTerm, combine, forward, inverse, scale},
     runtime::{GpuBuf, GpuRuntime, Label, Word, launch_words},
@@ -172,10 +172,9 @@ fn encrypt<RT: GpuRuntime, S0, S1>(
     }
     let coefficients = sk_lwe.to_backend_ref();
     let coefficients = scalar_column(coefficients.data(), 0).expect("a key has a coefficient");
-    let secret: Vec<DftColumn> = (0..key.rank().as_usize())
-        .map(|col| svp_column(secret.data(), col).expect("a prepared secret holds storage"))
-        .collect();
-    let noise = ComponentNoise::from_secret_at(*sk_glwe.to_backend_ref().dist(), key.k(), key.rank().as_usize());
+    let noise = ComponentNoise::from_secret_at(*secret.dist(), key.k(), key.rank().as_usize());
+    let first = svp_column(secret.data(), 0).expect("a prepared secret holds storage");
+    let secret = all_dft_blocks(&first, 1);
     scratch.with_wipe(bytes, |work| {
         for (batch, keys) in res.keys_mut().chunks_mut(count).enumerate() {
             let start = batch * count;
@@ -220,11 +219,11 @@ fn encrypt_batch<RT: GpuRuntime>(
     module: &Module<BE<RT>>,
     key: &GGSWLayout,
     coefficients: &Column,
-    secret: &[DftColumn],
+    secret: &DftColumn,
     seeds: impl Fn(usize, usize) -> StoredSeeds,
     scratch: &mut ScratchArena<'_, BE<RT>>,
 ) -> Batch {
-    let (n, size, dnum, rank) = (module.n(), key.size(), key.dnum().as_usize(), secret.len());
+    let (n, size, dnum, rank) = (module.n(), key.size(), key.dnum().as_usize(), key.rank().as_usize());
     let (base2k, k) = (key.base2k().as_usize(), key.k().as_usize());
     let (layout, coefs) = (key.glwe_layout(), coefficients.size);
     let count = ciphertexts(coefs, key);
@@ -280,9 +279,9 @@ fn encrypt_batch<RT: GpuRuntime>(
     }
     forward::<RT>(tables, &dft, &small, rank * column);
     let sum = dft.limbs(0, 1, column);
-    for (col, secret) in secret.iter().enumerate() {
+    for col in 0..rank {
         let product = dft.limbs(col * column, 1, column);
-        scale::<RT>(&product, secret, &product);
+        scale::<RT>(&product, &secret.limbs(col, 1, 1), &product);
         if col > 0 {
             combine::<RT>(&sum, column, DftTerm::plus(&sum), DftTerm::plus(&product));
         }

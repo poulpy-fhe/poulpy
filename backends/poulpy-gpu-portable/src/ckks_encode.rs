@@ -21,7 +21,7 @@ use crate::{
     ckks_decode::{Twiddles, floats, slot_position, turned_stages},
     ckks_round::{check_shaping, preimage, product, shaping_table},
     float::{FloatCell, Format, Soft, add, load, load_mut, mul, mul_add, negate, negate_if, power_of_two, store},
-    runtime::{Binding, GpuBuf, GpuRef, GpuRuntime, Label, Word, access, launch_floats, read_at, wipe_binding},
+    runtime::{Binding, GpuBuf, GpuRef, GpuRuntime, Label, Word, access, download_binding, launch_floats, read_at, wipe_binding},
     znx::{Column, Columns, center, shift_right},
 };
 
@@ -443,6 +443,10 @@ impl<RT: GpuRuntime> Verdict<RT> {
     /// Checks the `count` coefficients at `coeffs` against the bounds of `quantization`.
     pub(crate) fn check_coeffs<R: Ring>(&self, coeffs: &Binding, count: usize, quantization: &Quantization<R>, format: Format) {
         self.check(coeffs, count, quantization.shift as i32, quantization.bounds, format);
+    }
+
+    pub(crate) async fn holds_async(&self) -> bool {
+        download_binding::<RT>(&self.0).await == [0; size_of::<u32>()]
     }
 
     /// Whether every value passed. Waits for the checks.

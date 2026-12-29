@@ -257,17 +257,18 @@ fn allocate<RT: GpuRuntime>(len: usize) -> Option<Allocation> {
     })
 }
 
-/// The `len > 0` bytes at `offset` of `allocation`, for a read.
-fn source<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize) -> Handle {
-    let end = offset + len;
-    assert!(end <= allocation.reserved, "device read out of bounds");
-    settle::<RT>(allocation);
-    host_event(HostEvent::Read, allocation.id);
-    allocation
-        .handle
+fn read_handle(id: u64, handle: &Handle, reserved: usize, offset: usize, len: usize) -> Handle {
+    assert!(offset <= reserved && len <= reserved - offset, "device read out of bounds");
+    host_event(HostEvent::Read, id);
+    handle
         .clone()
         .offset_start(offset as u64)
-        .offset_end((allocation.reserved - end) as u64)
+        .offset_end((reserved - offset - len) as u64)
+}
+
+fn source<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize) -> Handle {
+    settle::<RT>(allocation);
+    read_handle(allocation.id, &allocation.handle, allocation.reserved, offset, len)
 }
 
 fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mut [u8]) {
@@ -286,6 +287,19 @@ fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mu
     // The read waited for the queued work: what released buffers carried is known.
     raise_released::<RT>("device read failed");
     dst.copy_from_slice(&bytes[..dst.len()]);
+}
+
+fn download<RT: GpuRuntime>(handle: Option<Handle>, len: usize) -> impl Future<Output = Vec<u8>> + use<RT> {
+    let pending = handle.map(|handle| {
+        let _access = access::shared();
+        RT::client().read_async(vec![handle])
+    });
+    async move {
+        let Some(pending) = pending else { return Vec::new() };
+        let read = pending.await.unwrap_or_else(|error| panic!("device read failed: {error:?}"));
+        raise_released::<RT>("device read failed");
+        read[0][..len].to_vec()
+    }
 }
 
 fn write<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src: &[u8]) {
@@ -349,6 +363,12 @@ fn allocation_of(binding: &Binding) -> Option<Allocation> {
 /// Reads `dst.len()` bytes at byte `offset` of the allocation `binding` views.
 pub(crate) fn read_at<RT: GpuRuntime>(binding: &Binding, offset: usize, dst: &mut [u8]) {
     read::<RT>(&allocation_of(binding), offset, dst);
+}
+
+#[cfg(feature = "enable-ckks")]
+pub(crate) fn download_binding<RT: GpuRuntime>(binding: &Binding) -> impl Future<Output = Vec<u8>> + use<RT> {
+    let handle = read_handle(binding.id, &binding.handle, binding.reserved, binding.offset, binding.len);
+    download::<RT>(Some(handle), binding.len)
 }
 
 /// Writes `src` at byte `offset` of the allocation `binding` views.
@@ -630,18 +650,12 @@ impl<RT: GpuRuntime> GpuRef<'_, RT> {
     ///
     /// The future panics on a launch failure the buffer carries, as a transfer does.
     pub fn download(&self) -> impl Future<Output = Vec<u8>> + use<RT> {
-        let len = self.len;
-        let pending = self.allocation.as_ref().filter(|_| len != 0).map(|allocation| {
-            let handle = source::<RT>(allocation, self.offset, len);
-            let _access = access::shared();
-            RT::client().read_async(vec![handle])
-        });
-        async move {
-            let Some(pending) = pending else { return Vec::new() };
-            let read = pending.await.unwrap_or_else(|error| panic!("device read failed: {error:?}"));
-            raise_released::<RT>("device read failed");
-            read[0][..len].to_vec()
-        }
+        let handle = self
+            .allocation
+            .as_ref()
+            .filter(|_| self.len != 0)
+            .map(|a| source::<RT>(a, self.offset, self.len));
+        download::<RT>(handle, self.len)
     }
 
     /// Serializes writers to the auxiliary storage of a shared coefficient buffer on this allocation.

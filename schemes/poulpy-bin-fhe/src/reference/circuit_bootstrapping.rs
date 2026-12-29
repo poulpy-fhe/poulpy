@@ -4,7 +4,7 @@
 use crate::{
     blind_rotation::{
         BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookUpTableLayout,
-        LookUpTableRotationDirection, LookupTable, LookupTableFactory, lookup_table_scale,
+        LookUpTableRotationDirection, LookupTable, LookupTableFactory, assert_blind_rotation_key_encrypt_sk, lookup_table_scale,
     },
     check_mask_precision,
     circuit_bootstrapping::{
@@ -97,7 +97,7 @@ pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks(
     sk_lwe: &(impl GetDistribution + LWEInfos),
     sk_glwe: &(impl GLWEInfos + GetDistribution),
 ) {
-    super::blind_rotation::assert_blind_rotation_key_encrypt_sk(n, res.brk.keys(), sk_lwe, sk_glwe);
+    assert_blind_rotation_key_encrypt_sk(n, res.brk.keys(), sk_lwe, sk_glwe);
     let atk = res.atk_infos();
     let tsk = res.tsk_infos();
     assert!(

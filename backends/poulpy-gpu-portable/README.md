@@ -14,7 +14,8 @@ It implements the extension traits of [`poulpy-hal`](https://github.com/poulpy-f
 Normalization at radices above 62 bits uses host staging.
 CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device with integer arithmetic, on every runtime, and return the bytes of the CPU backends.
 Host adapters and SHIP selectors carve transform, shaping and range-check storage from the queried arena.
-Direct calls on standalone device buffers reuse a module plan workspace allocated on first use for its maximum degree.
+Direct calls on standalone device buffers reuse workspaces sized for the module's maximum degree.
+Each pending encode holds its workspace until completion or cancellation. The plan retains the buffers for reuse.
 The host fallback wipes its scalar and limb staging buffers on success, error and unwind.
 The bounded PaCo and SHIP coefficient encodings run on the device for `f64`.
 For `Quad` they download the public coefficient residues once and upload their portable sines and cosines once.

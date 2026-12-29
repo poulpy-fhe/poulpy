@@ -11,8 +11,8 @@ use poulpy_hal::{
     source::{PublicSeed, Source},
 };
 
-use super::key::{assert_blind_rotation_key_encrypt_sk, project_secret};
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyCompressed, CGGI};
+use super::key::project_secret;
+use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyCompressed, CGGI, assert_blind_rotation_key_encrypt_sk};
 
 /// Independently callable canonical implementation of
 /// [`BlindRotationKeyCompressedEncryptSk::blind_rotation_key_compressed_encrypt_sk_tmp_bytes`](crate::api::BlindRotationKeyCompressedEncryptSk::blind_rotation_key_compressed_encrypt_sk_tmp_bytes), selected by
