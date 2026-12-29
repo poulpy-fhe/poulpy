@@ -25,7 +25,7 @@ use crate::{
     ckks_decode::{Twiddles, format_of, forward_stages, integer_of, slot_position},
     ckks_encode::{Quantization, inverse_stages},
     ckks_impl::{device_quantization, quantize_device},
-    float::{Format, Soft, add, choose, decode, load, mul, negate_if, normalize_round, pack, store, zero},
+    float::{Format, Soft, add, choose, decode, load, mul, negate_if, normalize_round, pack, store, word_shift, zero},
     hal_impl::{assert_holds, column_ref},
     runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch, read_at, write_at},
     znx::Column,
@@ -123,7 +123,7 @@ fn cos_sin(x: &Soft) -> (Soft, Soft) {
         + u32::cast_from(high > 0x400F_6A7Au32)
         + u32::cast_from(high > 0x4015_FDBCu32);
     if !small {
-        n = u32::cast_from(nearest.mant >> u64::cast_from(63i32 - nearest.exp));
+        n = u32::cast_from(nearest.mant >> word_shift(63i32 - nearest.exp));
     }
     let multiple = normalize_round(0u32, 0u32, 63i32, u64::cast_from(n), 0u64, F64);
 

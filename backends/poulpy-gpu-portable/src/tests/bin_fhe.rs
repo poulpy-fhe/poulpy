@@ -199,6 +199,29 @@ fn fhe_uint_prepare_matches_reference() {
 }
 
 #[test]
+fn fhe_uint_prepare_refuses_incomplete_key_before_clearing_bits() {
+    let mut byte = Preparation::<u8>::new(64, 6, 3, 1, false);
+    let module = &byte.module;
+    let mut res: FheUintPrepared<Buf, u8, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&byte.output);
+    let mut scratch = byte.scratch(false);
+    module.fhe_uint_prepare(&mut res, &byte.input, &byte.key, &mut scratch.borrow());
+    let snapshot = |word: &FheUintPrepared<Buf, u8, Gpu>| {
+        std::array::from_fn::<_, 8, _>(|i| Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(word, i).data().data()))
+    };
+    let before = snapshot(&res);
+    assert!(before[0].iter().any(|&b| b != 0));
+    byte.key
+        .parts_mut()
+        .0
+        .blind_rotation_key_mut()
+        .set_monomials(Some(Vec::new()));
+    assert_refuses_before_scratch::<Gpu>(scratch.borrow().available(), "incomplete monomial table", |s| {
+        module.fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 1, 1, &byte.key, s);
+    });
+    assert!(snapshot(&res) == before);
+}
+
+#[test]
 fn fhe_uint_prepare_extended_scratch_bound() {
     let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
     let module = &byte.module;

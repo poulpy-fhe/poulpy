@@ -449,7 +449,8 @@ impl PaCoSecretSpec {
     /// `t` must be in `0..4`. Taking the compiled context ensures the plan and
     /// scalar precision are exactly the ones used by evaluation. The `2*C`
     /// packing transform dispatches through `module`'s CKKS encoding plans and
-    /// uses the caller's standard arena. The returned vectors each have `N/2`
+    /// uses and wipes `ckks_encoding_buffer_tmp_bytes(4 * C)` bytes of the
+    /// caller's arena. The returned vectors each have `N/2`
     /// entries and can be passed to
     /// [`CKKSEncodingHostOps::ckks_encode_slots_host_into`](crate::api::CKKSEncodingHostOps::ckks_encode_slots_host_into).
     pub fn sigma_slots_reim<BE, F>(
@@ -467,15 +468,12 @@ impl PaCoSecretSpec {
         let plan = context.plan();
         self.check(plan)?;
         ensure!(t < 4, "PaCo sigma group t must be in [0, 4), got {t}");
-        let packed = self.sigma_slots_with(plan, t, &mut |coeffs, re, im| {
-            let required = module.ckks_encoding_buffer_tmp_bytes(coeffs.len());
-            ensure!(
-                scratch.available() >= required,
-                "PaCo sigma packing needs {required} scratch bytes, but only {} are available",
-                scratch.available()
-            );
-            scratch.scope(|arena| {
-                let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(coeffs.len(), required);
+        let len = 4 * plan.c();
+        let required = module.ckks_encoding_buffer_tmp_bytes(len);
+        ensure!(scratch.available() >= required, "PaCo sigma packing needs more scratch");
+        let packed = scratch.with_wipe(required, |arena| {
+            let (mut values, _) = arena.borrow().take_ckks_encoding_buffer_with_workspace::<F>(len, required);
+            self.sigma_slots_with(plan, t, &mut |coeffs, re, im| {
                 copy_host_into_encoding_buffer::<BE, F, _>(&mut values, coeffs)?;
                 module.ckks_encoding_buffer_coeffs_to_slots_assign(&mut values)?;
                 copy_encoding_buffer_into_reim_host::<BE, F, _>(&values, re, im)

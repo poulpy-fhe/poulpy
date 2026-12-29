@@ -44,4 +44,27 @@ cargo bench -p poulpy-gpu-portable --bench bootstrapping --features enable-metal
 cargo bench -p poulpy-gpu-portable --bench gbfv_bootstrapping --features enable-metal,enable-gbfv
 ```
 
+### Vulkan client checks
+
+Run the client tests in the debug profile to exercise overflow checks during kernel compilation. The release run includes the full-degree parity cases.
+
+```bash
+cargo test --locked -p poulpy-gpu-portable --features enable-vulkan,enable-ckks,enable-bin-fhe,enable-gbfv --lib -- \
+  operations_match_the_cpu_bit_for_bit cosine_and_sine_match_libm dequantization_matches_the_host_codec \
+  codec_uses_the_queried_arena client_stays_on_the_device coefficient_range_matches_portable \
+  wide_radix_balances_across_words uploads_erase_their_host_copy encoding_stays_on_the_device \
+  decoding_stays_on_the_device stay_on_the_device host_fallback_wipes_stages_on_success_and_refusal \
+  match_portable_with_one_phase_transfer paco_encoding fhe_uint_prepare \
+  blind_rotation_refuses_short_fused_scratch_before_writing --test-threads=1
+cargo test --release --locked -p poulpy-gpu-portable --features enable-vulkan,enable-ckks,enable-bin-fhe,enable-gbfv --lib -- \
+  paco_encoding ship_encoding slot_encoding --include-ignored --test-threads=1
+```
+
+The `standard` binary measures CKKS slot decoding and complex SHIP coefficient encoding on the selected device.
+
+```bash
+cargo bench --locked -p poulpy-gpu-portable --features enable-vulkan,enable-ckks --bench standard -- \
+  'ckks_decode_slots_into/.*n=32768|ckks_ship_coeff_encodings/' --sample-size 20 --warm-up-time 1 --measurement-time 3 --noplot
+```
+
 See `docs/guides/backends.md` for the runtimes, graph replay and the module's tuning.

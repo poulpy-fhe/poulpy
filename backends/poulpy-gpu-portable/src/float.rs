@@ -151,6 +151,12 @@ fn mul_wide(x: u64, y: u64) -> (u64, u64) {
     )
 }
 
+// CubeCL folds shifts even on branches skipped for a zero with exponent ZERO_EXP.
+#[cube]
+pub(crate) fn word_shift(by: i32) -> u64 {
+    u64::cast_from(by) & 63u64
+}
+
 /// The nearest value to a normalized or zero significand, `sticky` telling that bits below it are set.
 #[cube]
 fn round_narrow(sign: u32, exp: i32, mant: u64, sticky: bool, #[comptime] format: Format) -> Soft {
@@ -163,7 +169,7 @@ fn round_narrow(sign: u32, exp: i32, mant: u64, sticky: bool, #[comptime] format
     let mut out_exp = exp;
     if mant != 0u64 {
         if drop < 64i32 {
-            let unit = 1u64 << u64::cast_from(drop);
+            let unit = 1u64 << word_shift(drop);
             let rest = mant & (unit - 1u64);
             let half = unit >> 1u64;
             out = mant - rest;
@@ -226,7 +232,7 @@ pub(crate) fn pack(x: &Soft, #[comptime] format: Format) -> u64 {
     let mut bits = 0u64;
     if x.mant != 0u64 {
         if x.exp < min_exp {
-            bits = x.mant >> u64::cast_from(comptime!(format.spare() as i32) + min_exp - x.exp);
+            bits = x.mant >> word_shift(comptime!(format.spare() as i32) + min_exp - x.exp);
         } else if x.exp > comptime!(format.bias()) {
             bits = comptime!((1u64 << (format.width - format.precision)) - 1) << fraction_bits;
         } else {

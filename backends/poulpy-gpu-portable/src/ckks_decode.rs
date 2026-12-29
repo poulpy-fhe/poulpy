@@ -5,7 +5,7 @@
 //! butterflies, which differ in the product they round first: [`turned_stages`] tells which.
 //!
 //! The transform moves the values to a device temporary, one launch per stage, and the last launch writes them back in
-//! slot order. Launches of several stages were slower on an Apple M5 Pro (Metal).
+//! slot order.
 
 use std::{any::TypeId, collections::HashMap, sync::Mutex};
 

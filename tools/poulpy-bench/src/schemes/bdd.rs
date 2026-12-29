@@ -12,7 +12,7 @@ use poulpy_bin_fhe::{
 use poulpy_core::{Distribution, GLWECopy, TransferInto, api::*, layouts::*};
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{HostBytesBackend, Module, ScratchArena, ScratchOwned, ZnxViewMut},
+    layouts::{Backend, HostBytesBackend, Module, ScratchArena, ScratchOwned, ZnxViewMut},
 };
 
 /// Module operations used by the two BDD benchmark points and their reference versions.
@@ -197,11 +197,13 @@ impl Default for Gadgets {
     }
 }
 
+type PreparedKey<B> = BDDKeyPrepared<<B as Backend>::OwnedBuf, CGGI, B>;
+
 /// The preparation of an integer, under keys of the radix, rows and digits of the BDD example unless given others.
 pub struct Preparation<T: UnsignedInteger, B: ParityBackend> {
     pub module: Module<B>,
     pub layout: BDDKeyLayout,
-    pub key: BDDKeyPrepared<B::OwnedBuf, CGGI, B>,
+    pub key: PreparedKey<B>,
     pub input: FheUint<B::OwnedBuf, T, i64>,
     pub output: GGSWLayout,
 }
@@ -217,11 +219,7 @@ where
     }
 
     /// The client secret and the corresponding prepared evaluation key.
-    pub fn keys(
-        module: &Module<B>,
-        layout: &BDDKeyLayout,
-        block: usize,
-    ) -> (GLWESecret<B::OwnedBuf, i64>, BDDKeyPrepared<B::OwnedBuf, CGGI, B>) {
+    pub fn keys(module: &Module<B>, layout: &BDDKeyLayout, block: usize) -> (BackendGLWESecret<B>, PreparedKey<B>) {
         let mut source = module.source([5; 32]);
         let mut sk = module.glwe_secret_alloc(layout.cbt_layout.brk_layout.rank);
         module.glwe_secret_fill_ternary_prob(&mut sk, 0.5, &mut source);

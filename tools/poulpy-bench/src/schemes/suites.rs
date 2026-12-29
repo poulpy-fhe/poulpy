@@ -11,7 +11,8 @@ use poulpy_bin_fhe::{
 };
 use poulpy_ckks::api::{
     CKKSAddOps, CKKSConjugateOps, CKKSDotProductOps, CKKSEncodingOps, CKKSLeftOperandPreparedFactory,
-    CKKSLinearTransformationOps, CKKSMulOps, CKKSNegOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory, CKKSRotateOps, CKKSSubOps,
+    CKKSLinearTransformationOps, CKKSMulOps, CKKSNegOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory, CKKSRotateOps,
+    CKKSShipOps, CKKSSubOps,
 };
 use poulpy_core::{
     GGSWNoise, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, GLWEFill, GLWENormalize, LWEEncryptSk, LWEFillMask,
@@ -32,8 +33,8 @@ use crate::{
     schemes::{
         bin_fhe, ckks,
         params::{
-            BlindRotateBenchParams, CircuitBootstrappingBenchParam, CkksBenchParams, default_bench_params_blind_rotate,
-            default_bench_params_circuit_bootstrapping, default_bench_params_ckks,
+            BlindRotateBenchParams, CircuitBootstrappingBenchParam, CkksBenchParams, ShipBenchParams,
+            default_bench_params_blind_rotate, default_bench_params_circuit_bootstrapping, default_bench_params_ckks,
         },
     },
 };
@@ -232,6 +233,24 @@ where
 }
 
 // ── encoding ─────────────────────────────────────────────────────────────────
+
+/// Complex SHIP coefficient encoding at one limb, with four support slots.
+pub fn bench_ckks_ship<BE: Backend<ZnxWord = i64>>(c: &mut Criterion<WallTime>)
+where
+    Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + GLWEFill<BE> + CKKSShipOps<BE, f64>,
+{
+    let ops = [BenchOp {
+        layer: "ckks",
+        name: "ckks_ship_coeff_encodings",
+        runner: ckks::runner_ckks_ship_coeff_encodings::<BE, _>,
+    }];
+    let points = [1024, 16384].map(|n| ShipBenchParams {
+        n,
+        base2k: 52,
+        theta: 16,
+    });
+    bench_ops(PhantomData::<BE>, &ops, points, c);
+}
 
 pub fn ckks_encoding_ops<BE: Backend<ZnxWord = i64>, M: criterion::measurement::Measurement>() -> [BenchOp<M, CkksBenchParams>; 4]
 where

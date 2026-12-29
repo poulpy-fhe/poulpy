@@ -6,6 +6,7 @@
 
 use crate::{Scale, SetCKKSInfos};
 use poulpy_core::layouts::GLWEPlaintextInfos;
+use poulpy_core::test_suite::{assert_wipes_scratch, refuse_before_scratch};
 use poulpy_core::{
     GLWEFill,
     layouts::{Diagonals, GLWELayout, GLWEToBackendMut, IntPolyInfos, LWEInfos, LinearTransformationStrategy, SetK},
@@ -18,7 +19,7 @@ use crate::{
     encoding::{ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_tmp_bytes},
     layouts::{
         CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextAlloc, CKKSPlaintextOwned,
-        ComplexDiagonals, PaCoContext, PaCoDFTPlan, PaCoPlan, PaCoSlotOrder, ShipPlan, slot_coeff_count,
+        ComplexDiagonals, PaCoContext, PaCoDFTPlan, PaCoPlan, PaCoSecretSpec, PaCoSlotOrder, ShipPlan, slot_coeff_count,
     },
     oep::{CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSShipCoeffEncodingImpl},
     reference::encoding::CKKSSlotEmbedding,
@@ -469,7 +470,15 @@ where
     F: CKKSPaCoScalar,
 {
     let bytes = ckks_linear_transformation_encode_tmp_bytes::<BE, _, F, Standard>(module, module.ckks_max_slots::<Standard>());
-    with_scratch::<BE, _>(bytes, |s| PaCoContext::compile(module, params.base2k.into(), plan.clone(), s)).unwrap()
+    let context = with_scratch::<BE, _>(bytes, |s| PaCoContext::compile(module, params.base2k.into(), plan.clone(), s)).unwrap();
+    let spec = PaCoSecretSpec::sample(plan, &mut module.source([73; 32])).unwrap();
+    let bytes = CKKSEncodingOps::<BE, F>::ckks_encoding_buffer_tmp_bytes(module, 4 * plan.c());
+    let short = refuse_before_scratch::<BE, _>(bytes - 1, |s| spec.sigma_slots_reim(module, &context, 0, s));
+    assert!(short.unwrap().is_err());
+    assert_wipes_scratch::<BE>(bytes, |s| {
+        spec.sigma_slots_reim(module, &context, 0, s).unwrap();
+    });
+    context
 }
 
 /// Pairs PaCo coefficient embedding for both slot-order conventions. Each
