@@ -1689,16 +1689,18 @@ impl LimbsBelow {
 mod tests {
     use super::shift_bits;
 
-    #[test]
-    fn shift_bits_keep_counts_past_32_bits() {
+    #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_family = "wasm"), test)]
+    fn test_shift_bits_keep_counts_past_32_bits() {
         // A source of more than `2^32` bits, as a column of degree one can hold.
-        let limbs = (1usize << 32) / 62 + 2;
+        let limbs = ((1u64 << 32) / 62 + 2) as usize;
         let source_bits = 62 * limbs as i64;
         for bits in [(1u64 << 32) - 1, 1 << 32, (1 << 32) + 1] {
             // Read at precision zero with weight one `source_bits - bits` up: its `bits` low bits are dropped.
             assert_eq!(shift_bits(limbs, 62, 0, source_bits - bits as i64), (bits, 0), "drop {bits}");
-            // One limb read at precision 62 + bits: `bits` zeros are inserted below it.
-            assert_eq!(shift_bits(1, 62, 62 + bits as usize, 0), (0, bits), "insert {bits}");
+            // Keep the precision representable on 32-bit targets and supply the remaining bits via the offset.
+            let k = u32::MAX as usize;
+            assert_eq!(shift_bits(1, 62, k, 62 + bits as i64 - k as i64), (0, bits), "insert {bits}");
         }
     }
 }

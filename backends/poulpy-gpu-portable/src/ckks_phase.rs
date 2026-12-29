@@ -693,6 +693,7 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
 
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",

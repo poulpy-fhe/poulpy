@@ -394,9 +394,6 @@ pub fn launch_breakdown() -> Vec<KernelCounters> {
 /// between the two is charged to its kernel.
 #[cfg(test)]
 pub(crate) mod profile {
-    // Read by the full-size test of the CKKS layer.
-    #![cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
-
     use std::{
         sync::atomic::{AtomicBool, AtomicU64, Ordering},
         time::Instant,
@@ -413,6 +410,7 @@ pub(crate) mod profile {
     }
 
     /// Turns profiling on or off and clears the times.
+    #[cfg(all(feature = "enable-ckks", not(target_family = "wasm")))]
     pub(crate) fn set(on: bool) {
         ON.store(on, Ordering::Relaxed);
         for nanos in &NANOS {
@@ -435,6 +433,7 @@ pub(crate) mod profile {
     }
 
     /// Seconds charged to each kernel launched since profiling was turned on.
+    #[cfg(all(feature = "enable-ckks", not(target_family = "wasm")))]
     pub(crate) fn seconds() -> Vec<(&'static str, f64)> {
         LABELS
             .iter()
@@ -758,6 +757,7 @@ pub(crate) use launch_floats;
 // The test needs a device handle to build bindings from.
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",

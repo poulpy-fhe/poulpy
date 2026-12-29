@@ -227,7 +227,7 @@ jobs:
           cargo install --locked wasm-bindgen-cli --version 0.2.129 --bin wasm-bindgen-test-runner
           export CHROMEDRIVER="$(command -v chromedriver)"
           cargo test --locked --target wasm32-unknown-unknown -p poulpy-gpu-portable \
-            --features enable-wgpu,enable-ckks --test invalid_device --test nonblocking
+            --features enable-wgpu,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe,enable-mhe --tests
 
       - name: Check scheme documentation
         run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils

@@ -172,20 +172,11 @@ fn has_native_words(client: &Client) -> bool {
     client.properties().supports_type(ElemType::UInt(UIntKind::U64))
 }
 
-/// Whether the tests run on [`browser_device`]: with `POULPY_TEST_BROWSER` set.
-#[cfg(all(
-    test,
-    feature = "enable-wgpu",
-    not(any(feature = "enable-metal", feature = "enable-vulkan"))
-))]
-fn tests_browser() -> bool {
-    std::env::var_os("POULPY_TEST_BROWSER").is_some()
-}
-
 /// An adapter with the features a browser can report, so no 64-bit integers, and the limits it grants by default,
 /// and its device.
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     feature = "enable-wgpu",
     not(any(feature = "enable-metal", feature = "enable-vulkan"))
 ))]
@@ -238,10 +229,15 @@ fn device_client(name: &str, index: usize, accept: impl Fn(RuntimeId) -> bool) -
         .collect();
     #[cfg(all(
         test,
+        not(target_family = "wasm"),
         feature = "enable-wgpu",
         not(any(feature = "enable-metal", feature = "enable-vulkan"))
     ))]
-    let devices = if tests_browser() { vec![browser_device()] } else { devices };
+    let devices = if std::env::var_os("POULPY_TEST_BROWSER").is_some() {
+        vec![browser_device()]
+    } else {
+        devices
+    };
     let device = devices
         .get(index)
         .unwrap_or_else(|| panic!("no {name} device at index {index} ({} found)", devices.len()));

@@ -74,21 +74,40 @@ fn shares_stay_on_the_device() {
     let source = |seed: u8| module.source([seed; 32]);
     let flood = Noise::Uniform { bits: 45 };
 
+    let bytes = [
+        module.mhe_glwe_public_key_share_gen_tmp_bytes(&pk),
+        module.mhe_glwe_public_key_share_finalize_tmp_bytes(),
+        GLWEPublicKeyPreparedFactory::<Gpu>::glwe_public_key_prepare_tmp_bytes(&module, &pk),
+        module.mhe_glwe_automorphism_key_share_gen_tmp_bytes(&automorphism),
+        module.mhe_glwe_switching_key_share_gen_tmp_bytes(&switching),
+        module.mhe_glwe_tensor_key_share_gen_tmp_bytes(&tensor, &pk),
+        module.mhe_ggsw_share_gen_tmp_bytes(&ggsw),
+        GLWEEncryptSk::<Gpu>::glwe_encrypt_sk_tmp_bytes(&module, &ct),
+        module.mhe_glwe_private_keyswitch_share_gen_tmp_bytes(&ct),
+        module.mhe_glwe_public_keyswitch_share_gen_tmp_bytes(&ct, &ct, &pk),
+        module.mhe_glwe_enc_to_share_share_gen_tmp_bytes(&ct),
+        module.mhe_glwe_share_to_enc_share_gen_tmp_bytes(&ct, &glwe(156, 0)),
+    ]
+    .into_iter()
+    .max()
+    .unwrap();
+    let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+    let mut a = module.glwe_alloc_from_infos(&ct);
+    let mut prepared = module.glwe_secret_prepared_alloc(rank);
     let run = || {
-        let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 20);
-        let secrets = [1u8, 2].map(|seed| {
+        let [sk, sk_out] = [1u8, 2].map(|seed| {
             let mut secret = module.glwe_secret_alloc(rank);
             module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut source(seed));
-            let mut prepared = module.glwe_secret_prepared_alloc(rank);
-            module.glwe_secret_prepare(&mut prepared, &secret);
-            (secret, prepared)
+            secret
         });
-        let [(sk, sk_prepared), (sk_out, sk_out_prepared)] = &secrets;
+        let mut prepared_out = module.glwe_secret_prepared_alloc(rank);
+        module.glwe_secret_prepare(&mut prepared, &sk);
+        module.glwe_secret_prepare(&mut prepared_out, &sk_out);
 
         let mut pk_share = module.mhe_glwe_public_key_share_alloc_from_infos(&pk);
         module.mhe_glwe_public_key_share_gen(
             &mut pk_share,
-            sk_prepared,
+            &prepared,
             [3; 32].into(),
             &mut source(4),
             &mut scratch.borrow(),
@@ -99,13 +118,20 @@ fn shares_stay_on_the_device() {
         module.glwe_public_key_prepare(&mut public_prepared, &public, &mut scratch.borrow());
 
         let mut share = module.mhe_glwe_automorphism_key_share_alloc_from_infos(&automorphism);
-        module.mhe_glwe_automorphism_key_share_gen(&mut share, -5, sk, [3; 32].into(), &mut source(4), &mut scratch.borrow());
+        module.mhe_glwe_automorphism_key_share_gen(&mut share, -5, &sk, [3; 32].into(), &mut source(4), &mut scratch.borrow());
         let mut share = module.mhe_glwe_switching_key_share_alloc_from_infos(&switching);
-        module.mhe_glwe_switching_key_share_gen(&mut share, sk, sk_out, [3; 32].into(), &mut source(4), &mut scratch.borrow());
+        module.mhe_glwe_switching_key_share_gen(
+            &mut share,
+            &sk,
+            &sk_out,
+            [3; 32].into(),
+            &mut source(4),
+            &mut scratch.borrow(),
+        );
         let mut share = module.mhe_glwe_tensor_key_share_alloc_from_infos(&tensor);
         module.mhe_glwe_tensor_key_share_gen(
             &mut share,
-            sk,
+            &sk,
             &public_prepared,
             &mut source(5),
             &mut source(4),
@@ -115,21 +141,20 @@ fn shares_stay_on_the_device() {
         module.mhe_ggsw_share_gen(
             &mut share,
             sk.data(),
-            sk_prepared,
-            sk_out_prepared,
+            &prepared,
+            &prepared_out,
             [3; 32].into(),
             &mut source(4),
             &mut scratch.borrow(),
         );
 
-        let mut a = module.glwe_alloc_from_infos(&ct);
-        module.glwe_encrypt_zero_sk(&mut a, sk_prepared, &mut source(6), &mut source(7), &mut scratch.borrow());
+        module.glwe_encrypt_zero_sk(&mut a, &prepared, &mut source(6), &mut source(7), &mut scratch.borrow());
         let mut share = module.mhe_glwe_private_keyswitch_share_alloc_from_infos(&glwe(156, 0));
         module.mhe_glwe_private_keyswitch_share_gen(
             &mut share,
             &a,
-            sk_prepared,
-            sk_out_prepared,
+            &prepared,
+            &prepared_out,
             flood,
             &mut source(8),
             &mut scratch.borrow(),
@@ -138,7 +163,7 @@ fn shares_stay_on_the_device() {
         module.mhe_glwe_public_keyswitch_share_gen(
             &mut share,
             &a,
-            sk_prepared,
+            &prepared,
             &public_prepared,
             flood,
             &mut source(5),
@@ -152,7 +177,7 @@ fn shares_stay_on_the_device() {
             &mut share,
             &mut mask,
             &a,
-            sk_prepared,
+            &prepared,
             flood,
             &mut source(9),
             &mut source(8),
@@ -162,7 +187,7 @@ fn shares_stay_on_the_device() {
         module.mhe_glwe_share_to_enc_share_gen(
             &mut share,
             &mask,
-            sk_prepared,
+            &prepared,
             [3; 32].into(),
             &mut source(4),
             &mut scratch.borrow(),
@@ -170,21 +195,14 @@ fn shares_stay_on_the_device() {
     };
     assert_eq!(host_events(run), (0, 0, 0));
 
-    let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 20);
-    let mut secret = module.glwe_secret_alloc(rank);
-    module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut source(1));
-    let mut sk = module.glwe_secret_prepared_alloc(rank);
-    module.glwe_secret_prepare(&mut sk, &secret);
-    let mut a = module.glwe_alloc_from_infos(&ct);
-    module.glwe_encrypt_zero_sk(&mut a, &sk, &mut source(6), &mut source(7), &mut scratch.borrow());
     let mut share = module.mhe_glwe_private_keyswitch_share_alloc_from_infos(&glwe(156, 0));
     for writes in [1, 0] {
         let events = host_events(|| {
             module.mhe_glwe_private_keyswitch_share_gen(
                 &mut share,
                 &a,
-                &sk,
-                &sk,
+                &prepared,
+                &prepared,
                 Noise::Gaussian { sigma: 1024.0 },
                 &mut source(8),
                 &mut scratch.borrow(),

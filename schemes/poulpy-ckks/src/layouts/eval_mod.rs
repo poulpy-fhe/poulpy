@@ -637,7 +637,10 @@ pub enum EvalModPoly<F> {
 }
 
 /// How EvalMod evaluates its base polynomial.
-#[expect(clippy::large_enum_variant, reason = "one per compiled EvalMod, never stored in bulk")]
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(clippy::large_enum_variant, reason = "one per compiled EvalMod, never stored in bulk")
+)]
 pub enum EvalModBase<P> {
     /// Baby-step giant-step, complex for [`EvalModType::ExpCmplx`].
     Bsgs(BSGSPolynomial<P>),

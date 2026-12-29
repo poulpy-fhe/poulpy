@@ -60,7 +60,7 @@ CHROMEDRIVER="$(command -v chromedriver)" \
 WASM_BINDGEN_TEST_WEBDRIVER_JSON="$PWD/backends/poulpy-gpu-portable/tests/webdriver.json" \
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 cargo test --locked --target wasm32-unknown-unknown -p poulpy-gpu-portable \
-  --features enable-wgpu,enable-ckks --test invalid_device --test nonblocking
+  --features enable-wgpu,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe,enable-mhe --tests
 ```
 
 ### Vulkan client checks

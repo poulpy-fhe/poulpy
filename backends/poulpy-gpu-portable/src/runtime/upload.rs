@@ -13,6 +13,7 @@ impl Drop for WipedCopy {
         poulpy_hal::wipe_bytes(bytemuck::cast_slice_mut(&mut self.0));
         #[cfg(all(
             test,
+            not(target_family = "wasm"),
             any(
                 feature = "enable-cuda",
                 feature = "enable-hip",
@@ -60,6 +61,7 @@ pub(super) fn wiped_bytes(len: usize, fill: impl FnOnce(&mut [u8])) -> Bytes {
 
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",

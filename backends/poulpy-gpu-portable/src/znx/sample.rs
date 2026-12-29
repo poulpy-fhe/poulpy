@@ -1587,6 +1587,7 @@ pub(crate) fn add_binomials<RT: GpuRuntime>(
 /// `start`, for the test that the generator is ChaCha8 and starts at any word.
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",
@@ -1622,6 +1623,7 @@ fn keystream_kernel(
 
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",

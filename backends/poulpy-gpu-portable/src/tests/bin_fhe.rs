@@ -5,7 +5,7 @@ poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::te
 
 use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
 use poulpy_bin_fhe::{
-    api::{FheUintPrepare, FheUintPreparedEncryptSk},
+    api::{BlindRotationKeyEncryptSk, FheUintPrepare, FheUintPreparedEncryptSk},
     bdd_arithmetic::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
     blind_rotation::{BlindRotationKey, BlindRotationKeyLayout, CGGI},
     reference::bdd::FheUintPrepareReference,
@@ -13,9 +13,10 @@ use poulpy_bin_fhe::{
 use poulpy_core::{
     Distribution,
     api::{GLWESecretPreparedFactory, GLWESecretSampling, LWESecretSampling},
-    layouts::{GLWEAlloc, GLWESecretAlloc, LWESecretAlloc, SetK},
-    test_suite::assert_refuses_before_scratch,
+    layouts::{GLWEAlloc, GLWESecretAlloc, LWEInfos, LWESecretAlloc, SetK},
+    test_suite::{assert_refuses_before_scratch, assert_wipes_scratch},
 };
+use poulpy_cpu_portable::NTT4x30Portable;
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
     layouts::{Backend, DataView, Module, ScratchOwned},
@@ -318,12 +319,12 @@ fn client_stays_on_the_device() {
                 &module, &output,
             )),
     );
-    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.encrypt_sk_tmp_bytes(&module), |work| {
+    assert_wipes_scratch::<Gpu>(packed.encrypt_sk_tmp_bytes(&module), |work| {
         let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, work));
         assert_eq!(events, (0, 1, 0), "encryption");
     });
     let mut got = 0;
-    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.decrypt_tmp_bytes(&module), |work| {
+    assert_wipes_scratch::<Gpu>(packed.decrypt_tmp_bytes(&module), |work| {
         let events = host_events(|| got = packed.decrypt(&module, &sk, work));
         assert_eq!((events, got), ((1, 0, 0), word), "decryption");
     });
@@ -333,7 +334,7 @@ fn client_stays_on_the_device() {
     assert_eq!(events, (0, 32, 0), "encryption of the prepared bits");
     got = 0;
     // Packing reuses the public unit from preparation. Only the decrypted word is downloaded.
-    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(bits.decrypt_tmp_bytes(&module, &key), |work| {
+    assert_wipes_scratch::<Gpu>(bits.decrypt_tmp_bytes(&module, &key), |work| {
         let events = host_events(|| got = bits.decrypt(&module, &sk, &key, work));
         assert_eq!((events, got), ((1, 0, 0), word), "decryption of the prepared bits");
     });
@@ -343,10 +344,6 @@ fn client_stays_on_the_device() {
 /// sources advance alike, and the scratch is left erased.
 #[test]
 fn blind_rotation_key_matches_portable() {
-    use poulpy_bin_fhe::api::BlindRotationKeyEncryptSk;
-    use poulpy_core::{layouts::LWEInfos, test_suite::assert_wipes_scratch};
-    use poulpy_cpu_portable::NTT4x30Portable;
-
     // More coefficients than a batch, an incomplete last limb, one coefficient, noise wider than the last limb, and a batch
     // that the largest buffer of a browser does not hold whole.
     for infos in [
@@ -367,15 +364,31 @@ fn blind_rotation_key_matches_portable() {
                 module.lwe_secret_fill_binary_prob(&mut sk_lwe, 0.5, &mut module.source([6; 32]));
                 let mut key = BlindRotationKey::<<$backend as Backend>::OwnedBuf, CGGI, i64>::alloc(&module, &infos);
                 let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
-                assert_wipes_scratch::<$backend>(module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos), |scratch| {
-                    module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut xe, &mut xa, scratch)
-                });
-                (
+                let bytes = module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos);
+                let snapshot = |key: &BlindRotationKey<_, CGGI, i64>| {
                     key.keys()
                         .iter()
                         .map(|key| (<$backend>::to_host_bytes(key.data().data()), key.noise()))
-                        .collect::<Vec<_>>(),
-                    key.distribution(),
+                        .collect::<Vec<_>>()
+                };
+                assert_wipes_scratch::<$backend>(bytes, |scratch| {
+                    module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut xe, &mut xa, scratch)
+                });
+                let (before, distribution) = (snapshot(&key), key.distribution());
+                if infos.n_glwe.as_usize() == 64 {
+                    let (mut noise, mut mask) = (module.source([10; 32]), module.source([11; 32]));
+                    assert_refuses_before_scratch::<$backend>(
+                        bytes - 1,
+                        "blind_rotation_key_encrypt_sk: insufficient scratch",
+                        |s| module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut noise, &mut mask, s),
+                    );
+                    assert!(snapshot(&key) == before && key.distribution() == distribution);
+                    assert!(noise.new_public_seed() == module.source([10; 32]).new_public_seed());
+                    assert!(mask.new_public_seed() == module.source([11; 32]).new_public_seed());
+                }
+                (
+                    before,
+                    distribution,
                     [*xe.new_private_seed().as_bytes(), *xa.new_private_seed().as_bytes()],
                 )
             }};
@@ -397,8 +410,6 @@ fn blind_rotation_key_matches_portable() {
 /// A key without elements, a layout without rows and one past the module degree meet the outcome of `NTT4x30Portable`.
 #[test]
 fn blind_rotation_key_refusals_match_portable() {
-    use poulpy_bin_fhe::api::BlindRotationKeyEncryptSk;
-    use poulpy_cpu_portable::NTT4x30Portable;
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     macro_rules! outcome {
@@ -442,7 +453,6 @@ fn client_matches_portable() {
         api::GLWEDecrypt,
         layouts::{GLWELayout, GLWEPlaintextAlloc},
     };
-    use poulpy_cpu_portable::NTT4x30Portable;
 
     let input = GLWELayout {
         n: 256usize.into(),

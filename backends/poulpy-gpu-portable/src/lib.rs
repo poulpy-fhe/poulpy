@@ -87,7 +87,8 @@ mod replay;
 mod runtime;
 mod znx;
 
-#[cfg(test)]
+// Native suites use blocking transfers. Browser tests run as separate wasm-bindgen binaries.
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests;
 
 pub use backend::NTT4x30Gpu;
