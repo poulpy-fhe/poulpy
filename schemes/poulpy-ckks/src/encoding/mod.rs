@@ -17,3 +17,6 @@ pub(crate) use linear_transformation::encode_diagonals_with_role;
 
 #[doc(hidden)]
 pub use paco::{coeff_enc::paco_beta_plaintext, staged::with_paco_coefficients};
+
+#[doc(hidden)]
+pub use ship::staged::with_ship_coefficients;

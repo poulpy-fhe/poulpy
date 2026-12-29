@@ -19,7 +19,7 @@ type Word = CrtWord<Primes30, u32>;
 /// Panics unless the view of `binding` holds its first `elems` elements of `T`,
 /// each at an index in the kernels' 32-bit range: the kernels launch
 /// unchecked, so a layout wider than its storage must stop here.
-fn assert_holds<T>(binding: &Binding, elems: usize) {
+pub(crate) fn assert_holds<T>(binding: &Binding, elems: usize) {
     let end = (binding.base::<T>() as usize)
         .checked_add(elems)
         .expect("operand size overflows usize");

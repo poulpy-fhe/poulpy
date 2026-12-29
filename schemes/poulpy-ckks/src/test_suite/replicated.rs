@@ -74,8 +74,8 @@ use crate::{
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeyWidths, BootstrappingKeysLayout, BootstrappingKeysPrepared,
         BootstrappingPipeline, BootstrappingPlan, BootstrappingTechniques, CKKSCiphertextAlloc, CKKSCiphertextOwned,
-        CKKSEncodingBuffer, CKKSPlaintextAlloc, CKKSPlaintextOwned, DFTPlan, DFTType, Decode, DftScalar, Encode, EvalModPlan,
-        EvalModPoly, EvalModType, ReplicatedConversionPrepared, SparseSecretEncapsulation, ckks_eval_mod_compile,
+        CKKSPlaintextAlloc, CKKSPlaintextOwned, DFTPlan, DFTType, Decode, DftScalar, Encode, EvalModPlan, EvalModPoly,
+        EvalModType, ReplicatedConversionPrepared, SparseSecretEncapsulation, ckks_eval_mod_compile,
         dft::DFTOutputFormat,
         dft_matrices::one_factor_matrix,
         replicated::{ReplicatedChain, ReplicatedConversionModule, gather_factor, period_factor, split_depth},
@@ -2406,7 +2406,7 @@ where
     let (c_re, c_im) = (F::from_f64(0.3).unwrap(), F::from_f64(c_im).unwrap());
     let mut cst = plaintext(&params, module, SlotLayout::Replicated(layout()), len);
     // Each call runs on exactly its own query's bytes.
-    let encode_bytes = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(cst.n().as_usize());
+    let encode_bytes = module.ckks_encoding_buffer_tmp_bytes(cst.n().as_usize());
     with_scratch::<BE, _>(encode_bytes, |s| {
         module.ckks_encode_masked_constant_host_into(&mut cst, c_re, c_im, s)
     })?;
@@ -2519,7 +2519,7 @@ where
             slot_layout: SlotLayout::Full,
             ..cst.meta()
         });
-        with_scratch::<BE, _>(CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(d), |s| {
+        with_scratch::<BE, _>(module.ckks_encoding_buffer_tmp_bytes(d), |s| {
             module.ckks_encode_masked_constant_host_into(&mut full, c_re, c_im, s)
         })?;
         let slots = module.ckks_slots_of_degree::<Rg>(d);

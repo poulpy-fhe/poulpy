@@ -6,7 +6,10 @@ mod buffer;
 mod device;
 mod launch;
 mod replay;
+mod upload;
 
+#[cfg(feature = "enable-ckks")]
+pub(crate) use buffer::wipe_binding;
 pub(crate) use buffer::{GpuBuf, GpuMut, GpuRef, read_at, synchronize, write_at};
 #[cfg(feature = "enable-cuda")]
 pub use device::Cuda;

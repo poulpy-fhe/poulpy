@@ -445,15 +445,15 @@ where
         log_delta + log_budget,
     );
     if log_delta + log_budget <= 63 {
-        let mut values = vec![0i64; coeffs.len()];
-        data.decode_vec_i64(base2k, 0, k, &mut values);
-        for (c, &i) in coeffs.iter_mut().zip(values.iter()) {
+        let mut values = super::encoding_buffer::HostStage(vec![0i64; coeffs.len()]);
+        data.decode_vec_i64(base2k, 0, k, &mut values.0);
+        for (c, &i) in coeffs.iter_mut().zip(values.0.iter()) {
             *c = F::ckks_dequantize(i as i128, log_delta);
         }
     } else {
-        let mut values = vec![0i128; coeffs.len()];
-        data.decode_vec_i128(base2k, 0, k, &mut values);
-        for (c, &i) in coeffs.iter_mut().zip(values.iter()) {
+        let mut values = super::encoding_buffer::HostStage(vec![0i128; coeffs.len()]);
+        data.decode_vec_i128(base2k, 0, k, &mut values.0);
+        for (c, &i) in coeffs.iter_mut().zip(values.0.iter()) {
             *c = F::ckks_dequantize(i, log_delta);
         }
     }

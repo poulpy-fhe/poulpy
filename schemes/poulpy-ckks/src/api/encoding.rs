@@ -21,10 +21,9 @@ use crate::{
     CKKSPlaintextToBackendMut, CKKSPlaintextToBackendRef, GLWEPlaintextInfos, SetCKKSInfos, SlotLayout,
     encoding::checked::{ckks_encode_slots_checked_host_into, ckks_encode_slots_checked_host_tmp_bytes},
     layouts::{
-        CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSScalar,
-        ScratchArenaTakeCKKSEncodingBuffer, copy_encoding_buffer_into_host, copy_encoding_buffer_into_reim_host,
-        copy_host_into_encoding_buffer, copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, slot_coeff_count,
-        upload_into_encoding_buffer,
+        CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSScalar, ScratchArenaTakeCKKSEncodingBuffer,
+        copy_encoding_buffer_into_host, copy_encoding_buffer_into_reim_host, copy_host_into_encoding_buffer,
+        copy_reim_host_into_encoding_buffer, download_from_encoding_buffer, slot_coeff_count, upload_into_encoding_buffer,
     },
     shaping::{conjugate_invariant, masked_constant},
 };
@@ -57,6 +56,11 @@ impl<T> CKKSEncodingScalar for T where T: CKKSScalar + FloatConst + Pod + Send +
 /// level, and a backend overrides that seam independently of any bounds the
 /// reference implementation carries.
 pub trait CKKSEncodingOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Standard> {
+    /// Bytes for `len` encoding scalars and the workspace used by this backend.
+    fn ckks_encoding_buffer_tmp_bytes(&self, len: usize) -> usize {
+        crate::layouts::CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len)
+    }
+
     /// Degree limit for preflighting host staging. A forwarding wrapper
     /// should return its module's limit. The default checks the shape here
     /// and leaves the capacity check to the wrapped backend.
@@ -151,7 +155,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
     /// Standard-arena bytes required by a host-slice encode/decode adapter.
     fn ckks_encoding_host_tmp_bytes(&self, slots: usize) -> usize {
         let len = slots.checked_mul(2).expect("CKKS slot count overflow");
-        CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len)
+        self.ckks_encoding_buffer_tmp_bytes(len)
     }
 
     /// Encodes host complex slots through one backend-native arena buffer.
@@ -181,7 +185,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
     ///
     /// Panics if the two scratch buffers or their combined size overflow `usize`.
     fn ckks_encode_slots_checked_host_tmp_bytes(&self, slots: usize) -> usize {
-        ckks_encode_slots_checked_host_tmp_bytes::<BE, F>(slots)
+        ckks_encode_slots_checked_host_tmp_bytes::<BE>(self.ckks_encoding_host_tmp_bytes(slots))
     }
 
     /// Encodes all slots of a [`SlotLayout::Full`] plaintext. Each decoded component differs from its
@@ -253,14 +257,14 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
                 1usize << layout.log_r(),
             );
             let (period, slots) = (1usize << layout.log_r(), plaintext_slots);
-            let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(2 * slots);
+            let required = self.ckks_encoding_buffer_tmp_bytes(2 * slots);
             ckks_ensure!(
                 scratch.available() >= required,
                 "CKKS decoding needs {required} scratch bytes, but only {} are available",
                 scratch.available()
             );
             return scratch.scope(|arena| -> Result<()> {
-                let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * slots);
+                let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(2 * slots, required);
                 self.ckks_decode_slots_into(pt, &mut values)?;
                 let replicas = slots / (re.len() * period);
                 let weight = F::one() / F::from_usize(replicas).expect("replica count fits the encoding scalar");
@@ -306,14 +310,14 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
             .len()
             .checked_mul(2)
             .ok_or_else(|| anyhow::anyhow!("CKKS slot count overflows usize"))?;
-        let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
+        let required = self.ckks_encoding_buffer_tmp_bytes(len);
         ckks_ensure!(
             scratch.available() >= required,
             "CKKS decoding needs {required} scratch bytes, but only {} are available",
             scratch.available()
         );
         scratch.scope(|arena| -> Result<()> {
-            let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(len);
+            let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(len, required);
             self.ckks_decode_slots_into(pt, &mut values)?;
             copy_encoding_buffer_into_reim_host::<BE, F, _>(&values, re, im).map_err(Into::into)
         })
@@ -329,7 +333,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
     /// Stamps the slot kind of the constant, `Real` for a zero `im` and on the conjugate-invariant ring, `Complex`
     /// otherwise, and keeps the rest of the metadata of `pt`.
     ///
-    /// Scratch: [`CKKSEncodingBuffer::bytes_of`] of the degree of `pt`.
+    /// Scratch: [`CKKSEncodingOps::ckks_encoding_buffer_tmp_bytes`] of the degree of `pt`.
     ///
     /// # Errors
     ///
@@ -356,14 +360,14 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
             pt,
             coeffs.len(),
         )?;
-        let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(coeffs.len());
+        let required = self.ckks_encoding_buffer_tmp_bytes(coeffs.len());
         ckks_ensure!(
             scratch.available() >= required,
             "CKKS coefficient encoding needs {required} scratch bytes, but only {} are available",
             scratch.available()
         );
         scratch.scope(|arena| -> Result<()> {
-            let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(coeffs.len());
+            let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(coeffs.len(), required);
             copy_host_into_encoding_buffer::<BE, F, _>(&mut values, coeffs)?;
             self.ckks_encode_coeffs_into(pt, &values)
                 .map_err(|e| e.at_operand_call("ckks_encode_coeffs_into", "ckks_encode_coeffs_host_into"))
@@ -375,7 +379,7 @@ pub trait CKKSEncodingHostOps<BE: Backend, F: CKKSEncodingScalar, Rg: Ring = Sta
     where
         P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     {
-        let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(coeffs.len());
+        let required = crate::layouts::CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(coeffs.len());
         ckks_ensure!(
             scratch.available() >= required,
             "CKKS coefficient decoding needs {required} scratch bytes, but only {} are available",
@@ -450,14 +454,14 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
                 1usize << layout.log_r(),
             );
             let (period, slots) = (1usize << layout.log_r(), plaintext_slots);
-            let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(2 * slots);
+            let required = self.ckks_encoding_buffer_tmp_bytes(2 * slots);
             ckks_ensure!(
                 scratch.available() >= required,
                 "CKKS encoding needs {required} scratch bytes, but only {} are available",
                 scratch.available()
             );
             return scratch.scope(|arena| -> Result<()> {
-                let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(2 * slots);
+                let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(2 * slots, required);
                 values.disposable();
                 upload_into_encoding_buffer::<BE, F, _>(&mut values, |t| {
                     let (part, s) = if t < slots { (re, t) } else { (im, t - slots) };
@@ -513,14 +517,14 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
             pt,
             slot_coeff_count::<Rg>(len),
         )?;
-        let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
+        let required = self.ckks_encoding_buffer_tmp_bytes(len);
         ckks_ensure!(
             scratch.available() >= required,
             "CKKS encoding needs {required} scratch bytes, but only {} are available",
             scratch.available()
         );
         scratch.scope(|arena| -> Result<()> {
-            let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(len);
+            let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(len, required);
             values.disposable();
             copy_reim_host_into_encoding_buffer::<BE, F, _>(&mut values, re, im)?;
             #[cfg(feature = "capture")]
@@ -553,14 +557,14 @@ pub(crate) trait EncodingHostRole<BE: Backend, F: CKKSEncodingScalar, Rg: Ring>:
             n,
         )?;
         let coeff = masked_constant::<F, Rg>("ckks_encode_masked_constant_host_into", pt.slot_layout(), n, re, im)?;
-        let required = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(n);
+        let required = self.ckks_encoding_buffer_tmp_bytes(n);
         ckks_ensure!(
             scratch.available() >= required,
             "CKKS coefficient encoding needs {required} scratch bytes, but only {} are available",
             scratch.available()
         );
         scratch.scope(|arena| -> Result<()> {
-            let (mut values, _) = arena.take_ckks_encoding_buffer_scratch::<F>(n);
+            let (mut values, _) = arena.take_ckks_encoding_buffer_with_workspace::<F>(n, required);
             upload_into_encoding_buffer::<BE, F, _>(&mut values, coeff);
             #[cfg(feature = "capture")]
             let (op, result) = (

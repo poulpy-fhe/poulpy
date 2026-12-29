@@ -370,7 +370,8 @@ pub fn test_fhe_uint_from_fhe_uint_prepared<
 >(
     test_context: &TestContext<BRA, BE>,
 ) where
-    Module<BE>: GLWEEncryptSk<BE>
+    Module<BE>: poulpy_hal::api::VecZnxAddAssign<BE>
+        + GLWEEncryptSk<BE>
         + GLWEDecrypt<BE>
         + GLWECmux<BE>
         + GLWEPack<BE>

@@ -15,10 +15,10 @@ use std::{
     },
 };
 
-use cubecl::{bytes::Bytes, prelude::*, server::Handle};
+use cubecl::{prelude::*, server::Handle};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost};
 
-use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream};
+use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream, upload::wiped_copy};
 
 /// Owned allocations are padded like host ones (`poulpy_hal::layouts::padded_bytes`):
 /// a host-staged transfer moves an owned buffer byte for byte, so both sides
@@ -46,14 +46,20 @@ struct Allocation {
     /// graph keeps the handle, hence the device memory, past that point:
     /// the flag is how it learns that nobody can name the buffer any more.
     owned: Arc<AtomicBool>,
-    /// Whether the allocation still owes its zero fill: a zeroed buffer is
-    /// filled at its first use, unless that use overwrites all of it.
-    fresh: Arc<Mutex<bool>>,
+    state: Arc<AllocationState>,
+}
+
+#[derive(Default)]
+struct AllocationState {
+    /// Whether this allocation still owes its first zero fill.
+    fresh: Mutex<bool>,
+    #[cfg(feature = "enable-ckks")]
+    codec: Mutex<()>,
 }
 
 impl Allocation {
     fn fresh(&self) -> std::sync::MutexGuard<'_, bool> {
-        self.fresh.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.fresh.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -238,7 +244,7 @@ fn allocate<RT: GpuRuntime>(len: usize) -> Option<Allocation> {
         handle,
         reserved,
         owned: Arc::new(AtomicBool::new(true)),
-        fresh: Arc::new(Mutex::new(false)),
+        state: Arc::default(),
     })
 }
 
@@ -269,21 +275,21 @@ fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mu
 }
 
 fn write<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src: &[u8]) {
-    write_vec::<RT>(allocation, offset, src.to_vec());
+    write_padded::<RT>(allocation, offset, src.len(), src);
 }
 
-/// [`write`] of a host copy the caller already owns: CubeCL takes it as is.
-fn write_vec<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src: Vec<u8>) {
+/// [`write`] of `src` and the zeros up to `len` bytes, as one host copy, erased once CubeCL is done with it.
+fn write_padded<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, len: usize, src: &[u8]) {
     let Some(allocation) = allocation else {
-        assert!(src.is_empty(), "write to an empty device buffer");
+        assert!(len == 0, "write to an empty device buffer");
         return;
     };
-    if src.is_empty() {
+    if len == 0 {
         return;
     }
-    let end = offset + src.len();
+    let end = offset + len;
     assert!(end <= allocation.reserved, "device write out of bounds");
-    settle_for_write::<RT>(allocation, offset, src.len());
+    settle_for_write::<RT>(allocation, offset, len);
     let handle = allocation
         .handle
         .clone()
@@ -291,7 +297,7 @@ fn write_vec<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src
         .offset_end((allocation.reserved - end) as u64);
     host_event(HostEvent::Write, allocation.id);
     let _access = access::shared();
-    RT::client().write(&handle, Bytes::from_bytes_vec(src));
+    RT::client().write(&handle, wiped_copy(src, len));
 }
 
 /// Writes `src` at byte `offset` of `allocation` and zeroes the following
@@ -306,9 +312,7 @@ fn write_prefix_at<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usiz
             zero::<RT>(allocation, end, len - src.len(), Label::BufferZero);
         }
     } else {
-        let mut padded = vec![0u8; len];
-        padded[..src.len()].copy_from_slice(src);
-        write_vec::<RT>(allocation, offset, padded);
+        write_padded::<RT>(allocation, offset, len, src);
     }
 }
 
@@ -319,7 +323,7 @@ fn allocation_of(binding: &Binding) -> Option<Allocation> {
         reserved: binding.reserved,
         owned: binding.owned.clone(),
         // A binding is only made of a settled allocation.
-        fresh: Arc::new(Mutex::new(false)),
+        state: Arc::default(),
     })
 }
 
@@ -333,15 +337,13 @@ pub(crate) fn write_at<RT: GpuRuntime>(binding: &Binding, offset: usize, src: &[
     write::<RT>(&allocation_of(binding), offset, src);
 }
 
+/// Erases the exact byte range of a kernel workspace on the device.
+#[cfg(feature = "enable-ckks")]
+pub(crate) fn wipe_binding<RT: GpuRuntime>(view: &Binding) {
+    zero_range::<RT>(view, view.offset, view.len, Label::BufferZero);
+}
+
 fn zero<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize, label: Label) {
-    if len == 0 {
-        return;
-    }
-    assert!(
-        offset.is_multiple_of(4) && len.is_multiple_of(4),
-        "device zeroing is 32-bit aligned"
-    );
-    let words = len / 4;
     let binding = Binding {
         id: allocation.id,
         handle: allocation.handle.clone(),
@@ -350,7 +352,19 @@ fn zero<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize, labe
         len: allocation.reserved,
         owned: allocation.owned.clone(),
     };
-    launch!(RT, label, len, fill_zero, (words, RT::GROUP, RT::GROUP); [binding => u32]; [
+    zero_range::<RT>(&binding, offset, len, label);
+}
+
+fn zero_range<RT: GpuRuntime>(binding: &Binding, offset: usize, len: usize, label: Label) {
+    if len == 0 {
+        return;
+    }
+    assert!(
+        offset.is_multiple_of(4) && len.is_multiple_of(4),
+        "device zeroing is 32-bit aligned"
+    );
+    let words = len / 4;
+    launch!(RT, label, len, fill_zero, (words, RT::GROUP, RT::GROUP); [*binding => u32]; [
             u32::try_from(offset / 4).expect("device view starts beyond the 32-bit element range"),
             u32::try_from(words).expect("device view longer than the 32-bit element range"),
         ]; []);
@@ -583,12 +597,16 @@ impl<RT: GpuRuntime> GpuRef<'_, RT> {
         self.offset
     }
 
-    // Host staging: the CKKS encoding and the tests.
-    #[cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
-    pub(crate) fn to_host(&self) -> Vec<u8> {
-        let mut bytes = vec![0u8; self.len];
-        read::<RT>(&self.allocation, self.offset, &mut bytes);
-        bytes
+    /// Serializes writers to the auxiliary storage of a shared coefficient buffer on this allocation.
+    #[cfg(feature = "enable-ckks")]
+    pub(crate) fn lock_codec(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.allocation
+            .as_ref()
+            .expect("codec workspace storage")
+            .state
+            .codec
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn read_prefix(&self, dst: &mut [u8]) {

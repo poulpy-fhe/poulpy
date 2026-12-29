@@ -19,7 +19,7 @@ pub trait CKKSFactoredPolynomialEncode {
     /// Encodes each value as a constant plaintext of the slot layout of `meta` on the destination backend, one table
     /// per slice of `values`.
     ///
-    /// Scratch: [`CKKSEncodingBuffer::bytes_of`](crate::layouts::CKKSEncodingBuffer::bytes_of) of the degree of a
+    /// Scratch: [`CKKSEncodingOps::ckks_encoding_buffer_tmp_bytes`] of the degree of a
     /// constant, which that of the module bounds.
     ///
     /// # Errors

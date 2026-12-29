@@ -411,6 +411,14 @@ pub trait ScratchArenaTakeCKKSEncodingBuffer<'a, BE: Backend>: Sized {
     fn take_ckks_encoding_buffer_scratch<F>(self, len: usize) -> (CKKSEncodingBufferViewMut<'a, BE, F>, Self)
     where
         BE: 'a;
+    /// Carves the scalar array and the backend workspace included in `total` by the encoding query.
+    fn take_ckks_encoding_buffer_with_workspace<F>(
+        self,
+        len: usize,
+        total: usize,
+    ) -> (CKKSEncodingBufferViewMut<'a, BE, F>, Self)
+    where
+        BE: 'a;
 }
 
 impl<'a, BE> ScratchArenaTakeCKKSEncodingBuffer<'a, BE> for ScratchArena<'a, BE>
@@ -429,6 +437,19 @@ where
             CKKSEncodingBufferViewMut::from_inner(CKKSEncodingBuffer::from_data(data, len)),
             scratch,
         )
+    }
+    fn take_ckks_encoding_buffer_with_workspace<F>(
+        self,
+        len: usize,
+        total: usize,
+    ) -> (CKKSEncodingBufferViewMut<'a, BE, F>, Self) {
+        let bytes = CKKSEncodingBuffer::<BE::OwnedBuf, F>::bytes_of(len);
+        let (values, arena) = self.take_ckks_encoding_buffer_scratch::<F>(len);
+        if total == bytes {
+            return (values, arena);
+        }
+        let (work, arena) = arena.take_region(total - BE::scratch_aligned(bytes));
+        (values.with_workspace(Some(work)), arena)
     }
 }
 
