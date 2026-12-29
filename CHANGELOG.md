@@ -209,6 +209,7 @@
 
 ### `poulpy-bin-fhe`
 
+- `glwe_cmux_neg_assign` normalizes directly into the destination at its precision, including when the other input is wider.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
@@ -307,8 +308,13 @@
 - `gadget::gglwe_gadget_dft_apply_from_dft` takes any `GGLWEInfos` as its key.
 - `layouts::assert_glwe_mul_prepared_plain_sum`, `assert_glwe_mul_monomial_sum`, `assert_gglwe_product_idft_normalize_automorphism` and `assert_gglwe_gadget_operands_from_dft` are the refusals an override runs first.
 
+### `poulpy-mhe`
+
+- `mhe_glwe_public_keyswitch_share_finalize` normalizes the aggregate, then only the body after adding the ciphertext body.
+
 ### `poulpy-ckks`
 
+- `ckks_fold` copies or embeds canonical inputs with matching limb counts directly and normalizes merged sums at the digit headroom limit and at the end. `ckks_unfold` uses the normalized output of the outbound key switch and rounds the final sparse sums and differences directly to the leaf precision. Both preserve the output digits.
 - **Breaking, behaviour:** `ckks_round` on a replicated layout reads only the limbs its source's `k` covers.
 - `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
 - **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.

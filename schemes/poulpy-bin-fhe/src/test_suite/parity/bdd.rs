@@ -81,7 +81,7 @@ where
     let selectors = selector(module);
     let bit = selectors.get_bit(0).to_backend_ref();
     let mut outputs = Vec::new();
-    for variant in 0..if swap { 2 } else { 4 } {
+    for variant in 0..if swap { 2 } else { 5 } {
         let mut other_layout = layout;
         if swap && variant == 1 {
             other_layout.base2k = 24u32.into();
@@ -111,15 +111,21 @@ where
             outputs.push(snapshot_glwe::<BE, _>(&left));
             outputs.push(snapshot_glwe::<BE, _>(&right));
         } else {
-            let mut out = fixture_glwe(module, &layout, 2);
+            let mut out_layout = layout;
+            if variant == 4 {
+                out_layout.k = 23u32.into();
+            }
+            let mut out = fixture_glwe(module, &out_layout, 2);
             GLWEToBackendMut::<BE>::set_noise(&mut out, Some(provenance.clone()));
-            let bytes = module.glwe_cmux_tmp_bytes(&out, &left, &bit);
+            let a = if matches!(variant, 0 | 3) { &left } else { &right };
+            let bytes = module.glwe_cmux_tmp_bytes(&out, a, &bit);
             with_scratch::<BE, _>(bytes, |scratch| match variant {
                 0 | 3 => module.glwe_cmux(&mut out, &left, &right, &bit, scratch),
                 1 => module.glwe_cmux_assign(&mut out, &right, &bit, scratch),
                 _ => module.glwe_cmux_neg_assign(&mut out, &right, &bit, scratch),
             });
             assert_eq!(out.noise(), None);
+            assert!(out.is_canonical());
             assert_eq!(left.noise(), Some(provenance.clone()));
             assert_eq!(right.noise(), Some(provenance.clone()));
             outputs.push(snapshot_glwe::<BE, _>(&out));

@@ -206,7 +206,7 @@ pub fn glwe_cmux_neg_assign_reference<BE, R, A>(
         module.vec_znx_big_add_small_assign(&mut res_big, j, &res_prev_ref, j);
         let res_big_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big);
         module.vec_znx_big_normalize(
-            tmp.data_mut(),
+            res.to_backend_mut().data_mut(),
             res_base2k,
             res_k,
             0,
@@ -218,7 +218,7 @@ pub fn glwe_cmux_neg_assign_reference<BE, R, A>(
             &mut scratch_norm.borrow(),
         );
     }
-    module.glwe_copy(res, &tmp, &mut scratch_norm);
+    res.set_canonical(true);
 }
 #[allow(clippy::too_many_arguments)]
 /// Independently callable canonical implementation of [`crate::api::GLWECmux::glwe_cmux_assign`].

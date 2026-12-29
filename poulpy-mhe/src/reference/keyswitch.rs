@@ -8,7 +8,7 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::{
-    api::{VecZnxAddAssign, VecZnxAddNoise},
+    api::{VecZnxAddAssign, VecZnxAddNoise, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes},
     layouts::{Backend, Module, ScratchArena},
     source::Source,
 };
@@ -248,7 +248,9 @@ where
         + GLWEEncryptPkSmudged<BE>
         + GLWENormalize<BE>
         + GLWEBytesOf<BE>
-        + VecZnxAddAssign<BE>,
+        + VecZnxAddAssign<BE>
+        + VecZnxNormalizeAssign<BE>
+        + VecZnxNormalizeTmpBytes,
 {
     fn mhe_glwe_public_keyswitch_share_gen_tmp_bytes_reference<A, B, P>(&self, ct_infos: &A, res_infos: &B, pk_infos: &P) -> usize
     where
@@ -338,7 +340,7 @@ where
     }
 
     fn mhe_glwe_public_keyswitch_share_finalize_tmp_bytes_reference(&self) -> usize {
-        self.glwe_normalize_tmp_bytes()
+        self.glwe_normalize_tmp_bytes().max(self.vec_znx_normalize_tmp_bytes())
     }
 
     fn mhe_glwe_public_keyswitch_share_finalize_reference<R, C>(
@@ -370,7 +372,12 @@ where
         );
         self.glwe_normalize(res, share, scratch);
         res.set_canonical(false);
-        self.vec_znx_add_assign(res.to_backend_mut().data_mut(), 0, ct.to_backend_ref().data(), 0);
-        self.glwe_normalize_assign(res, scratch);
+        let (base2k, k) = (res.base2k().as_usize(), res.k().as_usize());
+        {
+            let mut dst = res.to_backend_mut();
+            self.vec_znx_add_assign(dst.data_mut(), 0, ct.to_backend_ref().data(), 0);
+            self.vec_znx_normalize_assign(base2k, k, 0, dst.data_mut(), 0, scratch);
+        }
+        res.set_canonical(true);
     }
 }
