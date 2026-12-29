@@ -1,14 +1,16 @@
 //! Exact arithmetic parity on canonical coefficients, independent of encryption.
-use super::helpers::*;
-use crate::Scale;
+use super::{
+    helpers::*,
+    keys::{key_layout, prepared_automorphism_key},
+};
 use crate::{
-    CKKSInfos, CKKSLayout, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout, SlotsKind,
+    CKKSCompositionError, CKKSError, CKKSInfos, CKKSLayout, GLWEPlaintextMeta, Scale, SetCKKSInfos, SlotLayout, SlotsKind,
     api::{CKKSDotProductOps, CKKSModuleInfos},
     oep::*,
-    test_suite::CKKSTestParams,
+    test_suite::{CKKSTestParams, helpers::QueryLog},
 };
 use poulpy_core::{
-    GLWEAdd, GLWEFill,
+    CoreError, GLWEAdd, GLWEFill,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWETensorKeyPreparedFactory},
     layouts::*,
     oep::GLWENormalizeImpl,
@@ -17,6 +19,7 @@ use poulpy_hal::{
     api::VecZnxDftAlloc,
     layouts::{Backend, Module, PrepareHint, Ring, Standard, VecZnxDftToBackendMut},
 };
+use std::collections::HashMap;
 
 pub trait ArithmeticParityBackend<Rg: Ring>:
     Backend<ZnxWord = i64>
@@ -643,7 +646,6 @@ where
     BE: Backend<ZnxWord = i64> + CKKSRotateImpl<Rg>,
     Module<BE>: GLWEAutomorphismKeyPreparedFactory<BE, Rg> + GLWEFill<BE, Rg> + GLWEAdd<BE, Rg>,
 {
-    use super::keys::{key_layout, prepared_automorphism_key};
     let b = params.base2k;
     let rank = params.rank;
     // One slot needs the key of `ckks_galois_element(1) = 5`; a full turn is the identity copy.
@@ -700,7 +702,217 @@ where
         }
         assert_eq!(before, snapshot::<BE, _, Rg>(&input));
     }
+    binary_rotations::<BE, Rg>(params, module, &mut results);
+    mixed_radix_rotations::<BE, Rg>(params, module, &mut results);
     results
+}
+
+fn binary_rotations<BE, Rg: Ring>(params: CKKSTestParams, module: &Module<BE>, results: &mut Vec<(&'static str, Snapshot)>)
+where
+    BE: Backend<ZnxWord = i64> + CKKSRotateImpl<Rg>,
+    Module<BE>: GLWEAutomorphismKeyPreparedFactory<BE, Rg> + GLWEFill<BE, Rg> + GLWEAdd<BE, Rg>,
+{
+    let (b, rank) = (params.base2k, params.rank);
+    let la = layout(params, rank, 3 * b + 5, b - 1, 2, SlotsKind::Complex);
+    let input = fixture_operand::<BE, Rg>(module, &la, 61, true);
+    let before = snapshot::<BE, _, Rg>(&input);
+    let infos = key_layout(params.n, b, la.k().as_usize(), 1, rank, rank);
+    let gal = |step| module.ckks_galois_element::<Rg>(step);
+    let make_key = |step| prepared_automorphism_key::<BE, Rg>(module, &infos, gal(step), 63u8.wrapping_add(step as u8));
+    let mut keys = HashMap::from([(gal(1), make_key(1))]);
+    let bytes = BE::ckks_rotate_tmp_bytes(module, &la, &infos);
+    let mut out = fixture_operand::<BE, Rg>(module, &la, 61, true);
+    let err = with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, 3, &mut out, &keys, s)).unwrap_err();
+    assert!(matches!(
+        err.composition(),
+        Some(CKKSCompositionError::MissingAutomorphismKey {
+            op: "ckks_rotate_assign",
+            rotation: 3,
+            source: CoreError::MissingAutomorphismKey { p },
+            ..
+        }) if *p == gal(3)
+    ));
+    assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+
+    let narrow = key_layout(params.n, b, 2 * b, 1, rank, rank);
+    keys.insert(gal(2), prepared_automorphism_key(module, &narrow, gal(2), 64));
+    let err = with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, 3, &mut out, &input, &keys, s)).unwrap_err();
+    assert!(matches!(
+        err.composition(),
+        Some(CKKSCompositionError::AutomorphismKeyTooNarrow {
+            op: "ckks_rotate_into",
+            rotation: 2,
+            ..
+        })
+    ));
+    assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+
+    let wrong_rank = key_layout(params.n, b, la.k().as_usize(), 1, rank + 1, rank + 1);
+    keys.insert(gal(2), prepared_automorphism_key(module, &wrong_rank, gal(2), 64));
+    let err = with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, 3, &mut out, &keys, s)).unwrap_err();
+    assert!(matches!(
+        err.composition(),
+        Some(CKKSCompositionError::InvalidOperand {
+            op: "ckks_rotate_assign",
+            ..
+        })
+    ));
+    assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+
+    keys.insert(gal(2), make_key(2));
+    let needed = BE::ckks_rotate_with_key_tmp_bytes(module, &la, &infos);
+    if needed > 0 {
+        let err = with_scratch::<BE, _>(needed - 1, |s| BE::ckks_rotate_assign(module, 3, &mut out, &keys, s)).unwrap_err();
+        assert!(matches!(err, CKKSError::Internal(_)));
+        assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+    }
+    let slots = module.ckks_max_slots::<Rg>() as i64;
+    let mut expected = fixture_operand::<BE, Rg>(module, &la, 61, true);
+    for step in [1, 2] {
+        with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, step, &mut expected, &keys, s)).unwrap();
+    }
+    let log = QueryLog::new(&keys);
+    with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, i64::MIN + 3, &mut out, &log, s)).unwrap();
+    assert_eq!(log.take(), [3, 1, 2].map(|step| (gal(step), la.k())));
+    assert_eq!(snapshot::<BE, _, Rg>(&out), snapshot::<BE, _, Rg>(&expected));
+    results.push(("binary_assign", snapshot::<BE, _, Rg>(&out)));
+
+    for bit in 2..slots.ilog2() {
+        let step = 1 << bit;
+        keys.insert(gal(step), make_key(step));
+    }
+    for shift in [-1, -3] {
+        let mut expected = fixture_operand::<BE, Rg>(module, &la, 61, true);
+        for bit in 0..slots.ilog2() {
+            let step = 1 << bit;
+            if (slots + shift) & step != 0 {
+                with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, step, &mut expected, &keys, s)).unwrap();
+            }
+        }
+        with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, shift, &mut out, &input, &keys, s)).unwrap();
+        assert_eq!(snapshot::<BE, _, Rg>(&out), snapshot::<BE, _, Rg>(&expected));
+        results.push(("binary_backward", snapshot::<BE, _, Rg>(&out)));
+    }
+
+    // Both shifts have a valid alternative decomposition. A malformed answer must still fail.
+    for (shift, bad_step) in [(3, 3), (-3, -1)] {
+        let before = snapshot::<BE, _, Rg>(&out);
+        keys.insert(gal(bad_step), make_key(5));
+        let log = QueryLog::new(&keys);
+        let err = with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, shift, &mut out, &log, s)).unwrap_err();
+        assert!(
+            matches!(err.composition(), Some(CKKSCompositionError::MissingAutomorphismKey {
+            op: "ckks_rotate_assign", rotation, source: CoreError::GGLWEKeyUse { .. }, ..
+        }) if *rotation == bad_step)
+        );
+        let mut queries = vec![(gal(shift), la.k())];
+        if shift != bad_step {
+            queries.push((gal(bad_step), la.k()));
+        }
+        assert_eq!(log.take(), queries);
+        assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+        keys.remove(&gal(bad_step));
+    }
+
+    let mut expected = fixture_operand::<BE, Rg>(module, &la, 61, true);
+    for step in [-1, -2] {
+        keys.insert(gal(step), make_key(step));
+        with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, step, &mut expected, &keys, s)).unwrap();
+    }
+    let log = QueryLog::new(&keys);
+    with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, -3, &mut out, &input, &log, s)).unwrap();
+    assert_eq!(log.take(), [-3, -1, -2].map(|step| (gal(step), la.k())));
+    assert_eq!(snapshot::<BE, _, Rg>(&out), snapshot::<BE, _, Rg>(&expected));
+    results.push(("binary_negative", snapshot::<BE, _, Rg>(&out)));
+
+    keys.insert(gal(3), prepared_automorphism_key(module, &narrow, gal(3), 65));
+    let err = with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, 3, &mut out, &input, &keys, s)).unwrap_err();
+    assert!(matches!(
+        err.composition(),
+        Some(CKKSCompositionError::AutomorphismKeyTooNarrow {
+            op: "ckks_rotate_into",
+            rotation: 3,
+            ..
+        })
+    ));
+    assert_eq!(snapshot::<BE, _, Rg>(&out), snapshot::<BE, _, Rg>(&expected));
+
+    keys.insert(gal(3), make_key(3));
+    let log = QueryLog::new(&keys);
+    with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, slots + 3, &mut out, &input, &log, s)).unwrap();
+    assert_eq!(log.take(), [(gal(3), la.k())]);
+    assert_eq!(snapshot::<BE, _, Rg>(&input), before);
+}
+
+fn mixed_radix_rotations<BE, Rg: Ring>(params: CKKSTestParams, module: &Module<BE>, results: &mut Vec<(&'static str, Snapshot)>)
+where
+    BE: Backend<ZnxWord = i64> + CKKSRotateImpl<Rg>,
+    Module<BE>: GLWEAutomorphismKeyPreparedFactory<BE, Rg> + GLWEFill<BE, Rg>,
+{
+    let mut src = layout(params, params.rank, 80, 30, 2, SlotsKind::Complex);
+    src.glwe_layout.base2k = 8usize.into();
+    let mut dst = src;
+    dst.glwe_layout.base2k = 16usize.into();
+    dst.meta.scale = Scale::Log(26);
+    let infos = key_layout(params.n, 16, 80, 1, params.rank, params.rank);
+    let keys = [1, 2].map(|step| {
+        let p = module.ckks_galois_element::<Rg>(step);
+        (p, prepared_automorphism_key::<BE, Rg>(module, &infos, p, 60 + step as u8))
+    });
+    let keys = HashMap::from(keys);
+    let mut out = fixture_ciphertext::<BE, Rg>(module, &dst, 51);
+    let before = snapshot::<BE, _, Rg>(&out);
+    let input = fixture_ciphertext::<BE, Rg>(module, &src, 52);
+    let input_before = snapshot::<BE, _, Rg>(&input);
+    let bytes = BE::ckks_rotate_tmp_bytes(module, &src, &infos).max(BE::ckks_rotate_tmp_bytes(module, &dst, &infos));
+    let mut wide = src;
+    wide.glwe_layout.k = 96usize.into();
+    let wider = fixture_ciphertext::<BE, Rg>(module, &wide, 53);
+    let wide_before = snapshot::<BE, _, Rg>(&wider);
+    let wide_bytes = BE::ckks_rotate_tmp_bytes(module, &wide, &infos).max(bytes);
+    let mut other = src;
+    other.glwe_layout.rank = (params.rank + 1).into();
+    let wrong_rank = fixture_ciphertext::<BE, Rg>(module, &other, 55);
+    let wrong_before = snapshot::<BE, _, Rg>(&wrong_rank);
+    let err = with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, 3, &mut out, &wrong_rank, &keys, s)).unwrap_err();
+    assert!(matches!(
+        err.composition(),
+        Some(CKKSCompositionError::InvalidOperand {
+            op: "ckks_rotate_into",
+            ..
+        })
+    ));
+    assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+    assert_eq!(snapshot::<BE, _, Rg>(&wrong_rank), wrong_before);
+    for shift in [1, 3] {
+        let err = with_scratch::<BE, _>(wide_bytes, |s| {
+            BE::ckks_rotate_into(module, shift, &mut out, &wider, &keys, s)
+        })
+        .unwrap_err();
+        assert!(matches!(
+            err.composition(),
+            Some(CKKSCompositionError::InvalidOperand {
+                op: "ckks_rotate_into",
+                ..
+            })
+        ));
+        assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+        assert_eq!(snapshot::<BE, _, Rg>(&wider), wide_before);
+        if bytes > 0 {
+            let err = with_scratch::<BE, _>(bytes - 1, |s| BE::ckks_rotate_into(module, shift, &mut out, &input, &keys, s))
+                .unwrap_err();
+            assert!(matches!(err, CKKSError::Internal(_)));
+            assert_eq!(snapshot::<BE, _, Rg>(&out), before);
+            assert_eq!(snapshot::<BE, _, Rg>(&input), input_before);
+        }
+    }
+    with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, 3, &mut out, &input, &keys, s)).unwrap();
+    let mut expected = fixture_ciphertext::<BE, Rg>(module, &dst, 54);
+    with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_into(module, 1, &mut expected, &input, &keys, s)).unwrap();
+    with_scratch::<BE, _>(bytes, |s| BE::ckks_rotate_assign(module, 2, &mut expected, &keys, s)).unwrap();
+    assert_eq!(snapshot::<BE, _, Rg>(&input), input_before);
+    assert_eq!(snapshot::<BE, _, Rg>(&out), snapshot::<BE, _, Rg>(&expected));
+    results.push(("binary_mixed_radix", snapshot::<BE, _, Rg>(&out)));
 }
 
 /// Keyed rotation and rotation by a slot shift, including the identity copy.
@@ -727,7 +939,6 @@ where
     BE: Backend<ZnxWord = i64> + CKKSConjugateImpl,
     Module<BE>: GLWEAutomorphismKeyPreparedFactory<BE> + GLWEFill<BE> + GLWEAdd<BE>,
 {
-    use super::keys::{key_layout, prepared_automorphism_key};
     let b = params.base2k;
     let rank = params.rank;
     let mut results = Vec::new();

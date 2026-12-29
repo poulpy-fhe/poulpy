@@ -27,6 +27,8 @@ use crate::{
 pub trait GetAutomorphismKey<BE: Backend, Rg: Ring = Standard> {
     /// Answers with a key for `p`. Which key and which decomposition is the
     /// implementor's business; answering with a key for another element is not.
+    /// Return [`CoreError::MissingAutomorphismKey`] for an absent key so callers
+    /// may try another decomposition. A refusal must use a different error.
     fn lookup_automorphism_key(&self, p: i64, k: TorusPrecision) -> Result<GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>>;
 
     /// The answer to [`Self::lookup_automorphism_key`], checked to be a key for
@@ -80,10 +82,7 @@ impl<BE: Backend, K: GLWEAutomorphismKeyPreparedToBackendRef<BE, Rg>, Rg: Ring> 
     fn lookup_automorphism_key(&self, p: i64, _k: TorusPrecision) -> Result<GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>> {
         self.get(&p)
             .map(GLWEAutomorphismKeyPreparedToBackendRef::to_backend_ref)
-            .ok_or(CoreError::GGLWEKeyUse {
-                op: "get_automorphism_key",
-                detail: format!("no automorphism key for p={p}"),
-            })
+            .ok_or(CoreError::MissingAutomorphismKey { p })
     }
 }
 

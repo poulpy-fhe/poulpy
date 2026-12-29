@@ -258,6 +258,7 @@
 
 ### `poulpy-core`
 
+- **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.
@@ -309,6 +310,7 @@
 
 ### `poulpy-ckks`
 
+- **Behaviour:** `ckks_rotate_into` and `ckks_rotate_assign` compose power-of-two rotations when the direct rotation key is missing. For different source and output radices, size scratch at both layouts and take the maximum. Narrowing requires equal radices.
 - **Breaking, behaviour:** `ckks_round` on a replicated layout reads only the limbs its source's `k` covers.
 - `CKKSShapedRoundingImpl` gains the provided methods `ckks_shaped_round` and `ckks_shaped_round_tmp_bytes`, the shaped rounding of every column of a ciphertext and its scratch. They default to `reference::round::shaped_round_reference` and `shaped_round_tmp_bytes_reference`.
 - **Breaking:** `CKKSRoundReference::ckks_round_tmp_bytes_reference` bounds the backend by `CKKSShapedRoundingImpl`.

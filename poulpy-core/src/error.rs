@@ -16,6 +16,8 @@ pub enum CoreError {
         base2k: usize,
         pending_linear_terms: usize,
     },
+    /// The source has no automorphism key for Galois element `p`.
+    MissingAutomorphismKey { p: i64 },
     /// A GGLWE key-use policy, resolver, or registry rejected a request.
     GGLWEKeyUse { op: &'static str, detail: String },
     /// A key source answered with a key whose layout does not decompose an input of `k` bits: its
@@ -63,6 +65,7 @@ impl fmt::Display for CoreError {
                 f,
                 "{op}: ciphertext is not normalized (base2k={base2k}, pending_linear_terms={pending_linear_terms})"
             ),
+            CoreError::MissingAutomorphismKey { p } => write!(f, "get_automorphism_key: no automorphism key for p={p}"),
             CoreError::GGLWEKeyUse { op, detail } => write!(f, "{op}: {detail}"),
             CoreError::GGLWEKeyTooNarrow { op, k, max_input_k } => write!(
                 f,

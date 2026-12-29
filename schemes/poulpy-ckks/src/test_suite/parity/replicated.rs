@@ -25,7 +25,7 @@ use crate::{
     polynomial::{Basis, Polynomial, SplitStrategy},
     reference::encoding::CKKSSlotEmbedding,
     shaping::{ShapingProfile, ShapingUnit, conjugate_invariant},
-    test_suite::{CKKSTestParams, replicated::round_trip_conversion},
+    test_suite::{CKKSTestParams, helpers::QueryLog, replicated::round_trip_conversion},
 };
 use poulpy_core::{
     GLWEAdd, GLWEAutomorphismKeyPreparedFactory, GLWEFill, GLWETensorKeyPreparedFactory, LinearTransformation,
@@ -798,6 +798,32 @@ fn narrow_automorphisms<B, Rg: Ring>(
                 ));
             }
             assert_eq!(snapshot::<B, _, Rg>(&source), source_before);
+        }
+        if p != -1 && slot_layout != SlotLayout::Full {
+            let gal = |step| module.ckks_galois_element::<Rg>(step);
+            let first = key_layout_bits(params.n, b, 180, 10, params.rank, params.rank);
+            let second = key_layout_bits(params.n, b, 110, 10, params.rank, params.rank);
+            let keys = HashMap::from([
+                (gal(8), prepared_automorphism_key::<B, Rg>(module, &first, gal(8), 96)),
+                (gal(16), prepared_automorphism_key::<B, Rg>(module, &second, gal(16), 97)),
+            ]);
+            let bytes = CKKSRotateOps::<B, Rg>::ckks_rotate_tmp_bytes(module, &source, &first).max(
+                CKKSRotateOps::<B, Rg>::ckks_rotate_tmp_bytes(module, &destination_layout, &second),
+            );
+            let mut out = fixture_ciphertext::<B, Rg>(module, &destination_layout, 98);
+            let log = QueryLog::new(&keys);
+            with_scratch::<B, _>(bytes, |s| module.ckks_rotate_into(24, &mut out, &source, &log, s)).unwrap();
+            let first_k = (110 + ShapingProfile::new(&shaped_layout).shaping_depth(40)).into();
+            assert_eq!(
+                log.take(),
+                [(gal(24), first_k), (gal(8), first_k), (gal(16), 110usize.into())]
+            );
+            let mut expected = fixture_ciphertext::<B, Rg>(module, &destination_layout, 99);
+            with_scratch::<B, _>(bytes, |s| module.ckks_rotate_into(8, &mut expected, &source, &keys, s)).unwrap();
+            with_scratch::<B, _>(bytes, |s| module.ckks_rotate_assign(16, &mut expected, &keys, s)).unwrap();
+            assert_eq!(snapshot::<B, _, Rg>(&expected), snapshot::<B, _, Rg>(&out));
+            assert_eq!(snapshot::<B, _, Rg>(&source), source_before);
+            results.push(("binary_shaped_rotate", snapshot::<B, _, Rg>(&out)));
         }
     }
 }

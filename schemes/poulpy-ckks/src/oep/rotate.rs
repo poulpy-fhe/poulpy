@@ -56,15 +56,20 @@ pub unsafe trait CKKSRotateImpl<Rg: Ring = Standard>: Backend + super::CKKSCopyI
 
     /// Default body: `ckks_rotate_tmp_bytes_derived`, the larger of [`Self::ckks_rotate_with_key_tmp_bytes`] and the
     /// selected `ckks_copy_tmp_bytes` of `ct_infos` onto itself, the copy serving the identity shift. Bounds
-    /// [`Self::ckks_rotate_into`] and [`Self::ckks_rotate_assign`].
+    /// [`Self::ckks_rotate_into`] and [`Self::ckks_rotate_assign`] by the maximum over the key layouts
+    /// in use, including both source and output layouts when their radices differ.
     fn ckks_rotate_tmp_bytes<C: CKKSCtBounds, K: GGLWEInfos>(module: &Module<Self>, ct_infos: &C, key_infos: &K) -> usize {
         ckks_rotate_tmp_bytes_derived(module, ct_infos, key_infos)
     }
 
     /// Default body: `ckks_rotate_into_derived`. A shift whose Galois element `ckks_galois_element(k)` is `1` (a
     /// multiple of the slot count) is the selected `ckks_copy` then the noise record cleared, with no key lookup. Any
-    /// other shift looks up the automorphism key of the element at `min(src.k(), dst.k())`, then
-    /// [`Self::ckks_rotate_with_key_into`]. A missing key is `MissingAutomorphismKey`, one too narrow `AutomorphismKeyTooNarrow`.
+    /// other shift uses [`Self::ckks_rotate_with_key_into`] at the input width required by the
+    /// source layout and destination precision. Narrowing requires equal radices. For a change
+    /// of radix check the scratch bound at both layouts before writing. If the direct key is missing, resolve the binary
+    /// steps in [`CKKSRotateOps`](crate::api::CKKSRotateOps) order and check scratch before writing.
+    /// The first step uses [`Self::ckks_rotate_with_key_into`] and subsequent steps use
+    /// [`Self::ckks_rotate_with_key_assign`] at the output width.
     fn ckks_rotate_into<Dst, Src, H>(
         module: &Module<Self>,
         k: i64,
@@ -82,8 +87,8 @@ pub unsafe trait CKKSRotateImpl<Rg: Ring = Standard>: Backend + super::CKKSCopyI
     }
 
     /// Default body: `ckks_rotate_assign_derived`. A shift whose Galois element is `1` clears the noise record and does
-    /// nothing else. Any other shift looks up the automorphism key of the element at `dst.k()`, then
-    /// [`Self::ckks_rotate_with_key_assign`]. A missing key is `MissingAutomorphismKey`, one too narrow `AutomorphismKeyTooNarrow`.
+    /// nothing else. Other shifts use the same key selection as [`Self::ckks_rotate_into`], with
+    /// [`Self::ckks_rotate_with_key_assign`] at `dst.k()` for every step.
     fn ckks_rotate_assign<Dst, H>(
         module: &Module<Self>,
         k: i64,
