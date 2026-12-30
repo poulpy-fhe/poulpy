@@ -16,6 +16,10 @@ where
     BE: Backend + CKKSEncodingImpl<F, Rg>,
     F: CKKSEncodingScalar,
 {
+    fn ckks_encoding_buffer_tmp_bytes(&self, len: usize) -> usize {
+        BE::ckks_encoding_buffer_tmp_bytes(len)
+    }
+
     fn ckks_encoding_max_degree(&self) -> usize {
         self.max_n()
     }

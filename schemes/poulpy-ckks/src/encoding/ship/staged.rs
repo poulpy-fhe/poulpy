@@ -60,6 +60,25 @@ where
     F: CKKSShipScalar,
     Src: GLWEToBackendRef<BE> + CKKSCtBounds,
 {
+    with_ship_coefficients(module, base2k, ct, plan, scratch, |ct| {
+        Ok(ckks_ship_coeff_encodings_host::<BE, _, F>(module, base2k, complex, ct, plan)?)
+    })
+}
+
+/// Validates the bottom ciphertext and folds any excess lazy limbs into a scratch copy.
+pub fn with_ship_coefficients<BE, Src, T>(
+    module: &Module<BE>,
+    base2k: Base2K,
+    ct: &Src,
+    plan: &ShipPlan,
+    scratch: &mut ScratchArena<'_, BE>,
+    encode: impl FnOnce(&poulpy_core::layouts::GLWEBackendRef<'_, BE>) -> Result<T>,
+) -> Result<T>
+where
+    BE: Backend,
+    Module<BE>: ModuleN + GLWEBytesOf<BE> + GLWENormalize<BE>,
+    Src: GLWEToBackendRef<BE> + CKKSCtBounds,
+{
     ckks_ensure!(
         plan.n() <= module.n(),
         "SHIP plan degree {} exceeds the module degree {}",
@@ -84,19 +103,11 @@ where
     );
     let ct_ref = ct.to_backend_ref();
     if ct_ref.is_canonical() || ct_ref.max_size() <= layout.max_size() {
-        return Ok(ckks_ship_coeff_encodings_host::<BE, _, F>(
-            module, base2k, complex, &ct_ref, plan,
-        )?);
+        return encode(&ct_ref);
     }
     let (mut rounded, mut scratch) = scratch.borrow().take_glwe_scratch(&layout);
     module.glwe_normalize(&mut rounded, ct, &mut scratch);
-    Ok(ckks_ship_coeff_encodings_host::<BE, _, F>(
-        module,
-        base2k,
-        complex,
-        &rounded.to_backend_ref(),
-        plan,
-    )?)
+    encode(&rounded.to_backend_ref())
 }
 
 poulpy_core::reference_family! {
