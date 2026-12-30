@@ -6,6 +6,7 @@ use crate::{
         FheUintSub, FheUintXor,
     },
     bootstrapping::BlindRotationAlgo,
+    circuits,
     encoding::{FromBits, ToBits, UnsignedInteger},
     layouts::{FheUint, FheUintPrepared, FheUintPreparedFactory},
     test_suite::parity::{assert_short_scratch_panics, snapshot_glwe, snapshot_prepared_bits},
@@ -123,6 +124,28 @@ where
     assert_eq!(serial, snapshot_glwe::<BE, _>(&res));
 }
 
+macro_rules! check_shift {
+    ($ctx:ident, $op:ident, $left:ident, $right:ident, $expected:expr) => {
+        check_shift!($ctx, $op, u32, $left, $right, $expected)
+    };
+    ($ctx:ident, $op:ident, $ty:ident, $left:ident, $right:ident, $expected:expr) => {{
+        paste! {
+            let actual = check_binary!($ctx, $op, $left, $right, $expected);
+            let module = &$ctx.module;
+            let key = &$ctx.bdd_key;
+            let circuit = &circuits::$ty::[<$op _codegen>]::OUTPUT_CIRCUITS;
+            let mut reference = FheUint::alloc_from_infos(module, &TEST_GLWE_INFOS);
+            let bytes = module.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, $ty, _, _, _, _>(
+                &reference, &$left, &$right, circuit, key,
+            );
+            with_scratch::<BE, _>(bytes, |s| {
+                module.bdd_circuit_execute_2w_to_1w(&mut reference, &$left, &$right, circuit, key, s)
+            });
+            assert_eq!(snapshot_glwe::<BE, _>(&actual), snapshot_glwe::<BE, _>(&reference));
+        }
+    }};
+}
+
 macro_rules! check_binary {
     ($ctx:ident, $op:ident, $left:ident, $right:ident, $expected:expr) => {{
         paste! {
@@ -147,7 +170,7 @@ macro_rules! check_binary {
 }
 
 macro_rules! word_test {
-    ($op:ident, |$a:ident, $b:ident| $expected:expr, $shift:expr) => {
+    ($check:ident, $op:ident, |$a:ident, $b:ident| $expected:expr) => {
         paste! {
             pub fn [<test_bdd_ $op>]<BRA, BE>(ctx: &TestContext<BRA, BE>)
             where
@@ -159,24 +182,23 @@ macro_rules! word_test {
                 let mut source = ctx.module.source([6; 32]);
                 let $a = source.next_u32();
                 let $b = source.next_u32();
-                let $b = if $shift { $b & 15 } else { $b };
                 let [left, right] = operands(ctx, [$a, $b]);
-                check_binary!(ctx, $op, left, right, $expected);
+                $check!(ctx, $op, left, right, $expected);
             }
         }
     };
 }
 
-word_test!(add, |a, b| a.wrapping_add(b), false);
-word_test!(sub, |a, b| a.wrapping_sub(b), false);
-word_test!(and, |a, b| a & b, false);
-word_test!(or, |a, b| a | b, false);
-word_test!(xor, |a, b| a ^ b, false);
-word_test!(slt, |a, b| ((a as i32) < (b as i32)) as u32, false);
-word_test!(sltu, |a, b| (a < b) as u32, false);
-word_test!(sll, |a, b| a.wrapping_shl(b), true);
-word_test!(srl, |a, b| a >> b, true);
-word_test!(sra, |a, b| ((a as i32) >> b) as u32, true);
+word_test!(check_binary, add, |a, b| a.wrapping_add(b));
+word_test!(check_binary, sub, |a, b| a.wrapping_sub(b));
+word_test!(check_binary, and, |a, b| a & b);
+word_test!(check_binary, or, |a, b| a | b);
+word_test!(check_binary, xor, |a, b| a ^ b);
+word_test!(check_binary, slt, |a, b| ((a as i32) < (b as i32)) as u32);
+word_test!(check_binary, sltu, |a, b| (a < b) as u32);
+word_test!(check_shift, sll, |a, b| a.wrapping_shl(b));
+word_test!(check_shift, srl, |a, b| a.wrapping_shr(b));
+word_test!(check_shift, sra, |a, b| (a as i32).wrapping_shr(b) as u32);
 
 macro_rules! width_test {
     ($ty:ident, $signed:ident) => {
@@ -209,9 +231,9 @@ macro_rules! width_test {
                 });
                 check_binary!(ctx, slt, left, right, ((a as $signed) < (b as $signed)) as $ty);
                 check_binary!(ctx, sltu, left, right, (a < b) as $ty);
-                check_binary!(ctx, sll, left, right, a.wrapping_shl(b as u32));
-                check_binary!(ctx, srl, left, right, a.wrapping_shr(b as u32));
-                check_binary!(ctx, sra, left, right, (a as $signed).wrapping_shr(b as u32) as $ty);
+                check_shift!(ctx, sll, $ty, left, right, a.wrapping_shl(b as u32));
+                check_shift!(ctx, srl, $ty, left, right, a.wrapping_shr(b as u32));
+                check_shift!(ctx, sra, $ty, left, right, (a as $signed).wrapping_shr(b as u32) as $ty);
             }
         }
     };

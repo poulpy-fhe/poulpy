@@ -1,5 +1,10 @@
 //! Binary decision diagrams and their per-output node sequences.
 
+mod shift;
+pub(crate) use shift::ShiftCircuit;
+#[doc(hidden)]
+pub use shift::ShiftKind;
+
 pub(crate) mod u128;
 pub(crate) mod u16;
 pub(crate) mod u32;
@@ -27,6 +32,12 @@ pub trait GetBitCircuitInfo: Sync {
     fn output_size(&self) -> usize;
     /// Returns the node sequence and intermediate-state count for output bit `bit`.
     fn get_circuit(&self, bit: usize) -> (&[Node], usize);
+
+    /// Identifies a built-in shift that can use shared intermediate states.
+    #[doc(hidden)]
+    fn shared_shift(&self) -> Option<ShiftKind> {
+        None
+    }
 
     /// Maximum `max_inter_state` across all output-bit circuits.
     ///

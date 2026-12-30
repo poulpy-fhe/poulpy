@@ -85,6 +85,21 @@ macro_rules! define_bdd_2w_to_1w_trait {
     };
 }
 
+macro_rules! bdd_2w_to_1w_circuit {
+    ($circuit:path, sll) => {
+        &circuits::ShiftCircuit::new(&$circuit, circuits::ShiftKind::LogicalLeft)
+    };
+    ($circuit:path, srl) => {
+        &circuits::ShiftCircuit::new(&$circuit, circuits::ShiftKind::LogicalRight)
+    };
+    ($circuit:path, sra) => {
+        &circuits::ShiftCircuit::new(&$circuit, circuits::ShiftKind::ArithmeticRight)
+    };
+    ($circuit:path, $operation:ident) => {
+        &$circuit
+    };
+}
+
 macro_rules! impl_bdd_2w_to_1w_trait {
     ($trait_name:ident, $method_name:ident, $ty:ty, $output_circuits:path) => {
         paste::paste! {
@@ -102,7 +117,7 @@ macro_rules! impl_bdd_2w_to_1w_trait {
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>,
                 {
-                    module.bdd_circuit_execute_2w_to_1w(self, a, b, &$output_circuits, key, scratch)
+                    module.bdd_circuit_execute_2w_to_1w(self, a, b, bdd_2w_to_1w_circuit!($output_circuits, $method_name), key, scratch)
                 }
 
                 fn [<$method_name _multi_thread>]<M, H>(
@@ -118,7 +133,7 @@ macro_rules! impl_bdd_2w_to_1w_trait {
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>,
                 {
-                    module.bdd_circuit_execute_2w_to_1w_multi_thread(threads, self, a, b, &$output_circuits, key, scratch)
+                    module.bdd_circuit_execute_2w_to_1w_multi_thread(threads, self, a, b, bdd_2w_to_1w_circuit!($output_circuits, $method_name), key, scratch)
                 }
 
                 fn [<$method_name _tmp_bytes>]<M, R, A, B, H>(
@@ -141,7 +156,7 @@ macro_rules! impl_bdd_2w_to_1w_trait {
                         res_infos,
                         a_infos,
                         b_infos,
-                        &$output_circuits,
+                        bdd_2w_to_1w_circuit!($output_circuits, $method_name),
                         key,
                     )
                 }
@@ -168,7 +183,7 @@ macro_rules! impl_bdd_2w_to_1w_trait {
                         res_infos,
                         a_infos,
                         b_infos,
-                        &$output_circuits,
+                        bdd_2w_to_1w_circuit!($output_circuits, $method_name),
                         key,
                     )
                 }

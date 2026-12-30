@@ -7,9 +7,11 @@ use crate::{
     api::{
         BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyEncryptSk,
         BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
-        CircuitBootstrappingKeyPreparedFactory, FheUintIdentity, FheUintPrepare, FheUintPreparedEncryptSk, FheUintXor,
+        CircuitBootstrappingKeyPreparedFactory, FheUintIdentity, FheUintPrepare, FheUintPreparedEncryptSk, FheUintSll,
+        FheUintSra, FheUintSrl, FheUintXor,
     },
     bootstrapping::CGGI,
+    circuits,
     layouts::{
         BDDKey, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, BlindRotationKeyLayout, CircuitBootstrappingKeyInfos,
         CircuitBootstrappingKeyLayout, FheUint, FheUintPrepared, FheUintPreparedFactory,
@@ -472,6 +474,9 @@ where
         assert_panics_with("invalid packed word degree", || {
             actual.xor_tmp_bytes(module_test, &bits_layout, &output, &invalid, &key_test)
         });
+        assert_panics_with("invalid packed word degree", || {
+            actual.sll_tmp_bytes(module_test, &bits_layout, &output, &invalid, &key_test)
+        });
         if module_test.n() < u128::BITS as usize {
             let wide = FheUint::<_, u128, i64>::alloc_from_infos(module_test, &bits_layout);
             assert_panics_with("invalid packed word degree", || {
@@ -512,6 +517,36 @@ where
             });
             assert_eq!(xor, snapshot_glwe::<BT, _>(&actual));
         }
+        macro_rules! shift_parity {
+            ($op:ident, $run:ident, $query:ident) => {{
+                let circuit = &circuits::u8::$op::OUTPUT_CIRCUITS;
+                let bytes = module_ref.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _, _>(
+                    &bits_layout,
+                    &output,
+                    &output,
+                    circuit,
+                    &key_ref,
+                );
+                with_scratch::<BR, _>(bytes, |s| {
+                    module_ref.bdd_circuit_execute_2w_to_1w(&mut expected, &res_ref, &right_ref, circuit, &key_ref, s)
+                });
+                let threads = 4;
+                let bytes = actual.$query(module_test, threads, &bits_layout, &output, &output, &key_test);
+                let before = snapshot_glwe::<BT, _>(&actual);
+                assert_refuses_before_scratch::<BT>(bytes - 1, "bdd_circuit_execute_2w_to_1w: insufficient scratch", |s| {
+                    actual.$run(module_test, threads, &res_test, &right_test, &key_test, s)
+                });
+                assert_eq!(before, snapshot_glwe::<BT, _>(&actual));
+                with_scratch::<BT, _>(bytes, |s| {
+                    actual.$run(module_test, threads, &res_test, &right_test, &key_test, s)
+                });
+                assert_eq!(snapshot_glwe::<BR, _>(&expected), snapshot_glwe::<BT, _>(&actual));
+            }};
+        }
+        shift_parity!(sll_codegen, sll_multi_thread, sll_multi_thread_tmp_bytes);
+        shift_parity!(srl_codegen, srl_multi_thread, srl_multi_thread_tmp_bytes);
+        shift_parity!(sra_codegen, sra_multi_thread, sra_multi_thread_tmp_bytes);
+
         // A nonempty partial range would clear bits on both sides before a late extraction failure.
         let mut wide = layout;
         wide.cbt_layout.brk_layout.n_lwe = (module_test.n() + 2).into();

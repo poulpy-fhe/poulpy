@@ -1,7 +1,7 @@
-use super::{execute_word, word_tmp_bytes};
+use super::{execute_word, shared_shift::ShiftScratch, word_tmp_bytes};
 use crate::{
-    api::BDDCircuitExecute,
-    circuits::{BitSize, GetBitCircuitInfo},
+    api::{BDDCircuitExecute, GLWECmux},
+    circuits::{BitSize, GetBitCircuitInfo, ShiftKind},
     encoding::UnsignedInteger,
     layouts::{FheUint, FheUintPrepared, GetGGSWBit},
 };
@@ -26,6 +26,16 @@ impl<'a, T: UnsignedInteger, BE: Backend<ZnxWord = i64>> BitSize for FheUintHelp
     }
 }
 
+fn shared_shift<T: UnsignedInteger>(circuit: &impl GetBitCircuitInfo) -> Option<ShiftKind> {
+    let kind = circuit.shared_shift()?;
+    let width = T::BITS as usize;
+    assert!(
+        width <= u128::BITS as usize && circuit.output_size() == width && circuit.input_size() == width + T::LOG_BITS as usize,
+        "invalid shared shift circuit dimensions"
+    );
+    Some(kind)
+}
+
 #[allow(clippy::too_many_arguments)]
 /// [`crate::api::BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes`] as selected by
 /// [`impl_bdd_circuit_execute_2w_to_1w_reference_full!`](crate::impl_bdd_circuit_execute_2w_to_1w_reference_full).
@@ -45,8 +55,11 @@ where
     A: GGSWInfos,
     B: GGSWInfos,
     H: GetAutomorphismKey<BE>,
-    Module<BE>: Sized + GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
+    Module<BE>: GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE> + GLWECmux<BE>,
 {
+    if shared_shift::<T>(circuit).is_some() {
+        return ShiftScratch::new::<BE, T>(module, threads, res_infos, a_infos, b_infos, key).total_bytes;
+    }
     word_tmp_bytes::<BE, T>(
         module,
         threads,
@@ -73,8 +86,20 @@ pub fn bdd_circuit_execute_2w_to_1w_multi_thread_reference<BE, C, H, T>(
     C: GetBitCircuitInfo,
     H: GetAutomorphismKey<BE>,
     BE: Backend<ZnxWord = i64>,
-    Module<BE>: Sized + GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
+    Module<BE>: GLWEBytesOf<BE>
+        + ModuleLogN
+        + BDDCircuitExecute<BE>
+        + GLWEPack<BE>
+        + GLWECopy<BE>
+        + GLWECmux<BE>
+        + GLWEZero<BE>
+        + VecZnxAddScalarAssign<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>,
 {
+    if let Some(kind) = shared_shift::<T>(circuit) {
+        ShiftScratch::new::<BE, T>(module, threads, out, a, b, key).execute(module, out, a, b, kind, key, scratch);
+        return;
+    }
     let bytes = bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<BE, C, T, _, _, _, _>(
         module, threads, out, a, b, circuit, key,
     );
@@ -124,7 +149,15 @@ pub trait BDDCircuitExecute2WTo1WReference<BE: Backend> {
 
 impl<BE: Backend<ZnxWord = i64>> BDDCircuitExecute2WTo1WReference<BE> for Module<BE>
 where
-    Module<BE>: GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
+    Module<BE>: GLWEBytesOf<BE>
+        + ModuleLogN
+        + BDDCircuitExecute<BE>
+        + GLWEPack<BE>
+        + GLWECopy<BE>
+        + GLWECmux<BE>
+        + GLWEZero<BE>
+        + VecZnxAddScalarAssign<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>,
 {
     fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<C, T, R, A, B, H>(
         &self,
