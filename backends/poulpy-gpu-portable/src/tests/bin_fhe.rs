@@ -185,6 +185,17 @@ fn check<T: UnsignedInteger>(prep: &Preparation<T>, start: usize, count: usize, 
 #[test]
 fn fhe_uint_prepare_matches_reference() {
     // Two blocks: two products per batch, and twice as many past eight result limbs.
+    let fallback = Preparation::<u8>::new(64, 6, 1, 1, false);
+    let module = &fallback.module;
+    let plan = fallback.key.parts().0.prepare_to_constant(module, 1, 1, &fallback.output);
+    let mut res = module.fhe_uint_prepared_alloc_from_infos(&fallback.output);
+    let bytes = module.fhe_uint_prepare_custom_multi_thread_tmp_bytes(2, 5, 1, &fallback.output, &fallback.input, &fallback.key);
+    poulpy_core::test_suite::with_scratch::<Gpu, _>(bytes, |s| {
+        module.fhe_uint_prepare_custom_multi_thread(2, &mut res, &fallback.input, 1, 5, Some(&plan), &fallback.key, s)
+    });
+    for (bit, expected) in prepared_bits(&fallback, true, 1, 5, 2).iter().enumerate() {
+        assert!(Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data()) == *expected);
+    }
     let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
     for (start, count, threads, launches) in [(0, 8, 1, 2), (0, 8, 4, 2), (3, 1, 1, 2), (2, 5, 2, 2), (4, 0, 1, 0)] {
         let (blocks, batches) = check(&byte, start, count, threads);

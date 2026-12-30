@@ -376,17 +376,14 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
 {
     let (cbt, _, _) = key.get_cbt_key();
     let brk = cbt.blind_rotation_key();
-    let bit_end = bits.prepare_bit_end(bit_start, bit_count, brk.n_lwe());
+    let bit_end = res.check_preparation(module, bits, bit_start, bit_count, plan, key);
     // One worker, and none for no bit.
     let workers = worker_count::<<BE<RT> as Backend>::TaskExecutor>(threads, bit_count);
     assert!(
-        scratch.available() >= workers * prepare_tmp_bytes(module, cbt.block_size(), res, bits, key),
+        workers == 0 || scratch.available() >= workers * prepare_tmp_bytes(module, cbt.block_size(), res, bits, key),
         "fhe_uint_prepare: insufficient scratch"
     );
     let ggsw = res.ggsw_layout();
-    if let Some(plan) = plan {
-        plan.assert_fhe_uint_compatible(&ggsw, cbt);
-    }
     let clear = |res: &mut FheUintPrepared<_, T, BE<RT>>| {
         for bit in (0..bit_start).chain(bit_end..T::BITS as usize) {
             module.ggsw_prepared_zero(&mut GGSWPreparedViewMut::from_inner(res.get_bit(bit)));

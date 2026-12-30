@@ -2,8 +2,7 @@ use crate::{
     api::CircuitBootstrappingExecute,
     bootstrapping::BlindRotationAlgo,
     encoding::{ToBits, UnsignedInteger},
-    layouts::{BDDKeyInfos, BDDKeyPrepared, BlindRotationKeyInfos, CircuitBootstrappingKeyInfos, FheUint},
-    reference::bdd::prepare_bit_tmp_bytes,
+    layouts::{BDDKeyInfos, BDDKeyPrepared, BlindRotationKeyInfos, CircuitBootstrappingKeyInfos, FheUint, prepare_bit_tmp_bytes},
 };
 use poulpy_core::{
     GGSWNoise, GLWEKeyswitch, LWEFromGLWE, ScratchArenaTakeLWE,

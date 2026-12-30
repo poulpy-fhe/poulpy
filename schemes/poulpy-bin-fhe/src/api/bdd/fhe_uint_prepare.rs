@@ -68,7 +68,8 @@ pub trait FheUintPrepare<BRA: BlindRotationAlgo, BE: Backend> {
     ///
     /// # Panics
     /// Invalid ranges, zero threads, insufficient scratch, an oversized extraction
-    /// dimension for a nonempty range or an incompatible plan leave the output untouched.
+    /// dimension for a nonempty range, mismatched degrees, incompatible extraction keys,
+    /// incomplete monomial tables or an incompatible plan leave the output untouched.
     #[allow(clippy::too_many_arguments)]
     fn fhe_uint_prepare_custom_multi_thread<K, T: UnsignedInteger>(
         &self,

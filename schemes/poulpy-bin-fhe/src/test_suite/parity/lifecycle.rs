@@ -265,7 +265,8 @@ where
         + LWESecretSampling<BR>
         + BDDCircuitExecute1WTo1W<BR>
         + BDDCircuitExecute2WTo1W<BR>,
-    Module<BT>: BDDKeyPreparedFactory<CGGI, BT>
+    Module<BT>: poulpy_hal::api::ModuleNew<BT>
+        + BDDKeyPreparedFactory<CGGI, BT>
         + CircuitBootstrappingKeyPreparedFactory<CGGI, BT>
         + BlindRotationKeyPreparedFactory<CGGI, BT>
         + GGLWEToGGSWKeyPreparedFactory<BT>
@@ -394,6 +395,38 @@ where
             });
             assert!(before == snapshot_prepared_bits(&res_test.bits));
         }
+        let before = snapshot_prepared_bits(&res_test.bits);
+        let foreign = Module::<BT>::new((2 * module_test.n()) as u64);
+        assert_refuses_before_scratch::<BT>(bt_bytes, "invalid packed word degree", |s| {
+            foreign.fhe_uint_prepare_custom_multi_thread(1, &mut res_test, &input_test, 1, 1, Some(&plan), &key_test, s)
+        });
+        assert!(before == snapshot_prepared_bits(&res_test.bits));
+        let table = key_test.cbt.brk.x_pow_a.replace(Vec::new());
+        assert_refuses_before_scratch::<BT>(bt_bytes, "incomplete monomial table", |s| {
+            module_test.fhe_uint_prepare_custom_multi_thread(1, &mut res_test, &input_test, 1, 1, Some(&plan), &key_test, s)
+        });
+        assert!(before == snapshot_prepared_bits(&res_test.bits));
+        key_test.cbt.brk.x_pow_a = table;
+
+        // No binary LUT fits this layout. An empty range only clears the selectors.
+        let empty_layout = GGSWLayout {
+            dnum: (module_test.n() / 2).into(),
+            k_digit: 1usize.into(),
+            k_aux: 2usize.into(),
+            ..output
+        };
+        let mut empty = module_test.fhe_uint_prepared_alloc_from_infos(&empty_layout);
+        let bytes = module_test.fhe_uint_prepare_custom_multi_thread_tmp_bytes(2, 0, 3, &empty_layout, &bits_layout, &layout);
+        assert_eq!(bytes, 0);
+        with_scratch::<BT, _>(bytes, |s| {
+            module_test.fhe_uint_prepare_custom_multi_thread(2, &mut empty, &input_test, 3, 0, None, &key_test, s)
+        });
+        assert!(
+            snapshot_prepared_bits(&empty.bits)
+                .iter()
+                .all(|bit| bit.bytes.iter().all(|&b| b == 0))
+        );
+
         let ranges = [(1usize, 5usize), (2, 0), (0, 8)].map(|(start, count)| {
             with_scratch::<BR, _>(br_bytes, |s| {
                 module_ref.fhe_uint_prepare_custom(&mut res_ref, &input_ref, start, count, &key_ref, s)

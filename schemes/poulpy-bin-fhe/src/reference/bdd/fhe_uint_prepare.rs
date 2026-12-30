@@ -1,10 +1,10 @@
 use crate::{
     api::CircuitBootstrappingExecute,
-    bootstrapping::{BlindRotationAlgo, circuit_bootstrapping_log_gap_in},
+    bootstrapping::BlindRotationAlgo,
     encoding::UnsignedInteger,
     layouts::{
-        BDDKeyHelper, BDDKeyInfos, BlindRotationKeyInfos, CircuitBootstrappingKeyInfos, CircuitBootstrappingPlan,
-        CircuitBootstrappingPlanLayout, FheUint, FheUintPrepared, get_bit_lwe_tmp_bytes,
+        BDDKeyHelper, BDDKeyInfos, BlindRotationKeyInfos, CircuitBootstrappingKeyInfos, CircuitBootstrappingPlan, FheUint,
+        FheUintPrepared, prepare_bit_tmp_bytes,
     },
 };
 use poulpy_core::{layouts::*, *};
@@ -41,49 +41,6 @@ where
         .expect("FheUint worker scratch size overflows usize")
 }
 
-pub(crate) fn prepare_bit_tmp_bytes<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>>(
-    module: &Module<BE>,
-    block_size: usize,
-    extension_factor: usize,
-    res_infos: &impl GGSWInfos,
-    bits_infos: &impl GLWEInfos,
-    bdd_infos: &impl BDDKeyInfos,
-    transform: usize,
-) -> usize
-where
-    Module<BE>: LWEFromGLWE<BE> + GLWEKeyswitch<BE> + CircuitBootstrappingExecute<BRA, BE>,
-{
-    let mut lwe_infos = bits_infos.lwe_layout();
-    lwe_infos.n = bdd_infos.cbt_infos().brk_infos().n_lwe();
-    let extraction = get_bit_lwe_tmp_bytes(
-        module,
-        &lwe_infos,
-        bits_infos,
-        bdd_infos.ks_glwe_infos().as_ref(),
-        &bdd_infos.ks_lwe_infos(),
-    );
-    let plan = CircuitBootstrappingPlanLayout {
-        output_layout: res_infos.ggsw_layout(),
-        log_domain: Some(1),
-        log_gap_in: Some(circuit_bootstrapping_log_gap_in(res_infos, 1, 1)),
-        log_gap_out: None,
-        extension_factor: 1,
-        block_size,
-    };
-    let mut bootstrap = module.circuit_bootstrapping_execute_prepared_tmp_bytes(&plan, &bdd_infos.cbt_infos());
-    if extension_factor != 1 {
-        bootstrap = bootstrap.max(module.circuit_bootstrapping_execute_to_constant_tmp_bytes(
-            block_size,
-            extension_factor,
-            res_infos,
-            &bdd_infos.cbt_infos(),
-        ));
-    }
-    let operation = extraction.max(bootstrap).max(transform);
-    BE::scratch_aligned(module.lwe_bytes_of_from_infos(&lwe_infos))
-        .checked_add(BE::scratch_aligned(operation))
-        .expect("FheUint worker scratch size overflows usize")
-}
 #[allow(clippy::too_many_arguments)]
 /// [`crate::api::FheUintPrepare::fhe_uint_prepare_custom_multi_thread`] as selected by
 /// [`impl_fhe_uint_prepare_reference_full!`](crate::impl_fhe_uint_prepare_reference_full).
@@ -106,11 +63,14 @@ pub fn fhe_uint_prepare_custom_multi_thread_reference<BRA: BlindRotationAlgo, BE
     let mut lwe_infos = bits.lwe_layout();
     lwe_infos.n = cbt.brk_infos().n_lwe();
 
-    let bit_end = bits.prepare_bit_end(bit_start, bit_count, lwe_infos.n);
+    let bit_end = res.check_preparation(module, bits, bit_start, bit_count, plan, key);
 
     let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, bit_count);
-    let scratch_thread_size =
-        fhe_uint_prepare_tmp_bytes_reference::<BRA, BE, _, _, _>(module, cbt.block_size(), 1, res, bits, key);
+    let scratch_thread_size = if workers == 0 {
+        0
+    } else {
+        fhe_uint_prepare_tmp_bytes_reference::<BRA, BE, _, _, _>(module, cbt.block_size(), 1, res, bits, key)
+    };
     let needed = workers
         .checked_mul(scratch_thread_size)
         .expect("FheUint parallel scratch size overflows usize");
@@ -118,9 +78,6 @@ pub fn fhe_uint_prepare_custom_multi_thread_reference<BRA: BlindRotationAlgo, BE
     assert!(scratch.available() >= needed, "fhe_uint_prepare: insufficient scratch");
 
     let ggsw_infos = &res.ggsw_layout();
-    if let Some(plan) = plan {
-        plan.assert_fhe_uint_compatible(ggsw_infos, cbt);
-    }
     let prepared = (bit_count != 0 && plan.is_none()).then(|| cbt.prepare_to_constant(module, 1, 1, ggsw_infos));
     for i in (0..bit_start).chain(bit_end..T::BITS as usize) {
         module.ggsw_prepared_zero(&mut res.bits[i]);
