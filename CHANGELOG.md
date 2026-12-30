@@ -297,6 +297,7 @@
 
 - `GetAutomorphismKey::rotation_keys` resolves the identity, a direct key or a power-of-two chain at the operand degree. It checks each switch at its precision and reports lookup failures with the step, precision and source in `CoreError::RotationKeyLookup`.
 - **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
+- **Fix:** `key_k` and key layouts with a digit offset reject precision overflow in release builds. Modulus validation cannot accept a wrapped precision.
 - **Breaking:** Implementors of `GLWEPack` must add `glwe_pack_slice` for sorted coefficient and ciphertext pairs and `glwe_pack_galois_elements_iter` for the packing rotations. `GLWEPackImpl` supplies both defaults. The slice and map forms use the same scratch query and consume their inputs identically.
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.

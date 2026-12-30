@@ -490,6 +490,8 @@ mod tests {
 
             let moduli = keys.moduli(&secret);
             assert_eq!(keys.brk_layout.moduli(&secret), moduli[..1]);
+            assert_eq!(keys.atk_layout.moduli(&secret), moduli[1..2]);
+            assert_eq!(keys.tsk_layout.moduli(&secret), moduli[2..]);
             assert!(moduli.iter().all(|m| m.secret == secret && m.n == n));
             assert_eq!(moduli.iter().map(|m| m.log_q).collect::<Vec<_>>(), [73, 63, 92]);
             assert!(matches!(
@@ -497,6 +499,25 @@ mod tests {
                 Err(CoreError::SecurityUnsupported { .. })
             ));
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "key precision overflows u32")]
+    fn key_moduli_reject_overflowing_digit_product() {
+        let n = 1 << 12;
+        let (_, _, mut keys) = TestPreset::INSECURE_CONSTANT.layouts(n);
+        keys.atk_layout.dnum = (1usize << 31).into();
+        keys.atk_layout.k_digit = TorusPrecision(2);
+        let _ = keys.validate_security_128(SecretDescription::new(n, Distribution::TernaryFixed(1024)));
+    }
+
+    #[test]
+    #[should_panic(expected = "key precision overflows u32")]
+    fn key_moduli_reject_overflowing_guard() {
+        let n = 1 << 12;
+        let (_, _, mut keys) = TestPreset::INSECURE_CONSTANT.layouts(n);
+        keys.brk_layout.k_aux = TorusPrecision(u32::MAX);
+        let _ = keys.validate_security_128(SecretDescription::new(n, Distribution::TernaryFixed(1024)));
     }
 
     #[test]

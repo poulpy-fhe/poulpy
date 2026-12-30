@@ -63,8 +63,8 @@ impl ValidateSecurity for CircuitBootstrappingKeyLayout {
 
     fn moduli(&self, glwe: &SecretDescription) -> Vec<Modulus> {
         let mut moduli = self.brk_layout.moduli(glwe);
-        moduli.push(Modulus::of("automorphism key", *glwe, &self.atk_layout));
-        moduli.push(Modulus::of("tensor key", *glwe, &self.tsk_layout));
+        moduli.extend(self.atk_layout.moduli(glwe));
+        moduli.extend(self.tsk_layout.moduli(glwe));
         moduli
     }
 }
