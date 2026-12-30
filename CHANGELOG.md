@@ -4,6 +4,7 @@
 
 ### `poulpy-hal`
 
+- **Fix:** `alloc_aligned` and `AlignedVec::zeroed` advise the kernel to back a large buffer with huge pages at any address. They did so only for a buffer that starts on a page boundary, but glibc puts a header before a large allocation.
 - `layouts::encode_i64_by_limb` emits the same signed digits as `VecZnx::encode_vec_i64` using caller-provided buffers, alongside `encode_i128_by_limb`.
 - The optional `capture` feature adds `Backend::declare_encoded` and `layouts::EncodedRole` for public columns. The default hook does nothing. `impl_backend_from!` forwards it. Enable `capture` on each scheme that should report columns. Both schemes enable the corresponding feature on `poulpy-hal`.
 - `ScratchArena::with_wipe` erases its entire borrowed region on return or unwind. `sampling::valid_uniform_precision` checks the radix and precision before staging a message for uniform mask sampling.
