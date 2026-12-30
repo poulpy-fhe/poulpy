@@ -57,6 +57,7 @@ macro_rules! define_bdd_1w_to_1w_trait {
                     H: GetAutomorphismKey<BE>;
             }
         }
+        impl_bdd_widths!(impl_bdd_1w_to_1w_trait, $trait_name, $method_name);
     };
 }
 
@@ -126,10 +127,3 @@ define_bdd_1w_to_1w_trait!(
     ///
     /// Evaluates the identity circuit on the prepared bits of `a` and packs them into a [`FheUint`].
     pub FheUintIdentity, identity);
-
-impl_bdd_1w_to_1w_trait!(
-    FheUintIdentity,
-    identity,
-    u32,
-    circuits::u32::identity_codegen::OUTPUT_CIRCUITS
-);

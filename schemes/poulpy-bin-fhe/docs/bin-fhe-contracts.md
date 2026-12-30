@@ -57,6 +57,18 @@ whole-stream backend hook. `GLWEBlindRetrieval` rearranges a vector in place
 through conditional swaps and provides an inverse permutation. Both paths
 have caller-selected parity tests.
 
+## Integer circuits
+
+The integer type selects the circuit at compile time. All eleven operations
+support `u8`, `u16`, `u32`, `u64` and `u128`. The output and selector layouts
+must have the module degree, which must be a multiple of the word width.
+Addition and subtraction wrap at that width. Shift counts use the low
+`log2(T::BITS)` bits. Comparisons produce a word containing zero or one.
+
+The comparison circuits for `u8`, `u16`, `u64` and `u128` propagate the
+borrow from the least significant bit to the most significant bit. A
+differing higher pair determines the result regardless of the lower bits.
+
 ## Replacing an operation
 
 An override reproduces the reference as the [layering contract](../../../docs/guides/layering-contract.md) states. Parity

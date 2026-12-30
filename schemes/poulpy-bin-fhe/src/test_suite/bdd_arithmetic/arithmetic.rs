@@ -6,24 +6,26 @@ use crate::{
         FheUintSub, FheUintXor,
     },
     bootstrapping::BlindRotationAlgo,
+    encoding::{FromBits, ToBits, UnsignedInteger},
     layouts::{FheUint, FheUintPrepared, FheUintPreparedFactory},
     test_suite::parity::{assert_short_scratch_panics, snapshot_glwe, snapshot_prepared_bits},
 };
 use paste::paste;
-use poulpy_core::{GLWEDecrypt, GLWEEncryptSk, test_suite::with_scratch};
+use poulpy_core::{GLWEDecrypt, GLWEEncryptSk, GLWENoise, test_suite::with_scratch};
 use poulpy_hal::{
     api::ModuleNew,
     layouts::{Backend, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena, ZnxViewMut},
 };
 use rand::Rng;
+use std::fmt::Debug;
 
-type PreparedWord<BE> = FheUintPrepared<<BE as Backend>::OwnedBuf, u32, BE>;
+type PreparedWord<BE, T> = FheUintPrepared<<BE as Backend>::OwnedBuf, T, BE>;
 
-pub(super) fn check_scratch<BE: Backend<ZnxWord = i64, OwnedBuf: HostDataMut>, const N: usize>(
-    res: &mut FheUint<BE::OwnedBuf, u32, i64>,
-    inputs: [&PreparedWord<BE>; N],
+pub(super) fn check_scratch<BE: Backend<ZnxWord = i64, OwnedBuf: HostDataMut>, T: UnsignedInteger, const N: usize>(
+    res: &mut FheUint<BE::OwnedBuf, T, i64>,
+    inputs: [&PreparedWord<BE, T>; N],
     bytes: usize,
-    run: impl Fn(&mut FheUint<BE::OwnedBuf, u32, i64>, &mut ScratchArena<'_, BE>),
+    run: impl Fn(&mut FheUint<BE::OwnedBuf, T, i64>, &mut ScratchArena<'_, BE>),
 ) {
     res.bits.data_mut().raw_mut().fill(1);
     let snapshot = || inputs.map(|word| snapshot_prepared_bits(&word.bits));
@@ -41,25 +43,22 @@ pub(super) fn check_scratch<BE: Backend<ZnxWord = i64, OwnedBuf: HostDataMut>, c
     assert!(inputs_before == snapshot());
 }
 
-fn operands<BRA, BE>(ctx: &TestContext<BRA, BE>, shift: bool) -> [(u32, PreparedWord<BE>); 2]
+fn operands<BRA, BE, T: UnsignedInteger + ToBits>(ctx: &TestContext<BRA, BE>, values: [T; 2]) -> [PreparedWord<BE, T>; 2]
 where
     BRA: BlindRotationAlgo,
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
-    Module<BE>: ModuleNew<BE> + FheUintPreparedFactory<u32, BE> + FheUintPreparedEncryptSk<u32, BE>,
+    Module<BE>: ModuleNew<BE> + FheUintPreparedFactory<T, BE> + FheUintPreparedEncryptSk<T, BE>,
 {
     let module = &ctx.module;
-    let mut source = module.source([6; 32]);
     let mut source_xa = module.source([2; 32]);
     let mut source_xe = module.source([3; 32]);
-    let a = source.next_u32();
-    let b = source.next_u32();
     let bytes = module.fhe_uint_prepared_encrypt_sk_tmp_bytes(&TEST_GGSW_INFOS);
-    [a, if shift { b & 15 } else { b }].map(|value| {
+    values.map(|value| {
         let mut prepared = FheUintPrepared::alloc_from_infos(module, &TEST_GGSW_INFOS);
         with_scratch::<BE, _>(bytes, |s| {
             prepared.encrypt_sk(module, value, &ctx.sk_glwe, &mut source_xe, &mut source_xa, s)
         });
-        (value, prepared)
+        prepared
     })
 }
 
@@ -76,9 +75,25 @@ where
         + GLWEEncryptSk<BE>
         + GLWEDecrypt<BE>,
 {
+    check_identity(ctx, 0xa53c_f00d_u32);
+}
+
+fn check_identity<BRA, BE, T>(ctx: &TestContext<BRA, BE>, value: T)
+where
+    T: UnsignedInteger + ToBits + FromBits + Eq + Debug,
+    BRA: BlindRotationAlgo,
+    BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
+    FheUint<BE::OwnedBuf, T, i64>: FheUintIdentity<T, BE>,
+    Module<BE>: ModuleNew<BE>
+        + FheUintPreparedFactory<T, BE>
+        + FheUintPrepare<BRA, BE>
+        + CircuitBootstrappingExecute<BRA, BE>
+        + BDDCircuitExecute1WTo1W<BE>
+        + GLWEEncryptSk<BE>
+        + GLWEDecrypt<BE>,
+{
     let module = &ctx.module;
     let keys = &ctx.bdd_key;
-    let value = 0xa53c_f00d_u32;
     let mut packed = FheUint::alloc_from_infos(module, &TEST_GLWE_INFOS);
     with_scratch::<BE, _>(packed.encrypt_sk_tmp_bytes(module), |s| {
         packed.encrypt_sk(
@@ -94,7 +109,7 @@ where
     let mut word = FheUintPrepared::alloc_from_infos(module, &TEST_GGSW_INFOS);
     let bytes = module.fhe_uint_prepare_tmp_bytes(plan.block_size(), 1, &word, &packed, keys);
     with_scratch::<BE, _>(bytes, |s| word.prepare_with_plan(module, &packed, &plan, keys, s));
-    let mut res = FheUint::<_, u32, i64>::alloc_from_infos(module, &TEST_GLWE_INFOS);
+    let mut res = FheUint::<_, T, i64>::alloc_from_infos(module, &TEST_GLWE_INFOS);
     let bytes = res.identity_tmp_bytes(module, &res, &word, keys);
     check_scratch(&mut res, [&word], bytes, |out, s| out.identity(module, &word, keys, s));
     assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), value);
@@ -108,6 +123,29 @@ where
     assert_eq!(serial, snapshot_glwe::<BE, _>(&res));
 }
 
+macro_rules! check_binary {
+    ($ctx:ident, $op:ident, $left:ident, $right:ident, $expected:expr) => {{
+        paste! {
+            let module = &$ctx.module;
+            let keys = &$ctx.bdd_key;
+            let mut res = FheUint::alloc_from_infos(module, &TEST_GLWE_INFOS);
+            let inputs = [&$left, &$right];
+            let bytes = res.[<$op _tmp_bytes>](module, &res, &$left, &$right, keys);
+            check_scratch(&mut res, inputs, bytes, |out, s| out.$op(module, &$left, &$right, keys, s));
+            assert_eq!(decrypt_checked(module, &res, &$ctx.sk_glwe), $expected);
+            let serial = snapshot_glwe::<BE, _>(&res);
+            let threads = 4;
+            let bytes = res.[<$op _multi_thread_tmp_bytes>](module, threads, &res, &$left, &$right, keys);
+            check_scratch(&mut res, inputs, bytes, |out, s| {
+                out.[<$op _multi_thread>](module, threads, &$left, &$right, keys, s)
+            });
+            assert_eq!(decrypt_checked(module, &res, &$ctx.sk_glwe), $expected);
+            assert_eq!(serial, snapshot_glwe::<BE, _>(&res));
+            res
+        }
+    }};
+}
+
 macro_rules! word_test {
     ($op:ident, |$a:ident, $b:ident| $expected:expr, $shift:expr) => {
         paste! {
@@ -118,23 +156,12 @@ macro_rules! word_test {
                 Module<BE>: ModuleNew<BE> + FheUintPreparedFactory<u32, BE> + FheUintPreparedEncryptSk<u32, BE>
                     + BDDCircuitExecute2WTo1W<BE> + GLWEDecrypt<BE>,
             {
-                let module = &ctx.module;
-                let keys = &ctx.bdd_key;
-                let [($a, left), ($b, right)] = operands(ctx, $shift);
-                let mut res = FheUint::<_, u32, i64>::alloc_from_infos(module, &TEST_GLWE_INFOS);
-                let inputs = [&left, &right];
-                let bytes = res.[<$op _tmp_bytes>](module, &res, &left, &right, keys);
-                check_scratch(&mut res, inputs, bytes, |out, s| out.$op(module, &left, &right, keys, s));
-                assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), $expected);
-                let serial = snapshot_glwe::<BE, _>(&res);
-
-                let threads = 4;
-                let bytes = res.[<$op _multi_thread_tmp_bytes>](module, threads, &res, &left, &right, keys);
-                check_scratch(&mut res, inputs, bytes, |out, s| {
-                    out.[<$op _multi_thread>](module, threads, &left, &right, keys, s)
-                });
-                assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), $expected);
-                assert_eq!(serial, snapshot_glwe::<BE, _>(&res));
+                let mut source = ctx.module.source([6; 32]);
+                let $a = source.next_u32();
+                let $b = source.next_u32();
+                let $b = if $shift { $b & 15 } else { $b };
+                let [left, right] = operands(ctx, [$a, $b]);
+                check_binary!(ctx, $op, left, right, $expected);
             }
         }
     };
@@ -150,3 +177,47 @@ word_test!(sltu, |a, b| (a < b) as u32, false);
 word_test!(sll, |a, b| a.wrapping_shl(b), true);
 word_test!(srl, |a, b| a >> b, true);
 word_test!(sra, |a, b| ((a as i32) >> b) as u32, true);
+
+macro_rules! width_test {
+    ($ty:ident, $signed:ident) => {
+        paste! {
+            /// Exercises all integer operations on encrypted inputs with the high bit set in the left operand.
+            pub fn [<test_bdd_ $ty>]<BRA, BE>(ctx: &TestContext<BRA, BE>)
+            where
+                BRA: BlindRotationAlgo,
+                BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
+                for<'a> BE::BufRef<'a>: HostDataRef,
+                for<'a> BE::BufMut<'a>: HostDataMut,
+                Module<BE>: ModuleNew<BE> + FheUintPreparedFactory<$ty, BE> + FheUintPreparedEncryptSk<$ty, BE>
+                    + FheUintPrepare<BRA, BE> + CircuitBootstrappingExecute<BRA, BE>
+                    + BDDCircuitExecute1WTo1W<BE> + BDDCircuitExecute2WTo1W<BE>
+                    + GLWEEncryptSk<BE> + GLWEDecrypt<BE> + GLWENoise<BE>,
+            {
+                let a = 0xa53c_f00d_90ab_cdef_81d5_e836_f4aa_c397_u128 as $ty;
+                let b = ($ty::MAX >> 1) - 2;
+                check_identity(ctx, a);
+                let [left, right] = operands(ctx, [a, b]);
+                check_binary!(ctx, add, left, right, a.wrapping_add(b));
+                check_binary!(ctx, sub, right, left, b.wrapping_sub(a));
+                check_binary!(ctx, and, left, right, a & b);
+                check_binary!(ctx, or, left, right, a | b);
+                let xor = check_binary!(ctx, xor, left, right, a ^ b);
+                let bytes = ctx.module.glwe_noise_tmp_bytes(&xor);
+                with_scratch::<BE, _>(bytes, |s| {
+                    let stats = xor.noise_stats(&ctx.module, a ^ b, &ctx.sk_glwe, s);
+                    assert!(stats.max() < 0.125);
+                });
+                check_binary!(ctx, slt, left, right, ((a as $signed) < (b as $signed)) as $ty);
+                check_binary!(ctx, sltu, left, right, (a < b) as $ty);
+                check_binary!(ctx, sll, left, right, a.wrapping_shl(b as u32));
+                check_binary!(ctx, srl, left, right, a.wrapping_shr(b as u32));
+                check_binary!(ctx, sra, left, right, (a as $signed).wrapping_shr(b as u32) as $ty);
+            }
+        }
+    };
+}
+
+width_test!(u8, i8);
+width_test!(u16, i16);
+width_test!(u64, i64);
+width_test!(u128, i128);

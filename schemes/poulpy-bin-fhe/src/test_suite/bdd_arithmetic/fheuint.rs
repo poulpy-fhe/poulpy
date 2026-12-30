@@ -23,7 +23,7 @@ use std::borrow::Borrow;
 use crate::{
     api::{FheUintPreparedEncryptSk, GLWECmux},
     bootstrapping::BlindRotationAlgo,
-    encoding::ToBits,
+    encoding::{FromBits, ToBits, UnsignedInteger},
     layouts::{BDDKeyPrepared, BlindRotationKeyInfos, FheUint, FheUintPrepared, FheUintPreparedFactory},
     test_suite::{
         bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext},
@@ -34,7 +34,7 @@ use crate::{
 type Uint<BE> = FheUint<<BE as Backend>::OwnedBuf, u32, i64>;
 
 /// Decrypts `a` on exactly its query once its canonical flag is checked honest.
-pub(crate) fn decrypt_checked<BE, M, S>(module: &M, a: &Uint<BE>, sk: &S) -> u32
+pub(crate) fn decrypt_checked<BE, M, S, T: UnsignedInteger + FromBits>(module: &M, a: &FheUint<BE::OwnedBuf, T, i64>, sk: &S) -> T
 where
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
     M: GLWEPlaintextBytesOf<BE>

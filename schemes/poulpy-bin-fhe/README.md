@@ -17,7 +17,9 @@ from [`layouts`](src/layouts/mod.rs). [`bootstrapping`](src/bootstrapping/mod.rs
   and exponent execution, reusable plans, key encryption, and preparation.
 - [Selection](src/api/selection.rs) groups CMux, CSwap, rotations by encrypted bits, selection and retrieval.
 - [BDD execution](src/api/bdd.rs) evaluates circuits on prepared bits. The [integer operations](src/api/arithmetic.rs)
-  select a circuit for each `u32` operation.
+  select a circuit for each operation on `u8`, `u16`, `u32`, `u64` and `u128`. The polynomial degree
+  must be a multiple of the word width. Addition and subtraction wrap. Shift counts are reduced
+  modulo the width. Signed comparison and arithmetic right shift use two's complement.
 
 Use the selected module's scratch query for the actual inputs and output.
 Integer operations expose matching serial and parallel scratch queries, including identity.

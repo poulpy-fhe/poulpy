@@ -112,6 +112,12 @@ pub(super) fn word_tmp_bytes<BE: Backend<ZnxWord = i64>, T: UnsignedInteger>(
 where
     Module<BE>: BDDCircuitExecute<BE> + GLWEPack<BE>,
 {
+    assert!(
+        res_infos.n().as_usize() == module.n()
+            && module.n().is_multiple_of(T::BITS as usize)
+            && layouts.iter().all(|layout| layout.n == res_infos.n()),
+        "invalid packed word degree"
+    );
     let retained = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
         .checked_mul(T::BITS as usize)
         .expect("BDD scratch size overflow");

@@ -16,6 +16,10 @@ use poulpy_hal::layouts::*;
 /// Pass both input GGSW layouts to the scratch query, in operand order.
 /// Each worker can process either layout. Both execution forms reject
 /// insufficient scratch before writing to `out`.
+///
+/// # Panics
+/// Queries and execution reject layouts at a different degree from the module
+/// or a degree that is not a multiple of the word width, before writing the output.
 pub trait BDDCircuitExecute2WTo1W<BE: Backend> {
     #[allow(clippy::too_many_arguments)]
     fn bdd_circuit_execute_2w_to_1w<C, H, T>(

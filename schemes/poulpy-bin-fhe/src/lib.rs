@@ -27,9 +27,8 @@
 //! - **BDD arithmetic** ([`bdd_arithmetic`]): Word-level FHE arithmetic
 //!   on encrypted unsigned integers ([`layouts::FheUint`]) via
 //!   statically compiled Binary Decision Diagram (BDD) circuits.  Operations
-//!   such as addition, subtraction, bitwise logic, and shifts over `u32` are
-//!   provided out of the box, evaluated bit-by-bit through GGSW-based CMux
-//!   gates.
+//!   include addition, subtraction, comparisons, bitwise logic and shifts
+//!   on `u8`, `u16`, `u32`, `u64` and `u128` words.
 
 pub mod bootstrapping;
 pub mod circuits;

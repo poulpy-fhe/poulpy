@@ -237,6 +237,26 @@ macro_rules! bin_fhe_backend_test_suite {
                 }
 
                 #[test]
+                fn bdd_u8() {
+                    test_suite::test_bdd_u8(&CTX);
+                }
+
+                #[test]
+                fn bdd_u16() {
+                    test_suite::test_bdd_u16(&CTX);
+                }
+
+                #[test]
+                fn bdd_u64() {
+                    test_suite::test_bdd_u64(&CTX);
+                }
+
+                #[test]
+                fn bdd_u128() {
+                    test_suite::test_bdd_u128(&CTX);
+                }
+
+                #[test]
                 fn bdd_identity() {
                     test_suite::test_bdd_identity(&CTX);
                 }
