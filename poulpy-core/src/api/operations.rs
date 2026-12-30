@@ -89,6 +89,9 @@ pub trait GLWETrace<BE: Backend, Rg: Ring = Standard> {
 ///
 /// On invalid maps, mixed input layouts or gaps, before changing inputs or destination.
 pub trait GLWEPack<BE: Backend> {
+    /// The elements of [`Self::glwe_pack_galois_elements`] in the same order, without a collection.
+    fn glwe_pack_galois_elements_iter(&self, n: Degree) -> impl Iterator<Item = i64>;
+
     /// Galois elements of the automorphism keys packing degree-`n` inputs needs.
     fn glwe_pack_galois_elements(&self, n: Degree) -> Vec<i64>;
 
@@ -105,6 +108,24 @@ pub trait GLWEPack<BE: Backend> {
         &self,
         res: &mut R,
         a: HashMap<usize, &mut A>,
+        log_gap_out: usize,
+        keys: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        R: GLWEToBackendMut<BE> + GLWEInfos,
+        A: GLWEToBackendMut<BE> + GLWEInfos,
+        H: GetAutomorphismKey<BE>;
+
+    /// Packs the same coefficients as [`Self::glwe_pack`] using its scratch query.
+    /// The slice must be in strictly increasing coefficient order. Packing consumes
+    /// the input ciphertexts and may reorder entries and change their indices.
+    ///
+    /// # Panics
+    /// Invalid positions, mixed layouts or short scratch leave all operands unchanged.
+    fn glwe_pack_slice<R, A, H>(
+        &self,
+        res: &mut R,
+        a: &mut [(usize, &mut A)],
         log_gap_out: usize,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,

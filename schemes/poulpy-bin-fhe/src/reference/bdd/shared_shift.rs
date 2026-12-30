@@ -5,7 +5,10 @@ use crate::{
     api::GLWECmux,
     circuits::ShiftKind,
     encoding::UnsignedInteger,
-    layouts::{FheUint, FheUintPrepared, GetGGSWBit, validation::assert_packed_word_degree},
+    layouts::{
+        FheUint, FheUintPrepared, GetGGSWBit, MAX_WORD_BITS, take_word_slots, validation::assert_packed_word_degree,
+        word_pack_tmp_bytes,
+    },
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{
@@ -44,8 +47,7 @@ impl ShiftScratch {
                 .max(module.glwe_cmux_tmp_bytes(res, res, b))
                 .max(module.glwe_copy_tmp_bytes(res, res)),
         );
-        let atk = key.get_automorphism_key(-1, res.k()).unwrap_or_else(|e| panic!("{e}"));
-        let pack_bytes = module.glwe_pack_tmp_bytes(res, res, &atk);
+        let pack_bytes = word_pack_tmp_bytes(module, res, key, |_| 0);
         let retained = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res))
             .checked_mul(2 * width + 1)
             .expect("BDD shift scratch size overflow");
@@ -80,8 +82,8 @@ impl ShiftScratch {
             "bdd_circuit_execute_2w_to_1w: insufficient scratch"
         );
         let width = T::BITS as usize;
-        let (mut current, work) = scratch.borrow().take_glwe_slice_scratch(width, out);
-        let (mut next, work) = work.take_glwe_slice_scratch(width, out);
+        let (mut current, work) = take_word_slots::<_, MAX_WORD_BITS>(scratch.borrow(), width, out);
+        let (mut next, work) = take_word_slots::<_, MAX_WORD_BITS>(work, width, out);
         let (mut zero, mut work) = work.take_glwe_scratch(out);
         module.glwe_zero(&mut zero);
         // The next stage can reuse the slot after the input bits have been decoded.
@@ -128,6 +130,6 @@ impl ShiftScratch {
             }
             mem::swap(&mut current, &mut next);
         }
-        out.pack(module, current, key, &mut work);
+        FheUint::<BE::OwnedBuf, T, i64>::pack_bits(module, out, &mut current, key, &mut work);
     }
 }

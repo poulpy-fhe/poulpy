@@ -140,6 +140,22 @@ where
     assert_eq!(serial, snapshot_glwe::<BE, _>(&res));
 }
 
+/// Per-output circuits for comparing the shared and independent 32-bit shift paths.
+pub mod per_bit {
+    use crate::circuits::{GetBitCircuitInfo, u32};
+    macro_rules! circuit {
+        ($($op:ident),*) => {
+            paste::paste! { $(
+                #[doc = concat!("Independent output circuits for `", stringify!($op), "`.")]
+                pub fn $op() -> &'static impl GetBitCircuitInfo {
+                    &u32::[<$op _codegen>]::OUTPUT_CIRCUITS
+                }
+            )* }
+        };
+    }
+    circuit!(sll, srl, sra, rotl, rotr);
+}
+
 macro_rules! check_shift {
     ($ctx:ident, $op:ident, $left:ident, $right:ident, $expected:expr) => {
         check_shift!($ctx, $op, u32, $left, $right, $expected)

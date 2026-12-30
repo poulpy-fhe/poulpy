@@ -5,6 +5,9 @@ use gates::Gates;
 use radix::Prepare;
 use std::{cell::RefCell, rc::Rc};
 
+// Two live words plus the radix-eight digit and signed correction temporaries.
+pub(crate) const MAX_REGISTERS: usize = 2 * u128::BITS as usize + 18;
+
 pub(crate) enum Step {
     Mux {
         dst: usize,
@@ -137,6 +140,7 @@ impl Division {
         digits[0] = (width - 1) % 3 + 1;
         let bits = radix::evaluate(&builder, &a, &b, signed, &digits);
         let steps = builder.steps.into_inner();
+        assert!(builder.registers.borrow().count <= MAX_REGISTERS);
         let mut batch_sizes = 0;
         for step in &steps {
             if let Step::Prepare { bits, .. } = step {

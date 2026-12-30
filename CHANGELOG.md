@@ -212,7 +212,7 @@
 
 ### `poulpy-bin-fhe`
 
-- `FheUintMul` computes a wrapping product with at least two polynomial coefficients per bit. `FheUintDiv` and `FheUintDivu` compute signed and unsigned quotients with a reusable `FheUintDivisionPlan`. Both return all ones on division by zero. Signed overflow wraps.
+- `FheUintMul` computes a wrapping product with at least two polynomial coefficients per bit. `FheUintDiv` and `FheUintDivu` compute signed and unsigned quotients with a reusable `FheUintDivisionPlan`. Both return all ones on division by zero. Signed overflow wraps. Both the carry and quotient stages pack borrowed ciphertexts directly from scratch.
 - Logical and arithmetic shifts and left and right rotations share encrypted intermediate results across output bits through stage-parallel CMux evaluation. They retain the coefficient output of the per-bit BDD circuits at every supported width.
 - **Breaking:** Callers of the two-word BDD scratch reference need `Module<BE>: GLWECmux<BE>`. Callers of the evaluation reference also need `GLWEZero<BE>`, `VecZnxAddScalarAssign<BE>` and `ModuleCoreAlloc`.
 - The 27 BDD integer operations and their serial and parallel scratch queries support `u8`, `u16`, `u64` and `u128` alongside `u32`. The degree must be a multiple of the word width. New operations include bitwise NOT, wrapping negation, equality, inequality, signed and unsigned comparisons and extrema, and rotations. Shift and rotation counts are reduced modulo the width.
@@ -277,7 +277,7 @@
 ### `poulpy-bench`
 
 - The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
-- `bench_word_arithmetic` measures encrypted 32-bit multiplication and signed and unsigned division with prepared inputs. The AVX-512 `bin_fhe` binary registers the three runners.
+- `bench_word_arithmetic` measures encrypted 32-bit multiplication and signed and unsigned division with prepared inputs. It also compares all five shared shifts and rotations with the independent circuits in `test_suite::bdd_arithmetic::per_bit`. The AVX-512 `bin_fhe` binary registers these runners.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
 - **Breaking:** `BddBenchModule` now requires `CircuitBootstrappingExecute<CGGI, B>`. The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters and measures preparation with a reusable plan.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.
@@ -296,6 +296,7 @@
 
 - `GetAutomorphismKey::rotation_keys` resolves the identity, a direct key or a power-of-two chain at the operand degree. It checks each switch at its precision and reports lookup failures with the step, precision and source in `CoreError::RotationKeyLookup`.
 - **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
+- **Breaking:** Implementors of `GLWEPack` must add `glwe_pack_slice` for sorted coefficient and ciphertext pairs and `glwe_pack_galois_elements_iter` for the packing rotations. `GLWEPackImpl` supplies both defaults. The slice and map forms use the same scratch query and consume their inputs identically.
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.

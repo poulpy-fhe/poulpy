@@ -257,6 +257,7 @@ where
     let mut source = r.source([131; 32]);
     let n = Degree(params.n as u32);
     assert_eq!(r.glwe_pack_galois_elements(n), t.glwe_pack_galois_elements(n));
+    assert!(t.glwe_pack_galois_elements_iter(n).eq(r.glwe_pack_galois_elements(n)));
     for &rank in &shapes.ranks {
         let g = GLWELayout {
             n: Degree(params.n as u32),
@@ -309,6 +310,7 @@ where
             (vec![0, 1, params.n / 2, params.n / 2 + 1], 0, &g),
             (vec![0, 2, 4], 1, &g),
             (vec![0, 2, 4], 1, &g_wide),
+            (vec![1, params.n / 2 + 1, params.n - 1], 0, &g),
             (vec![0, params.n / 2, params.n - 1], 0, &g_wide),
         ] {
             let mut inputs_r: Vec<_> = positions.iter().map(|_| ref_glwe(r, gi, &mut source)).collect();
@@ -320,11 +322,52 @@ where
                     x
                 })
                 .collect();
-            let map_r: HashMap<_, _> = positions.iter().copied().zip(inputs_r.iter_mut()).collect();
-            let map_t: HashMap<_, _> = positions.iter().copied().zip(inputs_t.iter_mut()).collect();
+            let mut slice_inputs: Vec<_> = inputs_r
+                .iter()
+                .map(|a| {
+                    let mut x = t.glwe_alloc_from_infos(gi);
+                    a.transfer_into(&mut x);
+                    x
+                })
+                .collect();
             let mut out_r = ref_glwe(r, &g, &mut source);
             let mut out_t = t.glwe_alloc_from_infos(&g);
             out_r.transfer_into(&mut out_t);
+            let mut out_slice = t.glwe_alloc_from_infos(&g);
+            out_r.transfer_into(&mut out_slice);
+            let bytes = t.glwe_pack_tmp_bytes(&g, gi, &k);
+            let mut entries: Vec<_> = positions.iter().copied().zip(&mut slice_inputs).collect();
+            crate::test_suite::assert_refuses_before_scratch::<BT>(bytes - 1, "GLWEPack::glwe_pack_tmp_bytes", |s| {
+                t.glwe_pack_slice(&mut out_slice, &mut entries, log_gap_out, &keys_t, s);
+            });
+            if entries.len() > 1 {
+                let saved = entries[1].0;
+                entries[1].0 = entries[0].0;
+                crate::test_suite::assert_refuses_before_scratch::<BT>(bytes, "strictly increasing", |s| {
+                    t.glwe_pack_slice(&mut out_slice, &mut entries, log_gap_out, &keys_t, s);
+                });
+                entries[1].0 = saved;
+            }
+            let p = t.glwe_pack_galois_elements_iter(n).last().unwrap();
+            let last = keys_t.remove(&p).unwrap();
+            crate::test_suite::assert_refuses_before_scratch::<BT>(bytes, &format!("packing rotation {p}:"), |s| {
+                t.glwe_pack_slice(&mut out_slice, &mut entries, log_gap_out, &keys_t, s);
+            });
+            keys_t.insert(p, last);
+            let mut have = r.glwe_alloc_from_infos(&g);
+            out_slice.transfer_into(&mut have);
+            assert_eq!(out_r, have);
+            let mut check = r.glwe_alloc_from_infos(gi);
+            for ((index, input), (position, initial)) in entries.iter().zip(positions.iter().zip(&inputs_r)) {
+                assert_eq!(index, position);
+                input.transfer_into(&mut check);
+                assert_eq!(initial, &check);
+            }
+            crate::test_suite::with_scratch::<BT, _>(bytes, |s| {
+                t.glwe_pack_slice(&mut out_slice, &mut entries, log_gap_out, &keys_t, s);
+            });
+            let map_r: HashMap<_, _> = positions.iter().copied().zip(inputs_r.iter_mut()).collect();
+            let map_t: HashMap<_, _> = positions.iter().copied().zip(inputs_t.iter_mut()).collect();
             r.glwe_pack(
                 &mut out_r,
                 map_r,
@@ -342,6 +385,12 @@ where
             let mut have = r.glwe_alloc_from_infos(&g);
             out_t.transfer_into(&mut have);
             assert_glwe_eq!(out_r, have, "pack rank={rank} positions={positions:?} gap={log_gap_out}");
+            out_slice.transfer_into(&mut have);
+            assert_glwe_eq!(
+                out_r,
+                have,
+                "pack slice rank={rank} positions={positions:?} gap={log_gap_out}"
+            );
             if log_gap_out == 0 && gi.k == g.k {
                 // The last packing phase is an empty trace: it must publish
                 // the accumulator retained at index zero into the destination, untagged.
@@ -352,7 +401,7 @@ where
             }
             // Inputs are explicitly consumed; compare the observable mutations too.
             let mut have_in = r.glwe_alloc_from_infos(gi);
-            for (a, b) in inputs_r.iter().zip(inputs_t.iter()) {
+            for (a, b) in inputs_r.iter().zip(&inputs_t).chain(inputs_r.iter().zip(&slice_inputs)) {
                 b.transfer_into(&mut have_in);
                 assert_eq!(*a, have_in, "pack input mutation");
             }

@@ -813,6 +813,9 @@ impl_operations_delegate!(
 impl_operations_delegate!(
     free GLWEPack<BE>,
     GLWEPackImpl,
+    fn glwe_pack_galois_elements_iter(&self, n: Degree) -> impl Iterator<Item = i64> {
+        BE::glwe_pack_galois_elements_iter(self, n)
+    },
     fn glwe_pack_galois_elements(&self, n: Degree) -> Vec<i64> {
         BE::glwe_pack_galois_elements(self, n)
     },
@@ -837,5 +840,19 @@ impl_operations_delegate!(
         H: GetAutomorphismKey<BE>,
     {
         BE::glwe_pack(self, res, a, log_gap_out, keys, scratch)
+    },
+    fn glwe_pack_slice<R, A, H>(
+        &self,
+        res: &mut R,
+        a: &mut [(usize, &mut A)],
+        log_gap_out: usize,
+        keys: &H,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        R: GLWEToBackendMut<BE> + GLWEInfos,
+        A: GLWEToBackendMut<BE> + GLWEInfos,
+        H: GetAutomorphismKey<BE>,
+    {
+        BE::glwe_pack_slice(self, res, a, log_gap_out, keys, scratch)
     }
 );

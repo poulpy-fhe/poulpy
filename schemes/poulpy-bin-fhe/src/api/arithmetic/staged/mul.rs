@@ -3,7 +3,7 @@ use crate::{
     api::GLWECmux,
     circuits::mul::column_gaps,
     encoding::UnsignedInteger,
-    layouts::{FheUint, FheUintPrepared, GetGGSWBit},
+    layouts::{FheUint, FheUintPrepared, GetGGSWBit, MAX_WORD_BITS, pack_indexed, take_word_slots},
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{
@@ -63,8 +63,7 @@ where
         + GLWEAdd<BE>
         + GLWESub<BE>
         + GLWEZero<BE>
-        + VecZnxAddAssign<BE>
-        + GLWECopy<BE>,
+        + VecZnxAddAssign<BE>,
 {
     fn mul(
         &mut self,
@@ -78,12 +77,12 @@ where
         assert!(scratch.available() >= bytes, "mul: insufficient scratch");
         let width = T::BITS as usize;
         let gaps = column_gaps(width, module.n());
-        let (mut bits, work) = scratch.borrow().take_glwe_slice_scratch(width, self);
+        let (mut bits, work) = take_word_slots::<_, MAX_WORD_BITS>(scratch.borrow(), width, self);
         let (mut one, work) = work.take_glwe_scratch(self);
         let (mut count, work) = work.take_glwe_scratch(self);
         let (mut tmp, work) = work.take_glwe_scratch(self);
         let (mut selected, work) = work.take_glwe_scratch(self);
-        let (mut carry, mut work) = work.take_glwe_slice_scratch(width - 2, self);
+        let (mut carry, mut work) = take_word_slots::<_, MAX_WORD_BITS>(work, width - 2, self);
         Self::set_unit(module, &mut one, a);
         module.glwe_zero(&mut count);
         for (k, bit) in bits.iter_mut().enumerate() {
@@ -122,9 +121,9 @@ where
                 for (j, dst) in carry[..k].iter_mut().enumerate() {
                     module.glwe_rotate(-(((2 * j + 1) * gap) as i64), dst, &count);
                 }
-                module.glwe_pack(&mut count, carry[..k].iter_mut().enumerate().collect(), 0, key, &mut work);
+                pack_indexed(module, &mut count, carry[..k].iter_mut().enumerate(), 0, key, &mut work);
             }
         }
-        self.pack(module, bits, key, &mut work);
+        Self::pack_bits(module, self, &mut bits, key, &mut work);
     }
 }

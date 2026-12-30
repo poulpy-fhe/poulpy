@@ -3,6 +3,7 @@ use crate::{
     encoding::{FromBits, ToBits, UnsignedInteger, WipeOnDrop, write_word_host},
     layouts::{FheUintPrepared, GetGGSWBit, validation::check_word_encryption},
 };
+use arrayvec::ArrayVec;
 use poulpy_core::{
     ComponentNoise, GLWEAdd, GLWEBytesOf, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack,
     GLWEPlaintextBytesOf, GLWERotate, GLWESub, GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
@@ -337,7 +338,7 @@ impl<D: Data, T: UnsignedInteger> FheUint<D, T, i64> {
         Self::pack_bits(module, &mut self.bits, &mut bits, keys, scratch);
     }
 
-    fn pack_bits<BE: Backend<ZnxWord = i64>, G, R, H>(
+    pub(crate) fn pack_bits<BE: Backend<ZnxWord = i64>, G, R, H>(
         module: &(impl ModuleLogN + GLWEPack<BE>),
         res: &mut R,
         bits: &mut [G],
@@ -349,13 +350,16 @@ impl<D: Data, T: UnsignedInteger> FheUint<D, T, i64> {
         H: GetAutomorphismKey<BE>,
     {
         let log_gap = module.log_n() - T::LOG_BITS as usize;
-        let cts = bits
+        let inputs = bits
             .iter_mut()
             .take(T::BITS as usize)
             .enumerate()
-            .map(|(i, bit)| (T::bit_index(i) << log_gap, bit))
-            .collect();
-        module.glwe_pack(res, cts, log_gap, keys, scratch);
+            .map(|(i, bit)| (T::bit_index(i) << log_gap, bit));
+        if inputs.len() <= MAX_WORD_BITS {
+            pack_indexed(module, res, inputs, log_gap, keys, scratch);
+        } else {
+            module.glwe_pack(res, inputs.collect(), log_gap, keys, scratch);
+        }
     }
 
     /// Scratch bytes of [`FheUint::splice_u16`] for operands `a` and `b` into `res`: its two byte splices run one after the other.
@@ -578,6 +582,38 @@ where
     module.glwe_trace_tmp_bytes(res_infos, a_infos, &atk)
 }
 
+pub(crate) const MAX_WORD_BITS: usize = u128::BITS as usize;
+
+pub(crate) fn take_word_slots<'a, BE: Backend, const N: usize>(
+    mut scratch: ScratchArena<'a, BE>,
+    count: usize,
+    layout: &impl GLWEInfos,
+) -> (
+    ArrayVec<poulpy_core::layouts::GLWEViewMut<'a, BE, Standard>, N>,
+    ScratchArena<'a, BE>,
+) {
+    let mut slots = ArrayVec::new();
+    for _ in 0..count {
+        let (slot, rest) = scratch.take_glwe_scratch(layout);
+        slots.push(slot);
+        scratch = rest;
+    }
+    (slots, scratch)
+}
+
+pub(crate) fn pack_indexed<'a, BE: Backend, G: GLWEToBackendMut<BE> + GLWEInfos + 'a>(
+    module: &impl GLWEPack<BE>,
+    res: &mut (impl GLWEToBackendMut<BE> + GLWEInfos),
+    inputs: impl Iterator<Item = (usize, &'a mut G)>,
+    log_gap: usize,
+    keys: &impl GetAutomorphismKey<BE>,
+    scratch: &mut ScratchArena<'_, BE>,
+) {
+    let mut entries: ArrayVec<_, MAX_WORD_BITS> = inputs.collect();
+    entries.sort_unstable_by_key(|&(index, _)| index);
+    module.glwe_pack_slice(res, &mut entries, log_gap, keys, scratch);
+}
+
 pub(crate) fn word_pack_tmp_bytes<BE: Backend>(
     module: &impl GLWEPack<BE>,
     res_infos: &impl GLWEInfos,
@@ -585,7 +621,7 @@ pub(crate) fn word_pack_tmp_bytes<BE: Backend>(
     extra: impl Fn(&GLWEAutomorphismKeyPreparedBackendRef<'_, BE>) -> usize,
 ) -> usize {
     let mut bytes = 0;
-    for p in module.glwe_pack_galois_elements(res_infos.n()) {
+    for p in module.glwe_pack_galois_elements_iter(res_infos.n()) {
         let atk = keys
             .get_automorphism_key(p, res_infos.k())
             .unwrap_or_else(|e| panic!("packing rotation {p}: {e}"));

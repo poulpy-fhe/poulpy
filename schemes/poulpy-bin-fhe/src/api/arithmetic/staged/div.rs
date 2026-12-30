@@ -2,11 +2,11 @@ use super::staged_tmp_bytes;
 use crate::{
     api::{FheUintPrepare, GLWECmux},
     bootstrapping::BlindRotationAlgo,
-    circuits::division::Step,
+    circuits::division::{MAX_REGISTERS, Step},
     encoding::UnsignedInteger,
     layouts::{
         BDDKeyPrepared, CircuitBootstrappingKeyInfos, FheUint, FheUintDivisionPlan, FheUintDivisionPlanLayout, FheUintPrepared,
-        GetGGSWBit, validation::check_extraction_key,
+        GetGGSWBit, pack_indexed, take_word_slots, validation::check_extraction_key,
     },
 };
 use poulpy_core::{layouts::*, *};
@@ -133,8 +133,8 @@ fn execute<T: UnsignedInteger, BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64
         + GLWEZero<BE>
         + VecZnxAddAssign<BE>,
 {
-    plan.bootstrap.assert_fhe_uint_compatible(a, key.parts().0);
-    let (mut slots, work) = scratch.borrow().take_glwe_slice_scratch(plan.circuit.registers, res);
+    plan.words[0].check_preparation(module, &plan.packed, 0, T::BITS as usize, Some(&plan.bootstrap), key);
+    let (mut slots, work) = take_word_slots::<_, MAX_REGISTERS>(scratch.borrow(), plan.circuit.registers, res);
     let (mut tmp, mut work) = work.take_glwe_scratch(res);
     module.glwe_zero(&mut slots[0]);
     FheUint::<BE::OwnedBuf, T, i64>::set_unit(module, &mut slots[1], a);
@@ -143,9 +143,8 @@ fn execute<T: UnsignedInteger, BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64
         let inputs = slots
             .iter_mut()
             .enumerate()
-            .filter_map(|(slot, ct)| bits.iter().position(|&i| i == slot).map(|i| (T::bit_index(i) << log_gap, ct)))
-            .collect();
-        module.glwe_pack(out, inputs, log_gap, key, s);
+            .filter_map(|(slot, ct)| bits.iter().position(|&i| i == slot).map(|i| (T::bit_index(i) << log_gap, ct)));
+        pack_indexed(module, out, inputs, log_gap, key, s);
     };
     for step in &plan.circuit.steps {
         match *step {

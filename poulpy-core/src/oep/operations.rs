@@ -1108,6 +1108,11 @@ pub unsafe trait GLWETraceImpl<Rg: Ring = Standard>:
 pub unsafe trait GLWEPackImpl:
     GLWETraceImpl + crate::oep::AutomorphismImpl + GLWERotateImpl + GLWESubImpl + GLWEAddImpl + GLWEShiftImpl + GLWENormalizeImpl
 {
+    /// Visits the packing rotations in merge order without collecting them.
+    fn glwe_pack_galois_elements_iter(module: &Module<Self>, n: Degree) -> impl Iterator<Item = i64> {
+        crate::oep::derived::operations::glwe_pack_galois_elements_iter_derived(module.n(), n)
+    }
+
     /// Default body: `glwe_pack_galois_elements_derived`,
     /// [`GLWETraceImpl::glwe_trace_galois_elements`](crate::oep::GLWETraceImpl::glwe_trace_galois_elements) over
     /// every level of degree `n`.
@@ -1158,7 +1163,37 @@ pub unsafe trait GLWEPackImpl:
         A: GLWEToBackendMut<Self> + GLWEInfos,
         H: GetAutomorphismKey<Self>,
     {
-        crate::oep::derived::operations::glwe_pack_derived::<Self, _, _, _, _>(module, res, a, log_gap_out, keys, scratch)
+        crate::oep::derived::operations::glwe_pack_derived::<Self, _, _, _, _>(
+            module,
+            res,
+            crate::oep::derived::operations::PackInputs::Map(a),
+            log_gap_out,
+            keys,
+            scratch,
+        )
+    }
+
+    /// The same merge tree as [`Self::glwe_pack`], consuming a sorted slice of indexed inputs.
+    fn glwe_pack_slice<R, A, H>(
+        module: &Module<Self>,
+        res: &mut R,
+        a: &mut [(usize, &mut A)],
+        log_gap_out: usize,
+        keys: &H,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        R: GLWEToBackendMut<Self> + GLWEInfos,
+        A: GLWEToBackendMut<Self> + GLWEInfos,
+        H: GetAutomorphismKey<Self>,
+    {
+        crate::oep::derived::operations::glwe_pack_derived::<Self, _, _, _, _>(
+            module,
+            res,
+            crate::oep::derived::operations::PackInputs::Slice(a),
+            log_gap_out,
+            keys,
+            scratch,
+        )
     }
 }
 

@@ -35,7 +35,7 @@ use poulpy_core::{
     layouts::{
         GGLWEInfos, GGLWEPreparedToBackendRef, GGSWInfos, GGSWLayout, GGSWPreparedToBackendRef, GLWEAlloc,
         GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWESecretAlloc, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout,
-        GLWETensorKeyLayout, GLWEToLWEKeyAlloc, GLWEToLWEKeyLayout, LWEAlloc, LWEInfos, LWESecretAlloc,
+        GLWETensorKeyLayout, GLWEToLWEKeyAlloc, GLWEToLWEKeyLayout, LWEAlloc, LWEInfos, LWESecretAlloc, SetGaloisElement,
     },
 };
 use poulpy_hal::api::VecZnxAddAssign;
@@ -289,10 +289,11 @@ fn staged<BE: ParityBackend>(
     module: &Module<BE>,
     a: &FheUintPrepared<BE::OwnedBuf, u8, BE>,
     b: &FheUintPrepared<BE::OwnedBuf, u8, BE>,
-    key: &BDDKeyPrepared<BE::OwnedBuf, CGGI, BE>,
+    key: &mut BDDKeyPrepared<BE::OwnedBuf, CGGI, BE>,
 ) -> [GlweSnapshot; 5]
 where
     Module<BE>: GLWEAdd<BE>
+        + GLWEAutomorphismKeyPreparedFactory<BE>
         + GLWESub<BE>
         + GLWEPack<BE>
         + GLWENormalize<BE>
@@ -318,12 +319,43 @@ where
     };
     let before = [a, b].map(|w| snapshot_prepared_bits(&w.bits));
     let bytes = res.mul_tmp_bytes(module, &layout, a, b, key);
+    let original = snapshot_glwe::<BE, _>(&res);
+    let p = module.glwe_pack_galois_elements_iter(layout.n).last().unwrap();
+    let mut wrong = module.glwe_automorphism_key_prepared_alloc_from_infos(&GLWEAutomorphismKeyLayout {
+        rank: (3 - layout.rank.as_usize()).into(),
+        ..key.cbt.atk_infos()
+    });
+    wrong.set_p(p);
+    let valid = key.cbt.atk.insert(p, wrong).unwrap();
+    assert_refuses_before_scratch::<BE>(bytes, "packing key rank differs from the output rank", |s| {
+        res.mul(module, a, b, key, s)
+    });
+    key.cbt.atk.insert(p, valid);
+    assert!(original == snapshot_glwe::<BE, _>(&res));
     with_scratch::<BE, _>(bytes, |s| res.mul(module, a, b, key, s));
     let product = snapshot_glwe::<BE, _>(&res);
     let mut signed = FheUintDivisionPlan::new(module, &layout, a, key);
     let signed_bytes = res.div_tmp_bytes(module, &layout, a, b, signed.layout(), key);
     with_scratch::<BE, _>(signed_bytes, |s| res.div(module, a, b, &mut signed, key, s));
     let quotient = snapshot_glwe::<BE, _>(&res);
+    if let Some(bridge) = key.ks_glwe.take() {
+        let snapshot = |plan: &FheUintDivisionPlan<u8, BE, true>| {
+            (
+                snapshot_glwe::<BE, _>(&plan.packed),
+                plan.words
+                    .iter()
+                    .map(|word| snapshot_prepared_bits(&word.bits))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let workspace = snapshot(&signed);
+        assert_refuses_before_scratch::<BE>(signed_bytes, "incompatible word extraction key", |s| {
+            res.div(module, b, a, &mut signed, key, s)
+        });
+        assert!(workspace == snapshot(&signed));
+        assert!(quotient == snapshot_glwe::<BE, _>(&res));
+        key.ks_glwe = Some(bridge);
+    }
     let mut unsigned = FheUintDivisionPlan::new(module, &layout, a, key);
     let bytes = res.divu_tmp_bytes(module, &layout, a, b, unsigned.layout(), key);
     with_scratch::<BE, _>(bytes, |s| res.divu(module, a, b, &mut unsigned, key, s));
@@ -598,8 +630,8 @@ where
             module_test.fhe_uint_prepare_custom(&mut right_test, &input_test, 2, 4, &key_test, s)
         });
         assert_eq!(
-            staged(module_ref, &res_ref, &right_ref, &key_ref),
-            staged(module_test, &res_test, &right_test, &key_test)
+            staged(module_ref, &res_ref, &right_ref, &mut key_ref),
+            staged(module_test, &res_test, &right_test, &mut key_test)
         );
         let mut expected = FheUint::<_, u8, i64>::alloc_from_infos(module_ref, &bits_layout);
         let mut actual = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &bits_layout);
