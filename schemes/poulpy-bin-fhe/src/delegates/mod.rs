@@ -2,3 +2,4 @@
 mod bdd;
 mod blind_rotation;
 mod circuit_bootstrapping;
+mod selection;

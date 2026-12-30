@@ -1,8 +1,11 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    encoding::{ToBits, UnsignedInteger},
+    layouts::FheUintPrepared,
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::{layouts::*, source::Source};
 /// Backend-level factory for directly encrypting a plaintext value into a
-/// [`FheUintPrepared`] without first creating an [`FheUint`].
+/// [`FheUintPrepared`] without first creating an [`FheUint`](crate::layouts::FheUint).
 ///
 /// Useful in testing and debugging scenarios where the packed-GLWE intermediate
 /// form is not needed.  Each bit is encrypted independently as a constant GGSW

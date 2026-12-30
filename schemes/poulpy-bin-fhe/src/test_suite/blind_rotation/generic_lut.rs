@@ -5,8 +5,11 @@ use poulpy_core::api::TransferInto;
 use poulpy_core::layouts::{GLWEAlloc, ModuleCoreAlloc, Rank, SetK};
 use poulpy_hal::api::ModuleN;
 
-use crate::blind_rotation::{LookUpTableLayout, LookUpTableRotationDirection, LookupTable, LookupTableFactory};
-use crate::test_suite::parity::assert_panics_with;
+use crate::{
+    api::LookupTableFactory,
+    layouts::{LookUpTableLayout, LookUpTableRotationDirection, LookupTable},
+    test_suite::parity::assert_panics_with,
+};
 
 pub fn test_lut_standard<M>(module: &M)
 where

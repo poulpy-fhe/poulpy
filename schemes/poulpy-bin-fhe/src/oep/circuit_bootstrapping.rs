@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 use crate::{
-    blind_rotation::BlindRotationAlgo,
-    circuit_bootstrapping::{
+    bootstrapping::BlindRotationAlgo,
+    layouts::{
         CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan,
         CircuitBootstrappingPlanLayout,
     },
@@ -232,7 +232,7 @@ pub unsafe trait CircuitBootstrappingKeyPreparedFactoryImpl<BRA: BlindRotationAl
 }
 bin_family! {
     /// Selects the reference implementation of `CircuitBootstrappingExecuteImpl<$algo>` for `$be`.
-    impl_circuit_bootstrapping_execute_reference_full [crate::blind_rotation::CGGI]
+    impl_circuit_bootstrapping_execute_reference_full [crate::bootstrapping::CGGI]
     ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
         unsafe impl $(<$($bounds)+>)? $crate::oep::CircuitBootstrappingExecuteImpl<$algo> for $be
             where
@@ -243,8 +243,8 @@ bin_family! {
                 log_domain: usize,
                 extension_factor: usize,
                 res_infos: &R,
-                key: &$crate::circuit_bootstrapping::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
-            ) -> $crate::circuit_bootstrapping::CircuitBootstrappingPlan<Self::OwnedBuf> {
+                key: &$crate::layouts::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
+            ) -> $crate::layouts::CircuitBootstrappingPlan<Self::OwnedBuf> {
                 <::poulpy_hal::layouts::Module<$be> as $crate::reference::circuit_bootstrapping::CircuitBootstrappingExecuteReference<$algo, $be>>::circuit_bootstrapping_prepare_to_constant_reference(
                     module,
                     log_domain,
@@ -259,8 +259,8 @@ bin_family! {
                 log_domain: usize,
                 extension_factor: usize,
                 res_infos: &R,
-                key: &$crate::circuit_bootstrapping::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
-            ) -> $crate::circuit_bootstrapping::CircuitBootstrappingPlan<Self::OwnedBuf> {
+                key: &$crate::layouts::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
+            ) -> $crate::layouts::CircuitBootstrappingPlan<Self::OwnedBuf> {
                 <::poulpy_hal::layouts::Module<$be> as $crate::reference::circuit_bootstrapping::CircuitBootstrappingExecuteReference<$algo, $be>>::circuit_bootstrapping_prepare_to_exponent_reference(
                     module,
                     log_gap_out,
@@ -270,9 +270,9 @@ bin_family! {
                     key,
                 )
             }
-            fn circuit_bootstrapping_execute_prepared_tmp_bytes<A: $crate::circuit_bootstrapping::CircuitBootstrappingKeyInfos>(
+            fn circuit_bootstrapping_execute_prepared_tmp_bytes<A: $crate::layouts::CircuitBootstrappingKeyInfos>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                plan: &$crate::circuit_bootstrapping::CircuitBootstrappingPlanLayout,
+                plan: &$crate::layouts::CircuitBootstrappingPlanLayout,
                 key: &A,
             ) -> usize {
                 <::poulpy_hal::layouts::Module<$be> as $crate::reference::circuit_bootstrapping::CircuitBootstrappingExecuteReference<$algo, $be>>::circuit_bootstrapping_execute_prepared_tmp_bytes_reference(
@@ -283,8 +283,8 @@ bin_family! {
                 module: &::poulpy_hal::layouts::Module<Self>,
                 res: &mut R,
                 lwe: &L,
-                plan: &$crate::circuit_bootstrapping::CircuitBootstrappingPlan<Self::OwnedBuf>,
-                key: &$crate::circuit_bootstrapping::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
+                plan: &$crate::layouts::CircuitBootstrappingPlan<Self::OwnedBuf>,
+                key: &$crate::layouts::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) where
                 R: ::poulpy_core::layouts::GGSWToBackendMut<Self>
@@ -302,7 +302,7 @@ bin_family! {
 }
 bin_family! {
     /// Selects the reference implementation of `CircuitBootstrappingKeyEncryptSkImpl<$algo>` for `$be`.
-    impl_circuit_bootstrapping_key_encrypt_sk_reference_full [crate::blind_rotation::CGGI]
+    impl_circuit_bootstrapping_key_encrypt_sk_reference_full [crate::bootstrapping::CGGI]
     ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
         unsafe impl $(<$($bounds)+>)? $crate::oep::CircuitBootstrappingKeyEncryptSkImpl<$algo> for $be
             where
@@ -310,13 +310,13 @@ bin_family! {
             {
             fn circuit_bootstrapping_key_encrypt_sk_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
             where
-                A: $crate::circuit_bootstrapping::CircuitBootstrappingKeyInfos,
+                A: $crate::layouts::CircuitBootstrappingKeyInfos,
             {
                 <::poulpy_hal::layouts::Module<$be> as $crate::reference::circuit_bootstrapping::CircuitBootstrappingKeyEncryptSkReference<$algo, $be>>::circuit_bootstrapping_key_encrypt_sk_tmp_bytes_reference(module, infos)
             }
             fn circuit_bootstrapping_key_encrypt_sk<S0, S1>(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                res: &mut $crate::circuit_bootstrapping::CircuitBootstrappingKey<Self::OwnedBuf, $algo, Self::ZnxWord>,
+                res: &mut $crate::layouts::CircuitBootstrappingKey<Self::OwnedBuf, $algo, Self::ZnxWord>,
                 sk_lwe: &S0,
                 sk_glwe: &S1,
                 source_xe: &mut ::poulpy_hal::source::Source,
@@ -339,7 +339,7 @@ bin_family! {
 }
 bin_family! {
     /// Selects the reference implementation of `CircuitBootstrappingKeyPreparedFactoryImpl<$algo>` for `$be`.
-    impl_circuit_bootstrapping_key_prepared_factory_reference_full [crate::blind_rotation::CGGI]
+    impl_circuit_bootstrapping_key_prepared_factory_reference_full [crate::bootstrapping::CGGI]
     ($be:ty, $algo:ty $(, [$($bounds:tt)+])?) => {
         unsafe impl $(<$($bounds)+>)? $crate::oep::CircuitBootstrappingKeyPreparedFactoryImpl<$algo> for $be
             where
@@ -347,14 +347,14 @@ bin_family! {
             {
             fn circuit_bootstrapping_key_prepare_tmp_bytes<A>(module: &::poulpy_hal::layouts::Module<Self>, infos: &A) -> usize
             where
-                A: $crate::circuit_bootstrapping::CircuitBootstrappingKeyInfos,
+                A: $crate::layouts::CircuitBootstrappingKeyInfos,
             {
                 <::poulpy_hal::layouts::Module<$be> as $crate::reference::circuit_bootstrapping::CircuitBootstrappingKeyPreparedFactoryReference<$algo, $be>>::circuit_bootstrapping_key_prepare_tmp_bytes_reference(module, infos)
             }
             fn circuit_bootstrapping_key_prepare(
                 module: &::poulpy_hal::layouts::Module<Self>,
-                res: &mut $crate::circuit_bootstrapping::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
-                other: &$crate::circuit_bootstrapping::CircuitBootstrappingKey<Self::OwnedBuf, $algo, Self::ZnxWord>,
+                res: &mut $crate::layouts::CircuitBootstrappingKeyPrepared<Self::OwnedBuf, $algo, Self>,
+                other: &$crate::layouts::CircuitBootstrappingKey<Self::OwnedBuf, $algo, Self::ZnxWord>,
                 scratch: &mut ::poulpy_hal::layouts::ScratchArena<'_, Self>,
             ) {
                 <::poulpy_hal::layouts::Module<$be> as $crate::reference::circuit_bootstrapping::CircuitBootstrappingKeyPreparedFactoryReference<$algo, $be>>::circuit_bootstrapping_key_prepare_reference(module, res, other, scratch)

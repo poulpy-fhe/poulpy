@@ -6,7 +6,7 @@
 //! are direct on the module. Operations that take caller workspace keep their
 //! scratch queries with their execution methods.
 //!
-//! [`BlindRotationKeyPrepared`](crate::blind_rotation::BlindRotationKeyPrepared)
+//! [`BlindRotationKeyPrepared`](crate::layouts::BlindRotationKeyPrepared)
 //! also exposes convenience methods using the same operation traits.
 //!
 //! # Evaluate a lookup table
@@ -17,7 +17,8 @@
 //! ```
 //! use poulpy_bin_fhe::{
 //!     api::BlindRotationExecute,
-//!     blind_rotation::{BlindRotationKeyPrepared, CGGI, LookupTable},
+//!     bootstrapping::CGGI,
+//!     layouts::{BlindRotationKeyPrepared, LookupTable},
 //! };
 //! use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, LWEInfos, LWEToBackendRef};
 //! use poulpy_hal::{

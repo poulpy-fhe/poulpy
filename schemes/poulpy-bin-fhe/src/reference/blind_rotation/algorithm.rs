@@ -22,9 +22,10 @@ use poulpy_core::{
     layouts::{GGSWInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, LWEToBackendRef, ModuleCoreAlloc},
 };
 
-use crate::api::BlindRotationModSwitch;
-use crate::blind_rotation::{
-    BlindRotationAlgo, BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, LookupTable, assert_blind_rotation_execute,
+use crate::{
+    api::BlindRotationModSwitch,
+    bootstrapping::{BlindRotationAlgo, CGGI},
+    layouts::{BlindRotationKeyInfos, BlindRotationKeyPrepared, LookupTable, assert_blind_rotation_execute},
 };
 use poulpy_core::GLWEBytesOf;
 use poulpy_core::layouts::prepared::GGSWPreparedToBackendRef;

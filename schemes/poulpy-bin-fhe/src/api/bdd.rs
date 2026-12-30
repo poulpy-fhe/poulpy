@@ -1,27 +1,17 @@
-//! Binary decision diagram operation api.
+//! BDD evaluation, word preparation and key lifecycle.
+
 mod bdd_circuit_execute;
-pub use bdd_circuit_execute::*;
-mod glwe_cswap;
-pub use glwe_cswap::*;
-mod glwe_cmux;
-pub use glwe_cmux::*;
-mod ggsw_blind_rotation;
-pub use ggsw_blind_rotation::*;
-mod glwe_blind_rotation;
-pub use glwe_blind_rotation::*;
-mod glwe_blind_selection;
-pub use glwe_blind_selection::*;
-mod glwe_blind_retrieval;
-pub use glwe_blind_retrieval::*;
 mod bdd_circuit_execute_1w_to_1w;
-pub use bdd_circuit_execute_1w_to_1w::*;
 mod bdd_circuit_execute_2w_to_1w;
-pub use bdd_circuit_execute_2w_to_1w::*;
-mod fhe_uint_prepared_encrypt_sk;
-pub use fhe_uint_prepared_encrypt_sk::*;
-mod fhe_uint_prepare;
-pub use fhe_uint_prepare::*;
 mod bdd_key_encrypt_sk;
-pub use bdd_key_encrypt_sk::*;
 mod bdd_key_prepared_factory;
+mod fhe_uint_prepare;
+mod fhe_uint_prepared_encrypt_sk;
+
+pub use bdd_circuit_execute::*;
+pub use bdd_circuit_execute_1w_to_1w::*;
+pub use bdd_circuit_execute_2w_to_1w::*;
+pub use bdd_key_encrypt_sk::*;
 pub use bdd_key_prepared_factory::*;
+pub use fhe_uint_prepare::*;
+pub use fhe_uint_prepared_encrypt_sk::*;

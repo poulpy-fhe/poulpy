@@ -1,29 +1,21 @@
-mod add;
-mod and;
+mod arithmetic;
 mod fheuint;
 mod ggsw_blind_rotations;
 mod glwe_blind_rotation;
 mod glwe_blind_selection;
 mod mixed_layouts;
-mod or;
 mod prepare;
-mod sll;
-mod slt;
-mod sltu;
-mod sra;
-mod srl;
-mod sub;
 mod swap;
-mod xor;
 
-pub use add::*;
-pub use and::*;
+pub use arithmetic::*;
 pub use fheuint::*;
 pub use ggsw_blind_rotations::*;
 pub use glwe_blind_rotation::*;
 pub use glwe_blind_selection::*;
 pub use mixed_layouts::*;
-pub use or::*;
+pub use prepare::*;
+pub use swap::*;
+
 use poulpy_hal::AlignedBuf;
 use poulpy_hal::layouts::HostDataRef;
 use poulpy_hal::{
@@ -32,15 +24,6 @@ use poulpy_hal::{
     oep::HalModuleImpl,
     source::Source,
 };
-pub use prepare::*;
-pub use sll::*;
-pub use slt::*;
-pub use sltu::*;
-pub use sra::*;
-pub use srl::*;
-pub use sub::*;
-pub use swap::*;
-pub use xor::*;
 
 use poulpy_core::api::{
     GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory,
@@ -54,9 +37,9 @@ use poulpy_core::layouts::{
 use poulpy_core::test_suite::assert_refuses_before_scratch;
 
 use crate::{
-    bdd_arithmetic::{BDDKey, BDDKeyEncryptSk, BDDKeyLayout, BDDKeyPrepared, BDDKeyPreparedFactory},
-    blind_rotation::{BlindRotationAlgo, BlindRotationKeyLayout, BlindRotationKeyPreparedFactory},
-    circuit_bootstrapping::{CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPreparedFactory},
+    api::{BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyPreparedFactory, CircuitBootstrappingKeyPreparedFactory},
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BDDKey, BDDKeyLayout, BDDKeyPrepared, BlindRotationKeyLayout, CircuitBootstrappingKeyLayout},
 };
 
 pub struct TestContext<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend> {

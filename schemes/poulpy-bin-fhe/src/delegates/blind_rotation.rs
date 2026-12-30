@@ -1,10 +1,13 @@
 //! Public module methods dispatch to the selected backend.
-use crate::api::*;
-use crate::blind_rotation::{
-    BlindRotationAlgo, BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyInfos, BlindRotationKeyPrepared,
-    LookUpTableRotationDirection, LookupTable,
+use crate::{
+    api::*,
+    bootstrapping::BlindRotationAlgo,
+    layouts::{
+        BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyInfos, BlindRotationKeyPrepared,
+        LookUpTableRotationDirection, LookupTable,
+    },
+    oep::*,
 };
-use crate::oep::*;
 use poulpy_core::{GetDistribution, layouts::*};
 use poulpy_hal::{
     layouts::*,

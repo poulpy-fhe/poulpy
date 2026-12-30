@@ -1,4 +1,4 @@
-use crate::blind_rotation::LookupTable;
+use crate::layouts::LookupTable;
 use poulpy_hal::layouts::{Data, ZnxWord};
 
 /// Public helpers for constructing and rotating a [`LookupTable`].

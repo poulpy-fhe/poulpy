@@ -1,6 +1,10 @@
 #![allow(clippy::too_many_arguments)]
 
-use crate::oep::BlindRotationDeclare;
+use crate::{
+    bootstrapping::{BlindRotationAlgo, CGGI},
+    layouts::{BlindRotationKeyCompressed, assert_blind_rotation_key_encrypt_sk},
+    oep::BlindRotationDeclare,
+};
 use poulpy_core::{
     GGSWCompressedEncryptSk, GetDistribution,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
@@ -12,7 +16,6 @@ use poulpy_hal::{
 };
 
 use super::key::project_secret;
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyCompressed, CGGI, assert_blind_rotation_key_encrypt_sk};
 
 /// Independently callable canonical implementation of
 /// [`BlindRotationKeyCompressedEncryptSk::blind_rotation_key_compressed_encrypt_sk_tmp_bytes`](crate::api::BlindRotationKeyCompressedEncryptSk::blind_rotation_key_compressed_encrypt_sk_tmp_bytes), selected by

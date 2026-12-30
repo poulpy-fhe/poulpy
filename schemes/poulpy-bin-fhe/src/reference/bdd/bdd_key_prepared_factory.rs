@@ -1,8 +1,13 @@
-use crate::{bdd_arithmetic::*, blind_rotation::BlindRotationAlgo, circuit_bootstrapping::*};
+use crate::{
+    api::CircuitBootstrappingKeyPreparedFactory,
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BDDKey, BDDKeyInfos, BDDKeyPrepared},
+};
 use poulpy_core::api::{GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory};
 use poulpy_core::layouts::GGLWEInfos;
 use poulpy_hal::layouts::*;
-/// Independently callable canonical implementation of [`BDDKeyPreparedFactory::bdd_key_prepare_tmp_bytes`].
+/// [`crate::api::BDDKeyPreparedFactory::bdd_key_prepare_tmp_bytes`] as selected by
+/// [`impl_bdd_key_prepared_factory_reference_full!`](crate::impl_bdd_key_prepared_factory_reference_full).
 pub fn bdd_key_prepare_tmp_bytes_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>, A>(
     module: &Module<BE>,
     infos: &A,
@@ -20,7 +25,8 @@ where
                 .map_or(0, |key| module.glwe_switching_key_prepare_tmp_bytes(&key)),
         )
 }
-/// Independently callable canonical implementation of [`BDDKeyPreparedFactory::bdd_key_prepare`].
+/// [`crate::api::BDDKeyPreparedFactory::bdd_key_prepare`] as selected by
+/// [`impl_bdd_key_prepared_factory_reference_full!`](crate::impl_bdd_key_prepared_factory_reference_full).
 pub fn bdd_key_prepare_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>>(
     module: &Module<BE>,
     res: &mut BDDKeyPrepared<BE::OwnedBuf, BRA, BE>,

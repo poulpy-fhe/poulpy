@@ -1,8 +1,14 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    api::GLWECmux,
+    circuits::{BitSize, GetBitCircuitInfo, Node},
+    encoding::UnsignedInteger,
+    layouts::{GetGGSWBit, max_selector_tmp_bytes},
+};
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`BDDCircuitExecute::bdd_circuit_execute_tmp_bytes`].
+/// [`crate::api::BDDCircuitExecute::bdd_circuit_execute_tmp_bytes`] as selected by
+/// [`impl_bdd_circuit_execute_reference_full!`](crate::impl_bdd_circuit_execute_reference_full).
 pub fn bdd_circuit_execute_tmp_bytes_reference<BE: Backend<ZnxWord = i64>, R, G>(
     module: &Module<BE>,
     state_size: usize,
@@ -28,7 +34,8 @@ where
     )
 }
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`BDDCircuitExecute::bdd_circuit_execute_multi_thread`].
+/// [`crate::api::BDDCircuitExecute::bdd_circuit_execute_multi_thread`] as selected by
+/// [`impl_bdd_circuit_execute_reference_full!`](crate::impl_bdd_circuit_execute_reference_full).
 pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C, G, O>(
     module: &Module<BE>,
     threads: usize,

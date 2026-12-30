@@ -1,15 +1,15 @@
-//! Backend-agnostic, user-facing binary-FHE operation contracts.
+//! Operations on binary ciphertexts and encrypted words.
 //!
-//! Operation traits cover encrypted LUT evaluation and key lifecycle (blind
-//! rotation), constant/exponent output and reusable plans (circuit
-//! bootstrapping), and encrypted selection and integer-circuit evaluation
-//! (BDD). Import them from this module. All public operations, LUT
-//! construction included, delegate through [`crate::oep`]; key allocation and
-//! sizing are direct on the module. Algorithm and layout modules re-export the
-//! established names for compatibility.
+//! Module operations dispatch through [`crate::oep`]. Allocation and sizing are direct
+//! on the module. The arithmetic traits on [`FheUint`](crate::layouts::FheUint)
+//! select a circuit and call the module's BDD executor.
+mod arithmetic;
 mod bdd;
 mod blind_rotation;
 mod circuit_bootstrapping;
+mod selection;
+pub use arithmetic::*;
 pub use bdd::*;
 pub use blind_rotation::*;
 pub use circuit_bootstrapping::*;
+pub use selection::*;
