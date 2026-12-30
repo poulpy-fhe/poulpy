@@ -477,9 +477,6 @@ where
         ..key
     };
     let mut outputs = Vec::new();
-    assert_panics_with("bdd_circuit_execute: missing input layouts", || {
-        module.bdd_circuit_execute_circuit_tmp_bytes(&layout, &[] as &[GGSWLayout], &TinyCircuit)
-    });
     for keys in [[key, key], [key, wide], [wide, key]] {
         let bits = [0, 1].map(|i| {
             let raw = fixture_ggsw(module, &keys[i], 31 + i as u8);
@@ -491,11 +488,35 @@ where
         });
         let inputs = BorrowedBits::<BE>(&bits);
         let inputs_before = snapshot_prepared_bits(&bits);
-        let per_worker = module.bdd_circuit_execute_circuit_tmp_bytes(&layout, &keys, &TinyCircuit);
+        let per_worker = keys
+            .iter()
+            .map(|key| module.bdd_circuit_execute_circuit_tmp_bytes(&layout, key, &TinyCircuit))
+            .max()
+            .unwrap();
         for threads in [1, 2, 8] {
             let mut out: Vec<_> = (0..3).map(|i| fixture_glwe(module, &layout, 50 + i)).collect();
             let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, 2);
             let bytes = workers * poulpy_hal::execution::worker_scratch_bytes::<BE>(per_worker);
+            for different in [
+                GLWELayout {
+                    k: 47u32.into(),
+                    ..layout
+                },
+                GLWELayout {
+                    base2k: 13u32.into(),
+                    ..layout
+                },
+            ] {
+                out[1] = fixture_glwe(module, &different, 51);
+                let before: Vec<_> = out.iter().map(snapshot_glwe::<BE, _>).collect();
+                with_scratch::<BE, _>(bytes, |s| {
+                    assert_panics_with("bdd_circuit_execute: output layouts differ", || {
+                        module.bdd_circuit_execute_multi_thread(threads, &mut out, &inputs, &TinyCircuit, s)
+                    });
+                });
+                assert_eq!(before, out.iter().map(snapshot_glwe::<BE, _>).collect::<Vec<_>>());
+            }
+            out[1] = fixture_glwe(module, &layout, 51);
             let before: Vec<_> = out.iter().map(snapshot_glwe::<BE, _>).collect();
             assert_short_scratch_panics::<BE, _>(bytes, "bdd_circuit_execute: insufficient scratch", |s| {
                 module.bdd_circuit_execute_multi_thread(threads, &mut out, &inputs, &TinyCircuit, s)

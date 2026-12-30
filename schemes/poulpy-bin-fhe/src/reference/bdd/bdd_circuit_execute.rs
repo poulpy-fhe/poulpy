@@ -53,6 +53,11 @@ pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C,
     assert!(out.len() >= circuit.output_size());
     let output_size = circuit.output_size();
     let scratch_thread_size = (output_size > 0).then(|| {
+        let layout = out[0].glwe_layout();
+        assert!(
+            out[1..output_size].iter().all(|ct| ct.glwe_layout() == layout),
+            "bdd_circuit_execute: output layouts differ"
+        );
         let state_size = circuit.max_state_size();
         let layouts = (0..input_size).map(|i| inputs.get_bit(i).ggsw_layout());
         max_selector_tmp_bytes(layouts, |layout| {
@@ -88,6 +93,28 @@ pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C,
             }
         },
     );
+}
+
+pub(super) fn word_tmp_bytes<BE: Backend<ZnxWord = i64>, T: UnsignedInteger>(
+    module: &Module<BE>,
+    threads: usize,
+    res_infos: &impl GLWEInfos,
+    output_size: usize,
+    worker_bytes: usize,
+    key: &impl GetAutomorphismKey<BE>,
+) -> usize
+where
+    Module<BE>: GLWEPack<BE>,
+{
+    let glwe_slot_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
+        .checked_mul(T::BITS as usize)
+        .expect("BDD scratch size overflow");
+    let bdd_bytes = bdd_parallel_tmp_bytes::<BE>(threads, output_size, worker_bytes);
+    let atk = key.get_automorphism_key(-1, res_infos.k()).unwrap_or_else(|e| panic!("{e}"));
+    let pack_bytes = module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk);
+    glwe_slot_bytes
+        .checked_add(bdd_bytes.max(pack_bytes))
+        .expect("BDD scratch size overflow")
 }
 
 trait BddTrivialOne<BE: Backend> {

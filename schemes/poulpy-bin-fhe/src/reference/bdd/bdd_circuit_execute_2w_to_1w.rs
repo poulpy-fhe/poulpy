@@ -1,4 +1,4 @@
-use super::bdd_parallel_tmp_bytes;
+use super::word_tmp_bytes;
 use crate::bdd_arithmetic::*;
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
@@ -41,17 +41,11 @@ where
     H: GetAutomorphismKey<BE>,
     Module<BE>: Sized + GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
 {
-    let glwe_slot_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
-        .checked_mul(T::BITS as usize)
-        .expect("BDD scratch size overflow");
     let layouts = [a_infos.ggsw_layout(), b_infos.ggsw_layout()];
-    let worker_bytes = module.bdd_circuit_execute_circuit_tmp_bytes(res_infos, &layouts, circuit);
-    let bdd_bytes = bdd_parallel_tmp_bytes::<BE>(threads, circuit.output_size(), worker_bytes);
-    let atk = key.get_automorphism_key(-1, res_infos.k()).unwrap_or_else(|e| panic!("{e}"));
-    let pack_bytes = module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk);
-    glwe_slot_bytes
-        .checked_add(bdd_bytes.max(pack_bytes))
-        .expect("BDD scratch size overflow")
+    let worker_bytes = max_selector_tmp_bytes(layouts, |layout| {
+        module.bdd_circuit_execute_circuit_tmp_bytes(res_infos, layout, circuit)
+    });
+    word_tmp_bytes::<BE, T>(module, threads, res_infos, circuit.output_size(), worker_bytes, key)
 }
 #[allow(clippy::too_many_arguments)]
 /// Independently callable canonical implementation of [`BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread`].

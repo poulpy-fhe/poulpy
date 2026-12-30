@@ -14,7 +14,7 @@ where
         BE::bdd_circuit_execute_tmp_bytes::<R, G>(self, state_size, res_infos, ggsw_infos)
     }
     #[allow(clippy::too_many_arguments)]
-    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(&self, res_infos: &R, ggsw_infos: &[G], circuit: &C) -> usize
+    fn bdd_circuit_execute_circuit_tmp_bytes<R, G, C>(&self, res_infos: &R, ggsw_infos: &G, circuit: &C) -> usize
     where
         R: GLWEInfos,
         G: GGSWInfos,

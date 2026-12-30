@@ -1,5 +1,8 @@
 //! Key lifecycle and packed-to-prepared integer parity.
-use super::{ParityBackend, assert_panics_with, fixture_glwe, gglwe_prepared_bytes, snapshot_glwe, snapshot_prepared_bits};
+use super::{
+    ParityBackend, assert_panics_with, assert_short_scratch_panics, fixture_glwe, gglwe_prepared_bytes, snapshot_glwe,
+    snapshot_prepared_bits,
+};
 use crate::{
     api::{
         BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyEncryptSk,
@@ -435,6 +438,13 @@ where
                     module_ref.bdd_circuit_execute_1w_to_1w(&mut expected, &res_ref, &circuit, &key_ref, s)
                 }
             });
+            if !two_words {
+                let before = snapshot_glwe::<BT, _>(&actual);
+                assert_short_scratch_panics::<BT, _>(tb, "bdd_circuit_execute_1w_to_1w: insufficient scratch", |s| {
+                    module_test.bdd_circuit_execute_1w_to_1w(&mut actual, &res_test, &circuit, &key_test, s)
+                });
+                assert_eq!(before, snapshot_glwe::<BT, _>(&actual));
+            }
             with_scratch::<BT, _>(tb, |s| {
                 if two_words {
                     module_test.bdd_circuit_execute_2w_to_1w(&mut actual, &res_test, &right_test, &circuit, &key_test, s)
