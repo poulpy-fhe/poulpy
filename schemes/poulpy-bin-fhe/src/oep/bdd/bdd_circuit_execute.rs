@@ -1,4 +1,7 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    circuits::{BitSize, GetBitCircuitInfo},
+    layouts::GetGGSWBit,
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
 /// Backend implementation contract for [`BDDCircuitExecute`](crate::api::BDDCircuitExecute).

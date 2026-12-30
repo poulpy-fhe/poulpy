@@ -17,7 +17,8 @@ use poulpy_hal::{
 
 use crate::{
     api::{BlindRotationKeyCompressedEncryptSk, BlindRotationKeyCompressedFactory, BlindRotationKeyEncryptSk},
-    blind_rotation::{BlindRotationKey, BlindRotationKeyLayout, CGGI},
+    bootstrapping::CGGI,
+    layouts::{BlindRotationKey, BlindRotationKeyLayout},
 };
 
 fn layout<BE: Backend>(module: &Module<BE>) -> BlindRotationKeyLayout {

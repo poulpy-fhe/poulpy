@@ -210,6 +210,7 @@
 
 ### `poulpy-bin-fhe`
 
+- Import ciphertexts, keys, LUTs and plans from `layouts`, algorithms from `bootstrapping`, word encodings from `encoding` and BDD descriptions from `circuits`. The `api` module also exports the integer arithmetic traits. Existing domain paths remain available.
 - **Breaking:** Two-word BDD scratch queries now take `a_infos, b_infos` in place of `ggsw_infos` so workers have enough space in either operand order ([#646](https://github.com/poulpy-fhe/poulpy/issues/646)). Pass the layout twice for matching inputs. This applies to the serial and multi-thread queries on the two-word `FheUint` arithmetic traits and `BDDCircuitExecute2WTo1W`. Custom `BDDCircuitExecute2WTo1WImpl` implementations must accept both layouts and cover both in each worker's budget. Callers and overrides of `bdd_circuit_execute_circuit_tmp_bytes` pass a slice of input layouts in place of a single layout.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.

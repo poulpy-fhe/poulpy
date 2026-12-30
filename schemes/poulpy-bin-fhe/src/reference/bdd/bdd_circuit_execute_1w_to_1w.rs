@@ -1,4 +1,9 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    api::BDDCircuitExecute,
+    circuits::GetBitCircuitInfo,
+    encoding::UnsignedInteger,
+    layouts::{FheUint, FheUintPrepared, GetGGSWBit},
+};
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
 
@@ -35,7 +40,8 @@ where
             .max(module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk))
 }
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`BDDCircuitExecute1WTo1W::bdd_circuit_execute_1w_to_1w_multi_thread`].
+/// [`crate::api::BDDCircuitExecute1WTo1W::bdd_circuit_execute_1w_to_1w_multi_thread`] as selected by
+/// [`impl_bdd_circuit_execute_1w_to_1w_reference_full!`](crate::impl_bdd_circuit_execute_1w_to_1w_reference_full).
 pub fn bdd_circuit_execute_1w_to_1w_multi_thread_reference<BE, C, H, T>(
     module: &Module<BE>,
     threads: usize,

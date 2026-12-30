@@ -4,7 +4,11 @@ use super::{
     GlweSnapshot, ParityBackend, assert_panics_with, assert_short_scratch_panics, fixture_ggsw, fixture_glwe, snapshot_ggsw,
     snapshot_glwe, snapshot_prepared_bits,
 };
-use crate::{api::*, bdd_arithmetic::*};
+use crate::{
+    api::*,
+    circuits::{BitSize, GetBitCircuitInfo, Node},
+    layouts::{FheUintPrepared, GLWEBlindRetriever, GetGGSWBit},
+};
 use poulpy_core::test_suite::with_scratch;
 use poulpy_core::{GLWECopy, api::GGSWPreparedFactory, layouts::*};
 use poulpy_hal::layouts::*;

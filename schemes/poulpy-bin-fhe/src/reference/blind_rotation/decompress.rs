@@ -1,4 +1,7 @@
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyInfos, CGGI};
+use crate::{
+    bootstrapping::{BlindRotationAlgo, CGGI},
+    layouts::{BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyInfos},
+};
 use poulpy_core::api::GGSWDecompress;
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 

@@ -8,7 +8,10 @@ use poulpy_hal::{
     test_suite::serialization::test_reader_writer_interface,
 };
 
-use crate::blind_rotation::{BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyLayout, CGGI};
+use crate::{
+    bootstrapping::CGGI,
+    layouts::{BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyLayout},
+};
 
 /// Round-trips a CGGI blind rotation key, standard and compressed, sampled by
 /// `module`, through `WriterTo`/`ReaderFrom`.

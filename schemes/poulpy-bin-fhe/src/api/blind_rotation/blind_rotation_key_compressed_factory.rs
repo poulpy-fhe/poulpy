@@ -1,4 +1,7 @@
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyCompressed, BlindRotationKeyInfos, CGGI};
+use crate::{
+    bootstrapping::{BlindRotationAlgo, CGGI},
+    layouts::{BlindRotationKeyCompressed, BlindRotationKeyInfos},
+};
 use poulpy_core::{
     Distribution,
     layouts::{GGSWCompressedAlloc, GGSWCompressedBytesOf, ModuleCoreCompressedAlloc},

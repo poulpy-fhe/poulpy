@@ -1,4 +1,7 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    encoding::{ToBits, UnsignedInteger},
+    layouts::{FheUintPrepared, validation::check_word_encryption},
+};
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*, source::Source};
 
@@ -56,7 +59,8 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`FheUintPreparedEncryptSk::fhe_uint_prepared_encrypt_sk`].
+/// [`crate::api::FheUintPreparedEncryptSk::fhe_uint_prepared_encrypt_sk`] as selected by
+/// [`impl_fhe_uint_prepared_encrypt_sk_reference_full!`](crate::impl_fhe_uint_prepared_encrypt_sk_reference_full).
 pub fn fhe_uint_prepared_encrypt_sk_reference<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>, S>(
     module: &Module<BE>,
     res: &mut FheUintPrepared<BE::OwnedBuf, T, BE>,

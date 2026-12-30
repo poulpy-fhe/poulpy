@@ -6,12 +6,12 @@ use crate::{
         BlindRotationKeyPreparedFactory, CircuitBootstrappingKeyEncryptSk, CircuitBootstrappingKeyPreparedFactory,
         FheUintPrepare, FheUintPreparedEncryptSk,
     },
-    bdd_arithmetic::{
-        BDDKey, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, FheUint, FheUintPrepared, FheUintPreparedFactory, GetBitCircuitInfo,
-        Node,
+    bootstrapping::CGGI,
+    circuits::{GetBitCircuitInfo, Node},
+    layouts::{
+        BDDKey, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, BlindRotationKeyLayout, CircuitBootstrappingKeyInfos,
+        CircuitBootstrappingKeyLayout, FheUint, FheUintPrepared, FheUintPreparedFactory,
     },
-    blind_rotation::{BlindRotationKeyLayout, CGGI},
-    circuit_bootstrapping::{CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyLayout},
     reference::{
         bdd::{BDDKeyEncryptSkReference, FheUintPreparedEncryptSkReference},
         circuit_bootstrapping::CircuitBootstrappingKeyEncryptSkReference,

@@ -1,15 +1,15 @@
 #![allow(clippy::too_many_arguments)]
-use crate::oep::BlindRotationDeclare;
+use crate::{
+    bootstrapping::{BlindRotationAlgo, CGGI, prepare_monomials},
+    layouts::{BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared},
+    oep::BlindRotationDeclare,
+};
 use poulpy_hal::{
     api::{SvpPPolAlloc, SvpPPolPrepare, VecZnxRotate},
     layouts::{Backend, Module, ScratchArena},
 };
 
 use poulpy_core::{Distribution, api::GGSWPreparedFactory, layouts::GGSWInfos};
-
-use crate::blind_rotation::{
-    BlindRotationAlgo, BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, utils::prepare_monomials,
-};
 
 /// Independently callable canonical implementation of
 /// [`BlindRotationKeyPreparedFactory::blind_rotation_key_prepare_tmp_bytes`](crate::api::BlindRotationKeyPreparedFactory::blind_rotation_key_prepare_tmp_bytes), selected by

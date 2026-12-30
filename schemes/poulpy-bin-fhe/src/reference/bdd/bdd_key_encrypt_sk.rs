@@ -1,11 +1,16 @@
 use crate::{
-    bdd_arithmetic::*, blind_rotation::BlindRotationAlgo, check_mask_precision, circuit_bootstrapping::*,
-    reference::circuit_bootstrapping::circuit_bootstrapping_key_encrypt_sk_checks,
+    api::CircuitBootstrappingKeyEncryptSk,
+    bootstrapping::BlindRotationAlgo,
+    layouts::{
+        BDDKey, BDDKeyInfos,
+        validation::{check_mask_precision, circuit_bootstrapping_key_encrypt_sk_checks},
+    },
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{layouts::*, source::Source};
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`BDDKeyEncryptSk::bdd_key_encrypt_sk_tmp_bytes`].
+/// [`crate::api::BDDKeyEncryptSk::bdd_key_encrypt_sk_tmp_bytes`] as selected by
+/// [`impl_bdd_key_encrypt_sk_reference_full!`](crate::impl_bdd_key_encrypt_sk_reference_full).
 pub fn bdd_key_encrypt_sk_tmp_bytes_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>, A>(
     module: &Module<BE>,
     infos: &A,
@@ -30,7 +35,8 @@ where
         .max(switched)
 }
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`BDDKeyEncryptSk::bdd_key_encrypt_sk`].
+/// [`crate::api::BDDKeyEncryptSk::bdd_key_encrypt_sk`] as selected by
+/// [`impl_bdd_key_encrypt_sk_reference_full!`](crate::impl_bdd_key_encrypt_sk_reference_full).
 pub fn bdd_key_encrypt_sk_reference<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>, S0, S1>(
     module: &Module<BE>,
     res: &mut BDDKey<BE::OwnedBuf, BRA, BE::ZnxWord>,

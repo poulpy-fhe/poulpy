@@ -30,9 +30,11 @@ mod bdd;
 mod blind_rotation;
 mod circuit_bootstrapping;
 pub(crate) mod derived;
+mod selection;
 pub use bdd::*;
 pub use blind_rotation::*;
 pub use circuit_bootstrapping::*;
+pub use selection::*;
 
 /// Selects the supplied binary-FHE circuits for an explicitly opted-in backend.
 ///
@@ -44,8 +46,8 @@ pub use circuit_bootstrapping::*;
 macro_rules! impl_bin_fhe_reference_full {
     ($be:ty) => {
         $crate::impl_blind_rotation_reference_full!($be);
-        $crate::impl_circuit_bootstrapping_reference_full!($be, $crate::blind_rotation::CGGI);
-        $crate::impl_bdd_reference_full!($be, $crate::blind_rotation::CGGI);
+        $crate::impl_circuit_bootstrapping_reference_full!($be, $crate::bootstrapping::CGGI);
+        $crate::impl_bdd_reference_full!($be, $crate::bootstrapping::CGGI);
     };
 }
 pub use crate::impl_bin_fhe_reference_full;
