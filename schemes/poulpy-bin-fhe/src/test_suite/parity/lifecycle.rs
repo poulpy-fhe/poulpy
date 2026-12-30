@@ -697,7 +697,7 @@ where
                 $(binary_parity!(@one $op);)+
             };
             (@one $op:ident) => { paste::paste! {
-                let circuit = &circuits::u8::[<$op _codegen>]::OUTPUT_CIRCUITS;
+                let circuit = &circuits::u8::[<$op:upper>];
                 let bytes = module_ref.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _, _>(
                     &bits_layout,
                     &output,

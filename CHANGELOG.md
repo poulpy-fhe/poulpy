@@ -277,7 +277,7 @@
 ### `poulpy-bench`
 
 - The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
-- `bench_word_arithmetic` measures encrypted 32-bit multiplication and signed and unsigned division with prepared inputs. It also compares all five shared shifts and rotations with the independent circuits in `test_suite::bdd_arithmetic::per_bit`. The AVX-512 `bin_fhe` binary registers these runners.
+- `bench_word_arithmetic` measures encrypted 32-bit unsigned maximum, signed comparison, multiplication and signed and unsigned division with prepared inputs. It also compares all five shared shifts and rotations with the independent circuits in `test_suite::bdd_arithmetic::per_bit`. The AVX-512 `bin_fhe` binary registers these runners.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
 - **Breaking:** `BddBenchModule` now requires `CircuitBootstrappingExecute<CGGI, B>`. The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters and measures preparation with a reusable plan.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.

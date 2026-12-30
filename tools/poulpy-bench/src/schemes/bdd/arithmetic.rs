@@ -74,6 +74,10 @@ macro_rules! runner {
     };
 }
 
+runner!(runner_maxu, maxu_tmp_bytes, maxu, u32::max);
+runner!(runner_sge, sge_tmp_bytes, sge, |x: u32, y: u32| u32::from(
+    x as i32 >= y as i32
+));
 runner!(runner_mul, mul_tmp_bytes, mul, u32::wrapping_mul);
 runner!(
     runner_div,
@@ -120,6 +124,8 @@ where
         };
     }
     let ops = [
+        op!("maxu", runner_maxu, false),
+        op!("sge", runner_sge, false),
         op!("mul", runner_mul, false),
         op!("div", runner_div, false),
         op!("divu", runner_divu, false),

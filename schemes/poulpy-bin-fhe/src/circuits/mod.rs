@@ -7,11 +7,8 @@ pub(crate) use shift::ShiftCircuit;
 #[doc(hidden)]
 pub use shift::ShiftKind;
 
-pub(crate) mod u128;
-pub(crate) mod u16;
-pub(crate) mod u32;
-pub(crate) mod u64;
-pub(crate) mod u8;
+mod tables;
+pub(crate) use tables::{u8, u16, u32, u64, u128};
 
 /// A single bit-output circuit stored as a flat node array.
 ///

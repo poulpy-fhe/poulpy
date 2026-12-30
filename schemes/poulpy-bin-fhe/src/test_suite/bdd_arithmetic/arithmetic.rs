@@ -148,7 +148,7 @@ pub mod per_bit {
             paste::paste! { $(
                 #[doc = concat!("Independent output circuits for `", stringify!($op), "`.")]
                 pub fn $op() -> &'static impl GetBitCircuitInfo {
-                    &u32::[<$op _codegen>]::OUTPUT_CIRCUITS
+                    &u32::[<$op:upper>]
                 }
             )* }
         };
@@ -165,7 +165,7 @@ macro_rules! check_shift {
             let actual = check_word!($ctx, $op, $left, $right, $expected);
             let module = &$ctx.module;
             let key = &$ctx.bdd_key;
-            let circuit = &circuits::$ty::[<$op _codegen>]::OUTPUT_CIRCUITS;
+            let circuit = &circuits::$ty::[<$op:upper>];
             let mut reference = FheUint::alloc_from_infos(module, &TEST_GLWE_INFOS);
             let bytes = module.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, $ty, _, _, _, _>(
                 &reference, &$left, &$right, circuit, key,
