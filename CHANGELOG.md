@@ -35,7 +35,7 @@
 
 ### CPU backends
 
-- `poulpy-cpu-portable` and the scheme crates build for `wasm32-unknown-unknown`. `kernels::zq::le_words` and `kernels::zq::from_le_words` convert between an integer and its 64-bit words on 32-bit and 64-bit targets.
+- `poulpy-cpu-portable` and the scheme crates build for `wasm32-unknown-unknown`, including `test-utils` for `poulpy-gbfv` and `poulpy-blas`. `kernels::zq::le_words` and `kernels::zq::from_le_words` convert between an integer and its 64-bit words on 32-bit and 64-bit targets.
 - **Behaviour:** the `vec_znx_big_normalize` of every CPU backend type (portable FFT64 and NTT4x30, the Rayon types, AVX, AVX-512, IFMA and NEON) and of `poulpy-cpu-oracle` starts with `oep::check_big_normalize` of `poulpy-hal` without a witness as with one, so an invalid call without a witness is refused before any write with its messages: a destination of another degree with "normalize: operand degree differs from the result degree", where the portable kernels said "big normalize: degree mismatch", and, on 64-bit big words, a radix above 62, which the portable kernels, the Rayon FFT64 kernel and the oracle accepted. Valid calls write the same bits.
 - **Fix:** portable addition and subtraction accept a coefficient window of the result width beside a dense operand whose degree divides that width, including a non-power-of-two width. A narrower operand must be dense: every portable embedding slot, the in-place forms, `vec_znx_big_from_small` and the small-operand forms of `VecZnxBig` included, refuses a window of another width than the result with the message of `layouts::check_embedded_operand` of `poulpy-hal` before any write, where the in-place and from-small kernels embedded it as a dense operand. The Rayon, AVX, AVX-512 and NEON types reach the same kernels.
 - **Behaviour:** the portable kernels with an embedding slot, and the AVX, AVX-512 and NEON convolutions that share them, refuse an operand degree that does not embed into the result degree with the message of `layouts::check_embedded_degree` of `poulpy-hal`, in place of a message formatting both degrees.
@@ -326,6 +326,7 @@
 
 ### `poulpy-ckks`
 
+- **Fix:** `Quad` uses binary128 `libm` for `min` and `max` on wasm32.
 - **Breaking:** Implementors of `ScratchArenaTakeCKKSEncodingBuffer` must provide `take_ckks_encoding_buffer_with_workspace`. Pass the scalar count and the total returned by `ckks_encoding_buffer_tmp_bytes` to the corresponding method on the underlying arena.
 - **Fix:** `PaCoSecretSpec::sigma_slots_reim` wipes its encoding workspace on return or unwind. Size the arena with `ckks_encoding_buffer_tmp_bytes(4 * plan.c())`.
 

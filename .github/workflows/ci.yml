@@ -170,31 +170,49 @@ jobs:
       - name: Clippy GPU backend
         run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe -- -D warnings
 
-      - name: Run portable arithmetic and NTT tests on wasm32
+      - name: Run portable arithmetic, NTT and Quad tests on wasm32
         run: |
           target=wasm32-unknown-unknown
           out=target/$target/debug
           cargo build --locked --target "$target" -p poulpy-libm -p poulpy-hal -p poulpy-cpu-portable \
-            --features poulpy-cpu-portable/enable-ckks,poulpy-cpu-portable/enable-bin-fhe,poulpy-cpu-portable/enable-mhe,poulpy-cpu-portable/enable-blas,poulpy-cpu-portable/enable-gbfv
+            -p poulpy-ckks -p poulpy-gbfv -p poulpy-blas \
+            --features poulpy-cpu-portable/enable-ckks,poulpy-cpu-portable/enable-bin-fhe,poulpy-cpu-portable/enable-mhe,poulpy-cpu-portable/enable-blas,poulpy-cpu-portable/enable-gbfv \
+            --features poulpy-gbfv/test-utils,poulpy-blas/test-utils
           rustc --edition=2024 --target "$target" -L "dependency=$out/deps" -L dependency=target/debug/deps \
             --extern "poulpy_hal=$out/libpoulpy_hal.rlib" \
-            --extern "poulpy_cpu_portable=$out/libpoulpy_cpu_portable.rlib" -o "$out/zq.wasm" - <<'RS'
+            --extern "poulpy_ckks=$out/libpoulpy_ckks.rlib" \
+            --extern "poulpy_cpu_portable=$out/libpoulpy_cpu_portable.rlib" -o "$out/portable.wasm" - <<'RS'
+          use poulpy_ckks::{Quad, numerics::CKKSFloat};
           use poulpy_cpu_portable::kernels::zq::{ZqModulus, ZqPlan};
           use poulpy_hal::test_suite::zq::{test_zq_arithmetic, test_zq_ntt};
+          use std::hint::black_box;
+
+          fn check_extrema<F: CKKSFloat>(lo: F, hi: F) {
+              for (x, y) in [(lo, hi), (hi, lo)] {
+                  assert!(x.min(y) == lo && x.max(y) == hi);
+              }
+              for (x, y) in [(lo, F::nan()), (F::nan(), lo)] {
+                  assert!(x.min(y) == lo && x.max(y) == lo);
+              }
+              assert!(F::nan().min(F::nan()).is_nan() && F::nan().max(F::nan()).is_nan());
+          }
+
           fn main() {
               test_zq_arithmetic::<[u64; 3], ZqModulus<[u64; 3]>>();
               test_zq_ntt::<[u64; 3], ZqPlan<[u64; 3]>>();
+              let one = 0x3fff_u128 << 112;
+              check_extrema(black_box(Quad::from_bits(one)), black_box(Quad::from_bits(one + 1)));
           }
           RS
           node -e '
             const wasm = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));
             process.exitCode = new WebAssembly.Instance(wasm).exports.main(0, 0);
-          ' "$out/zq.wasm"
+          ' "$out/portable.wasm"
 
       # CubeCL depends on `getrandom`, whose browser source is for the final application to select.
-      - name: Check the GPU backend for wasm32
+      - name: Build the GPU backend for wasm32
         run: >-
-          cargo check --target wasm32-unknown-unknown -p poulpy-gpu-portable
+          cargo build --locked --target wasm32-unknown-unknown -p poulpy-gpu-portable
           --features enable-wgpu,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe
         env:
           RUSTFLAGS: --cfg getrandom_backend="custom"
