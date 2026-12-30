@@ -4,6 +4,8 @@ mod batch_encoder;
 mod bootstrapping;
 mod ciphertext;
 pub(crate) mod coeffs;
+#[doc(hidden)]
+pub use coeffs::write_balanced_column_host;
 mod left_operand_prepared;
 pub(crate) mod linear_transformation;
 pub(crate) mod linear_transformation_prepared;

@@ -8,7 +8,7 @@
 
 use num_traits::{Float, FromPrimitive};
 
-use crate::Quad;
+use crate::{Quad, layouts::DftScalar};
 
 pub(crate) mod astro;
 pub(crate) mod cpx;
@@ -17,6 +17,12 @@ mod roots;
 /// Base-2 logarithm of the largest root order read from the checked-in
 /// table. Larger orders are generated on demand, which is much slower.
 pub const ROOT_TABLE_LOG_ORDER: u32 = roots::TABLE_LOG_ORDER;
+
+/// Sine and cosine of a public ciphertext coefficient at the scheme's working precision.
+/// The caller supplies the scheme's signed or nonnegative representative and its power-of-two modulus.
+pub fn coefficient_phase<F: DftScalar>(residue: F, modulus: F) -> (F, F) {
+    (F::TAU() * residue / modulus).ckks_sin_cos()
+}
 
 /// Scalar with platform-independent transcendental functions and exact
 /// conversions between scalars and plaintext integers.

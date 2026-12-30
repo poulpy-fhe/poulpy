@@ -47,6 +47,20 @@ pub(crate) struct Bound {
 }
 
 impl Binding {
+    /// A byte subrange of this view, with the same allocation binding.
+    #[cfg(feature = "enable-ckks")]
+    pub(crate) fn region(&self, offset: usize, len: usize) -> Self {
+        assert!(
+            offset <= self.len && len <= self.len - offset,
+            "device binding region out of bounds"
+        );
+        Self {
+            offset: self.offset + offset,
+            len,
+            ..self.clone()
+        }
+    }
+
     /// The allocation as a slice of `T`.
     pub(crate) fn arg<T>(&self) -> BufferArg {
         // SAFETY: the handle spans `reserved` bytes, a whole number of `T`.
@@ -171,6 +185,38 @@ labels! {
     ShapingCorrection => "ckks.shaping_correction",
     #[cfg(feature = "enable-ckks")]
     ShapingSum => "ckks.shaping_sum",
+    #[cfg(feature = "enable-ckks")]
+    CkksDequantize => "ckks.dequantize",
+    #[cfg(feature = "enable-ckks")]
+    CkksEncodeCheck => "ckks.encode_check",
+    #[cfg(feature = "enable-ckks")]
+    CkksEncodeGather => "ckks.encode_gather",
+    #[cfg(feature = "enable-ckks")]
+    CkksEncodeMove => "ckks.encode_move",
+    #[cfg(feature = "enable-ckks")]
+    CkksEncodeStage => "ckks.encode_stage",
+    #[cfg(feature = "enable-ckks")]
+    CkksPhases => "ckks.phases",
+    #[cfg(feature = "enable-ckks")]
+    CkksPhaseSlots => "ckks.phase_slots",
+    #[cfg(feature = "enable-ckks")]
+    CkksQuantize => "ckks.quantize",
+    #[cfg(feature = "enable-ckks")]
+    CkksQuantizeLow => "ckks.quantize_low",
+    #[cfg(feature = "enable-ckks")]
+    CkksQuantizeShaped => "ckks.quantize_shaped",
+    #[cfg(feature = "enable-ckks")]
+    CkksDecodeStage => "ckks.decode_stage",
+    #[cfg(feature = "enable-ckks")]
+    CkksDecodeSlots => "ckks.decode_slots",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvSlots => "gbfv.slots",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvStage => "gbfv.stage",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvWrite => "gbfv.write",
+    #[cfg(feature = "enable-gbfv")]
+    GbfvRead => "gbfv.read",
     GadgetDecompose => "znx.gadget_decompose",
     NormalizeProducts => "normalize.products",
     VmpDigitProduct => "vmp.digit_product",

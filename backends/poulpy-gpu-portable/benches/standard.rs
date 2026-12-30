@@ -12,6 +12,7 @@ macro_rules! standard {
         poulpy_bench::hal::suites::standard::bench_hal_ckks::<$backend>($c);
         poulpy_bench::core::suites::standard::bench_core_ckks::<$backend>($c);
         poulpy_bench::schemes::suites::standard::bench_ckks::<$backend>($c);
+        poulpy_bench::schemes::suites::bench_ckks_ship::<$backend>($c);
     }};
 }
 
