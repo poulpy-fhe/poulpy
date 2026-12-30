@@ -17,11 +17,14 @@ use poulpy_hal::{
 };
 use rand::Rng;
 
-use crate::test_suite::bdd_arithmetic::{TEST_FHEUINT_BASE2K, TEST_RANK, TestContext};
-use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_glwe};
 use crate::{
-    bdd_arithmetic::{FheUintPrepared, GLWEBlindSelection},
-    blind_rotation::BlindRotationAlgo,
+    api::GLWEBlindSelection,
+    bootstrapping::BlindRotationAlgo,
+    layouts::FheUintPrepared,
+    test_suite::{
+        bdd_arithmetic::{TEST_FHEUINT_BASE2K, TEST_RANK, TestContext},
+        parity::{assert_short_scratch_panics, snapshot_glwe},
+    },
 };
 use poulpy_core::test_suite::with_scratch;
 

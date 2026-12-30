@@ -1,8 +1,7 @@
-use crate::api::LookupTableFactory;
-use crate::blind_rotation::{
-    LookupTable,
-    host_znx::{znx_rotate, znx_switch_ring},
-    lookup_table_scale,
+use crate::{
+    api::LookupTableFactory,
+    bootstrapping::host_znx::{znx_rotate, znx_switch_ring},
+    layouts::{LookupTable, lookup_table_scale},
 };
 use poulpy_core::layouts::LWEInfos;
 #[cfg(feature = "capture")]

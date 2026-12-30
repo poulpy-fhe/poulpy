@@ -1,4 +1,4 @@
-use crate::blind_rotation::LookupTable;
+use crate::layouts::LookupTable;
 use poulpy_hal::layouts::{Backend, Module};
 
 /// Backend implementation contract for [`LookupTableFactory`](crate::api::LookupTableFactory), on the standard ring only.
@@ -33,7 +33,7 @@ bin_family! {
             fn lookup_table_set(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 k: usize,
-                res: &mut $crate::blind_rotation::LookupTable<Self::OwnedBuf, Self::ZnxWord>,
+                res: &mut $crate::layouts::LookupTable<Self::OwnedBuf, Self::ZnxWord>,
                 f: &[i64],
             ) {
                 <::poulpy_hal::layouts::Module<$backend> as $crate::reference::blind_rotation::LookupTableFactoryReference<
@@ -44,7 +44,7 @@ bin_family! {
             fn lookup_table_rotate_assign(
                 module: &::poulpy_hal::layouts::Module<Self>,
                 k: i64,
-                res: &mut $crate::blind_rotation::LookupTable<Self::OwnedBuf, Self::ZnxWord>,
+                res: &mut $crate::layouts::LookupTable<Self::OwnedBuf, Self::ZnxWord>,
             ) {
                 <::poulpy_hal::layouts::Module<$backend> as $crate::reference::blind_rotation::LookupTableFactoryReference<
                     $backend,

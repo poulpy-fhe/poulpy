@@ -5,3 +5,4 @@
 pub mod bdd;
 pub mod blind_rotation;
 pub mod circuit_bootstrapping;
+pub mod selection;

@@ -1,4 +1,7 @@
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos, BlindRotationKeyPrepared, LookupTable};
+use crate::{
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BlindRotationKeyInfos, BlindRotationKeyPrepared, LookupTable},
+};
 use poulpy_core::layouts::{GLWEInfos, GLWEToBackendMut, LWEInfos, LWEToBackendRef};
 use poulpy_hal::layouts::{Backend, ScratchArena};
 

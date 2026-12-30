@@ -11,13 +11,11 @@ use poulpy_hal::{
 };
 use rand::Rng;
 
-use crate::test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext};
 use crate::{
-    bdd_arithmetic::{
-        BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPrepared, BDDKeyPreparedFactory, FheUint, FheUintPrepare,
-        FheUintPrepareDebug, FheUintPreparedDebug, FheUintPreparedEncryptSk, FheUintPreparedFactory,
-    },
-    blind_rotation::BlindRotationAlgo,
+    api::{BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, FheUintPrepare, FheUintPreparedEncryptSk},
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BDDKeyPrepared, FheUint, FheUintPrepareDebug, FheUintPreparedDebug, FheUintPreparedFactory},
+    test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext},
 };
 use poulpy_core::test_suite::with_scratch;
 

@@ -1,4 +1,7 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    encoding::{ToBits, UnsignedInteger},
+    layouts::FheUintPrepared,
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::{layouts::*, source::Source};
 /// Backend implementation contract for [`FheUintPreparedEncryptSk`](crate::api::FheUintPreparedEncryptSk).

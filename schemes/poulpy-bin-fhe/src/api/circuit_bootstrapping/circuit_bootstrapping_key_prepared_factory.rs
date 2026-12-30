@@ -1,9 +1,7 @@
 use crate::{
     api::BlindRotationKeyPreparedFactory,
-    blind_rotation::BlindRotationAlgo,
-    circuit_bootstrapping::{
-        CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, trace_galois_elements,
-    },
+    bootstrapping::{BlindRotationAlgo, trace_galois_elements},
+    layouts::{CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared},
 };
 use poulpy_core::{
     api::{GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory},

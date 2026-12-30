@@ -1,7 +1,7 @@
 use crate::{
     api::{BlindRotationKeyPreparedFactory, CircuitBootstrappingKeyPreparedFactory},
-    bdd_arithmetic::*,
-    blind_rotation::BlindRotationAlgo,
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BDDKey, BDDKeyInfos, BDDKeyPrepared},
 };
 use poulpy_core::{
     api::{

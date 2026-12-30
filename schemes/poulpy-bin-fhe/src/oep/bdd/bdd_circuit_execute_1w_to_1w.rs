@@ -1,4 +1,8 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    circuits::GetBitCircuitInfo,
+    encoding::UnsignedInteger,
+    layouts::{FheUint, FheUintPrepared},
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
 /// Backend implementation contract for [`BDDCircuitExecute1WTo1W`](crate::api::BDDCircuitExecute1WTo1W), on the standard

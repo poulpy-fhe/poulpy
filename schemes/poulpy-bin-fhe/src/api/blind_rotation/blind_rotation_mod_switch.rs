@@ -1,4 +1,4 @@
-use crate::blind_rotation::LookUpTableRotationDirection;
+use crate::layouts::LookUpTableRotationDirection;
 use poulpy_core::layouts::{LWEInfos, LWEToBackendRef};
 use poulpy_hal::layouts::Backend;
 
