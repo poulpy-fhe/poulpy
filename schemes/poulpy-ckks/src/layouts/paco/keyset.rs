@@ -19,7 +19,7 @@ use poulpy_core::{
         ModuleCoreAlloc, prepared::GLWEAutomorphismKeyPreparedToBackendRef,
     },
 };
-use poulpy_hal::layouts::{Backend, Data, HostDataRef, Module, ScratchArena, Standard, ZnxWord};
+use poulpy_hal::layouts::{Backend, Data, Module, ScratchArena, Standard, ZnxWord};
 
 use super::plan::PaCoPlan;
 pub(crate) use crate::layouts::validation::{
@@ -233,8 +233,7 @@ impl<D: Data, W: ZnxWord> PaCoKeySet<D, W> {
     /// Prepares every gadget key for `module` and clones the four
     /// bootstrapping ciphertexts into the resulting unified key bundle.
     ///
-    /// Preparation is currently same-backend and host-accessible: `D` must be
-    /// `BE::OwnedBuf` and implement [`HostDataRef`]. The material is
+    /// Preparation is same-backend: `D` must be `BE::OwnedBuf`. The material is
     /// revalidated against `plan` immediately before backend preprocessing,
     /// and insufficient scratch is reported as an error rather than reaching
     /// the lower-level preparation assertions.
@@ -245,7 +244,6 @@ impl<D: Data, W: ZnxWord> PaCoKeySet<D, W> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<PaCoKeysPrepared<D, BE>>
     where
-        D: HostDataRef,
         CKKSCiphertext<D, W, Standard>: Clone,
         GLWEAutomorphismKey<D, W>: GGLWEToBackendRef<BE> + GetGaloisElement + GGLWEInfos,
         GLWETensorKey<D, W>: GGLWEToBackendRef<BE> + GGLWEInfos,
@@ -306,7 +304,6 @@ impl<D: Data, W: ZnxWord> PaCoKeySet<D, W> {
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<PaCoKeysPrepared<D, BE>>
     where
-        D: HostDataRef,
         GLWEAutomorphismKey<D, W>: GGLWEToBackendRef<BE> + GetGaloisElement + GGLWEInfos,
         GLWETensorKey<D, W>: GGLWEToBackendRef<BE> + GGLWEInfos,
         GLWESwitchingKey<D, W>: GGLWEToBackendRef<BE> + GLWESwitchingKeyDegrees + GGLWEInfos,

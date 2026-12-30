@@ -4,17 +4,17 @@ use poulpy_core::test_suite::keys::TransformKeys;
 use poulpy_hal::api::ModuleSynchronize;
 use std::{collections::HashMap, hint::black_box};
 
-use crate::schemes::params::CkksBenchParams;
+use crate::schemes::params::{CkksBenchParams, ShipBenchParams};
 use criterion::{Bencher, measurement::Measurement};
 use poulpy_ckks::{
     CKKSCtBounds, GLWEPlaintextMeta, SetCKKSInfos, SlotLayout,
     api::{
         CKKSAddOps, CKKSConjugateOps, CKKSDotProductOps, CKKSEncodingOps, CKKSLeftOperandPreparedFactory,
         CKKSLinearTransformationOps, CKKSMulOps, CKKSNegOps, CKKSPow2Ops, CKKSRightOperandPreparedFactory, CKKSRotateOps,
-        CKKSSubOps, LinearTransformationBabySteps, LinearTransformationLayout, LinearTransformationPrepared,
+        CKKSShipOps, CKKSSubOps, LinearTransformationBabySteps, LinearTransformationLayout, LinearTransformationPrepared,
         LinearTransformationStrategy,
     },
-    layouts::{CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSEncodingBuffer, CKKSPlaintextAlloc, CKKSPlaintextOwned},
+    layouts::{CKKSCiphertextAlloc, CKKSCiphertextOwned, CKKSEncodingBuffer, CKKSPlaintextAlloc, CKKSPlaintextOwned, ShipPlan},
 };
 use poulpy_core::{
     GLWEFill, GLWENormalize,
@@ -397,6 +397,35 @@ pub fn runner_ckks_mul_pt_into<BE: Backend<ZnxWord = i64>, M: Measurement, O: Be
             .unwrap();
         module.synchronize();
         black_box(());
+    });
+}
+
+pub(super) fn runner_ckks_ship_coeff_encodings<BE: Backend<ZnxWord = i64>, M: Measurement>(
+    bencher: &mut Bencher<'_, M>,
+    p: &ShipBenchParams,
+) where
+    Module<BE>: ModuleNew<BE> + ModuleSynchronize<BE> + GLWEFill<BE> + CKKSShipOps<BE, f64>,
+{
+    let module = Module::<BE>::new(p.n as u64);
+    let plan = ShipPlan::new(p.n.ilog2() as usize, 6, 40, 3, 4, p.theta, 2, p.theta).unwrap();
+    let radix = p.base2k.into();
+    let layout = GLWELayout {
+        n: p.n.into(),
+        rank: Rank(1),
+        base2k: radix,
+        k: p.base2k.into(),
+    };
+    let mut ct = module.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&layout);
+    module.glwe_fill_from_source(&mut ct, &mut module.source([12; 32]));
+    let bytes = module.ckks_ship_coeff_encodings_tmp_bytes(radix, true, &plan).unwrap();
+    let mut scratch = ScratchOwned::<BE>::alloc(bytes);
+    module.synchronize();
+    bencher.iter(|| {
+        let encoded = module
+            .ckks_ship_coeff_encodings(radix, true, &ct, &plan, &mut scratch.borrow())
+            .unwrap();
+        module.synchronize();
+        black_box(encoded)
     });
 }
 

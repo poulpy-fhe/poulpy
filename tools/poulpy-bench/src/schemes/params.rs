@@ -6,6 +6,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::schemes::suites::GBFVBootstrappingPreset;
 
+pub(super) struct ShipBenchParams {
+    pub n: usize,
+    pub base2k: usize,
+    pub theta: usize,
+}
+
+impl Display for ShipBenchParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "(n={},base2k={},theta={})", self.n, self.base2k, self.theta)
+    }
+}
+
 /// One point of the CKKS benchmark sweep.
 ///
 /// The number of limbs (`k = limbs * base2k`) and the gadget split (`dsize`,

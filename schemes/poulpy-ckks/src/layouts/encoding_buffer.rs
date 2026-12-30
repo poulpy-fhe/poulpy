@@ -30,6 +30,7 @@ pub trait CKKSEncodingBufferInfos {
 pub struct CKKSEncodingBuffer<D: Data, F> {
     /// Opaque host- or device-resident bytes.
     pub data: D,
+    pub(crate) workspace: Option<D>,
     len: usize,
     _scalar: PhantomData<F>,
     // Reused by direct slot encodes. Disposable staging buffers opt out.
@@ -40,10 +41,16 @@ impl<D: Data, F> CKKSEncodingBuffer<D, F> {
     pub fn from_data(data: D, len: usize) -> Self {
         Self {
             data,
+            workspace: None,
             len,
             _scalar: PhantomData,
             saved: Some(Vec::new()),
         }
+    }
+
+    /// Auxiliary storage supplied by the caller's arena, disjoint from the scalar values.
+    pub fn workspace(&self) -> Option<&D> {
+        self.workspace.as_ref()
     }
 
     pub fn bytes_of(len: usize) -> usize {
@@ -119,6 +126,11 @@ impl<'a, BE: Backend + 'a, F> CKKSEncodingBufferViewMut<'a, BE, F> {
         self.inner.saved = None;
     }
 
+    pub(crate) fn with_workspace(mut self, work: Option<BE::BufMut<'a>>) -> Self {
+        self.inner.workspace = work;
+        self
+    }
+
     pub fn into_inner(self) -> CKKSEncodingBufferBackendMut<'a, BE, F> {
         self.inner
     }
@@ -153,13 +165,19 @@ pub trait CKKSEncodingBufferToBackendMut<BE: Backend, F>: CKKSEncodingBufferToBa
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendRef<BE, F> for CKKSEncodingBuffer<BE::OwnedBuf, F> {
     fn to_backend_ref(&self) -> CKKSEncodingBufferBackendRef<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view(&self.data), self.len)
+        CKKSEncodingBuffer {
+            workspace: self.workspace.as_ref().map(BE::view),
+            ..CKKSEncodingBuffer::from_data(BE::view(&self.data), self.len)
+        }
     }
 }
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBuffer<BE::OwnedBuf, F> {
     fn to_backend_mut(&mut self) -> CKKSEncodingBufferBackendMut<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view_mut(&mut self.data), self.len)
+        CKKSEncodingBuffer {
+            workspace: self.workspace.as_mut().map(BE::view_mut),
+            ..CKKSEncodingBuffer::from_data(BE::view_mut(&mut self.data), self.len)
+        }
     }
 
     fn take_saved_slots(&mut self) -> Option<Vec<u8>> {
@@ -173,13 +191,19 @@ impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBuffe
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendRef<BE, F> for CKKSEncodingBufferViewMut<'_, BE, F> {
     fn to_backend_ref(&self) -> CKKSEncodingBufferBackendRef<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view_ref_mut(&self.inner.data), self.inner.len)
+        CKKSEncodingBuffer {
+            workspace: self.inner.workspace.as_ref().map(BE::view_ref_mut),
+            ..CKKSEncodingBuffer::from_data(BE::view_ref_mut(&self.inner.data), self.inner.len)
+        }
     }
 }
 
 impl<BE: Backend, F> CKKSEncodingBufferToBackendMut<BE, F> for CKKSEncodingBufferViewMut<'_, BE, F> {
     fn to_backend_mut(&mut self) -> CKKSEncodingBufferBackendMut<'_, BE, F> {
-        CKKSEncodingBuffer::from_data(BE::view_mut_ref(&mut self.inner.data), self.inner.len)
+        CKKSEncodingBuffer {
+            workspace: self.inner.workspace.as_mut().map(BE::view_mut_ref),
+            ..CKKSEncodingBuffer::from_data(BE::view_mut_ref(&mut self.inner.data), self.inner.len)
+        }
     }
 
     fn take_saved_slots(&mut self) -> Option<Vec<u8>> {
@@ -205,65 +229,57 @@ where
     Ok(())
 }
 
-/// Size of the host chunks staging generated values through an encoding buffer.
-const TRANSFER_CHUNK: usize = 64;
+/// Host values on their way to or from an encoding buffer, which they cross in one copy. They can be private, as the
+/// SHIP selectors are, so they are erased when dropped.
+pub(super) struct HostStage<F: Pod>(pub(super) Vec<F>);
 
-// SHIP also uses the upload adapter for private selectors.
-struct UploadChunk<F: Pod>([F; TRANSFER_CHUNK]);
-
-impl<F: Pod> Drop for UploadChunk<F> {
+impl<F: Pod> Drop for HostStage<F> {
     fn drop(&mut self) {
         poulpy_hal::wipe_bytes(bytemuck::cast_slice_mut(&mut self.0));
     }
 }
 
-/// Uploads `value(i)` to every index `i` of `dst`, staged through a fixed host
-/// chunk.
-pub(crate) fn upload_into_encoding_buffer<BE, F, C>(dst: &mut C, mut value: impl FnMut(usize) -> F)
+impl<F: Pod> HostStage<F> {
+    fn download<BE: Backend>(src: &CKKSEncodingBufferBackendRef<'_, BE, F>, len: usize) -> Self {
+        let mut values = Self(vec![F::zeroed(); len]);
+        let bytes = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(len);
+        BE::copy_view_to_host(&BE::region_ref(&src.data, 0, bytes), bytemuck::cast_slice_mut(&mut values.0));
+        values
+    }
+
+    fn upload<BE: Backend>(&self, dst: &mut CKKSEncodingBufferBackendMut<'_, BE, F>) {
+        let bytes = CKKSEncodingBuffer::<BE::BufMut<'_>, F>::bytes_of(self.0.len());
+        let mut region = BE::region_mut_ref(&mut dst.data, 0, bytes);
+        BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&self.0));
+    }
+}
+
+/// Uploads `value(i)` to every index `i` of `dst`.
+pub(crate) fn upload_into_encoding_buffer<BE, F, C>(dst: &mut C, value: impl FnMut(usize) -> F)
 where
     BE: Backend,
     F: Pod,
     C: CKKSEncodingBufferToBackendMut<BE, F>,
 {
-    let len = dst.len();
-    let mut dst = dst.to_backend_mut();
-    let mut chunk = UploadChunk([F::zeroed(); TRANSFER_CHUNK]);
-    for start in (0..len).step_by(TRANSFER_CHUNK) {
-        let m = TRANSFER_CHUNK.min(len - start);
-        for (i, c) in chunk.0[..m].iter_mut().enumerate() {
-            *c = value(start + i);
-        }
-        let bytes = CKKSEncodingBuffer::<BE::BufMut<'_>, F>::bytes_of(m);
-        let offset = CKKSEncodingBuffer::<BE::BufMut<'_>, F>::bytes_of(start);
-        let mut region = BE::region_mut_ref(&mut dst.data, offset, bytes);
-        BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&chunk.0[..m]));
-    }
+    let mut values = HostStage(Vec::with_capacity(dst.len()));
+    values.0.extend((0..dst.len()).map(value));
+    values.upload::<BE>(&mut dst.to_backend_mut());
 }
 
-/// Downloads every index `i` of `src` to `sink(i, value)`, staged through a
-/// fixed host chunk.
+/// Downloads every index `i` of `src` to `sink(i, value)`.
 pub(crate) fn download_from_encoding_buffer<BE, F, C>(src: &C, mut sink: impl FnMut(usize, F))
 where
     BE: Backend,
     F: Pod,
     C: CKKSEncodingBufferToBackendRef<BE, F>,
 {
-    let len = src.len();
-    let src = src.to_backend_ref();
-    let mut chunk = [F::zeroed(); TRANSFER_CHUNK];
-    for start in (0..len).step_by(TRANSFER_CHUNK) {
-        let m = TRANSFER_CHUNK.min(len - start);
-        let bytes = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(m);
-        let offset = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(start);
-        let region = BE::region_ref(&src.data, offset, bytes);
-        BE::copy_view_to_host(&region, bytemuck::cast_slice_mut(&mut chunk[..m]));
-        for (i, &v) in chunk[..m].iter().enumerate() {
-            sink(start + i, v);
-        }
+    let values = HostStage::download::<BE>(&src.to_backend_ref(), src.len());
+    for (i, &v) in values.0.iter().enumerate() {
+        sink(i, v);
     }
 }
 
-/// Maps `src` into the prefix of `dst` in host chunks. A refused value stops the map and leaves `dst` partial.
+/// Maps `src` into the prefix of `dst` on the host. A refused value stops the map before any write.
 pub(crate) fn map_encoding_buffer_host<BE, F, S, D>(src: &S, dst: &mut D, mut f: impl FnMut(F) -> Option<F>) -> Option<()>
 where
     BE: Backend,
@@ -273,21 +289,11 @@ where
 {
     let count = src.len();
     assert!(count <= dst.len(), "map past an encoding buffer");
-    let src = src.to_backend_ref();
-    let mut dst = dst.to_backend_mut();
-    let mut chunk = [F::zeroed(); TRANSFER_CHUNK];
-    for start in (0..count).step_by(TRANSFER_CHUNK) {
-        let m = TRANSFER_CHUNK.min(count - start);
-        let bytes = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(m);
-        let offset = CKKSEncodingBuffer::<BE::BufRef<'_>, F>::bytes_of(start);
-        let region = BE::region_ref(&src.data, offset, bytes);
-        BE::copy_view_to_host(&region, bytemuck::cast_slice_mut(&mut chunk[..m]));
-        for v in &mut chunk[..m] {
-            *v = f(*v)?;
-        }
-        let mut region = BE::region_mut_ref(&mut dst.data, offset, bytes);
-        BE::copy_host_to_view(&mut region, bytemuck::cast_slice(&chunk[..m]));
+    let mut values = HostStage::download::<BE>(&src.to_backend_ref(), count);
+    for v in &mut values.0 {
+        *v = f(*v)?;
     }
+    values.upload::<BE>(&mut dst.to_backend_mut());
     Some(())
 }
 
@@ -301,6 +307,7 @@ pub(crate) fn encoding_buffer_prefix<'a, BE: Backend + 'a, F>(
         BE::region_mut_ref(&mut buf.data, 0, bytes),
         len,
     ))
+    .with_workspace(buf.workspace.as_mut().map(BE::view_mut_ref))
 }
 
 /// Explicit backend-to-host transfer from an owned or arena-borrowed encoding
