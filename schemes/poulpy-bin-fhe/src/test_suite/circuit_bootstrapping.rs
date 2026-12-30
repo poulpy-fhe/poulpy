@@ -1,511 +1,306 @@
-use poulpy_hal::AlignedBuf;
-use poulpy_hal::api::ModuleNew;
-use poulpy_hal::api::ModuleSource;
-use poulpy_hal::layouts::Module;
-use std::time::Instant;
-
-use poulpy_hal::{
-    api::{ModuleN, ScalarZnxAlloc, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxRotateAssign},
-    layouts::{
-        Backend, HostBackend, HostDataMut, HostDataRef, ReaderFrom, ScalarZnx, ScratchOwned, WriterTo, ZnxView, ZnxViewMut,
-    },
-    source::Source,
-};
-
 use crate::{
     api::{
         BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
         CircuitBootstrappingKeyPreparedFactory,
     },
     bootstrapping::BlindRotationAlgo,
-    layouts::{BlindRotationKeyLayout, CircuitBootstrappingKey, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared},
+    layouts::{
+        BlindRotationKeyLayout, CircuitBootstrappingKey, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared,
+        CircuitBootstrappingOutput,
+    },
     test_suite::parity::{assert_short_scratch_panics, snapshot_ggsw},
 };
-
-use poulpy_core::test_suite::noise::glwe_decrypt_checked;
-use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{
     GGSWNoise, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, LWEEncryptSk,
-    api::{GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
-    layouts::{
-        GGSWAlloc, GGSWInfos, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyLayout, GLWEInfos, GLWEPlaintextAlloc, GLWESecretAlloc,
-        GLWETensorKeyLayout, LWEAlloc, LWELayout, LWEPlaintextAlloc, LWESecretAlloc, ModuleCoreAlloc, SetGaloisElement,
+    api::{
+        GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory,
+        GLWESecretSampling, LWESecretSampling,
     },
+    layouts::{
+        Base2K, Degree, Dnum, GGLWELayout, GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GLWE, GLWEAlloc, GLWEAutomorphismKeyAlloc,
+        GLWEAutomorphismKeyLayout, GLWEInfos, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc,
+        GLWETensorKeyAlloc, GLWETensorKeyLayout, LWE, LWEAlloc, LWEInfos, LWELayout, LWEPlaintext, LWEPlaintextAlloc, LWESecret,
+        LWESecretAlloc, ModuleCoreAlloc, Rank, SetGaloisElement, TorusPrecision,
+        prepared::{GGSWPrepared, GGSWPreparedToBackendRef, GLWESecretPrepared},
+    },
+    test_suite::{assert_refuses_before_scratch, noise::glwe_decrypt_checked, with_scratch},
+};
+use poulpy_hal::{
+    AlignedBuf,
+    api::{ModuleN, ModuleNew, ModuleSource, ScalarZnxAlloc, ScratchOwnedAlloc, ScratchOwnedBorrow},
+    layouts::{
+        Backend, HostBackend, HostDataMut, HostDataRef, Module, ReaderFrom, ScalarZnx, ScratchArena, ScratchOwned, WriterTo,
+        ZnxView, ZnxViewMut,
+    },
+    oep::HalModuleImpl,
+    source::Source,
 };
 
-use poulpy_core::api::{GLWESecretSampling, LWESecretSampling};
-use poulpy_core::layouts::prepared::GGSWPreparedToBackendRef;
-use poulpy_core::layouts::{
-    GGSW, GLWE, GLWEAutomorphismKeyAlloc, GLWEPlaintext, GLWESecret, GLWETensorKeyAlloc, LWE, LWEPlaintext, LWESecret,
-    prepared::{GGSWPrepared, GLWESecretPrepared},
-};
-
-pub fn test_circuit_bootstrapping_to_exponent<
-    BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostBackend,
-    M,
-    BRA: BlindRotationAlgo,
->(
-    module: &M,
-) where
-    M: GLWEAutomorphismKeyAlloc
-        + GLWETensorKeyAlloc
-        + ModuleN
-        + ModuleSource
-        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + GGSWAlloc
-        + GLWEAlloc
-        + GLWEPlaintextAlloc
-        + GLWESecretAlloc
-        + LWEAlloc
-        + LWEPlaintextAlloc
-        + LWESecretAlloc
-        + GLWESecretPreparedFactory<BE>
-        + GLWEExternalProduct<BE>
-        + GLWEDecrypt<BE>
-        + LWEEncryptSk<BE>
-        + CircuitBootstrappingKeyEncryptSk<BRA, BE>
-        + CircuitBootstrappingKeyPreparedFactory<BRA, BE>
-        + BlindRotationKeyPreparedFactory<BRA, BE>
-        + CircuitBootstrappingExecute<BRA, BE>
-        + GGSWPreparedFactory<BE>
-        + GGLWEToGGSWKeyPreparedFactory<BE>
-        + GLWEAutomorphismKeyPreparedFactory<BE>
-        + GGSWNoise<BE>
-        + GLWEEncryptSk<BE>
-        + ScalarZnxAlloc<BE>
-        + VecZnxRotateAssign<BE>
-        + GLWESecretSampling<BE>
-        + LWESecretSampling<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-    BE::OwnedBuf: HostDataRef + HostDataMut,
-    for<'a> BE::BufRef<'a>: HostDataRef,
-    for<'a> BE::BufMut<'a>: HostDataMut + AsMut<[u8]> + AsRef<[u8]> + Sync,
-{
-    let n_glwe: usize = module.n();
-    let res_base2k: usize = 15;
-    let base2k_lwe: usize = 14;
-    let base2k_brk: usize = 13;
-    let tsk_base2k: usize = 12;
-    let a_base2ktk: usize = 11;
-    let extension_factor: usize = 1;
-    let rank: usize = 1;
-
-    let n_lwe: usize = 77;
-    let k_lwe_pt: usize = 4;
-    let k_lwe_ct: usize = 22;
-    let block_size: usize = 7;
-
-    let rows_ggsw_res: usize = 3;
-
-    let rows_brk: usize = 4;
-
-    let rows_atk: usize = 4;
-
-    // Covers the output GGSW, which the row expansion switches.
-    let rows_tsk: usize = 6;
-
-    let lwe_infos: LWELayout = LWELayout {
-        n: n_lwe.into(),
-        k: k_lwe_ct.into(),
-        base2k: base2k_lwe.into(),
-    };
-
-    let cbt_infos: CircuitBootstrappingKeyLayout = CircuitBootstrappingKeyLayout {
-        brk_layout: BlindRotationKeyLayout {
-            n_glwe: n_glwe.into(),
-            n_lwe: n_lwe.into(),
-            base2k: base2k_brk.into(),
-            dnum: rows_brk.into(),
-            k_aux: (base2k_brk + n_glwe.ilog2() as usize).into(),
-            rank: rank.into(),
-        },
-        atk_layout: GLWEAutomorphismKeyLayout {
-            n: n_glwe.into(),
-            base2k: a_base2ktk.into(),
-            dnum: rows_atk.into(),
-            k_aux: (a_base2ktk + n_glwe.ilog2() as usize).into(),
-            rank: rank.into(),
-            k_digit: a_base2ktk.into(),
-        },
-        tsk_layout: GLWETensorKeyLayout {
-            n: n_glwe.into(),
-            base2k: tsk_base2k.into(),
-            dnum: rows_tsk.into(),
-            k_aux: (tsk_base2k + n_glwe.ilog2() as usize).into(),
-            k_digit: tsk_base2k.into(),
-            rank: rank.into(),
-        },
-    };
-
-    let ggsw_infos: GGSWLayout = GGSWLayout {
-        n: n_glwe.into(),
-        base2k: res_base2k.into(),
-        k_aux: (res_base2k + n_glwe.ilog2() as usize).into(),
-        dnum: rows_ggsw_res.into(),
-        k_digit: res_base2k.into(),
-        rank: rank.into(),
-    };
-
-    // Setup: key generation and preparation, encryptions, and the noise, product and decryption checks.
-    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
-        module
-            .lwe_encrypt_sk_tmp_bytes(&lwe_infos)
-            .max(module.circuit_bootstrapping_key_encrypt_sk_tmp_bytes(&cbt_infos))
-            .max(module.circuit_bootstrapping_key_prepare_tmp_bytes(&cbt_infos))
-            .max(module.ggsw_noise_tmp_bytes(&ggsw_infos))
-            .max(module.glwe_encrypt_sk_tmp_bytes(&ggsw_infos))
-            .max(module.ggsw_prepare_tmp_bytes(&ggsw_infos))
-            .max(module.glwe_external_product_tmp_bytes(&ggsw_infos, &ggsw_infos, &ggsw_infos))
-            .max(module.glwe_decrypt_tmp_bytes(&ggsw_infos)),
-    );
-
-    let mut source_xs: Source = module.source([1u8; 32]);
-    let mut source_xa: Source = module.source([1u8; 32]);
-    let mut source_xe: Source = module.source([1u8; 32]);
-
-    let mut sk_lwe: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
-    module.lwe_secret_fill_binary_block(&mut sk_lwe, block_size, &mut source_xs);
-
-    let mut sk_glwe: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(rank.into());
-    module.glwe_secret_fill_ternary_prob(&mut sk_glwe, 0.5, &mut source_xs);
-
-    let mut sk_glwe_prepared: GLWESecretPrepared<BE::OwnedBuf, BE> = module.glwe_secret_prepared_alloc(rank.into());
-    module.glwe_secret_prepare(&mut sk_glwe_prepared, &sk_glwe);
-
-    let data: i64 = 1;
-
-    let mut pt_lwe: LWEPlaintext<AlignedBuf, i64> = module.lwe_plaintext_alloc(base2k_lwe.into(), k_lwe_pt.into());
-    pt_lwe.encode_i64(data, (k_lwe_pt + 1).into());
-
-    println!("pt_lwe: {pt_lwe}");
-
-    let mut ct_lwe: LWE<AlignedBuf, i64> = module.lwe_alloc_from_infos(&lwe_infos);
-    module.lwe_encrypt_sk(
-        &mut ct_lwe,
-        &pt_lwe,
-        &sk_lwe,
-        &mut source_xe,
-        &mut source_xa,
-        &mut scratch.borrow(),
-    );
-
-    let now: Instant = Instant::now();
-    let mut cbt_key: CircuitBootstrappingKey<AlignedBuf, BRA, i64> =
-        CircuitBootstrappingKey::alloc_from_infos(module, &cbt_infos);
-    println!("CBT-ALLOC: {} ms", now.elapsed().as_millis());
-
-    let now: Instant = Instant::now();
-    module.circuit_bootstrapping_key_encrypt_sk(
-        &mut cbt_key,
-        &sk_lwe,
-        &sk_glwe,
-        &mut source_xe,
-        &mut source_xa,
-        &mut scratch.borrow(),
-    );
-    println!("CBT-ENCRYPT: {} ms", now.elapsed().as_millis());
-
-    let mut res: GGSW<AlignedBuf, i64> = module.ggsw_alloc_from_infos(&ggsw_infos);
-
-    let log_gap_out = 1;
-
-    let mut cbt_prepared: CircuitBootstrappingKeyPrepared<BE::OwnedBuf, BRA, BE> =
-        CircuitBootstrappingKeyPrepared::alloc_from_infos(module, &cbt_infos);
-    cbt_prepared.prepare(module, &cbt_key, &mut scratch.borrow());
-
-    let now: Instant = Instant::now();
-    let execute_bytes = module.circuit_bootstrapping_execute_to_exponent_tmp_bytes(
-        log_gap_out,
-        k_lwe_pt,
-        block_size,
-        extension_factor,
-        &ggsw_infos,
-        &cbt_infos,
-    );
-    let before = snapshot_ggsw::<BE, _>(&res);
-    assert_short_scratch_panics::<BE, _>(execute_bytes, "insufficient circuit-bootstrapping scratch", |s| {
-        cbt_prepared.execute_to_exponent(module, log_gap_out, k_lwe_pt, extension_factor, &mut res, &ct_lwe, s)
-    });
-    assert_eq!(before, snapshot_ggsw::<BE, _>(&res));
-    with_scratch::<BE, _>(execute_bytes, |s| {
-        cbt_prepared.execute_to_exponent(module, log_gap_out, k_lwe_pt, extension_factor, &mut res, &ct_lwe, s)
-    });
-    println!("CBT: {} ms", now.elapsed().as_millis());
-
-    // X^{data * 2^log_gap_out}
-    let mut pt_ggsw: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
-    pt_ggsw.at_mut(0, 0)[data as usize * (1 << log_gap_out)] = 1;
-    let pt_ggsw_ref = ScalarZnx::from_data(pt_ggsw.data.as_slice(), pt_ggsw.n(), pt_ggsw.cols());
-
-    for row in 0..res.dnum().as_usize() {
-        for col in 0..res.rank().as_usize() + 1 {
-            println!(
-                "row:{row} col:{col} -> {}",
-                res.noise_stats(module, row, col, &pt_ggsw_ref, &sk_glwe_prepared, &mut scratch.borrow())
-                    .std()
-                    .log2()
-            )
-        }
-    }
-
-    let mut ct_glwe: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&ggsw_infos);
-    let mut pt_glwe: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&ggsw_infos);
-    pt_glwe.data_mut().at_mut(0, 0)[0] = 1 << (res_base2k - 2);
-
-    module.glwe_encrypt_sk(
-        &mut ct_glwe,
-        &pt_glwe,
-        &sk_glwe_prepared,
-        &mut source_xe,
-        &mut source_xa,
-        &mut scratch.borrow(),
-    );
-
-    let mut res_prepared: GGSWPrepared<BE::OwnedBuf, BE> = module.ggsw_prepared_alloc_from_infos(&res);
-    module.ggsw_prepare(&mut res_prepared, &res, &mut scratch.borrow());
-
-    {
-        module.glwe_external_product_assign(&mut ct_glwe, &res_prepared.to_backend_ref(), &mut scratch.borrow());
-    }
-
-    let mut pt_res: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&ggsw_infos);
-    glwe_decrypt_checked(module, &ct_glwe, &mut pt_res, &sk_glwe_prepared, &mut scratch.borrow());
-
-    // Parameters are set such that the first limb should be noiseless.
-    let mut pt_want: Vec<i64> = vec![0i64; module.n()];
-    pt_want[data as usize * (1 << log_gap_out)] = pt_glwe.data().at(0, 0)[0];
-    assert_eq!(pt_res.data().at(0, 0), pt_want);
+struct TestPreset {
+    log_domain: usize,
+    input_k: TorusPrecision,
+    output: CircuitBootstrappingOutput,
+    extension_factor: usize,
 }
 
-pub fn test_circuit_bootstrapping_to_constant<
-    BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostBackend,
-    M,
-    BRA: BlindRotationAlgo,
->(
-    module: &M,
-) where
-    M: GLWEAutomorphismKeyAlloc
-        + GLWETensorKeyAlloc
-        + ModuleN
-        + ModuleSource
-        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
-        + GGSWAlloc
-        + GLWEAlloc
-        + GLWEPlaintextAlloc
-        + GLWESecretAlloc
-        + LWEAlloc
-        + LWEPlaintextAlloc
-        + LWESecretAlloc
-        + GLWESecretPreparedFactory<BE>
-        + GLWEExternalProduct<BE>
-        + GLWEDecrypt<BE>
-        + LWEEncryptSk<BE>
-        + CircuitBootstrappingKeyEncryptSk<BRA, BE>
-        + CircuitBootstrappingKeyPreparedFactory<BRA, BE>
-        + BlindRotationKeyPreparedFactory<BRA, BE>
-        + CircuitBootstrappingExecute<BRA, BE>
-        + GGSWPreparedFactory<BE>
-        + GGLWEToGGSWKeyPreparedFactory<BE>
-        + GLWEAutomorphismKeyPreparedFactory<BE>
-        + GGSWNoise<BE>
-        + GLWEEncryptSk<BE>
-        + ScalarZnxAlloc<BE>
-        + VecZnxRotateAssign<BE>
-        + GLWESecretSampling<BE>
-        + LWESecretSampling<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-    BE::OwnedBuf: HostDataRef + HostDataMut,
-    for<'a> BE::BufRef<'a>: HostDataRef,
-    for<'a> BE::BufMut<'a>: HostDataMut + AsMut<[u8]> + AsRef<[u8]> + Sync,
-{
-    let n_glwe: usize = module.n();
-    let res_base2k: usize = 15;
-    let base2k_lwe: usize = 14;
-    let base2k_brk: usize = 13;
-    let tsk_base2k: usize = 12;
-    let a_base2ktk: usize = 11;
-    let extension_factor: usize = 1;
-    let rank: usize = 1;
-
-    let n_lwe: usize = 77;
-    let k_lwe_pt: usize = 1;
-    let k_lwe_ct: usize = 13;
-    let block_size: usize = 7;
-
-    let rows_ggsw_res: usize = 3;
-
-    let rows_brk: usize = 4;
-
-    let rows_atk: usize = 4;
-
-    // Covers the output GGSW, which the row expansion switches.
-    let rows_tsk: usize = 6;
-
-    let lwe_infos: LWELayout = LWELayout {
-        n: n_lwe.into(),
-        k: k_lwe_ct.into(),
-        base2k: base2k_lwe.into(),
+impl TestPreset {
+    const INSECURE_CONSTANT: Self = Self {
+        log_domain: 1,
+        input_k: TorusPrecision(13),
+        output: CircuitBootstrappingOutput::Constant,
+        extension_factor: 1,
     };
-
-    let cbt_infos: CircuitBootstrappingKeyLayout = CircuitBootstrappingKeyLayout {
-        brk_layout: BlindRotationKeyLayout {
-            n_glwe: n_glwe.into(),
-            n_lwe: n_lwe.into(),
-            base2k: base2k_brk.into(),
-            dnum: rows_brk.into(),
-            k_aux: (base2k_brk + n_glwe.ilog2() as usize).into(),
-            rank: rank.into(),
-        },
-        atk_layout: GLWEAutomorphismKeyLayout {
-            n: n_glwe.into(),
-            base2k: a_base2ktk.into(),
-            dnum: rows_atk.into(),
-            k_aux: (a_base2ktk + n_glwe.ilog2() as usize).into(),
-            rank: rank.into(),
-            k_digit: a_base2ktk.into(),
-        },
-        tsk_layout: GLWETensorKeyLayout {
-            n: n_glwe.into(),
-            base2k: tsk_base2k.into(),
-            dnum: rows_tsk.into(),
-            k_aux: (tsk_base2k + n_glwe.ilog2() as usize).into(),
-            k_digit: tsk_base2k.into(),
-            rank: rank.into(),
-        },
+    const INSECURE_EXPONENT: Self = Self {
+        log_domain: 4,
+        input_k: TorusPrecision(22),
+        output: CircuitBootstrappingOutput::Exponent { log_gap_out: 1 },
+        extension_factor: 2,
     };
+    const BLOCK_SIZE: usize = 7;
+    const GLWE_TERNARY_PROB: f64 = 0.5;
 
-    let ggsw_infos: GGSWLayout = GGSWLayout {
-        n: n_glwe.into(),
-        base2k: res_base2k.into(),
-        k_aux: (res_base2k + n_glwe.ilog2() as usize).into(),
-        dnum: rows_ggsw_res.into(),
-        k_digit: res_base2k.into(),
-        rank: rank.into(),
-    };
-
-    // Setup: key generation and preparation, encryptions, and the noise, product and decryption checks.
-    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
-        module
-            .lwe_encrypt_sk_tmp_bytes(&lwe_infos)
-            .max(module.circuit_bootstrapping_key_encrypt_sk_tmp_bytes(&cbt_infos))
-            .max(module.circuit_bootstrapping_key_prepare_tmp_bytes(&cbt_infos))
-            .max(module.ggsw_noise_tmp_bytes(&ggsw_infos))
-            .max(module.glwe_encrypt_sk_tmp_bytes(&ggsw_infos))
-            .max(module.ggsw_prepare_tmp_bytes(&ggsw_infos))
-            .max(module.glwe_external_product_tmp_bytes(&ggsw_infos, &ggsw_infos, &ggsw_infos))
-            .max(module.glwe_decrypt_tmp_bytes(&ggsw_infos)),
-    );
-
-    let mut source_xs: Source = module.source([1u8; 32]);
-    let mut source_xa: Source = module.source([1u8; 32]);
-    let mut source_xe: Source = module.source([1u8; 32]);
-
-    let mut sk_lwe: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(n_lwe.into());
-    module.lwe_secret_fill_binary_block(&mut sk_lwe, block_size, &mut source_xs);
-
-    let mut sk_glwe: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(rank.into());
-    module.glwe_secret_fill_ternary_prob(&mut sk_glwe, 0.5, &mut source_xs);
-
-    let mut sk_glwe_prepared: GLWESecretPrepared<BE::OwnedBuf, BE> = module.glwe_secret_prepared_alloc(rank.into());
-    module.glwe_secret_prepare(&mut sk_glwe_prepared, &sk_glwe);
-
-    let data: i64 = 1;
-
-    let mut pt_lwe: LWEPlaintext<AlignedBuf, i64> = module.lwe_plaintext_alloc(base2k_lwe.into(), k_lwe_pt.into());
-    pt_lwe.encode_i64(data, (k_lwe_pt + 1).into());
-
-    println!("pt_lwe: {pt_lwe}");
-
-    let mut ct_lwe: LWE<AlignedBuf, i64> = module.lwe_alloc_from_infos(&lwe_infos);
-    module.lwe_encrypt_sk(
-        &mut ct_lwe,
-        &pt_lwe,
-        &sk_lwe,
-        &mut source_xe,
-        &mut source_xa,
-        &mut scratch.borrow(),
-    );
-
-    let now: Instant = Instant::now();
-    let mut cbt_key: CircuitBootstrappingKey<AlignedBuf, BRA, i64> =
-        CircuitBootstrappingKey::alloc_from_infos(module, &cbt_infos);
-    println!("CBT-ALLOC: {} ms", now.elapsed().as_millis());
-
-    let now: Instant = Instant::now();
-    module.circuit_bootstrapping_key_encrypt_sk(
-        &mut cbt_key,
-        &sk_lwe,
-        &sk_glwe,
-        &mut source_xe,
-        &mut source_xa,
-        &mut scratch.borrow(),
-    );
-    println!("CBT-ENCRYPT: {} ms", now.elapsed().as_millis());
-
-    let mut res: GGSW<AlignedBuf, i64> = module.ggsw_alloc_from_infos(&ggsw_infos);
-
-    let mut cbt_prepared: CircuitBootstrappingKeyPrepared<BE::OwnedBuf, BRA, BE> =
-        CircuitBootstrappingKeyPrepared::alloc_from_infos(module, &cbt_infos);
-    cbt_prepared.prepare(module, &cbt_key, &mut scratch.borrow());
-
-    let now: Instant = Instant::now();
-    let execute_bytes =
-        module.circuit_bootstrapping_execute_to_constant_tmp_bytes(block_size, extension_factor, &ggsw_infos, &cbt_infos);
-    let before = snapshot_ggsw::<BE, _>(&res);
-    assert_short_scratch_panics::<BE, _>(execute_bytes, "insufficient circuit-bootstrapping scratch", |s| {
-        cbt_prepared.execute_to_constant(module, k_lwe_pt, extension_factor, &mut res, &ct_lwe, s)
-    });
-    assert_eq!(before, snapshot_ggsw::<BE, _>(&res));
-    with_scratch::<BE, _>(execute_bytes, |s| {
-        cbt_prepared.execute_to_constant(module, k_lwe_pt, extension_factor, &mut res, &ct_lwe, s)
-    });
-    println!("CBT: {} ms", now.elapsed().as_millis());
-
-    // X^{data * 2^log_gap_out}
-    let mut pt_ggsw: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
-    pt_ggsw.at_mut(0, 0)[0] = data;
-    let pt_ggsw_ref = ScalarZnx::from_data(pt_ggsw.data.as_slice(), pt_ggsw.n(), pt_ggsw.cols());
-
-    for row in 0..res.dnum().as_usize() {
-        for col in 0..res.rank().as_usize() + 1 {
-            println!(
-                "row:{row} col:{col} -> {}",
-                res.noise_stats(module, row, col, &pt_ggsw_ref, &sk_glwe_prepared, &mut scratch.borrow())
-                    .std()
-                    .log2()
-            )
-        }
+    fn layouts(&self, n: usize) -> (LWELayout, GGSWLayout, CircuitBootstrappingKeyLayout) {
+        let input = LWELayout {
+            n: Degree(77),
+            k: self.input_k,
+            base2k: Base2K(14),
+        };
+        let output = GGSWLayout {
+            n: n.into(),
+            base2k: Base2K(15),
+            k_aux: TorusPrecision(15 + n.ilog2()),
+            dnum: Dnum(3),
+            k_digit: TorusPrecision(15),
+            rank: Rank(1),
+        };
+        let key = |k, base2k| {
+            let mut key = GGLWELayout::covering(&GLWELayout {
+                n: output.n,
+                base2k,
+                k,
+                rank: output.rank,
+            });
+            key.k_aux = key.k_digit + n.ilog2();
+            key
+        };
+        // Blind rotation reads the LUT at gadget precision. Row expansion switches the guard too.
+        let brk = key(output.k() - output.k_aux, Base2K(13));
+        let keys = CircuitBootstrappingKeyLayout {
+            brk_layout: BlindRotationKeyLayout {
+                n_glwe: output.n,
+                n_lwe: input.n,
+                base2k: brk.base2k,
+                dnum: brk.dnum,
+                k_aux: brk.k_aux,
+                rank: output.rank,
+            },
+            atk_layout: key(TorusPrecision(44), Base2K(11)).into(),
+            tsk_layout: key(output.k(), Base2K(12)).into(),
+        };
+        (input, output, keys)
     }
-
-    let mut ct_glwe: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&ggsw_infos);
-    let mut pt_glwe: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&ggsw_infos);
-    pt_glwe.data_mut().at_mut(0, 0)[0] = 1 << (res_base2k - k_lwe_pt - 1);
-
-    module.glwe_encrypt_sk(
-        &mut ct_glwe,
-        &pt_glwe,
-        &sk_glwe_prepared,
-        &mut source_xe,
-        &mut source_xa,
-        &mut scratch.borrow(),
-    );
-
-    let mut res_prepared: GGSWPrepared<BE::OwnedBuf, BE> = module.ggsw_prepared_alloc_from_infos(&res);
-    module.ggsw_prepare(&mut res_prepared, &res, &mut scratch.borrow());
-
-    {
-        module.glwe_external_product_assign(&mut ct_glwe, &res_prepared.to_backend_ref(), &mut scratch.borrow());
-    }
-
-    let mut pt_res: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&ggsw_infos);
-    glwe_decrypt_checked(module, &ct_glwe, &mut pt_res, &sk_glwe_prepared, &mut scratch.borrow());
-
-    // Parameters are set such that the first limb should be noiseless.
-    let mut pt_want: Vec<i64> = vec![0i64; module.n()];
-    pt_want[0] = pt_glwe.data().at(0, 0)[0].wrapping_mul(data);
-    println!("pt_res: {pt_res}");
-    assert_eq!(pt_res.data().at(0, 0), pt_want);
 }
+
+macro_rules! preset_test {
+    ($name:ident, $preset:ident, $doc:literal) => {
+        #[doc = $doc]
+        pub fn $name<BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostBackend, M, BRA: BlindRotationAlgo>(module: &M)
+        where
+            M: GLWEAutomorphismKeyAlloc
+                + GLWETensorKeyAlloc
+                + ModuleN
+                + ModuleSource
+                + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
+                + GGSWAlloc
+                + GLWEAlloc
+                + GLWEPlaintextAlloc
+                + GLWESecretAlloc
+                + LWEAlloc
+                + LWEPlaintextAlloc
+                + LWESecretAlloc
+                + GLWESecretPreparedFactory<BE>
+                + GLWEExternalProduct<BE>
+                + GLWEDecrypt<BE>
+                + LWEEncryptSk<BE>
+                + CircuitBootstrappingKeyEncryptSk<BRA, BE>
+                + CircuitBootstrappingKeyPreparedFactory<BRA, BE>
+                + BlindRotationKeyPreparedFactory<BRA, BE>
+                + CircuitBootstrappingExecute<BRA, BE>
+                + GGSWPreparedFactory<BE>
+                + GGLWEToGGSWKeyPreparedFactory<BE>
+                + GLWEAutomorphismKeyPreparedFactory<BE>
+                + GGSWNoise<BE>
+                + GLWEEncryptSk<BE>
+                + ScalarZnxAlloc<BE>
+                + GLWESecretSampling<BE>
+                + LWESecretSampling<BE>,
+            ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+            BE::OwnedBuf: HostDataRef + HostDataMut,
+            for<'a> BE::BufRef<'a>: HostDataRef,
+            for<'a> BE::BufMut<'a>: HostDataMut + AsMut<[u8]> + AsRef<[u8]> + Sync,
+        {
+            let preset = TestPreset::$preset;
+            let (lwe_infos, ggsw_infos, cbt_infos) = preset.layouts(module.n());
+            let log_domain = preset.log_domain;
+            let block_size = TestPreset::BLOCK_SIZE;
+
+            let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(
+                module
+                    .lwe_encrypt_sk_tmp_bytes(&lwe_infos)
+                    .max(module.circuit_bootstrapping_key_encrypt_sk_tmp_bytes(&cbt_infos))
+                    .max(module.circuit_bootstrapping_key_prepare_tmp_bytes(&cbt_infos))
+                    .max(module.ggsw_noise_tmp_bytes(&ggsw_infos))
+                    .max(module.glwe_encrypt_sk_tmp_bytes(&ggsw_infos))
+                    .max(module.ggsw_prepare_tmp_bytes(&ggsw_infos))
+                    .max(module.glwe_external_product_tmp_bytes(&ggsw_infos, &ggsw_infos, &ggsw_infos))
+                    .max(module.glwe_decrypt_tmp_bytes(&ggsw_infos)),
+            );
+
+            let mut source_xs: Source = module.source([1u8; 32]);
+            let mut key_xa: Source = module.source([2u8; 32]);
+            let mut key_xe: Source = module.source([3u8; 32]);
+
+            let mut sk_lwe: LWESecret<AlignedBuf, i64> = module.lwe_secret_alloc(lwe_infos.n);
+            module.lwe_secret_fill_binary_block(&mut sk_lwe, block_size, &mut source_xs);
+
+            let mut sk_glwe: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc_from_infos(&ggsw_infos);
+            module.glwe_secret_fill_ternary_prob(&mut sk_glwe, TestPreset::GLWE_TERNARY_PROB, &mut source_xs);
+
+            let mut sk_glwe_prepared: GLWESecretPrepared<BE::OwnedBuf, BE> =
+                module.glwe_secret_prepared_alloc_from_infos(&ggsw_infos);
+            module.glwe_secret_prepare(&mut sk_glwe_prepared, &sk_glwe);
+
+            let mut cbt_key: CircuitBootstrappingKey<AlignedBuf, BRA, i64> =
+                CircuitBootstrappingKey::alloc_from_infos(module, &cbt_infos);
+            module.circuit_bootstrapping_key_encrypt_sk(
+                &mut cbt_key,
+                &sk_lwe,
+                &sk_glwe,
+                &mut key_xe,
+                &mut key_xa,
+                &mut scratch.borrow(),
+            );
+
+            let mut cbt_prepared: CircuitBootstrappingKeyPrepared<BE::OwnedBuf, BRA, BE> =
+                CircuitBootstrappingKeyPrepared::alloc_from_infos(module, &cbt_infos);
+            cbt_prepared.prepare(module, &cbt_key, &mut scratch.borrow());
+
+            let mut input_xa = module.source([4; 32]);
+            let mut input_xe = module.source([5; 32]);
+            let mut source_xa = module.source([6; 32]);
+            let mut source_xe = module.source([7; 32]);
+            let mut pt_lwe: LWEPlaintext<AlignedBuf, i64> = module.lwe_plaintext_alloc(lwe_infos.base2k, log_domain.into());
+            let mut ct_lwe: LWE<AlignedBuf, i64> = module.lwe_alloc_from_infos(&lwe_infos);
+            let mut res: GGSW<AlignedBuf, i64> = module.ggsw_alloc_from_infos(&ggsw_infos);
+            let mut res_prepared: GGSWPrepared<BE::OwnedBuf, BE> = module.ggsw_prepared_alloc_from_infos(&res);
+            let mut ct_glwe: GLWE<AlignedBuf, i64> = module.glwe_alloc_from_infos(&ggsw_infos);
+            let mut pt_glwe: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&ggsw_infos);
+            let first_limb_scale = 1i64 << ggsw_infos.base2k.as_usize();
+            pt_glwe.data_mut().at_mut(0, 0)[0] = first_limb_scale / 4;
+
+            let standard = (preset.extension_factor > 1).then_some((1, 1));
+            let domain = (0..1i64 << log_domain)
+                .rev()
+                .map(|data| (data, preset.extension_factor));
+            for (data, extension_factor) in standard.into_iter().chain(domain) {
+                let execute_bytes = match preset.output {
+                    CircuitBootstrappingOutput::Constant => module.circuit_bootstrapping_execute_to_constant_tmp_bytes(
+                        block_size,
+                        extension_factor,
+                        &ggsw_infos,
+                        &cbt_infos,
+                    ),
+                    CircuitBootstrappingOutput::Exponent { log_gap_out } => module
+                        .circuit_bootstrapping_execute_to_exponent_tmp_bytes(
+                            log_gap_out,
+                            log_domain,
+                            block_size,
+                            extension_factor,
+                            &ggsw_infos,
+                            &cbt_infos,
+                        ),
+                };
+                pt_lwe.encode_i64(data, (log_domain + 1).into());
+                module.lwe_encrypt_sk(
+                    &mut ct_lwe,
+                    &pt_lwe,
+                    &sk_lwe,
+                    &mut input_xe,
+                    &mut input_xa,
+                    &mut scratch.borrow(),
+                );
+                let execute = |res: &mut GGSW<AlignedBuf, i64>, s: &mut ScratchArena<'_, BE>| match preset.output {
+                    CircuitBootstrappingOutput::Constant => {
+                        cbt_prepared.execute_to_constant(module, log_domain, extension_factor, res, &ct_lwe, s)
+                    }
+                    CircuitBootstrappingOutput::Exponent { log_gap_out } => {
+                        cbt_prepared.execute_to_exponent(module, log_gap_out, log_domain, extension_factor, res, &ct_lwe, s)
+                    }
+                };
+                let input = ct_lwe.clone();
+                let before = snapshot_ggsw::<BE, _>(&res);
+                assert_short_scratch_panics::<BE, _>(execute_bytes, "insufficient circuit-bootstrapping scratch", |s| {
+                    execute(&mut res, s)
+                });
+                assert_eq!(before, snapshot_ggsw::<BE, _>(&res));
+                assert_eq!(ct_lwe, input);
+                with_scratch::<BE, _>(execute_bytes, |s| execute(&mut res, s));
+                assert_eq!(ct_lwe, input);
+
+                let (index, coefficient) = match preset.output {
+                    CircuitBootstrappingOutput::Constant => (0, data),
+                    CircuitBootstrappingOutput::Exponent { log_gap_out } => ((data as usize) << log_gap_out, 1),
+                };
+                let mut pt_ggsw: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
+                pt_ggsw.at_mut(0, 0)[index] = coefficient;
+                for row in 0..res.dnum().as_usize() {
+                    for col in 0..=res.rank().as_usize() {
+                        let noise = res.noise_stats(
+                            module,
+                            row,
+                            col,
+                            &pt_ggsw.to_ref(),
+                            &sk_glwe_prepared,
+                            &mut scratch.borrow(),
+                        );
+                        assert!(
+                            noise.max() * (first_limb_scale as f64) < 0.5,
+                            "input {data}, row {row}, column {col}"
+                        );
+                    }
+                }
+
+                module.glwe_encrypt_sk(
+                    &mut ct_glwe,
+                    &pt_glwe,
+                    &sk_glwe_prepared,
+                    &mut source_xe,
+                    &mut source_xa,
+                    &mut scratch.borrow(),
+                );
+                module.ggsw_prepare(&mut res_prepared, &res, &mut scratch.borrow());
+                module.glwe_external_product_assign(&mut ct_glwe, &res_prepared.to_backend_ref(), &mut scratch.borrow());
+                let mut pt_res: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&ggsw_infos);
+                glwe_decrypt_checked(module, &ct_glwe, &mut pt_res, &sk_glwe_prepared, &mut scratch.borrow());
+
+                let mut expected = vec![0i64; module.n()];
+                expected[index] = pt_glwe.data().at(0, 0)[0] * coefficient;
+                assert_eq!(pt_res.data().at(0, 0), expected, "input {data}");
+            }
+        }
+    };
+}
+
+preset_test!(
+    test_circuit_bootstrapping_to_exponent,
+    INSECURE_EXPONENT,
+    "Checks exponent 1 with a standard LUT and every exponent with an extended LUT."
+);
+preset_test!(
+    test_circuit_bootstrapping_to_constant,
+    INSECURE_CONSTANT,
+    "Checks both encrypted bits as constant GGSW selectors."
+);
 
 /// Each refusal of the key encryption, on its full query poisoned and once one byte short, before any scratch write
 /// or draw: an LWE secret of another dimension than the blind rotation key, a GLWE secret of another degree than the
@@ -514,7 +309,7 @@ pub fn test_circuit_bootstrapping_to_constant<
 /// with another Galois element than its entry's is refused by `read_from` before reading the key and by `write_to`
 /// before any write.
 pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
-    BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + poulpy_hal::oep::HalModuleImpl,
+    BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HalModuleImpl,
     BRA: BlindRotationAlgo,
 >(
     module: &Module<BE>,
@@ -664,4 +459,69 @@ pub fn test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape<
     let mut out = Vec::new();
     assert_eq!(key.write_to(&mut out).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
     assert!(out.is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use poulpy_core::{
+        CoreError, Distribution,
+        layouts::GGLWEInfos,
+        security::{RlweParams, SecretDescription, SecurityTable, ValidateSecurity},
+    };
+
+    #[test]
+    fn test_circuit_bootstrapping_presets() {
+        let n = 256;
+        let secret = SecretDescription::new(n, Distribution::TernaryProb(TestPreset::GLWE_TERNARY_PROB));
+        for (preset, domain, input_k, extension) in [
+            (TestPreset::INSECURE_CONSTANT, 1, 13, 1),
+            (TestPreset::INSECURE_EXPONENT, 4, 22, 2),
+        ] {
+            let (input, output, keys) = preset.layouts(n);
+            assert_eq!(preset.log_domain, domain);
+            assert_eq!(preset.extension_factor, extension);
+            assert_eq!((input.n, input.k), (Degree(77), TorusPrecision(input_k)));
+            assert_eq!(input.n.as_usize() % TestPreset::BLOCK_SIZE, 0);
+            assert_eq!(keys.brk_layout.n_lwe, input.n);
+            assert_eq!(keys.atk_layout.gglwe_layout().max_input_k(), TorusPrecision(44));
+            assert_eq!(output.k(), TorusPrecision(68));
+            assert!(keys.tsk_layout.gglwe_layout().max_input_k() >= output.k());
+
+            let moduli = keys.moduli(&secret);
+            assert_eq!(keys.brk_layout.moduli(&secret), moduli[..1]);
+            assert!(moduli.iter().all(|m| m.secret == secret && m.n == n));
+            assert_eq!(moduli.iter().map(|m| m.log_q).collect::<Vec<_>>(), [73, 63, 92]);
+            assert!(matches!(
+                keys.validate_security_128(secret),
+                Err(CoreError::SecurityUnsupported { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn test_circuit_bootstrapping_key_moduli() {
+        let n = 1 << 12;
+        let (_, _, keys) = TestPreset::INSECURE_CONSTANT.layouts(n);
+        let secret = SecretDescription::new(n, Distribution::TernaryFixed(1024));
+        let limit = RlweParams.max_log_q(128, secret).unwrap();
+        keys.validate_security_128(secret).unwrap();
+        for (i, label) in ["blind rotation key", "automorphism key", "tensor key"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut oversized = keys;
+            let excess = (limit + 1 - keys.moduli(&secret)[i].log_q) as u32;
+            let guard = match i {
+                0 => &mut oversized.brk_layout.k_aux,
+                1 => &mut oversized.atk_layout.k_aux,
+                _ => &mut oversized.tsk_layout.k_aux,
+            };
+            *guard = *guard + excess;
+            assert!(matches!(
+                oversized.validate_security_128(secret),
+                Err(CoreError::SecurityBoundExceeded { what, log_q, .. }) if what == label && log_q == limit + 1
+            ));
+        }
+    }
 }

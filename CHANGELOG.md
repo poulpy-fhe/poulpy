@@ -227,6 +227,7 @@
 - **Breaking, behaviour:** BDD execution requires the active outputs to have the same GLWE layout and allocated limb capacity. Use a common output precision and capacity, then narrow individual results after evaluation.
 - `glwe_cmux`, `glwe_cmux_assign` and `glwe_cmux_neg_assign` normalize directly into the destination at its precision, including when the other input is wider.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
+- `BlindRotationKeyLayout` and `CircuitBootstrappingKeyLayout` implement core's `ValidateSecurity` for the key moduli under the GLWE secret. Input LWE ciphertexts require separate validation. The correctness suite checks every message in its constant and exponent test presets.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
 - **Breaking:** `FheUint::from_fhe_uint_prepared_tmp_bytes` requires `M: GLWEBytesOf<BE>`. `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` require `Module<BE>: VecZnxAddAssign<BE>`. Use `FheUintPrepared::decrypt_tmp_bytes` to size the arena for packing and decryption.

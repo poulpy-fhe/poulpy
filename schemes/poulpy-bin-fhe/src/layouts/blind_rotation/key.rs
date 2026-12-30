@@ -6,6 +6,7 @@ use poulpy_core::{
         Base2K, Degree, Dnum, GGSW, GGSWAlloc, GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos,
         LWESecretToBackendRef, ModuleCoreAlloc, Rank, TorusPrecision, key_k, key_size,
     },
+    security::{Modulus, SecretDescription, ValidateSecurity},
 };
 use poulpy_hal::{
     AlignedBuf,
@@ -42,6 +43,16 @@ pub struct BlindRotationKeyLayout {
     pub dnum: Dnum,
     pub k_aux: TorusPrecision,
     pub rank: Rank,
+}
+
+/// All GGSW rows share one modulus under the GLWE secret. The LWE secret is
+/// their encrypted message. This check covers no input LWE ciphertext.
+impl ValidateSecurity for BlindRotationKeyLayout {
+    type Secrets = SecretDescription;
+
+    fn moduli(&self, glwe: &SecretDescription) -> Vec<Modulus> {
+        vec![Modulus::of("blind rotation key", *glwe, self)]
+    }
 }
 
 impl BlindRotationKeyInfos for BlindRotationKeyLayout {
