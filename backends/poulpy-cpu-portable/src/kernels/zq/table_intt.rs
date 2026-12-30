@@ -1,7 +1,7 @@
 use dashu_int::{UBig, fast_div::ConstDivisor};
 
 use super::{
-    ZqDFTExecute,
+    ZqDFTExecute, from_le_words,
     table_ntt::{bit_reversed_powers, check_zq_parameters, montgomery_words, neg_inv_word},
     zq_intt_portable,
 };
@@ -35,7 +35,7 @@ impl<const L: usize> ZqINTTTable<[u64; L]> {
     ///
     /// Outside the domain of [`ZqNew::new`](poulpy_hal::api::ZqNew::new).
     pub fn new(n: usize, q: &[u64; L], psi: &[u64; L]) -> Self {
-        let (q_big, psi_big): (UBig, UBig) = (UBig::from_words(q), UBig::from_words(psi));
+        let (q_big, psi_big): (UBig, UBig) = (from_le_words(q), from_le_words(psi));
         check_zq_parameters(n, &q_big, &psi_big);
         let ring: ConstDivisor = ConstDivisor::new(q_big);
         let psi_inv: UBig = ring.reduce(psi_big).pow(&UBig::from(2 * n - 1)).residue();
