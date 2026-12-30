@@ -4,6 +4,7 @@ use poulpy_hal::api::{ZqAdd, ZqFromIBig, ZqModulusNew, ZqMul, ZqSub, ZqToIBig};
 use super::{
     kernels::{add_mod, mont_mul, sub_mod},
     table_ntt::{montgomery_words, neg_inv_word},
+    words::{from_le_words, le_words},
 };
 
 /// A modulus `q` for the arithmetic of its residues in `[0, q)`, held as `L` little-endian 64-bit words: products by
@@ -18,7 +19,7 @@ pub struct ZqModulus<W> {
 
 impl<const L: usize> ZqModulusNew<[u64; L]> for ZqModulus<[u64; L]> {
     fn new(q: &[u64; L]) -> Self {
-        let q_big: UBig = UBig::from_words(q);
+        let q_big: UBig = from_le_words(q);
         assert!(
             q_big > UBig::ONE && q_big.bit(0),
             "zq modulus: modulus must be odd and greater than one"
@@ -52,17 +53,15 @@ impl<const L: usize> ZqMul<[u64; L]> for ZqModulus<[u64; L]> {
 
 impl<const L: usize> ZqFromIBig<[u64; L]> for ZqModulus<[u64; L]> {
     fn zq_from_ibig(&self, value: &IBig) -> [u64; L] {
-        let q: IBig = IBig::from(UBig::from_words(&self.q));
+        let q: IBig = IBig::from(from_le_words(&self.q));
         let residue: UBig = UBig::try_from(((value % &q) + &q) % &q).expect("a residue is non-negative");
-        let mut words: [u64; L] = [0; L];
-        words[..residue.as_words().len()].copy_from_slice(residue.as_words());
-        words
+        le_words(&residue)
     }
 }
 
 impl<const L: usize> ZqToIBig<[u64; L]> for ZqModulus<[u64; L]> {
     fn zq_to_ibig(&self, a: &[u64; L]) -> IBig {
-        let (a, q): (UBig, UBig) = (UBig::from_words(a), UBig::from_words(&self.q));
+        let (a, q): (UBig, UBig) = (from_le_words(a), from_le_words(&self.q));
         if a > (&q >> 1) {
             IBig::from(a) - IBig::from(q)
         } else {
