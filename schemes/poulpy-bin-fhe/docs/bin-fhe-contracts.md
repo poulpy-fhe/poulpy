@@ -75,7 +75,8 @@ unsigned floor division. Both return all ones for any zero divisor.
 
 These three operations use serial stages. The prepared inputs must match the
 packed output rank and radix and cover its precision, which must be at least
-two bits. Supply the full packing key set. Division also needs the BDD key
+three bits for the half-step in packing. Allow additional precision for the
+noise of the chosen parameters. Supply the full packing key set. Division also needs the BDD key
 for intermediate circuit bootstrapping. Build `FheUintDivisionPlan<T, BE, SIGNED>`
 with the packed and shared selector layouts and the prepared key. Each call
 overwrites the plan's intermediate words. Size scratch with `plan.layout()`

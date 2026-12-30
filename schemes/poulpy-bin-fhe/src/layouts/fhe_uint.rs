@@ -11,7 +11,7 @@ use poulpy_core::{
         Base2K, Degree, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWENarrowedLayout,
         GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut,
         GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LWEToBackendMut, ModuleCoreAlloc, Rank, SetK, Statement, TorusPrecision,
-        prepared::{GGLWEPreparedBackendRef, GGSWPreparedToBackendRef},
+        prepared::{GGLWEPreparedBackendRef, GGSWPreparedToBackendRef, GLWEAutomorphismKeyPreparedBackendRef},
     },
 };
 #[cfg(feature = "capture")]
@@ -578,6 +578,28 @@ where
     module.glwe_trace_tmp_bytes(res_infos, a_infos, &atk)
 }
 
+pub(crate) fn word_pack_tmp_bytes<BE: Backend>(
+    module: &impl GLWEPack<BE>,
+    res_infos: &impl GLWEInfos,
+    keys: &impl GetAutomorphismKey<BE>,
+    extra: impl Fn(&GLWEAutomorphismKeyPreparedBackendRef<'_, BE>) -> usize,
+) -> usize {
+    let mut bytes = 0;
+    for p in module.glwe_pack_galois_elements(res_infos.n()) {
+        let atk = keys
+            .get_automorphism_key(p, res_infos.k())
+            .unwrap_or_else(|e| panic!("packing rotation {p}: {e}"));
+        assert!(
+            atk.rank_in() == res_infos.rank() && atk.rank_out() == res_infos.rank(),
+            "packing key rank differs from the output rank"
+        );
+        bytes = bytes
+            .max(module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk))
+            .max(extra(&atk));
+    }
+    bytes
+}
+
 /// Scratch bytes of tracing `res_infos` in place over `levels`, sized from the key of the first rotation as the trace reads it.
 fn trace_assign_tmp_bytes<M, R, H, BE>(module: &M, levels: Range<usize>, res_infos: &R, keys: &H) -> usize
 where
@@ -917,17 +939,9 @@ impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
             res_infos.base2k() == bit_infos.base2k(),
             "prepared bit radix differs from the output radix"
         );
-        let mut bytes = module.glwe_cmux_tmp_bytes(res_infos, res_infos, bit_infos);
-        for p in module.glwe_pack_galois_elements(res_infos.n()) {
-            let atk = keys
-                .get_automorphism_key(p, res_infos.k())
-                .unwrap_or_else(|e| panic!("packing rotation {p}: {e}"));
-            assert!(
-                atk.rank_in() == res_infos.rank() && atk.rank_out() == res_infos.rank(),
-                "packing key rank differs from the output rank"
-            );
-            bytes = bytes.max(module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk));
-        }
+        let bytes = module
+            .glwe_cmux_tmp_bytes(res_infos, res_infos, bit_infos)
+            .max(word_pack_tmp_bytes(module, res_infos, keys, |_| 0));
         BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
             .checked_mul(T::BITS as usize + 2)
             .and_then(|temps| temps.checked_add(bytes))

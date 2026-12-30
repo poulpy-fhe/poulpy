@@ -16,7 +16,8 @@ use crate::{
 use paste::paste;
 use poulpy_core::{
     GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWENoise, GLWENormalize, GLWEPack, GLWERotate, GLWESub, GLWETrace, GLWEZero,
-    layouts::GLWELayout, test_suite::with_scratch,
+    layouts::{GGSWLayout, GLWELayout},
+    test_suite::with_scratch,
 };
 use poulpy_hal::{
     api::{ModuleNew, VecZnxAddAssign},
@@ -325,14 +326,15 @@ width_test!(u32, i32);
 width_test!(u64, i64);
 width_test!(u128, i128);
 
-/// Products and quotients, including signed overflow, truncation and zero divisors.
-pub fn test_bdd_mul_div<BRA, BE>(ctx: &TestContext<BRA, BE>)
+/// Each case gives the operands, wrapping product, signed quotient and unsigned quotient.
+pub fn test_bdd_mul_div<BRA, BE, T>(ctx: &TestContext<BRA, BE>, cases: &[[T; 5]])
 where
     BRA: BlindRotationAlgo,
+    T: UnsignedInteger + ToBits + FromBits + Debug + Eq,
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
     Module<BE>: ModuleNew<BE>
-        + FheUintPreparedFactory<u8, BE>
-        + FheUintPreparedEncryptSk<u8, BE>
+        + FheUintPreparedFactory<T, BE>
+        + FheUintPreparedEncryptSk<T, BE>
         + GLWEAdd<BE>
         + GLWESub<BE>
         + GLWEPack<BE>
@@ -359,13 +361,30 @@ where
         res.div_tmp_bytes(module, &mismatch, &TEST_GGSW_INFOS, &TEST_GGSW_INFOS, signed.layout(), key)
     });
     let narrow = GLWELayout {
-        k: 1usize.into(),
+        k: 2usize.into(),
         ..TEST_GLWE_INFOS
     };
-    assert_panics_with("staged word needs at least two bits of precision", || {
+    assert_panics_with("staged word needs at least three bits of precision", || {
         res.mul_tmp_bytes(module, &narrow, &TEST_GGSW_INFOS, &TEST_GGSW_INFOS, key)
     });
-    for [x, y] in [[209u8, 7], [128, 255], [201, 0], [0, 0], [255, 253]] {
+    assert_panics_with("staged word needs at least three bits of precision", || {
+        FheUintDivisionPlan::<T, BE, false>::new(module, &narrow, &TEST_GGSW_INFOS, key)
+    });
+    let other_rank = GLWELayout {
+        rank: 1usize.into(),
+        ..TEST_GLWE_INFOS
+    };
+    let selector = GGSWLayout {
+        rank: other_rank.rank,
+        ..TEST_GGSW_INFOS
+    };
+    assert_panics_with("incompatible word extraction key", || {
+        FheUintDivisionPlan::<T, BE, true>::new(module, &other_rank, &selector, key)
+    });
+    assert_panics_with("packing key rank differs from the output rank", || {
+        res.mul_tmp_bytes(module, &other_rank, &selector, &selector, key)
+    });
+    for &[x, y, product, quotient, unsigned_quotient] in cases {
         let [a, b] = operands(ctx, [x, y]);
         macro_rules! check {
             ($op:ident, $expected:expr $(, $plan:ident)?) => {
@@ -379,8 +398,8 @@ where
                 }
             };
         }
-        check!(mul, x.wrapping_mul(y));
-        check!(div, if y == 0 { 255 } else { (x as i8).wrapping_div(y as i8) as u8 }, signed);
-        check!(divu, x.checked_div(y).unwrap_or(255), unsigned);
+        check!(mul, product);
+        check!(div, quotient, signed);
+        check!(divu, unsigned_quotient, unsigned);
     }
 }

@@ -4,7 +4,8 @@ use crate::{
     circuits::division::Division,
     encoding::UnsignedInteger,
     layouts::{
-        BDDKeyPrepared, CircuitBootstrappingPlan, FheUint, FheUintPrepared, FheUintPreparedFactory, validation::check_staged_word,
+        BDDKeyPrepared, CircuitBootstrappingPlan, FheUint, FheUintPrepared, FheUintPreparedFactory,
+        validation::{check_extraction_key, check_staged_word},
     },
 };
 use poulpy_core::layouts::{GGSWInfos, GGSWLayout, GLWEInfos, GLWELayout};
@@ -18,6 +19,7 @@ pub struct FheUintDivisionPlanLayout<T: UnsignedInteger, const SIGNED: bool> {
     pub(crate) packed: GLWELayout,
     pub(crate) selector: GGSWLayout,
     pub(crate) registers: usize,
+    pub(crate) batch_sizes: u128,
     pub(crate) block_size: usize,
 }
 
@@ -46,6 +48,7 @@ impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>, const SIGNED: bool> FheUint
     {
         assert!(matches!(T::BITS, 8 | 16 | 32 | 64 | 128), "unsupported division width");
         check_staged_word::<T>(module.n(), packed, selector);
+        check_extraction_key(packed, key);
         let bootstrap = key.parts().0.prepare_to_constant(module, 1, 1, selector);
         let packed = FheUint::<_, T, i64>::alloc_from_infos(module, packed);
         packed.prepare_bit_end(0, T::BITS as usize, bootstrap.key_layout().brk_layout.n_lwe);
@@ -77,6 +80,7 @@ impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>, const SIGNED: bool> FheUint
             packed: self.packed.glwe_layout(),
             selector: self.bootstrap.layout().output_layout,
             registers: self.circuit.registers,
+            batch_sizes: self.circuit.batch_sizes,
             block_size: self.bootstrap.block_size(),
         }
     }

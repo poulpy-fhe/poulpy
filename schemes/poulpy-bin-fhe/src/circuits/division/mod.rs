@@ -29,6 +29,7 @@ pub(crate) struct Division {
     pub(crate) output: Box<[usize]>,
     pub(crate) words: usize,
     pub(crate) registers: usize,
+    pub(crate) batch_sizes: u128,
 }
 
 #[derive(Default)]
@@ -135,8 +136,16 @@ impl Division {
         let mut digits = vec![3; width.div_ceil(3)];
         digits[0] = (width - 1) % 3 + 1;
         let bits = radix::evaluate(&builder, &a, &b, signed, &digits);
+        let steps = builder.steps.into_inner();
+        let mut batch_sizes = 0;
+        for step in &steps {
+            if let Step::Prepare { bits, .. } = step {
+                batch_sizes |= 1u128 << (bits.len() - 1);
+            }
+        }
         Self {
-            steps: builder.steps.into_inner(),
+            steps,
+            batch_sizes,
             output: indices(&bits),
             words: builder.words.borrow().count - 2,
             registers: builder.registers.borrow().count,

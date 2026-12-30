@@ -61,7 +61,8 @@ pub(crate) fn check_word_select<T: UnsignedInteger>(
 
 pub(crate) fn check_staged_word<T: UnsignedInteger>(n: usize, res: &impl GLWEInfos, selector: &impl GGSWInfos) {
     check_word_select::<T>(n, res, selector, res, res);
-    assert!(res.k().as_usize() >= 2, "staged word needs at least two bits of precision");
+    // Packing halves each quarter-torus bit before applying an automorphism.
+    assert!(res.k().as_usize() >= 3, "staged word needs at least three bits of precision");
 }
 
 pub(crate) fn check_mask_precision(infos: &impl LWEInfos) {

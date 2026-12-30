@@ -6,7 +6,7 @@ use crate::{
     encoding::UnsignedInteger,
     layouts::{
         BDDKeyPrepared, CircuitBootstrappingKeyInfos, FheUint, FheUintDivisionPlan, FheUintDivisionPlanLayout, FheUintPrepared,
-        GetGGSWBit,
+        GetGGSWBit, validation::check_extraction_key,
     },
 };
 use poulpy_core::{layouts::*, *};
@@ -45,9 +45,22 @@ macro_rules! quotient {
                         && plan.block_size == key.parts().0.block_size(),
                     "division plan layout mismatch"
                 );
-                staged_tmp_bytes::<T, BE>(module, plan.registers + 1, res, a, b, key, |_| {
-                    module.fhe_uint_prepare_custom_multi_thread_tmp_bytes(1, T::BITS as usize, plan.block_size, a, res, key)
-                })
+                check_extraction_key(res, key);
+                let mut prepare = 0;
+                let mut sizes = plan.batch_sizes;
+                while sizes != 0 {
+                    let count = sizes.trailing_zeros() as usize + 1;
+                    prepare = prepare.max(module.fhe_uint_prepare_custom_multi_thread_tmp_bytes(
+                        1,
+                        count,
+                        plan.block_size,
+                        a,
+                        res,
+                        key,
+                    ));
+                    sizes &= sizes - 1;
+                }
+                staged_tmp_bytes::<T, BE>(module, plan.registers + 1, res, a, b, key, |_| prepare)
             }
 
             /// Writes a canonical quotient without a noise estimate. Only the result and plan workspace change.

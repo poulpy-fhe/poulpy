@@ -290,7 +290,7 @@ fn staged<BE: ParityBackend>(
     a: &FheUintPrepared<BE::OwnedBuf, u8, BE>,
     b: &FheUintPrepared<BE::OwnedBuf, u8, BE>,
     key: &BDDKeyPrepared<BE::OwnedBuf, CGGI, BE>,
-) -> [GlweSnapshot; 3]
+) -> [GlweSnapshot; 5]
 where
     Module<BE>: GLWEAdd<BE>
         + GLWESub<BE>
@@ -310,7 +310,7 @@ where
         n: a.n(),
         rank: a.rank(),
         base2k: a.base2k(),
-        k: 30usize.into(),
+        k: if a.rank().as_usize() == 1 { 30usize } else { 27 }.into(),
     };
     let mut res = FheUint {
         bits: fixture_glwe(module, &layout, 83),
@@ -321,14 +321,18 @@ where
     with_scratch::<BE, _>(bytes, |s| res.mul(module, a, b, key, s));
     let product = snapshot_glwe::<BE, _>(&res);
     let mut signed = FheUintDivisionPlan::new(module, &layout, a, key);
-    let bytes = res.div_tmp_bytes(module, &layout, a, b, signed.layout(), key);
-    with_scratch::<BE, _>(bytes, |s| res.div(module, a, b, &mut signed, key, s));
+    let signed_bytes = res.div_tmp_bytes(module, &layout, a, b, signed.layout(), key);
+    with_scratch::<BE, _>(signed_bytes, |s| res.div(module, a, b, &mut signed, key, s));
     let quotient = snapshot_glwe::<BE, _>(&res);
     let mut unsigned = FheUintDivisionPlan::new(module, &layout, a, key);
     let bytes = res.divu_tmp_bytes(module, &layout, a, b, unsigned.layout(), key);
     with_scratch::<BE, _>(bytes, |s| res.divu(module, a, b, &mut unsigned, key, s));
+    let unsigned_quotient = snapshot_glwe::<BE, _>(&res);
+    with_scratch::<BE, _>(signed_bytes, |s| res.div(module, b, a, &mut signed, key, s));
+    let reversed = snapshot_glwe::<BE, _>(&res);
+    with_scratch::<BE, _>(bytes, |s| res.divu(module, b, a, &mut unsigned, key, s));
     assert!(before == [a, b].map(|w| snapshot_prepared_bits(&w.bits)));
-    let outputs = [product, quotient, snapshot_glwe::<BE, _>(&res)];
+    let outputs = [product, quotient, unsigned_quotient, reversed, snapshot_glwe::<BE, _>(&res)];
     assert_untagged("staged arithmetic", &outputs);
     outputs
 }
