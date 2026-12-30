@@ -2,14 +2,14 @@ use crate::{
     api::CircuitBootstrappingExecute,
     bootstrapping::BlindRotationAlgo,
     encoding::{ToBits, UnsignedInteger},
-    layouts::{BDDKeyPrepared, BlindRotationKeyInfos, FheUint},
+    layouts::{BDDKeyInfos, BDDKeyPrepared, BlindRotationKeyInfos, CircuitBootstrappingKeyInfos, FheUint},
+    reference::bdd::prepare_bit_tmp_bytes,
 };
 use poulpy_core::{
-    GGSWNoise, GLWEKeyswitch, LWEFromGLWE,
-    api::GGSWPreparedFactory,
+    GGSWNoise, GLWEKeyswitch, LWEFromGLWE, ScratchArenaTakeLWE,
     layouts::{
-        Base2K, Degree, Dnum, GGSW, GGSWAlloc, GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWE, LWEAlloc, LWEInfos,
-        ModuleCoreAlloc, Rank, TorusPrecision, prepared::GGLWEPreparedToBackendRef,
+        Base2K, Degree, Dnum, GGSW, GGSWAlloc, GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, ModuleCoreAlloc,
+        Rank, TorusPrecision, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -149,8 +149,19 @@ pub trait FheUintPrepareDebug<
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef> + HostBackend,
 >
 {
-    /// Populates `res` by bootstrapping each bit of `bits` through `key`'s
-    /// circuit-bootstrapping pipeline, storing the output GGSW in standard form.
+    /// Scratch for [`Self::fhe_uint_prepare_debug`], including the extracted LWE.
+    fn fhe_uint_prepare_debug_tmp_bytes(
+        &self,
+        block_size: usize,
+        res_infos: &impl GGSWInfos,
+        bits_infos: &impl GLWEInfos,
+        key_infos: &impl BDDKeyInfos,
+    ) -> usize;
+
+    /// Bootstraps every bit of `bits` into `res` in standard form.
+    ///
+    /// # Panics
+    /// Insufficient scratch leaves every output bit unchanged.
     fn fhe_uint_prepare_debug(
         &self,
         res: &mut FheUintPreparedDebug<BE::OwnedBuf, T, BE::ZnxWord>,
@@ -162,11 +173,21 @@ pub trait FheUintPrepareDebug<
 
 impl<BRA: BlindRotationAlgo, BE: Backend + HostBackend, T: UnsignedInteger> FheUintPrepareDebug<BRA, T, BE> for Module<BE>
 where
-    Self: ModuleN + LWEFromGLWE<BE> + GLWEKeyswitch<BE> + CircuitBootstrappingExecute<BRA, BE> + GGSWPreparedFactory<BE>,
+    Self: ModuleN + LWEFromGLWE<BE> + GLWEKeyswitch<BE> + CircuitBootstrappingExecute<BRA, BE>,
     BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64>,
     BE::OwnedBuf: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
 {
+    fn fhe_uint_prepare_debug_tmp_bytes(
+        &self,
+        block_size: usize,
+        res_infos: &impl GGSWInfos,
+        bits_infos: &impl GLWEInfos,
+        key_infos: &impl BDDKeyInfos,
+    ) -> usize {
+        prepare_bit_tmp_bytes::<BRA, BE>(self, block_size, 1, res_infos, bits_infos, key_infos, 0)
+    }
+
     fn fhe_uint_prepare_debug(
         &self,
         res: &mut FheUintPreparedDebug<BE::OwnedBuf, T, BE::ZnxWord>,
@@ -176,8 +197,17 @@ where
     ) {
         let mut lwe_infos = bits.lwe_layout();
         lwe_infos.n = key.cbt.blind_rotation_key().n_lwe();
-        let mut tmp_lwe: LWE<BE::OwnedBuf, BE::ZnxWord> = self.lwe_alloc_from_infos(&lwe_infos);
-        let mut scratch_1 = scratch.borrow();
+        bits.prepare_bit_end(0, T::BITS as usize, lwe_infos.n);
+        let needed = <Self as FheUintPrepareDebug<BRA, T, BE>>::fhe_uint_prepare_debug_tmp_bytes(
+            self,
+            key.cbt.block_size(),
+            res,
+            bits,
+            key,
+        );
+        assert!(scratch.available() >= needed, "fhe_uint_prepare_debug: insufficient scratch");
+        let plan = key.cbt.prepare_to_constant(self, 1, 1, res);
+        let (mut tmp_lwe, mut scratch_1) = scratch.borrow().take_lwe_scratch(&lwe_infos);
         for (bit, dst) in res.bits.iter_mut().enumerate() {
             let mut scratch_bit = scratch_1.borrow();
             let ks_glwe_ref = key.ks_glwe.as_ref().map(|k| k.to_backend_ref());
@@ -189,7 +219,7 @@ where
                 &key.ks_lwe.to_backend_ref(),
                 &mut scratch_bit,
             );
-            key.cbt.execute_to_constant(self, 1, 1, dst, &tmp_lwe, &mut scratch_bit);
+            plan.execute(self, dst, &tmp_lwe, &key.cbt, &mut scratch_bit);
         }
     }
 }

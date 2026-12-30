@@ -7,7 +7,7 @@ use poulpy_bin_fhe::{
     blind_rotation::{
         BlindRotationKeyInfos, BlindRotationKeyPrepared, CGGI, LookupTable, assert_blind_rotation_execute, mod_switch_from_limbs,
     },
-    circuit_bootstrapping::CircuitBootstrappingKeyInfos,
+    layouts::{CircuitBootstrappingKeyInfos, CircuitBootstrappingPlan},
     oep::{BlindRotationExecuteImpl, FheUintPrepareImpl},
     reference::{bdd::FheUintPrepareReference, blind_rotation::BlindRotationExecuteReference},
 };
@@ -244,6 +244,7 @@ where
         bits: &FheUint<Self::OwnedBuf, T, i64>,
         bit_start: usize,
         bit_count: usize,
+        plan: Option<&CircuitBootstrappingPlan<Self::OwnedBuf>>,
         key: &K,
         scratch: &mut ScratchArena<'_, Self>,
     ) where
@@ -251,9 +252,9 @@ where
     {
         let (cbt, _, _) = key.get_cbt_key();
         if prepared(cbt.block_size(), res, cbt) {
-            prepare_batches(module, threads, res, bits, bit_start, bit_count, key, scratch)
+            prepare_batches(module, threads, res, bits, bit_start, bit_count, plan, key, scratch)
         } else {
-            module.fhe_uint_prepare_custom_multi_thread_reference(threads, res, bits, bit_start, bit_count, key, scratch)
+            module.fhe_uint_prepare_custom_multi_thread_reference(threads, res, bits, bit_start, bit_count, plan, key, scratch)
         }
     }
 }
@@ -361,6 +362,7 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
     bits: &FheUint<GpuBuf<RT>, T, i64>,
     bit_start: usize,
     bit_count: usize,
+    plan: Option<&CircuitBootstrappingPlan<GpuBuf<RT>>>,
     key: &K,
     scratch: &mut ScratchArena<'_, BE<RT>>,
 ) where
@@ -382,6 +384,9 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
         "fhe_uint_prepare: insufficient scratch"
     );
     let ggsw = res.ggsw_layout();
+    if let Some(plan) = plan {
+        plan.assert_fhe_uint_compatible(&ggsw, cbt);
+    }
     let clear = |res: &mut FheUintPrepared<_, T, BE<RT>>| {
         for bit in (0..bit_start).chain(bit_end..T::BITS as usize) {
             module.ggsw_prepared_zero(&mut GGSWPreparedViewMut::from_inner(res.get_bit(bit)));
@@ -391,7 +396,14 @@ fn prepare_batches<RT: GpuRuntime, K, T: UnsignedInteger>(
         clear(res);
         return;
     }
-    let plan = module.circuit_bootstrapping_prepare_to_constant(1, 1, &ggsw, cbt);
+    let prepared;
+    let plan = match plan {
+        Some(plan) => plan,
+        None => {
+            prepared = module.circuit_bootstrapping_prepare_to_constant(1, 1, &ggsw, cbt);
+            &prepared
+        }
+    };
     let lut = plan.lut();
     let mut lwe_infos = bits.lwe_layout();
     lwe_infos.n = brk.n_lwe();

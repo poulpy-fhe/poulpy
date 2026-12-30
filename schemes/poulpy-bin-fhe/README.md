@@ -20,7 +20,10 @@ from [`layouts`](src/layouts/mod.rs). [`bootstrapping`](src/bootstrapping/mod.rs
   select a circuit for each `u32` operation.
 
 Use the selected module's scratch query for the actual inputs and output.
-Two-word integer operations expose matching serial and parallel scratch queries.
+Integer operations expose matching serial and parallel scratch queries, including identity.
+For repeated preparation, build one constant-output plan with
+`key.parts().0.prepare_to_constant(&module, 1, 1, &output_layout)` and pass it to
+`FheUintPrepared::prepare_with_plan` for each word.
 The API module documentation includes generic examples; key convenience methods
 remain available, and traits that moved to `api` keep their domain-module paths.
 

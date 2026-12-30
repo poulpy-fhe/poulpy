@@ -1,6 +1,5 @@
 use poulpy_core::{
     DEFAULT_SIGMA_XE, GGSWNoise, GLWEDecrypt, GLWEEncryptSk, GLWENoise,
-    api::GLWESecretPreparedFactory,
     layouts::{GGSWInfos, GGSWLayout, GLWEInfos, GLWELayout, LWEInfos, prepared::GLWESecretPrepared},
 };
 use poulpy_hal::AlignedBuf;
@@ -12,29 +11,18 @@ use poulpy_hal::{
 use rand::Rng;
 
 use crate::{
-    api::{BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, FheUintPrepare, FheUintPreparedEncryptSk},
     bootstrapping::BlindRotationAlgo,
-    layouts::{BDDKeyPrepared, FheUint, FheUintPrepareDebug, FheUintPreparedDebug, FheUintPreparedFactory},
+    layouts::{BDDKeyPrepared, CircuitBootstrappingKeyInfos, FheUint, FheUintPrepareDebug, FheUintPreparedDebug},
     test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext},
+    test_suite::parity::snapshot_ggsw,
 };
-use poulpy_core::test_suite::with_scratch;
+use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 
 pub fn test_bdd_prepare<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf = AlignedBuf, ZnxWord = i64> + HostBackend>(
     test_context: &TestContext<BRA, BE>,
 ) where
-    Module<BE>: ModuleNew<BE>
-        + GLWESecretPreparedFactory<BE>
-        + GLWEDecrypt<BE>
-        + GLWENoise<BE>
-        + FheUintPreparedFactory<u32, BE>
-        + FheUintPreparedEncryptSk<u32, BE>
-        + FheUintPrepareDebug<BRA, u32, BE>
-        + BDDKeyEncryptSk<BRA, BE>
-        + BDDKeyPreparedFactory<BRA, BE>
-        + GGSWNoise<BE>
-        + FheUintPrepare<BRA, BE>
-        + BDDCircuitExecute2WTo1W<BE>
-        + GLWEEncryptSk<BE>,
+    Module<BE>:
+        ModuleNew<BE> + GLWEDecrypt<BE> + GLWENoise<BE> + FheUintPrepareDebug<BRA, u32, BE> + GGSWNoise<BE> + GLWEEncryptSk<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
     for<'a> BE::BufRef<'a>: HostDataRef,
     for<'a> BE::BufMut<'a>: HostDataMut,
@@ -99,12 +87,21 @@ pub fn test_bdd_prepare<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf = AlignedBu
     let mut c_enc_prep_debug: FheUintPreparedDebug<BE::OwnedBuf, u32, BE::ZnxWord> =
         FheUintPreparedDebug::<AlignedBuf, u32, i64>::alloc_from_infos(module, &ggsw_infos);
 
-    let prepare_bytes = module.fhe_uint_prepare_tmp_bytes(7, 1, &c_enc_prep_debug, &c_enc, bdd_key_prepared);
+    let prepare_bytes =
+        module.fhe_uint_prepare_debug_tmp_bytes(bdd_key_prepared.cbt.block_size(), &ggsw_infos, &glwe_infos, bdd_key_prepared);
 
     // GGSW(value)
     with_scratch::<BE, _>(prepare_bytes, |s| {
         c_enc_prep_debug.prepare(module, &c_enc, bdd_key_prepared, s)
     });
+
+    let snapshot =
+        |word: &FheUintPreparedDebug<AlignedBuf, u32, i64>| word.bits.iter().map(snapshot_ggsw::<BE, _>).collect::<Vec<_>>();
+    let before = snapshot(&c_enc_prep_debug);
+    assert_refuses_before_scratch::<BE>(prepare_bytes - 1, "fhe_uint_prepare_debug: insufficient scratch", |s| {
+        c_enc_prep_debug.prepare(module, &c_enc, bdd_key_prepared, s)
+    });
+    assert!(before == snapshot(&c_enc_prep_debug));
 
     let max_noise = |col_i: usize| {
         // Noise floor sits at the semantic precision `k()` (gadget + guard), not at the

@@ -4,7 +4,7 @@ use crate::{
     encoding::UnsignedInteger,
     layouts::{FheUint, FheUintPrepared},
 };
-use poulpy_core::layouts::{GLWEToBackendMut, GetAutomorphismKey};
+use poulpy_core::layouts::{GGSWInfos, GLWEInfos, GLWEToBackendMut, GetAutomorphismKey};
 use poulpy_hal::layouts::{Backend, ScratchArena};
 
 macro_rules! define_bdd_1w_to_1w_trait {
@@ -39,6 +39,22 @@ macro_rules! define_bdd_1w_to_1w_trait {
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>,
                     Self: GLWEToBackendMut<BE>;
+
+                /// Scratch for [`Self::identity`], including repacking.
+                fn [<$method_name _tmp_bytes>]<M, R, A, H>(&self, module: &M, res_infos: &R, a_infos: &A, key: &H) -> usize
+                where
+                    M: BDDCircuitExecute1WTo1W<BE>,
+                    R: GLWEInfos,
+                    A: GGSWInfos,
+                    H: GetAutomorphismKey<BE>;
+
+                /// Scratch for [`Self::identity_multi_thread`], including repacking.
+                fn [<$method_name _multi_thread_tmp_bytes>]<M, R, A, H>(&self, module: &M, threads: usize, res_infos: &R, a_infos: &A, key: &H) -> usize
+                where
+                    M: BDDCircuitExecute1WTo1W<BE>,
+                    R: GLWEInfos,
+                    A: GGSWInfos,
+                    H: GetAutomorphismKey<BE>;
             }
         }
     };
@@ -76,6 +92,30 @@ macro_rules! impl_bdd_1w_to_1w_trait {
                     BE: Backend<ZnxWord = i64>,
                 {
                     module.bdd_circuit_execute_1w_to_1w_multi_thread(threads, self, a, &$output_circuits, key, scratch)
+                }
+
+                fn [<$method_name _tmp_bytes>]<M, R, A, H>(&self, module: &M, res_infos: &R, a_infos: &A, key: &H) -> usize
+                where
+                    M: BDDCircuitExecute1WTo1W<BE>,
+                    R: GLWEInfos,
+                    A: GGSWInfos,
+                    H: GetAutomorphismKey<BE>,
+                {
+                    module.bdd_circuit_execute_1w_to_1w_tmp_bytes::<_, $ty, _, _, _>(
+                        res_infos, a_infos, &$output_circuits, key,
+                    )
+                }
+
+                fn [<$method_name _multi_thread_tmp_bytes>]<M, R, A, H>(&self, module: &M, threads: usize, res_infos: &R, a_infos: &A, key: &H) -> usize
+                where
+                    M: BDDCircuitExecute1WTo1W<BE>,
+                    R: GLWEInfos,
+                    A: GGSWInfos,
+                    H: GetAutomorphismKey<BE>,
+                {
+                    module.bdd_circuit_execute_1w_to_1w_multi_thread_tmp_bytes::<_, $ty, _, _, _>(
+                        threads, res_infos, a_infos, &$output_circuits, key,
+                    )
                 }
             }
         }

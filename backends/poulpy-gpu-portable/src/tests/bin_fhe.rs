@@ -141,9 +141,9 @@ fn prepared_bits<T: UnsignedInteger>(
     let (module, input, key, mut scratch) = (&prep.module, &prep.input, &prep.key, prep.scratch(reference));
     let scratch = &mut scratch.borrow();
     if reference {
-        module.fhe_uint_prepare_custom_multi_thread_reference(threads, &mut res, input, start, count, key, scratch);
+        module.fhe_uint_prepare_custom_multi_thread_reference(threads, &mut res, input, start, count, None, key, scratch);
     } else {
-        module.fhe_uint_prepare_custom_multi_thread(threads, &mut res, input, start, count, key, scratch);
+        module.fhe_uint_prepare_custom_multi_thread(threads, &mut res, input, start, count, None, key, scratch);
     }
     (0..T::BITS as usize)
         .map(|bit| Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data()))
@@ -216,7 +216,7 @@ fn fhe_uint_prepare_refuses_incomplete_key_before_clearing_bits() {
         .blind_rotation_key_mut()
         .set_monomials(Some(Vec::new()));
     assert_refuses_before_scratch::<Gpu>(scratch.borrow().available(), "incomplete monomial table", |s| {
-        module.fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 1, 1, &byte.key, s);
+        module.fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 1, 1, None, &byte.key, s);
     });
     assert!(snapshot(&res) == before);
 }

@@ -7,7 +7,7 @@ use poulpy_bin_fhe::{
         FheUintAdd, FheUintPrepare, FheUintPrepared, FheUintXor, GLWEBlindSelection,
     },
     blind_rotation::{BlindRotationAlgo, BlindRotationKeyLayout, BlindRotationKeyPreparedFactory, CGGI},
-    circuit_bootstrapping::{CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPreparedFactory},
+    circuit_bootstrapping::{CircuitBootstrappingExecute, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPreparedFactory},
 };
 use poulpy_core::{
     GLWEDecrypt, GLWEEncryptSk,
@@ -57,6 +57,7 @@ where
         + GLWEEncryptSk<BE>
         + BDDKeyEncryptSk<BRA, BE>
         + BDDKeyPreparedFactory<BRA, BE>
+        + CircuitBootstrappingExecute<BRA, BE>
         + CircuitBootstrappingKeyPreparedFactory<BRA, BE>
         + BlindRotationKeyPreparedFactory<BRA, BE>
         + GGLWEToGGSWKeyPreparedFactory<BE>
@@ -217,15 +218,16 @@ where
     // The BDD key must be prepared once before any operation is performed
     let mut bdd_key_prepared: BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = BDDKeyPrepared::alloc_from_infos(&module, &bdd_layout);
     bdd_key_prepared.prepare(&module, &bdd_key, &mut scratch.borrow());
+    let plan = bdd_key_prepared.parts().0.prepare_to_constant(&module, 1, 1, &ggsw_layout);
 
     // Input Preparation
     // Before each operation, the inputs to that operation must be prepared
     // Preparation extracts each bit of the integer into a seperate GLWE ciphertext and bootstraps it into a GGSW ciphertext
     let mut a_enc_prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> = FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
-    a_enc_prepared.prepare(&module, &a_enc, &bdd_key_prepared, &mut scratch.borrow());
+    a_enc_prepared.prepare_with_plan(&module, &a_enc, &plan, &bdd_key_prepared, &mut scratch.borrow());
 
     let mut b_enc_prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> = FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
-    b_enc_prepared.prepare(&module, &b_enc, &bdd_key_prepared, &mut scratch.borrow());
+    b_enc_prepared.prepare_with_plan(&module, &b_enc, &plan, &bdd_key_prepared, &mut scratch.borrow());
 
     // Allocating the intermediate ciphertext c_enc
     let mut c_enc: FheUint<AlignedBuf, u32, i64> = FheUint::alloc_from_infos(&module, &glwe_layout);
@@ -241,7 +243,7 @@ where
 
     // Preparing the intermediate result ciphertext, c_enc, for the next operation
     let mut c_enc_prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> = FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
-    c_enc_prepared.prepare(&module, &c_enc, &bdd_key_prepared, &mut scratch.borrow());
+    c_enc_prepared.prepare_with_plan(&module, &c_enc, &plan, &bdd_key_prepared, &mut scratch.borrow());
 
     // Creating the output ciphertext d_enc
     let mut selected_enc: FheUint<AlignedBuf, u32, i64> = FheUint::alloc_from_infos(&module, &glwe_layout);
@@ -316,7 +318,7 @@ where
     );
     let mut input_selector_enc_prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> =
         FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
-    input_selector_enc_prepared.prepare(&module, &input_selector_enc, &bdd_key_prepared, &mut scratch.borrow());
+    input_selector_enc_prepared.prepare_with_plan(&module, &input_selector_enc, &plan, &bdd_key_prepared, &mut scratch.borrow());
 
     module.glwe_blind_selection(
         0,

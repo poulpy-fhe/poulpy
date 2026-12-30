@@ -414,6 +414,7 @@ fn runner_fhe_uint_prepare<B: ParityBackend + 'static, M: Measurement, const REF
                         &prep.input,
                         0,
                         32,
+                        None,
                         &prep.key,
                         &mut scratch.borrow(),
                     );

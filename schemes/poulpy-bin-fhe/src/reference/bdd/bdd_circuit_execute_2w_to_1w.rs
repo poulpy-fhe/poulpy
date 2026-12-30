@@ -1,9 +1,9 @@
-use super::word_tmp_bytes;
+use super::{execute_word, word_tmp_bytes};
 use crate::{
     api::BDDCircuitExecute,
     circuits::{BitSize, GetBitCircuitInfo},
     encoding::UnsignedInteger,
-    layouts::{FheUint, FheUintPrepared, GetGGSWBit, max_selector_tmp_bytes},
+    layouts::{FheUint, FheUintPrepared, GetGGSWBit},
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
@@ -47,11 +47,14 @@ where
     H: GetAutomorphismKey<BE>,
     Module<BE>: Sized + GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
 {
-    let layouts = [a_infos.ggsw_layout(), b_infos.ggsw_layout()];
-    let worker_bytes = max_selector_tmp_bytes(layouts, |layout| {
-        module.bdd_circuit_execute_circuit_tmp_bytes(res_infos, layout, circuit)
-    });
-    word_tmp_bytes::<BE, T>(module, threads, res_infos, circuit.output_size(), worker_bytes, key)
+    word_tmp_bytes::<BE, T>(
+        module,
+        threads,
+        res_infos,
+        &[a_infos.ggsw_layout(), b_infos.ggsw_layout()],
+        circuit,
+        key,
+    )
 }
 #[allow(clippy::too_many_arguments)]
 /// [`crate::api::BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread`] as selected by
@@ -79,13 +82,7 @@ pub fn bdd_circuit_execute_2w_to_1w_multi_thread_reference<BE, C, H, T>(
         scratch.available() >= bytes,
         "bdd_circuit_execute_2w_to_1w: insufficient scratch"
     );
-    let (mut out_bits, mut scratch_1) = scratch.borrow().take_glwe_slice_scratch(T::BITS as usize, out);
-
-    let helper = FheUintHelper { data: [a, b] };
-    module.bdd_circuit_execute_multi_thread(threads, &mut out_bits, &helper, circuit, &mut scratch_1);
-
-    // Repacks the bits
-    out.pack(module, out_bits, key, &mut scratch_1);
+    execute_word(module, threads, out, &FheUintHelper { data: [a, b] }, circuit, key, scratch);
 }
 
 /// Reference bodies of the required [`BDDCircuitExecute2WTo1WImpl`](crate::oep::BDDCircuitExecute2WTo1WImpl) methods,

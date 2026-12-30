@@ -229,7 +229,7 @@ bin_family! {
         const _: () = {
             use ::poulpy_hal::layouts::*;
             use ::poulpy_core::layouts::*;
-            use $crate::layouts::{BDDKeyHelper, BDDKeyInfos, FheUint, FheUintPrepared};
+            use $crate::layouts::{BDDKeyHelper, BDDKeyInfos, CircuitBootstrappingPlan, FheUint, FheUintPrepared};
             use $crate::encoding::UnsignedInteger;
             unsafe impl $(<$($bounds)+>)? $crate::oep::FheUintPrepareImpl<$algo> for $be
             where
@@ -266,13 +266,14 @@ bin_family! {
                     bits: &FheUint<Self::OwnedBuf, T, Self::ZnxWord>,
                     bit_start: usize,
                     bit_count: usize,
+                    plan: Option<&CircuitBootstrappingPlan<Self::OwnedBuf>>,
                     key: &K,
                     scratch: &mut ScratchArena<'_, $be>,
                 ) where
                     K: BDDKeyHelper<Self::OwnedBuf, $algo, $be> + BDDKeyInfos,
                 {
                     <::poulpy_hal::layouts::Module<$be> as $crate::reference::bdd::FheUintPrepareReference<$algo, $be>>::fhe_uint_prepare_custom_multi_thread_reference(
-                        module, threads, res, bits, bit_start, bit_count, key, scratch,
+                        module, threads, res, bits, bit_start, bit_count, plan, key, scratch,
                     )
                 }
             }
