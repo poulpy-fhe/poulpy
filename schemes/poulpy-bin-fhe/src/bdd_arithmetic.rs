@@ -48,7 +48,8 @@
 //! ## Scratch-Space Allocation
 //!
 //! All evaluation and preparation routines accept a mutable `ScratchArena<'_, BE>`.
-//! Size it using the corresponding `*_tmp_bytes` query.
+//! Use [`ScratchArenaTakeFheUint`] for temporary packed words.
+//! Size the arena using the corresponding `*_tmp_bytes` query.
 pub use crate::api::{
     BDDCircuitExecute, BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, FheUintAdd,
     FheUintAnd, FheUintIdentity, FheUintOr, FheUintPrepare, FheUintPreparedEncryptSk, FheUintSll, FheUintSlt, FheUintSltu,
@@ -59,5 +60,5 @@ pub use crate::circuits::{BitCircuit, BitCircuitFamily, BitCircuitInfo, BitSize,
 pub use crate::encoding::{FromBits, ToBits, UnsignedInteger, encode_word_host};
 pub use crate::layouts::{
     BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, FheUint, FheUintPrepareDebug, FheUintPrepared,
-    FheUintPreparedDebug, FheUintPreparedFactory, GLWEBlindRetriever, GetGGSWBit, GetGGSWBitMut,
+    FheUintPreparedDebug, FheUintPreparedFactory, GLWEBlindRetriever, GetGGSWBit, GetGGSWBitMut, ScratchArenaTakeFheUint,
 };
