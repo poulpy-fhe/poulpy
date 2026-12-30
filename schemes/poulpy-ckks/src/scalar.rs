@@ -309,6 +309,22 @@ macro_rules! fwd_unary {
 /// [`routed_unary`] / [`routed_binary`], so adding a third backing is local to
 /// this module.
 pub(crate) mod backing {
+    // LLVM cannot lower the binary128 min/max intrinsics on wasm32.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) use libm::{fmaxf128 as max, fminf128 as min};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(super) fn max(x: f128, y: f128) -> f128 {
+        x.max(y)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(super) fn min(x: f128, y: f128) -> f128 {
+        x.min(y)
+    }
+
     #[cfg(all(feature = "libquadmath", target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
     pub(super) use quadmath::*;
 
@@ -893,17 +909,7 @@ impl Float for Quad {
         Quad(self.0.powi(n))
     }
 
-    routed_binary!(powf, log);
-
-    #[inline]
-    fn max(self, other: Quad) -> Quad {
-        Quad(self.0.max(other.0))
-    }
-
-    #[inline]
-    fn min(self, other: Quad) -> Quad {
-        Quad(self.0.min(other.0))
-    }
+    routed_binary!(powf, log, max, min);
 
     /// Positive difference; `f128` has no `abs_sub`, so implemented directly.
     #[inline]
