@@ -1947,7 +1947,7 @@ fn assert_largest_radix<B: Backend + MaxBase2k, Rg: Ring>(
 ///   the operand's encoded maps groups;
 /// - the product by a diagonal ciphertext of diagonals `0..8` at giant step 4: `2 g min(L, P)`;
 ///
-/// and, for a sum so long that no FFT64 radix holds it at a failure target of 2^60 bits, 0. Under the masked paths, a left
+/// and a long sum that exhausts every FFT64 radix on 64-bit targets. Under the masked paths, a left
 /// product's query panics on a context without the column halves of psi^k, with a static message.
 pub fn test_blas_max_base2k<B, F, Rg: Ring>(params: CKKSTestParams, module: &Module<B>)
 where
@@ -2004,9 +2004,12 @@ where
             blas_matmul_max_base2k::<B, Rg>(&a, &b, &ctx, bits)
         });
     }
-    // 2^40 inner blocks at a failure target of 2^60 bits: no radix holds the sum.
-    let (a, b) = (layout(77, 0, 2, 1 << 40), layout(77, 0, 1 << 40, 2));
-    assert_largest_radix::<B, Rg>("long sum", n, [1 << 60], matmul_hand(1 << 40, 77, 77, 2 * p, p), |bits| {
+    #[cfg(target_pointer_width = "64")]
+    let (inner, target) = (1usize << 40, 1usize << 60);
+    #[cfg(target_pointer_width = "32")]
+    let (inner, target) = (1usize << 20, 1usize << 30);
+    let (a, b) = (layout(77, 0, 2, inner), layout(77, 0, inner, 2));
+    assert_largest_radix::<B, Rg>("long sum", n, [target], matmul_hand(inner, 77, 77, 2 * p, p), |bits| {
         blas_matmul_max_base2k::<B, Rg>(&a, &b, &ctx, bits)
     });
 

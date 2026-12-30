@@ -26,7 +26,7 @@ poulpy-core = {workspace = true}
 poulpy-gbfv = {workspace = true}
 anyhow = {workspace = true}
 dashu-int = {workspace = true}
-rand = {workspace = true}
+rand = {workspace = true, features = ["thread_rng"]}
 poulpy-cpu-portable = {workspace = true, features = ["enable-gbfv"]}
 poulpy-cpu-rayon = {workspace = true, optional = true, features = ["enable-gbfv"]}
 poulpy-cpu-arm = {workspace = true, optional = true, features = ["enable-gbfv"]}

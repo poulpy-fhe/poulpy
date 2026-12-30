@@ -226,7 +226,7 @@ pub fn test_gbfv_encode_decode_slots_host_rejects_invalid_shapes<BE: GBFVEncodin
     // A degree far above the encoder is refused, not sized: its query would overflow.
     let mut res: GBFVPlaintextOwned<BE> = module.plaintext(&encoder, 8, BASE2K[0]);
     with_scratch::<BE, _>(0, |scratch| {
-        let refused = module.gbfv_encode_slots_host(&mut res, &one, 1 << 61, &encoder, scratch);
+        let refused = module.gbfv_encode_slots_host(&mut res, &one, 1usize << (usize::BITS - 3), &encoder, scratch);
         assert_eq!(
             refused.unwrap_err().to_string(),
             "batch encoder: ring degree must be a power of two at most n"
