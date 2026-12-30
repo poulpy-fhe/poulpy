@@ -5,13 +5,14 @@ poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::te
 
 use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
 use poulpy_bin_fhe::{
-    api::FheUintPrepare,
-    bdd_arithmetic::{FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
+    api::{FheUintPrepare, FheUintPreparedEncryptSk},
+    bdd_arithmetic::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
     blind_rotation::BlindRotationKeyLayout,
     reference::bdd::FheUintPrepareReference,
 };
 use poulpy_core::{
     Distribution,
+    api::GLWESecretPreparedFactory,
     layouts::{GLWEAlloc, SetK},
     test_suite::assert_refuses_before_scratch,
 };
@@ -198,6 +199,29 @@ fn fhe_uint_prepare_matches_reference() {
 }
 
 #[test]
+fn fhe_uint_prepare_refuses_incomplete_key_before_clearing_bits() {
+    let mut byte = Preparation::<u8>::new(64, 6, 3, 1, false);
+    let module = &byte.module;
+    let mut res: FheUintPrepared<Buf, u8, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&byte.output);
+    let mut scratch = byte.scratch(false);
+    module.fhe_uint_prepare(&mut res, &byte.input, &byte.key, &mut scratch.borrow());
+    let snapshot = |word: &FheUintPrepared<Buf, u8, Gpu>| {
+        std::array::from_fn::<_, 8, _>(|i| Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(word, i).data().data()))
+    };
+    let before = snapshot(&res);
+    assert!(before[0].iter().any(|&b| b != 0));
+    byte.key
+        .parts_mut()
+        .0
+        .blind_rotation_key_mut()
+        .set_monomials(Some(Vec::new()));
+    assert_refuses_before_scratch::<Gpu>(scratch.borrow().available(), "incomplete monomial table", |s| {
+        module.fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 1, 1, &byte.key, s);
+    });
+    assert!(snapshot(&res) == before);
+}
+
+#[test]
 fn fhe_uint_prepare_extended_scratch_bound() {
     let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
     let module = &byte.module;
@@ -259,4 +283,57 @@ fn fhe_uint_prepare_falls_back() {
         let wide = Preparation::<u8>::with_gadgets(64, 6, 3, 1, false, gadgets);
         assert_eq!(check(&wide, 0, 8, 1).1, 0);
     }
+}
+
+/// The binary-FHE client runs on the device. The host uploads one polynomial to prepare the keys, the encoded word or
+/// each of its bits, and reads the decrypted plaintext.
+#[test]
+fn client_stays_on_the_device() {
+    use super::host_events;
+
+    let Preparation {
+        module,
+        layout,
+        input,
+        output,
+        ..
+    } = Preparation::<u32>::new(256, 77, 7, 2, true);
+    let mut keys = None;
+    let events = host_events(|| keys = Some(Preparation::<u32>::keys(&module, &layout, 7)));
+    assert_eq!(events, (0, 1, 0), "keys");
+    let (secret, key) = keys.unwrap();
+    let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+    module.glwe_secret_prepare(&mut sk, &secret);
+    let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+    let word = 0x9e37_79b9u32;
+
+    let mut packed: FheUint<Buf, u32, i64> = FheUint::alloc_from_infos(&module, &input);
+    let mut bits: FheUintPrepared<Buf, u32, Gpu> = module.fhe_uint_prepared_alloc_from_infos(&output);
+    let mut scratch = ScratchOwned::<Gpu>::alloc(
+        packed
+            .encrypt_sk_tmp_bytes::<_, Gpu>(&module)
+            .max(packed.decrypt_tmp_bytes::<_, Gpu>(&module))
+            .max(FheUintPreparedEncryptSk::<u32, Gpu>::fhe_uint_prepared_encrypt_sk_tmp_bytes(
+                &module, &output,
+            )),
+    );
+    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.encrypt_sk_tmp_bytes(&module), |work| {
+        let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, work));
+        assert_eq!(events, (0, 1, 0), "encryption");
+    });
+    let mut got = 0;
+    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.decrypt_tmp_bytes(&module), |work| {
+        let events = host_events(|| got = packed.decrypt(&module, &sk, work));
+        assert_eq!((events, got), ((1, 0, 0), word), "decryption");
+    });
+
+    let events =
+        host_events(|| module.fhe_uint_prepared_encrypt_sk(&mut bits, word, &sk, &mut xe, &mut xa, &mut scratch.borrow()));
+    assert_eq!(events, (0, 32, 0), "encryption of the prepared bits");
+    got = 0;
+    // Packing reuses the public unit from preparation. Only the decrypted word is downloaded.
+    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(bits.decrypt_tmp_bytes(&module, &key), |work| {
+        let events = host_events(|| got = bits.decrypt(&module, &sk, &key, work));
+        assert_eq!((events, got), ((1, 0, 0), word), "decryption of the prepared bits");
+    });
 }

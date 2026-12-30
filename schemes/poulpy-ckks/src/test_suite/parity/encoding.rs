@@ -4,11 +4,12 @@
 //! plaintexts are compared after downloading and decoding their canonical
 //! coefficients, independently of either backend's floating-point decoder.
 
-use crate::Scale;
+use crate::{Scale, SetCKKSInfos};
 use poulpy_core::layouts::GLWEPlaintextInfos;
+use poulpy_core::test_suite::{assert_wipes_scratch, refuse_before_scratch};
 use poulpy_core::{
     GLWEFill,
-    layouts::{Diagonals, GLWELayout, IntPolyInfos, LWEInfos, LinearTransformationStrategy, SetK},
+    layouts::{Diagonals, GLWELayout, GLWEToBackendMut, IntPolyInfos, LWEInfos, LinearTransformationStrategy, SetK},
 };
 use poulpy_hal::layouts::{Backend, Module, Ring, Standard, ZnxView};
 
@@ -17,8 +18,8 @@ use crate::{
     api::{CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSModuleInfos, CKKSPaCoScalar, CKKSShipScalar},
     encoding::{ckks_linear_transformation_encode_from_diagonals, ckks_linear_transformation_encode_tmp_bytes},
     layouts::{
-        CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, ComplexDiagonals, PaCoContext, PaCoDFTPlan,
-        PaCoPlan, PaCoSlotOrder, ShipPlan, slot_coeff_count,
+        CKKSCiphertextAlloc, CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextAlloc, CKKSPlaintextOwned,
+        ComplexDiagonals, PaCoContext, PaCoDFTPlan, PaCoPlan, PaCoSecretSpec, PaCoSlotOrder, ShipPlan, slot_coeff_count,
     },
     oep::{CKKSEncodingImpl, CKKSPaCoCoeffEncodingImpl, CKKSShipCoeffEncodingImpl},
     reference::encoding::CKKSSlotEmbedding,
@@ -86,6 +87,12 @@ where
     BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F, Rg>,
     F: CKKSEncodingScalar,
 {
+    // The final division by two happens after the butterfly has overflowed.
+    let max = F::max_value();
+    let mut overflowing = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&[max, max, F::zero(), F::zero()]);
+    <Module<BE> as CKKSEncodingOps<BE, F, Rg>>::ckks_encoding_buffer_slots_to_coeffs_assign(module, &mut overflowing).unwrap();
+    assert_eq!(overflowing.to_host::<BE>()[0], F::infinity());
+
     let plans = BE::ckks_encoding_plans_create(module).unwrap();
     // Repeat the geometric family in reverse order to reuse the same cached
     // plans after their first production-dispatch construction.
@@ -152,6 +159,39 @@ where
     F: CKKSEncodingScalar,
     Module<BE>: GLWEFill<BE, Rg>,
 {
+    // A full-word digit is already a signed integer at scale one.
+    let mut full_word = module.ckks_plaintext_alloc_from_slots::<Rg>(2, 64usize.into(), 64usize.into());
+    let n = full_word.n().as_usize();
+    let digits: Vec<i64> = (0..n).map(|i| if i % 2 == 0 { -17 } else { 23 }).collect();
+    {
+        let mut view = GLWEToBackendMut::<BE, Rg>::to_backend_mut(&mut full_word);
+        BE::copy_host_to_view(view.data_mut().data_mut(), bytemuck::cast_slice(&digits));
+    }
+    let mut decoded = CKKSEncodingBuffer::<BE::OwnedBuf, F>::from_host::<BE>(&vec![F::nan(); n]);
+    module.ckks_decode_coeffs_into(&full_word, &mut decoded).unwrap();
+    assert_eq!(
+        decoded.to_host::<BE>(),
+        digits.into_iter().map(|d| F::from_i64(d).unwrap()).collect::<Vec<_>>()
+    );
+
+    if let Ok(scale) = usize::try_from(1u64 << 32) {
+        let mut pt = module.ckks_plaintext_alloc_from_slots::<Rg>(2, 13usize.into(), 26usize.into());
+        let mut meta = pt.meta();
+        meta.scale = Scale::Log(scale);
+        pt.set_meta(meta);
+        let n = pt.n().as_usize();
+        let mut values = vec![F::zero(); n];
+        values[n - 1] = F::one();
+        let input = CKKSEncodingBuffer::from_host::<BE>(&values);
+        BE::copy_host_to_view(
+            GLWEToBackendMut::<BE, Rg>::to_backend_mut(&mut pt).data_mut().data_mut(),
+            &1i64.to_ne_bytes(),
+        );
+        let before = snapshot::<BE, _, Rg>(&pt);
+        assert!(module.ckks_encode_coeffs_into(&mut pt, &input).is_err());
+        assert!(snapshot::<BE, _, Rg>(&pt) == before);
+    }
+
     let mut observations = Vec::new();
     for (k, log_delta) in [(31usize, 20usize), (65, 40), (91, 70)] {
         for slots in [SlotsKind::Real, SlotsKind::Complex] {
@@ -308,6 +348,18 @@ where
     Module<BT>: GLWEFill<BT, Rg>,
 {
     assert!(params.n >= 8 && params.n.is_power_of_two());
+    // The forward transform can overflow during a butterfly even for entirely finite coefficients.
+    let input = [F::max_value(); 4];
+    let mut r = CKKSEncodingBuffer::<BR::OwnedBuf, F>::from_host::<BR>(&input);
+    let mut t = CKKSEncodingBuffer::<BT::OwnedBuf, F>::from_host::<BT>(&input);
+    <Module<BR> as CKKSEncodingOps<BR, F, Rg>>::ckks_encoding_buffer_coeffs_to_slots_assign(module_ref, &mut r).unwrap();
+    <Module<BT> as CKKSEncodingOps<BT, F, Rg>>::ckks_encoding_buffer_coeffs_to_slots_assign(module_test, &mut t).unwrap();
+    for (expected, actual) in r.to_host::<BR>().into_iter().zip(t.to_host::<BT>()) {
+        assert!(
+            expected == actual || (expected.is_nan() && actual.is_nan()),
+            "forward butterfly overflow differs"
+        );
+    }
     let reference = encoding_transforms::<BR, F, Rg>(module_ref);
     let tested = encoding_transforms::<BT, F, Rg>(module_test);
     assert_eq!(reference.len(), tested.len());
@@ -418,7 +470,15 @@ where
     F: CKKSPaCoScalar,
 {
     let bytes = ckks_linear_transformation_encode_tmp_bytes::<BE, _, F, Standard>(module, module.ckks_max_slots::<Standard>());
-    with_scratch::<BE, _>(bytes, |s| PaCoContext::compile(module, params.base2k.into(), plan.clone(), s)).unwrap()
+    let context = with_scratch::<BE, _>(bytes, |s| PaCoContext::compile(module, params.base2k.into(), plan.clone(), s)).unwrap();
+    let spec = PaCoSecretSpec::sample(plan, &mut module.source([73; 32])).unwrap();
+    let bytes = CKKSEncodingOps::<BE, F>::ckks_encoding_buffer_tmp_bytes(module, 4 * plan.c());
+    let short = refuse_before_scratch::<BE, _>(bytes - 1, |s| spec.sigma_slots_reim(module, &context, 0, s));
+    assert!(short.unwrap().is_err());
+    assert_wipes_scratch::<BE>(bytes, |s| {
+        spec.sigma_slots_reim(module, &context, 0, s).unwrap();
+    });
+    context
 }
 
 /// Pairs PaCo coefficient embedding for both slot-order conventions. Each
@@ -481,6 +541,12 @@ where
             BT::ckks_paco_coeff_encodings::<F, _>(module_test, &ct, &ctx_t, s)
         })
         .unwrap();
+        if let Some(short) = bytes_t.checked_sub(1) {
+            assert!(matches!(
+                with_scratch::<BT, _>(short, |s| BT::ckks_paco_coeff_encodings::<F, _>(module_test, &ct, &ctx_t, s)),
+                Err(CKKSError::Internal(_))
+            ));
+        }
         for (a, b) in pr.iter().zip(&pt) {
             compare_plaintexts::<BR, BT, F, Standard>(a, b);
             assert!(a.n().as_usize() == plan.n(), "PaCo degree differs");
@@ -526,6 +592,48 @@ where
     Module<BR>: GLWEFill<BR>,
     Module<BT>: GLWEFill<BT>,
 {
+    // A zero body has phase zero, so every imaginary slot is -gamma/(4 pi).
+    // Check the formula as well as the refusal when the destination is too narrow.
+    fn check_gap<BE, F>(module: &Module<BE>) -> CKKSError
+    where
+        BE: Backend<ZnxWord = i64> + CKKSEncodingImpl<F> + CKKSShipCoeffEncodingImpl,
+        F: CKKSShipScalar,
+    {
+        let radix = 8usize.into();
+        let layout = GLWELayout {
+            n: 16usize.into(),
+            base2k: radix,
+            k: 8usize.into(),
+            rank: 1usize.into(),
+        };
+        let ct = module.ckks_ciphertext_alloc_from_glwe_infos::<_, Standard>(&layout);
+        let encode = |exponent, budget| {
+            let plan = ShipPlan::new(4, exponent, 10, budget, 1, 1, 2, 1).unwrap();
+            let bytes = BE::ckks_ship_coeff_encodings_tmp_bytes::<F>(module, radix, false, &plan).unwrap();
+            with_scratch::<BE, _>(bytes, |s| {
+                BE::ckks_ship_coeff_encodings::<F, _>(module, radix, false, &ct, &plan, s)
+            })
+        };
+        for exponent in [63, 64] {
+            let encoded = encode(exponent, 70).unwrap();
+            let (mut re, mut im) = ([F::zero(); 8], [F::zero(); 8]);
+            with_scratch::<BE, _>(module.ckks_encoding_host_tmp_bytes(8), |s| {
+                module.ckks_decode_slots_host_into(&encoded.pt0, &mut re, &mut im, s)
+            })
+            .unwrap();
+            let expected = -F::from_u128(1u128 << exponent).unwrap() / (F::from_u32(4).unwrap() * F::PI());
+            // Account for coefficient quantization at scale 2^10.
+            let expected = F::ckks_dequantize(expected.ckks_quantize(10).unwrap(), 10);
+            assert_eq!(im, [expected; 8]);
+            assert_eq!(re, [F::zero(); 8]);
+        }
+        encode(63, 1).err().expect("oversized SHIP coefficient must be refused")
+    }
+    let reference = check_gap::<BR, F>(module_ref);
+    let tested = check_gap::<BT, F>(module_test);
+    assert!(matches!(reference, CKKSError::Internal(_)) && matches!(tested, CKKSError::Internal(_)));
+    assert_eq!(reference.to_string(), tested.to_string());
+
     let plan = ShipPlan::new(params.log_n(), 4, 40, 3, 2, 2, 2, 2).unwrap();
     let base2k = params.base2k;
     let layout = CKKSLayout {
@@ -589,37 +697,40 @@ where
             snapshot::<BR, _, Standard>(&cr) == sr && snapshot::<BT, _, Standard>(&ct) == st,
             "SHIP encoding changed its input"
         );
-        let mut invalid = layout;
-        invalid.glwe_layout.k = (base2k + 1).into();
-        let ir = fixture_ciphertext(module_ref, &invalid, 84);
-        let it = fixture_ciphertext(module_test, &invalid, 84);
-        let before_r = snapshot::<BR, _, Standard>(&ir);
-        let before_t = snapshot::<BT, _, Standard>(&it);
-        assert!(
-            with_scratch::<BR, _>(bytes_r, |s| BR::ckks_ship_coeff_encodings::<F, _>(
-                module_ref,
-                base2k.into(),
-                complex,
-                &ir,
-                &plan,
-                s
-            ))
-            .is_err()
-        );
-        assert!(
-            with_scratch::<BT, _>(bytes_t, |s| BT::ckks_ship_coeff_encodings::<F, _>(
-                module_test,
-                base2k.into(),
-                complex,
-                &it,
-                &plan,
-                s
-            ))
-            .is_err()
-        );
-        assert!(
-            snapshot::<BR, _, Standard>(&ir) == before_r && snapshot::<BT, _, Standard>(&it) == before_t,
-            "failed SHIP encoding changed its input"
-        );
+        for (width, scale) in [(base2k + 1, base2k - 4), (base2k, base2k + 1)] {
+            let mut invalid = layout;
+            invalid.glwe_layout.k = width.into();
+            invalid.meta.scale = Scale::Log(scale);
+            let ir = fixture_ciphertext(module_ref, &invalid, 84);
+            let it = fixture_ciphertext(module_test, &invalid, 84);
+            let before_r = snapshot::<BR, _, Standard>(&ir);
+            let before_t = snapshot::<BT, _, Standard>(&it);
+            assert!(
+                with_scratch::<BR, _>(bytes_r, |s| BR::ckks_ship_coeff_encodings::<F, _>(
+                    module_ref,
+                    base2k.into(),
+                    complex,
+                    &ir,
+                    &plan,
+                    s
+                ))
+                .is_err()
+            );
+            assert!(
+                with_scratch::<BT, _>(bytes_t, |s| BT::ckks_ship_coeff_encodings::<F, _>(
+                    module_test,
+                    base2k.into(),
+                    complex,
+                    &it,
+                    &plan,
+                    s
+                ))
+                .is_err()
+            );
+            assert!(
+                snapshot::<BR, _, Standard>(&ir) == before_r && snapshot::<BT, _, Standard>(&it) == before_t,
+                "failed SHIP encoding changed its input"
+            );
+        }
     }
 }

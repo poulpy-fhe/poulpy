@@ -927,7 +927,6 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             helpers::{alloc_ct, alloc_scratch, ckks_encrypt_pt, ckks_spec, gen_sk_with_raw},
         },
     };
-    use poulpy_core::{TransferInto, layouts::GLWESecretAlloc};
     let _probe = probe();
 
     let params = BASE19_PARAMS_F64;
@@ -951,8 +950,6 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
     let host = Module::<HostBytesBackend>::new(n as u64);
     let mut scratch = alloc_scratch::<_, Standard>(&big, &module_test);
     let (sk_raw, sk) = gen_sk_with_raw(&big, &module_test, &host, [0u8; 32]);
-    let mut sk_host = host.glwe_secret_alloc_from_infos(&big.glwe_layout());
-    sk_raw.transfer_into(&mut sk_host);
     let spec = ShipSecretSpec::sample(&plan, &mut module_ref.source([9u8; 32]));
     let gamma = 2f64.powi(plan.log_gamma() as i32);
     let hooks = [&SHIP_MASKING_CALLS, &SHIP_MUX_CALLS];
@@ -976,7 +973,7 @@ fn ship_drivers_enter_the_selected_masking_and_mux() {
             &plan,
             base2k.into(),
             &spec,
-            &sk_host,
+            &sk_raw,
             &keys_layout,
             &mut module_ref.source([11u8; 32]),
             &mut module_ref.source([12u8; 32]),

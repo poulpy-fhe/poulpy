@@ -48,6 +48,11 @@ use crate::{
 /// `_tmp_bytes` query a bound that covers the body, and refuse as the reference does. The memory,
 /// layout, synchrony and aliasing rules of `poulpy-hal/docs/backend_safety_contract.md` apply.
 pub unsafe trait CKKSEncodingImpl<F: CKKSEncodingScalar, Rg: Ring = Standard>: Backend {
+    /// Bytes for `len` encoding scalars and the workspace used by this backend.
+    fn ckks_encoding_buffer_tmp_bytes(len: usize) -> usize {
+        crate::layouts::CKKSEncodingBuffer::<Self::OwnedBuf, F>::bytes_of(len)
+    }
+
     /// Opaque backend-specific plan family for precision `F` on ring `Rg`.
     type Plans: Send + Sync + 'static;
 

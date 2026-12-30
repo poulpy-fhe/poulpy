@@ -6,30 +6,14 @@
 //! instantiates the encoder with [`impl_gbfv_encoding!`](crate::impl_gbfv_encoding).
 
 use dashu_int::{IBig, UBig, ops::RemEuclid};
-use poulpy_gbfv::layouts::GBFVResidues;
+use poulpy_gbfv::layouts::{GBFVResidues, write_balanced_column_host as write_column};
 use poulpy_hal::{
     api::{ZqINTT, ZqNTT, ZqNew},
     bit_reverse,
-    layouts::{HostDataMut, HostDataRef, VecZnx, ZnxView, ZnxViewMut},
+    layouts::{HostDataMut, HostDataRef, VecZnx, ZnxView},
 };
 
 use crate::kernels::zq::ZqPlan;
-
-/// Writes `values`, one per coefficient, into column 0 of `res` in balanced digits modulo
-/// `2^(base2k * size)`, from the least significant limb, taking each limb slice once; `values` is
-/// consumed as the workspace.
-fn write_column<D: HostDataMut>(res: &mut VecZnx<D, i64>, base2k: usize, values: &mut [IBig]) {
-    let base: IBig = IBig::ONE << base2k;
-    let half: IBig = IBig::ONE << (base2k - 1);
-    for limb in (0..res.size()).rev() {
-        let digits: &mut [i64] = res.at_mut(0, limb);
-        for (digit, value) in digits.iter_mut().zip(values.iter_mut()) {
-            let low: IBig = IBig::from((&*value + &half).rem_euclid(&base)) - &half;
-            *value = (&*value - &low) >> base2k;
-            *digit = i64::try_from(low).expect("a balanced digit fits a word");
-        }
-    }
-}
 
 /// Reads column 0 of `a`, one signed integer per coefficient, taking each limb slice once.
 /// The digits need not be canonical.
@@ -284,6 +268,7 @@ macro_rules! impl_gbfv_encoding {
 #[cfg(test)]
 mod tests {
     use dashu_int::{fast_div::ConstDivisor, ops::BitTest};
+    use poulpy_hal::layouts::ZnxViewMut;
     use poulpy_hal::{AlignedBuf, alloc_aligned};
 
     use super::*;

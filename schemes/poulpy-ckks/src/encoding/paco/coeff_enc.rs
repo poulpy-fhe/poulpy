@@ -34,7 +34,7 @@ use crate::layouts::paco::{
     plan::PaCoPlan,
     secret::{PaCoPackingWorkspace, pack_chunk_into_with},
 };
-use crate::numerics::cpx::Cpx;
+use crate::numerics::{coefficient_phase, cpx::Cpx};
 
 /// The circle-group embedding `ψ(a) = exp(2πi·a / 2^log_q)`, computed at the
 /// working precision `F`.
@@ -46,11 +46,9 @@ pub(crate) fn psi<F: DftScalar>(a: i64, log_q: u32) -> Result<Cpx<F>> {
     let modulus = 1u64
         .checked_shl(log_q)
         .with_context(|| format!("psi modulus 2^{log_q} does not fit u64"))?;
-    let a = F::from(a).context("psi input cannot be represented by the working scalar")?;
-    let modulus = F::from(modulus).context("psi modulus cannot be represented by the working scalar")?;
-    let two = F::one() + F::one();
-    let theta = two * F::PI() * a / modulus;
-    let (sin, cos) = theta.ckks_sin_cos();
+    let a = F::from_i64(a).context("psi input cannot be represented by the working scalar")?;
+    let modulus = F::from_u64(modulus).context("psi modulus cannot be represented by the working scalar")?;
+    let (sin, cos) = coefficient_phase(a, modulus);
     Ok(Cpx::new(cos, sin))
 }
 
@@ -372,6 +370,21 @@ mod tests {
             (psi::<f64>(a - q, log_q).unwrap() - psi::<f64>(a, log_q).unwrap()).abs() < 1e-12,
             "ψ ignores the representative"
         );
+    }
+
+    /// One unit past the quarter turn of a modulus wider than the significand of `f64`: the cosine is `-sin(2pi / q)`.
+    #[test]
+    fn psi_keeps_every_bit_of_the_residue() {
+        use crate::{Quad, numerics::CKKSFloat};
+        use num_traits::{Float, FloatConst, FromPrimitive};
+
+        for log_q in [54u32, 56, 63] {
+            let q = 1u64 << log_q;
+            let unit = Quad::TAU() / Quad::from_u64(q).unwrap();
+            let got = psi::<Quad>((q / 4 + 1) as i64, log_q).unwrap();
+            let error = (got.re + unit.ckks_sin()) / unit;
+            assert!(error.abs() < Quad::from_f64(1e-14).unwrap(), "2^{log_q}: {error:?}");
+        }
     }
 
     #[test]

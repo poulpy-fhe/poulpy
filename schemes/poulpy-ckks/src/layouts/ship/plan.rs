@@ -6,7 +6,9 @@
 //! blind-rotation dimensions. The bottom modulus is one limb (`q0 = 2^base2k`)
 //! and the raised precision derives from the product-tree depth.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+
+use crate::api::CKKSShipScalar;
 
 /// Validated SHIP bootstrapping parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +93,19 @@ impl ShipPlan {
     /// `log2` of the encoding gap `gamma`.
     pub fn log_gamma(&self) -> usize {
         self.log_gamma
+    }
+
+    /// The positive body factor `2^log_gamma / (4 pi)` at the encoding precision.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the encoding scalar cannot represent the gap.
+    pub fn body_factor<F: CKKSShipScalar>(&self) -> Result<F> {
+        let exponent = i32::try_from(self.log_gamma).context("SHIP gamma is not representable by the working scalar")?;
+        let two = F::one() + F::one();
+        let gamma = two.ckks_powi(exponent);
+        ensure!(gamma.is_finite(), "SHIP gamma is not representable by the working scalar");
+        Ok(gamma / (F::PI() * (two + two)))
     }
 
     /// Working precision of the omega ciphertexts, masks and plaintexts.
