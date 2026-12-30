@@ -11,6 +11,10 @@ use poulpy_hal::layouts::*;
 /// one encrypted integer.  After evaluating the per-bit BDD levels, the
 /// output bits are repacked into a single [`FheUint`] polynomial via
 /// [`GLWEPack`](poulpy_core::GLWEPack).
+///
+/// # Panics
+/// Queries and execution reject layouts at a different degree from the module
+/// or a degree that is not a multiple of the word width, before writing the output.
 pub trait BDDCircuitExecute1WTo1W<BE: Backend> {
     /// Workspace for this evaluator and output packing.
     fn bdd_circuit_execute_1w_to_1w_tmp_bytes<C, T, R, G, H>(&self, res_infos: &R, ggsw_infos: &G, circuit: &C, key: &H) -> usize

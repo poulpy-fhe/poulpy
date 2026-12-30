@@ -211,6 +211,8 @@
 
 ### `poulpy-bin-fhe`
 
+- The eleven BDD integer operations and their serial and parallel scratch queries support `u8`, `u16`, `u64` and `u128` alongside `u32`. The degree must be a multiple of the word width. Addition and subtraction wrap, and shift amounts are reduced modulo the width.
+- **Breaking:** `FheUint::noise_stats` takes the expected value as the encrypted word type `T: ToBits` instead of `u32`. Pass a value of the matching width to check every bit.
 - **Breaking:** Calls and implementations of `fhe_uint_prepare_custom_multi_thread` and its reference counterpart take a plan before the key. Pass `None` to build one plan per nonempty range or `Some(&plan)` to reuse it. The serial and receiver methods keep their signatures. Use `FheUintPrepared::prepare_with_plan` for a whole word and `fhe_uint_prepare_custom_multi_thread_tmp_bytes` for the total parallel workspace. Custom `FheUintPrepareImpl` implementations inherit that query from the per-worker budget. Empty ranges clear the selectors without sizing a worker. Preparation checks degrees and extraction keys before writing. The `test_lifecycle_parity` suite requires `ModuleNew` on the tested backend.
 - **Breaking:** Implementations of `FheUintIdentity` must provide `identity_tmp_bytes` and `identity_multi_thread_tmp_bytes`. Unary and binary arithmetic size their workers through the selected circuit query and align each retained output.
 - **Breaking:** Implementations of `FheUintPrepareDebug` must provide `fhe_uint_prepare_debug_tmp_bytes`. Use this query to include the extracted LWE in the diagnostic workspace.

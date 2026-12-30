@@ -171,8 +171,13 @@ impl<D: Data, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
 }
 
 impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
-    pub fn noise_stats<S, M, BE>(&self, module: &M, want: u32, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Stats
+    /// Measures coefficient errors against the packed encoding of the entire word.
+    ///
+    /// # Panics
+    /// Panics for incompatible degrees or insufficient scratch. The ciphertext is read-only.
+    pub fn noise_stats<S, M, BE>(&self, module: &M, want: T, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Stats
     where
+        T: ToBits,
         BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
         Self: GLWEToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,

@@ -7,10 +7,9 @@ use crate::{
     api::{
         BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyEncryptSk,
         BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
-        CircuitBootstrappingKeyPreparedFactory, FheUintPrepare, FheUintPreparedEncryptSk,
+        CircuitBootstrappingKeyPreparedFactory, FheUintIdentity, FheUintPrepare, FheUintPreparedEncryptSk, FheUintXor,
     },
     bootstrapping::CGGI,
-    circuits::{GetBitCircuitInfo, Node},
     layouts::{
         BDDKey, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, BlindRotationKeyLayout, CircuitBootstrappingKeyInfos,
         CircuitBootstrappingKeyLayout, FheUint, FheUintPrepared, FheUintPreparedFactory,
@@ -35,30 +34,6 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::layouts::{HostBytesBackend, Module, ScratchArena, WriterTo};
-
-struct SelectBits {
-    nodes: [[Node; 2]; 8],
-    two_words: bool,
-}
-impl SelectBits {
-    fn new(two_words: bool) -> Self {
-        Self {
-            nodes: std::array::from_fn(|i| [Node::Cmux(i + if two_words && i % 2 != 0 { 8 } else { 0 }, 1, 0), Node::None]),
-            two_words,
-        }
-    }
-}
-impl GetBitCircuitInfo for SelectBits {
-    fn input_size(&self) -> usize {
-        if self.two_words { 16 } else { 8 }
-    }
-    fn output_size(&self) -> usize {
-        8
-    }
-    fn get_circuit(&self, bit: usize) -> (&[Node], usize) {
-        (&self.nodes[bit], 2)
-    }
-}
 
 fn key_layout(n: usize, bridge: bool) -> BDDKeyLayout {
     let rank = if bridge { 2usize } else { 1 };
@@ -479,102 +454,63 @@ where
         let mut right_ref = module_ref.fhe_uint_prepared_alloc_from_infos(&output);
         let mut right_test = module_test.fhe_uint_prepared_alloc_from_infos(&output);
         with_scratch::<BR, _>(br_bytes, |s| {
-            module_ref.fhe_uint_prepare_custom(&mut right_ref, &input_ref, 0, 0, &key_ref, s)
+            module_ref.fhe_uint_prepare_custom(&mut right_ref, &input_ref, 2, 4, &key_ref, s)
         });
         with_scratch::<BT, _>(bt_bytes, |s| {
-            module_test.fhe_uint_prepare_custom(&mut right_test, &input_test, 0, 0, &key_test, s)
+            module_test.fhe_uint_prepare_custom(&mut right_test, &input_test, 2, 4, &key_test, s)
         });
-        for two_words in [false, true] {
-            let circuit = SelectBits::new(two_words);
-            let mut expected = FheUint::<_, u8, i64>::alloc_from_infos(module_ref, &bits_layout);
-            let mut actual = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &bits_layout);
-            let rb = if two_words {
-                module_ref.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _, _>(
-                    &bits_layout,
-                    &output,
-                    &output,
-                    &circuit,
-                    &key_ref,
-                )
-            } else {
-                module_ref.bdd_circuit_execute_1w_to_1w_tmp_bytes::<_, u8, _, _, _>(&bits_layout, &output, &circuit, &key_ref)
-            };
-            let tb = if two_words {
-                module_test.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _, _>(
-                    &bits_layout,
-                    &output,
-                    &output,
-                    &circuit,
-                    &key_test,
-                )
-            } else {
-                module_test.bdd_circuit_execute_1w_to_1w_tmp_bytes::<_, u8, _, _, _>(&bits_layout, &output, &circuit, &key_test)
-            };
-            with_scratch::<BR, _>(rb, |s| {
-                if two_words {
-                    module_ref.bdd_circuit_execute_2w_to_1w(&mut expected, &res_ref, &right_ref, &circuit, &key_ref, s)
-                } else {
-                    module_ref.bdd_circuit_execute_1w_to_1w(&mut expected, &res_ref, &circuit, &key_ref, s)
-                }
+        let mut expected = FheUint::<_, u8, i64>::alloc_from_infos(module_ref, &bits_layout);
+        let mut actual = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &bits_layout);
+        let invalid = GLWELayout {
+            n: (module_test.n() * 2).into(),
+            ..bits_layout
+        };
+        assert_panics_with("invalid packed word degree", || {
+            actual.identity_tmp_bytes(module_test, &invalid, &output, &key_test)
+        });
+        let invalid = GGSWLayout { n: invalid.n, ..output };
+        assert_panics_with("invalid packed word degree", || {
+            actual.xor_tmp_bytes(module_test, &bits_layout, &output, &invalid, &key_test)
+        });
+        if module_test.n() < u128::BITS as usize {
+            let wide = FheUint::<_, u128, i64>::alloc_from_infos(module_test, &bits_layout);
+            assert_panics_with("invalid packed word degree", || {
+                wide.identity_tmp_bytes(module_test, &bits_layout, &output, &key_test)
             });
-            if !two_words {
-                let before = snapshot_glwe::<BT, _>(&actual);
-                assert_short_scratch_panics::<BT, _>(tb, "bdd_circuit_execute_1w_to_1w: insufficient scratch", |s| {
-                    module_test.bdd_circuit_execute_1w_to_1w(&mut actual, &res_test, &circuit, &key_test, s)
-                });
-                assert_eq!(before, snapshot_glwe::<BT, _>(&actual));
-            }
-            with_scratch::<BT, _>(tb, |s| {
-                if two_words {
-                    module_test.bdd_circuit_execute_2w_to_1w(&mut actual, &res_test, &right_test, &circuit, &key_test, s)
-                } else {
-                    module_test.bdd_circuit_execute_1w_to_1w(&mut actual, &res_test, &circuit, &key_test, s)
-                }
+        }
+        input_ref.transfer_into(&mut expected);
+        let rb = expected.identity_tmp_bytes(module_ref, &bits_layout, &output, &key_ref);
+        with_scratch::<BR, _>(rb, |s| expected.identity(module_ref, &res_ref, &key_ref, s));
+        let identity = snapshot_glwe::<BR, _>(&expected);
+        input_ref.transfer_into(&mut expected);
+        let rb = expected.xor_tmp_bytes(module_ref, &bits_layout, &output, &output, &key_ref);
+        with_scratch::<BR, _>(rb, |s| expected.xor(module_ref, &res_ref, &right_ref, &key_ref, s));
+        let xor = snapshot_glwe::<BR, _>(&expected);
+        assert_ne!(identity, xor);
+
+        input_ref.transfer_into(&mut actual);
+        let tb = actual.identity_tmp_bytes(module_test, &bits_layout, &output, &key_test);
+        let before = snapshot_glwe::<BT, _>(&actual);
+        assert_short_scratch_panics::<BT, _>(tb, "bdd_circuit_execute_1w_to_1w: insufficient scratch", |s| {
+            actual.identity(module_test, &res_test, &key_test, s)
+        });
+        assert_eq!(before, snapshot_glwe::<BT, _>(&actual));
+        with_scratch::<BT, _>(tb, |s| actual.identity(module_test, &res_test, &key_test, s));
+        assert_eq!(identity, snapshot_glwe::<BT, _>(&actual));
+        let tb = actual.xor_tmp_bytes(module_test, &bits_layout, &output, &output, &key_test);
+        with_scratch::<BT, _>(tb, |s| actual.xor(module_test, &res_test, &right_test, &key_test, s));
+        assert_eq!(xor, snapshot_glwe::<BT, _>(&actual));
+        for threads in [1usize, 2, 4] {
+            let bytes = actual.identity_multi_thread_tmp_bytes(module_test, threads, &bits_layout, &output, &key_test);
+            with_scratch::<BT, _>(bytes, |s| {
+                actual.identity_multi_thread(module_test, threads, &res_test, &key_test, s)
             });
-            assert_eq!(snapshot_glwe::<BR, _>(&expected), snapshot_glwe::<BT, _>(&actual));
-            for threads in [1usize, 2, 4] {
-                let bytes = if two_words {
-                    module_test.bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<_, u8, _, _, _, _>(
-                        threads,
-                        &bits_layout,
-                        &output,
-                        &output,
-                        &circuit,
-                        &key_test,
-                    )
-                } else {
-                    module_test.bdd_circuit_execute_1w_to_1w_multi_thread_tmp_bytes::<_, u8, _, _, _>(
-                        threads,
-                        &bits_layout,
-                        &output,
-                        &circuit,
-                        &key_test,
-                    )
-                };
-                with_scratch::<BT, _>(bytes, |s| {
-                    if two_words {
-                        module_test.bdd_circuit_execute_2w_to_1w_multi_thread(
-                            threads,
-                            &mut actual,
-                            &res_test,
-                            &right_test,
-                            &circuit,
-                            &key_test,
-                            s,
-                        )
-                    } else {
-                        module_test.bdd_circuit_execute_1w_to_1w_multi_thread(
-                            threads,
-                            &mut actual,
-                            &res_test,
-                            &circuit,
-                            &key_test,
-                            s,
-                        )
-                    }
-                });
-                assert_eq!(snapshot_glwe::<BR, _>(&expected), snapshot_glwe::<BT, _>(&actual));
-            }
+            assert_eq!(identity, snapshot_glwe::<BT, _>(&actual));
+            let bytes = actual.xor_multi_thread_tmp_bytes(module_test, threads, &bits_layout, &output, &output, &key_test);
+            with_scratch::<BT, _>(bytes, |s| {
+                actual.xor_multi_thread(module_test, threads, &res_test, &right_test, &key_test, s)
+            });
+            assert_eq!(xor, snapshot_glwe::<BT, _>(&actual));
         }
         // A nonempty partial range would clear bits on both sides before a late extraction failure.
         let mut wide = layout;

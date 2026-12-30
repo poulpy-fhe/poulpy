@@ -1,6 +1,10 @@
 //! Binary decision diagrams and their per-output node sequences.
 
+pub(crate) mod u128;
+pub(crate) mod u16;
 pub(crate) mod u32;
+pub(crate) mod u64;
+pub(crate) mod u8;
 
 /// A single bit-output circuit stored as a flat node array.
 ///

@@ -1,4 +1,16 @@
 //! Integer operations on prepared inputs, evaluated by the selected BDD executor.
+
+macro_rules! impl_bdd_widths {
+    ($implementation:ident, $trait_name:ident, $op:ident) => {
+        impl_bdd_widths!($implementation, $trait_name, $op; u8, u16, u32, u64, u128);
+    };
+    ($implementation:ident, $trait_name:ident, $op:ident; $($ty:ident),+) => {
+        paste::paste! {
+            $($implementation!($trait_name, $op, $ty, circuits::$ty::[<$op _codegen>]::OUTPUT_CIRCUITS);)+
+        }
+    };
+}
+
 mod binary;
 mod unary;
 

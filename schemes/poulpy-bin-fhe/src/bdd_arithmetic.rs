@@ -31,7 +31,13 @@
 //! | [`BDDKey<D,BRA>`] | Raw key bundle (circuit bootstrapping + switching keys) |
 //! | [`BDDKeyPrepared<D,BRA,BE>`] | DFT-prepared key bundle |
 //!
-//! ## Supported Operations (u32)
+//! ## Supported operations
+//!
+//! All operations accept `u8`, `u16`, `u32`, `u64` and `u128` with the same width
+//! for inputs and output. The module degree must be a multiple of that width.
+//! Addition and subtraction wrap. Shifts use the low `log2(T::BITS)` bits
+//! of the shift amount. Arithmetic right shift and signed comparison interpret
+//! words in two's complement. Comparisons return a packed word with value zero or one.
 //!
 //! Two-word to one-word operations: [`FheUintAdd`], [`FheUintSub`], [`FheUintSll`], [`FheUintSrl`], [`FheUintSra`],
 //! [`FheUintSlt`], [`FheUintSltu`], [`FheUintOr`], [`FheUintAnd`], [`FheUintXor`].

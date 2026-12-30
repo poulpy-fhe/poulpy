@@ -81,6 +81,7 @@ macro_rules! define_bdd_2w_to_1w_trait {
                     BE: Backend<ZnxWord = i64>;
             }
         }
+        impl_bdd_widths!(impl_bdd_2w_to_1w_trait, $trait_name, $method_name);
     };
 }
 
@@ -177,19 +178,22 @@ macro_rules! impl_bdd_2w_to_1w_trait {
 }
 
 define_bdd_2w_to_1w_trait!(
-    /// Homomorphic addition (`out = a + b`).
+    /// Wrapping addition (`out = a + b`).
     pub FheUintAdd, add);
 define_bdd_2w_to_1w_trait!(
-    /// Homomorphic subtraction (`out = a - b`).
+    /// Wrapping subtraction (`out = a - b`).
     pub FheUintSub, sub);
 define_bdd_2w_to_1w_trait!(
     /// Homomorphic logical left shift (`out = a << b`).
+    /// Only the low `log2(T::BITS)` bits of `b` select the shift.
     pub FheUintSll, sll);
 define_bdd_2w_to_1w_trait!(
     /// Homomorphic arithmetic right shift (`out = a >> b`, sign-extending).
+    /// Only the low `log2(T::BITS)` bits of `b` select the shift.
     pub FheUintSra, sra);
 define_bdd_2w_to_1w_trait!(
     /// Homomorphic logical right shift (`out = a >> b`, zero-extending).
+    /// Only the low `log2(T::BITS)` bits of `b` select the shift.
     pub FheUintSrl, srl);
 define_bdd_2w_to_1w_trait!(
     /// Homomorphic signed less-than comparison (`out = (a as signed) < (b as signed)`).
@@ -213,14 +217,3 @@ define_bdd_2w_to_1w_trait!(
 define_bdd_2w_to_1w_trait!(
     /// Homomorphic bitwise XOR (`out = a ^ b`).
     pub FheUintXor, xor);
-
-impl_bdd_2w_to_1w_trait!(FheUintAdd, add, u32, circuits::u32::add_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintSub, sub, u32, circuits::u32::sub_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintSll, sll, u32, circuits::u32::sll_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintSra, sra, u32, circuits::u32::sra_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintSrl, srl, u32, circuits::u32::srl_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintSlt, slt, u32, circuits::u32::slt_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintSltu, sltu, u32, circuits::u32::sltu_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintAnd, and, u32, circuits::u32::and_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintOr, or, u32, circuits::u32::or_codegen::OUTPUT_CIRCUITS);
-impl_bdd_2w_to_1w_trait!(FheUintXor, xor, u32, circuits::u32::xor_codegen::OUTPUT_CIRCUITS);
