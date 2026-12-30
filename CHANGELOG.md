@@ -328,7 +328,8 @@
 
 ### `poulpy-ckks`
 
-- **Behaviour:** `ckks_rotate_into` and `ckks_rotate_assign` compose power-of-two rotations when the direct rotation key is missing. For different source and output radices, size scratch at both layouts and take the maximum. Narrowing requires equal radices.
+- **Behaviour:** `ckks_rotate_into` and `ckks_rotate_assign` compose power-of-two rotations when the direct rotation key is missing. Use `ckks_rotate_into_tmp_bytes` with both operand layouts for the first step, then take the maximum with the in-place queries for the remaining keys. Narrowing requires equal radices.
+- **Breaking:** Direct implementations of `CKKSRotateOps` must provide `ckks_rotate_into_tmp_bytes`. Backends implementing `CKKSRotateImpl` must provide `ckks_rotate_with_key_into_tmp_bytes`. Both queries take the source and destination layouts.
 - **Fix:** `Quad` uses binary128 `libm` for `min` and `max` on wasm32.
 - **Breaking:** Implementors of `ScratchArenaTakeCKKSEncodingBuffer` must provide `take_ckks_encoding_buffer_with_workspace`. Pass the scalar count and the total returned by `ckks_encoding_buffer_tmp_bytes` to the corresponding method on the underlying arena.
 - **Fix:** `PaCoSecretSpec::sigma_slots_reim` wipes its encoding workspace on return or unwind. Size the arena with `ckks_encoding_buffer_tmp_bytes(4 * plan.c())`.

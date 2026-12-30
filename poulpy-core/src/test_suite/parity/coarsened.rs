@@ -53,10 +53,7 @@ where
     fn lookup_automorphism_key(&self, p: i64, _k: TorusPrecision) -> Result<GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>> {
         self.0
             .get(&p)
-            .ok_or(CoreError::GGLWEKeyUse {
-                op: "get_automorphism_key",
-                detail: format!("no automorphism key for p={p}"),
-            })?
+            .ok_or(CoreError::MissingAutomorphismKey { p })?
             .with_k_digit(self.1)
     }
 }

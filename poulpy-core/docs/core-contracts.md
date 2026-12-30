@@ -177,11 +177,13 @@ own layout. It covers a copy of that key at fewer digits, `gglwe_copy`
 `k_offset + dnum' * k_digit + k_aux`; the `_assign` operations switch the copy
 in place.
 
-`GetAutomorphismKey::get_automorphism_key` and `GetTensorKey::get_tensor_key`
-return `CoreError::GGLWEKeyUse` for a key that does not cover the width asked
-for, so a scheme can report it as an error. An operation given a key directly
-panics through `layouts::assert_key_covers`. An override refuses the same
-inputs.
+An automorphism key source returns `CoreError::MissingAutomorphismKey` when it
+has no key for the requested element. `GetAutomorphismKey::get_automorphism_key`
+returns `CoreError::GGLWEKeyUse` if the source supplies a key for another
+element. Both checked automorphism and tensor key lookups return
+`CoreError::GGLWEKeyTooNarrow` when the key does not cover the requested width.
+An operation given a key directly panics through `layouts::assert_key_covers`
+on insufficient coverage. An override refuses the same inputs.
 
 References, derived defaults and overrides share the gadget operand, product
 window and limb placement helpers of `poulpy_core::gadget` and the refusal

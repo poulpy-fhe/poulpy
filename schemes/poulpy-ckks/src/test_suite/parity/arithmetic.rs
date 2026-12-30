@@ -864,7 +864,7 @@ where
     let before = snapshot::<BE, _, Rg>(&out);
     let input = fixture_ciphertext::<BE, Rg>(module, &src, 52);
     let input_before = snapshot::<BE, _, Rg>(&input);
-    let bytes = BE::ckks_rotate_tmp_bytes(module, &src, &infos).max(BE::ckks_rotate_tmp_bytes(module, &dst, &infos));
+    let bytes = BE::ckks_rotate_into_tmp_bytes(module, &dst, &src, &infos);
     let mut wide = src;
     wide.glwe_layout.k = 96usize.into();
     let wider = fixture_ciphertext::<BE, Rg>(module, &wide, 53);

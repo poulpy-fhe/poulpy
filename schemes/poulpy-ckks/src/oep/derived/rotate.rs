@@ -3,7 +3,7 @@ use arrayvec::ArrayVec;
 use poulpy_core::{
     CoreError,
     layouts::{
-        GGLWEInfos, GLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
+        GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
         prepared::GLWEAutomorphismKeyPreparedBackendRef,
     },
 };
@@ -26,6 +26,15 @@ pub(crate) fn ckks_rotate_tmp_bytes_derived<BE: CKKSRotateImpl<Rg>, C: CKKSCtBou
     key_infos: &K,
 ) -> usize {
     BE::ckks_rotate_with_key_tmp_bytes(module, ct_infos, key_infos).max(module.ckks_copy_tmp_bytes(ct_infos, ct_infos))
+}
+
+pub(crate) fn ckks_rotate_into_tmp_bytes_derived<BE: CKKSRotateImpl<Rg>, Rg: Ring>(
+    module: &Module<BE>,
+    dst: &impl CKKSCtBounds,
+    src: &impl CKKSCtBounds,
+    key: &impl GGLWEInfos,
+) -> usize {
+    BE::ckks_rotate_with_key_into_tmp_bytes(module, dst, src, key).max(module.ckks_copy_tmp_bytes(dst, src))
 }
 
 pub(crate) fn ckks_rotate_into_derived<BE, Dst, Src, H, Rg: Ring>(
@@ -56,8 +65,8 @@ where
     match keys.get_automorphism_key(p, switch_k) {
         Ok(key) => {
             if src.base2k() != dst.base2k() {
-                let out = rotation_output(dst, Some(src))?;
-                let bytes = rotation_step_bytes("ckks_rotate_into", module, &out, Some(src), &key)?;
+                rotation_output(dst, Some(src))?;
+                let bytes = rotation_step_bytes("ckks_rotate_into", module, dst, Some(src), &key)?;
                 ensure_scratch("ckks_rotate_into", scratch, bytes)?;
             }
             BE::ckks_rotate_with_key_into(module, dst, src, &key, scratch)
@@ -109,7 +118,7 @@ fn rotation_output(dst: &impl CKKSCtBounds, src: Option<&impl CKKSCtBounds>) -> 
 fn rotation_step_bytes<BE: CKKSRotateImpl<Rg>, Rg: Ring>(
     op: &'static str,
     module: &Module<BE>,
-    out: &CKKSLayout,
+    out: &impl CKKSCtBounds,
     src: Option<&impl CKKSCtBounds>,
     key: &GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>,
 ) -> Result<usize> {
@@ -118,13 +127,11 @@ fn rotation_step_bytes<BE: CKKSRotateImpl<Rg>, Rg: Ring>(
         key.n() == out.n() && key.rank_in() == out.rank() && key.rank_out() == out.rank() && key.k_offset().as_usize() == 0,
         "incompatible rotation key layout"
     );
-    let bytes = BE::ckks_rotate_with_key_tmp_bytes(module, out, key);
-    if let Some(a) = src
-        && a.base2k() != out.base2k()
-    {
-        return Ok(bytes.max(BE::ckks_rotate_with_key_tmp_bytes(module, a, key)));
-    }
-    Ok(bytes)
+    Ok(if let Some(a) = src {
+        BE::ckks_rotate_with_key_into_tmp_bytes(module, out, a, key)
+    } else {
+        BE::ckks_rotate_with_key_tmp_bytes(module, out, key)
+    })
 }
 
 fn rotate_binary<BE, Dst, Src, H, Rg: Ring>(
@@ -182,7 +189,12 @@ where
                     return Err(CKKSCompositionError::automorphism_key_lookup(op, step, step_k.into(), source).into());
                 }
             };
-            bytes = bytes.max(rotation_step_bytes(op, module, &out, input.take(), &key)?);
+            let step_bytes = if let Some(a) = input.take() {
+                rotation_step_bytes(op, module, dst, Some(a), &key)?
+            } else {
+                rotation_step_bytes(op, module, &out, None::<&Dst>, &key)?
+            };
+            bytes = bytes.max(step_bytes);
             chain.push(key);
         }
         ensure_scratch(op, scratch, bytes)?;

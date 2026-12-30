@@ -49,12 +49,22 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// Only the first step can narrow the source. Later steps need key coverage
 /// of the output precision.
 pub trait CKKSRotateOps<BE: Backend, Rg: Ring = Standard> {
-    /// Scratch is reused between steps. Take the maximum over the queries for
-    /// the individual rotations. If the source and output have different
-    /// `base2k`, include both layouts in the maximum for the first key.
+    /// Scratch for an in-place rotation at `ct_infos` or an out-of-place
+    /// rotation between operands of that same layout. For a key chain, take
+    /// the maximum over the key layouts in use.
     fn ckks_rotate_tmp_bytes<C, K>(&self, ct_infos: &C, key_infos: &K) -> usize
     where
         C: CKKSCtBounds,
+        K: GGLWEInfos;
+
+    /// Scratch for an out-of-place rotation using the source and destination
+    /// layouts before rotation. For a key chain, use this query for the first
+    /// step and take the maximum with [`Self::ckks_rotate_tmp_bytes`] for later
+    /// steps at the stamped output layout.
+    fn ckks_rotate_into_tmp_bytes<Dst, Src, K>(&self, dst: &Dst, src: &Src, key: &K) -> usize
+    where
+        Dst: CKKSCtBounds,
+        Src: CKKSCtBounds,
         K: GGLWEInfos;
 
     /// Computes `dst = rotate(src, k)`: shifts all slots by `k` positions.
@@ -65,9 +75,9 @@ pub trait CKKSRotateOps<BE: Backend, Rg: Ring = Standard> {
     /// `base2k` values, or incompatible operand or key layouts in a decomposition.
     /// Narrowing past the source budget returns `InsufficientHomomorphicCapacity`.
     /// Identity shifts propagate [`CKKSCopyOps::ckks_copy`](crate::api::CKKSCopyOps::ckks_copy) errors.
-    /// Other shifts return `MissingAutomorphismKey` on absence or refusal and
-    /// `AutomorphismKeyTooNarrow` for insufficient key coverage. The underlying
-    /// key error is preserved. Scratch shortfalls detected during preflight
+    /// Other shifts return `MissingAutomorphismKey` on absence and
+    /// `AutomorphismKeyTooNarrow` for insufficient key coverage. A key-source
+    /// refusal is propagated as an error without trying another decomposition. Scratch shortfalls detected during preflight
     /// return [`CKKSError::Internal`](crate::CKKSError::Internal).
     /// `dst` is untouched on `Err`.
     fn ckks_rotate_into<Dst, Src, H>(
@@ -89,8 +99,9 @@ pub trait CKKSRotateOps<BE: Backend, Rg: Ring = Standard> {
     /// # Errors
     ///
     /// `InvalidOperand` for an inadmissible shift or incompatible component key
-    /// layout, `MissingAutomorphismKey` on absence or refusal, and
+    /// layout, `MissingAutomorphismKey` on absence, and
     /// `AutomorphismKeyTooNarrow` for insufficient coverage of `dst.k()`.
+    /// A key-source refusal is propagated without trying another decomposition.
     /// Insufficient scratch for a decomposition returns
     /// [`CKKSError::Internal`](crate::CKKSError::Internal). `dst` is untouched on `Err`.
     fn ckks_rotate_assign<Dst, H>(&self, k: i64, dst: &mut Dst, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>

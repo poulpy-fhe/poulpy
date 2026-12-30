@@ -575,6 +575,23 @@ pub(crate) fn product_depth(slot_layout: SlotLayout, log_delta: usize) -> Option
     }
 }
 
+/// Scratch for work on a widened ciphertext followed by rounding into `dst`.
+pub(crate) fn shaped_scratch_bytes<BE: Backend, Rg: Ring>(
+    module: &(impl CKKSRoundOps<BE, Rg> + ?Sized),
+    dst: &impl CKKSCtBounds,
+    wide: &impl CKKSCtBounds,
+    work_bytes: usize,
+) -> usize {
+    let wide_bytes = BE::scratch_aligned(BE::vec_znx_bytes_of(
+        wide.n().as_usize(),
+        wide.rank().as_usize() + 1,
+        wide.size(),
+    ));
+    wide_bytes
+        .checked_add(work_bytes.max(module.ckks_round_tmp_bytes(dst, wide)))
+        .expect("CKKS shaping scratch size overflow")
+}
+
 /// A ciphertext shaped as `dst` at width `k`, for a result rounded into `dst`.
 pub(crate) fn take_wide<'a, BE: Backend + 'a, D: CKKSCtBounds, Rg: Ring>(
     scratch: &'a mut ScratchArena<'_, BE>,
