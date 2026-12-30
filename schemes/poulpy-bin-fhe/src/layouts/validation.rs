@@ -59,6 +59,11 @@ pub(crate) fn check_word_select<T: UnsignedInteger>(
     );
 }
 
+pub(crate) fn check_staged_word<T: UnsignedInteger>(n: usize, res: &impl GLWEInfos, selector: &impl GGSWInfos) {
+    check_word_select::<T>(n, res, selector, res, res);
+    assert!(res.k().as_usize() >= 2, "staged word needs at least two bits of precision");
+}
+
 pub(crate) fn check_mask_precision(infos: &impl LWEInfos) {
     assert!(
         valid_uniform_precision(infos.base2k().as_usize(), infos.k().as_usize()),

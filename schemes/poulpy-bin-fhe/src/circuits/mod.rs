@@ -1,5 +1,7 @@
 //! Binary decision diagrams and their per-output node sequences.
 
+pub(crate) mod division;
+pub(crate) mod mul;
 mod shift;
 pub(crate) use shift::ShiftCircuit;
 #[doc(hidden)]

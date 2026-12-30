@@ -37,6 +37,7 @@
 ### CPU backends
 
 - `poulpy-cpu-portable` and the scheme crates build for `wasm32-unknown-unknown`, including `test-utils` for `poulpy-gbfv` and `poulpy-blas`. `kernels::zq::le_words` and `kernels::zq::from_le_words` convert between an integer and its 64-bit words on 32-bit and 64-bit targets.
+- The AVX-512 `bin_fhe` benchmark binary runs encrypted word arithmetic with `enable-avx512f` and `enable-bin-fhe`.
 - **Behaviour:** the `vec_znx_big_normalize` of every CPU backend type (portable FFT64 and NTT4x30, the Rayon types, AVX, AVX-512, IFMA and NEON) and of `poulpy-cpu-oracle` starts with `oep::check_big_normalize` of `poulpy-hal` without a witness as with one, so an invalid call without a witness is refused before any write with its messages: a destination of another degree with "normalize: operand degree differs from the result degree", where the portable kernels said "big normalize: degree mismatch", and, on 64-bit big words, a radix above 62, which the portable kernels, the Rayon FFT64 kernel and the oracle accepted. Valid calls write the same bits.
 - **Fix:** portable addition and subtraction accept a coefficient window of the result width beside a dense operand whose degree divides that width, including a non-power-of-two width. A narrower operand must be dense: every portable embedding slot, the in-place forms, `vec_znx_big_from_small` and the small-operand forms of `VecZnxBig` included, refuses a window of another width than the result with the message of `layouts::check_embedded_operand` of `poulpy-hal` before any write, where the in-place and from-small kernels embedded it as a dense operand. The Rayon, AVX, AVX-512 and NEON types reach the same kernels.
 - **Behaviour:** the portable kernels with an embedding slot, and the AVX, AVX-512 and NEON convolutions that share them, refuse an operand degree that does not embed into the result degree with the message of `layouts::check_embedded_degree` of `poulpy-hal`, in place of a message formatting both degrees.
@@ -211,6 +212,7 @@
 
 ### `poulpy-bin-fhe`
 
+- `FheUintMul` computes a wrapping product with at least two polynomial coefficients per bit. `FheUintDiv` and `FheUintDivu` compute signed and unsigned quotients with a reusable `FheUintDivisionPlan`. Both return all ones on division by zero. Signed overflow wraps.
 - Logical and arithmetic shifts and left and right rotations share encrypted intermediate results across output bits through stage-parallel CMux evaluation. They retain the coefficient output of the per-bit BDD circuits at every supported width.
 - **Breaking:** Callers of the two-word BDD scratch reference need `Module<BE>: GLWECmux<BE>`. Callers of the evaluation reference also need `GLWEZero<BE>`, `VecZnxAddScalarAssign<BE>` and `ModuleCoreAlloc`.
 - The 27 BDD integer operations and their serial and parallel scratch queries support `u8`, `u16`, `u64` and `u128` alongside `u32`. The degree must be a multiple of the word width. New operations include bitwise NOT, wrapping negation, equality, inequality, signed and unsigned comparisons and extrema, and rotations. Shift and rotation counts are reduced modulo the width.
@@ -275,6 +277,7 @@
 ### `poulpy-bench`
 
 - The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
+- `bench_word_arithmetic` measures encrypted 32-bit multiplication and signed and unsigned division with prepared inputs. The AVX-512 `bin_fhe` binary registers the three runners.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
 - **Breaking:** `BddBenchModule` now requires `CircuitBootstrappingExecute<CGGI, B>`. The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters and measures preparation with a reusable plan.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.

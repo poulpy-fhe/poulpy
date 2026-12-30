@@ -1,22 +1,22 @@
 //! Key lifecycle and packed-to-prepared integer parity.
 use super::{
-    ParityBackend, assert_panics_with, assert_short_scratch_panics, fixture_glwe, gglwe_prepared_bytes, snapshot_glwe,
+    GlweSnapshot, ParityBackend, assert_panics_with, assert_untagged, fixture_glwe, gglwe_prepared_bytes, snapshot_glwe,
     snapshot_prepared_bits,
 };
 use crate::{
     api::{
         BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyEncryptSk,
         BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
-        CircuitBootstrappingKeyPreparedFactory, FheUintEq, FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu,
-        FheUintNe, FheUintNeg, FheUintNot, FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr, FheUintSelect,
-        FheUintSge, FheUintSgeu, FheUintSgt, FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSra, FheUintSrl,
-        FheUintXor, GLWECmux,
+        CircuitBootstrappingKeyPreparedFactory, FheUintDiv, FheUintDivu, FheUintEq, FheUintIdentity, FheUintMax, FheUintMaxu,
+        FheUintMin, FheUintMinu, FheUintMul, FheUintNe, FheUintNeg, FheUintNot, FheUintPrepare, FheUintPreparedEncryptSk,
+        FheUintRotl, FheUintRotr, FheUintSelect, FheUintSge, FheUintSgeu, FheUintSgt, FheUintSgtu, FheUintSle, FheUintSleu,
+        FheUintSll, FheUintSra, FheUintSrl, FheUintXor, GLWECmux,
     },
     bootstrapping::CGGI,
     circuits,
     layouts::{
         BDDKey, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, BlindRotationKeyLayout, CircuitBootstrappingKeyInfos,
-        CircuitBootstrappingKeyLayout, FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit,
+        CircuitBootstrappingKeyLayout, FheUint, FheUintDivisionPlan, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit,
     },
     reference::{
         bdd::{BDDKeyEncryptSkReference, FheUintPreparedEncryptSkReference},
@@ -25,8 +25,9 @@ use crate::{
 };
 use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{
-    GGSWEncryptSk, GLWEAutomorphismKeyEncryptSk, GLWEExternalProduct, GLWEKeyswitch, GLWERotate, GLWESwitchingKeyEncryptSk,
-    GLWETensorKeyEncryptSk, GLWEToLWEKeyEncryptSk, LWEFromGLWE, LWESampleExtract, TransferInto,
+    GGSWEncryptSk, GLWEAdd, GLWEAutomorphismKeyEncryptSk, GLWECopy, GLWEExternalProduct, GLWEKeyswitch, GLWENormalize, GLWEPack,
+    GLWERotate, GLWESub, GLWESwitchingKeyEncryptSk, GLWETensorKeyEncryptSk, GLWEToLWEKeyEncryptSk, GLWETrace, GLWEZero,
+    LWEFromGLWE, LWESampleExtract, TransferInto,
     api::{
         GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory,
         GLWESecretSampling, GLWESwitchingKeyPreparedFactory, GLWEToLWEKeyPreparedFactory, LWESecretSampling,
@@ -37,6 +38,7 @@ use poulpy_core::{
         GLWETensorKeyLayout, GLWEToLWEKeyAlloc, GLWEToLWEKeyLayout, LWEAlloc, LWEInfos, LWESecretAlloc,
     },
 };
+use poulpy_hal::api::VecZnxAddAssign;
 use poulpy_hal::layouts::{HostBytesBackend, Module, ScratchArena, WriterTo};
 
 fn key_layout(n: usize, bridge: bool) -> BDDKeyLayout {
@@ -152,7 +154,7 @@ fn raw_key_bytes<BE: ParityBackend>(
 fn observe<BE: ParityBackend>(
     module: &Module<BE>,
     value: &FheUintPrepared<BE::OwnedBuf, u8, BE>,
-) -> (GGSWLayout, Vec<super::GlweSnapshot>)
+) -> (GGSWLayout, Vec<GlweSnapshot>)
 where
     Module<BE>: GLWEExternalProduct<BE>,
 {
@@ -283,6 +285,54 @@ fn check_select_parity<BR: ParityBackend, BT: ParityBackend>(
     assert_eq!(snapshot_glwe::<BR, _>(&r), snapshot_glwe::<BT, _>(&t));
 }
 
+fn staged<BE: ParityBackend>(
+    module: &Module<BE>,
+    a: &FheUintPrepared<BE::OwnedBuf, u8, BE>,
+    b: &FheUintPrepared<BE::OwnedBuf, u8, BE>,
+    key: &BDDKeyPrepared<BE::OwnedBuf, CGGI, BE>,
+) -> [GlweSnapshot; 3]
+where
+    Module<BE>: GLWEAdd<BE>
+        + GLWESub<BE>
+        + GLWEPack<BE>
+        + GLWENormalize<BE>
+        + GLWETrace<BE>
+        + GLWECopy<BE>
+        + GLWEZero<BE>
+        + VecZnxAddAssign<BE>
+        + GLWERotate<BE>
+        + CircuitBootstrappingExecute<CGGI, BE>
+        + GLWECmux<BE>
+        + GGSWPreparedFactory<BE>
+        + FheUintPrepare<CGGI, BE>,
+{
+    let layout = GLWELayout {
+        n: a.n(),
+        rank: a.rank(),
+        base2k: a.base2k(),
+        k: 30usize.into(),
+    };
+    let mut res = FheUint {
+        bits: fixture_glwe(module, &layout, 83),
+        _phantom: std::marker::PhantomData,
+    };
+    let before = [a, b].map(|w| snapshot_prepared_bits(&w.bits));
+    let bytes = res.mul_tmp_bytes(module, &layout, a, b, key);
+    with_scratch::<BE, _>(bytes, |s| res.mul(module, a, b, key, s));
+    let product = snapshot_glwe::<BE, _>(&res);
+    let mut signed = FheUintDivisionPlan::new(module, &layout, a, key);
+    let bytes = res.div_tmp_bytes(module, &layout, a, b, signed.layout(), key);
+    with_scratch::<BE, _>(bytes, |s| res.div(module, a, b, &mut signed, key, s));
+    let quotient = snapshot_glwe::<BE, _>(&res);
+    let mut unsigned = FheUintDivisionPlan::new(module, &layout, a, key);
+    let bytes = res.divu_tmp_bytes(module, &layout, a, b, unsigned.layout(), key);
+    with_scratch::<BE, _>(bytes, |s| res.divu(module, a, b, &mut unsigned, key, s));
+    assert!(before == [a, b].map(|w| snapshot_prepared_bits(&w.bits)));
+    let outputs = [product, quotient, snapshot_glwe::<BE, _>(&res)];
+    assert_untagged("staged arithmetic", &outputs);
+    outputs
+}
+
 /// Transfers a single raw BDD key and packed input, prepares independently, and
 /// checks every prepared bit through a coefficient-domain external product.
 /// Covers optional rank switching, full/custom ranges, empty ranges, reuse, and
@@ -304,6 +354,16 @@ where
         + LWESecretSampling<BR>
         + BDDCircuitExecute1WTo1W<BR>
         + BDDCircuitExecute2WTo1W<BR>
+        + GLWEAdd<BR>
+        + GLWESub<BR>
+        + GLWEPack<BR>
+        + GLWENormalize<BR>
+        + GLWETrace<BR>
+        + GLWECopy<BR>
+        + GLWEZero<BR>
+        + VecZnxAddAssign<BR>
+        + GLWERotate<BR>
+        + CircuitBootstrappingExecute<CGGI, BR>
         + GLWECmux<BR>,
     Module<BT>: poulpy_hal::api::ModuleNew<BT>
         + BDDKeyPreparedFactory<CGGI, BT>
@@ -323,6 +383,14 @@ where
         + GLWEExternalProduct<BT>
         + BDDCircuitExecute1WTo1W<BT>
         + BDDCircuitExecute2WTo1W<BT>
+        + GLWEAdd<BT>
+        + GLWESub<BT>
+        + GLWEPack<BT>
+        + GLWENormalize<BT>
+        + GLWETrace<BT>
+        + GLWECopy<BT>
+        + GLWEZero<BT>
+        + VecZnxAddAssign<BT>
         + GLWECmux<BT>,
 {
     assert_eq!(module_ref.n(), module_test.n());
@@ -525,6 +593,10 @@ where
         with_scratch::<BT, _>(bt_bytes, |s| {
             module_test.fhe_uint_prepare_custom(&mut right_test, &input_test, 2, 4, &key_test, s)
         });
+        assert_eq!(
+            staged(module_ref, &res_ref, &right_ref, &key_ref),
+            staged(module_test, &res_test, &right_test, &key_test)
+        );
         let mut expected = FheUint::<_, u8, i64>::alloc_from_infos(module_ref, &bits_layout);
         let mut actual = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &bits_layout);
         let invalid = GLWELayout {
@@ -543,6 +615,9 @@ where
         });
         if module_test.n() < u128::BITS as usize {
             let wide = FheUint::<_, u128, i64>::alloc_from_infos(module_test, &bits_layout);
+            assert_panics_with("multiplication needs two coefficients per bit", || {
+                wide.mul_tmp_bytes(module_test, &bits_layout, &output, &output, &key_test)
+            });
             assert_panics_with("invalid packed word degree", || {
                 wide.identity_tmp_bytes(module_test, &bits_layout, &output, &key_test)
             });
@@ -560,7 +635,7 @@ where
         input_ref.transfer_into(&mut actual);
         let tb = actual.identity_tmp_bytes(module_test, &bits_layout, &output, &key_test);
         let before = snapshot_glwe::<BT, _>(&actual);
-        assert_short_scratch_panics::<BT, _>(tb, "bdd_circuit_execute_1w_to_1w: insufficient scratch", |s| {
+        assert_refuses_before_scratch::<BT>(tb - 1, "bdd_circuit_execute_1w_to_1w: insufficient scratch", |s| {
             actual.identity(module_test, &res_test, &key_test, s)
         });
         assert_eq!(before, snapshot_glwe::<BT, _>(&actual));

@@ -1,22 +1,25 @@
 use super::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext, decrypt_checked};
 use crate::{
     api::{
-        BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, CircuitBootstrappingExecute, FheUintAdd, FheUintAnd, FheUintEq,
-        FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu, FheUintNe, FheUintNeg, FheUintNot, FheUintOr,
-        FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr, FheUintSelect, FheUintSge, FheUintSgeu, FheUintSgt,
-        FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSlt, FheUintSltu, FheUintSra, FheUintSrl, FheUintSub,
-        FheUintXor, GLWECmux,
+        BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, CircuitBootstrappingExecute, FheUintAdd, FheUintAnd, FheUintDiv,
+        FheUintDivu, FheUintEq, FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu, FheUintMul, FheUintNe,
+        FheUintNeg, FheUintNot, FheUintOr, FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr, FheUintSelect,
+        FheUintSge, FheUintSgeu, FheUintSgt, FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSlt, FheUintSltu,
+        FheUintSra, FheUintSrl, FheUintSub, FheUintXor, GLWECmux,
     },
     bootstrapping::BlindRotationAlgo,
     circuits,
     encoding::{FromBits, ToBits, UnsignedInteger},
-    layouts::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit},
-    test_suite::parity::{assert_short_scratch_panics, snapshot_glwe, snapshot_prepared_bits},
+    layouts::{FheUint, FheUintDivisionPlan, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit},
+    test_suite::parity::{assert_panics_with, assert_short_scratch_panics, snapshot_glwe, snapshot_prepared_bits},
 };
 use paste::paste;
-use poulpy_core::{GLWEDecrypt, GLWEEncryptSk, GLWENoise, test_suite::with_scratch};
+use poulpy_core::{
+    GLWEAdd, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWENoise, GLWENormalize, GLWEPack, GLWERotate, GLWESub, GLWETrace, GLWEZero,
+    layouts::GLWELayout, test_suite::with_scratch,
+};
 use poulpy_hal::{
-    api::ModuleNew,
+    api::{ModuleNew, VecZnxAddAssign},
     layouts::{Backend, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena, ZnxViewMut},
 };
 use rand::Rng;
@@ -30,15 +33,25 @@ pub(super) fn check_scratch<BE: Backend<ZnxWord = i64, OwnedBuf: HostDataMut>, T
     bytes: usize,
     run: impl Fn(&mut FheUint<BE::OwnedBuf, T, i64>, &mut ScratchArena<'_, BE>),
 ) {
-    res.bits.data_mut().raw_mut().fill(1);
-    let snapshot = || inputs.map(|word| snapshot_prepared_bits(&word.bits));
-    let inputs_before = snapshot();
-    let before = snapshot_glwe::<BE, _>(res);
     let message = if N == 1 {
         "bdd_circuit_execute_1w_to_1w: insufficient scratch"
     } else {
         "bdd_circuit_execute_2w_to_1w: insufficient scratch"
     };
+    check_budget(res, inputs, bytes, message, run);
+}
+
+fn check_budget<BE: Backend<ZnxWord = i64, OwnedBuf: HostDataMut>, T: UnsignedInteger, const N: usize>(
+    res: &mut FheUint<BE::OwnedBuf, T, i64>,
+    inputs: [&PreparedWord<BE, T>; N],
+    bytes: usize,
+    message: &str,
+    mut run: impl FnMut(&mut FheUint<BE::OwnedBuf, T, i64>, &mut ScratchArena<'_, BE>),
+) {
+    res.bits.data_mut().raw_mut().fill(1);
+    let snapshot = || inputs.map(|word| snapshot_prepared_bits(&word.bits));
+    let inputs_before = snapshot();
+    let before = snapshot_glwe::<BE, _>(res);
     assert_short_scratch_panics::<BE, _>(bytes, message, |s| run(res, s));
     assert_eq!(before, snapshot_glwe::<BE, _>(res));
     assert!(inputs_before == snapshot());
@@ -311,3 +324,63 @@ width_test!(u16, i16);
 width_test!(u32, i32);
 width_test!(u64, i64);
 width_test!(u128, i128);
+
+/// Products and quotients, including signed overflow, truncation and zero divisors.
+pub fn test_bdd_mul_div<BRA, BE>(ctx: &TestContext<BRA, BE>)
+where
+    BRA: BlindRotationAlgo,
+    BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
+    Module<BE>: ModuleNew<BE>
+        + FheUintPreparedFactory<u8, BE>
+        + FheUintPreparedEncryptSk<u8, BE>
+        + GLWEAdd<BE>
+        + GLWESub<BE>
+        + GLWEPack<BE>
+        + GLWENormalize<BE>
+        + GLWETrace<BE>
+        + GLWECopy<BE>
+        + GLWERotate<BE>
+        + GLWEZero<BE>
+        + VecZnxAddAssign<BE>
+        + GLWECmux<BE>
+        + GLWEDecrypt<BE>
+        + FheUintPrepare<BRA, BE>
+        + CircuitBootstrappingExecute<BRA, BE>,
+{
+    let (module, key) = (&ctx.module, &ctx.bdd_key);
+    let mut res = FheUint::alloc_from_infos(module, &TEST_GLWE_INFOS);
+    let mut signed = FheUintDivisionPlan::new(module, &TEST_GLWE_INFOS, &TEST_GGSW_INFOS, key);
+    let mut unsigned = FheUintDivisionPlan::new(module, &TEST_GLWE_INFOS, &TEST_GGSW_INFOS, key);
+    let mismatch = GLWELayout {
+        k: 25usize.into(),
+        ..TEST_GLWE_INFOS
+    };
+    assert_panics_with("division plan layout mismatch", || {
+        res.div_tmp_bytes(module, &mismatch, &TEST_GGSW_INFOS, &TEST_GGSW_INFOS, signed.layout(), key)
+    });
+    let narrow = GLWELayout {
+        k: 1usize.into(),
+        ..TEST_GLWE_INFOS
+    };
+    assert_panics_with("staged word needs at least two bits of precision", || {
+        res.mul_tmp_bytes(module, &narrow, &TEST_GGSW_INFOS, &TEST_GGSW_INFOS, key)
+    });
+    for [x, y] in [[209u8, 7], [128, 255], [201, 0], [0, 0], [255, 253]] {
+        let [a, b] = operands(ctx, [x, y]);
+        macro_rules! check {
+            ($op:ident, $expected:expr $(, $plan:ident)?) => {
+                paste! {
+                    let bytes = res.[<$op _tmp_bytes>](module, &res, &a, &b, $($plan.layout(),)? key);
+                    let message = concat!(stringify!($op), ": insufficient scratch");
+                    check_budget(&mut res, [&a, &b], bytes, message, |out, s| {
+                        out.$op(module, &a, &b, $(&mut $plan,)? key, s)
+                    });
+                    assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), $expected);
+                }
+            };
+        }
+        check!(mul, x.wrapping_mul(y));
+        check!(div, if y == 0 { 255 } else { (x as i8).wrapping_div(y as i8) as u8 }, signed);
+        check!(divu, x.checked_div(y).unwrap_or(255), unsigned);
+    }
+}

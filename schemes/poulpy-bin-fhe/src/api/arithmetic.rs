@@ -13,8 +13,10 @@ macro_rules! impl_bdd_widths {
 
 mod binary;
 mod select;
+mod staged;
 mod unary;
 
 pub use binary::*;
 pub use select::*;
+pub use staged::*;
 pub use unary::*;

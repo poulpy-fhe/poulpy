@@ -956,6 +956,32 @@ impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
         Self::pack_prepared_into(module, &mut self.bits, other, keys, scratch)
     }
 
+    pub(crate) fn set_unit<BE: Backend<OwnedBuf = D, ZnxWord = i64>>(
+        module: &Module<BE>,
+        one: &mut (impl GLWEToBackendMut<BE> + GLWEInfos),
+        other: &FheUintPrepared<D, T, BE>,
+    ) where
+        Module<BE>: VecZnxAddAssign<BE>,
+    {
+        BE::wipe_view(one.to_backend_mut().data_mut().data_mut());
+        module.vec_znx_add_assign(
+            one.to_backend_mut().data_mut(),
+            0,
+            &vec_znx_backend_ref::<BE, Standard>(&other.packing_unit),
+            0,
+        );
+        one.set_canonical(true);
+
+        #[cfg(feature = "capture")]
+        BE::declare_encoded(
+            module,
+            EncodedRole::Constant,
+            one.base2k().as_usize(),
+            one.to_backend_mut().data_mut(),
+            0,
+        );
+    }
+
     pub(super) fn pack_prepared_into<M, H, BE, R>(
         module: &M,
         res: &mut R,
@@ -980,24 +1006,8 @@ impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
         let (mut zero, rest) = scratch.borrow().take_glwe_scratch::<_, Standard>(res);
         let (mut one, rest) = rest.take_glwe_scratch::<_, Standard>(res);
         BE::wipe_view(zero.to_backend_mut().data_mut().data_mut());
-        BE::wipe_view(one.to_backend_mut().data_mut().data_mut());
-        module.borrow().vec_znx_add_assign(
-            one.to_backend_mut().data_mut(),
-            0,
-            &vec_znx_backend_ref::<BE, Standard>(&other.packing_unit),
-            0,
-        );
         zero.set_canonical(true);
-        one.set_canonical(true);
-
-        #[cfg(feature = "capture")]
-        BE::declare_encoded(
-            module.borrow(),
-            EncodedRole::Constant,
-            res.base2k().as_usize(),
-            one.to_backend_mut().data_mut(),
-            0,
-        );
+        FheUint::<BE::OwnedBuf, T, i64>::set_unit(module.borrow(), &mut one, other);
 
         let (mut out_bits, mut work) = rest.take_glwe_slice_scratch::<_, Standard>(T::BITS as usize, res);
         for (i, bit) in out_bits.iter_mut().enumerate() {

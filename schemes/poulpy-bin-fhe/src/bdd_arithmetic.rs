@@ -39,6 +39,9 @@
 //!
 //! - [Identity](FheUintIdentity), [bitwise complement](FheUintNot) and [wrapping negation](FheUintNeg).
 //! - Wrapping [addition](FheUintAdd) and [subtraction](FheUintSub), [AND](FheUintAnd), [OR](FheUintOr) and [XOR](FheUintXor).
+//! - [Multiplication](FheUintMul) wraps and needs at least two coefficients per bit.
+//! - [Signed](FheUintDiv) and [unsigned](FheUintDivu) division reuse a [`FheUintDivisionPlan`].
+//!   The signed quotient truncates toward zero and wraps on overflow. Zero divisors give all ones.
 //! - Logical [left](FheUintSll) and [right](FheUintSrl) shifts, [arithmetic right shift](FheUintSra),
 //!   and [left](FheUintRotl) and [right](FheUintRotr) rotations use the low `log2(T::BITS)` bits of the count.
 //! - [Equality](FheUintEq) and [inequality](FheUintNe) compare the whole word.
@@ -53,7 +56,7 @@
 //!
 //! ## Threading
 //!
-//! Both `FheUintPrepared` construction and BDD circuit evaluation expose
+//! Multiplication and division are serial. Word preparation and the per-bit BDD circuits expose
 //! `_multi_thread` variants that partition independent output bits through the
 //! selected backend's task executor. Each worker receives its own scratch
 //! slice; the key structures are `Sync`. Serial backends remain serial.
@@ -65,14 +68,16 @@
 //! Size the arena using the corresponding `*_tmp_bytes` query.
 pub use crate::api::{
     BDDCircuitExecute, BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, FheUintAdd,
-    FheUintAnd, FheUintEq, FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu, FheUintNe, FheUintNeg, FheUintNot,
-    FheUintOr, FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr, FheUintSelect, FheUintSge, FheUintSgeu,
-    FheUintSgt, FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSlt, FheUintSltu, FheUintSra, FheUintSrl, FheUintSub,
-    FheUintXor, GGSWBlindRotation, GLWEBlindRetrieval, GLWEBlindRotation, GLWEBlindSelection, GLWECmux, GLWECswap,
+    FheUintAnd, FheUintDiv, FheUintDivu, FheUintEq, FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu,
+    FheUintMul, FheUintNe, FheUintNeg, FheUintNot, FheUintOr, FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr,
+    FheUintSelect, FheUintSge, FheUintSgeu, FheUintSgt, FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSlt,
+    FheUintSltu, FheUintSra, FheUintSrl, FheUintSub, FheUintXor, GGSWBlindRotation, GLWEBlindRetrieval, GLWEBlindRotation,
+    GLWEBlindSelection, GLWECmux, GLWECswap,
 };
 pub use crate::circuits::{BitCircuit, BitCircuitFamily, BitCircuitInfo, BitSize, Circuit, GetBitCircuitInfo, Node};
 pub use crate::encoding::{FromBits, ToBits, UnsignedInteger, encode_word_host};
 pub use crate::layouts::{
-    BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, FheUint, FheUintPrepareDebug, FheUintPrepared,
-    FheUintPreparedDebug, FheUintPreparedFactory, GLWEBlindRetriever, GetGGSWBit, GetGGSWBitMut, ScratchArenaTakeFheUint,
+    BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, FheUint, FheUintDivisionPlan, FheUintDivisionPlanLayout,
+    FheUintPrepareDebug, FheUintPrepared, FheUintPreparedDebug, FheUintPreparedFactory, GLWEBlindRetriever, GetGGSWBit,
+    GetGGSWBitMut, ScratchArenaTakeFheUint,
 };

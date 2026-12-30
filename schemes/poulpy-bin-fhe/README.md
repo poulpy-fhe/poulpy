@@ -18,13 +18,18 @@ from [`layouts`](src/layouts/mod.rs). [`bootstrapping`](src/bootstrapping/mod.rs
 - [Selection](src/api/selection.rs) groups CMux, CSwap, rotations by encrypted bits, selection and retrieval.
 - [BDD execution](src/api/bdd.rs) evaluates circuits on prepared bits. The [integer operations](src/api/arithmetic.rs)
   support `u8`, `u16`, `u32`, `u64` and `u128`. The polynomial degree must be a multiple of
-  the word width. Addition, subtraction and negation wrap. Shifts and rotations reduce counts
+  the word width. Addition, subtraction, multiplication and negation wrap. Shifts and rotations reduce counts
   modulo the width. Signed comparisons, extrema and arithmetic right shift use two's complement.
+- [Multiplication and division](src/api/arithmetic/staged) use prepared inputs. Multiplication needs
+  at least two polynomial coefficients per word bit. Signed `div` truncates toward zero and wraps
+  on overflow. Unsigned `divu` rounds down. Both return all ones for a zero divisor.
 - [Conditional selection](src/api/arithmetic/select.rs) uses one prepared bit to choose between
   two packed words in one CMux.
 
 Use the selected module's scratch query for the actual inputs and output.
-Circuit operations expose matching serial and parallel scratch queries, including identity.
+The per-bit BDD circuits have serial and parallel scratch queries. Multiplication and division
+use serial stages. For repeated division, build a `FheUintDivisionPlan` once for the signed
+or unsigned operation and pass its `layout()` to the corresponding scratch query.
 For repeated preparation, build one constant-output plan with
 `key.parts().0.prepare_to_constant(&module, 1, 1, &output_layout)` and pass it to
 `FheUintPrepared::prepare_with_plan` for each word.
