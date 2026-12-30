@@ -86,14 +86,21 @@ where
         if swap && variant == 1 {
             other_layout.base2k = 24u32.into();
         }
+        let spare = variant == 2;
+        if spare {
+            other_layout.k = 60u32.into();
+        }
         let mut left = fixture_glwe(module, &other_layout, 2);
-        // CMux's false branch may have more limbs than the true branch and destination.
-        // Its immutable storage must not add an unadvertised scratch allocation.
         let mut false_layout = other_layout;
-        if !swap && variant == 3 {
+        // The false branch can be wider than both the true branch and the destination.
+        if !swap && variant == 1 {
             false_layout.k = 179u32.into();
         }
         let mut right = fixture_glwe(module, &false_layout, 3);
+        if spare {
+            left.set_k(layout.k);
+            right.set_k(layout.k);
+        }
         let provenance = poulpy_core::ComponentNoise::from_secret_at(
             poulpy_core::Distribution::TernaryProb(0.5),
             layout.k,
@@ -111,19 +118,35 @@ where
             outputs.push(snapshot_glwe::<BE, _>(&left));
             outputs.push(snapshot_glwe::<BE, _>(&right));
         } else {
-            let mut out_layout = layout;
+            let mut out_layout = other_layout;
             if variant == 4 {
                 out_layout.k = 23u32.into();
             }
             let mut out = fixture_glwe(module, &out_layout, 2);
+            if spare {
+                out.set_k(layout.k);
+            }
             GLWEToBackendMut::<BE>::set_noise(&mut out, Some(provenance.clone()));
-            let a = if matches!(variant, 0 | 3) { &left } else { &right };
-            let bytes = module.glwe_cmux_tmp_bytes(&out, a, &bit);
-            with_scratch::<BE, _>(bytes, |scratch| match variant {
-                0 | 3 => module.glwe_cmux(&mut out, &left, &right, &bit, scratch),
-                1 => module.glwe_cmux_assign(&mut out, &right, &bit, scratch),
-                _ => module.glwe_cmux_neg_assign(&mut out, &right, &bit, scratch),
-            });
+            let bytes = module.glwe_cmux_tmp_bytes(&out, &right, &bit);
+            if variant >= 3 {
+                with_scratch::<BE, _>(bytes, |scratch| module.glwe_cmux_neg_assign(&mut out, &right, &bit, scratch));
+            } else {
+                let mut direct = fixture_glwe(module, &out_layout, 2);
+                if spare {
+                    direct.set_k(layout.k);
+                }
+                let direct_bytes = module.glwe_cmux_tmp_bytes(&direct, &left, &bit);
+                with_scratch::<BE, _>(direct_bytes, |scratch| {
+                    module.glwe_cmux(&mut direct, &left, &right, &bit, scratch)
+                });
+                with_scratch::<BE, _>(bytes, |scratch| module.glwe_cmux_assign(&mut out, &right, &bit, scratch));
+                assert!(direct.is_canonical());
+                let direct = snapshot_glwe::<BE, _>(&direct);
+                if !spare {
+                    assert_eq!(direct, snapshot_glwe::<BE, _>(&out));
+                }
+                outputs.push(direct);
+            }
             assert_eq!(out.noise(), None);
             assert!(out.is_canonical());
             assert_eq!(left.noise(), Some(provenance.clone()));

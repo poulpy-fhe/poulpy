@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use crate::CKKSResult as Result;
 use poulpy_core::{
     GLWEAdd, GLWEAutomorphism, GLWECIEmbed, GLWECITrace, GLWEKeyswitch, GLWENormalize, GLWERotate, GLWEShift, GLWESub,
-    GLWESwitchDegree, GLWEZero,
+    GLWESwitchDegree,
     layouts::{
         Base2K, Degree, GGLWEInfos, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef,
         GetAutomorphismKey, GetGaloisElement, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
@@ -377,7 +377,6 @@ where
         + GLWERotate<BE>
         + GLWEAdd<BE, Standard>
         + GLWESub<BE, Standard>
-        + GLWEZero<BE, Standard>
         + GLWEShift<BE, Standard>
         + GLWENormalize<BE, Standard>
         + GLWEAutomorphism<BE, Standard>
@@ -467,25 +466,36 @@ where
             }
             // The group shares the input secret, so it is merged before one inbound switch.
             let mut packed = module.ckks_ciphertext_alloc_from_glwe_infos(&layout(degree, input.base2k(), input.k()));
-            merge(
-                module,
-                &mut packed,
-                parts.iter().enumerate().map(|(j, ct)| (j as i64, ct)),
-                scratch,
-            );
+            let real = parts.iter().enumerate().map(|(j, ct)| (j as i64, ct));
+            let imag = group
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.1.is_some())
+                .map(|(j, _)| j as i64)
+                .zip(&imags);
             packed.set_meta(meta);
-            if !imags.is_empty() {
-                let positions = group.iter().enumerate().filter(|(_, u)| u.1.is_some()).map(|(j, _)| j as i64);
-                let mut imag = module.ckks_ciphertext_alloc_from_glwe_infos(&packed);
-                merge(module, &mut imag, positions.zip(&imags), scratch);
-                imag.set_meta(meta);
-                module.ckks_mul_i_assign(&mut imag, scratch)?;
-                module.ckks_add_assign(&mut packed, &imag, scratch)?;
-            }
-            dst.set_meta(meta);
             match inbound {
-                Some(inbound) => module.glwe_keyswitch(dst, &packed, &inbound.to_backend_ref(), scratch),
+                Some(key) => {
+                    // Multiplication by i adds N/2 to each monomial shift. The key switch
+                    // normalizes the combined sum before reading its digits.
+                    let rotated = imag.map(|(j, ct)| (j + (degree / 2) as i64, ct));
+                    merge(module, &mut packed, real.chain(rotated), scratch);
+                    dst.set_meta(meta);
+                    module.glwe_keyswitch(dst, &packed, &key.to_backend_ref(), scratch);
+                }
                 None => {
+                    // Without a switch the raw sum of the two centered components is observable.
+                    merge(module, &mut packed, real, scratch);
+                    module.glwe_normalize_assign(&mut packed, scratch);
+                    if !imags.is_empty() {
+                        let mut imaginary = module.ckks_ciphertext_alloc_from_glwe_infos(&packed);
+                        merge(module, &mut imaginary, imag, scratch);
+                        module.glwe_normalize_assign(&mut imaginary, scratch);
+                        imaginary.set_meta(meta);
+                        module.ckks_mul_i_assign(&mut imaginary, scratch)?;
+                        module.ckks_add_assign(&mut packed, &imaginary, scratch)?;
+                    }
+                    dst.set_meta(meta);
                     dst.set_k(packed.k());
                     module.glwe_switch_degree(dst, &packed);
                 }
@@ -822,30 +832,44 @@ fn merge<'s, BE, D, S>(
         + GLWESwitchDegree<BE>
         + GLWERotate<BE>
         + GLWEAdd<BE>
-        + GLWEZero<BE>
         + GLWENormalize<BE>,
     GLWE<BE::OwnedBuf, BE::ZnxWord>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GLWEToBackendMut<BE> + GLWEInfos,
     S: GLWEToBackendRef<BE> + GLWEInfos + 's,
 {
-    let mut embedded = module.glwe_alloc_from_infos(dst);
-    let mut shifted = module.glwe_alloc_from_infos(dst);
-    module.glwe_zero(dst);
+    let mut embedded = None;
+    let mut shifted = None;
     // Dense masks can overlap and be correlated. Each digit contributes at most 2^(base2k - 1).
     let headroom = BE::ZnxWord::BITS - 1 - dst.base2k().as_usize();
     let limit = 1usize << headroom.min(usize::BITS as usize - 1);
     let mut terms = 0;
     for (shift, src) in srcs {
+        if terms == 0 && shift == 0 {
+            module.glwe_switch_degree(dst, src);
+            // Even a single canonical term can contain the positive half-radix endpoint.
+            dst.set_canonical(false);
+            terms = 1;
+            continue;
+        }
         if terms == limit {
             module.glwe_normalize_assign(dst, scratch);
             terms = 1;
         }
-        module.glwe_switch_degree(&mut embedded, src);
-        module.glwe_rotate(shift, &mut shifted, &embedded);
-        module.glwe_add_assign(dst, &shifted);
+        let shifted = shifted.get_or_insert_with(|| module.glwe_alloc_from_infos(dst));
+        if src.n() == dst.n() {
+            module.glwe_rotate(shift, shifted, src);
+        } else {
+            let embedded = embedded.get_or_insert_with(|| module.glwe_alloc_from_infos(dst));
+            module.glwe_switch_degree(embedded, src);
+            module.glwe_rotate(shift, shifted, embedded);
+        }
+        if terms == 0 {
+            module.glwe_switch_degree(dst, shifted);
+        } else {
+            module.glwe_add_assign(dst, shifted);
+        }
         terms += 1;
     }
-    module.glwe_normalize_assign(dst, scratch);
 }
 
 /// Writes the component of `src` at `X^j`, `X^(-j)·src` restricted to `X^g`, into
