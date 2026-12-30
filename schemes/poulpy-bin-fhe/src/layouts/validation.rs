@@ -37,6 +37,28 @@ pub(crate) fn check_extraction_key(word: &impl GLWEInfos, key: &impl BDDKeyInfos
     assert!(lwe.n == word.n() && compatible, "incompatible word extraction key");
 }
 
+pub(crate) fn check_word_select<T: UnsignedInteger>(
+    n: usize,
+    res: &impl GLWEInfos,
+    selector: &impl GGSWInfos,
+    if_true: &impl GLWEInfos,
+    if_false: &impl GLWEInfos,
+) {
+    assert_packed_word_degree::<T>(n, res.n(), [if_true.n(), if_false.n(), selector.n()]);
+    assert!(
+        res.glwe_layout() == if_true.glwe_layout()
+            && res.glwe_layout() == if_false.glwe_layout()
+            && selector.rank() == res.rank()
+            && selector.base2k() == res.base2k()
+            && selector
+                .k_digit()
+                .as_usize()
+                .checked_mul(selector.dnum().as_usize())
+                .is_some_and(|k| k >= res.k().as_usize()),
+        "invalid packed selection layouts"
+    );
+}
+
 pub(crate) fn check_mask_precision(infos: &impl LWEInfos) {
     assert!(
         valid_uniform_precision(infos.base2k().as_usize(), infos.k().as_usize()),

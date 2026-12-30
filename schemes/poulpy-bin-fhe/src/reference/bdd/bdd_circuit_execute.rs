@@ -2,7 +2,7 @@ use crate::{
     api::{BDDCircuitExecute, GLWECmux},
     circuits::{BitSize, GetBitCircuitInfo, Node},
     encoding::UnsignedInteger,
-    layouts::{FheUint, GetGGSWBit, max_selector_tmp_bytes},
+    layouts::{FheUint, GetGGSWBit, max_selector_tmp_bytes, validation::assert_packed_word_degree},
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
@@ -105,19 +105,6 @@ pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C,
                 eval_level(module, out_i, inputs, nodes, state_size, &one, scratch);
             }
         },
-    );
-}
-
-pub(super) fn assert_packed_word_degree<T: UnsignedInteger>(
-    module_degree: usize,
-    output_degree: Degree,
-    inputs: impl IntoIterator<Item = Degree>,
-) {
-    assert!(
-        output_degree.as_usize() == module_degree
-            && module_degree.is_multiple_of(T::BITS as usize)
-            && inputs.into_iter().all(|degree| degree == output_degree),
-        "invalid packed word degree"
     );
 }
 

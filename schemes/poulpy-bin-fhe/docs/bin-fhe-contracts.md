@@ -59,20 +59,26 @@ have caller-selected parity tests.
 
 ## Integer circuits
 
-The integer type selects the circuit at compile time. All eleven operations
-support `u8`, `u16`, `u32`, `u64` and `u128`. The output and selector layouts
-must have the module degree, which must be a multiple of the word width.
-Addition and subtraction wrap at that width. Shift counts use the low
-`log2(T::BITS)` bits. Comparisons produce a word containing zero or one.
+All 28 word operations support `u8`, `u16`, `u32`, `u64` and `u128`. The
+output and inputs must have the module degree, which must be a multiple
+of the word width. The word type selects each BDD circuit at compile time.
 
-The reference evaluator for the built-in shifts shares each CMux stage across
-the output bits. Each stage uses the existing backend executor and worker
-scratch. The shared schedule reproduces the per-bit circuits, including the
-high-to-low selector order of the `u32` shifts.
+Addition, subtraction and negation wrap at the word width. Comparisons
+produce a word containing zero or one. Ordered comparisons and extrema
+interpret the words in two's complement unless the operation ends in `u`.
+Equality and inequality compare all bits.
 
-The comparison circuits for `u8`, `u16`, `u64` and `u128` propagate the
-borrow from the least significant bit to the most significant bit. A
-differing higher pair determines the result regardless of the lower bits.
+Shifts and rotations use the low `log2(T::BITS)` count bits. The reference
+evaluator shares each CMux stage across the output bits and runs it through
+the backend executor. Rotations wrap the source index at the word boundary.
+The shared schedule reproduces the per-bit circuits, including the high-to-low
+selector order of the `u32` shifts. Rotations use low-to-high order at every width.
+
+`select` takes one prepared GGSW bit and two packed branches under the same key.
+One selects the first branch and zero selects the second. Both branches and the
+output must have the same GLWE layout. The selector must match their degree,
+rank and radix, and its decomposition must cover the word ciphertext precision.
+Use `select_tmp_bytes` for the single CMux. No packing key is required.
 
 ## Replacing an operation
 

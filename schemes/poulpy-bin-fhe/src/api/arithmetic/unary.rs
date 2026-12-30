@@ -11,6 +11,11 @@ macro_rules! define_bdd_1w_to_1w_trait {
     ($(#[$meta:meta])* $vis:vis $trait_name:ident, $method_name:ident) => {
         paste::paste! {
             $(#[$meta])*
+            ///
+            /// Writes a canonical packed result with no noise estimate. The input is unchanged.
+            ///
+            /// # Panics
+            /// See [`BDDCircuitExecute1WTo1W`] for degree and scratch checks.
             $vis trait $trait_name<T: UnsignedInteger, BE: Backend> {
 
                 /// Evaluates the circuit with one worker.
@@ -40,7 +45,7 @@ macro_rules! define_bdd_1w_to_1w_trait {
                     BE: Backend<ZnxWord = i64>,
                     Self: GLWEToBackendMut<BE>;
 
-                /// Scratch for [`Self::identity`], including repacking.
+                /// Scratch for serial evaluation, including repacking.
                 fn [<$method_name _tmp_bytes>]<M, R, A, H>(&self, module: &M, res_infos: &R, a_infos: &A, key: &H) -> usize
                 where
                     M: BDDCircuitExecute1WTo1W<BE>,
@@ -48,7 +53,7 @@ macro_rules! define_bdd_1w_to_1w_trait {
                     A: GGSWInfos,
                     H: GetAutomorphismKey<BE>;
 
-                /// Scratch for [`Self::identity_multi_thread`], including repacking.
+                /// Scratch for parallel evaluation, including repacking.
                 fn [<$method_name _multi_thread_tmp_bytes>]<M, R, A, H>(&self, module: &M, threads: usize, res_infos: &R, a_infos: &A, key: &H) -> usize
                 where
                     M: BDDCircuitExecute1WTo1W<BE>,
@@ -127,3 +132,9 @@ define_bdd_1w_to_1w_trait!(
     ///
     /// Evaluates the identity circuit on the prepared bits of `a` and packs them into a [`FheUint`].
     pub FheUintIdentity, identity);
+define_bdd_1w_to_1w_trait!(
+    /// Complements every bit of `a`.
+    pub FheUintNot, not);
+define_bdd_1w_to_1w_trait!(
+    /// Computes the wrapping two’s complement negation of `a`.
+    pub FheUintNeg, neg);

@@ -5,6 +5,8 @@ pub enum ShiftKind {
     LogicalLeft,
     LogicalRight,
     ArithmeticRight,
+    RotateLeft,
+    RotateRight,
 }
 
 pub(crate) struct ShiftCircuit<'a, C> {

@@ -33,7 +33,7 @@ pub trait GetBitCircuitInfo: Sync {
     /// Returns the node sequence and intermediate-state count for output bit `bit`.
     fn get_circuit(&self, bit: usize) -> (&[Node], usize);
 
-    /// Identifies a built-in shift that can use shared intermediate states.
+    /// Identifies a built-in shift or rotation that can use shared intermediate states.
     #[doc(hidden)]
     fn shared_shift(&self) -> Option<ShiftKind> {
         None

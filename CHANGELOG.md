@@ -211,9 +211,10 @@
 
 ### `poulpy-bin-fhe`
 
-- Logical and arithmetic shifts share encrypted intermediate results across output bits through stage-parallel CMux evaluation. The shifts retain the coefficient output of the per-bit BDD circuits at every supported width.
+- Logical and arithmetic shifts and left and right rotations share encrypted intermediate results across output bits through stage-parallel CMux evaluation. They retain the coefficient output of the per-bit BDD circuits at every supported width.
 - **Breaking:** Callers of the two-word BDD scratch reference need `Module<BE>: GLWECmux<BE>`. Callers of the evaluation reference also need `GLWEZero<BE>`, `VecZnxAddScalarAssign<BE>` and `ModuleCoreAlloc`.
-- The eleven BDD integer operations and their serial and parallel scratch queries support `u8`, `u16`, `u64` and `u128` alongside `u32`. The degree must be a multiple of the word width. Addition and subtraction wrap, and shift amounts are reduced modulo the width.
+- The 27 BDD integer operations and their serial and parallel scratch queries support `u8`, `u16`, `u64` and `u128` alongside `u32`. The degree must be a multiple of the word width. New operations include bitwise NOT, wrapping negation, equality, inequality, signed and unsigned comparisons and extrema, and rotations. Shift and rotation counts are reduced modulo the width.
+- `FheUintSelect` selects between two packed words with a prepared bit in one CMux.
 - **Breaking:** `FheUint::noise_stats` takes the expected value as the encrypted word type `T: ToBits` instead of `u32`. Pass a value of the matching width to check every bit.
 - **Breaking:** Calls and implementations of `fhe_uint_prepare_custom_multi_thread` and its reference counterpart take a plan before the key. Pass `None` to build one plan per nonempty range or `Some(&plan)` to reuse it. The serial and receiver methods keep their signatures. Use `FheUintPrepared::prepare_with_plan` for a whole word and `fhe_uint_prepare_custom_multi_thread_tmp_bytes` for the total parallel workspace. Custom `FheUintPrepareImpl` implementations inherit that query from the per-worker budget. Empty ranges clear the selectors without sizing a worker. Preparation checks degrees and extraction keys before writing. The `test_lifecycle_parity` suite requires `ModuleNew` on the tested backend.
 - **Breaking:** Implementations of `FheUintIdentity` must provide `identity_tmp_bytes` and `identity_multi_thread_tmp_bytes`. Unary and binary arithmetic size their workers through the selected circuit query and align each retained output.

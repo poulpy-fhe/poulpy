@@ -1,14 +1,16 @@
 use super::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext, decrypt_checked};
 use crate::{
     api::{
-        BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, CircuitBootstrappingExecute, FheUintAdd, FheUintAnd, FheUintIdentity,
-        FheUintOr, FheUintPrepare, FheUintPreparedEncryptSk, FheUintSll, FheUintSlt, FheUintSltu, FheUintSra, FheUintSrl,
-        FheUintSub, FheUintXor,
+        BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, CircuitBootstrappingExecute, FheUintAdd, FheUintAnd, FheUintEq,
+        FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu, FheUintNe, FheUintNeg, FheUintNot, FheUintOr,
+        FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr, FheUintSelect, FheUintSge, FheUintSgeu, FheUintSgt,
+        FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSlt, FheUintSltu, FheUintSra, FheUintSrl, FheUintSub,
+        FheUintXor, GLWECmux,
     },
     bootstrapping::BlindRotationAlgo,
     circuits,
     encoding::{FromBits, ToBits, UnsignedInteger},
-    layouts::{FheUint, FheUintPrepared, FheUintPreparedFactory},
+    layouts::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit},
     test_suite::parity::{assert_short_scratch_panics, snapshot_glwe, snapshot_prepared_bits},
 };
 use paste::paste;
@@ -130,7 +132,7 @@ macro_rules! check_shift {
     };
     ($ctx:ident, $op:ident, $ty:ident, $left:ident, $right:ident, $expected:expr) => {{
         paste! {
-            let actual = check_binary!($ctx, $op, $left, $right, $expected);
+            let actual = check_word!($ctx, $op, $left, $right, $expected);
             let module = &$ctx.module;
             let key = &$ctx.bdd_key;
             let circuit = &circuits::$ty::[<$op _codegen>]::OUTPUT_CIRCUITS;
@@ -146,21 +148,24 @@ macro_rules! check_shift {
     }};
 }
 
-macro_rules! check_binary {
-    ($ctx:ident, $op:ident, $left:ident, $right:ident, $expected:expr) => {{
+macro_rules! check_word {
+    ($ctx:ident, $op:ident, $left:ident, $right:ident, $expected:expr) => {
+        check_word!($ctx, $op, [$left, $right], $expected)
+    };
+    ($ctx:ident, $op:ident, [$($arg:ident),+], $expected:expr) => {{
         paste! {
             let module = &$ctx.module;
             let keys = &$ctx.bdd_key;
             let mut res = FheUint::alloc_from_infos(module, &TEST_GLWE_INFOS);
-            let inputs = [&$left, &$right];
-            let bytes = res.[<$op _tmp_bytes>](module, &res, &$left, &$right, keys);
-            check_scratch(&mut res, inputs, bytes, |out, s| out.$op(module, &$left, &$right, keys, s));
+            let inputs = [$(&$arg),+];
+            let bytes = res.[<$op _tmp_bytes>](module, &res, $(&$arg),+, keys);
+            check_scratch(&mut res, inputs, bytes, |out, s| out.$op(module, $(&$arg),+, keys, s));
             assert_eq!(decrypt_checked(module, &res, &$ctx.sk_glwe), $expected);
             let serial = snapshot_glwe::<BE, _>(&res);
             let threads = 4;
-            let bytes = res.[<$op _multi_thread_tmp_bytes>](module, threads, &res, &$left, &$right, keys);
+            let bytes = res.[<$op _multi_thread_tmp_bytes>](module, threads, &res, $(&$arg),+, keys);
             check_scratch(&mut res, inputs, bytes, |out, s| {
-                out.[<$op _multi_thread>](module, threads, &$left, &$right, keys, s)
+                out.[<$op _multi_thread>](module, threads, $(&$arg),+, keys, s)
             });
             assert_eq!(decrypt_checked(module, &res, &$ctx.sk_glwe), $expected);
             assert_eq!(serial, snapshot_glwe::<BE, _>(&res));
@@ -189,16 +194,53 @@ macro_rules! word_test {
     };
 }
 
-word_test!(check_binary, add, |a, b| a.wrapping_add(b));
-word_test!(check_binary, sub, |a, b| a.wrapping_sub(b));
-word_test!(check_binary, and, |a, b| a & b);
-word_test!(check_binary, or, |a, b| a | b);
-word_test!(check_binary, xor, |a, b| a ^ b);
-word_test!(check_binary, slt, |a, b| ((a as i32) < (b as i32)) as u32);
-word_test!(check_binary, sltu, |a, b| (a < b) as u32);
+word_test!(check_word, add, |a, b| a.wrapping_add(b));
+word_test!(check_word, sub, |a, b| a.wrapping_sub(b));
+word_test!(check_word, and, |a, b| a & b);
+word_test!(check_word, or, |a, b| a | b);
+word_test!(check_word, xor, |a, b| a ^ b);
+word_test!(check_word, slt, |a, b| ((a as i32) < (b as i32)) as u32);
+word_test!(check_word, sltu, |a, b| (a < b) as u32);
 word_test!(check_shift, sll, |a, b| a.wrapping_shl(b));
 word_test!(check_shift, srl, |a, b| a.wrapping_shr(b));
 word_test!(check_shift, sra, |a, b| (a as i32).wrapping_shr(b) as u32);
+
+fn check_select<BRA, BE, T>(
+    ctx: &TestContext<BRA, BE>,
+    predicate: &PreparedWord<BE, T>,
+    if_true: &FheUint<BE::OwnedBuf, T, i64>,
+    if_false: &FheUint<BE::OwnedBuf, T, i64>,
+    expected: [T; 2],
+) where
+    BRA: BlindRotationAlgo,
+    BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
+    T: UnsignedInteger + FromBits + Debug + Eq,
+    Module<BE>: GLWECmux<BE> + GLWEDecrypt<BE>,
+{
+    let module = &ctx.module;
+    let mut res = FheUint::alloc_from_infos(module, &TEST_GLWE_INFOS);
+    let inputs = || {
+        (
+            snapshot_prepared_bits(&predicate.bits),
+            snapshot_glwe::<BE, _>(if_true),
+            snapshot_glwe::<BE, _>(if_false),
+        )
+    };
+    let before = inputs();
+    for (bit, value) in [0, 3].into_iter().zip(expected) {
+        let selector = predicate.get_bit(bit);
+        let bytes = res.select_tmp_bytes(module, &res, selector, if_true, if_false);
+        res.bits.data_mut().raw_mut().fill(1);
+        let original = snapshot_glwe::<BE, _>(&res);
+        assert_short_scratch_panics::<BE, _>(bytes, "glwe_cmux: insufficient scratch", |s| {
+            res.select(module, selector, if_true, if_false, s)
+        });
+        assert_eq!(original, snapshot_glwe::<BE, _>(&res));
+        with_scratch::<BE, _>(bytes, |s| res.select(module, selector, if_true, if_false, s));
+        assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), value);
+        assert!(before == inputs());
+    }
+}
 
 macro_rules! width_test {
     ($ty:ident, $signed:ident) => {
@@ -213,24 +255,49 @@ macro_rules! width_test {
                 Module<BE>: ModuleNew<BE> + FheUintPreparedFactory<$ty, BE> + FheUintPreparedEncryptSk<$ty, BE>
                     + FheUintPrepare<BRA, BE> + CircuitBootstrappingExecute<BRA, BE>
                     + BDDCircuitExecute1WTo1W<BE> + BDDCircuitExecute2WTo1W<BE>
-                    + GLWEEncryptSk<BE> + GLWEDecrypt<BE> + GLWENoise<BE>,
+                    + GLWEEncryptSk<BE> + GLWEDecrypt<BE> + GLWENoise<BE> + GLWECmux<BE>,
             {
                 let a = 0xa53c_f00d_90ab_cdef_81d5_e836_f4aa_c397_u128 as $ty;
                 let b = ($ty::MAX >> 1) - 2;
                 check_identity(ctx, a);
                 let [left, right] = operands(ctx, [a, b]);
-                check_binary!(ctx, add, left, right, a.wrapping_add(b));
-                check_binary!(ctx, sub, right, left, b.wrapping_sub(a));
-                check_binary!(ctx, and, left, right, a & b);
-                check_binary!(ctx, or, left, right, a | b);
-                let xor = check_binary!(ctx, xor, left, right, a ^ b);
+                check_word!(ctx, add, left, right, a.wrapping_add(b));
+                check_word!(ctx, sub, right, left, b.wrapping_sub(a));
+                check_word!(ctx, not, [left], !a);
+                check_word!(ctx, neg, [left], a.wrapping_neg());
+                let and = check_word!(ctx, and, left, right, a & b);
+                check_word!(ctx, or, left, right, a | b);
+                let xor = check_word!(ctx, xor, left, right, a ^ b);
                 let bytes = ctx.module.glwe_noise_tmp_bytes(&xor);
                 with_scratch::<BE, _>(bytes, |s| {
                     let stats = xor.noise_stats(&ctx.module, a ^ b, &ctx.sk_glwe, s);
                     assert!(stats.max() < 0.125);
                 });
-                check_binary!(ctx, slt, left, right, ((a as $signed) < (b as $signed)) as $ty);
-                check_binary!(ctx, sltu, left, right, (a < b) as $ty);
+                check_word!(ctx, eq, left, right, 0);
+                check_word!(ctx, ne, left, right, 1);
+                check_word!(ctx, eq, left, left, 1);
+                check_word!(ctx, ne, left, left, 0);
+                check_word!(ctx, sge, left, right, ((a as $signed) >= (b as $signed)) as $ty);
+                check_word!(ctx, sgeu, left, right, (a >= b) as $ty);
+                check_word!(ctx, sgt, left, right, ((a as $signed) > (b as $signed)) as $ty);
+                check_word!(ctx, sgtu, left, right, (a > b) as $ty);
+                check_word!(ctx, sle, left, right, ((a as $signed) <= (b as $signed)) as $ty);
+                check_word!(ctx, sleu, left, right, (a <= b) as $ty);
+                check_word!(ctx, sge, left, left, 1);
+                check_word!(ctx, sgt, left, left, 0);
+                check_word!(ctx, sle, left, left, 1);
+                check_word!(ctx, sgeu, left, left, 1);
+                check_word!(ctx, sgtu, left, left, 0);
+                check_word!(ctx, sleu, left, left, 1);
+                check_word!(ctx, min, left, right, (a as $signed).min(b as $signed) as $ty);
+                check_word!(ctx, minu, left, right, a.min(b));
+                check_word!(ctx, max, left, right, (a as $signed).max(b as $signed) as $ty);
+                check_word!(ctx, maxu, left, right, a.max(b));
+                check_shift!(ctx, rotl, $ty, left, right, a.rotate_left(b as u32));
+                check_shift!(ctx, rotr, $ty, left, right, a.rotate_right(b as u32));
+                check_select(ctx, &left, &and, &xor, [a & b, a ^ b]);
+                check_word!(ctx, slt, left, right, ((a as $signed) < (b as $signed)) as $ty);
+                check_word!(ctx, sltu, left, right, (a < b) as $ty);
                 check_shift!(ctx, sll, $ty, left, right, a.wrapping_shl(b as u32));
                 check_shift!(ctx, srl, $ty, left, right, a.wrapping_shr(b as u32));
                 check_shift!(ctx, sra, $ty, left, right, (a as $signed).wrapping_shr(b as u32) as $ty);
@@ -241,5 +308,6 @@ macro_rules! width_test {
 
 width_test!(u8, i8);
 width_test!(u16, i16);
+width_test!(u32, i32);
 width_test!(u64, i64);
 width_test!(u128, i128);

@@ -17,12 +17,14 @@ from [`layouts`](src/layouts/mod.rs). [`bootstrapping`](src/bootstrapping/mod.rs
   and exponent execution, reusable plans, key encryption, and preparation.
 - [Selection](src/api/selection.rs) groups CMux, CSwap, rotations by encrypted bits, selection and retrieval.
 - [BDD execution](src/api/bdd.rs) evaluates circuits on prepared bits. The [integer operations](src/api/arithmetic.rs)
-  select a circuit for each operation on `u8`, `u16`, `u32`, `u64` and `u128`. The polynomial degree
-  must be a multiple of the word width. Addition and subtraction wrap. Shift counts are reduced
-  modulo the width. Signed comparison and arithmetic right shift use two's complement.
+  support `u8`, `u16`, `u32`, `u64` and `u128`. The polynomial degree must be a multiple of
+  the word width. Addition, subtraction and negation wrap. Shifts and rotations reduce counts
+  modulo the width. Signed comparisons, extrema and arithmetic right shift use two's complement.
+- [Conditional selection](src/api/arithmetic/select.rs) uses one prepared bit to choose between
+  two packed words in one CMux.
 
 Use the selected module's scratch query for the actual inputs and output.
-Integer operations expose matching serial and parallel scratch queries, including identity.
+Circuit operations expose matching serial and parallel scratch queries, including identity.
 For repeated preparation, build one constant-output plan with
 `key.parts().0.prepare_to_constant(&module, 1, 1, &output_layout)` and pass it to
 `FheUintPrepared::prepare_with_plan` for each word.

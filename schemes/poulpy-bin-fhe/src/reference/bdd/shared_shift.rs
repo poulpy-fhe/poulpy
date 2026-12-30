@@ -1,11 +1,11 @@
 use std::{array, mem};
 
-use super::bdd_circuit_execute::{BddTrivialOne, assert_packed_word_degree};
+use super::bdd_circuit_execute::BddTrivialOne;
 use crate::{
     api::GLWECmux,
     circuits::ShiftKind,
     encoding::UnsignedInteger,
-    layouts::{FheUint, FheUintPrepared, GetGGSWBit},
+    layouts::{FheUint, FheUintPrepared, GetGGSWBit, validation::assert_packed_word_degree},
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{
@@ -97,9 +97,10 @@ impl ShiftScratch {
 
         let sign_bit = width - 1;
         let stages = T::LOG_BITS as usize;
+        // Only the original u32 shifts apply amount selectors high to low.
+        let high_first = width == 32 && !matches!(kind, ShiftKind::RotateLeft | ShiftKind::RotateRight);
         for stage in 0..stages {
-            // The u32 circuits apply the amount selectors high to low.
-            let bit = if width == 32 { stages - 1 - stage } else { stage };
+            let bit = if high_first { stages - 1 - stage } else { stage };
             let distance = 1 << bit;
             let selector = b.get_bit(bit).to_backend_ref();
             {
@@ -112,6 +113,8 @@ impl ShiftScratch {
                 for_each_with_scratch::<BE::TaskExecutor, BE, _, _>(&mut next, 0, worker_scratch, &|i, dst, scratch| {
                     let unshifted = bit_at(i);
                     let shifted = match kind {
+                        ShiftKind::RotateLeft => bit_at(i.wrapping_sub(distance) & sign_bit),
+                        ShiftKind::RotateRight => bit_at((i + distance) & sign_bit),
                         ShiftKind::LogicalLeft => i.checked_sub(distance).map_or(zero, bit_at),
                         ShiftKind::LogicalRight => current_bits.get(i + distance).and_then(Option::as_ref).unwrap_or(zero),
                         ShiftKind::ArithmeticRight if i == sign_bit => {

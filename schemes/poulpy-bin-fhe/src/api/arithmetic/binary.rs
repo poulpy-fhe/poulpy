@@ -15,7 +15,11 @@ macro_rules! define_bdd_2w_to_1w_trait {
         paste::paste! {
             $(#[$meta])*
             ///
-            /// Pass both input layouts to the scratch query as described by [`BDDCircuitExecute2WTo1W`].
+            /// Writes a canonical packed result with no noise estimate. Inputs are unchanged.
+            /// Comparisons return a word containing zero or one.
+            ///
+            /// # Panics
+            /// See [`BDDCircuitExecute2WTo1W`] for input layouts, key requirements and scratch checks.
             $vis trait $trait_name<T: UnsignedInteger, BE: Backend> {
 
                 /// Evaluates the circuit with one worker.
@@ -47,6 +51,7 @@ macro_rules! define_bdd_2w_to_1w_trait {
                     BE: Backend<ZnxWord = i64>,
                     Self: GLWEToBackendMut<BE>;
 
+                /// Scratch for serial evaluation and packing, with both input layouts in operand order.
                 fn [<$method_name _tmp_bytes>]<M, R, A, B, H>(
                     &self,
                     module: &M,
@@ -63,6 +68,7 @@ macro_rules! define_bdd_2w_to_1w_trait {
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>;
 
+                /// Scratch for parallel evaluation and packing.
                 fn [<$method_name _multi_thread_tmp_bytes>]<M, R, A, B, H>(
                     &self,
                     module: &M,
@@ -94,6 +100,12 @@ macro_rules! bdd_2w_to_1w_circuit {
     };
     ($circuit:path, sra) => {
         &circuits::ShiftCircuit::new(&$circuit, circuits::ShiftKind::ArithmeticRight)
+    };
+    ($circuit:path, rotl) => {
+        &circuits::ShiftCircuit::new(&$circuit, circuits::ShiftKind::RotateLeft)
+    };
+    ($circuit:path, rotr) => {
+        &circuits::ShiftCircuit::new(&$circuit, circuits::ShiftKind::RotateRight)
     };
     ($circuit:path, $operation:ident) => {
         &$circuit
@@ -232,3 +244,45 @@ define_bdd_2w_to_1w_trait!(
 define_bdd_2w_to_1w_trait!(
     /// Homomorphic bitwise XOR (`out = a ^ b`).
     pub FheUintXor, xor);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if the words are equal.
+    pub FheUintEq, eq);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if the words differ.
+    pub FheUintNe, ne);
+define_bdd_2w_to_1w_trait!(
+    /// Rotates left by the low `log2(T::BITS)` bits of `b`.
+    pub FheUintRotl, rotl);
+define_bdd_2w_to_1w_trait!(
+    /// Rotates right by the low `log2(T::BITS)` bits of `b`.
+    pub FheUintRotr, rotr);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if `a >= b` in signed order.
+    pub FheUintSge, sge);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if `a > b` in signed order.
+    pub FheUintSgt, sgt);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if `a <= b` in signed order.
+    pub FheUintSle, sle);
+define_bdd_2w_to_1w_trait!(
+    /// Returns the smaller of `a` and `b` in signed order.
+    pub FheUintMin, min);
+define_bdd_2w_to_1w_trait!(
+    /// Returns the larger of `a` and `b` in signed order.
+    pub FheUintMax, max);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if `a >= b` in unsigned order.
+    pub FheUintSgeu, sgeu);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if `a > b` in unsigned order.
+    pub FheUintSgtu, sgtu);
+define_bdd_2w_to_1w_trait!(
+    /// Returns one if `a <= b` in unsigned order.
+    pub FheUintSleu, sleu);
+define_bdd_2w_to_1w_trait!(
+    /// Returns the smaller of `a` and `b` in unsigned order.
+    pub FheUintMinu, minu);
+define_bdd_2w_to_1w_trait!(
+    /// Returns the larger of `a` and `b` in unsigned order.
+    pub FheUintMaxu, maxu);

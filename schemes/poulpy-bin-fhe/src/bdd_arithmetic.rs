@@ -35,14 +35,21 @@
 //!
 //! All operations accept `u8`, `u16`, `u32`, `u64` and `u128` with the same width
 //! for inputs and output. The module degree must be a multiple of that width.
-//! Addition and subtraction wrap. Shifts use the low `log2(T::BITS)` bits
-//! of the shift amount. Arithmetic right shift and signed comparison interpret
-//! words in two's complement. Comparisons return a packed word with value zero or one.
+//! Signed operations interpret words in two's complement. Comparisons return zero or one.
 //!
-//! Two-word to one-word operations: [`FheUintAdd`], [`FheUintSub`], [`FheUintSll`], [`FheUintSrl`], [`FheUintSra`],
-//! [`FheUintSlt`], [`FheUintSltu`], [`FheUintOr`], [`FheUintAnd`], [`FheUintXor`].
+//! - [Identity](FheUintIdentity), [bitwise complement](FheUintNot) and [wrapping negation](FheUintNeg).
+//! - Wrapping [addition](FheUintAdd) and [subtraction](FheUintSub), [AND](FheUintAnd), [OR](FheUintOr) and [XOR](FheUintXor).
+//! - Logical [left](FheUintSll) and [right](FheUintSrl) shifts, [arithmetic right shift](FheUintSra),
+//!   and [left](FheUintRotl) and [right](FheUintRotr) rotations use the low `log2(T::BITS)` bits of the count.
+//! - [Equality](FheUintEq) and [inequality](FheUintNe) compare the whole word.
 //!
-//! One-word to one-word operations: [`FheUintIdentity`].
+//! | Order | Less | Less or equal | Greater | Greater or equal | Minimum | Maximum |
+//! |---|---|---|---|---|---|---|
+//! | Signed | [`FheUintSlt`] | [`FheUintSle`] | [`FheUintSgt`] | [`FheUintSge`] | [`FheUintMin`] | [`FheUintMax`] |
+//! | Unsigned | [`FheUintSltu`] | [`FheUintSleu`] | [`FheUintSgtu`] | [`FheUintSgeu`] | [`FheUintMinu`] | [`FheUintMaxu`] |
+//!
+//! [`FheUintSelect`] takes a prepared bit from [`GetGGSWBit::get_bit`] and two packed branches.
+//! It needs a single CMux and has one scratch query, [`FheUintSelect::select_tmp_bytes`].
 //!
 //! ## Threading
 //!
@@ -58,9 +65,10 @@
 //! Size the arena using the corresponding `*_tmp_bytes` query.
 pub use crate::api::{
     BDDCircuitExecute, BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, FheUintAdd,
-    FheUintAnd, FheUintIdentity, FheUintOr, FheUintPrepare, FheUintPreparedEncryptSk, FheUintSll, FheUintSlt, FheUintSltu,
-    FheUintSra, FheUintSrl, FheUintSub, FheUintXor, GGSWBlindRotation, GLWEBlindRetrieval, GLWEBlindRotation, GLWEBlindSelection,
-    GLWECmux, GLWECswap,
+    FheUintAnd, FheUintEq, FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu, FheUintNe, FheUintNeg, FheUintNot,
+    FheUintOr, FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr, FheUintSelect, FheUintSge, FheUintSgeu,
+    FheUintSgt, FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSlt, FheUintSltu, FheUintSra, FheUintSrl, FheUintSub,
+    FheUintXor, GGSWBlindRotation, GLWEBlindRetrieval, GLWEBlindRotation, GLWEBlindSelection, GLWECmux, GLWECswap,
 };
 pub use crate::circuits::{BitCircuit, BitCircuitFamily, BitCircuitInfo, BitSize, Circuit, GetBitCircuitInfo, Node};
 pub use crate::encoding::{FromBits, ToBits, UnsignedInteger, encode_word_host};

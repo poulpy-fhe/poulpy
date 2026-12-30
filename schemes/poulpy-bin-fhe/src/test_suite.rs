@@ -247,6 +247,11 @@ macro_rules! bin_fhe_backend_test_suite {
                 }
 
                 #[test]
+                fn bdd_u32() {
+                    test_suite::test_bdd_u32(&CTX);
+                }
+
+                #[test]
                 fn bdd_u64() {
                     test_suite::test_bdd_u64(&CTX);
                 }

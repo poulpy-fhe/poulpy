@@ -7,14 +7,16 @@ use crate::{
     api::{
         BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyEncryptSk,
         BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
-        CircuitBootstrappingKeyPreparedFactory, FheUintIdentity, FheUintPrepare, FheUintPreparedEncryptSk, FheUintSll,
-        FheUintSra, FheUintSrl, FheUintXor,
+        CircuitBootstrappingKeyPreparedFactory, FheUintEq, FheUintIdentity, FheUintMax, FheUintMaxu, FheUintMin, FheUintMinu,
+        FheUintNe, FheUintNeg, FheUintNot, FheUintPrepare, FheUintPreparedEncryptSk, FheUintRotl, FheUintRotr, FheUintSelect,
+        FheUintSge, FheUintSgeu, FheUintSgt, FheUintSgtu, FheUintSle, FheUintSleu, FheUintSll, FheUintSra, FheUintSrl,
+        FheUintXor, GLWECmux,
     },
     bootstrapping::CGGI,
     circuits,
     layouts::{
         BDDKey, BDDKeyInfos, BDDKeyLayout, BDDKeyPrepared, BlindRotationKeyLayout, CircuitBootstrappingKeyInfos,
-        CircuitBootstrappingKeyLayout, FheUint, FheUintPrepared, FheUintPreparedFactory,
+        CircuitBootstrappingKeyLayout, FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit,
     },
     reference::{
         bdd::{BDDKeyEncryptSkReference, FheUintPreparedEncryptSkReference},
@@ -221,6 +223,66 @@ fn check_bit_extraction<BE: ParityBackend>(
     }
 }
 
+fn check_select_parity<BR: ParityBackend, BT: ParityBackend>(
+    module_ref: &Module<BR>,
+    module_test: &Module<BT>,
+    res_ref: &FheUintPrepared<BR::OwnedBuf, u8, BR>,
+    res_test: &FheUintPrepared<BT::OwnedBuf, u8, BT>,
+    input_test: &FheUint<BT::OwnedBuf, u8, i64>,
+) where
+    Module<BR>: GLWECmux<BR>,
+    Module<BT>: GLWECmux<BT>,
+{
+    let output = res_ref.ggsw_layout();
+    let bits_layout = input_test.glwe_layout();
+    assert_panics_with("invalid packed selection layouts", || {
+        input_test.select_tmp_bytes(module_test, &bits_layout, &output, &bits_layout, &bits_layout)
+    });
+    let packed = GLWELayout {
+        base2k: output.base2k,
+        k: (output.k_digit.as_usize() * output.dnum.as_usize()).into(),
+        ..bits_layout
+    };
+    let invalid = GGSWLayout {
+        n: (module_test.n() * 2).into(),
+        ..output
+    };
+    let short = GGSWLayout {
+        dnum: 1usize.into(),
+        ..output
+    };
+    assert_panics_with("invalid packed selection layouts", || {
+        input_test.select_tmp_bytes(module_test, &packed, &short, &packed, &packed)
+    });
+    assert_panics_with("invalid packed word degree", || {
+        input_test.select_tmp_bytes(module_test, &packed, &invalid, &packed, &packed)
+    });
+    let branches = [81, 82].map(|seed| FheUint::<_, u8, i64> {
+        bits: fixture_glwe(module_ref, &packed, seed),
+        _phantom: std::marker::PhantomData,
+    });
+    let [a, b] = &branches;
+    let mut x = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &packed);
+    let mut y = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &packed);
+    a.transfer_into(&mut x);
+    b.transfer_into(&mut y);
+    let mut r = FheUint::<_, u8, i64>::alloc_from_infos(module_ref, &packed);
+    let mut t = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &packed);
+    let rb = r.select_tmp_bytes(module_ref, &packed, &output, a, b);
+    let tb = t.select_tmp_bytes(module_test, &packed, &output, &x, &y);
+    let before = snapshot_glwe::<BT, _>(&t);
+    assert_refuses_before_scratch::<BT>(tb, "invalid packed selection layouts", |s| {
+        t.select(module_test, res_test.get_bit(0), &x, input_test, s)
+    });
+    assert_refuses_before_scratch::<BT>(tb - 1, "glwe_cmux: insufficient scratch", |s| {
+        t.select(module_test, res_test.get_bit(0), &x, &y, s)
+    });
+    assert_eq!(before, snapshot_glwe::<BT, _>(&t));
+    with_scratch::<BR, _>(rb, |s| r.select(module_ref, res_ref.get_bit(0), a, b, s));
+    with_scratch::<BT, _>(tb, |s| t.select(module_test, res_test.get_bit(0), &x, &y, s));
+    assert_eq!(snapshot_glwe::<BR, _>(&r), snapshot_glwe::<BT, _>(&t));
+}
+
 /// Transfers a single raw BDD key and packed input, prepares independently, and
 /// checks every prepared bit through a coefficient-domain external product.
 /// Covers optional rank switching, full/custom ranges, empty ranges, reuse, and
@@ -241,7 +303,8 @@ where
         + GLWESecretSampling<BR>
         + LWESecretSampling<BR>
         + BDDCircuitExecute1WTo1W<BR>
-        + BDDCircuitExecute2WTo1W<BR>,
+        + BDDCircuitExecute2WTo1W<BR>
+        + GLWECmux<BR>,
     Module<BT>: poulpy_hal::api::ModuleNew<BT>
         + BDDKeyPreparedFactory<CGGI, BT>
         + CircuitBootstrappingKeyPreparedFactory<CGGI, BT>
@@ -259,7 +322,8 @@ where
         + GGSWPreparedFactory<BT>
         + GLWEExternalProduct<BT>
         + BDDCircuitExecute1WTo1W<BT>
-        + BDDCircuitExecute2WTo1W<BT>,
+        + BDDCircuitExecute2WTo1W<BT>
+        + GLWECmux<BT>,
 {
     assert_eq!(module_ref.n(), module_test.n());
     for bridge in [false, true] {
@@ -517,9 +581,12 @@ where
             });
             assert_eq!(xor, snapshot_glwe::<BT, _>(&actual));
         }
-        macro_rules! shift_parity {
-            ($op:ident, $run:ident, $query:ident) => {{
-                let circuit = &circuits::u8::$op::OUTPUT_CIRCUITS;
+        macro_rules! binary_parity {
+            ($($op:ident),+) => {
+                $(binary_parity!(@one $op);)+
+            };
+            (@one $op:ident) => { paste::paste! {
+                let circuit = &circuits::u8::[<$op _codegen>]::OUTPUT_CIRCUITS;
                 let bytes = module_ref.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _, _>(
                     &bits_layout,
                     &output,
@@ -531,21 +598,37 @@ where
                     module_ref.bdd_circuit_execute_2w_to_1w(&mut expected, &res_ref, &right_ref, circuit, &key_ref, s)
                 });
                 let threads = 4;
-                let bytes = actual.$query(module_test, threads, &bits_layout, &output, &output, &key_test);
+                let bytes = actual.[<$op _multi_thread_tmp_bytes>](module_test, threads, &bits_layout, &output, &output, &key_test);
                 let before = snapshot_glwe::<BT, _>(&actual);
                 assert_refuses_before_scratch::<BT>(bytes - 1, "bdd_circuit_execute_2w_to_1w: insufficient scratch", |s| {
-                    actual.$run(module_test, threads, &res_test, &right_test, &key_test, s)
+                    actual.[<$op _multi_thread>](module_test, threads, &res_test, &right_test, &key_test, s)
                 });
                 assert_eq!(before, snapshot_glwe::<BT, _>(&actual));
                 with_scratch::<BT, _>(bytes, |s| {
-                    actual.$run(module_test, threads, &res_test, &right_test, &key_test, s)
+                    actual.[<$op _multi_thread>](module_test, threads, &res_test, &right_test, &key_test, s)
                 });
                 assert_eq!(snapshot_glwe::<BR, _>(&expected), snapshot_glwe::<BT, _>(&actual));
             }};
         }
-        shift_parity!(sll_codegen, sll_multi_thread, sll_multi_thread_tmp_bytes);
-        shift_parity!(srl_codegen, srl_multi_thread, srl_multi_thread_tmp_bytes);
-        shift_parity!(sra_codegen, sra_multi_thread, sra_multi_thread_tmp_bytes);
+        binary_parity!(
+            sll, srl, sra, rotl, rotr, eq, ne, sge, sgeu, sgt, sgtu, sle, sleu, min, minu, max, maxu
+        );
+
+        macro_rules! unary_parity {
+            ($op:ident) => {
+                paste::paste! {
+                    let rb = expected.[<$op _tmp_bytes>](module_ref, &bits_layout, &output, &key_ref);
+                    with_scratch::<BR, _>(rb, |s| expected.$op(module_ref, &res_ref, &key_ref, s));
+                    let tb = actual.[<$op _multi_thread_tmp_bytes>](module_test, 4, &bits_layout, &output, &key_test);
+                    with_scratch::<BT, _>(tb, |s| actual.[<$op _multi_thread>](module_test, 4, &res_test, &key_test, s));
+                    assert_eq!(snapshot_glwe::<BR, _>(&expected), snapshot_glwe::<BT, _>(&actual));
+                }
+            };
+        }
+        unary_parity!(not);
+        unary_parity!(neg);
+
+        check_select_parity(module_ref, module_test, &res_ref, &res_test, &input_test);
 
         // A nonempty partial range would clear bits on both sides before a late extraction failure.
         let mut wide = layout;

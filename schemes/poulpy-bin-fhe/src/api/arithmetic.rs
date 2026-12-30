@@ -1,4 +1,4 @@
-//! Integer operations on prepared inputs, evaluated by the selected BDD executor.
+//! Integer circuits on prepared inputs and conditional selection between packed words.
 
 macro_rules! impl_bdd_widths {
     ($implementation:ident, $trait_name:ident, $op:ident) => {
@@ -12,7 +12,9 @@ macro_rules! impl_bdd_widths {
 }
 
 mod binary;
+mod select;
 mod unary;
 
 pub use binary::*;
+pub use select::*;
 pub use unary::*;

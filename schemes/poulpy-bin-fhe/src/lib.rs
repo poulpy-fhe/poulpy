@@ -27,8 +27,9 @@
 //! - **BDD arithmetic** ([`bdd_arithmetic`]): Word-level FHE arithmetic
 //!   on encrypted unsigned integers ([`layouts::FheUint`]) via
 //!   statically compiled Binary Decision Diagram (BDD) circuits.  Operations
-//!   include addition, subtraction, comparisons, bitwise logic and shifts
-//!   on `u8`, `u16`, `u32`, `u64` and `u128` words.
+//!   include wrapping arithmetic, comparisons, extrema, bitwise logic, shifts
+//!   and rotations on `u8`, `u16`, `u32`, `u64` and `u128` words.
+//!   [Conditional selection](api::FheUintSelect) acts directly on packed words.
 
 pub mod bootstrapping;
 pub mod circuits;

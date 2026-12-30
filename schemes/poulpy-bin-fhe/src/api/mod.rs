@@ -2,7 +2,7 @@
 //!
 //! Module operations dispatch through [`crate::oep`]. Allocation and sizing are direct
 //! on the module. The arithmetic traits on [`FheUint`](crate::layouts::FheUint)
-//! select a circuit and call the module's BDD executor.
+//! call the module's BDD executor or select between packed words with a CMux.
 mod arithmetic;
 mod bdd;
 mod blind_rotation;
