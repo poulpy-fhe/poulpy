@@ -210,6 +210,9 @@
 
 ### `poulpy-bin-fhe`
 
+- **Breaking:** Calls and implementations of `fhe_uint_prepare_custom_multi_thread` and its reference counterpart take a plan before the key. Pass `None` to build one plan per nonempty range or `Some(&plan)` to reuse it. The serial and receiver methods keep their signatures. Use `FheUintPrepared::prepare_with_plan` for a whole word and `fhe_uint_prepare_custom_multi_thread_tmp_bytes` for the total parallel workspace. Custom `FheUintPrepareImpl` implementations inherit that query from the per-worker budget.
+- **Breaking:** Implementations of `FheUintIdentity` must provide `identity_tmp_bytes` and `identity_multi_thread_tmp_bytes`. Unary and binary arithmetic size their workers through the selected circuit query and align each retained output.
+- **Breaking:** Implementations of `FheUintPrepareDebug` must provide `fhe_uint_prepare_debug_tmp_bytes`. Use this query to include the extracted LWE in the diagnostic workspace.
 - Import ciphertexts, keys, LUTs and plans from `layouts`, algorithms from `bootstrapping`, word encodings from `encoding` and BDD descriptions from `circuits`. The `api` module also exports the integer arithmetic traits. Existing domain paths remain available.
 - **Breaking:** Two-word BDD scratch queries now take `a_infos, b_infos` in place of `ggsw_infos` so workers have enough space in either operand order ([#646](https://github.com/poulpy-fhe/poulpy/issues/646)). Pass the layout twice for matching inputs. This applies to the serial and multi-thread queries on the two-word `FheUint` arithmetic traits and `BDDCircuitExecute2WTo1W`. Custom `BDDCircuitExecute2WTo1WImpl` implementations must accept both layouts and cover both in each worker's budget. Callers and overrides of `bdd_circuit_execute_circuit_tmp_bytes` pass a slice of input layouts in place of a single layout.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
@@ -221,6 +224,7 @@
 
 ### `poulpy-gpu-portable`
 
+- Batched BinFHE integer preparation accepts a reusable circuit bootstrapping plan and validates it before writing output bits.
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
   On a Radeon RX 7900 XTX with a Ryzen 9 9950X (Vulkan, CubeCL 0.12.0-pre.4), the `poulpy-bench` standard runner `NTT4x30Gpu<Wgpu>/ckks/ckks_decode_slots_into/(n=32768,base2k=52,k=624,log_delta=40,dsize=3)` takes 210–211 µs on device and 503–517 µs with host staging. The runner decodes a 127-bit plaintext. Ranges cover two runs of 20 samples in reversed order.
   The host-adapter and SHIP selector scratch queries include the device transform, replicated shaping workspace and range-check word.

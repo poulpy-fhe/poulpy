@@ -7,7 +7,7 @@ use poulpy_bin_fhe::{
         FheUintPrepare, FheUintPrepared, FheUintSltu, GLWEBlindSelection,
     },
     blind_rotation::{BlindRotationAlgo, BlindRotationKeyLayout, BlindRotationKeyPreparedFactory, CGGI},
-    circuit_bootstrapping::{CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPreparedFactory},
+    circuit_bootstrapping::{CircuitBootstrappingExecute, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPreparedFactory},
 };
 use poulpy_core::{
     GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEExternalProduct, LWEEncryptSk,
@@ -48,6 +48,7 @@ where
         + VecZnxRotateAssign<BE>
         + BDDKeyEncryptSk<BRA, BE>
         + BDDKeyPreparedFactory<BRA, BE>
+        + CircuitBootstrappingExecute<BRA, BE>
         + CircuitBootstrappingKeyPreparedFactory<BRA, BE>
         + BlindRotationKeyPreparedFactory<BRA, BE>
         + GGLWEToGGSWKeyPreparedFactory<BE>
@@ -202,6 +203,7 @@ where
     // The BDD key must be prepared once before any operation is performed
     let mut bdd_key_prepared: BDDKeyPrepared<BE::OwnedBuf, BRA, BE> = BDDKeyPrepared::alloc_from_infos(&module, &bdd_layout);
     bdd_key_prepared.prepare(&module, &bdd_key, &mut scratch.borrow());
+    let plan = bdd_key_prepared.parts().0.prepare_to_constant(&module, 1, 1, &ggsw_layout);
 
     let mut max_enc: FheUint<AlignedBuf, u32, i64> = FheUint::alloc_from_infos(&module, &glwe_layout);
     max_enc.encrypt_sk(
@@ -220,14 +222,11 @@ where
     let mut compare_enc_prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> =
         FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
 
+    let mut max_enc_prepared = FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
+    let mut input_i_enc_prepared = FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
     for input_i in inputs_enc.iter_mut() {
-        let mut max_enc_prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> =
-            FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
-        max_enc_prepared.prepare(&module, &max_enc, &bdd_key_prepared, &mut scratch.borrow());
-
-        let mut input_i_enc_prepared: FheUintPrepared<BE::OwnedBuf, u32, BE> =
-            FheUintPrepared::alloc_from_infos(&module, &ggsw_layout);
-        input_i_enc_prepared.prepare(&module, input_i, &bdd_key_prepared, &mut scratch.borrow());
+        max_enc_prepared.prepare_with_plan(&module, &max_enc, &plan, &bdd_key_prepared, &mut scratch.borrow());
+        input_i_enc_prepared.prepare_with_plan(&module, input_i, &plan, &bdd_key_prepared, &mut scratch.borrow());
 
         // b = (input_i < max)
         compare_enc.sltu(
@@ -238,7 +237,7 @@ where
             &mut scratch.borrow(),
         );
 
-        compare_enc_prepared.prepare(&module, &compare_enc, &bdd_key_prepared, &mut scratch.borrow());
+        compare_enc_prepared.prepare_with_plan(&module, &compare_enc, &plan, &bdd_key_prepared, &mut scratch.borrow());
 
         module.glwe_copy(&mut max_enc_copy, &max_enc, &mut scratch.borrow());
 

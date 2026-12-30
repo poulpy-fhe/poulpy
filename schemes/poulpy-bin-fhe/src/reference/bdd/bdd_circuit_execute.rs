@@ -1,7 +1,8 @@
 use crate::{
-    api::GLWECmux,
+    api::{BDDCircuitExecute, GLWECmux},
     circuits::{BitSize, GetBitCircuitInfo, Node},
-    layouts::{GetGGSWBit, max_selector_tmp_bytes},
+    encoding::UnsignedInteger,
+    layouts::{FheUint, GetGGSWBit, max_selector_tmp_bytes},
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
@@ -25,12 +26,16 @@ where
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = BE::ZnxWord>
         + Sync,
 {
-    poulpy_hal::execution::worker_scratch_bytes::<BE>(
-        2 * state_size * BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
-            + module
-                .glwe_cmux_tmp_bytes(res_infos, res_infos, ggsw_infos)
-                .max(module.glwe_copy_tmp_bytes(res_infos, res_infos)),
-    )
+    let slot = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos));
+    let operation = module
+        .glwe_cmux_tmp_bytes(res_infos, res_infos, ggsw_infos)
+        .max(module.glwe_copy_tmp_bytes(res_infos, res_infos));
+    let bytes = slot
+        .checked_mul(state_size)
+        .and_then(|bytes| bytes.checked_mul(2))
+        .and_then(|bytes| bytes.checked_add(operation))
+        .and_then(|bytes| bytes.checked_next_multiple_of(BE::SCRATCH_ALIGN));
+    bytes.expect("BDD scratch size overflow")
 }
 #[allow(clippy::too_many_arguments)]
 /// [`crate::api::BDDCircuitExecute::bdd_circuit_execute_multi_thread`] as selected by
@@ -96,6 +101,52 @@ pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C,
     );
 }
 
+pub(super) fn word_tmp_bytes<BE: Backend<ZnxWord = i64>, T: UnsignedInteger>(
+    module: &Module<BE>,
+    threads: usize,
+    res_infos: &impl GLWEInfos,
+    layouts: &[GGSWLayout],
+    circuit: &impl GetBitCircuitInfo,
+    key: &impl GetAutomorphismKey<BE>,
+) -> usize
+where
+    Module<BE>: BDDCircuitExecute<BE> + GLWEPack<BE>,
+{
+    let retained = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
+        .checked_mul(T::BITS as usize)
+        .expect("BDD scratch size overflow");
+    let worker_bytes = module.bdd_circuit_execute_circuit_tmp_bytes(res_infos, layouts, circuit);
+    let bdd_bytes = bdd_parallel_tmp_bytes::<BE>(threads, circuit.output_size(), worker_bytes);
+    let atk = key.get_automorphism_key(-1, res_infos.k()).unwrap_or_else(|e| panic!("{e}"));
+    let pack_bytes = module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk);
+    retained
+        .checked_add(bdd_bytes.max(pack_bytes))
+        .expect("BDD scratch size overflow")
+}
+
+pub(super) fn execute_word<BE: Backend<ZnxWord = i64>, T: UnsignedInteger>(
+    module: &Module<BE>,
+    threads: usize,
+    out: &mut FheUint<BE::OwnedBuf, T, i64>,
+    inputs: &(impl GetGGSWBit<BE> + BitSize),
+    circuit: &impl GetBitCircuitInfo,
+    key: &impl GetAutomorphismKey<BE>,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    Module<BE>: BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
+{
+    let (mut bits, mut scratch) = scratch.borrow().take_glwe_slice_scratch(T::BITS as usize, out);
+    module.bdd_circuit_execute_multi_thread(threads, &mut bits, inputs, circuit, &mut scratch);
+    out.pack(module, bits, key, &mut scratch);
+}
+
+fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worker_bytes: usize) -> usize {
+    let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, output_size);
+    workers
+        .checked_mul(poulpy_hal::execution::worker_scratch_bytes::<BE>(worker_bytes))
+        .expect("BDD scratch size overflow")
+}
+
 trait BddTrivialOne<BE: Backend> {
     type Prepared: Sync;
 
@@ -104,13 +155,6 @@ trait BddTrivialOne<BE: Backend> {
     fn set_bdd_trivial_one<R>(&self, res: &mut R, prepared: &Self::Prepared)
     where
         R: GLWEToBackendMut<BE> + GLWEInfos;
-}
-
-pub(super) fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worker_bytes: usize) -> usize {
-    let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, output_size);
-    workers
-        .checked_mul(poulpy_hal::execution::worker_scratch_bytes::<BE>(worker_bytes))
-        .expect("BDD scratch size overflow")
 }
 
 impl<BE: Backend<ZnxWord = i64>> BddTrivialOne<BE> for Module<BE>
@@ -183,7 +227,7 @@ fn eval_level<M, G, R, BE>(
                         &mut scratch_1.borrow(),
                     );
                 }
-                Node::Copy => module.glwe_copy(&mut next_level[j], &prev_level[j], &mut scratch_1.borrow()), /* Update BDD circuits to order GLWECmux -> Copy -> None so that mem swap can be used */
+                Node::Copy => module.glwe_copy(&mut next_level[j], &prev_level[j], &mut scratch_1.borrow()),
                 Node::None => {}
             }
         }

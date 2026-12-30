@@ -237,6 +237,11 @@ macro_rules! bin_fhe_backend_test_suite {
                 }
 
                 #[test]
+                fn bdd_identity() {
+                    test_suite::test_bdd_identity(&CTX);
+                }
+
+                #[test]
                 fn bdd_add() {
                     test_suite::test_bdd_add(&CTX);
                 }

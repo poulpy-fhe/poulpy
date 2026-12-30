@@ -3,7 +3,7 @@ use crate::{
     bootstrapping::BlindRotationAlgo,
     circuits::BitSize,
     encoding::{FromBits, ToBits, UnsignedInteger, packing_unit_host},
-    layouts::{BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyPrepared, FheUint},
+    layouts::{BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyPrepared, CircuitBootstrappingPlan, FheUint},
 };
 use poulpy_core::{
     ComponentNoise, GLWEBytesOf, GLWEDecrypt, GLWEPack, GLWEPlaintextBytesOf, ScratchArenaTakeGLWE,
@@ -296,9 +296,8 @@ impl<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>> BDDKeyPrepared<BE::Owne
 /// GLWE, applies the circuit bootstrapping pipeline (blind rotation + trace +
 /// key-switch), and DFT-prepares the resulting GGSW in-place.
 ///
-/// The `_custom` and `_multi_thread` variants allow partial updates (only a
-/// contiguous range of bits) and backend-selected parallel execution,
-/// respectively. Serial backends execute these methods serially.
+/// The custom variants prepare a contiguous range and zero the remaining bits.
+/// Serial backends execute these methods serially.
 impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBuf, T, BE> {
     pub fn prepare<BRA, M, K>(
         &mut self,
@@ -330,6 +329,26 @@ impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBu
         module.fhe_uint_prepare_custom(self, other, bit_start, bit_end - bit_start, key, scratch);
     }
 
+    /// Prepares all bits with one worker and a reusable binary constant plan.
+    /// Uses the same scratch as [`Self::prepare`].
+    ///
+    /// # Panics
+    /// An incompatible plan or insufficient scratch leaves the destination unchanged.
+    pub fn prepare_with_plan<BRA, M, K>(
+        &mut self,
+        module: &M,
+        other: &FheUint<BE::OwnedBuf, T, BE::ZnxWord>,
+        plan: &CircuitBootstrappingPlan<BE::OwnedBuf>,
+        key: &K,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        BRA: BlindRotationAlgo,
+        K: BDDKeyHelper<BE::OwnedBuf, BRA, BE> + BDDKeyInfos,
+        M: FheUintPrepare<BRA, BE>,
+    {
+        module.fhe_uint_prepare_custom_multi_thread(1, self, other, 0, T::BITS as usize, Some(plan), key, scratch);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_custom_multi_thread<BRA, M, K>(
         &mut self,
@@ -346,6 +365,6 @@ impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBu
         M: FheUintPrepare<BRA, BE>,
     {
         assert!(bit_start <= bit_end);
-        module.fhe_uint_prepare_custom_multi_thread(threads, self, other, bit_start, bit_end - bit_start, key, scratch);
+        module.fhe_uint_prepare_custom_multi_thread(threads, self, other, bit_start, bit_end - bit_start, None, key, scratch);
     }
 }

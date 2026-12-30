@@ -481,6 +481,9 @@ where
         ..key
     };
     let mut outputs = Vec::new();
+    assert_panics_with("BDD scratch size overflow", || {
+        module.bdd_circuit_execute_tmp_bytes(usize::MAX, &layout, &key)
+    });
     assert_panics_with("bdd_circuit_execute: missing input layouts", || {
         module.bdd_circuit_execute_circuit_tmp_bytes(&layout, &[] as &[GGSWLayout], &TinyCircuit)
     });
