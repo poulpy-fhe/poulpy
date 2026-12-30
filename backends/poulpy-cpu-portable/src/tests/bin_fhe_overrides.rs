@@ -7,10 +7,9 @@ use poulpy_bin_fhe::{
     circuit_bootstrapping::CircuitBootstrappingKeyInfos,
     reference::bdd::{BDDCircuitExecuteReference, for_each_word_bit},
     test_suite::bdd_arithmetic::{
-        TestContext, test_fhe_uint_encrypt_sk_rejects_degree, test_fhe_uint_from_fhe_uint_prepared,
-        test_fhe_uint_prepared_encrypt_sk_rejects_degree,
+        TestContext, test_bdd_add, test_bdd_identity, test_fhe_uint_encrypt_sk_rejects_degree,
+        test_fhe_uint_from_fhe_uint_prepared, test_fhe_uint_prepared_encrypt_sk_rejects_degree,
     },
-    test_suite::parity::lifecycle::test_lifecycle_parity,
 };
 use poulpy_bin_fhe::{
     encoding::UnsignedInteger,
@@ -324,7 +323,9 @@ unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
 #[test]
 fn test_bdd_word_scratch_includes_circuit_override() {
     UNARY_CIRCUIT_QUERIES.set(0);
-    test_lifecycle_parity(&Module::<crate::FFT64Portable>::new(64), &Module::<OverrideBackend>::new(64));
+    let ctx = TestContext::<CGGI, OverrideBackend>::new();
+    test_bdd_identity(&ctx);
+    test_bdd_add(&ctx);
     assert!(UNARY_CIRCUIT_QUERIES.get() > 0);
 }
 
