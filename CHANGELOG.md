@@ -210,6 +210,8 @@
 
 ### `poulpy-bin-fhe`
 
+- Logical and arithmetic shifts share encrypted intermediate results across output bits through stage-parallel CMux evaluation. The shifts retain the coefficient output of the per-bit BDD circuits at every supported width.
+- **Breaking:** Callers of the two-word BDD scratch reference need `Module<BE>: GLWECmux<BE>`. Callers of the evaluation reference also need `GLWEZero<BE>`, `VecZnxAddScalarAssign<BE>` and `ModuleCoreAlloc`.
 - The eleven BDD integer operations and their serial and parallel scratch queries support `u8`, `u16`, `u64` and `u128` alongside `u32`. The degree must be a multiple of the word width. Addition and subtraction wrap, and shift amounts are reduced modulo the width.
 - **Breaking:** `FheUint::noise_stats` takes the expected value as the encrypted word type `T: ToBits` instead of `u32`. Pass a value of the matching width to check every bit.
 - **Breaking:** Calls and implementations of `fhe_uint_prepare_custom_multi_thread` and its reference counterpart take a plan before the key. Pass `None` to build one plan per nonempty range or `Some(&plan)` to reuse it. The serial and receiver methods keep their signatures. Use `FheUintPrepared::prepare_with_plan` for a whole word and `fhe_uint_prepare_custom_multi_thread_tmp_bytes` for the total parallel workspace. Custom `FheUintPrepareImpl` implementations inherit that query from the per-worker budget.

@@ -65,6 +65,11 @@ must have the module degree, which must be a multiple of the word width.
 Addition and subtraction wrap at that width. Shift counts use the low
 `log2(T::BITS)` bits. Comparisons produce a word containing zero or one.
 
+The reference evaluator for the built-in shifts shares each CMux stage across
+the output bits. Each stage uses the existing backend executor and worker
+scratch. The shared schedule reproduces the per-bit circuits, including the
+high-to-low selector order of the `u32` shifts.
+
 The comparison circuits for `u8`, `u16`, `u64` and `u128` propagate the
 borrow from the least significant bit to the most significant bit. A
 differing higher pair determines the result regardless of the lower bits.

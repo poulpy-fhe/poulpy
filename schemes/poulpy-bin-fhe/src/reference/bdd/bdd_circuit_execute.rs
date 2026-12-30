@@ -101,6 +101,19 @@ pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C,
     );
 }
 
+pub(super) fn assert_packed_word_degree<T: UnsignedInteger>(
+    module_degree: usize,
+    output_degree: Degree,
+    inputs: impl IntoIterator<Item = Degree>,
+) {
+    assert!(
+        output_degree.as_usize() == module_degree
+            && module_degree.is_multiple_of(T::BITS as usize)
+            && inputs.into_iter().all(|degree| degree == output_degree),
+        "invalid packed word degree"
+    );
+}
+
 pub(super) fn word_tmp_bytes<BE: Backend<ZnxWord = i64>, T: UnsignedInteger>(
     module: &Module<BE>,
     threads: usize,
@@ -112,12 +125,7 @@ pub(super) fn word_tmp_bytes<BE: Backend<ZnxWord = i64>, T: UnsignedInteger>(
 where
     Module<BE>: BDDCircuitExecute<BE> + GLWEPack<BE>,
 {
-    assert!(
-        res_infos.n().as_usize() == module.n()
-            && module.n().is_multiple_of(T::BITS as usize)
-            && layouts.iter().all(|layout| layout.n == res_infos.n()),
-        "invalid packed word degree"
-    );
+    assert_packed_word_degree::<T>(module.n(), res_infos.n(), layouts.iter().map(|layout| layout.n));
     let retained = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
         .checked_mul(T::BITS as usize)
         .expect("BDD scratch size overflow");
@@ -153,7 +161,7 @@ fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worke
         .expect("BDD scratch size overflow")
 }
 
-trait BddTrivialOne<BE: Backend> {
+pub(super) trait BddTrivialOne<BE: Backend> {
     type Prepared: Sync;
 
     fn prepare_bdd_trivial_one<R: GLWEInfos>(&self, infos: &R) -> Self::Prepared;
