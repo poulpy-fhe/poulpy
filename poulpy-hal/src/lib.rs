@@ -94,6 +94,8 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![feature(trait_alias)]
 
+#[cfg(all(target_os = "linux", not(miri)))]
+use std::ops::Range;
 use std::sync::atomic::{Ordering, compiler_fence};
 
 /// Safe, user-facing trait definitions for polynomial arithmetic operations.
@@ -271,6 +273,12 @@ fn hugepage_min_bytes() -> usize {
     *THRESH
 }
 
+/// Addresses of the pages that the `size` bytes at `addr` touch.
+#[cfg(all(target_os = "linux", not(miri)))]
+fn touched_pages(addr: usize, size: usize, page_size: usize) -> Range<usize> {
+    addr - addr % page_size..(addr + size).next_multiple_of(page_size)
+}
+
 /// `madvise(MADV_HUGEPAGE)` on the pages of a freshly-allocated range. The call
 /// refuses an address inside a page, and glibc returns one for a large
 /// allocation, because it puts a header at the start of the mapping. The range
@@ -286,12 +294,10 @@ fn advise_hugepage(ptr: *mut u8, size: usize) {
     if page_size <= 0 {
         return;
     }
-    let page_size = page_size as usize;
-    let lead = ptr as usize % page_size;
-    let len = (lead + size).next_multiple_of(page_size);
+    let pages = touched_pages(ptr.addr(), size, page_size as usize);
     // SAFETY: each page holds a byte of the allocation, so it is mapped, and the
     // advice does not change its contents.
-    let _ = unsafe { libc::madvise(ptr.wrapping_sub(lead).cast(), len, libc::MADV_HUGEPAGE) };
+    let _ = unsafe { libc::madvise(ptr.with_addr(pages.start).cast(), pages.len(), libc::MADV_HUGEPAGE) };
 }
 
 #[cfg(not(all(target_os = "linux", not(miri))))]
@@ -352,6 +358,8 @@ pub fn wipe_bytes(bytes: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(target_os = "linux", not(miri)))]
+    use super::touched_pages;
     use super::{bit_reverse, wipe_bytes};
 
     #[test]
@@ -360,6 +368,22 @@ mod tests {
         assert_eq!(bit_reverse(1, 2), 1);
         assert_eq!(bit_reverse(0b001, 8), 0b100);
         assert_eq!(bit_reverse(0b0011, 16), 0b1100);
+    }
+
+    /// Fixed addresses, because some allocators only return page boundaries.
+    #[cfg(all(target_os = "linux", not(miri)))]
+    #[test]
+    fn touched_pages_covers_unaligned_buffers() {
+        const PAGE: usize = 4096;
+        let start = 8 * PAGE;
+        // The buffer starts on a page boundary, and ends on one or not.
+        assert_eq!(touched_pages(start, 2 * PAGE, PAGE), start..start + 2 * PAGE);
+        assert_eq!(touched_pages(start, 2 * PAGE - 64, PAGE), start..start + 2 * PAGE);
+        // It starts inside a page, and ends on a boundary or not.
+        assert_eq!(touched_pages(start + 64, 2 * PAGE - 64, PAGE), start..start + 2 * PAGE);
+        assert_eq!(touched_pages(start + 64, 2 * PAGE, PAGE), start..start + 3 * PAGE);
+        // It lies inside one page.
+        assert_eq!(touched_pages(start + 64, 64, PAGE), start..start + PAGE);
     }
 
     #[test]

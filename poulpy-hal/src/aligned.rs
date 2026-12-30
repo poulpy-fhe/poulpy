@@ -286,8 +286,10 @@ mod tests {
         let buf = AlignedVec::<u8>::zeroed(64 << 20, DEFAULTALIGN);
         let first = buf.as_ptr() as usize;
         let last = first + buf.len() - 1;
-        // Without this file the kernel has no transparent huge pages.
-        let supported = std::path::Path::new("/sys/kernel/mm/transparent_hugepage/enabled").exists();
+        // Without this file the kernel has no transparent huge pages. The
+        // environment may raise the threshold past the buffer.
+        let supported = std::path::Path::new("/sys/kernel/mm/transparent_hugepage/enabled").exists()
+            && buf.len() >= crate::hugepage_min_bytes();
         let Some(smaps) = std::fs::read_to_string("/proc/self/smaps").ok().filter(|_| supported) else {
             return;
         };
