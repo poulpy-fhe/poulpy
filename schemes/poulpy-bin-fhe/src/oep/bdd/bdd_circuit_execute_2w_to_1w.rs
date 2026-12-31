@@ -35,10 +35,11 @@ pub unsafe trait BDDCircuitExecute2WTo1WImpl: Backend {
     /// Scratch bound of [`Self::bdd_circuit_execute_2w_to_1w`]; may report less than the reference, never less than the
     /// body takes.
     #[allow(clippy::too_many_arguments)]
-    fn bdd_circuit_execute_2w_to_1w_tmp_bytes<C, T, R, G, H>(
+    fn bdd_circuit_execute_2w_to_1w_tmp_bytes<C, T, R, A, B, H>(
         module: &Module<Self>,
         res_infos: &R,
-        ggsw_infos: &G,
+        a_infos: &A,
+        b_infos: &B,
         circuit: &C,
         key: &H,
     ) -> usize
@@ -46,21 +47,23 @@ pub unsafe trait BDDCircuitExecute2WTo1WImpl: Backend {
         C: GetBitCircuitInfo,
         T: UnsignedInteger,
         R: GLWEInfos,
-        G: GGSWInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
         H: GetAutomorphismKey<Self>,
     {
-        crate::oep::derived::bdd::bdd_circuit_execute_2w_to_1w_tmp_bytes_derived::<Self, C, T, R, G, H>(
-            module, res_infos, ggsw_infos, circuit, key,
+        crate::oep::derived::bdd::bdd_circuit_execute_2w_to_1w_tmp_bytes_derived::<Self, C, T, R, A, B, H>(
+            module, res_infos, a_infos, b_infos, circuit, key,
         )
     }
     /// Scratch bound of [`Self::bdd_circuit_execute_2w_to_1w_multi_thread`] at `threads`; may report less than the
-    /// reference, never less than the body takes. The bound covers one rounded worker bound per active worker.
+    /// reference, never less than the body takes. Each worker must cover both input layouts.
     #[allow(clippy::too_many_arguments)]
-    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, G, H>(
+    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, A, B, H>(
         module: &Module<Self>,
         threads: usize,
         res_infos: &R,
-        ggsw_infos: &G,
+        a_infos: &A,
+        b_infos: &B,
         circuit: &C,
         key: &H,
     ) -> usize
@@ -68,7 +71,8 @@ pub unsafe trait BDDCircuitExecute2WTo1WImpl: Backend {
         C: GetBitCircuitInfo,
         T: UnsignedInteger,
         R: GLWEInfos,
-        G: GGSWInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
         H: GetAutomorphismKey<Self>;
     /// Reproduces
     /// [`bdd_circuit_execute_2w_to_1w_multi_thread_reference`](crate::reference::bdd::bdd_circuit_execute_2w_to_1w_multi_thread_reference)

@@ -21,10 +21,11 @@ pub(crate) fn bdd_circuit_execute_2w_to_1w_derived<BE, C, H, T>(
 }
 
 /// The serial wrapper uses the selected one-worker execution budget.
-pub(crate) fn bdd_circuit_execute_2w_to_1w_tmp_bytes_derived<BE, C, T, R, G, H>(
+pub(crate) fn bdd_circuit_execute_2w_to_1w_tmp_bytes_derived<BE, C, T, R, A, B, H>(
     module: &Module<BE>,
     res_infos: &R,
-    ggsw_infos: &G,
+    a_infos: &A,
+    b_infos: &B,
     circuit: &C,
     key: &H,
 ) -> usize
@@ -33,9 +34,10 @@ where
     C: GetBitCircuitInfo,
     T: UnsignedInteger,
     R: GLWEInfos,
-    G: GGSWInfos,
+    A: GGSWInfos,
+    B: GGSWInfos,
     H: GetAutomorphismKey<BE>,
     Module<BE>: BDDCircuitExecute2WTo1W<BE>,
 {
-    module.bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<C, T, R, G, H>(1, res_infos, ggsw_infos, circuit, key)
+    module.bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<C, T, R, A, B, H>(1, res_infos, a_infos, b_infos, circuit, key)
 }

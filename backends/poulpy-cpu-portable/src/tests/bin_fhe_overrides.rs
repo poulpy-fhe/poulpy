@@ -3,13 +3,14 @@ use crate::hal_impl::delegating_backend::BinFheOverrideFFT64 as OverrideBackend;
 use crate::hal_impl::delegating_backend::take_declarations;
 use poulpy_bin_fhe::{api::*, blind_rotation::*, oep::*, reference::blind_rotation::BlindRotationExecuteReference};
 use poulpy_bin_fhe::{
-    bdd_arithmetic::{FheUint, encode_word_host},
+    bdd_arithmetic::{BitSize, FheUint, GetBitCircuitInfo, GetGGSWBit, encode_word_host},
     circuit_bootstrapping::CircuitBootstrappingKeyInfos,
-    reference::bdd::for_each_word_bit,
+    reference::bdd::{BDDCircuitExecuteReference, for_each_word_bit},
     test_suite::bdd_arithmetic::{
         TestContext, test_fhe_uint_encrypt_sk_rejects_degree, test_fhe_uint_from_fhe_uint_prepared,
         test_fhe_uint_prepared_encrypt_sk_rejects_degree,
     },
+    test_suite::parity::lifecycle::test_lifecycle_parity,
 };
 use poulpy_core::test_suite::assert_refuses_before_scratch;
 use poulpy_core::{layouts::*, reference::keyswitching::GLWEKeyswitchReference};
@@ -265,8 +266,63 @@ poulpy_bin_fhe::impl_blind_rotation_key_decompress_reference_full!(OverrideBacke
 poulpy_bin_fhe::impl_lookup_table_factory_reference_full!(OverrideBackend);
 poulpy_bin_fhe::impl_circuit_bootstrapping_key_encrypt_sk_reference_full!(OverrideBackend, CGGI);
 poulpy_bin_fhe::impl_circuit_bootstrapping_key_prepared_factory_reference_full!(OverrideBackend, CGGI);
-// Select BDD peers independently, keeping GLWECswap available for an override.
-poulpy_bin_fhe::impl_bdd_circuit_execute_reference_full!(OverrideBackend);
+// Make the selected circuit bound dominate packing, even for one-word circuits.
+const BDD_WORKER_EXTRA: usize = 1 << 16;
+thread_local! { static UNARY_CIRCUIT_QUERIES: Cell<usize> = const { Cell::new(0) }; }
+
+unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
+    fn bdd_circuit_execute_tmp_bytes<R: GLWEInfos, G: GGSWInfos>(
+        module: &Module<Self>,
+        state_size: usize,
+        res: &R,
+        selector: &G,
+    ) -> usize {
+        module
+            .bdd_circuit_execute_tmp_bytes_reference(state_size, res, selector)
+            .checked_add(2 * BDD_WORKER_EXTRA)
+            .unwrap()
+    }
+
+    fn bdd_circuit_execute_circuit_tmp_bytes<R: GLWEInfos, G: GGSWInfos, C: GetBitCircuitInfo>(
+        module: &Module<Self>,
+        res: &R,
+        selector: &G,
+        circuit: &C,
+    ) -> usize {
+        if circuit.input_size() == circuit.output_size() {
+            UNARY_CIRCUIT_QUERIES.set(UNARY_CIRCUIT_QUERIES.get() + 1);
+        }
+        module
+            .bdd_circuit_execute_tmp_bytes_reference(circuit.max_state_size(), res, selector)
+            .checked_add(BDD_WORKER_EXTRA)
+            .unwrap()
+    }
+
+    fn bdd_circuit_execute_multi_thread<C, G, O>(
+        module: &Module<Self>,
+        threads: usize,
+        out: &mut [O],
+        inputs: &G,
+        circuit: &C,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        G: GetGGSWBit<Self> + BitSize,
+        C: GetBitCircuitInfo,
+        O: GLWEToBackendMut<Self> + GLWEInfos + Send,
+    {
+        let extra = if circuit.output_size() == 0 { 0 } else { BDD_WORKER_EXTRA };
+        let (_, mut rest) = scratch.borrow().split_at(extra);
+        module.bdd_circuit_execute_multi_thread_reference(threads, out, inputs, circuit, &mut rest);
+    }
+}
+
+#[test]
+fn test_bdd_word_scratch_includes_circuit_override() {
+    UNARY_CIRCUIT_QUERIES.set(0);
+    test_lifecycle_parity(&Module::<crate::FFT64Portable>::new(64), &Module::<OverrideBackend>::new(64));
+    assert!(UNARY_CIRCUIT_QUERIES.get() > 0);
+}
+
 poulpy_bin_fhe::impl_glwe_cmux_reference_full!(OverrideBackend);
 poulpy_bin_fhe::impl_ggsw_blind_rotation_reference_full!(OverrideBackend);
 poulpy_bin_fhe::impl_glwe_blind_rotation_reference_full!(OverrideBackend);

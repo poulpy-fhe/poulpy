@@ -452,11 +452,12 @@ bin_family! {
                 ::poulpy_hal::layouts::Module<$be>: $crate::reference::bdd::BDDCircuitExecute2WTo1WReference<$be>
             {
                 #[allow(clippy::too_many_arguments)]
-                fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, G, H>(
+                fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes<C, T, R, A, B, H>(
                     module: &Module<$be>,
                     threads: usize,
                     res_infos: &R,
-                    ggsw_infos: &G,
+                    a_infos: &A,
+                    b_infos: &B,
                     circuit: &C,
                     key: &H,
                 ) -> usize
@@ -464,11 +465,12 @@ bin_family! {
                     C: GetBitCircuitInfo,
                     T: UnsignedInteger,
                     R: GLWEInfos,
-                    G: GGSWInfos,
+                    A: GGSWInfos,
+                    B: GGSWInfos,
                     H: GetAutomorphismKey<$be>,
                 {
-                    <::poulpy_hal::layouts::Module<$be> as $crate::reference::bdd::BDDCircuitExecute2WTo1WReference<$be>>::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<_, T, _, _, _>(
-                        module, threads, res_infos, ggsw_infos, circuit, key,
+                    <::poulpy_hal::layouts::Module<$be> as $crate::reference::bdd::BDDCircuitExecute2WTo1WReference<$be>>::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<_, T, _, _, _, _>(
+                        module, threads, res_infos, a_infos, b_infos, circuit, key,
                     )
                 }
                 #[allow(clippy::too_many_arguments)]

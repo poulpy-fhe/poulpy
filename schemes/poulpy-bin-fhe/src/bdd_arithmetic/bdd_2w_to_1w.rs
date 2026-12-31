@@ -10,6 +10,8 @@ macro_rules! define_bdd_2w_to_1w_trait {
     ($(#[$meta:meta])* $vis:vis $trait_name:ident, $method_name:ident) => {
         paste::paste! {
             $(#[$meta])*
+            ///
+            /// Pass both input layouts to the scratch query as described by [`BDDCircuitExecute2WTo1W`].
             $vis trait $trait_name<T: UnsignedInteger, BE: Backend> {
 
                 /// Single-threaded version
@@ -41,32 +43,36 @@ macro_rules! define_bdd_2w_to_1w_trait {
                     BE: Backend<ZnxWord = i64>,
                     Self: GLWEToBackendMut<BE>;
 
-                fn [<$method_name _tmp_bytes>]<M, R, G, H>(
+                fn [<$method_name _tmp_bytes>]<M, R, A, B, H>(
                     &self,
                     module: &M,
                     res_infos: &R,
-                    ggsw_infos: &G,
+                    a_infos: &A,
+                    b_infos: &B,
                     key: &H,
                 ) -> usize
                 where
                     M: GLWEBytesOf<BE> + BDDCircuitExecute2WTo1W<BE>,
                     R: GLWEInfos,
-                    G: GGSWInfos,
+                    A: GGSWInfos,
+                    B: GGSWInfos,
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>;
 
-                fn [<$method_name _multi_thread_tmp_bytes>]<M, R, G, H>(
+                fn [<$method_name _multi_thread_tmp_bytes>]<M, R, A, B, H>(
                     &self,
                     module: &M,
                     threads: usize,
                     res_infos: &R,
-                    ggsw_infos: &G,
+                    a_infos: &A,
+                    b_infos: &B,
                     key: &H,
                 ) -> usize
                 where
                     M: GLWEBytesOf<BE> + BDDCircuitExecute2WTo1W<BE>,
                     R: GLWEInfos,
-                    G: GGSWInfos,
+                    A: GGSWInfos,
+                    B: GGSWInfos,
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>;
             }
@@ -110,47 +116,53 @@ macro_rules! impl_bdd_2w_to_1w_trait {
                     module.bdd_circuit_execute_2w_to_1w_multi_thread(threads, self, a, b, &$output_circuits, key, scratch)
                 }
 
-                fn [<$method_name _tmp_bytes>]<M, R, G, H>(
+                fn [<$method_name _tmp_bytes>]<M, R, A, B, H>(
                     &self,
                     module: &M,
                     res_infos: &R,
-                    ggsw_infos: &G,
+                    a_infos: &A,
+                    b_infos: &B,
                     key: &H,
                 ) -> usize
                 where
                     M: GLWEBytesOf<BE> + BDDCircuitExecute2WTo1W<BE>,
                     R: GLWEInfos,
-                    G: GGSWInfos,
+                    A: GGSWInfos,
+                    B: GGSWInfos,
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>,
                 {
-                    module.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, $ty, _, _, _>(
+                    module.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, $ty, _, _, _, _>(
                         res_infos,
-                        ggsw_infos,
+                        a_infos,
+                        b_infos,
                         &$output_circuits,
                         key,
                     )
                 }
 
-                fn [<$method_name _multi_thread_tmp_bytes>]<M, R, G, H>(
+                fn [<$method_name _multi_thread_tmp_bytes>]<M, R, A, B, H>(
                     &self,
                     module: &M,
                     threads: usize,
                     res_infos: &R,
-                    ggsw_infos: &G,
+                    a_infos: &A,
+                    b_infos: &B,
                     key: &H,
                 ) -> usize
                 where
                     M: GLWEBytesOf<BE> + BDDCircuitExecute2WTo1W<BE>,
                     R: GLWEInfos,
-                    G: GGSWInfos,
+                    A: GGSWInfos,
+                    B: GGSWInfos,
                     H: GetAutomorphismKey<BE>,
                     BE: Backend<ZnxWord = i64>,
                 {
-                    module.bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<_, $ty, _, _, _>(
+                    module.bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<_, $ty, _, _, _, _>(
                         threads,
                         res_infos,
-                        ggsw_infos,
+                        a_infos,
+                        b_infos,
                         &$output_circuits,
                         key,
                     )

@@ -13,8 +13,8 @@ pub mod lifecycle;
 use poulpy_core::{
     ComponentNoise, Distribution, TransferInto,
     layouts::{
-        GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GGSWToBackendMut, GGSWToBackendRef, GLWE, GLWEAlloc, GLWEInfos, GLWELayout,
-        GLWEToBackendMut, GLWEToBackendRef, LWEInfos, prepared::GGLWEPreparedToBackendRef,
+        GGSW, GGSWAlloc, GGSWInfos, GGSWLayout, GGSWPrepared, GGSWToBackendMut, GGSWToBackendRef, GLWE, GLWEAlloc, GLWEInfos,
+        GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, prepared::GGLWEPreparedToBackendRef,
     },
 };
 use poulpy_hal::{
@@ -67,6 +67,23 @@ pub(crate) fn snapshot_glwe<BE: Backend<ZnxWord = i64>, A: GLWEToBackendRef<BE>>
         noise: view.noise(),
         bytes,
     }
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct PreparedBitSnapshot {
+    layout: GGSWLayout,
+    noise: Option<ComponentNoise>,
+    bytes: Vec<u8>,
+}
+
+pub(crate) fn snapshot_prepared_bits<BE: Backend>(bits: &[GGSWPrepared<BE::OwnedBuf, BE>]) -> Vec<PreparedBitSnapshot> {
+    bits.iter()
+        .map(|bit| PreparedBitSnapshot {
+            layout: bit.ggsw_layout(),
+            noise: bit.noise(),
+            bytes: BE::to_host_bytes(bit.data().data()),
+        })
+        .collect()
 }
 
 pub(crate) fn snapshot_ggsw<BE: Backend<ZnxWord = i64>, A: GGSWToBackendRef<BE>>(ct: &A) -> GgswSnapshot {
