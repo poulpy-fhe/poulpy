@@ -526,17 +526,31 @@ where
             let mut out: Vec<_> = (0..3).map(|i| fixture_glwe(module, &layout, 50 + i)).collect();
             let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, 2);
             let bytes = workers * poulpy_hal::execution::worker_scratch_bytes::<BE>(per_worker);
-            for different in [
-                GLWELayout {
-                    k: 47u32.into(),
-                    ..layout
-                },
-                GLWELayout {
-                    base2k: 13u32.into(),
-                    ..layout
-                },
+            for (allocation, precision) in [
+                (layout, 26u32.into()),
+                (
+                    GLWELayout {
+                        k: 47u32.into(),
+                        ..layout
+                    },
+                    47u32.into(),
+                ),
+                (
+                    GLWELayout {
+                        base2k: 13u32.into(),
+                        ..layout
+                    },
+                    layout.k,
+                ),
+                (
+                    GLWELayout {
+                        k: 60u32.into(),
+                        ..layout
+                    },
+                    layout.k,
+                ),
             ] {
-                out[1] = fixture_glwe(module, &different, 51);
+                out[1] = selection_fixture(module, &allocation, precision, 51);
                 let before: Vec<_> = out.iter().map(snapshot_glwe::<BE, _>).collect();
                 with_scratch::<BE, _>(bytes, |s| {
                     assert_panics_with("bdd_circuit_execute: output layouts differ", || {

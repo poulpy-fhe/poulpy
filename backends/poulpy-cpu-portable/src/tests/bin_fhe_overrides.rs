@@ -268,7 +268,7 @@ poulpy_bin_fhe::impl_circuit_bootstrapping_key_encrypt_sk_reference_full!(Overri
 poulpy_bin_fhe::impl_circuit_bootstrapping_key_prepared_factory_reference_full!(OverrideBackend, CGGI);
 // Make the selected circuit bound dominate packing, even for one-word circuits.
 const BDD_WORKER_EXTRA: usize = 1 << 16;
-thread_local! { static UNARY_BDD_CALLS: Cell<usize> = const { Cell::new(0) }; }
+thread_local! { static UNARY_CIRCUIT_QUERIES: Cell<usize> = const { Cell::new(0) }; }
 
 unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
     fn bdd_circuit_execute_tmp_bytes<R: GLWEInfos, G: GGSWInfos>(
@@ -277,7 +277,10 @@ unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
         res: &R,
         selector: &G,
     ) -> usize {
-        module.bdd_circuit_execute_tmp_bytes_reference(state_size, res, selector)
+        module
+            .bdd_circuit_execute_tmp_bytes_reference(state_size, res, selector)
+            .checked_add(2 * BDD_WORKER_EXTRA)
+            .unwrap()
     }
 
     fn bdd_circuit_execute_circuit_tmp_bytes<R: GLWEInfos, G: GGSWInfos, C: GetBitCircuitInfo>(
@@ -286,8 +289,11 @@ unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
         selector: &G,
         circuit: &C,
     ) -> usize {
+        if circuit.input_size() == circuit.output_size() {
+            UNARY_CIRCUIT_QUERIES.set(UNARY_CIRCUIT_QUERIES.get() + 1);
+        }
         module
-            .bdd_circuit_execute_tmp_bytes(circuit.max_state_size(), res, selector)
+            .bdd_circuit_execute_tmp_bytes_reference(circuit.max_state_size(), res, selector)
             .checked_add(BDD_WORKER_EXTRA)
             .unwrap()
     }
@@ -304,9 +310,6 @@ unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
         C: GetBitCircuitInfo,
         O: GLWEToBackendMut<Self> + GLWEInfos + Send,
     {
-        if circuit.input_size() == circuit.output_size() {
-            UNARY_BDD_CALLS.set(UNARY_BDD_CALLS.get() + 1);
-        }
         let extra = if circuit.output_size() == 0 { 0 } else { BDD_WORKER_EXTRA };
         let (_, mut rest) = scratch.borrow().split_at(extra);
         module.bdd_circuit_execute_multi_thread_reference(threads, out, inputs, circuit, &mut rest);
@@ -315,9 +318,9 @@ unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
 
 #[test]
 fn test_bdd_word_scratch_includes_circuit_override() {
-    UNARY_BDD_CALLS.set(0);
+    UNARY_CIRCUIT_QUERIES.set(0);
     test_lifecycle_parity(&Module::<crate::FFT64Portable>::new(64), &Module::<OverrideBackend>::new(64));
-    assert!(UNARY_BDD_CALLS.get() > 0);
+    assert!(UNARY_CIRCUIT_QUERIES.get() > 0);
 }
 
 poulpy_bin_fhe::impl_glwe_cmux_reference_full!(OverrideBackend);

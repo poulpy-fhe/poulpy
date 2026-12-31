@@ -55,7 +55,9 @@ pub fn bdd_circuit_execute_multi_thread_reference<BE: Backend<ZnxWord = i64>, C,
     let scratch_thread_size = (output_size > 0).then(|| {
         let layout = out[0].glwe_layout();
         assert!(
-            out[1..output_size].iter().all(|ct| ct.glwe_layout() == layout),
+            out[1..output_size]
+                .iter()
+                .all(|ct| ct.glwe_layout() == layout && ct.max_size() == out[0].max_size()),
             "bdd_circuit_execute: output layouts differ"
         );
         let state_size = circuit.max_state_size();
@@ -127,7 +129,7 @@ trait BddTrivialOne<BE: Backend> {
         R: GLWEToBackendMut<BE> + GLWEInfos;
 }
 
-pub(super) fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worker_bytes: usize) -> usize {
+fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worker_bytes: usize) -> usize {
     let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, output_size);
     workers
         .checked_mul(poulpy_hal::execution::worker_scratch_bytes::<BE>(worker_bytes))

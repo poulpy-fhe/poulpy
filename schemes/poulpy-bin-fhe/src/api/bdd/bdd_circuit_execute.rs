@@ -9,7 +9,7 @@ use poulpy_hal::layouts::*;
 /// using [`GLWECmux`] gates.
 pub trait BDDCircuitExecute<BE: Backend> {
     #[allow(clippy::too_many_arguments)]
-    /// Scratch for one worker of the default circuit implementation with one
+    /// Scratch bound for one worker of the selected execution body with one
     /// selector layout and at most `state_size` live intermediate ciphertexts.
     /// Use [`Self::bdd_circuit_execute_circuit_tmp_bytes`] for a specific circuit.
     fn bdd_circuit_execute_tmp_bytes<R, G>(&self, state_size: usize, res_infos: &R, ggsw_infos: &G) -> usize
@@ -45,12 +45,12 @@ pub trait BDDCircuitExecute<BE: Backend> {
     /// Partitions the output bits across at most `threads` workers using the
     /// selected backend's task executor. Each worker needs the largest
     /// [`Self::bdd_circuit_execute_circuit_tmp_bytes`] over the selector layouts.
-    /// All active output ciphertexts must share one GLWE layout.
+    /// All active output ciphertexts must share one GLWE layout and limb capacity.
     ///
     /// # Panics
     ///
     /// Panics before writing if the input or output slice is too short, the first
-    /// `circuit.output_size()` outputs differ in layout, or the arena is too small.
+    /// `circuit.output_size()` outputs differ in layout or capacity, or the arena is too small.
     fn bdd_circuit_execute_multi_thread<C, G, O>(
         &self,
         threads: usize,
