@@ -447,6 +447,94 @@ where
         };
         assert_eq!(have, want, "non-canonical inputs of degree {degree} fold differently");
     }
+
+    // At radix 62 only two overlapping half-radix digits fit the normalizer's input bound.
+    let mut input = layout(n, b, 2 * b - 1, 12, SlotsKind::Complex);
+    input.meta.log_sparsity = 3;
+    let mut digits = vec![0i64; 4 * n];
+    digits[3 * n..].fill(1i64 << (b - 1));
+    let mut ins: Vec<CKKSCiphertextOwned<BE>> = (0..8)
+        .map(|_| {
+            let mut ct = module.ckks_ciphertext_alloc_from_infos(&input);
+            BE::copy_from_host(ct.inner.data_mut().data_mut(), bytemuck::cast_slice(&digits));
+            ct.inner.set_canonical(true);
+            ct
+        })
+        .collect();
+    let folded = fold_snapshots(module, &ins);
+    digits.fill(0);
+    for (i, digit) in digits[n..2 * n].iter_mut().enumerate() {
+        // Of eight shifted masks, min(i + 1, 8) contribute positively, the others wrap and negate.
+        *digit = (i + 1).min(8) as i64 - 4;
+    }
+    assert!(folded[0].canonical);
+    assert_eq!(folded[0].digits, digits);
+
+    // Each flag-clear half-ulp rounds to zero before the sum, even at matching storage size.
+    digits.fill(0);
+    digits[3 * n..].fill(1);
+    for ct in &mut ins {
+        BE::copy_from_host(ct.inner.data_mut().data_mut(), bytemuck::cast_slice(&digits));
+        ct.inner.set_canonical(false);
+    }
+    assert!(fold_snapshots(module, &ins)[0].digits.iter().all(|&d| d == 0));
+
+    // The conjugate-invariant embedding puts opposite signs of the same digit in the two halves.
+    let input = layout(n / 2, b, 2 * b - 1, 12, SlotsKind::Real);
+    let mut ci: CKKSCiphertextOwned<BE, ConjugateInvariant> = module.ckks_ciphertext_alloc_from_infos(&input);
+    let mut digits = vec![0i64; 2 * n];
+    digits[n + 1] = 1i64 << (b - 1);
+    BE::copy_from_host(ci.inner.data_mut().data_mut(), bytemuck::cast_slice(&digits));
+    ci.inner.set_canonical(true);
+    let folded = fold_snapshots(module, std::slice::from_ref(&ci));
+    ci.inner.set_canonical(false);
+    assert_eq!(folded, fold_snapshots(module, &[ci]));
+}
+
+fn check_half_radix<BE>(module: &Module<BE>)
+where
+    BE: Backend<ZnxWord = i64> + CKKSFoldLayoutImpl + CKKSFoldImpl<Standard>,
+    Module<BE>: CKKSCiphertextAlloc<BE>,
+{
+    let n = module.n();
+    let input = layout(n, 12, 23, 8, SlotsKind::Complex);
+    let mut src: CKKSCiphertextOwned<BE> = module.ckks_ciphertext_alloc_from_infos(&input);
+    let half = 1i64 << 11;
+    let mut digits = vec![0i64; 4 * n];
+    digits[0] = half;
+    digits[n] = -half;
+    digits[2 * n + 1] = -half;
+    digits[3 * n + 1] = half;
+    BE::copy_from_host(src.inner.data_mut().data_mut(), bytemuck::cast_slice(&digits));
+    src.inner.set_canonical(true);
+
+    // The top carry wraps, while the low mask digit carries into the preceding limb.
+    digits[0] = -half;
+    digits[n + 1] = 1;
+    digits[3 * n + 1] = -half;
+    let folded = fold_snapshots(module, std::slice::from_ref(&src));
+    assert!(folded[0].canonical);
+    assert_eq!(folded[0].digits, digits);
+
+    let mut outs: [CKKSCiphertextOwned<BE>; 1] = [module.ckks_ciphertext_alloc_from_infos(&input)];
+    let keys = CKKSFoldKeysLayout {
+        ring_switch: None,
+        automorphism: None,
+    };
+    let bytes = BE::ckks_fold_tmp_bytes(module, n.into(), &outs[0], &src, &keys);
+    with_scratch::<BE, _>(bytes, |scratch| {
+        BE::ckks_unfold(
+            module,
+            &mut outs,
+            std::slice::from_mut(&mut src),
+            None::<&AutomorphismKeys<BE>>,
+            None::<&GGLWEPrepared<BE::OwnedBuf, BE>>,
+            scratch,
+        )
+    })
+    .unwrap();
+    assert_eq!(snapshot::<BE, _, Standard>(&src), folded[0]);
+    assert_eq!(snapshot::<BE, _, Standard>(&outs[0]), folded[0]);
 }
 
 /// The folds of uniform inputs of `input` past the first `skip`, and of the same values with non-canonical digits.
@@ -482,9 +570,28 @@ where
     R: Ring,
     Module<BE>: CKKSCiphertextAlloc<BE>,
 {
+    fold_batch(module, ins, None)
+        .iter()
+        .map(snapshot::<BE, _, Standard>)
+        .collect()
+}
+
+fn fold_batch<BE, R>(
+    module: &Module<BE>,
+    ins: &[CKKSCiphertextOwned<BE, R>],
+    inbound: Option<&GGLWEPrepared<BE::OwnedBuf, BE>>,
+) -> Vec<CKKSCiphertextOwned<BE>>
+where
+    BE: Backend<ZnxWord = i64> + CKKSFoldLayoutImpl + CKKSFoldImpl<R>,
+    R: Ring,
+    Module<BE>: CKKSCiphertextAlloc<BE>,
+{
     let n = module.n();
     let keys = CKKSFoldKeysLayout {
-        ring_switch: None,
+        ring_switch: inbound.map(|key| RingSwitchKeys {
+            inbound: key.gglwe_layout(),
+            outbound: key.gglwe_layout(),
+        }),
         automorphism: None,
     };
     let folded_layout = BE::ckks_fold_layout(module, n.into(), &ins[0], &keys);
@@ -492,17 +599,42 @@ where
         .map(|_| module.ckks_ciphertext_alloc_from_glwe_infos(&folded_layout))
         .collect();
     let bytes = BE::ckks_fold_tmp_bytes(module, n.into(), &ins[0], &ins[0], &keys);
-    with_scratch::<BE, _>(bytes, |scratch| {
-        BE::ckks_fold(
-            module,
-            &mut folded,
-            ins,
-            None::<&GGLWEPrepared<BE::OwnedBuf, BE, Standard>>,
-            scratch,
-        )
-    })
-    .unwrap();
-    folded.iter().map(snapshot::<BE, _, Standard>).collect()
+    with_scratch::<BE, _>(bytes, |scratch| BE::ckks_fold(module, &mut folded, ins, inbound, scratch)).unwrap();
+    folded
+}
+
+// An inbound switch must see the same digits as switching a separately folded pair.
+fn check_keyed_pairs<BE>(module: &Module<BE>)
+where
+    BE: Backend<ZnxWord = i64> + CKKSFoldLayoutImpl + CKKSFoldImpl<Standard>,
+    Module<BE>: CKKSCiphertextAlloc<BE> + GLWEFill<BE> + GGLWEPreparedFactory<BE>,
+{
+    let n = module.n();
+    for (b, key_b) in [(12, 12), (12, 15), (62, 13)] {
+        let k = 2 * b - 1;
+        let mut input = layout(n, b, k, 8, SlotsKind::Real);
+        input.meta.log_sparsity = 2;
+        let mut digits = vec![0i64; 4 * n];
+        digits[3 * n..].fill(1i64 << (b - 1));
+        digits[0] = -(1i64 << (b - 1));
+        let ins: Vec<CKKSCiphertextOwned<BE>> = (0..8)
+            .map(|_| {
+                let mut ct = module.ckks_ciphertext_alloc_from_infos(&input);
+                BE::copy_from_host(ct.inner.data_mut().data_mut(), bytemuck::cast_slice(&digits));
+                ct.inner.set_canonical(true);
+                ct
+            })
+            .collect();
+        let key = prepared_gglwe(module, &key_layout(n, key_b, k, 1, 1, 1), 227);
+        let packed = fold_batch(module, &ins, None);
+        let want = fold_batch(module, &packed, Some(&key));
+        let have = fold_batch(module, &ins, Some(&key));
+        assert_eq!(
+            snapshot::<BE, _, Standard>(&want[0]),
+            snapshot::<BE, _, Standard>(&have[0]),
+            "input radix {b}, key radix {key_b}"
+        );
+    }
 }
 
 /// Unfolding conjugate-invariant outputs at a larger scale than the refreshed
@@ -599,6 +731,10 @@ where
     check_unfold_errors(module_test);
     check_large_digits(module_ref);
     check_large_digits(module_test);
+    check_half_radix(module_ref);
+    check_half_radix(module_test);
+    check_keyed_pairs(module_ref);
+    check_keyed_pairs(module_test);
     check_ci_unfold_width(module_ref);
     check_ci_unfold_width(module_test);
     let want = run_fold(params, module_ref);

@@ -104,3 +104,8 @@ required-features = ["enable-avx512f", "enable-blas"]
 name = "gbfv_bootstrapping"
 harness = false
 required-features = ["enable-avx512f", "enable-gbfv"]
+
+[[bench]]
+name = "fold_cmux"
+harness = false
+required-features = ["enable-avx512f", "enable-ckks", "enable-bin-fhe"]

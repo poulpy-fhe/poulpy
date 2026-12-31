@@ -211,6 +211,7 @@
 
 ### `poulpy-bin-fhe`
 
+- `glwe_cmux`, `glwe_cmux_assign` and `glwe_cmux_neg_assign` normalize directly into the destination at its precision, including when the other input is wider.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
@@ -260,6 +261,7 @@
 
 ### `poulpy-bench`
 
+- The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
 - The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.
@@ -325,8 +327,13 @@
 - `gadget::gglwe_gadget_dft_apply_from_dft` takes any `GGLWEInfos` as its key.
 - `layouts::assert_glwe_mul_prepared_plain_sum`, `assert_glwe_mul_monomial_sum`, `assert_gglwe_product_idft_normalize_automorphism` and `assert_gglwe_gadget_operands_from_dft` are the refusals an override runs first.
 
+### `poulpy-mhe`
+
+- `mhe_glwe_public_keyswitch_share_finalize` normalizes the aggregate, then only the body after adding the ciphertext body.
+
 ### `poulpy-ckks`
 
+- `ckks_fold` copies or embeds canonical inputs with matching limb counts directly and recenters sums at the digit headroom limit. An inbound key switch normalizes the combined real and imaginary parts. Without a switch, the fold centers each component before adding them. `ckks_unfold` uses the normalized output of the outbound key switch and rounds the final sparse sums and differences directly to the leaf precision. Both preserve the output digits.
 - **Fix:** `Quad` uses binary128 `libm` for `min` and `max` on wasm32.
 - **Breaking:** Implementors of `ScratchArenaTakeCKKSEncodingBuffer` must provide `take_ckks_encoding_buffer_with_workspace`. Pass the scalar count and the total returned by `ckks_encoding_buffer_tmp_bytes` to the corresponding method on the underlying arena.
 - **Fix:** `PaCoSecretSpec::sigma_slots_reim` wipes its encoding workspace on return or unwind. Size the arena with `ckks_encoding_buffer_tmp_bytes(4 * plan.c())`.
