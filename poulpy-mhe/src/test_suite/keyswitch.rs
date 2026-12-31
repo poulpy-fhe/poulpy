@@ -247,6 +247,18 @@ where
         });
         assert_eq!(res.noise(), None);
         assert!(res.is_canonical());
+        let mut body = module.glwe_plaintext_alloc_from_infos(&ct);
+        module.vec_znx_copy(
+            &mut vec_znx_backend_mut::<BE, Standard>(body.data_mut()),
+            0,
+            &vec_znx_backend_ref::<BE, Standard>(ct.data()),
+            0,
+        );
+        let mut expected = module.glwe_alloc_from_infos(&share_layout);
+        module.glwe_normalize(&mut expected, &acc.inner, &mut scratch.borrow());
+        module.glwe_add_assign(&mut expected, &body);
+        module.glwe_normalize_assign(&mut expected, &mut scratch.borrow());
+        assert!(res == expected);
         // Each party's pk encryption adds 2 * rank * n * 0.5 * PARTIES * sigma^2, as in the pk test.
         let n = module.n() as f64;
         let rank = rank_out.as_usize() as f64;

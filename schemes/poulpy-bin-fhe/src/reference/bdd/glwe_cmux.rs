@@ -90,50 +90,15 @@ pub fn glwe_cmux_reference<BE, R, T, F>(
         "glwe_cmux: insufficient scratch"
     );
 
-    let scratch = scratch.borrow();
-    let res_base2k: usize = res.base2k().into();
-    let res_k = res.k().as_usize();
-    let ggsw_base2k: usize = s.base2k().into();
-
-    module.glwe_sub(res, t, f);
-    let cols: usize = (res.rank() + 1).into();
-    let (mut tmp_in, mut scratch_2) = scratch.take_glwe_scratch(res);
-    module.glwe_copy(&mut tmp_in, res, &mut scratch_2);
-    // The difference feeds the external product unnormalized, as the FFT margin allows.
-    tmp_in.set_canonical(true);
-    let output_size = glwe_external_product_output_size::<BE, _, _, _>(res, res, s);
-    let (mut res_dft, scratch_3) = scratch_2.take_vec_znx_dft_scratch(module.n(), cols, output_size);
-    let (res_big, mut scratch_norm): (VecZnxBigViewMut<'_, BE>, _);
-    {
-        let (tmp_res_big, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(module.n(), cols, output_size);
-        let mut tmp_res_big = tmp_res_big;
-        module.glwe_external_product_dft(&mut res_dft, &tmp_in, s, &mut scratch_4.borrow());
-        let res_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-        for col in 0..cols {
-            module.vec_znx_idft_apply(&mut tmp_res_big, col, &res_dft_ref, col, &mut scratch_4.borrow());
-        }
-        (res_big, scratch_norm) = (tmp_res_big, scratch_4);
+    let (mut tmp, mut scratch) = scratch.borrow().take_glwe_scratch(res);
+    if res.max_size() == res.size() {
+        module.glwe_sub(&mut tmp, t, f);
+    } else {
+        // Preserve carries from spare limbs before narrowing the lazy difference.
+        module.glwe_sub(res, t, f);
+        module.glwe_copy(&mut tmp, res, &mut scratch);
     }
-    let mut res_big = res_big;
-    // The false branch is borrowed immutably for the whole call. Reading it
-    // directly also keeps workspace independent of its allocation capacity.
-    for j in 0..cols {
-        module.vec_znx_big_add_small_assign(&mut res_big, j, f_backend.data(), j);
-        let res_big_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big);
-        module.vec_znx_big_normalize(
-            tmp_in.data_mut(),
-            res_base2k,
-            res_k,
-            0,
-            j,
-            &res_big_ref,
-            ggsw_base2k,
-            j,
-            None,
-            &mut scratch_norm.borrow(),
-        );
-    }
-    module.glwe_copy(res, &tmp_in, &mut scratch_norm);
+    finish_cmux(module, res, tmp, f_backend.data(), s, scratch);
 }
 #[allow(clippy::too_many_arguments)]
 /// Independently callable canonical implementation of [`crate::api::GLWECmux::glwe_cmux_neg_assign`].
@@ -171,9 +136,6 @@ pub fn glwe_cmux_neg_assign_reference<BE, R, A>(
     );
 
     let scratch = scratch.borrow();
-    let res_base2k: usize = res.base2k().into();
-    let res_k = res.k().as_usize();
-    let ggsw_base2k: usize = s.base2k().into();
     let tmp_infos = GLWELayout {
         n: s.n(),
         base2k: res.base2k(),
@@ -184,29 +146,41 @@ pub fn glwe_cmux_neg_assign_reference<BE, R, A>(
     let (mut res_prev, mut scratch_2) = scratch_1.take_glwe_scratch(res);
     module.glwe_copy(&mut res_prev, res, &mut scratch_2);
     module.glwe_sub(&mut tmp, a, res);
+    let previous = vec_znx_backend_ref_from_mut::<BE, Standard>(res_prev.data());
+    finish_cmux(module, res, tmp, &previous, s, scratch_2);
+}
+
+fn finish_cmux<BE, R>(
+    module: &Module<BE>,
+    res: &mut R,
+    mut tmp: GLWEViewMut<'_, BE, Standard>,
+    f: &VecZnxBackendRef<'_, BE, Standard>,
+    s: &GGSWPreparedBackendRef<'_, BE>,
+    scratch: ScratchArena<'_, BE>,
+) where
+    R: GLWEToBackendMut<BE> + GLWEInfos,
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: GLWEExternalProductDft<BE> + ModuleN + VecZnxBigAddSmallAssign<BE> + VecZnxIdftApply<BE> + VecZnxBigNormalize<BE>,
+{
+    let res_base2k = res.base2k().as_usize();
+    let res_k = res.k().as_usize();
+    let ggsw_base2k = s.base2k().as_usize();
+    let cols = res.rank().as_usize() + 1;
+    let output_size = glwe_external_product_output_size::<BE, _, _, _>(&tmp, &tmp, s);
     // The difference feeds the external product unnormalized, as the FFT margin allows.
     tmp.set_canonical(true);
-    let cols: usize = (res.rank() + 1).into();
-    let output_size = glwe_external_product_output_size::<BE, _, _, _>(&tmp_infos, &tmp_infos, s);
-    let (mut res_dft, scratch_3) = scratch_2.take_vec_znx_dft_scratch(module.n(), cols, output_size);
-    let (res_big, mut scratch_norm): (VecZnxBigViewMut<'_, BE>, _);
-    {
-        let (tmp_res_big, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(module.n(), cols, output_size);
-        let mut tmp_res_big = tmp_res_big;
-        module.glwe_external_product_dft(&mut res_dft, &tmp, s, &mut scratch_4.borrow());
-        let res_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-        for col in 0..cols {
-            module.vec_znx_idft_apply(&mut tmp_res_big, col, &res_dft_ref, col, &mut scratch_4.borrow());
-        }
-        (res_big, scratch_norm) = (tmp_res_big, scratch_4);
+    let (mut res_dft, scratch) = scratch.take_vec_znx_dft_scratch(module.n(), cols, output_size);
+    let (mut res_big, mut scratch) = scratch.take_vec_znx_big_scratch(module.n(), cols, output_size);
+    module.glwe_external_product_dft(&mut res_dft, &tmp, s, &mut scratch);
+    let res_dft = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
+    for col in 0..cols {
+        module.vec_znx_idft_apply(&mut res_big, col, &res_dft, col, &mut scratch);
     }
-    let mut res_big = res_big;
-    let res_prev_ref = vec_znx_backend_ref_from_mut::<BE, Standard>(res_prev.data());
     for j in 0..cols {
-        module.vec_znx_big_add_small_assign(&mut res_big, j, &res_prev_ref, j);
+        module.vec_znx_big_add_small_assign(&mut res_big, j, f, j);
         let res_big_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big);
         module.vec_znx_big_normalize(
-            tmp.data_mut(),
+            res.to_backend_mut().data_mut(),
             res_base2k,
             res_k,
             0,
@@ -215,10 +189,10 @@ pub fn glwe_cmux_neg_assign_reference<BE, R, A>(
             ggsw_base2k,
             j,
             None,
-            &mut scratch_norm.borrow(),
+            &mut scratch,
         );
     }
-    module.glwe_copy(res, &tmp, &mut scratch_norm);
+    res.set_canonical(true);
 }
 #[allow(clippy::too_many_arguments)]
 /// Independently callable canonical implementation of [`crate::api::GLWECmux::glwe_cmux_assign`].
@@ -252,50 +226,21 @@ pub fn glwe_cmux_assign_reference<BE, R, A>(
         scratch.available() >= glwe_cmux_tmp_bytes_reference(module, res, &a_backend, s),
         "glwe_cmux_assign: insufficient scratch"
     );
-    let scratch = scratch.borrow();
-    let res_base2k: usize = res.base2k().into();
-    let res_k = res.k().as_usize();
-    let ggsw_base2k: usize = s.base2k().into();
-    module.glwe_sub_assign(res, a);
-    let cols: usize = (res.rank() + 1).into();
-    let (mut tmp, scratch_1) = scratch.take_glwe_scratch(res);
-    let (mut tmp_a, mut scratch_2) = scratch_1.take_glwe_scratch(&a_backend);
-    module.glwe_copy(&mut tmp, res, &mut scratch_2);
-    module.glwe_copy(&mut tmp_a, a, &mut scratch_2);
-    // The difference feeds the external product unnormalized, as the FFT margin allows.
-    tmp.set_canonical(true);
-    let output_size = glwe_external_product_output_size::<BE, _, _, _>(res, res, s);
-    let (mut res_dft, scratch_3) = scratch_2.take_vec_znx_dft_scratch(module.n(), cols, output_size);
-    let (res_big, mut scratch_norm): (VecZnxBigViewMut<'_, BE>, _);
-    {
-        let (tmp_res_big, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(module.n(), cols, output_size);
-        let mut tmp_res_big = tmp_res_big;
-        module.glwe_external_product_dft(&mut res_dft, &tmp, s, &mut scratch_4.borrow());
-        let res_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-        for col in 0..cols {
-            module.vec_znx_idft_apply(&mut tmp_res_big, col, &res_dft_ref, col, &mut scratch_4.borrow());
-        }
-        (res_big, scratch_norm) = (tmp_res_big, scratch_4);
+    let (mut tmp, mut scratch) = scratch.borrow().take_glwe_scratch(res);
+    if res.max_size() == res.size() {
+        module.glwe_sub(&mut tmp, res, a);
+    } else {
+        module.glwe_sub_assign(res, a);
+        module.glwe_copy(&mut tmp, res, &mut scratch);
     }
-    let mut res_big = res_big;
-    let tmp_a_ref = vec_znx_backend_ref_from_mut::<BE, Standard>(tmp_a.data());
-    for j in 0..cols {
-        module.vec_znx_big_add_small_assign(&mut res_big, j, &tmp_a_ref, j);
-        let res_big_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big);
-        module.vec_znx_big_normalize(
-            tmp.data_mut(),
-            res_base2k,
-            res_k,
-            0,
-            j,
-            &res_big_ref,
-            ggsw_base2k,
-            j,
-            None,
-            &mut scratch_norm.borrow(),
-        );
+    if a_backend.max_size() == a_backend.size() {
+        finish_cmux(module, res, tmp, a_backend.data(), s, scratch);
+    } else {
+        let (mut tmp_a, mut scratch) = scratch.take_glwe_scratch(&a_backend);
+        module.glwe_copy(&mut tmp_a, a, &mut scratch);
+        let f = vec_znx_backend_ref_from_mut::<BE, Standard>(tmp_a.data());
+        finish_cmux(module, res, tmp, &f, s, scratch);
     }
-    module.glwe_copy(res, &tmp, &mut scratch_norm);
 }
 
 /// Reference bodies of the [`GLWECmuxImpl`](crate::oep::GLWECmuxImpl) methods, which
