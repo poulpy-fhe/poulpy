@@ -444,6 +444,16 @@ pub fn test_glwe_automorphism_many<BE: crate::test_suite::noise::TestBackend<Rg>
             })
             .collect();
         let key_views: Vec<_> = keys.iter().map(|key| key.to_backend_ref()).collect();
+        let rotations = std::collections::HashMap::from([(5, &key_views[0]), (25, &key_views[1])]);
+        let direct = std::collections::HashMap::from([(5, &key_views[0]), (25, &key_views[1]), (125, &key_views[3])]);
+        let resolve = |p, keys| crate::layouts::rotation_keys::<BE, Rg>(keys, p, n.into(), k_in.into(), base2k.into()).unwrap();
+        assert!(resolve(1, &rotations).is_empty());
+        let chain = resolve(125, &rotations);
+        assert_eq!(chain.iter().map(|key| key.p).collect::<Vec<_>>(), [5, 25]);
+        let key = resolve(125, &direct);
+        assert_eq!(key.len(), 1);
+        assert_eq!(key[0].p, 125);
+
         let key_refs: Vec<_> = key_views.iter().collect();
 
         let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_in_infos);

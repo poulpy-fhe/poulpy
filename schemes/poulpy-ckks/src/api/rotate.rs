@@ -13,7 +13,8 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// [`super::CKKSModuleInfos::ckks_galois_element`] gives at the module's degree.
 /// Shifts wrap modulo the slot count, so a negative shift rotates backwards.
 ///
-/// Identity rotations need no key. Other shifts use the direct key if present.
+/// [`poulpy_core::layouts::rotation_keys`] resolves the keys before execution.
+/// The identity needs no key. Other shifts use the direct key if present.
 /// If it is missing, the rotation uses one key per set bit of the forward
 /// or backward distance, from low to high. It tries the direction with fewer
 /// set bits first, preferring forward on ties. For example, keys for shifts
