@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use crate::CKKSResult as Result;
 use poulpy_core::{
     GLWEAdd, GLWEAutomorphism, GLWECIEmbed, GLWECITrace, GLWEKeyswitch, GLWENormalize, GLWERotate, GLWEShift, GLWESub,
-    GLWESwitchDegree, GLWEZero,
+    GLWESwitchDegree,
     layouts::{
         Base2K, Degree, GGLWEInfos, GLWE, GLWEAlloc, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef,
         GetAutomorphismKey, GetGaloisElement, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
@@ -121,9 +121,12 @@ where
         src: &CKKSCiphertextOwned<BE, Self>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        // Normalizing reads every limb of `src`, so non-canonical digits and limbs past
-        // its width are carried into `dst` instead of overflowing the merge.
-        module.glwe_normalize(dst, src, scratch);
+        // The merge accepts both half-radix endpoints and recenters before any digit reader.
+        if src.inner.is_canonical() && src.max_size() == dst.max_size() {
+            module.glwe_switch_degree(dst, src);
+        } else {
+            module.glwe_normalize(dst, src, scratch);
+        }
         dst.set_meta(src.meta());
         Ok(())
     }
@@ -213,11 +216,15 @@ where
         src: &CKKSCiphertextOwned<BE, Self>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<()> {
-        // Embedding copies the stored limbs as they are, so the input is normalized at
-        // its degree first: non-canonical digits and limbs past its width carry in.
-        let mut canonical = CKKSCiphertextOwned::<BE, Self>::from_inner(module.glwe_alloc_from_infos(src), src.meta());
-        module.glwe_normalize(&mut canonical.inner, &src.inner, scratch);
-        ckks_ci_embed_keyless("ckks_fold", module, dst, &canonical)?;
+        let mut normalized;
+        let src = if src.inner.is_canonical() && src.max_size() == dst.max_size() {
+            src
+        } else {
+            normalized = CKKSCiphertextOwned::<BE, Self>::from_inner(module.glwe_alloc_from_infos(src), src.meta());
+            module.glwe_normalize(&mut normalized.inner, &src.inner, scratch);
+            &normalized
+        };
+        ckks_ci_embed_keyless("ckks_fold", module, dst, src)?;
         dst.set_meta(<Self as FoldRing<BE>>::packed_meta(src.meta()));
         Ok(())
     }
@@ -370,7 +377,6 @@ where
         + GLWERotate<BE>
         + GLWEAdd<BE, Standard>
         + GLWESub<BE, Standard>
-        + GLWEZero<BE, Standard>
         + GLWEShift<BE, Standard>
         + GLWENormalize<BE, Standard>
         + GLWEAutomorphism<BE, Standard>
@@ -460,25 +466,36 @@ where
             }
             // The group shares the input secret, so it is merged before one inbound switch.
             let mut packed = module.ckks_ciphertext_alloc_from_glwe_infos(&layout(degree, input.base2k(), input.k()));
-            merge(
-                module,
-                &mut packed,
-                parts.iter().enumerate().map(|(j, ct)| (j as i64, ct)),
-                scratch,
-            );
+            let real = parts.iter().enumerate().map(|(j, ct)| (j as i64, ct));
+            let imag = group
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.1.is_some())
+                .map(|(j, _)| j as i64)
+                .zip(&imags);
             packed.set_meta(meta);
-            if !imags.is_empty() {
-                let positions = group.iter().enumerate().filter(|(_, u)| u.1.is_some()).map(|(j, _)| j as i64);
-                let mut imag = module.ckks_ciphertext_alloc_from_glwe_infos(&packed);
-                merge(module, &mut imag, positions.zip(&imags), scratch);
-                imag.set_meta(meta);
-                module.ckks_mul_i_assign(&mut imag, scratch)?;
-                module.ckks_add_assign(&mut packed, &imag, scratch)?;
-            }
-            dst.set_meta(meta);
             match inbound {
-                Some(inbound) => module.glwe_keyswitch(dst, &packed, &inbound.to_backend_ref(), scratch),
+                Some(key) => {
+                    // Multiplication by i adds N/2 to each monomial shift. The key switch
+                    // normalizes the combined sum before reading its digits.
+                    let rotated = imag.map(|(j, ct)| (j + (degree / 2) as i64, ct));
+                    merge(module, &mut packed, real.chain(rotated), scratch);
+                    dst.set_meta(meta);
+                    module.glwe_keyswitch(dst, &packed, &key.to_backend_ref(), scratch);
+                }
                 None => {
+                    // Without a switch the raw sum of the two centered components is observable.
+                    merge(module, &mut packed, real, scratch);
+                    module.glwe_normalize_assign(&mut packed, scratch);
+                    if !imags.is_empty() {
+                        let mut imaginary = module.ckks_ciphertext_alloc_from_glwe_infos(&packed);
+                        merge(module, &mut imaginary, imag, scratch);
+                        module.glwe_normalize_assign(&mut imaginary, scratch);
+                        imaginary.set_meta(meta);
+                        module.ckks_mul_i_assign(&mut imaginary, scratch)?;
+                        module.ckks_add_assign(&mut packed, &imaginary, scratch)?;
+                    }
+                    dst.set_meta(meta);
                     dst.set_k(packed.k());
                     module.glwe_switch_degree(dst, &packed);
                 }
@@ -577,10 +594,9 @@ where
             let keys: HashMap<_, _> = keys.iter().map(|key| (key.p(), key)).collect();
             if let Some(outbound) = outbound {
                 module.glwe_keyswitch_assign(src, &outbound.to_backend_ref(), scratch);
+            } else {
+                module.glwe_normalize_assign(src, scratch);
             }
-            // Normalize and convert once before extraction so every component is
-            // canonical at the output radix.
-            module.glwe_normalize_assign(src, scratch);
             let mut converted;
             let src = if src.base2k() == outs[0].base2k() {
                 &*src
@@ -626,8 +642,8 @@ fn sparse_split_galois_elements(n: usize, log_g: usize) -> impl Iterator<Item = 
 /// normalized trace of `X^(−u)·part` onto `Z[X^(2^log_g)]`, which is exact on the
 /// torus, unlike a halving at each level. The levels multiply the rounding of the
 /// shift and of every automorphism by up to `2^log_g`, so the tree runs `log_g` bits
-/// wider than `part` and each leaf is normalized back once. Every node is normalized
-/// at that width after each level, exactly, so digits do not accumulate across levels.
+/// wider than `part`. Only internal nodes need normalized digits for the next automorphism.
+/// The last sums and differences are exact on the wider grid and round directly into the leaves.
 fn split_sparse<BE, H>(
     module: &Module<BE>,
     part: &CKKSCiphertextOwned<BE>,
@@ -664,12 +680,16 @@ where
         for node in &mut nodes {
             module.glwe_automorphism(&mut image, node, &key, scratch);
             module.glwe_sub(&mut difference, node, &image);
-            module.glwe_normalize_assign(&mut difference, scratch);
+            if level + 1 < log_g {
+                module.glwe_normalize_assign(&mut difference, scratch);
+            }
             let mut odd = module.ckks_ciphertext_alloc_from_glwe_infos(&wide);
             module.glwe_rotate(-(1 << level), &mut odd, &difference);
             odds.push(odd);
             module.glwe_add_assign(node, &image);
-            module.glwe_normalize_assign(node, scratch);
+            if level + 1 < log_g {
+                module.glwe_normalize_assign(node, scratch);
+            }
         }
         nodes.extend(odds);
     }
@@ -800,8 +820,7 @@ fn layout(n: usize, base2k: Base2K, k: TorusPrecision) -> GLWELayout {
 }
 
 /// Writes `Σ X^shift·src(X^g)` into `dst`, whose degree is `g` times that of each
-/// `src`; all share the radix of `dst`. The sum is normalized after each term: sparse
-/// parts overlap on every coefficient of their dense masks.
+/// `src`; all share the radix and precision of `dst`.
 fn merge<'s, BE, D, S>(
     module: &Module<BE>,
     dst: &mut D,
@@ -813,20 +832,43 @@ fn merge<'s, BE, D, S>(
         + GLWESwitchDegree<BE>
         + GLWERotate<BE>
         + GLWEAdd<BE>
-        + GLWEZero<BE>
         + GLWENormalize<BE>,
     GLWE<BE::OwnedBuf, BE::ZnxWord>: GLWEToBackendMut<BE> + GLWEToBackendRef<BE>,
     D: GLWEToBackendMut<BE> + GLWEInfos,
     S: GLWEToBackendRef<BE> + GLWEInfos + 's,
 {
-    let mut embedded = module.glwe_alloc_from_infos(dst);
-    let mut shifted = module.glwe_alloc_from_infos(dst);
-    module.glwe_zero(dst);
+    let mut embedded = None;
+    let mut shifted = None;
+    // Dense masks can overlap and be correlated. Each digit contributes at most 2^(base2k - 1).
+    let headroom = BE::ZnxWord::BITS - 1 - dst.base2k().as_usize();
+    let limit = 1usize << headroom.min(usize::BITS as usize - 1);
+    let mut terms = 0;
     for (shift, src) in srcs {
-        module.glwe_switch_degree(&mut embedded, src);
-        module.glwe_rotate(shift, &mut shifted, &embedded);
-        module.glwe_add_assign(dst, &shifted);
-        module.glwe_normalize_assign(dst, scratch);
+        if terms == 0 && shift == 0 {
+            module.glwe_switch_degree(dst, src);
+            // Even a single canonical term can contain the positive half-radix endpoint.
+            dst.set_canonical(false);
+            terms = 1;
+            continue;
+        }
+        if terms == limit {
+            module.glwe_normalize_assign(dst, scratch);
+            terms = 1;
+        }
+        let shifted = shifted.get_or_insert_with(|| module.glwe_alloc_from_infos(dst));
+        if src.n() == dst.n() {
+            module.glwe_rotate(shift, shifted, src);
+        } else {
+            let embedded = embedded.get_or_insert_with(|| module.glwe_alloc_from_infos(dst));
+            module.glwe_switch_degree(embedded, src);
+            module.glwe_rotate(shift, shifted, embedded);
+        }
+        if terms == 0 {
+            module.glwe_switch_degree(dst, shifted);
+        } else {
+            module.glwe_add_assign(dst, shifted);
+        }
+        terms += 1;
     }
 }
 
