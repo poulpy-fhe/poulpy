@@ -215,10 +215,15 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
     /// steps reading the layout from the run.
     /// [`BootstrappingPlan::input_k`](crate::layouts::BootstrappingPlan::input_k) and
     /// [`BootstrappingPlan::bootstrap_k`](crate::layouts::BootstrappingPlan::bootstrap_k) place the widths.
+    /// For a context compiled from a preset, supply its input scale and set `ct_out.k()` before each call from
+    /// [`bootstrap_layout_for_output_k`](crate::presets::bootstrapping::BootstrappingPreset::bootstrap_layout_for_output_k).
+    /// ModUp uses the width of the preset's keys, then the remaining stages use the selected working width.
     ///
     /// # Errors
     ///
-    /// See [refusals](CKKSBootstrappingOps#refusals).
+    /// A preset rejects a different input scale or unsupported working width with
+    /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) before key lookup, leaving `ct_out`
+    /// unchanged. See [refusals](CKKSBootstrappingOps#refusals).
     ///
     /// # Metadata
     ///

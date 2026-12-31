@@ -1,7 +1,7 @@
 //! The bootstrap and the functional bootstrap, composed from the public steps.
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, SetBSGSMeta},
+    layouts::{GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, SetBSGSMeta, SetK},
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
@@ -53,7 +53,8 @@ where
     C2: CKKSCtBounds,
 {
     let run = ctx.run(a.meta());
-    let (boot_layout, in_layout) = s2c_layouts(res, a, &run);
+    let (working, in_layout) = s2c_layouts(res, a, &run);
+    let boot_layout = ctx.raise_layout(working);
     let boot_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&boot_layout));
     let in_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&in_layout));
 
@@ -71,6 +72,9 @@ where
     }
 
     let raise = module.ckks_mod_raise_tmp_bytes(&boot_layout, &in_layout, ctx, keys_layout);
+    if ctx.preset_widths.is_some() {
+        after_raise = after_raise.max(module.ckks_mul_pow2_tmp_bytes(boot_layout.size()));
+    }
     let stages = match ctx.pipeline() {
         BootstrappingPipeline::S2CFirst => {
             let input = match CKKSDFTFactors::<BE, Decode, Standard>::dft_plan(&run).slot_layout() {
@@ -199,13 +203,13 @@ where
 {
     check_bootstrap_entry(module, res, a, ctx, keys, scratch.available())?;
     let run = ctx.run(a.meta());
-    let (boot_layout, in_layout) = s2c_layouts(&*res, a, &run);
+    let (working, in_layout) = s2c_layouts(&*res, a, &run);
+    let boot_layout = ctx.raise_layout(working);
     scratch.scope(|scratch| {
         let (mut z, mut scratch) = scratch.take_ckks_ciphertext_scratch(&boot_layout, a.meta());
         match ctx.pipeline() {
             BootstrappingPipeline::S2CFirst => {
                 slots_to_coeffs_and_raise(module, &mut z, a, &in_layout, &run, keys, &mut scratch)?;
-                coeffs_to_slots_and_eval_mod(module, res, &mut z, &run, keys, &mut scratch)
             }
             BootstrappingPipeline::C2SFirst => {
                 // The raise clobbers its input: it works on a copy, released once `z` holds the raised ciphertext.
@@ -214,10 +218,18 @@ where
                     module.ckks_copy(&mut copy, a, &mut scratch)?;
                     module.ckks_mod_raise(&mut z, &mut copy, &run, keys, &mut scratch)
                 })?;
-                coeffs_to_slots_and_eval_mod(module, res, &mut z, &run, keys, &mut scratch)?;
-                module.ckks_slots_to_coeffs_assign(res, &run, keys, &mut scratch)
             }
         }
+        // Offset keys fix ModUp's width. Drop the excess high bits before the remaining factors.
+        if z.k() > working.k() {
+            module.ckks_mul_pow2_assign(z.k().as_usize() - working.k().as_usize(), &mut z, &mut scratch)?;
+            z.set_k(working.k());
+        }
+        coeffs_to_slots_and_eval_mod(module, res, &mut z, &run, keys, &mut scratch)?;
+        if ctx.pipeline() == BootstrappingPipeline::C2SFirst {
+            module.ckks_slots_to_coeffs_assign(res, &run, keys, &mut scratch)?;
+        }
+        Ok(())
     })
 }
 

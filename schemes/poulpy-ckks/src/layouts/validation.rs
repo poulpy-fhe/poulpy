@@ -31,6 +31,7 @@ use crate::{
         BootstrappingContextPrepared, BootstrappingKeys, BootstrappingLinearKeys, BootstrappingPipeline, CKKSCiphertextOwned,
         CKKSDFTFactors, CKKSEvalModInfos, CKKSModRaiseInfos, CKKSPlaintextOwned, CKKSRightOperandPrepared, DFTPlan, DFTType,
         EncodedLut, EvalMod, EvalModPlan, EvalModType, ModRaiseFirstFactor, ModRaisePlan, PaCoPlan,
+        bootstrapping::bootstrap_layouts,
         dft::{charge_factor_keys, charge_key, trace_galois_element},
         slots::{OneCoeffs, one_coeffs},
     },
@@ -699,6 +700,21 @@ where
     const OP: &str = "ckks_bootstrap";
     let run = ctx.run(a.meta());
     ensure_chain_input(OP, ctx.slots_to_coeffs().plan(), crate::GLWEPlaintextInfos::slot_layout(a))?;
+    if let Some(widths) = ctx.preset_widths {
+        ckks_ensure_operand!(
+            OP,
+            a.log_delta() == widths.log_delta,
+            "input scale differs from the preset scale"
+        );
+        ckks_ensure_operand!(
+            OP,
+            (widths.min..=widths.max).contains(&res.k().as_usize()),
+            "working width {} is outside the preset range {}..={}",
+            res.k(),
+            widths.min,
+            widths.max
+        );
+    }
     if ctx.pipeline() == BootstrappingPipeline::S2CFirst {
         // On a replicated layout the raise reads what SlotsToCoeffs leaves above the scale as EvalMod's message ratio.
         let ratio = match ctx.slots_to_coeffs().plan().slot_layout() {
@@ -739,6 +755,8 @@ where
             check_key_widths(OP, res, a, ctx, keys, tensor_key, tensor_k, stages.eval_mod_bits())?;
         }
     }
+    let (working, _) = bootstrap_layouts(res, a);
+    check_raise_keys(OP, &ctx.raise_layout(working), a, ctx, keys)?;
     ensure_eval_round_interval(&run)?;
     if let Some(keys_layout) = keys.keys_layout() {
         let bytes = module.ckks_bootstrap_tmp_bytes(res, a, ctx, keys_layout);
@@ -809,6 +827,7 @@ where
         .unwrap_or(0);
     // The message ratio and the output contract above bound the LUT step on the raised scale.
     check_key_widths(OP, &res[0], a, ctx, keys, tensor_key, tensor_k, 0)?;
+    check_raise_keys(OP, &res[0], a, ctx, keys)?;
     if let Some(keys_layout) = keys.keys_layout() {
         let bytes = module.ckks_functional_bootstrap_tmp_bytes(&res[0], a, ctx, luts, keys_layout);
         ckks_ensure!(
@@ -866,10 +885,7 @@ fn narrower_than_stages(op: &'static str, bootstrap_k: usize, input_k: usize) ->
 ///
 /// The bootstrap runs at `ct_out.k()`, which need not be the width the keys
 /// were laid out for. Each stage's key lookup also refuses a key too narrow for
-/// its width; this check only moves the failure ahead of the computation. Keys
-/// with a row offset (sparse-to-dense, first factor) are laid out for one raise:
-/// they are checked against the raise this bootstrap runs. `op` names the
-/// bootstrap in the errors.
+/// its width. [`check_raise_keys`] checks the keys with a row offset at the width of ModUp.
 #[expect(
     clippy::too_many_arguments,
     reason = "the check reads both ciphertexts, the keys, the tensor key's `k` and the bits after CoeffsToSlots"
@@ -905,7 +921,7 @@ where
     tensor_key
         .get_tensor_key(k)
         .map_err(|source| CKKSCompositionError::tensor_key_lookup(op, k.into(), source))?;
-    check_raise_keys(op, ct_out, ct_in, ctx, keys)
+    Ok(())
 }
 
 /// The raise of `ct_in` into `ct_out.k()` bits, as its step checks it ([`check_raise_widths`]): fails before any work

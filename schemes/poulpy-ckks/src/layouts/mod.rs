@@ -143,8 +143,8 @@ pub use approximation::PolynomialApproximation;
 pub use bootstrapping::BootstrappingContextUnprepared;
 pub use bootstrapping::{
     BootstrappingContext, BootstrappingContextPrepared, BootstrappingKeyWidths, BootstrappingPipeline, BootstrappingPlan,
-    BootstrappingRun, BootstrappingTechniques, CIConversion, CIPrePrepared, CoeffsMaskPrepared, EvalModCIPrepared, EvalModRing,
-    EvalRoundPlus, MaskedFactors, MergedS2CFactorPrepared, SparseSecretEncapsulation,
+    BootstrappingRun, BootstrappingSetup, BootstrappingTechniques, CIConversion, CIPrePrepared, CoeffsMaskPrepared,
+    EvalModCIPrepared, EvalModRing, EvalRoundPlus, MaskedFactors, MergedS2CFactorPrepared, SparseSecretEncapsulation,
 };
 pub use bootstrapping_keys::{
     BootstrappingKeySet, BootstrappingKeys, BootstrappingKeysLayout, BootstrappingKeysPrepared, BootstrappingLinearKeys,
