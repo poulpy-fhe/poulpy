@@ -1,11 +1,10 @@
+use super::word_tmp_bytes;
 use crate::bdd_arithmetic::*;
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
-use std::marker::PhantomData;
 
 struct FheUintHelper<'a, T: UnsignedInteger, BE: Backend<ZnxWord = i64>> {
-    data: Vec<&'a dyn GetGGSWBit<BE>>,
-    _phantom: PhantomData<T>,
+    data: [&'a FheUintPrepared<BE::OwnedBuf, T, BE>; 2],
 }
 
 impl<'a, T: UnsignedInteger, BE: Backend<ZnxWord = i64>> GetGGSWBit<BE> for FheUintHelper<'a, T, BE> {
@@ -24,11 +23,12 @@ impl<'a, T: UnsignedInteger, BE: Backend<ZnxWord = i64>> BitSize for FheUintHelp
 
 #[allow(clippy::too_many_arguments)]
 /// Independently callable canonical implementation of [`BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes`].
-pub fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<BE: Backend<ZnxWord = i64>, C, T, R, G, H>(
+pub fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<BE: Backend<ZnxWord = i64>, C, T, R, A, B, H>(
     module: &Module<BE>,
     threads: usize,
     res_infos: &R,
-    ggsw_infos: &G,
+    a_infos: &A,
+    b_infos: &B,
     circuit: &C,
     key: &H,
 ) -> usize
@@ -36,24 +36,16 @@ where
     C: GetBitCircuitInfo,
     T: UnsignedInteger,
     R: GLWEInfos,
-    G: GGSWInfos,
+    A: GGSWInfos,
+    B: GGSWInfos,
     H: GetAutomorphismKey<BE>,
     Module<BE>: Sized + GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
 {
-    let glwe_slot_bytes = T::BITS as usize * module.glwe_bytes_of_from_infos(res_infos);
-    let bdd_per_thread = poulpy_hal::execution::worker_scratch_bytes::<BE>(module.bdd_circuit_execute_tmp_bytes(
-        circuit.max_state_size(),
-        res_infos,
-        ggsw_infos,
-    ));
-    let atk = key.get_automorphism_key(-1, res_infos.k()).unwrap_or_else(|e| panic!("{e}"));
-    let pack_bytes = module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk);
-    let workers = poulpy_hal::execution::worker_count::<BE::TaskExecutor>(threads, circuit.output_size());
-    glwe_slot_bytes
-        + workers
-            .checked_mul(bdd_per_thread)
-            .expect("BDD scratch size overflow")
-            .max(pack_bytes)
+    let layouts = [a_infos.ggsw_layout(), b_infos.ggsw_layout()];
+    let worker_bytes = max_selector_tmp_bytes(layouts, |layout| {
+        module.bdd_circuit_execute_circuit_tmp_bytes(res_infos, layout, circuit)
+    });
+    word_tmp_bytes::<BE, T>(module, threads, res_infos, circuit.output_size(), worker_bytes, key)
 }
 #[allow(clippy::too_many_arguments)]
 /// Independently callable canonical implementation of [`BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread`].
@@ -73,28 +65,16 @@ pub fn bdd_circuit_execute_2w_to_1w_multi_thread_reference<BE, C, H, T>(
     BE: Backend<ZnxWord = i64>,
     Module<BE>: Sized + GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
 {
-    // Collects inputs into a single array
-    let inputs: Vec<&dyn GetGGSWBit<BE>> = [a as &dyn GetGGSWBit<BE>, b as &dyn GetGGSWBit<BE>].to_vec();
-    let helper: FheUintHelper<'_, T, BE> = FheUintHelper {
-        data: inputs,
-        _phantom: PhantomData,
-    };
-
+    let bytes = bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<BE, C, T, _, _, _, _>(
+        module, threads, out, a, b, circuit, key,
+    );
     assert!(
-        scratch.available()
-            >= bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<BE, C, T, _, _, _>(
-                module,
-                threads,
-                out,
-                a.get_bit(0),
-                circuit,
-                key
-            ),
+        scratch.available() >= bytes,
         "bdd_circuit_execute_2w_to_1w: insufficient scratch"
     );
     let (mut out_bits, mut scratch_1) = scratch.borrow().take_glwe_slice_scratch(T::BITS as usize, out);
 
-    // Evaluates out[i] = circuit[i](a, b)
+    let helper = FheUintHelper { data: [a, b] };
     module.bdd_circuit_execute_multi_thread(threads, &mut out_bits, &helper, circuit, &mut scratch_1);
 
     // Repacks the bits
@@ -105,11 +85,12 @@ pub fn bdd_circuit_execute_2w_to_1w_multi_thread_reference<BE, C, H, T>(
 /// which [`impl_bdd_circuit_execute_2w_to_1w_reference_full!`](crate::impl_bdd_circuit_execute_2w_to_1w_reference_full)
 /// forwards to.
 pub trait BDDCircuitExecute2WTo1WReference<BE: Backend> {
-    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<C, T, R, G, H>(
+    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<C, T, R, A, B, H>(
         &self,
         threads: usize,
         res_infos: &R,
-        ggsw_infos: &G,
+        a_infos: &A,
+        b_infos: &B,
         circuit: &C,
         key: &H,
     ) -> usize
@@ -117,7 +98,8 @@ pub trait BDDCircuitExecute2WTo1WReference<BE: Backend> {
         C: GetBitCircuitInfo,
         T: UnsignedInteger,
         R: GLWEInfos,
-        G: GGSWInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
         H: GetAutomorphismKey<BE>;
 
     #[allow(clippy::too_many_arguments)]
@@ -140,11 +122,12 @@ impl<BE: Backend<ZnxWord = i64>> BDDCircuitExecute2WTo1WReference<BE> for Module
 where
     Module<BE>: GLWEBytesOf<BE> + ModuleLogN + BDDCircuitExecute<BE> + GLWEPack<BE> + GLWECopy<BE>,
 {
-    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<C, T, R, G, H>(
+    fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<C, T, R, A, B, H>(
         &self,
         threads: usize,
         res_infos: &R,
-        ggsw_infos: &G,
+        a_infos: &A,
+        b_infos: &B,
         circuit: &C,
         key: &H,
     ) -> usize
@@ -152,11 +135,12 @@ where
         C: GetBitCircuitInfo,
         T: UnsignedInteger,
         R: GLWEInfos,
-        G: GGSWInfos,
+        A: GGSWInfos,
+        B: GGSWInfos,
         H: GetAutomorphismKey<BE>,
     {
-        bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<BE, C, T, R, G, H>(
-            self, threads, res_infos, ggsw_infos, circuit, key,
+        bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference::<BE, C, T, R, A, B, H>(
+            self, threads, res_infos, a_infos, b_infos, circuit, key,
         )
     }
 

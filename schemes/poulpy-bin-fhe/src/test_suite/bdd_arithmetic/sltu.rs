@@ -73,7 +73,7 @@ pub fn test_bdd_sltu<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf: HostDataMut +
     b_enc_prep.encrypt_sk(module, b, sk_glwe_prep, &mut source_xe, &mut source_xa, &mut scratch.borrow());
 
     // d + a
-    let op_bytes = res.sltu_tmp_bytes(module, &glwe_infos, &ggsw_infos, bdd_key_prepared);
+    let op_bytes = res.sltu_tmp_bytes(module, &glwe_infos, &ggsw_infos, &ggsw_infos, bdd_key_prepared);
     with_scratch::<BE, _>(op_bytes, |s| res.sltu(module, &a_enc_prep, &b_enc_prep, bdd_key_prepared, s));
 
     assert_eq!(decrypt_checked(module, &res, sk_glwe_prep), (a < b) as u32);

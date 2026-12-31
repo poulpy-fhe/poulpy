@@ -73,7 +73,7 @@ pub fn test_bdd_add<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf: HostDataMut + 
     source.fill_bytes(scratch.data.as_mut());
     b_enc_prep.encrypt_sk(module, b, sk_glwe_prep, &mut source_xe, &mut source_xa, &mut scratch.borrow());
 
-    let add_bytes: usize = res.add_tmp_bytes(module, &glwe_infos, &ggsw_infos, bdd_key_prepared);
+    let add_bytes: usize = res.add_tmp_bytes(module, &glwe_infos, &ggsw_infos, &ggsw_infos, bdd_key_prepared);
     let before = snapshot_glwe::<BE, _>(&res);
     assert_short_scratch_panics::<BE, _>(add_bytes, "bdd_circuit_execute_2w_to_1w: insufficient scratch", |s| {
         res.add(module, &a_enc_prep, &b_enc_prep, bdd_key_prepared, s)
@@ -83,7 +83,8 @@ pub fn test_bdd_add<BRA: BlindRotationAlgo, BE: Backend<OwnedBuf: HostDataMut + 
     assert_eq!(decrypt_checked(module, &res, sk_glwe_prep), a.wrapping_add(b));
 
     let mt_threads: usize = 4;
-    let add_mt_bytes: usize = res.add_multi_thread_tmp_bytes(module, mt_threads, &glwe_infos, &ggsw_infos, bdd_key_prepared);
+    let add_mt_bytes: usize =
+        res.add_multi_thread_tmp_bytes(module, mt_threads, &glwe_infos, &ggsw_infos, &ggsw_infos, bdd_key_prepared);
     let before = snapshot_glwe::<BE, _>(&res);
     assert_short_scratch_panics::<BE, _>(add_mt_bytes, "bdd_circuit_execute_2w_to_1w: insufficient scratch", |s| {
         res.add_multi_thread(module, mt_threads, &a_enc_prep, &b_enc_prep, bdd_key_prepared, s)

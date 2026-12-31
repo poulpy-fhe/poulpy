@@ -1,5 +1,8 @@
 //! Key lifecycle and packed-to-prepared integer parity.
-use super::{ParityBackend, assert_panics_with, fixture_glwe, gglwe_prepared_bytes, snapshot_glwe};
+use super::{
+    ParityBackend, assert_panics_with, assert_short_scratch_panics, fixture_glwe, gglwe_prepared_bytes, snapshot_glwe,
+    snapshot_prepared_bits,
+};
 use crate::{
     api::{
         BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyEncryptSk,
@@ -31,7 +34,7 @@ use poulpy_core::{
         GLWETensorKeyLayout, GLWEToLWEKeyAlloc, GLWEToLWEKeyLayout, LWEAlloc, LWEInfos, LWESecretAlloc,
     },
 };
-use poulpy_hal::layouts::{DataView, HostBytesBackend, Module, WriterTo};
+use poulpy_hal::layouts::{HostBytesBackend, Module, WriterTo};
 
 struct SelectBits {
     nodes: [[Node; 2]; 8],
@@ -407,12 +410,24 @@ where
             let mut expected = FheUint::<_, u8, i64>::alloc_from_infos(module_ref, &bits_layout);
             let mut actual = FheUint::<_, u8, i64>::alloc_from_infos(module_test, &bits_layout);
             let rb = if two_words {
-                module_ref.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _>(&bits_layout, &output, &circuit, &key_ref)
+                module_ref.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _, _>(
+                    &bits_layout,
+                    &output,
+                    &output,
+                    &circuit,
+                    &key_ref,
+                )
             } else {
                 module_ref.bdd_circuit_execute_1w_to_1w_tmp_bytes::<_, u8, _, _, _>(&bits_layout, &output, &circuit, &key_ref)
             };
             let tb = if two_words {
-                module_test.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _>(&bits_layout, &output, &circuit, &key_test)
+                module_test.bdd_circuit_execute_2w_to_1w_tmp_bytes::<_, u8, _, _, _, _>(
+                    &bits_layout,
+                    &output,
+                    &output,
+                    &circuit,
+                    &key_test,
+                )
             } else {
                 module_test.bdd_circuit_execute_1w_to_1w_tmp_bytes::<_, u8, _, _, _>(&bits_layout, &output, &circuit, &key_test)
             };
@@ -423,6 +438,13 @@ where
                     module_ref.bdd_circuit_execute_1w_to_1w(&mut expected, &res_ref, &circuit, &key_ref, s)
                 }
             });
+            if !two_words {
+                let before = snapshot_glwe::<BT, _>(&actual);
+                assert_short_scratch_panics::<BT, _>(tb, "bdd_circuit_execute_1w_to_1w: insufficient scratch", |s| {
+                    module_test.bdd_circuit_execute_1w_to_1w(&mut actual, &res_test, &circuit, &key_test, s)
+                });
+                assert_eq!(before, snapshot_glwe::<BT, _>(&actual));
+            }
             with_scratch::<BT, _>(tb, |s| {
                 if two_words {
                     module_test.bdd_circuit_execute_2w_to_1w(&mut actual, &res_test, &right_test, &circuit, &key_test, s)
@@ -433,9 +455,10 @@ where
             assert_eq!(snapshot_glwe::<BR, _>(&expected), snapshot_glwe::<BT, _>(&actual));
             for threads in [1usize, 2, 4] {
                 let bytes = if two_words {
-                    module_test.bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<_, u8, _, _, _>(
+                    module_test.bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes::<_, u8, _, _, _, _>(
                         threads,
                         &bits_layout,
+                        &output,
                         &output,
                         &circuit,
                         &key_test,
@@ -482,18 +505,12 @@ where
         wide_brk.set_monomials(key_test.cbt.brk.x_pow_a.take());
         key_test.cbt.brk = wide_brk;
         let bytes = module_test.fhe_uint_prepare_tmp_bytes(key_test.cbt.block_size(), 1, &output, &bits_layout, &wide);
-        let snapshot = |res: &FheUintPrepared<BT::OwnedBuf, u8, BT>| {
-            res.bits
-                .iter()
-                .map(|bit| BT::to_host_bytes(bit.data().data()))
-                .collect::<Vec<_>>()
-        };
-        let before = snapshot(&res_test);
-        assert!(before[0].iter().any(|&byte| byte != 0));
+        let before = snapshot_prepared_bits(&res_test.bits);
+        assert!(before[0].bytes.iter().any(|&byte| byte != 0));
         assert_refuses_before_scratch::<BT>(bytes, "more LWE coefficients", |s| {
             module_test.fhe_uint_prepare_custom(&mut res_test, &input_test, 3, 1, &key_test, s)
         });
-        assert_eq!(before, snapshot(&res_test));
+        assert!(before == snapshot_prepared_bits(&res_test.bits));
     }
 }
 

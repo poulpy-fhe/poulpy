@@ -211,6 +211,9 @@
 
 ### `poulpy-bin-fhe`
 
+- **Breaking:** Two-word BDD scratch queries now take `a_infos, b_infos` in place of `ggsw_infos` so workers have enough space in either operand order ([#646](https://github.com/poulpy-fhe/poulpy/issues/646)). Pass the layout twice for matching inputs. This applies to the serial and multi-thread queries on the two-word `FheUint` arithmetic traits and `BDDCircuitExecute2WTo1W`. Custom `BDDCircuitExecute2WTo1WImpl` implementations must accept both layouts and cover both in each worker's budget. For mixed selectors take the maximum of `bdd_circuit_execute_circuit_tmp_bytes` over the input layouts.
+- **Fix:** One-word BDD queries reserve the selected circuit's worker scratch.
+- **Breaking, behaviour:** BDD execution requires the active outputs to have the same GLWE layout and allocated limb capacity. Use a common output precision and capacity, then narrow individual results after evaluation.
 - `glwe_cmux`, `glwe_cmux_assign` and `glwe_cmux_neg_assign` normalize directly into the destination at its precision, including when the other input is wider.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.

@@ -1,5 +1,15 @@
 pub use crate::api::{BDDCircuitExecute, GLWECmux, GLWECswap};
 
+use itertools::Itertools;
+use poulpy_core::layouts::GGSWLayout;
+
+pub(crate) fn max_selector_tmp_bytes(
+    layouts: impl IntoIterator<Item = GGSWLayout>,
+    query: impl Fn(&GGSWLayout) -> usize,
+) -> usize {
+    layouts.into_iter().dedup().map(|layout| query(&layout)).max().unwrap_or(0)
+}
+
 /// A single bit-output circuit stored as a flat node array.
 ///
 /// Implementors provide the node sequence and the maximum intermediate state
