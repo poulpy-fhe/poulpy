@@ -728,9 +728,9 @@ where
         Some(CKKSCompositionError::MissingAutomorphismKey {
             op: "ckks_rotate_assign",
             rotation: 3,
+            k,
             source: CoreError::MissingAutomorphismKey { p },
-            ..
-        }) if *p == gal(3)
+        }) if *p == gal(3) && *k == u32::from(la.k())
     ));
     assert_eq!(snapshot::<BE, _, Rg>(&out), before);
 
@@ -742,8 +742,15 @@ where
         Some(CKKSCompositionError::AutomorphismKeyTooNarrow {
             op: "ckks_rotate_into",
             rotation: 2,
-            ..
-        })
+            k,
+            max_input_k,
+            source: CoreError::GGLWEKeyTooNarrow {
+                op: "get_automorphism_key",
+                k: source_k,
+                max_input_k: source_max,
+            },
+        }) if *k == u32::from(la.k()) && *max_input_k == u32::from(narrow.max_input_k())
+            && k == source_k && max_input_k == source_max
     ));
     assert_eq!(snapshot::<BE, _, Rg>(&out), before);
 

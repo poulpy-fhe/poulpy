@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use poulpy_hal::{
     api::{
         ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphismAssign, VecZnxAutomorphismAssignTmpBytes,
@@ -14,12 +16,14 @@ use crate::layouts::prepared::GLWEAutomorphismKeyPreparedToBackendRef;
 use crate::test_suite::noise::{assert_refuses_uncovered_input, glwe_noise_checked};
 use crate::test_suite::poisoned_scratch;
 use crate::{
-    GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENegate, GLWENoise, GLWENormalize,
+    CoreError, GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptSk, GLWENegate, GLWENoise,
+    GLWENormalize,
     api::{GLWEAutomorphismKeyPreparedFactory, GLWESecretPreparedFactory},
     encryption::DEFAULT_SIGMA_XE,
     layouts::{
         GGLWEInfos, GLWE, GLWEAlloc, GLWEAutomorphismKey, GLWEAutomorphismKeyAlloc, GLWEAutomorphismKeyLayout, GLWELayout,
-        GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, GLWEToBackendMut, LWEInfos, TorusPrecision,
+        GLWEPlaintext, GLWEPlaintextAlloc, GLWESecret, GLWESecretAlloc, GLWEToBackendMut, GetAutomorphismKey, LWEInfos,
+        TorusPrecision,
         prepared::{GLWEAutomorphismKeyPrepared, GLWESecretPrepared},
     },
     noise::GGLWENoiseModel,
@@ -444,15 +448,40 @@ pub fn test_glwe_automorphism_many<BE: crate::test_suite::noise::TestBackend<Rg>
             })
             .collect();
         let key_views: Vec<_> = keys.iter().map(|key| key.to_backend_ref()).collect();
-        let rotations = std::collections::HashMap::from([(5, &key_views[0]), (25, &key_views[1])]);
-        let direct = std::collections::HashMap::from([(5, &key_views[0]), (25, &key_views[1]), (125, &key_views[3])]);
-        let resolve = |p, keys| crate::layouts::rotation_keys::<BE, Rg>(keys, p, n.into(), k_in.into(), base2k.into()).unwrap();
+        let rotations = HashMap::from([(5, &key_views[0]), (25, &key_views[1])]);
+        let direct = HashMap::from([(5, &key_views[0]), (25, &key_views[1]), (125, &key_views[3])]);
+        let resolve =
+            |p, keys| GetAutomorphismKey::<BE, Rg>::rotation_keys(keys, p, n.into(), k_in.into(), base2k.into()).unwrap();
         assert!(resolve(1, &rotations).is_empty());
         let chain = resolve(125, &rotations);
         assert_eq!(chain.iter().map(|key| key.p).collect::<Vec<_>>(), [5, 25]);
         let key = resolve(125, &direct);
         assert_eq!(key.len(), 1);
         assert_eq!(key[0].p, 125);
+
+        let max_input_k: u32 = key_views[1].gglwe_layout().max_input_k().into();
+        let k = max_input_k + 1;
+        assert_eq!(
+            rotations.rotation_keys(125, n.into(), k_in.into(), k.into()).err(),
+            Some(CoreError::RotationKeyLookup {
+                step: Some(2),
+                k,
+                source: Box::new(CoreError::GGLWEKeyTooNarrow {
+                    op: "get_automorphism_key",
+                    k,
+                    max_input_k,
+                }),
+            })
+        );
+        let missing = HashMap::from([(5, &key_views[0])]);
+        assert_eq!(
+            missing.rotation_keys(125, n.into(), k_in.into(), k.into()).err(),
+            Some(CoreError::RotationKeyLookup {
+                step: None,
+                k: k_in as u32,
+                source: Box::new(CoreError::MissingAutomorphismKey { p: 125 }),
+            })
+        );
 
         let key_refs: Vec<_> = key_views.iter().collect();
 

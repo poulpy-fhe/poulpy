@@ -1,4 +1,4 @@
-use std::{fmt, result};
+use std::{error::Error, fmt, result};
 
 use crate::security::SecretDescription;
 
@@ -18,6 +18,13 @@ pub enum CoreError {
     },
     /// The source has no automorphism key for Galois element `p`.
     MissingAutomorphismKey { p: i64 },
+    /// A rotation key lookup failed at precision `k`, on the direct request (`None`)
+    /// or at a signed power-of-two step.
+    RotationKeyLookup {
+        step: Option<i64>,
+        k: u32,
+        source: Box<CoreError>,
+    },
     /// A GGLWE key-use policy, resolver, or registry rejected a request.
     GGLWEKeyUse { op: &'static str, detail: String },
     /// A key source answered with a key whose layout does not decompose an input of `k` bits: its
@@ -66,6 +73,13 @@ impl fmt::Display for CoreError {
                 "{op}: ciphertext is not normalized (base2k={base2k}, pending_linear_terms={pending_linear_terms})"
             ),
             CoreError::MissingAutomorphismKey { p } => write!(f, "get_automorphism_key: no automorphism key for p={p}"),
+            CoreError::RotationKeyLookup { step, k, source } => {
+                if let Some(step) = step {
+                    write!(f, "rotation_keys: step {step} at {k} bits: {source}")
+                } else {
+                    write!(f, "rotation_keys: direct lookup at {k} bits: {source}")
+                }
+            }
             CoreError::GGLWEKeyUse { op, detail } => write!(f, "{op}: {detail}"),
             CoreError::GGLWEKeyTooNarrow { op, k, max_input_k } => write!(
                 f,
@@ -94,6 +108,13 @@ impl fmt::Display for CoreError {
     }
 }
 
-impl std::error::Error for CoreError {}
+impl Error for CoreError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::RotationKeyLookup { source, .. } => Some(source.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 pub type Result<T> = result::Result<T, CoreError>;

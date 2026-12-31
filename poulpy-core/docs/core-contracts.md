@@ -190,12 +190,15 @@ window and limb placement helpers of `poulpy_core::gadget` and the refusal
 checks of `poulpy_core::layouts` (`assert_key_covers`, `assert_no_row_offset`,
 `assert_linear_transformation_into`, `assert_linear_transformation_sum`).
 
-`layouts::rotation_keys` resolves the Galois element at the operand degree.
+`GetAutomorphismKey::rotation_keys` resolves the Galois element at the operand degree.
 It prefers a direct key, then tries the shorter of the forward and backward
 power-of-two decompositions first, preferring forward on ties. It checks each
 key at the supplied first or subsequent precision and returns the borrowed
-views in execution order. The caller validates their layouts and scratch
-before applying any switch. Identity needs no key.
+views in execution order. Only an absent key permits another decomposition.
+`CoreError::RotationKeyLookup` carries the original source error, the precision
+and the signed step when a chain fails. If both chains lack a key, it reports
+the original direct request. The caller validates the selected keys' layouts
+and scratch before applying any switch. Identity needs no key.
 
 ## Public keys
 

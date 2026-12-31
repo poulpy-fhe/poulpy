@@ -1,7 +1,10 @@
 //! Slot rotations use a direct key when available, otherwise a sequence of power-of-two rotations.
-use poulpy_core::layouts::{
-    GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
-    prepared::GLWEAutomorphismKeyPreparedBackendRef, rotation_keys,
+use poulpy_core::{
+    CoreError,
+    layouts::{
+        GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, GetAutomorphismKey, LWEInfos,
+        prepared::GLWEAutomorphismKeyPreparedBackendRef,
+    },
 };
 use poulpy_hal::layouts::{Module, Ring, ScratchArena};
 
@@ -137,8 +140,11 @@ where
     };
     let next_k = src.map_or(dst.k(), |a| a.k().min(dst.k()));
     let n = src.map_or(dst.n(), |a| a.n());
-    let chain = rotation_keys(keys, p, n, first_k, next_k).map_err(|(step, width, source)| {
-        CKKSCompositionError::automorphism_key_lookup(op, step.unwrap_or(k), width.into(), source)
+    let chain = keys.rotation_keys(p, n, first_k, next_k).map_err(|error| match error {
+        CoreError::RotationKeyLookup { step, k: width, source } => {
+            CKKSCompositionError::automorphism_key_lookup(op, step.unwrap_or(k), width, *source)
+        }
+        source => CKKSCompositionError::automorphism_key_lookup(op, k, first_k.into(), source),
     })?;
     if chain.len() > 1 || src.is_some_and(|a| a.base2k() != dst.base2k()) {
         let out = rotation_output(dst, src)?;

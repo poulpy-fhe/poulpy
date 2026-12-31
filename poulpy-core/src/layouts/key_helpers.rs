@@ -48,81 +48,86 @@ pub trait GetAutomorphismKey<BE: Backend, Rg: Ring = Standard> {
         ensure_key_covers("get_automorphism_key", &key, k)?;
         Ok(key)
     }
+
+    /// Resolves a rotation at degree `n` without executing it. The identity takes no
+    /// key. A missing direct key permits a chain of signed powers of two, low bit
+    /// first. Try the shorter chain first and the forward chain on a tie. The
+    /// first switch reads `first_k` bits and every later switch reads `next_k`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::RotationKeyLookup`] with the failed step, precision and
+    /// source error. Only absence permits another chain. If neither chain exists,
+    /// the source is the original direct lookup error.
+    ///
+    /// # Panics
+    ///
+    /// If `n` is not a supported ring degree or `p` is not a rotation.
+    fn rotation_keys(
+        &self,
+        p: i64,
+        n: Degree,
+        first_k: TorusPrecision,
+        next_k: TorusPrecision,
+    ) -> Result<RotationKeys<'_, BE, Rg>> {
+        let n = n.as_usize();
+        assert!(
+            n.is_power_of_two() && (2..=MAX_RING_DEGREE as usize).contains(&n),
+            "invalid rotation degree"
+        );
+        assert_eq!(p & 3, 1, "a rotation cannot conjugate");
+        let order = n as i64 * Rg::CYCLOTOMIC_ORDER_FACTOR;
+        let p = galois_at(p, order);
+        let mut chain = RotationKeys::new();
+        if p == 1 {
+            return Ok(chain);
+        }
+        let failure = |step, k: TorusPrecision, source| CoreError::RotationKeyLookup {
+            step,
+            k: k.into(),
+            source: Box::new(source),
+        };
+        let missing = match self.get_automorphism_key(p, first_k) {
+            Ok(key) => {
+                chain.push(key);
+                return Ok(chain);
+            }
+            Err(err @ CoreError::MissingAutomorphismKey { .. }) => err,
+            Err(err) => return Err(failure(None, first_k, err)),
+        };
+        let slots = order / 4;
+        let forward = galois_rotation(p, slots as usize);
+        let backward = forward - slots;
+        let mut candidates = [forward, backward];
+        if backward.unsigned_abs().count_ones() < forward.count_ones() {
+            candidates.swap(0, 1);
+        }
+        'candidate: for shift in candidates {
+            let mut bits = shift.unsigned_abs();
+            if bits.is_power_of_two() {
+                continue;
+            }
+            chain.clear();
+            while bits != 0 {
+                let step = shift.signum() * (1i64 << bits.trailing_zeros());
+                bits &= bits - 1;
+                let element = galois_at(galois_of_rotation(step), order);
+                let k = if chain.is_empty() { first_k } else { next_k };
+                match self.get_automorphism_key(element, k) {
+                    Ok(key) => chain.push(key),
+                    Err(CoreError::MissingAutomorphismKey { .. }) => continue 'candidate,
+                    Err(err) => return Err(failure(Some(step), k, err)),
+                }
+            }
+            return Ok(chain);
+        }
+        Err(failure(None, first_k, missing))
+    }
 }
 
 /// Checked automorphism keys in execution order, at most one per rotation bit.
 pub type RotationKeys<'a, BE, Rg = Standard> =
     ArrayVec<GLWEAutomorphismKeyPreparedBackendRef<'a, BE, Rg>, { MAX_RING_DEGREE.ilog2() as usize }>;
-
-/// Resolves a rotation at degree `n` without executing it. The identity takes no
-/// key. A missing direct key permits a chain of signed powers of two, low bit
-/// first. Try the shorter chain first and the forward chain on a tie. The
-/// first switch reads `first_k` bits and every later switch reads `next_k`.
-///
-/// # Errors
-///
-/// Returns the failed signed step (`None` for the direct request), precision and
-/// source error. Only absence permits another chain. If neither chain exists,
-/// returns the original direct lookup error.
-///
-/// # Panics
-///
-/// If `n` is not a supported ring degree or `p` is not a rotation.
-pub fn rotation_keys<BE: Backend, Rg: Ring>(
-    keys: &impl GetAutomorphismKey<BE, Rg>,
-    p: i64,
-    n: Degree,
-    first_k: TorusPrecision,
-    next_k: TorusPrecision,
-) -> std::result::Result<RotationKeys<'_, BE, Rg>, (Option<i64>, TorusPrecision, CoreError)> {
-    let n = n.as_usize();
-    assert!(
-        n.is_power_of_two() && (2..=MAX_RING_DEGREE as usize).contains(&n),
-        "invalid rotation degree"
-    );
-    assert_eq!(p & 3, 1, "a rotation cannot conjugate");
-    let order = n as i64 * Rg::CYCLOTOMIC_ORDER_FACTOR;
-    let p = galois_at(p, order);
-    let mut chain = RotationKeys::new();
-    if p == 1 {
-        return Ok(chain);
-    }
-    let missing = match keys.get_automorphism_key(p, first_k) {
-        Ok(key) => {
-            chain.push(key);
-            return Ok(chain);
-        }
-        Err(err @ CoreError::MissingAutomorphismKey { .. }) => err,
-        Err(err) => return Err((None, first_k, err)),
-    };
-    let slots = order / 4;
-    let forward = galois_rotation(p, slots as usize);
-    let backward = forward - slots;
-    let mut candidates = [forward, backward];
-    if backward.unsigned_abs().count_ones() < forward.count_ones() {
-        candidates.swap(0, 1);
-    }
-    'candidate: for shift in candidates {
-        let mut bits = shift.unsigned_abs();
-        if bits.is_power_of_two() {
-            continue;
-        }
-        chain.clear();
-        while bits != 0 {
-            let step = shift.signum() * (1i64 << bits.trailing_zeros());
-            bits &= bits - 1;
-            let element = galois_at(galois_of_rotation(step), order);
-            let k = if chain.is_empty() { first_k } else { next_k };
-            match keys.get_automorphism_key(element, k) {
-                Ok(key) => chain.push(key),
-                Err(CoreError::MissingAutomorphismKey { .. }) => continue 'candidate,
-                Err(err) => return Err((Some(step), k, err)),
-            }
-        }
-        return Ok(chain);
-    }
-    Err((None, first_k, missing))
-}
 
 /// Tensor (relinearization) key, at the precision `k` it will be used at.
 pub trait GetTensorKey<BE: Backend, Rg: Ring = Standard> {
