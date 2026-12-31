@@ -69,7 +69,7 @@ use poulpy_core::{
     security::{Modulus, RlweParams, SecretDescription, SecurityTable, ValidateSecurity},
     sparse_rounding_failure_bits,
 };
-use poulpy_hal::layouts::{ConjugateInvariant, MaxBase2k, Module, Standard};
+use poulpy_hal::layouts::{Backend, ConjugateInvariant, DftWord, Module, Standard};
 
 use crate::numerics::CKKSFloat;
 use crate::{
@@ -686,59 +686,34 @@ impl BootstrappingPreset {
         )
     }
 
-    /// Largest limb radix at which every accumulation of the bootstrap stays
-    /// within the extended precision of backend `BE`, on the conjugate-invariant ring
-    /// for EvalMod there, with a failure probability of at most
-    /// `2^-failure_bits` over the whole bootstrap, by the model of
-    /// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k); zero when
-    /// no radix fits. A replicated preset reserves half the probability for
-    /// the sparse carry and shaped guard slots, returning zero if either
-    /// bound is unavailable. The normalized input to the raise must stay
-    /// within 1/64 of its integer, including prior errors and grid correction.
-    /// See `docs/guides/replicated.md` for the distribution assumptions.
-    ///
-    /// The widest accumulations are the giant-step passes of the transforms: an
-    /// output limb sums, without normalizing, the product of every diagonal of a
-    /// factor with a baby rotation, over the diagonal's limbs, and the key switch
-    /// of every giant step, over the operand limbs. A first factor on the raise
-    /// sums at most one key switch per diagonal over fewer limbs, which that count covers,
-    /// a folded `u` runs the last CoeffsToSlots pass twice, and EvalRound+ adds the
-    /// pass of its cancellation.
-    /// An output limb of each of EvalMod's ciphertext products, as many as
-    /// [`EvalModPlan::max_ciphertext_products`] bounds, sums a product per limb,
-    /// one of them a square. On the CI ring EvalMod runs on that ring, and the two
-    /// conversions of degree `2N` sum a key-switch product per operand limb on the standard ring.
-    /// The failure budget is split over the outputs of every pass, and the radix
-    /// ignores the security bounds, which [`Self::with_backend_base2k`] applies.
-    pub fn max_backend_base2k<BE: MaxBase2k>(&self, failure_bits: usize) -> usize {
-        let shaped = match self.spec.slot_layout {
-            SlotLayout::Full => false,
-            SlotLayout::Replicated(layout) if self.replicated_overflow_fits(&layout, failure_bits) => true,
-            SlotLayout::Replicated(_) => return 0,
-        };
+    /// Largest radix passing the centered CRT coefficient bound for every
+    /// accumulation, or zero when no bound is available. The bound allows
+    /// repeated operands and fixed diagonals. Replicated layouts also check
+    /// sparse carry and guard overflow at `2^-failure_bits` per bootstrap,
+    /// under the input and rounding assumptions in `docs/guides/replicated.md`.
+    /// Full layouts check backend arithmetic only. Modulus limits are applied
+    /// by [`Self::with_backend_base2k`].
+    pub fn max_backend_base2k<BE: Backend>(&self, failure_bits: usize) -> usize {
+        if BE::DftWord::crt_modulus().is_none() {
+            return 0;
+        }
+        if let SlotLayout::Replicated(layout) = self.spec.slot_layout
+            && !self.replicated_overflow_fits(&layout, failure_bits)
+        {
+            return 0;
+        }
         let n = self.n;
         let ci = self.plan.eval_mod_ring() != EvalModRing::Standard;
         for base2k in (1..=62).rev() {
-            let limbs = self.bootstrap_k.div_ceil(base2k);
-            let (products, transform_passes) = self.transform_accumulations(base2k);
-            let eval = self.plan.eval_mod().max_ciphertext_products();
-            let (passes, width) = if shaped {
-                // Both components, with tensoring, relinearization, masking and rescaling per product.
-                (transform_passes + 2 * (4 * eval + 4), 2 * limbs)
-            } else {
-                (transform_passes + eval + if ci { 2 } else { 0 }, limbs)
-            };
-            let outputs = passes * 2 * width;
-            let failure_bits = failure_bits.saturating_add(usize::from(shaped) + outputs.next_power_of_two().ilog2() as usize);
-            let transforms = Module::<BE>::max_base2k::<Standard>(n, products, failure_bits, false);
-            let eval_mod =
-                if ci {
-                    Module::<BE>::max_base2k_squares::<ConjugateInvariant>(n, limbs, 1, failure_bits)
-                        .min(Module::<BE>::max_base2k::<Standard>(2 * n, limbs, failure_bits, false))
-                } else {
-                    Module::<BE>::max_base2k_squares::<Standard>(n, limbs, 1, failure_bits)
-                };
-            if transforms.min(eval_mod) >= base2k {
+            // Cover two tensor cross terms or an extra partial limb per key digit.
+            let operand = 2 * self.bootstrap_k.div_ceil(base2k);
+            let (products, _) = self.transform_accumulations(base2k, operand);
+            let fits = |cap: Option<usize>| cap.is_some_and(|k| base2k <= k);
+            if fits(Module::<BE>::max_base2k_bounded::<Standard>(n, products.max(operand)))
+                && (!ci
+                    || (fits(Module::<BE>::max_base2k_bounded::<ConjugateInvariant>(n, operand))
+                        && fits(Module::<BE>::max_base2k_bounded::<Standard>(2 * n, operand))))
+            {
                 return base2k;
             }
         }
@@ -752,7 +727,7 @@ impl BootstrappingPreset {
     /// # Errors
     ///
     /// When no radix meets both the arithmetic and modulus bounds.
-    pub fn with_backend_base2k<BE: MaxBase2k>(&self, failure_bits: usize) -> Result<Self> {
+    pub fn with_backend_base2k<BE: Backend>(&self, failure_bits: usize) -> Result<Self> {
         let max = self.max_backend_base2k::<BE>(failure_bits);
         (1..=max)
             .rev()
@@ -763,22 +738,30 @@ impl BootstrappingPreset {
     fn replicated_overflow_fits(&self, layout: &ReplicatedLayout, failure_bits: usize) -> bool {
         let spec = &self.spec;
         let carry = sparse_rounding_failure_bits(spec.log_n, spec.sparse_hamming_weight, spec.eval_mod.interval);
-        let guard_bits = ShapingProfile::<Standard>::new(layout).guard_bits();
-        let margin = spec.eval_mod.log_delta as f64 - guard_bits - (spec.log_n as f64 - 12f64.ckks_log2()) / 2.0;
-        // The guard bound in replicated.md charges at most 256 roundings per slot.
+        let eval = &spec.eval_mod;
+        let profile = ShapingProfile::<Standard>::new(layout);
+        let margin = eval.log_delta as f64 - profile.guard_bits() - (spec.log_n as f64 - 12f64.ckks_log2()) / 2.0;
+        let scale = eval.coeffs_log_delta.min(eval.log_delta);
+        let leakage = (1.0 + profile.l1_norm() as f64) * (2usize << layout.log_r()) as f64 / (scale as f64).ckks_exp2();
         failure_bits <= 128
             && carry >= failure_bits + 2
             && spec.log_n <= 16
             && spec.dense_hamming_weight <= 1024
-            && margin >= 16.0
+            && margin >= 17.0
+            && leakage <= 1.0 / 1024.0
+            && eval.eval_mod_type == EvalModType::CosHKEven
+            && eval.split_strategy == SplitStrategy::MinDepth
+            && self.plan.eval_mod().encoded_base_degree() == (15, true)
+            && eval.log_interval_reduction == 3
+            && eval.inverse_degree.is_none()
+            && eval.scaling.is_none()
             && 2 * (self.plan.eval_mod().max_ciphertext_products() + 2) <= 256
     }
 
     /// Worst count of degree-`N` products an output limb of a transform pass
     /// accumulates at radix `base2k`, and the number of such passes.
-    fn transform_accumulations(&self, base2k: usize) -> (usize, usize) {
+    pub(crate) fn transform_accumulations(&self, base2k: usize, operand: usize) -> (usize, usize) {
         let log_n = self.spec.log_n;
-        let operand = self.bootstrap_k.div_ceil(base2k);
         let mut transforms = vec![self.plan.coeffs_to_slots(), self.plan.slots_to_coeffs()];
         transforms.extend(self.plan.coeffs_to_slots_bypass());
         // The logical first factor bounds the products in each pass of a split.
@@ -1323,16 +1306,9 @@ pub(crate) fn paper_eval_mod_spec(layout: &ReplicatedLayout, log_n: usize) -> Ev
     }
 }
 
-/// Bits above the guard growth and `log2(N/12)/2` at which the guards of [`paper_eval_mod_spec`] stay below 8 after its
-/// last double angle with probability at least `1 - 2^-128` per bootstrapping, over a dense ternary secret of weight
-/// 1024 and the shaped roundings.
+/// Nominal scale margin. The arithmetic check separately bounds the folded cosine.
 const GUARD_MARGIN_BITS: f64 = 12.91;
 
-/// EvalMod scale of a replicated preset at degree `2^log_n`: the least `d >= 28` with
-/// `d >= guard_bits + log2(N/12)/2 + GUARD_MARGIN_BITS`, for the guard growth `guard_bits` of the unit of `layout`. Each
-/// shaped rounding at `2^d` adds to a guard slot `t` an error of standard deviation
-/// `u_j sqrt(N (1 + |s(ζ_t)|^2) / 12) / 2^d` for its class magnitude `u_j` and the secret `s`, and EvalMod's masked
-/// constants leave its guards to squarings `x -> 2x^2` plus those errors, which [`GUARD_MARGIN_BITS`] bounds.
 fn guard_log_delta(layout: &ReplicatedLayout, log_n: usize) -> usize {
     let guard_bits = ShapingProfile::<Standard>::new(layout).guard_bits();
     let degree_bits = (log_n as f64 - 12f64.ckks_log2()) / 2.0;
@@ -2055,8 +2031,11 @@ mod tests {
         ] {
             assert!(preset.replicated_overflow_fits(&layout, 128));
             assert!(!preset.replicated_overflow_fits(&layout, 129));
-            let (products, passes) = preset.transform_accumulations(52);
+            let (products, passes) = preset.transform_accumulations(52, 2 * preset.bootstrap_k.div_ceil(52));
             assert!(products >= 16 && passes > 2);
+            preset.spec.eval_mod.coeffs_log_delta = 10;
+            assert!(!preset.replicated_overflow_fits(&layout, 128));
+            preset.spec.eval_mod.coeffs_log_delta = 26;
             preset.spec.eval_mod.interval = 15;
             assert!(!preset.replicated_overflow_fits(&layout, 128));
         }

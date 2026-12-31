@@ -28,7 +28,7 @@ use poulpy_gbfv::{
 };
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{HostStaged, MaxBase2k, Module, ScratchOwned},
+    layouts::{DftWord, HostStaged, Module, ScratchOwned},
 };
 
 use crate::{
@@ -70,12 +70,12 @@ impl GBFVBenchSet for GBFVN14Base2K47Set {
 
 /// The backend a GBFV bootstrapping runner asks for.
 pub trait GBFVBenchBackend:
-    GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + MaxBase2k + 'static
+    GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static
 {
 }
 
 impl<BE> GBFVBenchBackend for BE where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + MaxBase2k + 'static
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + GBFVPolynomialEvaluationImpl + 'static
 {
 }
 
@@ -221,15 +221,17 @@ where
     ///
     /// # Panics
     ///
-    /// On a step benchmark, a setup failure or a preset outside the backend arithmetic bound.
+    /// On a step benchmark, a setup failure or a CRT preset outside the arithmetic bound.
     pub fn new<B: GBFVRunBuilder<BE>>(params: &GbfvBootstrappingBenchParams) -> Self {
         assert!(params.step.is_none(), "expected a complete bootstrap");
         let module = Module::<BE>::new(N as u64);
         let run = B::build(&module, params);
-        params
-            .set
-            .validate_arithmetic(run.context(), GBFV_BOOTSTRAP_FAILURE_BITS)
-            .unwrap();
+        if BE::DftWord::crt_modulus().is_some() {
+            params
+                .set
+                .validate_arithmetic(run.context(), GBFV_BOOTSTRAP_FAILURE_BITS)
+                .unwrap();
+        }
         let layout = run.output_layout();
         let dst = module.gbfv_ciphertext_alloc_from_infos(&layout);
         let bytes = module.gbfv_bootstrap_tmp_bytes(&layout, run.input(), run.context(), run.keys_layout());

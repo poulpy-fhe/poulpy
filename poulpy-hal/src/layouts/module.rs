@@ -491,6 +491,27 @@ impl<B: Backend> Module<B> {
         B::max_base2k::<Rg>(n, products, failure_bits, squaring)
     }
 
+    /// Largest radix for exact CRT reconstruction of a sum of `products`
+    /// degree-`n` products, allowing arbitrary reuse and fixed operands. Each
+    /// coefficient has magnitude at most `2^(base2k-1)`. Returns zero if no
+    /// radix fits and `None` if the representation has no known CRT modulus.
+    ///
+    /// # Panics
+    /// Unless `n` is a supported power of two and `products` is positive.
+    pub fn max_base2k_bounded<Rg: Ring>(n: usize, products: usize) -> Option<usize> {
+        use super::{DftWord, ZnxWord};
+        assert!(n.is_power_of_two() && n >= B::MIN_DEGREE && products > 0);
+        let half = B::DftWord::crt_modulus()? / 2;
+        let weight = if Rg::CYCLOTOMIC_ORDER_FACTOR == ConjugateInvariant::CYCLOTOMIC_ORDER_FACTOR {
+            4 * n as u128 - 3
+        } else {
+            n as u128
+        };
+        let room = half / weight / products as u128;
+        let bits = room.checked_ilog2().map_or(0, |log| 1 + log as usize / 2);
+        Some(bits.min(B::ZnxWord::BITS.saturating_sub(2)))
+    }
+
     /// As [`Self::max_base2k`], for `products` terms of which only `squares` are
     /// squares ([`MaxBase2k::max_base2k_squares`](super::MaxBase2k::max_base2k_squares)).
     ///

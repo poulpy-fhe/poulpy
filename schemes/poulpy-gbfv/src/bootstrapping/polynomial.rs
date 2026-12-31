@@ -110,6 +110,10 @@ pub(crate) struct LutScale {
 }
 
 impl LutScale {
+    pub(crate) fn separates(&self, b: usize) -> bool {
+        UBig::from(b) * 2u8 * &self.den < self.num
+    }
+
     /// The integer scale `scale`.
     pub(crate) fn integer(scale: UBig) -> Self {
         Self {
@@ -163,7 +167,7 @@ impl LutScale {
 /// # Errors
 ///
 /// When `p` is not an odd prime, `B` is zero, the table has fewer than two entries, `scale` is
-/// zero, `2B + 1 > scale`, so that the noise intervals of different messages overlap, all before
+/// zero, `2B >= scale`, so that the noise intervals of different messages overlap, all before
 /// any computation, or two inputs are congruent modulo `p` with different outputs: under a
 /// symmetry, an input is its own negation with a non-zero odd output or meets the negation of
 /// another message's interval, and for a scale above `p / lut.len()` the last interval wraps onto
@@ -173,10 +177,9 @@ pub(crate) fn lut_polynomial(p: &UBig, b: usize, scale: &LutScale, lut: &[UBig],
     ensure!(b >= 1, "lut polynomial: the noise bound must be positive");
     ensure!(lut.len() >= 2, "lut polynomial: the table must have at least two entries");
     ensure!(scale.num != UBig::ZERO, "lut polynomial: the scale must be positive");
-    // `2B + 1 <= num / den`, so that the integer inputs of consecutive intervals differ.
     ensure!(
-        (UBig::from(b) * 2u8 + UBig::ONE) * &scale.den <= scale.num,
-        "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
+        scale.separates(b),
+        "lut polynomial: the noise intervals of different messages overlap, 2B >= scale"
     );
 
     let modulus: IBig = IBig::from(p.clone());
@@ -418,6 +421,22 @@ mod tests {
     }
 
     #[test]
+    fn lut_polynomial_fractional_centers_cover_the_whole_field() {
+        let lut: Vec<_> = (0..8u8).map(UBig::from).collect();
+        let scale = LutScale::fraction(UBig::from(36u8), UBig::from(17u8)).unwrap();
+        assert_lut(&UBig::from(17u8), 1, &scale, &lut, LutSymmetry::None);
+
+        let scale = LutScale::fraction(UBig::from(2_097_216u32), UBig::from(65_537u32)).unwrap();
+        let mut next = IBig::from(-16);
+        for m in 0..2048 {
+            let (low, high) = scale.interval(m, 16);
+            assert_eq!(low, next);
+            next = high + IBig::ONE;
+        }
+        assert_eq!(next, IBig::from(65_537 - 16));
+    }
+
+    #[test]
     fn lut_polynomial_rejects_invalid_parameters() {
         let p: UBig = UBig::from(65_537u32);
         let lut: Vec<UBig> = vec![UBig::ONE, UBig::from(2u8)];
@@ -447,18 +466,17 @@ mod tests {
             error(65_537, 1, &LutScale::integer(UBig::ZERO), &lut, LutSymmetry::None),
             "lut polynomial: the scale must be positive"
         );
-        // Intervals of different messages overlap, `2B + 1 > scale`, whatever the outputs, and a
+        // Intervals of different messages overlap, `2B >= scale`, whatever the outputs, and a
         // bound past `usize::MAX / 2` is refused before any walk.
-        let overlap: &str = "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale";
+        let overlap: &str = "lut polynomial: the noise intervals of different messages overlap, 2B >= scale";
         assert_eq!(error(65_537, 50, &scale, &lut, LutSymmetry::None), overlap);
         let constant: Vec<UBig> = vec![UBig::ONE, UBig::ONE];
         assert_eq!(error(65_537, 50, &scale, &constant, LutSymmetry::None), overlap);
         assert_eq!(error(65_537, usize::MAX, &scale, &lut, LutSymmetry::None), overlap);
         assert!(lut_polynomial(&p, 49, &LutScale::integer(UBig::from(99u8)), &constant, LutSymmetry::None).is_ok());
-        // A fractional scale: `2B + 1 = 3 > 5 / 2` overlaps, `3 <= 6 / 2` does not.
         let fraction = |num: u8, den: u8| LutScale::fraction(UBig::from(num), UBig::from(den)).unwrap();
-        assert_eq!(error(65_537, 1, &fraction(5, 2), &lut, LutSymmetry::None), overlap);
-        assert!(lut_polynomial(&p, 1, &fraction(6, 2), &lut, LutSymmetry::None).is_ok());
+        assert_eq!(error(65_537, 1, &fraction(4, 2), &lut, LutSymmetry::None), overlap);
+        assert!(lut_polynomial(&p, 1, &fraction(5, 2), &lut, LutSymmetry::None).is_ok());
         assert_eq!(
             LutScale::fraction(UBig::ONE, UBig::ZERO).unwrap_err().to_string(),
             "lut polynomial: the denominator of the scale must be positive"

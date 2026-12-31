@@ -23,7 +23,7 @@ use poulpy_core::{
     },
     test_suite::assert_refuses_before_scratch,
 };
-use poulpy_hal::layouts::{ConjugateInvariant, Data, Ring, Standard, ZnxWord};
+use poulpy_hal::layouts::{ConjugateInvariant, Data, DftWord, Ring, Standard, ZnxWord};
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphism, VecZnxSwitchRing},
     layouts::{
@@ -70,23 +70,53 @@ use crate::{
 /// Plaintext budget bits (above `log_delta`) used to measure the output precision.
 pub const PRECISION_LOG_BUDGET: usize = 8;
 
-/// Failure probability, `2^-BOOTSTRAP_FAILURE_BITS` per bootstrap, the test and
-/// benchmark radix is selected for (see [`preset_for_backend`]).
+/// Per-bootstrap arithmetic target for replicated CRT presets.
 pub const BOOTSTRAP_FAILURE_BITS: usize = 128;
 
 use crate::presets::bootstrapping::BootstrappingPreset;
 
-/// The preset at the largest radix backend `BE` takes for a bootstrap failure
-/// probability of `2^-BOOTSTRAP_FAILURE_BITS` ([`BootstrappingPreset::max_backend_base2k`]):
-/// above the nominal radix the keys are re-derived as the preset derives them,
-/// below it as [`preset_with_max_base2k`] adapts them.
+/// Selects the bounded CRT radix or a statistical FFT fixture without a failure guarantee.
+/// Above the nominal radix keys follow the preset. Below it [`preset_with_max_base2k`] caps their digits.
 pub fn preset_for_backend<BE: MaxBase2k>(preset: &BootstrappingPreset) -> anyhow::Result<BootstrappingPreset> {
-    let max = preset.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS);
+    let max = if BE::DftWord::crt_modulus().is_some() {
+        preset.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS)
+    } else {
+        estimated_fixture_radix::<BE>(preset)
+    };
     if max == 0 || max > preset.base2k() {
         preset.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS)
     } else {
         preset_with_max_base2k(preset, max)
     }
+}
+
+fn estimated_fixture_radix<BE: MaxBase2k>(preset: &BootstrappingPreset) -> usize {
+    let n = preset.n();
+    let ci = preset.plan().eval_mod_ring() != EvalModRing::Standard;
+    let shaped = matches!(preset.spec.slot_layout, SlotLayout::Replicated(_));
+    let eval = preset.plan().eval_mod().max_ciphertext_products();
+    for radix in (1..=preset.base2k()).rev() {
+        let limbs = preset.bootstrap_k().div_ceil(radix);
+        let (products, transforms) = preset.transform_accumulations(radix, limbs);
+        let outputs = if shaped {
+            (transforms + 2 * (4 * eval + 4)) * 4 * limbs
+        } else {
+            (transforms + eval + if ci { 2 } else { 0 }) * 2 * limbs
+        };
+        let bits = BOOTSTRAP_FAILURE_BITS + usize::from(shaped) + outputs.next_power_of_two().ilog2() as usize;
+        let linear = Module::<BE>::max_base2k::<Standard>(n, products, bits, false);
+        let nonlinear =
+            if ci {
+                Module::<BE>::max_base2k_squares::<ConjugateInvariant>(n, limbs, 1, bits)
+                    .min(Module::<BE>::max_base2k::<Standard>(2 * n, limbs, bits, false))
+            } else {
+                Module::<BE>::max_base2k_squares::<Standard>(n, limbs, 1, bits)
+            };
+        if linear.min(nonlinear) >= radix {
+            return radix;
+        }
+    }
+    0
 }
 
 /// Caps the nominal preset at the caller's explicit test or benchmark radix.
@@ -720,14 +750,14 @@ pub fn replicated_presets(fixture_base2k: usize) -> Vec<BootstrappingPreset> {
     capped.collect()
 }
 
-/// Runs every preset of [`replicated_presets`] on `BE`, with the keys generated, the batch encrypted and the output
+/// Runs [`replicated_presets`] and 256 values at logN14 and logN15 at the selected radix, with the keys generated, the batch encrypted and the output
 /// decrypted on the client `BC`, which a host backend plays for itself, and checks the precision of the data values
 /// against the one the preset advertises, with the preset's keys and with a full-width key back from the ephemeral
 /// secret; then every preset on 64 values of `U8_40`, whose guards widen the EvalMod scale. Full-size bootstraps are
-/// slow, so backends register this as an ignored test, on the NTT types whose radix takes the presets' 52 bits.
+/// slow, so NTT backends register this as an ignored test. Only the extra `U8_40` cases use `fixture_base2k`.
 pub fn test_ckks_bootstrap_replicated_presets_with_client<BE, BC>(fixture_base2k: usize)
 where
-    BE: Backend<ZnxWord = i64> + HostStaged + 'static,
+    BE: Backend<ZnxWord = i64> + HostStaged + MaxBase2k + 'static,
     BC: TestContextBackend,
     Module<BE>: CKKSDFTMatrixPreparedFactory<BE> + PresetRunModule<BE> + CKKSDFTOps<BE> + GLWECIKeyPreparedFactory<BE>,
     Module<BE>: CKKSEncodingOps<BE, f64, ConjugateInvariant> + GLWETensorKeyPreparedFactory<BE, ConjugateInvariant>,
@@ -737,7 +767,10 @@ where
     for<'a> <BC as Backend>::BufMut<'a>: HostDataMut,
 {
     let backend = std::any::type_name::<BE>().rsplit("::").next().unwrap();
-    for preset in replicated_presets(fixture_base2k) {
+    let layout = ShapingUnit::U32_45.layout(8).unwrap();
+    let large_batches = [n14_d20_k109_p22_s2c(layout).unwrap(), n15_d20_k389_p21_s2c(layout).unwrap()];
+    for nominal in replicated_presets(usize::MAX).into_iter().chain(large_batches) {
+        let preset = preset_for_backend::<BE>(&nominal).unwrap();
         BootstrappingPresetRun::<BE, BC>::setup(preset.clone()).check(backend);
         let mut full = preset.clone();
         let wide = full.keys_layout.tensor_key;
@@ -872,8 +905,11 @@ where
     let replicated = insecure_n11_d20_k109_p23_s2c(layout).unwrap();
     let shaped = n14_d20_k109_p22_s2c(ShapingUnit::U32_45.layout(6).unwrap()).unwrap();
     let max = shaped.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS);
-    assert!(max > 0);
-    assert!(shaped.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS).unwrap().base2k() <= max);
+    if BE::DftWord::crt_modulus().is_some() {
+        assert!(shaped.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS).unwrap().base2k() <= max);
+    } else {
+        assert_eq!(max, 0);
+    }
     assert_eq!(shaped.max_backend_base2k::<BE>(129), 0);
     BootstrappingPresetRun::<BE>::setup(replicated).check(backend);
 }

@@ -65,9 +65,8 @@ The steps read the plan from the run of the compiled context:
 The output, allocated at the bootstrap `k`, ends at the scale and slots of the input and at the `k` the plan leaves, as on the full layout.
 
 Each shaped rounding into EvalMod's scale `2^d` adds to guard slot `t` an error of standard deviation `u_j sqrt(N (1 + |s(ζ_t)|^2) / 12) / 2^d`, for the magnitude `u_j` of the slot's class (`ShapingProfile`) and the dense secret `s`: about `2^(G + log2(sqrt(N)))` units on the median slot, and 6 to 8 times that on the slots where `|s(ζ_t)|` is largest.
-EvalMod's constants are masked, so on the guards its input transform, its Chebyshev powers and its double angles are squarings `x -> 2x^2` plus that error. A guard below about `1/2` stays bounded, and a larger one grows doubly exponentially and wraps the data.
-Each of these products is doubled before its shaped rounding, which then leaves one rounding error, and the doubling takes one bit off the rescale, so EvalMod consumes `8d - 5` bits.
-The presets run EvalMod at the least `d >= 28` for which every guard stays below 8 after the last double angle with probability at least `1 - 2^-128` per bootstrapping, over the secret and the roundings, with the rounding remainders taken as independent and uniform:
+EvalMod masks its constants to limit guard growth. The scale accounts for the doubling before each shaped rounding and the circuit consumes `8d - 5` bits.
+The nominal presets size EvalMod with `d = max(28, ceil(G + log2(N/12)/2 + 12.91))`. The [guard budget](#guard-budget) separately determines which presets qualify for the arithmetic target.
 
 | unit | `G` | `N = 2^14` | `2^15` | `2^16` |
 |---|---|---|---|---|
@@ -105,9 +104,23 @@ Thus the chance of `|s(ζ)| > 512` is at most `4 exp(-128)` per slot, by boundin
 
 A centered uniform rounding error has sub-Gaussian variance proxy `1/12`.
 The squared projections of the roots sum to `N/2` per component, so the proxy for each component of the shaped error is half the squared standard deviation given above.
-At `d - G - log2(N/12)/2 >= 16` and `|s(ζ)| <= 512`, its complex magnitude is at most `15 sqrt(1 + 512²) / 2^16 < 1/8` except with probability at most `4 exp(-225/2)`.
-In the masked squaring model a guard starting at zero then stays within `1/4`, since `2(1/4)² + 1/8 = 1/4`.
+At `d - G - log2(N/12)/2 >= 17` and `|s(ζ)| <= 512`, its complex magnitude is at most `15 sqrt(1 + 512²) / 2^17 < 0.05860` except with probability at most `4 exp(-225/2)`.
 For at most 256 roundings per slot across both components and `N <= 2^16`, the union bound `N (4 exp(-128) + 256 · 4 exp(-225/2))` is below `2^-130`.
+
+The guard bound also requires the following deterministic conditions.
+
+- After CoeffsToSlots, splitting and any packing, each guard entering the first shaped rounding has magnitude at most `1/16`.
+- At each step the remaining error, including key switching, finite-grid corrections and encoding error before quantization, totals at most `1/512` in guard units. Both conditions are preconditions on the computation.
+- A masked scalar uses a period of degree `2R`. Bounding the coefficient quantization errors by one unit each and applying the shaping polynomial gives leakage at most `2R (1 + ||U||₁) / 2^c`, where `c` is the smaller of the coefficient and EvalMod scale exponents. The selector requires this to be at most `1/1024`.
+
+Thus a rounding, the remaining error and one masked constant together cost at most `e = 1/16`.
+For the folded degree-30 cosine with minimum-depth splitting, no inverse and three double angles, propagate magnitudes as follows.
+
+1. The rounded input is at most `1/8`. Write `S(x) = 2x² + e`. The fold gives `u = S(1/8)` and the second power gives `v = S(u)`. The fourth and eighth powers are bounded by `S(v)` and `S(S(v))`. All four are below 0.1.
+2. The third power subtracts the first. Its bound is `w = 2uv + u + e < 0.172`.
+3. Each of the five baby sums has magnitude at most `b = e + (1 + u + v + w)/1024 < 0.065`, including leakage from all four masked coefficients.
+4. The first two merges each cost at most `a = b + 0.1b + e < 0.134`. The next costs at most `c = b + 0.1a + e < 0.141`, and the last at most `a + 0.1c + e < 0.211`. All remain below `1/4`.
+5. Each double angle preserves this bound since `S(1/4) = 3/16`.
 
 ### Functional bootstrapping
 
@@ -201,4 +214,4 @@ module.ckks_bootstrap(&mut output, &input, &ctx, &keys, &mut scratch)?;
 The CKKS test suite checks every shaped operation against the full layout on the data slots (`test_round_*`, `test_replicated_*`), every unit on a product chain, that operations which would round plainly reject a replicated input, and the bootstrapping on a small ring.
 `test_replicated_parity` checks that the shaped operations give the same digits on every pair of backends, on both rings and at ranks 1 and 2, and the encryption parity suites check shaped encryption under the same draws.
 `conjugate_invariant_ckks_test_suite!` runs the tests that apply to the conjugate-invariant ring, the shaped rounding on the unfolded coefficients, and `test_ckks_bootstrap_replicated_ci`, which composes the ring maps with the bootstrapping.
-The ignored test `test_ckks_bootstrap_replicated_presets_with_client`, registered on the NTT backends, and the benchmark `bench_ckks_bootstrapping_with_client` of `poulpy-bench`, at the backend radix selected for each map, run the rows of `test_suite::presets::replicated_presets`, every preset at `k = 16` and `64` and the logN16 preset with factored and dense maps at `k = 2^8` and `2^10`, and check each named row against the precision it advertises; `small_s2c_preset_meets_precision` runs an insecure replicated preset at `N = 2^11` in a default run.
+The ignored test `test_ckks_bootstrap_replicated_presets_with_client`, registered on the NTT backends, and the benchmark `bench_ckks_bootstrapping_with_client` of `poulpy-bench`, at the backend radix selected for each map, run the rows of `test_suite::presets::replicated_presets`, every preset at `k = 16` and `64` and the logN16 preset with factored and dense maps at `k = 2^8` and `2^10`, and check each named row against the precision it advertises. The test also checks 256 values at logN14 and logN15. `small_s2c_preset_meets_precision` runs an insecure replicated preset at `N = 2^11` in a default run.

@@ -23,7 +23,7 @@ Every measurement reports its parameters, its modulus, its setup time, the time 
 ### CKKS bootstrapping
 
 The full-layout cases cover three presets at `N = 2^16`: `n16_d35_k636_p20_c2s`, `n16_d35_k733_p20_s2c` and the fastest, `n16_d35_k685_p19_s2c_ffr_ci_subring`.
-Each one is measured with the rotation keys the preset derives and with power-of-two rotation keys (`pow2_keys` in the record), at the radix `preset_for_backend` selects for a failure probability of `2^-128`.
+Each one is measured with the rotation keys the preset derives and with power-of-two rotation keys (`pow2_keys` in the record), at the radix `preset_for_backend` selects for exact centered CRT reconstruction. On full layouts the arithmetic check covers backend accumulation only.
 
 The shaped presets `n14_d20_k109_p22_s2c` and `n15_d20_k389_p21_s2c` each run on 16, 64 and 256 values with `U32_45`, dense maps and default rotation keys.
 Pass a preset name to `--presets` for all three batch sizes or append `_b16`, `_b64` or `_b256` for one case. The binary's `--preset` accepts the same suffixes and defaults to 64 values.

@@ -1,7 +1,7 @@
 //! CKKS bootstrapping benchmark, of the full layout and of the replicated presets.
 //!
 //! Two benchmarks per preset in [`poulpy_ckks::presets::bootstrapping::all`],
-//! at the radix the backend's failure model selects: the preset, and the preset
+//! at the backend radix selected by [`preset_for_backend`], with all rotation keys or
 //! with the keys of power-of-two rotations only
 //! ([`BootstrappingPreset::with_power_of_two_keys`]), labelled by
 //! [`preset_label`] with a `+pow2` suffix.

@@ -32,7 +32,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, ConjugateInvariant, HostDataMut, HostDataRef, HostStaged, MaxBase2k, Module, ScratchOwned},
+    layouts::{Backend, ConjugateInvariant, DftWord, HostDataMut, HostDataRef, HostStaged, MaxBase2k, Module, ScratchOwned},
 };
 use serde_json::{Value, json};
 
@@ -152,6 +152,10 @@ pub(super) fn gbfv_cases() -> [(String, GbfvBootstrappingBenchParams); 2] {
 
 /// Selects the backend radix for the requested preset and batch.
 fn preset_for<BE: MaxBase2k>(name: &str, pow2: bool) -> Result<(BootstrappingPreset, Value)> {
+    anyhow::ensure!(
+        BE::DftWord::crt_modulus().is_some(),
+        "release bootstrapping requires an exact CRT bound"
+    );
     if let Some((_, _, log_k, build)) = shaped_cases().find(|(case, preset, k, _)| case == name || (*preset == name && *k == 6)) {
         anyhow::ensure!(!pow2, "--pow2 only applies to full CKKS presets");
         let unit = ShapingUnit::U32_45;
@@ -284,6 +288,10 @@ where
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
+    anyhow::ensure!(
+        BE::DftWord::crt_modulus().is_some(),
+        "release bootstrapping requires an exact CRT bound"
+    );
     let (_, params) = gbfv_cases()
         .into_iter()
         .find(|case| case.0 == args.preset)

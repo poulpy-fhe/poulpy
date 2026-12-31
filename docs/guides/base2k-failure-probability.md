@@ -6,12 +6,17 @@ Use `squaring = false` for independent products, and `true` if any term is a squ
 
 ## Per-bootstrap arithmetic target
 
-For a target of `2^-128`, shaped CKKS and GBFV give backend accumulations a total budget of `2^-129`.
-For at most `M` output polynomials, each call to the backend model uses `129 + ceil(log2 M)` failure bits.
-The count includes columns and limbs. Each transform counts its diagonal products, giant switches and intermediate rotations.
-GBFV uses the prepared map widths, trace length, polynomial baby steps, evaluation program and tensor precision. Its calibrated radix stays fixed.
-Shaped CKKS searches the radices using the actual placement factors and traces, including the first factor on the raise when present.
-Adding probabilities needs no independence between passes. The assumptions of each individual estimate still apply.
+Full and shaped CKKS transforms multiply fixed diagonals by reused baby rotations. GBFV maps also reuse operands.
+Even inside one accumulation, these terms need not be independent. A union bound over the outputs would still require a valid bound for each output.
+
+For CRT arithmetic, `Module::max_base2k_bounded` uses the triangle inequality. If every digit has magnitude at most `2^(K-1)`, then the magnitude of every coefficient of a sum of `d` products is at most `d W 2^(2K-2)`.
+Here `W = N` on the standard ring. On the [conjugate-invariant ring](#conjugate-invariant-ring), `W = 4N - 3` suffices because the absolute values of integer structure constants are bounded by their squares.
+The check uses integer division by `W` and `d` on `floor(Q/2)` for the actual odd prime product `Q`. It covers squares, fixed inputs and arbitrary reuse, without a probability budget.
+
+CKKS counts diagonal limbs and giant switches for each factor, including placement maps and the first factor on the raise. It allows twice the raised limb count for a digit decomposition with partial limbs and for the two tensor cross terms.
+A partial digit limb with `r` active bits contributes at most `2^(r-K) <= r/K` times the full magnitude for `1 <= r <= K`. This also covers decompositions with more narrow digits than input limbs.
+CI conversions use the standard ring at degree `2N`. GBFV uses the prepared map widths, key digits, polynomial baby steps and tensor precision. Its calibrated radix stays fixed.
+Backends without a known CRT modulus have no such bound. FFT64 fixtures use the statistical estimate only for sizing.
 
 The other events are the sparse carry at the raise and, for [shaped CKKS](replicated.md#guard-budget), guard growth.
 For the carry, assume a fixed-weight ternary secret with 32 nonzero coefficients.
@@ -23,7 +28,8 @@ For the total to reach distance 16 from the center, the sum of the 32 distances 
 The simplex volume bounds each tail by `(33/64)^32 / 32!`.
 Charging both signs and all `N` coefficients gives at most `2^-132` at degree `2^14` and `2^-130` at `2^16`.
 The CKKS interval has `K = 16`. GBFV ring and ordinary field polynomials cover integer offsets through 15 inclusive.
-A lifted field center can be fractional, so its interpolation radius is 16 to cover every integer at distance below 16.
+A lifted field center can be fractional. Radius 16 covers every integer at distance below 16 when `2B < round(p² / aux) / p` for `B = 16`.
+The inequality compares the rational spacing directly. At `p = 65537` and `aux = 2048` it is just above 32. Larger tables with spacing at most 32 retain radius 15 and fail the arithmetic check.
 
 These estimates cover the modeled events in one bootstrap. The remaining noise budget, measured precision, and probability of failure of a surrounding circuit are separate quantities.
 A successful decryption checks the implementation on that input. It cannot establish a tail probability of `2^-128`.

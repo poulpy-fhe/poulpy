@@ -10,6 +10,7 @@
 //! bits the mod raise reads.
 
 use anyhow::{Context, Result, ensure};
+use dashu_int::UBig;
 use poulpy_core::{
     Distribution,
     layouts::{
@@ -20,9 +21,10 @@ use poulpy_core::{
     sparse_rounding_failure_bits,
 };
 
-use poulpy_hal::layouts::{MaxBase2k, Module, Standard};
+use poulpy_hal::layouts::{Module, Standard};
 
 use crate::{
+    bootstrapping::constants::field_lut_scale_lifted,
     layouts::{
         GBFVBootstrappingContextPrepared, GBFVBootstrappingKeysLayout, GBFVBootstrappingLevels, GBFVBootstrappingPlan,
         GBFVBootstrappingSecrets, GBFVBootstrappingVariant, GBFVPlaintextModulus, GBFVPlaintextModulusPreparedInfos,
@@ -54,7 +56,7 @@ struct PresetSchedule {
 ///
 /// The `N = 2^14` sets differ by their digit width: [`Self::N14_BASE2K_17`] serves every backend,
 /// [`Self::N14_BASE2K_47`] a backend whose
-/// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k) at that degree reaches 47 bits.
+/// [`Module::max_base2k_bounded`] at that degree reaches 47 bits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GBFVBootstrappingPreset {
     name: &'static str,
@@ -141,7 +143,7 @@ impl GBFVBootstrappingPreset {
     };
 
     /// [`Self::N14_BASE2K_17`] on 47-bit digits, which a backend takes at this degree when its
-    /// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k) reaches them: ciphertexts of
+    /// [`Module::max_base2k_bounded`] reaches them: ciphertexts of
     /// 7 limbs instead of 19, keys of 7 digits of one limb and a tensor key of digits of one limb,
     /// the sparse ciphertext and its key unchanged, the widest the bound of the sparse secret
     /// allows. A bootstrapping leaves about the noise budget of [`Self::N14_BASE2K_17`], which
@@ -302,21 +304,29 @@ impl GBFVBootstrappingPreset {
     /// The plan of `variant` on this set, under `t^2`, on the precision schedule calibrated for it
     /// (see the [module](crate::presets::bootstrapping)): one for ring bootstrapping with its
     /// deferred SlotToCoeff stages, one for field bootstrapping and one for lifted field
-    /// bootstrapping, whatever their table. Ring bootstrapping with `stc_first` has none.
+    /// bootstrapping. Lifted tables keep the ordinary radius when the larger
+    /// intervals would overlap. Ring bootstrapping with `stc_first` has no schedule.
     pub fn plan(&self, variant: GBFVBootstrappingVariant) -> GBFVBootstrappingPlan {
         let limbs = |l: &usize| TorusPrecision((l * self.base2k) as u32);
         let schedule: &PresetSchedule = self.schedule(&variant);
         let scheduled: bool = !matches!(variant, GBFVBootstrappingVariant::Ring { stc_first: true });
+        let t = self.ptxt_mod();
+        let noise_bound = match &variant {
+            GBFVBootstrappingVariant::Field { lifting: true, lut, .. }
+                if field_lut_scale_lifted(&t, &UBig::from(lut.len()))
+                    .is_ok_and(|scale| scale.separates(self.lifted_noise_bound)) =>
+            {
+                self.lifted_noise_bound
+            }
+            _ => self.noise_bound,
+        };
         GBFVBootstrappingPlan {
-            t: self.ptxt_mod(),
+            t,
             t_square: None,
             dim: self.dim,
             stc_decomposition: self.stc_decomposition.to_vec(),
             cts_decomposition: self.cts_decomposition.to_vec(),
-            noise_bound: match variant {
-                GBFVBootstrappingVariant::Field { lifting: true, .. } => self.lifted_noise_bound,
-                _ => self.noise_bound,
-            },
+            noise_bound,
             sparse_hamming_weight: self.sparse_hamming_weight,
             sparse_k: TorusPrecision(self.sparse_k as u32),
             levels: scheduled.then(|| GBFVBootstrappingLevels {
@@ -423,15 +433,15 @@ impl GBFVBootstrappingPreset {
     }
 
     /// Checks the preset radix on the actual maps and digit extraction of one bootstrap.
-    /// Half the failure budget covers backend arithmetic and half the sparse rounding
-    /// polynomial. The latter assumes independent uniform mask remainders and at most
+    /// Requires exact CRT accumulations. The sparse rounding polynomial reserves a
+    /// bit of slack and assumes independent uniform mask remainders and at most
     /// 1/64 unit of other error at the raise, including any lifted message overflow.
     ///
     /// # Errors
     ///
     /// A different preset or layout, insufficient rounding radius or a radix beyond
     /// the backend's accumulation bound. This check is independent of key validation.
-    pub fn validate_arithmetic<BE: GBFVEncodingImpl + MaxBase2k>(
+    pub fn validate_arithmetic<BE: GBFVEncodingImpl>(
         &self,
         context: &GBFVBootstrappingContextPrepared<BE>,
         failure_bits: usize,
@@ -457,14 +467,10 @@ impl GBFVBootstrappingPreset {
         let n = 1 << self.log_n;
         let limbs = self.k.div_ceil(self.base2k);
         let switches = self.dnum * self.key_digit.div_ceil(self.base2k);
-        let trace = self.log_n - plan.nb_slots().ilog2() as usize;
-        // Two encapsulation switches and the two products of mod up.
-        let mut passes = 4 + trace;
         let mut products = switches.max(self.sparse_k.div_ceil(self.sparse_digit));
         for map in context.stc_maps().iter().chain(context.cts_maps()) {
             let diagonal = map.width().as_usize().div_ceil(self.base2k);
-            let (count, steps) = map.plan().accumulation_counts(diagonal, switches);
-            passes += steps;
+            let (count, _) = map.plan().accumulation_counts(diagonal, switches);
             products = products.max(count);
         }
         let poly = context.polynomial();
@@ -474,14 +480,9 @@ impl GBFVBootstrappingPreset {
         let t = context.polynomial_ptxt_mod().t_k().as_usize();
         let tensor = limbs + t.div_ceil(self.base2k);
         let tensor_switch = (self.k + t).div_ceil(self.tensor_digit) * self.tensor_digit.div_ceil(self.base2k);
-        products = products.max(tensor_switch);
-        // Each power or program step can scale, tensor, relinearize and rescale.
-        passes += 4 * (poly.degree() + poly.program().program().steps().len());
-        let outputs = passes * 3 * (2 * tensor);
-        let bits = failure_bits + 1 + outputs.next_power_of_two().ilog2() as usize;
-        let linear = Module::<BE>::max_base2k::<Standard>(n, products, bits, false);
-        let square = Module::<BE>::max_base2k::<Standard>(n, 2 * tensor, bits, true);
-        let max = linear.min(square);
+        products = products.max(tensor_switch).max(2 * tensor);
+        let max = Module::<BE>::max_base2k_bounded::<Standard>(n, products)
+            .context("GBFV arithmetic: no exact accumulation bound for this backend")?;
         ensure!(
             self.base2k <= max,
             "GBFV arithmetic: {} exceeds backend radix {max}",
@@ -515,6 +516,23 @@ mod tests {
 
     /// Each set keeps 128 bits of security at its key shapes, and its schedules stay within the
     /// precision of its ciphertexts, above the bits the mod raise reads.
+    #[test]
+    fn lifted_radius_tracks_fractional_spacing() {
+        for preset in [GBFVBootstrappingPreset::N14_BASE2K_17, GBFVBootstrappingPreset::N14_BASE2K_47] {
+            for (len, radius) in [(2048, 16), (2049, 15)] {
+                let plan = preset.plan(GBFVBootstrappingVariant::Field {
+                    lut: vec![UBig::ZERO; len],
+                    symmetry: LutSymmetry::None,
+                    lifting: true,
+                });
+                assert_eq!(plan.noise_bound, radius);
+                let scale = field_lut_scale_lifted(&plan.t, &UBig::from(len)).unwrap();
+                assert!(scale.separates(radius));
+                assert!(!scale.separates(radius + 1));
+            }
+        }
+    }
+
     #[test]
     fn presets_are_secure_and_scheduled_within_their_precision() {
         for preset in [

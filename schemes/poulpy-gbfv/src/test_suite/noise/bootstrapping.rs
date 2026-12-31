@@ -12,7 +12,7 @@ use poulpy_core::{
     security::{SecretDescription, ValidateSecurity},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{MaxBase2k, Module};
+use poulpy_hal::layouts::{DftWord, Module};
 
 use crate::{
     api::{GBFVBootstrappingOps, GBFVLinearTransformationOps},
@@ -58,15 +58,26 @@ fn small_variants() -> [GBFVBootstrappingVariant; 4] {
     ]
 }
 
+fn check_arithmetic<BE: poulpy_hal::layouts::Backend>(result: anyhow::Result<()>) {
+    if BE::DftWord::crt_modulus().is_some() {
+        result.unwrap();
+    } else {
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "GBFV arithmetic: no exact accumulation bound for this backend"
+        );
+    }
+}
+
 /// The smaller fixtures keep radius 15, sufficient for integer centers only.
 pub fn test_gbfv_bootstrap_arithmetic<BE>(module: &Module<BE>)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + MaxBase2k,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let [preset, other] = SMALL;
     let field = TestBootstrapping::without_keys(module, preset, Host::field_variant(LutSymmetry::None, &FIELD_LUT));
-    preset.validate_arithmetic(&field.prepared, 128).unwrap();
+    check_arithmetic::<BE>(preset.validate_arithmetic(&field.prepared, 128));
     let err = other.validate_arithmetic(&field.prepared, 128).unwrap_err();
     assert_eq!(err.to_string(), "GBFV arithmetic: context differs from preset");
     let lifted = TestBootstrapping::without_keys(module, preset, Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT));
@@ -77,7 +88,7 @@ where
 /// Validates the arithmetic budget on the scheduled maps and checks every output slot.
 pub fn test_gbfv_bootstrap_arithmetic_n14<BE>(module: &Module<BE>, preset: &GBFVBootstrappingPreset)
 where
-    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + MaxBase2k,
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl,
     Module<BE>: GBFVBootstrappingTestModule<BE>,
 {
     let lut = [15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
@@ -90,7 +101,7 @@ where
     ] {
         let mut boot = TestBootstrapping::new(module, preset, variant, 0xBE);
         boot.schedule(module, Some(boot.levels(preset)));
-        preset.validate_arithmetic(&boot.prepared, 128).unwrap();
+        check_arithmetic::<BE>(preset.validate_arithmetic(&boot.prepared, 128));
         let err = preset.validate_arithmetic(&boot.prepared, 132).unwrap_err();
         assert_eq!(err.to_string(), "GBFV arithmetic: sparse rounding exceeds the failure budget");
         let vector = boot.input(0xB1);

@@ -501,10 +501,10 @@ where
     let four: Vec<UBig> = (0..4u8).map(UBig::from).collect();
     assert_eq!(
         error(field(four.clone(), 8_192)),
-        "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
+        "lut polynomial: the noise intervals of different messages overlap, 2B >= scale"
     );
-    // Lifted, the scale is `round(p^2 / 4) / p`, a little above `floor(p / 4) = 16_384`: the
-    // overlap starts at the same bound.
+    // Lifted, the scale is `round(p^2 / 4) / p`, a little above `floor(p / 4) = 16_384`: so
+    // radius 8192 still separates the messages.
     let lifted = |noise_bound: usize| GBFVBootstrappingPlan {
         noise_bound,
         variant: GBFVBootstrappingVariant::Field {
@@ -515,8 +515,8 @@ where
         ..plan.clone()
     };
     assert_eq!(
-        error(lifted(8_192)),
-        "lut polynomial: the noise intervals of different messages overlap, 2B + 1 > scale"
+        error(lifted(8_193)),
+        "lut polynomial: the noise intervals of different messages overlap, 2B >= scale"
     );
     let wide = GBFVBootstrappingPlan {
         t_square: Some(square_times_unit(&plan.t, 128)),

@@ -155,8 +155,8 @@ impl<BE: GBFVEncodingImpl<ZnxWord = i64>> GBFVBootstrappingContext<BE> {
     /// decomposition has a zero size or sizes that do not add up to the number of factors,
     /// `log2(nb_slots) + log2(min(nb_slots, dim / nb_slots))` for `nb_slots >= 2` and none for one
     /// slot; when the noise intervals overlap, `2B + 1 > p` for ring bootstrapping or
-    /// `2B + 1 > floor(p / lut.len())` for field bootstrapping (`round(p^2 / lut.len()) / p` when
-    /// lifted), refused before any computation; when the lookup table has fewer than two or more
+    /// `2B + 1 > floor(p / lut.len())` for field bootstrapping or
+    /// `2B >= round(p^2 / lut.len()) / p` when lifted, refused before any computation; when the lookup table has fewer than two or more
     /// than `p` entries, or, under a symmetry, its interpolation points conflict; and when
     /// `scratch` is below [`Self::compile_tmp_bytes`].
     pub fn compile(module: &Module<BE>, plan: &GBFVBootstrappingPlan, scratch: &mut ScratchArena<'_, BE>) -> Result<Self>

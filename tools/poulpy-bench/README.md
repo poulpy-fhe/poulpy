@@ -218,6 +218,7 @@ Each preset runs twice: as defined, and with the keys of power-of-two rotations 
 A filter on a preset name selects both.
 Each row of `poulpy_ckks::test_suite::presets::replicated_presets` follows, once, at the radix selected for its maps, shaping profile and backend,
 its id marked with its maps, batch, period and output `k` (`n14_d20_k109_p22_s2c[dense,k=16,R=16,output_k=109]`).
+CRT backends use the centered coefficient bound. FFT64 cases use statistical fixture widths without a failure guarantee.
 Each case checks the precision of its first call against the preset's advertised minimum, if it advertises one, before timing it.
 `schemes::suites::bench_ckks_bootstrapping_with_client::<BE, BC>` runs the same cases on `BE` with the
 secret, keys and ciphertexts of a client backend `BC`, for an evaluating backend that generates no keys;

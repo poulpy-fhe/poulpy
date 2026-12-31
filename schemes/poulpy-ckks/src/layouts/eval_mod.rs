@@ -590,7 +590,7 @@ impl EvalModPlan {
         parts * 2 * degree + usize::from(fold) + self.f_mod_log_interval_reduction + 2 * self.f_mod_inv_degree.unwrap_or(0)
     }
 
-    fn encoded_base_degree(&self) -> (usize, bool) {
+    pub(crate) fn encoded_base_degree(&self) -> (usize, bool) {
         if self.folds_even_base() {
             (self.base_degree() / 2, true)
         } else {
@@ -1250,4 +1250,46 @@ impl<F, P> EvalMod<F, P> {
             f_mod_inv_poly,
         }
     }
+}
+
+#[test]
+fn replicated_guard_envelope_covers_the_compiled_program() {
+    use crate::{presets::bootstrapping::n14_d20_k109_p22_s2c, shaping::ShapingUnit};
+    use poulpy_core::layouts::{Factor, FactorUpdate, split_degree};
+
+    let preset = n14_d20_k109_p22_s2c(ShapingUnit::U32_45.layout(6).unwrap()).unwrap();
+    let plan = *preset.plan().eval_mod();
+    let eval = compile_eval_mod_with(plan, &mut |values: &[f64], _| Ok(values.to_vec())).unwrap();
+    let EvalModBase::Bsgs(base) = eval.f_mod_base else {
+        panic!("expected a folded cosine")
+    };
+    let program = base.program(false).unwrap();
+    assert_eq!(program.powers(), [1, 2, 3, 4, 8]);
+    assert_eq!(split_degree(3), (1, 2));
+
+    let error = 1.0 / 16.0;
+    let square = |x: f64| 2.0 * x * x + error;
+    let u = square(1.0 / 16.0 + error);
+    let v = square(u);
+    // T3 subtracts T1, whose magnitude must be added to the envelope.
+    let mut bounds = vec![u, v, 2.0 * u * v + u + error, square(v), square(square(v))];
+    for step in program.program().steps() {
+        let mut bound = match &step.factor {
+            Factor::WeightedSum { values, .. } => error + (1.0 + values.iter().map(|&i| bounds[i]).sum::<f64>()) / 1024.0,
+            Factor::PrepareRight(i) | Factor::Value(i) => bounds[*i],
+            Factor::PreparedProduct(i, j) => bounds[*i] * bounds[*j] + error,
+            other => panic!("unmodeled factor {other:?}"),
+        };
+        for update in &step.updates {
+            let FactorUpdate::Add(i) = update else {
+                panic!("unmodeled update {update:?}")
+            };
+            bound += bounds[*i];
+        }
+        bounds.push(bound);
+    }
+    for _ in 0..plan.f_mod_log_interval_reduction {
+        bounds.push(square(*bounds.last().unwrap()));
+    }
+    assert!(bounds.iter().all(|&x| x <= 0.25));
 }

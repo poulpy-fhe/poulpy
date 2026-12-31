@@ -70,7 +70,12 @@ impl BigWord for i128 {}
 /// Implementors range from plain elements (`f64` for split-complex FFT
 /// backends) to packed CRT-lane blocks. There is deliberately no `Eq`/`Hash`
 /// bound so that `f64` qualifies.
-pub trait DftWord: Pod + Copy + Zero + Display + Debug + Send + Sync + PartialEq + 'static {}
+pub trait DftWord: Pod + Copy + Zero + Display + Debug + Send + Sync + PartialEq + 'static {
+    /// Product of the CRT primes for exact centered reconstruction, when available.
+    fn crt_modulus() -> Option<u128> {
+        None
+    }
+}
 
 /// Split-complex FFT representation over `f64` (spqlios ordering).
 impl DftWord for f64 {}
