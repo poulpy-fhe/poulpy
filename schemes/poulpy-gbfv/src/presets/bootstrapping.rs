@@ -5,12 +5,11 @@
 //! calibrated for it, which its plans hold ([`GBFVBootstrappingPreset::plan`]): those of
 //! [`calibrate_levels`](crate::layouts::GBFVBootstrappingContext::calibrate_levels) with its
 //! defaults, two secrets at a tolerance of 1 bit, from the fixed source of the calibration tests,
-//! measured on 2026-12-09 (the lifted field schedules on 2026-12-21), with the lowest noise budget
-//! its secrets left without a schedule ([`GBFVBootstrappingPreset::worst_case_budget`]). The
+//! with the lowest noise budget its secrets left without a schedule ([`GBFVBootstrappingPreset::worst_case_budget`]). The
 //! leading precision of each schedule is the floor of the calibration, the whole limbs covering the
 //! bits the mod raise reads.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use poulpy_core::{
     Distribution,
     layouts::{
@@ -18,7 +17,10 @@ use poulpy_core::{
         TorusPrecision,
     },
     security::{SecretDescription, ValidateSecurity},
+    sparse_rounding_failure_bits,
 };
+
+use poulpy_hal::layouts::{MaxBase2k, Module, Standard};
 
 use crate::{
     layouts::{
@@ -64,6 +66,7 @@ pub struct GBFVBootstrappingPreset {
     stc_decomposition: &'static [usize],
     cts_decomposition: &'static [usize],
     noise_bound: usize,
+    lifted_noise_bound: usize,
     dense_hamming_weight: usize,
     sparse_hamming_weight: usize,
     base2k: usize,
@@ -97,6 +100,7 @@ impl GBFVBootstrappingPreset {
         stc_decomposition: &[5, 5, 4],
         cts_decomposition: &[4, 5, 5],
         noise_bound: 15,
+        lifted_noise_bound: 16,
         dense_hamming_weight: 1024,
         sparse_hamming_weight: 32,
         base2k: BOOT_BASE2K,
@@ -131,7 +135,7 @@ impl GBFVBootstrappingPreset {
             poly: 17,
             drop: 12,
             deferred: &[],
-            worst_case: 169.3,
+            worst_case: 167.2,
         },
         secure: true,
     };
@@ -173,7 +177,7 @@ impl GBFVBootstrappingPreset {
             poly: 6,
             drop: 12,
             deferred: &[],
-            worst_case: 172.0,
+            worst_case: 170.1,
         },
         ..Self::N14_BASE2K_17
     };
@@ -193,6 +197,7 @@ impl GBFVBootstrappingPreset {
         stc_decomposition: &[1, 1, 2],
         cts_decomposition: &[2, 1, 1],
         noise_bound: 15,
+        lifted_noise_bound: 15,
         dense_hamming_weight: 128,
         sparse_hamming_weight: 32,
         base2k: BOOT_BASE2K,
@@ -308,7 +313,10 @@ impl GBFVBootstrappingPreset {
             dim: self.dim,
             stc_decomposition: self.stc_decomposition.to_vec(),
             cts_decomposition: self.cts_decomposition.to_vec(),
-            noise_bound: self.noise_bound,
+            noise_bound: match variant {
+                GBFVBootstrappingVariant::Field { lifting: true, .. } => self.lifted_noise_bound,
+                _ => self.noise_bound,
+            },
             sparse_hamming_weight: self.sparse_hamming_weight,
             sparse_k: TorusPrecision(self.sparse_k as u32),
             levels: scheduled.then(|| GBFVBootstrappingLevels {
@@ -412,6 +420,74 @@ impl GBFVBootstrappingPreset {
                 .context("keys below 128 bits of security")?;
         }
         Ok(keys_layout)
+    }
+
+    /// Checks the preset radix on the actual maps and digit extraction of one bootstrap.
+    /// Half the failure budget covers backend arithmetic and half the sparse rounding
+    /// polynomial. The latter assumes independent uniform mask remainders and at most
+    /// 1/64 unit of other error at the raise, including any lifted message overflow.
+    ///
+    /// # Errors
+    ///
+    /// A different preset or layout, insufficient rounding radius or a radix beyond
+    /// the backend's accumulation bound. This check is independent of key validation.
+    pub fn validate_arithmetic<BE: GBFVEncodingImpl + MaxBase2k>(
+        &self,
+        context: &GBFVBootstrappingContextPrepared<BE>,
+        failure_bits: usize,
+    ) -> Result<()> {
+        let plan = context.plan();
+        let mut expected = self.plan(plan.variant.clone());
+        if plan.levels.is_none() {
+            expected.levels = None;
+        }
+        ensure!(
+            context.layout() == &self.layout() && *plan == expected,
+            "GBFV arithmetic: context differs from preset"
+        );
+        // An integer center misses at B+1. A fractional center can miss just beyond B.
+        let lifted = matches!(plan.variant, GBFVBootstrappingVariant::Field { lifting: true, .. });
+        let radius = plan.noise_bound + usize::from(!lifted);
+        let carry = sparse_rounding_failure_bits(self.log_n, plan.sparse_hamming_weight, radius);
+        ensure!(
+            carry > failure_bits,
+            "GBFV arithmetic: sparse rounding exceeds the failure budget"
+        );
+
+        let n = 1 << self.log_n;
+        let limbs = self.k.div_ceil(self.base2k);
+        let switches = self.dnum * self.key_digit.div_ceil(self.base2k);
+        let trace = self.log_n - plan.nb_slots().ilog2() as usize;
+        // Two encapsulation switches and the two products of mod up.
+        let mut passes = 4 + trace;
+        let mut products = switches.max(self.sparse_k.div_ceil(self.sparse_digit));
+        for map in context.stc_maps().iter().chain(context.cts_maps()) {
+            let diagonal = map.width().as_usize().div_ceil(self.base2k);
+            let (count, steps) = map.plan().accumulation_counts(diagonal, switches);
+            passes += steps;
+            products = products.max(count);
+        }
+        let poly = context.polynomial();
+        let coeff = context.polynomial_ptxt_mod().pt_k().as_usize().div_ceil(self.base2k);
+        let terms = poly.baby_steps().iter().map(Vec::len).max().unwrap_or_default();
+        products = products.max(terms * coeff);
+        let t = context.polynomial_ptxt_mod().t_k().as_usize();
+        let tensor = limbs + t.div_ceil(self.base2k);
+        let tensor_switch = (self.k + t).div_ceil(self.tensor_digit) * self.tensor_digit.div_ceil(self.base2k);
+        products = products.max(tensor_switch);
+        // Each power or program step can scale, tensor, relinearize and rescale.
+        passes += 4 * (poly.degree() + poly.program().program().steps().len());
+        let outputs = passes * 3 * (2 * tensor);
+        let bits = failure_bits + 1 + outputs.next_power_of_two().ilog2() as usize;
+        let linear = Module::<BE>::max_base2k::<Standard>(n, products, bits, false);
+        let square = Module::<BE>::max_base2k::<Standard>(n, 2 * tensor, bits, true);
+        let max = linear.min(square);
+        ensure!(
+            self.base2k <= max,
+            "GBFV arithmetic: {} exceeds backend radix {max}",
+            self.name
+        );
+        Ok(())
     }
 
     /// The worst-case noise budget, in bits, the calibration of the schedule of `variant` measured

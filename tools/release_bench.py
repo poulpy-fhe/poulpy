@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures the release benchmarks on this machine: the CKKS bootstrapping presets,
+"""Measures the release benchmarks on this machine: the CKKS and GBFV bootstrapping presets,
 poulpy-libm functions and poulpy-blas operations.
 
 Run it from the repository root on every machine of the release, then merge the files:
@@ -59,7 +59,7 @@ X86_BUILDS = [
 ]
 ARM_BUILDS = [("base", ["portable-rayon", "neon"], "", ["neon"])]
 GPU_FEATURES = ["cuda", "hip", "metal", "vulkan"]
-SUITES = ["bootstrapping", "libm", "blas"]
+SUITES = ["bootstrapping", "gbfv", "libm", "blas"]
 X86_RAYON_THREADS = 16
 
 
@@ -320,6 +320,8 @@ def build(spec):
         build_seconds=round(time.monotonic() - start, 1),
         backends=listed["backends"],
         presets=listed["presets"],
+        shaped_presets=listed["shaped_presets"],
+        gbfv=listed["gbfv"],
         libm=listed["libm"],
         blas=listed["blas"],
     )
@@ -375,13 +377,18 @@ def timing_stats(samples):
 def result_id(backend, suite, case, pow2, mode):
     if suite == "bootstrapping":
         return f"{backend}/{suite}/{case}/{'pow2' if pow2 else 'default'}/{mode}"
+    if suite == "gbfv":
+        return f"{backend}/{suite}/{case}/{mode}"
     return f"{backend}/{suite}/{case}"
 
 
 def case_key(r):
     """What a result measures, whatever the backend: its suite, preset or case, and key variant."""
     if r["suite"] == "bootstrapping":
-        return ("bootstrapping", r["preset"]["name"], r["preset"]["pow2_keys"])
+        preset = r["preset"]
+        shape = preset.get("shaping")
+        batch = (shape["unit"], shape["maps"], shape["values"]) if shape else None
+        return ("bootstrapping", preset["name"], preset["pow2_keys"], batch)
     return (r["suite"], r[r["suite"]]["case"], None)
 
 
@@ -424,6 +431,27 @@ def write(path, record):
     os.replace(tmp, path)
 
 
+def cases(build, suite, opts, modes):
+    if suite == "bootstrapping":
+        variants = {"both": [False, True], "on": [True], "off": [False]}[opts.pow2]
+        shaped = build["shaped_presets"]
+        presets = opts.presets or [*build["presets"], *shaped]
+        selected = dict.fromkeys(case for preset in presets for case in shaped.get(preset, [preset]))
+        batches = {case for group in shaped.values() for case in group}
+        for case in selected:
+            if case in batches and opts.presets and opts.pow2 == "on":
+                sys.exit(f"{case} requires default rotation keys")
+            for pow2 in variants:
+                if pow2 and case in batches:
+                    continue
+                for mode in modes:
+                    yield case, pow2, mode
+    else:
+        for case in getattr(opts, suite) or build[suite]:
+            for mode in modes if suite == "gbfv" else ["direct"]:
+                yield case, None, mode
+
+
 def cmd_run(opts):
     os.chdir(ROOT)
     poulpy = git_info()
@@ -436,7 +464,6 @@ def cmd_run(opts):
     builds = plan_builds(host_isa, gpu_feature)
     label = opts.label or platform.node().split(".")[0]
     out = opts.out or os.path.join("target", "release-bench", f"{label}-{(poulpy['commit'] or 'unknown')[:10]}.json")
-    pow2_variants = {"both": [False, True], "on": [True], "off": [False]}[opts.pow2]
 
     print(f"host {label}: {cpu().get('model')}, isa {','.join(host_isa) or 'none'}, gpu feature {gpu_feature}")
     print(f"builds: {', '.join(b['name'] + '[' + ','.join(b['features']) + ']' for b in builds)}")
@@ -489,14 +516,8 @@ def cmd_run(opts):
             for suite in suites:
                 if suite not in backend["suites"]:
                     continue
-                if suite == "bootstrapping":
-                    for preset in opts.presets or b["presets"]:
-                        for pow2 in pow2_variants:
-                            for mode in modes:
-                                jobs.append((b, backend, suite, preset, pow2, mode))
-                else:
-                    for case in getattr(opts, suite) or b[suite]:
-                        jobs.append((b, backend, suite, case, None, "direct"))
+                for case, pow2, mode in cases(b, suite, opts, modes):
+                    jobs.append((b, backend, suite, case, pow2, mode))
 
     record = {
         "schema": SCHEMA,
@@ -514,7 +535,7 @@ def cmd_run(opts):
             "gpus": gpus(),
         },
         "toolchain": toolchain(),
-        "builds": [{k: v for k, v in b.items() if k not in ("backends", "presets", "libm", "blas")} for b in built],
+        "builds": [{k: v for k, v in b.items() if k not in ("backends", "presets", "shaped_presets", "gbfv", "libm", "blas")} for b in built],
         "method": {
             "suites": recorded_suites,
             "device": opts.device,
@@ -522,7 +543,7 @@ def cmd_run(opts):
             "iterations": opts.iters,
             "rayon_threads": threads,
             "timed_region": "one bootstrap, libm function or blas operation call, followed by a device synchronization",
-            "excluded": "setup, reported as setup_ns: context compilation, plans, key generation and preparation, encryption and one checking call, which for libm and blas includes moving its result to the client, decrypting and decoding it. Bootstrapping decrypts its last output after the timed iterations, outside setup_ns",
+            "excluded": "setup, reported as setup_ns: context compilation, plans, key generation and preparation, encryption and one checking call, including decryption. Both bootstrap suites also decrypt the last output after the timed iterations, outside setup_ns",
             "statistics": "latency is the median of the timed iterations, spread is the median absolute deviation over the median",
             "process": "one process per measurement, run sequentially",
             "load_average_start": os.getloadavg(),
@@ -538,7 +559,7 @@ def cmd_run(opts):
         if rid in previous:
             print(f"[{index}/{len(jobs)}] {rid}: kept from {out}")
             continue
-        flag = {"bootstrapping": "--preset", "libm": "--libm", "blas": "--blas"}[suite]
+        flag = "--preset" if suite == "bootstrapping" else f"--{suite}"
         args = ["--backend", backend["backend"], flag, case, "--warmup", str(opts.warmup), "--iters", str(opts.iters)]
         args += ["--pow2"] if pow2 else []
         args += ["--replay"] if mode == "replay" else []
@@ -604,6 +625,48 @@ def cmd_merge(opts):
     print(f"wrote {opts.output}: {len(runs)} hosts, {sum(len(r['results']) for r in runs)} results")
 
 
+def cmd_table(opts):
+    """Render the bootstrap rows of a host record or a merged release."""
+    with open(opts.input) as f:
+        record = json.load(f)
+    for run in record.get("runs", [record]):
+        print(f"## {run['label']}\n")
+        print("| Backend | Scheme | Preset | Variant | Mode | Setup (s) | Median (ms) | Output |")
+        print("|---|---|---|---|---|---:|---:|---|")
+        for r in run["results"]:
+            if r["suite"] not in ("bootstrapping", "gbfv"):
+                continue
+            backend = r["backend"]["backend"]
+            if (r.get("threads") or 1) > 1:
+                backend += f" ({r['threads']} threads)"
+            if r["suite"] == "gbfv":
+                info = r["gbfv"]
+                scheme, name = "GBFV", info.get("preset", info["case"])
+                variant = info.get("variant", "—")
+                if info.get("scheduled"):
+                    variant += ", scheduled"
+            else:
+                preset = r["preset"]
+                scheme, name = "CKKS", preset["name"]
+                variant = "pow2" if preset["pow2_keys"] else "default"
+                if shape := preset.get("shaping"):
+                    variant = f"{shape['maps']}, {shape['values']} values, {shape['unit']}"
+            setup = f"{r['setup_ns'] / 1e9:.3f}" if "setup_ns" in r else "—"
+            median, output = "—", r["status"]
+            if r["status"] == "ok":
+                median = f"{r['timing']['median_ns'] / 1e6:.3f}"
+                precision = r["precision"]
+                if r["suite"] == "gbfv":
+                    output = f"{precision['noise_budget_bits']:.2f} bits budget"
+                else:
+                    bits = min(precision["re"]["min_bits"], precision["im"]["min_bits"])
+                    output = f"{bits:.2f} bits min"
+                    if not meets(r):
+                        output += " (below target)"
+            print(f"| {backend} | {scheme} | `{name}` | {variant} | {r['mode']} | {setup} | {median} | {output} |")
+        print()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -619,10 +682,11 @@ def main():
     run.add_argument("--no-replay", action="store_true", help="skip the replayed GPU measurements")
     run.add_argument("--backends", nargs="+", help="only these backends")
     run.add_argument("--suites", nargs="+", choices=SUITES, help="only these suites (default: all)")
-    run.add_argument("--presets", nargs="+", help="only these bootstrapping presets")
+    run.add_argument("--presets", nargs="+", help="only these CKKS bootstrapping presets")
+    run.add_argument("--gbfv", nargs="+", help="only these GBFV bootstrapping cases")
     run.add_argument("--libm", nargs="+", help="only these libm cases")
     run.add_argument("--blas", nargs="+", help="only these blas cases")
-    run.add_argument("--pow2", choices=["both", "on", "off"], default="both", help="power-of-two rotation keys")
+    run.add_argument("--pow2", choices=["both", "on", "off"], default="both", help="power-of-two rotation keys for full CKKS layouts")
     run.add_argument("--timeout", type=int, help="seconds before a measurement is killed")
     run.add_argument("--resume", action="store_true", help="keep the measurements already in --out, measured with the same settings")
     run.add_argument("--allow-dirty", action="store_true", help="measure with modified tracked files")
@@ -634,6 +698,10 @@ def main():
     merge.add_argument("inputs", nargs="+")
     merge.add_argument("--allow-mixed", action="store_true", help="accept inputs from different commits")
     merge.set_defaults(func=cmd_merge)
+
+    table = sub.add_parser("table", help="print Markdown bootstrap tables for one host or a merged release")
+    table.add_argument("input")
+    table.set_defaults(func=cmd_table)
 
     opts = parser.parse_args()
     opts.func(opts)

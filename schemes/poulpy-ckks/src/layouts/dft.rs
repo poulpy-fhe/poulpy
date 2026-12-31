@@ -557,7 +557,7 @@ impl DFTPlan {
     }
 
     /// The schedule of each factor of the plan on `layout`, in evaluation order.
-    fn replicated_factors(&self, layout: ReplicatedLayout) -> Vec<LinearTransformationLayout> {
+    pub(crate) fn replicated_factors(&self, layout: ReplicatedLayout) -> Vec<LinearTransformationLayout> {
         let (k, m, r) = (1usize << self.log_slots(), 1usize << layout.log_k(), 1usize << layout.log_r());
         let fitted = self.fitted_giant_steps;
         let replay = |tile: usize| {

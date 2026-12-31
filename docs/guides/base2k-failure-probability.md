@@ -4,6 +4,30 @@
 
 Use `squaring = false` for independent products, and `true` if any term is a square $A_r^2$. Count each square once: a single square uses `d = 1`. The square model conservatively budgets every term as a square. Distinct terms must use independent inputs, with independent centered uniform coefficients of magnitude at most $2^{K-1}$. The models neglect discrete endpoint corrections and approximate output tails as Gaussian. These estimates are not guarantees for arbitrary inputs or other correlations, including operand reuse across terms.
 
+## Per-bootstrap arithmetic target
+
+For a target of `2^-128`, shaped CKKS and GBFV give backend accumulations a total budget of `2^-129`.
+For at most `M` output polynomials, each call to the backend model uses `129 + ceil(log2 M)` failure bits.
+The count includes columns and limbs. Each transform counts its diagonal products, giant switches and intermediate rotations.
+GBFV uses the prepared map widths, trace length, polynomial baby steps, evaluation program and tensor precision. Its calibrated radix stays fixed.
+Shaped CKKS searches the radices using the actual placement factors and traces, including the first factor on the raise when present.
+Adding probabilities needs no independence between passes. The assumptions of each individual estimate still apply.
+
+The other events are the sparse carry at the raise and, for [shaped CKKS](replicated.md#guard-budget), guard growth.
+For the carry, assume a fixed-weight ternary secret with 32 nonzero coefficients.
+Model the 32 mask rounding remainders in any one coefficient as independent uniforms on `[-1/2, 1/2]`.
+The body contributes at most half a unit. All remaining displacement from the intended center must total at most `1/64` unit, including finite-grid corrections, incoming error and, as applicable, the CKKS message or the lifted field overflow.
+This is a precondition on the input. The preset cannot infer it from the ciphertext.
+
+For the total to reach distance 16 from the center, the sum of the 32 distances from one corner of the unit cube must be at most `33/64`.
+The simplex volume bounds each tail by `(33/64)^32 / 32!`.
+Charging both signs and all `N` coefficients gives at most `2^-132` at degree `2^14` and `2^-130` at `2^16`.
+The CKKS interval has `K = 16`. GBFV ring and ordinary field polynomials cover integer offsets through 15 inclusive.
+A lifted field center can be fractional, so its interpolation radius is 16 to cover every integer at distance below 16.
+
+These estimates cover the modeled events in one bootstrap. The remaining noise budget, measured precision, and probability of failure of a surrounding circuit are separate quantities.
+A successful decryption checks the implementation on that input. It cannot establish a tail probability of `2^-128`.
+
 ## NTT: centered reconstruction
 
 Let $Q$ be the actual product of CRT primes. Squaring repeats off-diagonal coefficient pairs, giving at most twice the variance of an independent product. For even $N$, the two diagonal squares in an even-indexed coefficient have opposite signs, so their means cancel. Let $s=2$ when `squaring` is true and $s=1$ otherwise. The standard-deviation budget for $d$ independent terms is

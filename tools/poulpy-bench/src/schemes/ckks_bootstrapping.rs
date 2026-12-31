@@ -6,7 +6,7 @@
 //! ([`BootstrappingPreset::with_power_of_two_keys`]), labelled by
 //! [`preset_label`] with a `+pow2` suffix.
 //! Then one benchmark per row of [`replicated_presets`], labelled with its maps, batch, period and output `k`, at
-//! its own radix, on a backend whose model selects at least that radix for every preset of the full layout.
+//! the radix selected for its maps and shaping profile.
 //! Criterion's name filter selects a preset by its name. The setup, bootstrap call, and precision measurement use
 //! the shared
 //! [`BootstrappingPresetRun`] driver, so the benchmark exercises exactly what
@@ -126,8 +126,7 @@ fn check_precision(backend: &str, id: &str, preset: &BootstrappingPreset, (re, i
 /// Exercises every preset at the radix
 /// [`preset_for_backend`]
 /// selects for `BE`, EvalMod running on the conjugate-invariant ring for the presets
-/// that put it there, then every row of [`replicated_presets`] at its own radix when
-/// that radix is at most each one selected.
+/// that put it there, then every row of [`replicated_presets`] at its selected radix.
 pub fn bench_ckks_bootstrapping<BE>(c: &mut Criterion<WallTime>)
 where
     BE: TestContextBackend + HostStaged + MaxBase2k,
@@ -226,13 +225,9 @@ where
             presets.push(preset_for_backend::<BE>(&preset).unwrap());
         }
     }
-    // The model does not cover the replicated maps: they run at their own radix where it holds for the full layout.
-    let base2k = presets.iter().map(BootstrappingPreset::base2k).min().unwrap();
-    presets.extend(
-        replicated_presets(usize::MAX)
-            .into_iter()
-            .filter(|preset| preset.base2k() <= base2k),
-    );
+    for preset in replicated_presets(usize::MAX) {
+        presets.push(preset_for_backend::<BE>(&preset).unwrap());
+    }
     for preset in presets {
         runner_ckks_bootstrapping(
             &mut group,

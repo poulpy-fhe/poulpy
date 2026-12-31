@@ -1,4 +1,4 @@
-//! Release measurements of the CKKS bootstrapping presets, of `poulpy-libm`
+//! Release measurements of the CKKS and GBFV bootstrapping presets, of `poulpy-libm`
 //! functions and of `poulpy-blas` operations.
 //!
 //! `poulpy-release-bench list` prints, as JSON, the backends this build
@@ -11,6 +11,7 @@
 //! ```text
 //! poulpy-release-bench run --backend NTT4x30Portable --preset n16_d35_k733_p20_s2c
 //!     [--pow2] [--replay] [--warmup 3] [--iters 20] [--device 0]
+//! poulpy-release-bench run --backend NTT4x30Portable --gbfv n14_base2k_47_ring_scheduled
 //! poulpy-release-bench run --backend NTT4x30Portable --libm rsqrt_r16 [--warmup 3] [--iters 20] [--device 0]
 //! poulpy-release-bench run --backend NTT4x30Portable --blas matmul_d64 [--warmup 3] [--iters 20]
 //! ```
@@ -19,12 +20,17 @@ mod blas;
 mod libm;
 mod runner;
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
+use poulpy_bench::schemes::gbfv_bootstrapping::OnBackend;
+#[cfg(any(feature = "cuda", feature = "hip", feature = "metal", feature = "vulkan"))]
+use poulpy_bench::schemes::gbfv_bootstrapping::WithClient;
 use runner::{CaseArgs, RunArgs, direct, run};
 
-/// The presets a release measures: C2S-first and S2C-first at 20 bits, and the
+/// The full-layout CKKS presets a release measures: C2S-first and S2C-first at 20 bits, and the
 /// fastest preset.
 const RELEASE_PRESETS: [&str; 3] = [
     "n16_d35_k636_p20_c2s",
@@ -88,7 +94,13 @@ macro_rules! gpu_entry {
             bootstrapping: |args| {
                 select_device::<$rt>(args.device)?;
                 let measure = if args.replay { runner::replay::<$rt> } else { direct };
-                run::<poulpy_gpu_portable::$backend, poulpy_cpu_portable::NTT4x30Portable>(args, measure)
+                type Client = poulpy_cpu_portable::NTT4x30Portable;
+                if args.gbfv {
+                    type Builder = WithClient<Client>;
+                    runner::gbfv::<poulpy_gpu_portable::$backend, Builder>(args, measure)
+                } else {
+                    run::<poulpy_gpu_portable::$backend, Client>(args, measure)
+                }
             },
             libm: Some(|args| {
                 select_device::<$rt>(args.device)?;
@@ -114,7 +126,11 @@ macro_rules! cpu_entry {
             parallelism: $parallelism,
             bootstrapping: |args| {
                 direct_only(args)?;
-                run::<$be, $be>(args, direct)
+                if args.gbfv {
+                    runner::gbfv::<$be, OnBackend>(args, direct)
+                } else {
+                    run::<$be, $be>(args, direct)
+                }
             },
             libm: Some(libm::run::<$be, $be>),
             blas: Some(blas::run::<$be, $be>),
@@ -128,7 +144,7 @@ fn entries() -> Vec<Entry> {
     let mut entries = vec![cpu_entry!(
         "NTT4x30Portable",
         "poulpy-cpu-portable",
-        &["enable-ckks", "enable-blas"],
+        &["enable-ckks", "enable-gbfv", "enable-blas"],
         "NTT4x30",
         Parallelism::Serial,
         NTT4x30Portable
@@ -139,7 +155,7 @@ fn entries() -> Vec<Entry> {
         entries.push(cpu_entry!(
             "NTT4x30PortableRayon",
             "poulpy-cpu-rayon",
-            &["enable-ckks", "enable-blas"],
+            &["enable-ckks", "enable-gbfv", "enable-blas"],
             "NTT4x30",
             Parallelism::Rayon,
             NTT4x30PortableRayon
@@ -148,7 +164,7 @@ fn entries() -> Vec<Entry> {
     #[cfg(feature = "avx")]
     {
         use poulpy_cpu_avx::{NTT4x30Avx, NTT4x30AvxRayon};
-        const FEATURES: &[&str] = &["enable-avx", "enable-ckks", "enable-blas", "enable-rayon"];
+        const FEATURES: &[&str] = &["enable-avx", "enable-ckks", "enable-gbfv", "enable-blas", "enable-rayon"];
         entries.push(cpu_entry!(
             "NTT4x30Avx",
             "poulpy-cpu-avx",
@@ -169,7 +185,7 @@ fn entries() -> Vec<Entry> {
     #[cfg(all(feature = "avx512", not(feature = "ifma")))]
     {
         use poulpy_cpu_avx512::{NTT4x30Avx512, NTT4x30Avx512Rayon};
-        const FEATURES: &[&str] = &["enable-avx512f", "enable-ckks", "enable-blas", "enable-rayon"];
+        const FEATURES: &[&str] = &["enable-avx512f", "enable-ckks", "enable-gbfv", "enable-blas", "enable-rayon"];
         entries.push(cpu_entry!(
             "NTT4x30Avx512",
             "poulpy-cpu-avx512",
@@ -190,7 +206,7 @@ fn entries() -> Vec<Entry> {
     #[cfg(feature = "ifma")]
     {
         use poulpy_cpu_avx512::{NTT3x42Ifma, NTT3x42IfmaRayon};
-        const FEATURES: &[&str] = &["enable-ifma", "enable-ckks", "enable-blas", "enable-rayon"];
+        const FEATURES: &[&str] = &["enable-ifma", "enable-ckks", "enable-gbfv", "enable-blas", "enable-rayon"];
         entries.push(cpu_entry!(
             "NTT3x42Ifma",
             "poulpy-cpu-avx512",
@@ -211,7 +227,7 @@ fn entries() -> Vec<Entry> {
     #[cfg(feature = "neon")]
     {
         use poulpy_cpu_arm::{NTT4x30Neon, NTT4x30NeonRayon};
-        const FEATURES: &[&str] = &["enable-neon", "enable-ckks", "enable-blas", "enable-rayon"];
+        const FEATURES: &[&str] = &["enable-neon", "enable-ckks", "enable-gbfv", "enable-blas", "enable-rayon"];
         entries.push(cpu_entry!(
             "NTT4x30Neon",
             "poulpy-cpu-arm",
@@ -234,37 +250,42 @@ fn entries() -> Vec<Entry> {
         "NTT4x30Cuda",
         NTT4x30Cuda,
         poulpy_gpu_portable::Cuda,
-        &["enable-cuda", "enable-ckks", "enable-blas"]
+        &["enable-cuda", "enable-ckks", "enable-gbfv", "enable-blas"]
     ));
     #[cfg(feature = "hip")]
     entries.push(gpu_entry!(
         "NTT4x30Hip",
         NTT4x30Hip,
         poulpy_gpu_portable::Hip,
-        &["enable-hip", "enable-ckks", "enable-blas"]
+        &["enable-hip", "enable-ckks", "enable-gbfv", "enable-blas"]
     ));
     #[cfg(feature = "metal")]
     entries.push(gpu_entry!(
         "NTT4x30Wgpu",
         NTT4x30Wgpu,
         poulpy_gpu_portable::Wgpu,
-        &["enable-metal", "enable-ckks", "enable-blas"]
+        &["enable-metal", "enable-ckks", "enable-gbfv", "enable-blas"]
     ));
     #[cfg(all(feature = "vulkan", not(feature = "metal")))]
     entries.push(gpu_entry!(
         "NTT4x30Wgpu",
         NTT4x30Wgpu,
         poulpy_gpu_portable::Wgpu,
-        &["enable-vulkan", "enable-ckks", "enable-blas"]
+        &["enable-vulkan", "enable-ckks", "enable-gbfv", "enable-blas"]
     ));
     entries
 }
 
 fn entry_json(entry: &Entry) -> Value {
-    let suites: Vec<&str> = [Some("bootstrapping"), entry.libm.map(|_| "libm"), entry.blas.map(|_| "blas")]
-        .into_iter()
-        .flatten()
-        .collect();
+    let suites: Vec<&str> = [
+        Some("bootstrapping"),
+        Some("gbfv"),
+        entry.libm.map(|_| "libm"),
+        entry.blas.map(|_| "blas"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     json!({
         "backend": entry.name,
         "crate": entry.krate,
@@ -280,9 +301,15 @@ fn entry_json(entry: &Entry) -> Value {
 }
 
 fn list() -> Value {
+    let mut shaped = BTreeMap::<_, Vec<_>>::new();
+    for (case, name, ..) in runner::shaped_cases() {
+        shaped.entry(name).or_default().push(case);
+    }
     json!({
         "backends": entries().iter().map(entry_json).collect::<Vec<_>>(),
         "presets": RELEASE_PRESETS,
+        "shaped_presets": shaped,
+        "gbfv": runner::gbfv_cases().map(|case| case.0),
         "libm": libm::CASES,
         "blas": blas::cases(),
     })
@@ -297,9 +324,10 @@ enum Job {
 
 fn parse_run(args: &[String]) -> Result<(String, Job)> {
     let mut backend = None;
-    let (mut libm, mut blas) = (None, None);
+    let (mut gbfv, mut libm, mut blas) = (None, None, None);
     let mut run = RunArgs {
         preset: String::new(),
+        gbfv: false,
         pow2: false,
         replay: false,
         warmup: 3,
@@ -312,6 +340,7 @@ fn parse_run(args: &[String]) -> Result<(String, Job)> {
         match flag.as_str() {
             "--backend" => backend = Some(value()?.clone()),
             "--preset" => run.preset = value()?.clone(),
+            "--gbfv" => gbfv = Some(value()?.clone()),
             "--libm" => libm = Some(value()?.clone()),
             "--blas" => blas = Some(value()?.clone()),
             "--pow2" => run.pow2 = true,
@@ -325,7 +354,7 @@ fn parse_run(args: &[String]) -> Result<(String, Job)> {
     ensure!(run.iters > 0, "--iters must be positive");
     let backend = backend.context("--backend is required")?;
     let case = |case| {
-        ensure!(!run.pow2 && !run.replay, "--pow2 and --replay only apply to --preset");
+        ensure!(!run.pow2 && !run.replay, "--pow2 and --replay require a bootstrap");
         Ok(CaseArgs {
             case,
             warmup: run.warmup,
@@ -333,11 +362,17 @@ fn parse_run(args: &[String]) -> Result<(String, Job)> {
             device: run.device,
         })
     };
-    let job = match (run.preset.is_empty(), libm, blas) {
-        (false, None, None) => Job::Bootstrapping(run),
-        (true, Some(name), None) => Job::Libm(case(name)?),
-        (true, None, Some(name)) => Job::Blas(case(name)?),
-        _ => bail!("give exactly one of --preset, --libm and --blas"),
+    let job = match (run.preset.is_empty(), gbfv, libm, blas) {
+        (false, None, None, None) => Job::Bootstrapping(run),
+        (true, Some(name), None, None) => {
+            ensure!(!run.pow2, "--pow2 only applies to full CKKS presets");
+            run.gbfv = true;
+            run.preset = name;
+            Job::Bootstrapping(run)
+        }
+        (true, None, Some(name), None) => Job::Libm(case(name)?),
+        (true, None, None, Some(name)) => Job::Blas(case(name)?),
+        _ => bail!("give exactly one of --preset, --gbfv, --libm and --blas"),
     };
     Ok((backend, job))
 }
@@ -357,7 +392,8 @@ fn main() -> Result<()> {
             let (suite, mode, warmup, iters, mut result) = match &job {
                 Job::Bootstrapping(run) => {
                     let mode = if run.replay { "replay" } else { "direct" };
-                    ("bootstrapping", mode, run.warmup, run.iters, (entry.bootstrapping)(run)?)
+                    let suite = if run.gbfv { "gbfv" } else { "bootstrapping" };
+                    (suite, mode, run.warmup, run.iters, (entry.bootstrapping)(run)?)
                 }
                 Job::Libm(case) => {
                     let measure = entry.libm.with_context(|| unsupported("libm"))?;
@@ -383,7 +419,7 @@ fn main() -> Result<()> {
             result
         }
         _ => bail!(
-            "usage: poulpy-release-bench list | run --backend NAME (--preset NAME [--pow2] [--replay] | --libm CASE | --blas CASE) [--warmup N] [--iters N] [--device N]"
+            "usage: poulpy-release-bench list | run --backend NAME (--preset NAME [--pow2] [--replay] | --gbfv CASE [--replay] | --libm CASE | --blas CASE) [--warmup N] [--iters N] [--device N]"
         ),
     };
     println!("{output}");

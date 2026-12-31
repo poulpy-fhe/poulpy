@@ -67,6 +67,7 @@ use poulpy_core::{
         Base2K, Degree, GGLWEInfos, GLWEAutomorphismKeyLayout, GLWELayout, LinearTransformationLayout, Rank, TorusPrecision,
     },
     security::{Modulus, RlweParams, SecretDescription, SecurityTable, ValidateSecurity},
+    sparse_rounding_failure_bits,
 };
 use poulpy_hal::layouts::{ConjugateInvariant, MaxBase2k, Module, Standard};
 
@@ -76,7 +77,7 @@ use crate::{
     layouts::{
         BootstrappingKeysLayout, BootstrappingPipeline, BootstrappingPlan, BootstrappingTechniques, CIConversion,
         DFTOutputFormat, DFTPlan, DFTType, EvalModPlan, EvalModRing, EvalModType, EvalRoundPlus, SparseSecretEncapsulation,
-        replicated::split_depth,
+        replicated::{MAX_DIAGONAL_HEADROOM, split_depth},
     },
     polynomial::SplitStrategy,
     presets::key_policy::BootstrappingKeyPolicy,
@@ -690,7 +691,11 @@ impl BootstrappingPreset {
     /// for EvalMod there, with a failure probability of at most
     /// `2^-failure_bits` over the whole bootstrap, by the model of
     /// [`Module::max_base2k`](poulpy_hal::layouts::Module::max_base2k); zero when
-    /// no radix fits, and on a replicated preset, whose maps the model does not cover.
+    /// no radix fits. A replicated preset reserves half the probability for
+    /// the sparse carry and shaped guard slots, returning zero if either
+    /// bound is unavailable. The normalized input to the raise must stay
+    /// within 1/64 of its integer, including prior errors and grid correction.
+    /// See `docs/guides/replicated.md` for the distribution assumptions.
     ///
     /// The widest accumulations are the giant-step passes of the transforms: an
     /// output limb sums, without normalizing, the product of every diagonal of a
@@ -706,17 +711,25 @@ impl BootstrappingPreset {
     /// The failure budget is split over the outputs of every pass, and the radix
     /// ignores the security bounds, which [`Self::with_backend_base2k`] applies.
     pub fn max_backend_base2k<BE: MaxBase2k>(&self, failure_bits: usize) -> usize {
-        if self.spec.slot_layout != SlotLayout::Full {
-            return 0;
-        }
+        let shaped = match self.spec.slot_layout {
+            SlotLayout::Full => false,
+            SlotLayout::Replicated(layout) if self.replicated_overflow_fits(&layout, failure_bits) => true,
+            SlotLayout::Replicated(_) => return 0,
+        };
         let n = self.n;
         let ci = self.plan.eval_mod_ring() != EvalModRing::Standard;
         for base2k in (1..=62).rev() {
             let limbs = self.bootstrap_k.div_ceil(base2k);
             let (products, transform_passes) = self.transform_accumulations(base2k);
-            let passes = transform_passes + self.plan.eval_mod().max_ciphertext_products() + if ci { 2 } else { 0 };
-            // Each accumulation's output polynomials: two columns, every limb.
-            let failure_bits = failure_bits + (passes * 2 * limbs).next_power_of_two().ilog2() as usize;
+            let eval = self.plan.eval_mod().max_ciphertext_products();
+            let (passes, width) = if shaped {
+                // Both components, with tensoring, relinearization, masking and rescaling per product.
+                (transform_passes + 2 * (4 * eval + 4), 2 * limbs)
+            } else {
+                (transform_passes + eval + if ci { 2 } else { 0 }, limbs)
+            };
+            let outputs = passes * 2 * width;
+            let failure_bits = failure_bits.saturating_add(usize::from(shaped) + outputs.next_power_of_two().ilog2() as usize);
             let transforms = Module::<BE>::max_base2k::<Standard>(n, products, failure_bits, false);
             let eval_mod =
                 if ci {
@@ -738,18 +751,27 @@ impl BootstrappingPreset {
     ///
     /// # Errors
     ///
-    /// On a replicated preset, which the model does not cover, and when no radix fits.
+    /// When no radix meets both the arithmetic and modulus bounds.
     pub fn with_backend_base2k<BE: MaxBase2k>(&self, failure_bits: usize) -> Result<Self> {
-        ensure!(
-            self.spec.slot_layout == SlotLayout::Full,
-            "{}: a replicated preset has no backend radix model, take its radix with with_base2k",
-            self.spec.name
-        );
         let max = self.max_backend_base2k::<BE>(failure_bits);
         (1..=max)
             .rev()
             .find_map(|base2k| self.with_base2k(base2k).ok())
             .with_context(|| format!("no radix up to {max} fits the modulus bounds of {}", self.spec.name))
+    }
+
+    fn replicated_overflow_fits(&self, layout: &ReplicatedLayout, failure_bits: usize) -> bool {
+        let spec = &self.spec;
+        let carry = sparse_rounding_failure_bits(spec.log_n, spec.sparse_hamming_weight, spec.eval_mod.interval);
+        let guard_bits = ShapingProfile::<Standard>::new(layout).guard_bits();
+        let margin = spec.eval_mod.log_delta as f64 - guard_bits - (spec.log_n as f64 - 12f64.ckks_log2()) / 2.0;
+        // The guard bound in replicated.md charges at most 256 roundings per slot.
+        failure_bits <= 128
+            && carry >= failure_bits + 2
+            && spec.log_n <= 16
+            && spec.dense_hamming_weight <= 1024
+            && margin >= 16.0
+            && 2 * (self.plan.eval_mod().max_ciphertext_products() + 2) <= 256
     }
 
     /// Worst count of degree-`N` products an output limb of a transform pass
@@ -763,6 +785,27 @@ impl BootstrappingPreset {
         // Count the keyless prefix separately in the union bound.
         let (mut products, mut passes) = (1, usize::from(self.plan.splits_first_factor()));
         for dft in transforms {
+            if let SlotLayout::Replicated(layout) = dft.slot_layout() {
+                let factors = dft.replicated_factors(layout);
+                let last = factors.len() - 1;
+                passes += dft.trace_levels(log_n).map_or(0, |levels| levels.len());
+                for (i, factor) in factors.into_iter().enumerate() {
+                    let delta = dft
+                        .last_factor_log_delta
+                        .filter(|_| i == last)
+                        .unwrap_or(dft.coeffs_meta().log_delta());
+                    let diagonal = (delta + MAX_DIAGONAL_HEADROOM).div_ceil(base2k);
+                    let (count, steps) = if i == 0 && dft.first_factor_on_raise() {
+                        let terms = factor.galois.len();
+                        (terms * (diagonal + operand), terms + 1)
+                    } else {
+                        factor.index().accumulation_counts(diagonal, operand)
+                    };
+                    products = products.max(count);
+                    passes += steps;
+                }
+                continue;
+            }
             let meta = dft.coeffs_meta();
             let diagonal_limbs = (meta.log_delta() + meta.log_budget()).div_ceil(base2k);
             let factors = dft.diagonal_galois(log_n).into_iter().zip(dft.schedule().giant_steps());
@@ -774,22 +817,13 @@ impl BootstrappingPreset {
                     strategy: dft.factor_strategy(giant_step),
                 }
                 .index();
-                let diagonals: usize = index.index.iter().map(Vec::len).sum();
-                // A factor on the raise switches each group of terms from the raise secret, the identity's included; after
-                // the raise, the identity giant step stays under the dense secret and switches nothing.
-                let switches = if factor == 0 && dft.first_factor_on_raise() {
-                    diagonals >> self.plan.log_group_size()
+                let count = if factor == 0 && dft.first_factor_on_raise() {
+                    let diagonals: usize = index.index.iter().map(Vec::len).sum();
+                    diagonals * diagonal_limbs + (diagonals >> self.plan.log_group_size()) * operand
                 } else {
-                    index.rotations.giant_key_switches(
-                        index
-                            .giant_galois
-                            .iter()
-                            .zip(&index.index)
-                            .filter(|(_, babies)| !babies.is_empty())
-                            .map(|(&galois, _)| galois),
-                    )
+                    index.accumulation_counts(diagonal_limbs, operand).0
                 };
-                products = products.max(diagonals * diagonal_limbs + switches * operand);
+                products = products.max(count);
                 passes += 1;
             }
         }
@@ -2008,6 +2042,27 @@ mod tests {
                 .validate_security_128(plan.secrets(preset.dense_secret()))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn replicated_arithmetic_counts_maps_and_checks_overflow() {
+        use crate::shaping::ShapingUnit;
+        let layout = ShapingUnit::U32_45.layout(6).unwrap();
+        for mut preset in [
+            n14_d20_k109_p22_s2c(layout).unwrap(),
+            n15_d20_k389_p21_s2c(layout).unwrap(),
+            n16_d20_k763_p22_s2c_ffr_factored_subring(layout).unwrap(),
+        ] {
+            assert!(preset.replicated_overflow_fits(&layout, 128));
+            assert!(!preset.replicated_overflow_fits(&layout, 129));
+            let (products, passes) = preset.transform_accumulations(52);
+            assert!(products >= 16 && passes > 2);
+            preset.spec.eval_mod.interval = 15;
+            assert!(!preset.replicated_overflow_fits(&layout, 128));
+        }
+        let layout = ShapingUnit::U8_40.layout(6).unwrap();
+        let preset = n15_d20_k389_p21_s2c(layout).unwrap();
+        assert!(!preset.replicated_overflow_fits(&layout, 128));
     }
 
     #[test]

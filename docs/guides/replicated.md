@@ -91,6 +91,24 @@ Use `with_log_subring_gap(0)` to restore the full-degree secret and complete tra
 `BootstrappingContextPrepared::compile` compiles the plan on a module of at least its degree `2^log_n`, which the bootstrap takes its ciphertexts at: the transforms through `ckks_dft_matrix_new` and the masked EvalMod constants through `ckks_eval_mod_compile`, as on the full layout.
 `BootstrappingPlan::galois_elements` lists the keys of the plan's traces, maps and packed rotation, and `key_widths` the `k` at which a bootstrapping uses each, its widest use, from the index-only replay of the transforms, which shares the generator's geometry. The entry check reads these `k`, `BootstrappingKeyPolicy::keys_layout` shapes keys from them with the digits of fewest rows under the caller's modulus bounds, and `generate_keys` generates them, from the plan or the compiled context.
 
+### Guard budget
+
+The table above sizes EvalMod for guard growth alone. For a [combined arithmetic target](base2k-failure-probability.md#per-bootstrap-arithmetic-target) of `2^-128`, `max_backend_base2k` reserves `2^-130` each for the sparse carry and guard growth.
+It returns zero if the following sufficient conditions fail, even when the preset can run at an explicit radix.
+The release rows with `U32_45` satisfy them. For example, `U8_40` at degree `2^15` lacks the extra margin.
+
+Assume uniform sampling without replacement of at most 1024 secret positions, independent random signs, and independent centered uniform rounding remainders conditional on the secret.
+For a primitive root, each real or imaginary projection of one signed term has moment generating function bounded by `exp(t²/4)`.
+Indeed the second and fourth moments are `1/2` and `3/8`, and higher even moments are at most one, bounded by the corresponding moments of a Gaussian of variance `1/2`.
+Sampling without replacement only decreases the mean product of the positive sign-averaged factors by Maclaurin's inequality.
+Thus the chance of `|s(ζ)| > 512` is at most `4 exp(-128)` per slot, by bounding both components.
+
+A centered uniform rounding error has sub-Gaussian variance proxy `1/12`.
+The squared projections of the roots sum to `N/2` per component, so the proxy for each component of the shaped error is half the squared standard deviation given above.
+At `d - G - log2(N/12)/2 >= 16` and `|s(ζ)| <= 512`, its complex magnitude is at most `15 sqrt(1 + 512²) / 2^16 < 1/8` except with probability at most `4 exp(-225/2)`.
+In the masked squaring model a guard starting at zero then stays within `1/4`, since `2(1/4)² + 1/8 = 1/4`.
+For at most 256 roundings per slot across both components and `N <= 2^16`, the union bound `N (4 exp(-128) + 256 · 4 exp(-225/2))` is below `2^-130`.
+
 ### Functional bootstrapping
 
 `ckks_functional_bootstrap` applies LUTs to a replicated batch of integer messages with a plan set on its layout first, then `with_functional_bootstrap`, which scales `SlotsToCoeffs` by `q/p` for `p` LUT entries and a message ratio `q`, on an input it does not double. The plan takes the complex exponential for general LUTs, unpacked.
@@ -183,4 +201,4 @@ module.ckks_bootstrap(&mut output, &input, &ctx, &keys, &mut scratch)?;
 The CKKS test suite checks every shaped operation against the full layout on the data slots (`test_round_*`, `test_replicated_*`), every unit on a product chain, that operations which would round plainly reject a replicated input, and the bootstrapping on a small ring.
 `test_replicated_parity` checks that the shaped operations give the same digits on every pair of backends, on both rings and at ranks 1 and 2, and the encryption parity suites check shaped encryption under the same draws.
 `conjugate_invariant_ckks_test_suite!` runs the tests that apply to the conjugate-invariant ring, the shaped rounding on the unfolded coefficients, and `test_ckks_bootstrap_replicated_ci`, which composes the ring maps with the bootstrapping.
-The ignored test `test_ckks_bootstrap_replicated_presets_with_client`, registered on the NTT backends, and the benchmark `bench_ckks_bootstrapping_with_client` of `poulpy-bench`, on the backends whose radix model takes the presets' 52 bits, run the rows of `test_suite::presets::replicated_presets`, every preset at `k = 16` and `64` and the logN16 preset with factored and dense maps at `k = 2^8` and `2^10`, and check each named row against the precision it advertises; `small_s2c_preset_meets_precision` runs an insecure replicated preset at `N = 2^11` in a default run.
+The ignored test `test_ckks_bootstrap_replicated_presets_with_client`, registered on the NTT backends, and the benchmark `bench_ckks_bootstrapping_with_client` of `poulpy-bench`, at the backend radix selected for each map, run the rows of `test_suite::presets::replicated_presets`, every preset at `k = 16` and `64` and the logN16 preset with factored and dense maps at `k = 2^8` and `2^10`, and check each named row against the precision it advertises; `small_s2c_preset_meets_precision` runs an insecure replicated preset at `N = 2^11` in a default run.

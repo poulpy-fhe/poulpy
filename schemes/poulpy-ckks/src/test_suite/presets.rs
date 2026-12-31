@@ -82,7 +82,7 @@ use crate::presets::bootstrapping::BootstrappingPreset;
 /// below it as [`preset_with_max_base2k`] adapts them.
 pub fn preset_for_backend<BE: MaxBase2k>(preset: &BootstrappingPreset) -> anyhow::Result<BootstrappingPreset> {
     let max = preset.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS);
-    if max > preset.base2k() {
+    if max == 0 || max > preset.base2k() {
         preset.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS)
     } else {
         preset_with_max_base2k(preset, max)
@@ -868,16 +868,13 @@ where
         "a compact cosine behind the split raise measured {precision} bits"
     );
     BootstrappingPresetRun::<BE>::setup(preset).check(backend);
-    // The radix model does not cover the maps of a replicated layout.
     let layout = ShapingUnit::U16_40.layout(3).unwrap();
     let replicated = insecure_n11_d20_k109_p23_s2c(layout).unwrap();
-    assert_eq!(replicated.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS), 0);
-    let err = replicated.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS).unwrap_err();
-    assert!(
-        err.to_string()
-            .ends_with(": a replicated preset has no backend radix model, take its radix with with_base2k"),
-        "{err}"
-    );
+    let shaped = n14_d20_k109_p22_s2c(ShapingUnit::U32_45.layout(6).unwrap()).unwrap();
+    let max = shaped.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS);
+    assert!(max > 0);
+    assert!(shaped.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS).unwrap().base2k() <= max);
+    assert_eq!(shaped.max_backend_base2k::<BE>(129), 0);
     BootstrappingPresetRun::<BE>::setup(replicated).check(backend);
 }
 

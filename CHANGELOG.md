@@ -68,8 +68,18 @@
 - **Breaking:** In `poulpy-cpu-portable::kernels::ntt4x30::fused`, pass a `Fold` to `FusedKernels::gadget_rank_one` and `check_rank_one`, a slice of `GadgetTerm` and the fold to `FusedKernels::gadget_general` and `check_gadget_general`, and the product limb count and fold to `gadget_product`. Pass the widest single input in limbs to `general_worker_words`. For `gadget_products_tmp_bytes` use that width and the largest total digit count in one pass of up to `MAX_GADGET_TERMS` inputs.
 - `NTT4x30Avx`, `NTT4x30Avx512` and their Rayon variants combine dense products with stride-one keys of at least two limbs per digit. `gglwe_product_fused` folds accumulation and up to four addends into the stores when there is no automorphism. `gglwe_products_sum` stores each output once per pass of up to 32 products and reduces partial sums as needed. Each worker reuses one input buffer across terms. Other layouts use the default composition.
 
+### `poulpy-core`
+
+- `sparse_rounding_failure_bits` bounds a rounding carry across a polynomial under the centered uniform remainder model. `LinearTransformationPlan::accumulation_counts` counts products and passes for a rank-one transform.
+
+### `poulpy-ckks`
+
+- **Behaviour:** `BootstrappingPreset::max_backend_base2k` and `with_backend_base2k` cover replicated layouts, counting placement maps and traces and budgeting for sparse overflow and guard growth. The selector refuses layouts outside the modeled margin.
+
 ### `poulpy-gbfv`
 
+- **Breaking:** `GBFVBootstrappingPreset::validate_arithmetic` checks the calibrated radix and sparse rounding interval for a prepared bootstrap. Backends using `gbfv_backend_test_suite!` must implement `MaxBase2k`. The shared backend suite checks scheduled ring and four- and sixteen-entry field bootstraps at degree 16,384.
+- **Breaking, behaviour:** The two degree-16,384 presets use interpolation radius 16 for lifted field bootstrapping to cover fractional centers. Their calibrated schedules keep the same levels.
 - New crate `poulpy-gbfv` in `schemes/`, for the GBFV scheme. Fallible operations return `anyhow::Result`.
   It depends on `poulpy-core` and `poulpy-hal` only, on no other scheme crate.
   `schemes/poulpy-gbfv/docs/gbfv-contracts.md`, linked from the crate doc and the README, states the rules every family shares: the families and their opt-in macros, the standard ring, the plaintext modulus ciphertexts record, the residue format (every in-tree backend serves a modulus below `2^256`, four 64-bit words) and the encoding hooks. The root README, `docs/README.md`, the getting-started guide and the layering contract list the crate, and the crate README points to the backends guide for the choice of a backend and its thread pool: on `poulpy-cpu-rayon` and the Rayon variants, cap the pool (`RAYON_NUM_THREADS`) at the size the `gbfv_bootstrapping` bench of the backend's crate measures fastest, through its ring and field `gbfv_bootstrap` ids.
@@ -262,9 +272,16 @@
 - The gadget product with its inverse transform and normalization, the prepared plaintext sums and the relinearization normalize every column of a ciphertext in one launch.
 - Over the standard ring, `glwe_automorphism_add` and `glwe_automorphism_add_assign` read the key switch through the automorphism and add the operand in the launch that normalizes the result.
 
+### `poulpy-release-bench`
+
+- Release records and Markdown tables include scheduled GBFV ring and field bootstraps and shaped CKKS bootstraps at degrees 16384 and 32768 on batches of 16, 64 and 256 values.
+- **Behaviour:** CKKS bootstrap setup includes decryption and refuses to time an output below the advertised precision.
+
 ### `poulpy-bench`
 
 - The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
+- **Breaking:** Backends using `GBFVBenchBackend` must implement `MaxBase2k`. Bootstrap benchmarks check the per-bootstrap arithmetic target of `2^-128` on each shaped CKKS layout and prepared GBFV context.
+- `BootstrapPoint` shares GBFV bootstrap setup, reusable buffers and decrypted slot checks between Criterion and release measurements.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
 - The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.

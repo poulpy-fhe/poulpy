@@ -12,7 +12,7 @@ use poulpy_core::{
     security::{SecretDescription, ValidateSecurity},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::Module;
+use poulpy_hal::layouts::{MaxBase2k, Module};
 
 use crate::{
     api::{GBFVBootstrappingOps, GBFVLinearTransformationOps},
@@ -56,6 +56,48 @@ fn small_variants() -> [GBFVBootstrappingVariant; 4] {
         Host::field_variant(LutSymmetry::None, &FIELD_LUT),
         Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT),
     ]
+}
+
+/// The smaller fixtures keep radius 15, sufficient for integer centers only.
+pub fn test_gbfv_bootstrap_arithmetic<BE>(module: &Module<BE>)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + MaxBase2k,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let [preset, other] = SMALL;
+    let field = TestBootstrapping::without_keys(module, preset, Host::field_variant(LutSymmetry::None, &FIELD_LUT));
+    preset.validate_arithmetic(&field.prepared, 128).unwrap();
+    let err = other.validate_arithmetic(&field.prepared, 128).unwrap_err();
+    assert_eq!(err.to_string(), "GBFV arithmetic: context differs from preset");
+    let lifted = TestBootstrapping::without_keys(module, preset, Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT));
+    let err = preset.validate_arithmetic(&lifted.prepared, 128).unwrap_err();
+    assert_eq!(err.to_string(), "GBFV arithmetic: sparse rounding exceeds the failure budget");
+}
+
+/// Validates the arithmetic budget on the scheduled maps and checks every output slot.
+pub fn test_gbfv_bootstrap_arithmetic_n14<BE>(module: &Module<BE>, preset: &GBFVBootstrappingPreset)
+where
+    BE: GBFVEncryptionImpl<ZnxWord = i64> + GBFVBootstrappingImpl + MaxBase2k,
+    Module<BE>: GBFVBootstrappingTestModule<BE>,
+{
+    let lut = [15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+    for variant in [
+        GBFVBootstrappingVariant::Ring { stc_first: false },
+        Host::field_variant(LutSymmetry::None, &FIELD_LUT),
+        Host::lifted_field_variant(LutSymmetry::None, &FIELD_LUT),
+        Host::field_variant(LutSymmetry::None, &lut),
+        Host::lifted_field_variant(LutSymmetry::None, &lut),
+    ] {
+        let mut boot = TestBootstrapping::new(module, preset, variant, 0xBE);
+        boot.schedule(module, Some(boot.levels(preset)));
+        preset.validate_arithmetic(&boot.prepared, 128).unwrap();
+        let err = preset.validate_arithmetic(&boot.prepared, 132).unwrap_err();
+        assert_eq!(err.to_string(), "GBFV arithmetic: sparse rounding exceeds the failure budget");
+        let vector = boot.input(0xB1);
+        let ct = boot.encrypt(module, &vector, 0xB2);
+        let out = boot.bootstrap(module, &ct);
+        assert_eq!(boot.slots(module, &out), boot.expected(&vector));
+    }
 }
 
 /// Ring bootstrapping at the parameters of the bootstrapping preset, see
