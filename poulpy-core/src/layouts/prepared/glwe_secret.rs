@@ -67,6 +67,11 @@ impl<D: Data, B: Backend, Rg: Ring> GLWESecretPrepared<D, B, Rg> {
     pub fn rank(&self) -> Rank {
         Rank(self.data.cols() as u32)
     }
+
+    /// Returns a shared reference to the underlying [`SvpPPol`].
+    pub fn data(&self) -> &SvpPPol<D, B::DftWord, B, Rg> {
+        &self.data
+    }
 }
 
 impl<'a, B: Backend + 'a, Rg: Ring> GLWESecretPreparedBackendRef<'a, B, Rg> {

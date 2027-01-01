@@ -85,6 +85,10 @@ libm = { version = "0.2.16", default-features = false }
 rand = { version = "0.10.3", default-features = false }
 rand_chacha = "0.10.0"
 rand_core = "0.10.1"
+getrandom = "0.4.2"
+# Keep the browser test harness in sync with wasm-bindgen-cli 0.2.129 in CI.
+wasm-bindgen-test = "=0.3.79"
+wasm-bindgen-futures = "0.4"
 rand_distr = "0.6.0"
 # Plonky3, for the oracle's Poseidon2 over Goldilocks.
 p3-field = "0.8.0"
@@ -103,6 +107,7 @@ once_cell = "1.21.4"
 cubecl = { version = "=0.12.0-pre.4", default-features = false, features = ["std", "stdlib"] }
 cubecl-environment = { version = "=0.12.0-pre.4", default-features = false, features = ["std"] }
 pollster = "0.4"
+tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 rayon = "1.12.0"
 bytemuck = { version = "1.25.2", features = ["min_const_generics"] }
 paste = "1.0.15"

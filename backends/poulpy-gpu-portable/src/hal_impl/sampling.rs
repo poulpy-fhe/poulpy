@@ -18,6 +18,11 @@ use poulpy_hal::{
 };
 
 use super::operand::{big_column_mut, column_mut, scalar_column};
+#[cfg(feature = "enable-bin-fhe")]
+use crate::znx::{
+    Columns,
+    sample::{StoredSeeds, add_binomials},
+};
 use crate::{
     NTT4x30Gpu,
     module::handle,
@@ -130,14 +135,31 @@ fn first_limb(place: &Placement, bound: usize) -> usize {
     }
 }
 
+/// The first limb a centered binomial of parameter `eta` reaches, and whether it goes entirely into the last.
+fn binomial_limbs(place: &Placement, eta: usize) -> (usize, bool) {
+    let k = place.size * place.base2k - place.shift;
+    let raw = Noise::CenteredBinomial { eta }.binomial_in_last_limb(place.base2k, k);
+    (if raw { place.size - 1 } else { first_limb(place, eta) }, raw)
+}
+
+/// Adds [`Noise::ENCRYPTION`] at radix `base2k` and precision `k` to every column of `res`, column `c` under seed `c`.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) fn add_encryption_noise<RT: GpuRuntime>(res: &Columns, base2k: usize, k: usize, seeds: &StoredSeeds) {
+    let Noise::CenteredBinomial { eta } = Noise::ENCRYPTION else {
+        unreachable!("encryption noise is a centered binomial")
+    };
+    let place = noise_placement(base2k, k);
+    assert!(place.size <= res.first.size, "noise precision exceeds destination allocation");
+    let (first, raw) = binomial_limbs(&place, eta);
+    add_binomials::<RT>(res, &place, first, raw, eta, seeds);
+}
+
 /// Adds a draw of `noise` to `res`, an `i64` or `i128` column.
 fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &PrivateSeed) {
     match noise {
         Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, seed.as_bytes()),
         Noise::CenteredBinomial { eta } => {
-            let k = place.size * place.base2k - place.shift;
-            let raw = noise.binomial_in_last_limb(place.base2k, k);
-            let first = if raw { place.size - 1 } else { first_limb(place, eta) };
+            let (first, raw) = binomial_limbs(place, eta);
             add_binomial::<RT>(res, place, first, raw, eta, seed.as_bytes());
         }
         Noise::Gaussian { sigma } => match &*gaussian_plan(module, sigma) {

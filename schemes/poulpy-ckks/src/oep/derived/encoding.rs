@@ -62,6 +62,11 @@ pub fn validate_slots<BE: Backend, Rg: Ring>(module: &Module<BE>, pt: &impl GLWE
     validate_slot_encoding::<Rg>("ckks_encode_slots_into", module.max_n(), pt, len)
 }
 
+/// Checks a slot decoder source and returns its coefficient count.
+pub fn validate_decode_slots<BE: Backend, Rg: Ring>(module: &Module<BE>, pt: &impl GLWEInfos, len: usize) -> Result<usize> {
+    validate_slot_encoding::<Rg>("ckks_decode_slots_into", module.max_n(), pt, len)
+}
+
 /// The independent coefficients in a slot transform that exactly fills `pt`.
 pub(crate) fn validate_slot_encoding<Rg: Ring>(op: &'static str, max_n: usize, pt: &impl GLWEInfos, len: usize) -> Result<usize> {
     validate_transform(op, 2 * slots_of_degree::<Rg>(max_n), len)?;
@@ -117,7 +122,7 @@ where
     P: CKKSPlaintextToBackendRef<BE, Rg> + IntPolyInfos,
     C: CKKSEncodingBufferToBackendMut<BE, F>,
 {
-    let count = validate_slot_encoding::<Rg>("ckks_decode_slots_into", module.max_n(), pt, slots.len())?;
+    let count = validate_decode_slots::<BE, Rg>(module, pt, slots.len())?;
     BE::ckks_decode_coeffs_into(module, pt, &mut encoding_buffer_prefix(&mut slots.to_backend_mut(), count))
 }
 

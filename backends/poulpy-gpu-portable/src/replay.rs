@@ -103,6 +103,7 @@ impl<'a, RT: GpuRuntime> Replay<'a, RT> {
     /// the test that the closure honours the contract. It needs no graph, so
     /// it works on every runtime.
     pub fn check(&mut self) {
+        let _parking = crate::runtime::parked::start();
         let tracer = Tracer::start(false);
         (self.body)();
         let (trace, _) = tracer.finish();

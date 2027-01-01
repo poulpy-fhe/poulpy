@@ -95,6 +95,11 @@ impl Binding {
 /// same pointer. Views of one allocation that are disjoint, or bound with
 /// different word types (temporaries carved from one scratch arena), stay
 /// separate arguments.
+///
+/// WebGPU refuses a launch that binds one allocation twice when it writes one
+/// of the bindings. With `merge`, disjoint views of one word type are one
+/// buffer too, and the first argument, which every kernel writes, must share its
+/// allocation with no view of another word type.
 pub(crate) struct BufferArgs<const N: usize> {
     /// Per argument: the rank, among the buffers bound, of the one it aliases, if any.
     alias: [Option<usize>; N],
@@ -103,14 +108,22 @@ pub(crate) struct BufferArgs<const N: usize> {
 
 impl<const N: usize> BufferArgs<N> {
     /// `bindings` pairs each view with the word type it is bound as.
-    pub(crate) fn new(bindings: [(&Binding, std::any::TypeId); N]) -> Self {
+    #[track_caller]
+    pub(crate) fn new(merge: bool, bindings: [(&Binding, std::any::TypeId); N]) -> Self {
+        assert!(
+            !merge
+                || bindings
+                    .iter()
+                    .all(|(b, word)| b.id != bindings[0].0.id || *word == bindings[0].1),
+            "the launch writes an allocation it also reads as another word type"
+        );
         let mut alias = [None; N];
         for later in 1..N {
             let (b, b_word) = bindings[later];
             alias[later] = (0..later).find_map(|earlier| {
                 let (a, a_word) = bindings[earlier];
                 // Aliasing is transitive through the argument an earlier one already aliases.
-                (a.overlaps(b) && a_word == b_word).then(|| alias[earlier].unwrap_or(earlier))
+                ((a.overlaps(b) || merge && a.id == b.id) && a_word == b_word).then(|| alias[earlier].unwrap_or(earlier))
             });
         }
         // CubeCL names the aliased buffer by its rank among the buffers
@@ -257,6 +270,8 @@ labels! {
     BigCombine => "big.combine",
     ZnxPermute => "znx.permute",
     ZnxMove => "znx.move",
+    #[cfg(feature = "enable-bin-fhe")]
+    GgswStore => "ggsw.store",
     BigPermute => "big.permute",
     ZnxRingMap => "znx.ci_map",
     BigScalarProduct => "big.scalar_product",
@@ -264,10 +279,14 @@ labels! {
     BigInnerSum => "big.inner_sum",
     SampleUniform => "sample.uniform",
     SampleBinomial => "sample.binomial",
+    #[cfg(feature = "enable-bin-fhe")]
+    SampleBinomials => "sample.binomials",
     SampleTable => "sample.table",
     SampleRejection => "sample.rejection",
     SampleSecret => "sample.secret",
     SampleMask => "sample.mask",
+    #[cfg(feature = "enable-bin-fhe")]
+    SampleMasks => "sample.masks",
 }
 
 impl Label {
@@ -375,9 +394,6 @@ pub fn launch_breakdown() -> Vec<KernelCounters> {
 /// between the two is charged to its kernel.
 #[cfg(test)]
 pub(crate) mod profile {
-    // Read by the full-size test of the CKKS layer.
-    #![cfg_attr(not(feature = "enable-ckks"), allow(dead_code))]
-
     use std::{
         sync::atomic::{AtomicBool, AtomicU64, Ordering},
         time::Instant,
@@ -394,6 +410,7 @@ pub(crate) mod profile {
     }
 
     /// Turns profiling on or off and clears the times.
+    #[cfg(all(feature = "enable-ckks", not(target_family = "wasm")))]
     pub(crate) fn set(on: bool) {
         ON.store(on, Ordering::Relaxed);
         for nanos in &NANOS {
@@ -416,6 +433,7 @@ pub(crate) mod profile {
     }
 
     /// Seconds charged to each kernel launched since profiling was turned on.
+    #[cfg(all(feature = "enable-ckks", not(target_family = "wasm")))]
     pub(crate) fn seconds() -> Vec<(&'static str, f64)> {
         LABELS
             .iter()
@@ -657,8 +675,9 @@ macro_rules! launch {
         let _access = $crate::runtime::access::shared();
         #[cfg(test)]
         let profiled = $crate::runtime::profile::start::<$rt>();
+        let merge = !<$rt as $crate::runtime::RuntimeDevice>::native_words();
         #[allow(unused_mut)]
-        let mut buffers = $crate::runtime::BufferArgs::new([$((&$binding, std::any::TypeId::of::<$word>())),*]);
+        let mut buffers = $crate::runtime::BufferArgs::new(merge, [$((&$binding, std::any::TypeId::of::<$word>())),*]);
         #[cfg(test)]
         $crate::runtime::bound($label, buffers.bound());
         // SAFETY: each launcher checks, before it launches, that the indices
@@ -684,9 +703,61 @@ macro_rules! launch {
 }
 pub(crate) use launch;
 
+/// [`launch!`] of a kernel generic over the [`Word`](crate::runtime::Word) `$word` names in the
+/// launch: `u64` on a device with 64-bit integers, `Pair` otherwise.
+macro_rules! launch_words {
+    ($rt:ty, $word:ident, $($launch:tt)*) => {
+        if <$rt as $crate::runtime::RuntimeDevice>::native_words() {
+            type $word = u64;
+            $crate::runtime::launch!($rt, $($launch)*)
+        } else {
+            type $word = $crate::runtime::Pair;
+            $crate::runtime::launch!($rt, $($launch)*)
+        }
+    };
+}
+pub(crate) use launch_words;
+
+/// [`launch_words!`] of a kernel on floats of `$format`, whose buffers hold `$cell`: `u32` for the encodings of 32
+/// bits, `$word` for the wider ones. A kernel that only moves floats leaves `$word` out.
+#[cfg(feature = "enable-ckks")]
+macro_rules! launch_floats {
+    ($rt:ty, $format:expr, $cell:ident, $word:ident, $($launch:tt)*) => {
+        match ($format.bytes() == 4, <$rt as $crate::runtime::RuntimeDevice>::native_words()) {
+            (true, true) => {
+                type $cell = u32;
+                #[allow(dead_code)]
+                type $word = u64;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+            (true, false) => {
+                type $cell = u32;
+                #[allow(dead_code)]
+                type $word = $crate::runtime::Pair;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+            (false, true) => {
+                type $cell = u64;
+                #[allow(dead_code)]
+                type $word = u64;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+            (false, false) => {
+                type $cell = $crate::runtime::Pair;
+                #[allow(dead_code)]
+                type $word = $crate::runtime::Pair;
+                $crate::runtime::launch!($rt, $($launch)*)
+            }
+        }
+    };
+}
+#[cfg(feature = "enable-ckks")]
+pub(crate) use launch_floats;
+
 // The test needs a device handle to build bindings from.
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",
@@ -702,7 +773,7 @@ mod tests {
     use crate::runtime::RuntimeDevice;
 
     /// The aliases `BufferArgs` declares for views `(allocation, offset, len)` bound as `u32`.
-    fn aliases<const N: usize>(views: [(u64, usize, usize); N], handle: &Handle) -> [Option<usize>; N] {
+    fn aliases<const N: usize>(merge: bool, views: [(u64, usize, usize); N], handle: &Handle) -> [Option<usize>; N] {
         let bindings = views.map(|(id, offset, len)| Binding {
             id,
             handle: handle.clone(),
@@ -711,19 +782,31 @@ mod tests {
             len,
             owned: Arc::new(AtomicBool::new(true)),
         });
-        BufferArgs::new(std::array::from_fn(|i| (&bindings[i], TypeId::of::<u32>()))).alias
+        BufferArgs::new(merge, std::array::from_fn(|i| (&bindings[i], TypeId::of::<u32>()))).alias
     }
 
     #[test]
     fn overlapping_views_alias_the_first_by_its_rank_among_bound_buffers() {
         let handle = crate::tests::Runtime::client().empty(1024);
         // Distinct allocations and disjoint views of one allocation stay separate.
-        assert_eq!(aliases([(0, 0, 64), (1, 0, 64), (0, 64, 64)], &handle), [None, None, None]);
+        assert_eq!(
+            aliases(false, [(0, 0, 64), (1, 0, 64), (0, 64, 64)], &handle),
+            [None, None, None]
+        );
+        // Disjoint views of one allocation are one buffer where it may be bound once.
+        assert_eq!(
+            aliases(true, [(0, 0, 64), (1, 0, 64), (0, 64, 64)], &handle),
+            [None, None, Some(0)]
+        );
         // An operation in place.
-        assert_eq!(aliases([(0, 0, 64), (0, 0, 64), (1, 0, 64)], &handle), [None, Some(0), None]);
+        assert_eq!(
+            aliases(false, [(0, 0, 64), (0, 0, 64), (1, 0, 64)], &handle),
+            [None, Some(0), None]
+        );
         // Aliases are not bound: the fifth argument is the third buffer, of rank 2.
         assert_eq!(
             aliases(
+                false,
                 [(0, 0, 64), (1, 0, 64), (1, 0, 64), (1, 32, 64), (2, 0, 64), (2, 0, 64)],
                 &handle
             ),

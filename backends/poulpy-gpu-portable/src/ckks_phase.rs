@@ -25,9 +25,9 @@ use crate::{
     ckks_decode::{Twiddles, format_of, forward_stages, integer_of, slot_position},
     ckks_encode::{Quantization, inverse_stages},
     ckks_impl::{device_quantization, quantize_device},
-    float::{Format, Soft, add, choose, decode, load, mul, negate_if, normalize_round, pack, store, word_shift, zero},
+    float::{FloatCell, Format, Soft, add, choose, decode, literal, load, mul, negate_if, normalize_round, pack, store, zero},
     hal_impl::{assert_holds, column_ref},
-    runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch, read_at, write_at},
+    runtime::{Binding, GpuBuf, GpuRuntime, Label, Word, access, launch_words, read_at, write_at},
     znx::Column,
 };
 
@@ -38,65 +38,81 @@ const SHIP_BATCH: usize = 32;
 
 /// The `f64` of encoding `bits`.
 #[cube]
-fn constant(#[comptime] bits: u64) -> Soft {
-    Soft {
+fn constant<W: Word>(#[comptime] bits: u64) -> Soft<W> {
+    Soft::<W> {
         sign: comptime!((bits >> 63) as u32).runtime(),
         exp: comptime!((bits >> 52 & 0x7FF) as i32 - 1023).runtime(),
-        mant: comptime!(1 << 63 | bits << 11).runtime(),
-        low: 0u64,
+        mant: literal::<W>(comptime!(1 << 63 | bits << 11)),
+        low: W::of(0u32),
     }
 }
 
 #[cube]
-fn sub(x: &Soft, y: &Soft) -> Soft {
+fn sub<W: Word>(x: &Soft<W>, y: &Soft<W>) -> Soft<W> {
     add(x, &negate_if(y, 1u32), F64)
 }
 
 #[cube]
-fn times(x: &Soft, y: &Soft) -> Soft {
+fn times<W: Word>(x: &Soft<W>, y: &Soft<W>) -> Soft<W> {
     mul(x, y, F64)
 }
 
 /// `x + y * z`, rounded twice.
 #[cube]
-fn add_times(x: &Soft, y: &Soft, z: &Soft) -> Soft {
+fn add_times<W: Word>(x: &Soft<W>, y: &Soft<W>, z: &Soft<W>) -> Soft<W> {
     add(x, &times(y, z), F64)
 }
 
 /// `k_sin` of libm: the sine of `x + tail`, `reduced` telling that the tail counts.
 #[cube]
-fn kernel_sin(x: &Soft, tail: &Soft, reduced: bool) -> Soft {
-    let s1 = constant(0xBFC5_5555_5555_5549u64);
+fn kernel_sin<W: Word>(x: &Soft<W>, tail: &Soft<W>, reduced: bool) -> Soft<W> {
+    let s1 = constant::<W>(0xBFC5_5555_5555_5549u64);
     let z = times(x, x);
     let w = times(&z, &z);
-    let inner = add_times(&constant(0xBF2A_01A0_19C1_61D5u64), &z, &constant(0x3EC7_1DE3_57B1_FE7Du64));
-    let outer = add_times(&constant(0xBE5A_E5E6_8A2B_9CEBu64), &z, &constant(0x3DE5_D93A_5ACF_D57Cu64));
+    let inner = add_times(
+        &constant::<W>(0xBF2A_01A0_19C1_61D5u64),
+        &z,
+        &constant::<W>(0x3EC7_1DE3_57B1_FE7Du64),
+    );
+    let outer = add_times(
+        &constant::<W>(0xBE5A_E5E6_8A2B_9CEBu64),
+        &z,
+        &constant::<W>(0x3DE5_D93A_5ACF_D57Cu64),
+    );
     let r = add_times(
-        &add_times(&constant(0x3F81_1111_1110_F8A6u64), &z, &inner),
+        &add_times(&constant::<W>(0x3F81_1111_1110_F8A6u64), &z, &inner),
         &times(&z, &w),
         &outer,
     );
     let v = times(&z, x);
     let whole = add_times(x, &v, &add_times(&s1, &z, &r));
-    let bent = sub(&times(&constant(0x3FE0_0000_0000_0000u64), tail), &times(&v, &r));
+    let bent = sub(&times(&constant::<W>(0x3FE0_0000_0000_0000u64), tail), &times(&v, &r));
     let split = sub(x, &sub(&sub(&times(&z, &bent), tail), &times(&v, &s1)));
     choose(reduced, &split, &whole)
 }
 
 /// `k_cos` of libm: the cosine of `x + tail`.
 #[cube]
-fn kernel_cos(x: &Soft, tail: &Soft) -> Soft {
-    let one = constant(0x3FF0_0000_0000_0000u64);
+fn kernel_cos<W: Word>(x: &Soft<W>, tail: &Soft<W>) -> Soft<W> {
+    let one = constant::<W>(0x3FF0_0000_0000_0000u64);
     let z = times(x, x);
     let w = times(&z, &z);
-    let inner = add_times(&constant(0xBF56_C16C_16C1_5177u64), &z, &constant(0x3EFA_01A0_19CB_1590u64));
-    let outer = add_times(&constant(0x3E21_EE9E_BDB4_B1C4u64), &z, &constant(0xBDA8_FAE9_BE88_38D4u64));
-    let r = add_times(
-        &times(&z, &add_times(&constant(0x3FA5_5555_5555_554Cu64), &z, &inner)),
-        &times(&w, &w),
-        &add_times(&constant(0xBE92_7E4F_809C_52ADu64), &z, &outer),
+    let inner = add_times(
+        &constant::<W>(0xBF56_C16C_16C1_5177u64),
+        &z,
+        &constant::<W>(0x3EFA_01A0_19CB_1590u64),
     );
-    let half = times(&constant(0x3FE0_0000_0000_0000u64), &z);
+    let outer = add_times(
+        &constant::<W>(0x3E21_EE9E_BDB4_B1C4u64),
+        &z,
+        &constant::<W>(0xBDA8_FAE9_BE88_38D4u64),
+    );
+    let r = add_times(
+        &times(&z, &add_times(&constant::<W>(0x3FA5_5555_5555_554Cu64), &z, &inner)),
+        &times(&w, &w),
+        &add_times(&constant::<W>(0xBE92_7E4F_809C_52ADu64), &z, &outer),
+    );
+    let half = times(&constant::<W>(0x3FE0_0000_0000_0000u64), &z);
     let top = sub(&one, &half);
     let rest = sub(&times(&z, &r), &times(x, tail));
     add(&top, &add(&sub(&sub(&one, &top), &half), &rest, F64), F64)
@@ -107,46 +123,49 @@ fn kernel_cos(x: &Soft, tail: &Soft) -> Soft {
 /// `rem_pio2` subtracts the nearest multiple `n * pi / 2` of the magnitude, in one step or, next to a multiple, in up
 /// to three. Below `9 * pi / 4` it takes `n` from the high word.
 #[cube]
-fn cos_sin(x: &Soft) -> (Soft, Soft) {
-    let magnitude = Soft {
+fn cos_sin<W: Word>(x: &Soft<W>) -> (Soft<W>, Soft<W>) {
+    let magnitude = Soft::<W> {
         sign: 0u32,
         exp: x.exp,
         mant: x.mant,
-        low: 0u64,
+        low: W::of(0u32),
     };
-    let high = u32::cast_from(pack(&magnitude, F64) >> 32u64);
-    let to_int = constant(0x4338_0000_0000_0000u64);
-    let nearest = sub(&add_times(&to_int, &magnitude, &constant(0x3FE4_5F30_6DC9_C883u64)), &to_int);
+    let high = W::high(pack(&magnitude, F64));
+    let to_int = constant::<W>(0x4338_0000_0000_0000u64);
+    let nearest = sub(
+        &add_times(&to_int, &magnitude, &constant::<W>(0x3FE4_5F30_6DC9_C883u64)),
+        &to_int,
+    );
     let small = high <= 0x401C_463Bu32;
     let mut n = u32::cast_from(high > 0x3FE9_21FBu32)
         + u32::cast_from(high > 0x4002_D97Cu32)
         + u32::cast_from(high > 0x400F_6A7Au32)
         + u32::cast_from(high > 0x4015_FDBCu32);
     if !small {
-        n = u32::cast_from(nearest.mant >> word_shift(63i32 - nearest.exp));
+        n = W::low(W::right(nearest.mant, u32::cast_from(63i32 - nearest.exp) & 63u32));
     }
-    let multiple = normalize_round(0u32, 0u32, 63i32, u64::cast_from(n), 0u64, F64);
+    let multiple = normalize_round::<W>(0u32, 0u32, 63i32, W::of(n), W::of(0u32), F64);
 
-    let r1 = sub(&magnitude, &times(&multiple, &constant(0x3FF9_21FB_5440_0000u64)));
-    let w1 = times(&multiple, &constant(0x3DD0_B461_1A62_6331u64));
+    let r1 = sub(&magnitude, &times(&multiple, &constant::<W>(0x3FF9_21FB_5440_0000u64)));
+    let w1 = times(&multiple, &constant::<W>(0x3DD0_B461_1A62_6331u64));
     let y1 = sub(&r1, &w1);
     let close = !small
         || (high <= 0x400F_6A7Au32 && (high & 0xF_FFFFu32) == 0x9_21FBu32)
         || high == 0x4012_D97Cu32
         || high == 0x4019_21FBu32;
     let second = close && magnitude.exp - y1.exp > 16i32;
-    let shift2 = times(&multiple, &constant(0x3DD0_B461_1A60_0000u64));
+    let shift2 = times(&multiple, &constant::<W>(0x3DD0_B461_1A60_0000u64));
     let r2 = sub(&r1, &shift2);
     let w2 = sub(
-        &times(&multiple, &constant(0x3BA3_198A_2E03_7073u64)),
+        &times(&multiple, &constant::<W>(0x3BA3_198A_2E03_7073u64)),
         &sub(&sub(&r1, &r2), &shift2),
     );
     let y2 = sub(&r2, &w2);
     let third = second && magnitude.exp - y2.exp > 49i32;
-    let shift3 = times(&multiple, &constant(0x3BA3_198A_2E00_0000u64));
+    let shift3 = times(&multiple, &constant::<W>(0x3BA3_198A_2E00_0000u64));
     let r3 = sub(&r2, &shift3);
     let w3 = sub(
-        &times(&multiple, &constant(0x397B_839A_2520_49C1u64)),
+        &times(&multiple, &constant::<W>(0x397B_839A_2520_49C1u64)),
         &sub(&sub(&r2, &r3), &shift3),
     );
     let r = choose(third, &r3, &choose(second, &r2, &r1));
@@ -166,23 +185,17 @@ fn cos_sin(x: &Soft) -> (Soft, Soft) {
 
 /// The cosine and sine for f64, or the exact Quad integer in the real component for the portable phase pass.
 #[cube]
-fn phase_or_residue(residue: u64, log_q: u32, #[comptime] format: Format) -> (Soft, Soft) {
-    let sign = 0u64 - (residue >> 63u64);
-    let value = normalize_round(
-        u32::cast_from(residue >> 63u64),
-        0u32,
-        63i32,
-        (residue ^ sign) - sign,
-        0u64,
-        format,
-    );
+fn phase_or_residue<W: Word>(residue: W, log_q: u32, #[comptime] format: Format) -> (Soft<W>, Soft<W>) {
+    let negative = W::high(residue) >> 31u32;
+    let sign = W::of(0u32) - W::of(negative);
+    let value = normalize_round::<W>(negative, 0u32, 63i32, (residue ^ sign) - sign, W::of(0u32), format);
     if comptime!(format.wide()) {
-        (value, zero())
+        (value, zero::<W>())
     } else {
-        let turns = mul(&constant(0x4019_21FB_5444_2D18u64), &value, format);
-        let angle = Soft {
+        let turns = mul(&constant::<W>(0x4019_21FB_5444_2D18u64), &value, format);
+        let angle = Soft::<W> {
             sign: turns.sign,
-            exp: select(turns.mant == 0u64, turns.exp, turns.exp - i32::cast_from(log_q)),
+            exp: select(turns.mant == W::of(0u32), turns.exp, turns.exp - i32::cast_from(log_q)),
             mant: turns.mant,
             low: turns.low,
         };
@@ -217,9 +230,9 @@ fn finish_phases_host<RT: GpuRuntime, F: CKKSEncodingScalar>(
 /// slots holds its real parts, then its imaginary parts.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn paco_raw_kernel(
-    dst: &mut [u64],
-    src: &[u64],
+fn paco_raw_kernel<W: Word + FloatCell>(
+    dst: &mut [W],
+    src: &[W],
     n: u32,
     h: u32,
     c: u32,
@@ -249,17 +262,17 @@ fn paco_raw_kernel(
             let index = select(wraps, n - class, shifted - select(wraps, 0u32, class));
             let mut residue = integer_of(src, mask_base + index, stride, size, base2k, surplus).0;
             if wraps {
-                residue = 0u64 - residue;
+                residue = W::of(0u32) - residue;
             }
             if class == 0u32 {
                 residue += integer_of(src, body_base + index, stride, size, base2k, surplus).0;
             }
-            let (cos, sin) = phase_or_residue(residue, log_q, format);
+            let (cos, sin) = phase_or_residue::<W>(residue, log_q, format);
             store(dst, dst_base, at, &cos, format);
             store(dst, dst_base, at + width, &sin, format);
         } else {
-            store(dst, dst_base, at, &zero(), format);
-            store(dst, dst_base, at + width, &zero(), format);
+            store(dst, dst_base, at, &zero::<W>(), format);
+            store(dst, dst_base, at + width, &zero::<W>(), format);
         }
     }
 }
@@ -267,9 +280,9 @@ fn paco_raw_kernel(
 /// The transformed blocks of [`paco_raw_kernel`] in the slot order of the plan, at the places the inverse transform
 /// of the four vectors reads them.
 #[cube(launch_unchecked)]
-fn paco_pack_kernel(
-    dst: &mut [u64],
-    src: &[u64],
+fn paco_pack_kernel<W: Word>(
+    dst: &mut [W],
+    src: &[W],
     log_m: u32,
     log_width: u32,
     log_low: u32,
@@ -301,9 +314,9 @@ fn paco_pack_kernel(
 /// The cosine and the sine of the phase of every coefficient, of the body then of the mask.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn ship_phases_kernel(
-    dst: &mut [u64],
-    src: &[u64],
+fn ship_phases_kernel<W: Word + FloatCell>(
+    dst: &mut [W],
+    src: &[W],
     n: u32,
     phases_base: u32,
     body_base: u32,
@@ -316,7 +329,7 @@ fn ship_phases_kernel(
     if unit < 2u32 * n {
         let at = select(unit < n, body_base + unit, mask_base + unit - n);
         let residue = integer_of(src, at, stride, 1u32, base2k, 0u32).0;
-        let (cos, sin) = phase_or_residue(residue & ((1u64 << u64::cast_from(base2k)) - 1u64), base2k, format);
+        let (cos, sin) = phase_or_residue::<W>(residue & (W::left(W::of(1u32), base2k) - W::of(1u32)), base2k, format);
         store(dst, phases_base, 2u32 * unit, &cos, format);
         store(dst, phases_base, 2u32 * unit + 1u32, &sin, format);
     }
@@ -326,15 +339,18 @@ fn ship_phases_kernel(
 /// transform reads them.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn ship_body_kernel(
-    dst: &mut [u64],
-    phases: &[u64],
+fn ship_body_kernel<W: Word + FloatCell>(
+    dst: &mut [W],
+    phases: &[W],
     log_m: u32,
     vectors: u32,
     slots_base: u32,
     phases_base: u32,
-    gamma_low: u64,
-    gamma_high: u64,
+    // The words of `gamma`, low first.
+    gamma0: u32,
+    gamma1: u32,
+    gamma2: u32,
+    gamma3: u32,
     generator: u32,
     #[comptime] format: Format,
 ) {
@@ -343,9 +359,9 @@ fn ship_body_kernel(
     if unit < vectors * m {
         let i = unit & (m - 1u32);
         let to = 2u32 * (unit - i) + slot_position(i, log_m, generator);
-        let gamma = decode(gamma_low, gamma_high, format);
-        let cos = load(phases, phases_base, 2u32 * unit, format);
-        let sin = load(phases, phases_base, 2u32 * unit + 1u32, format);
+        let gamma = decode::<W>(W::join(gamma0, gamma1), W::join(gamma2, gamma3), format);
+        let cos = load::<W, W>(phases, phases_base, 2u32 * unit, format);
+        let sin = load::<W, W>(phases, phases_base, 2u32 * unit + 1u32, format);
         store(dst, slots_base, to, &mul(&gamma, &sin, format), format);
         store(dst, slots_base, to + m, &mul(&negate_if(&gamma, 1u32), &cos, format), format);
     }
@@ -355,9 +371,9 @@ fn ship_body_kernel(
 /// is the half `half` of the mask phases, rotated by `rotation + c`.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn ship_mask_kernel(
-    dst: &mut [u64],
-    phases: &[u64],
+fn ship_mask_kernel<W: Word>(
+    dst: &mut [W],
+    phases: &[W],
     log_m: u32,
     vectors: u32,
     slots_base: u32,
@@ -377,7 +393,7 @@ fn ship_mask_kernel(
         let to = 2u32 * (unit - i) + slot_position(i, log_m, generator);
         #[unroll]
         for word in 0..words {
-            let sign = u64::cast_from(vector & u32::cast_from(word + 1u32 == words)) << 63u64;
+            let sign = W::join(0u32, (vector & u32::cast_from(word + 1u32 == words)) << 31u32);
             dst[(slots_base + words * to + word) as usize] = phases[(phases_base + words * from + word) as usize];
             dst[(slots_base + words * (to + m) + word) as usize] =
                 phases[(phases_base + words * (from + 1u32) + word) as usize] ^ sign;
@@ -485,9 +501,9 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
     let packed = data.binding().expect("PaCo slot storage");
     assert_holds::<u64>(&blocks, bytes / size_of::<u64>());
     assert_holds::<u64>(&packed, bytes / size_of::<u64>());
-    launch!(
-        RT, Label::CkksPhases, bytes + n * size * 8, paco_raw_kernel, (2 * n, RT::GROUP, RT::GROUP);
-        [blocks => u64, body.binding => u64];
+    launch_words!(
+        RT, W, Label::CkksPhases, bytes + n * size * 8, paco_raw_kernel::<W>, (2 * n, RT::GROUP, RT::GROUP);
+        [blocks => W, body.binding => W];
         [
             n as u32, h as u32, c as u32, k as u32, log_q as u32, blocks.base::<u64>(), body.base, mask.base, body.stride, size as u32,
             radix as u32, (size * radix - log_q) as u32
@@ -501,9 +517,9 @@ fn encode_paco<RT: GpuRuntime, F: CKKSPaCoScalar>(
     with_twiddles::<RT, F>(module, |twiddles| {
         forward_stages::<RT, F>(twiddles, &blocks, &blocks, log_width, n / c, false, format)
     })?;
-    launch!(
-        RT, Label::CkksPhaseSlots, 2 * bytes, paco_pack_kernel, (2 * n, RT::GROUP, RT::GROUP);
-        [packed => u64, blocks => u64];
+    launch_words!(
+        RT, W, Label::CkksPhaseSlots, 2 * bytes, paco_pack_kernel::<W>, (2 * n, RT::GROUP, RT::GROUP);
+        [packed => W, blocks => W];
         [log_m, log_width, log_low as u32, packed.base::<u64>(), blocks.base::<u64>(), GALOIS_GENERATOR_ROTATION as u32];
         [format.words() as u32]
     );
@@ -576,7 +592,8 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
     let scale = plan.log_delta_work();
     let gamma = plan.body_factor::<F>()?;
     let bound = gamma.to_f64().unwrap_or(f64::INFINITY);
-    let gamma: &[u64] = bytemuck::cast_slice(std::slice::from_ref(&gamma));
+    let gamma: &[u32] = bytemuck::cast_slice(std::slice::from_ref(&gamma));
+    let last = gamma.len() - 2;
     let alloc = |k: usize, bound: f64| -> CKKSResult<_> {
         let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(m, base2k, k.into());
         pt.set_meta_checked(GLWEPlaintextMeta {
@@ -631,9 +648,9 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
     else {
         return Ok(None);
     };
-    launch!(
-        RT, Label::CkksPhases, 2 * n * (8 + 2 * format.bytes()), ship_phases_kernel, (2 * n, RT::GROUP, RT::GROUP);
-        [phases => u64, body.binding => u64];
+    launch_words!(
+        RT, W, Label::CkksPhases, 2 * n * (8 + 2 * format.bytes()), ship_phases_kernel::<W>, (2 * n, RT::GROUP, RT::GROUP);
+        [phases => W, body.binding => W];
         [n as u32, phases.base::<u64>(), body.base, mask.base, body.stride, radix as u32];
         [format]
     );
@@ -641,10 +658,10 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
         // SHIP stores one adjacent cosine and sine per body or mask coefficient.
         finish_phases_host::<RT, F>(&phases, 4 * n, 1, 1, radix);
     }
-    launch!(
-        RT, Label::CkksPhaseSlots, 2 * halves * n * format.bytes(), ship_body_kernel, (halves * m, RT::GROUP, RT::GROUP);
-        [slots => u64, phases => u64];
-        [log_m, halves as u32, slots.base::<u64>(), phases.base::<u64>(), gamma[0], gamma[format.words() - 1], generator];
+    launch_words!(
+        RT, W, Label::CkksPhaseSlots, 2 * halves * n * format.bytes(), ship_body_kernel::<W>, (halves * m, RT::GROUP, RT::GROUP);
+        [slots => W, phases => W];
+        [log_m, halves as u32, slots.base::<u64>(), phases.base::<u64>(), gamma[0], gamma[1], gamma[last], gamma[last + 1], generator];
         [format]
     );
     let mut body = encode(targets)?.into_iter();
@@ -661,9 +678,9 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
             else {
                 return Ok(None);
             };
-            launch!(
-                RT, Label::CkksPhaseSlots, 2 * count * n * format.bytes(), ship_mask_kernel, (count * m, RT::GROUP, RT::GROUP);
-                [slots => u64, phases => u64];
+            launch_words!(
+                RT, W, Label::CkksPhaseSlots, 2 * count * n * format.bytes(), ship_mask_kernel::<W>, (count * m, RT::GROUP, RT::GROUP);
+                [slots => W, phases => W];
                 [log_m, count as u32, slots.base::<u64>(), phases.base::<u64>(), first as u32, plan.mask_rotation(slot) as u32, generator];
                 [format.words() as u32]
             );
@@ -676,6 +693,7 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
 
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",
@@ -686,14 +704,17 @@ fn encode_ship<RT: GpuRuntime, F: CKKSShipScalar>(
 ))]
 mod tests {
     use super::*;
-    use crate::{runtime::RuntimeDevice, tests::Runtime};
+    use crate::{
+        runtime::{Pair, RuntimeDevice, launch},
+        tests::Runtime,
+    };
     use poulpy_ckks::numerics::CKKSFloat;
 
     #[cube(launch_unchecked)]
-    fn cos_sin_kernel(out: &mut [u64], input: &[u64], count: u32, #[comptime] format: Format) {
+    fn cos_sin_kernel<W: Word + FloatCell>(out: &mut [W], input: &[W], count: u32, #[comptime] format: Format) {
         let i = ABSOLUTE_POS as u32;
         if i < count {
-            let x = load(input, 0u32, i, format);
+            let x = load::<W, W>(input, 0u32, i, format);
             let (cos, sin) = cos_sin(&x);
             store(out, 0u32, 2u32 * i, &cos, format);
             store(out, 0u32, 2u32 * i + 1u32, &sin, format);
@@ -742,14 +763,21 @@ mod tests {
     }
 
     fn matches_the_host<F: CKKSFloat + CKKSEncodingScalar>(angles: &[F]) {
+        matches_on::<F, Pair>(angles);
+        if Runtime::native_words() {
+            matches_on::<F, u64>(angles);
+        }
+    }
+
+    fn matches_on<F: CKKSFloat + CKKSEncodingScalar, W: Word + FloatCell>(angles: &[F]) {
         let format = format_of::<F>().unwrap();
         let input = GpuBuf::<Runtime>::from_host(bytemuck::cast_slice(angles));
         let bytes = 2 * format.bytes() * angles.len();
         let out = GpuBuf::<Runtime>::uninit(bytes);
         let (input, output) = (input.view().binding().unwrap(), out.view().binding().unwrap());
         launch!(
-            Runtime, Label::CkksPhases, bytes, cos_sin_kernel, (angles.len(), Runtime::GROUP, Runtime::GROUP);
-            [output => u64, input => u64];
+            Runtime, Label::CkksPhases, bytes, cos_sin_kernel::<W>, (angles.len(), Runtime::GROUP, Runtime::GROUP);
+            [output => W, input => W];
             [angles.len() as u32];
             [format]
         );

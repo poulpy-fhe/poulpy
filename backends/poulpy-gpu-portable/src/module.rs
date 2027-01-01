@@ -13,7 +13,7 @@ use poulpy_hal::{
 use crate::{
     NTT4x30Gpu,
     ntt4x30::{RingTables, Tables},
-    runtime::{GpuBuf, GpuRuntime},
+    runtime::{GpuBuf, GpuRuntime, synchronized},
 };
 
 /// State a module keeps on the device.
@@ -56,6 +56,12 @@ impl<RT: GpuRuntime> GpuHandle<RT> {
             "the capacity step is between one limb and MAX_CAPACITY_STEP"
         );
         self.capacity_step.store(limbs, Ordering::Relaxed);
+    }
+
+    /// [`ModuleSynchronize::synchronize`](poulpy_hal::api::ModuleSynchronize::synchronize) without blocking the thread, which
+    /// a browser refuses: the future completes with the work queued when the method is called.
+    pub fn synchronized(&self) -> impl Future<Output = ()> + use<RT> {
+        synchronized::<RT>()
     }
 
     /// The module-owned plan cache.
@@ -137,7 +143,6 @@ unsafe impl<RT: GpuRuntime> HalModuleImpl for NTT4x30Gpu<RT> {
     }
 
     fn synchronize(_module: &Module<Self>) {
-        crate::runtime::host_event(crate::runtime::HostEvent::Sync, 0);
         crate::runtime::synchronize::<RT>();
     }
 }

@@ -24,6 +24,8 @@ mod core;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv;
 mod local;
+#[cfg(feature = "enable-mhe")]
+mod mhe;
 mod replay;
 #[cfg(feature = "enable-ckks")]
 mod shaping;
@@ -851,7 +853,12 @@ backend_test_suite! {
 }
 
 /// The device buffers read, host writes and synchronizations of `run`.
-#[cfg(any(feature = "enable-ckks", feature = "enable-gbfv", feature = "enable-bin-fhe"))]
+#[cfg(any(
+    feature = "enable-ckks",
+    feature = "enable-gbfv",
+    feature = "enable-bin-fhe",
+    feature = "enable-mhe"
+))]
 fn host_events(run: impl FnOnce()) -> (u32, u32, u32) {
     let tracer = crate::runtime::Tracer::start(false);
     run();

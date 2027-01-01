@@ -129,6 +129,20 @@ fn a_check_catches_a_closure_that_changes() {
 }
 
 #[test]
+fn asynchronous_synchronization_prevents_capture() {
+    let module = Module::<Gpu>::new(N as u64);
+    let calls = Cell::new(0);
+    let mut replay = Replay::<Runtime>::record(|| {
+        pollster::block_on(crate::handle(&module).synchronized());
+        calls.set(calls.get() + 1);
+    });
+    assert!(!replay.is_graph());
+    assert_eq!(replay.host_events().syncs, 1);
+    replay.replay();
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
 fn a_closure_that_touches_the_host_is_called_at_every_replay() {
     let module = Module::<Gpu>::new(N as u64);
     let a = vector(|i| i as i64, 2);

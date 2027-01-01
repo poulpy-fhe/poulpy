@@ -16,6 +16,7 @@
 //! - `enable-blas`: the `poulpy-blas` reference compositions on every backend type, on both rings.
 //! - `enable-gbfv`: the `poulpy-gbfv` families on every backend type.
 //! - `enable-bin-fhe`: the `poulpy-bin-fhe` families on every backend type.
+//! - `enable-mhe`: the `poulpy-mhe` protocols on every backend type.
 //!
 //! # Fused steps
 //!
@@ -35,7 +36,9 @@
 //! it normalizes each column. Long columns take multiple launches.
 //! A blind rotation under a block-binary key multiplies the accumulator by the
 //! keys of a block, and by their monomials, in one launch. The preparation of
-//! an integer shares the launches of every step between up to 32 bits.
+//! an integer shares the launches of every step between up to 32 bits. The
+//! encryption of a blind-rotation key shares those of up to 32 of its elements,
+//! but the one that writes each element.
 //!
 //! # Tuning
 //!
@@ -47,6 +50,8 @@ mod backend;
 mod bin_fhe_impl;
 #[cfg(feature = "enable-blas")]
 mod blas_impl;
+#[cfg(feature = "enable-bin-fhe")]
+mod blind_rotation_key;
 #[cfg(feature = "enable-bin-fhe")]
 mod circuit_bootstrap;
 #[cfg(feature = "enable-ckks")]
@@ -74,16 +79,21 @@ mod gbfv_codec;
 #[cfg(feature = "enable-gbfv")]
 mod gbfv_impl;
 mod hal_impl;
+#[cfg(feature = "enable-mhe")]
+mod mhe_impl;
 mod module;
 mod ntt4x30;
 mod replay;
 mod runtime;
 mod znx;
 
-#[cfg(test)]
+// Native suites use blocking transfers. Browser tests run as separate wasm-bindgen binaries.
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests;
 
 pub use backend::NTT4x30Gpu;
+#[cfg(feature = "enable-ckks")]
+pub use ckks_impl::{ckks_decode_slots, ckks_encode_coeffs, ckks_encode_slots};
 pub use module::{GpuHandle, MAX_CAPACITY_STEP, handle};
 pub use ntt4x30::AutomorphismPlan;
 pub use replay::Replay;
