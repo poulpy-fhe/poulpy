@@ -10,6 +10,7 @@ use poulpy_core::{
         GLWESecretToBackendRef, GLWETensorKey, GLWETensorKeyAlloc, GLWETensorKeyLayout, LWEInfos, LWESecretToBackendRef,
         ModuleCoreAlloc, SetGaloisElement, check_automorphism_key_map, read_automorphism_key_map, write_galois_map,
     },
+    security::{Modulus, SecretDescription, ValidateSecurity},
 };
 use poulpy_hal::{
     api::ModuleN,
@@ -53,6 +54,19 @@ pub struct CircuitBootstrappingKeyLayout {
     pub brk_layout: BlindRotationKeyLayout,
     pub atk_layout: GLWEAutomorphismKeyLayout,
     pub tsk_layout: GLWETensorKeyLayout,
+}
+
+/// Checks the three key moduli under the GLWE secret. The trace keys share
+/// one layout. Input LWE ciphertexts require separate validation.
+impl ValidateSecurity for CircuitBootstrappingKeyLayout {
+    type Secrets = SecretDescription;
+
+    fn moduli(&self, glwe: &SecretDescription) -> Vec<Modulus> {
+        let mut moduli = self.brk_layout.moduli(glwe);
+        moduli.extend(self.atk_layout.moduli(glwe));
+        moduli.extend(self.tsk_layout.moduli(glwe));
+        moduli
+    }
 }
 
 impl CircuitBootstrappingKeyInfos for CircuitBootstrappingKeyLayout {

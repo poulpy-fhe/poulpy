@@ -1711,6 +1711,9 @@ impl Degree {
 /// `k_aux`. Independent of the key radix.
 /// This is what `LWEInfos::k()` reports for the GGLWE/GGSW key families, so
 /// encryption places the error at the physical bottom limb.
+///
+/// # Panics
+/// If the total precision does not fit in a [`TorusPrecision`].
 pub fn key_k(dnum: Dnum, k_digit: TorusPrecision, k_aux: TorusPrecision) -> TorusPrecision {
     debug_assert!(
         k_aux.0 >= k_digit.0,
@@ -1719,7 +1722,12 @@ pub fn key_k(dnum: Dnum, k_digit: TorusPrecision, k_aux: TorusPrecision) -> Toru
         k_aux.0,
         k_digit.0,
     );
-    TorusPrecision(dnum.0 * k_digit.0 + k_aux.0)
+    TorusPrecision(
+        dnum.0
+            .checked_mul(k_digit.0)
+            .and_then(|k| k.checked_add(k_aux.0))
+            .expect("key precision overflows u32"),
+    )
 }
 
 /// [`key_k`] of a key whose rows sit `k_offset` bits lower (see
@@ -1730,7 +1738,8 @@ pub(crate) fn offset_key_k(
     k_digit: TorusPrecision,
     k_aux: TorusPrecision,
 ) -> TorusPrecision {
-    TorusPrecision(k_offset.0 + key_k(dnum, k_digit, k_aux).0)
+    let k = key_k(dnum, k_digit, k_aux);
+    TorusPrecision(k_offset.0.checked_add(k.0).expect("key precision overflows u32"))
 }
 
 /// [`key_size`] of a key whose rows sit `k_offset` bits lower.
@@ -2106,6 +2115,20 @@ mod balanced_digit_tests {
 #[cfg(test)]
 mod gadget_sizing_tests {
     use super::*;
+
+    #[test]
+    fn key_precision_accepts_the_upper_boundary() {
+        assert_eq!(
+            key_k(Dnum(u32::MAX - 1), TorusPrecision(1), TorusPrecision(1)),
+            TorusPrecision(u32::MAX)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "key precision overflows u32")]
+    fn key_precision_refuses_overflowing_offset() {
+        offset_key_k(TorusPrecision(1), Dnum(u32::MAX - 1), TorusPrecision(1), TorusPrecision(1));
+    }
 
     #[test]
     fn guard_limbs_meet_the_failure_target() {

@@ -36,6 +36,24 @@ For repeated preparation, build one constant-output plan with
 The API module documentation includes generic examples; key convenience methods
 remain available, and traits that moved to `api` keep their domain-module paths.
 
+## Bootstrapping parameters
+
+Before key generation, import `poulpy_core::security::ValidateSecurity` and call
+`layout.validate_security_128(glwe_secret)` on a `BlindRotationKeyLayout` or
+`CircuitBootstrappingKeyLayout`. Pass the GLWE secret description or a reference
+to the sampled GLWE secret. The check covers the full modulus of each GLWE key,
+including the auxiliary guard. A circuit bootstrap checks the blind rotation,
+automorphism and tensor keys. Use `validate_security_against` for another table.
+
+The [vendored table](../../poulpy-core/src/security/mod.rs) excludes plain LWE,
+block-binary secrets and the `TernaryProb(0.5)` GLWE law used in the test suite.
+The [test presets](src/test_suite/circuit_bootstrapping.rs) exercise encrypted
+messages only. A deployment needs bounds for the chosen GLWE degree and law
+and for the input LWE dimension, law, block size and modulus. It also needs a
+decryption failure target supported for the input noise, message domain, LUT
+and key layouts. The [arithmetic failure model](../../docs/guides/base2k-failure-probability.md)
+addresses numerical errors in polynomial products separately.
+
 ## Backend integration
 
 Public traits in `api` delegate to explicitly implemented `oep::*Impl`

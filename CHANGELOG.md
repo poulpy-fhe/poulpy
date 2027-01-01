@@ -227,6 +227,7 @@
 - **Breaking, behaviour:** BDD execution requires the active outputs to have the same GLWE layout and allocated limb capacity. Use a common output precision and capacity, then narrow individual results after evaluation.
 - `glwe_cmux`, `glwe_cmux_assign` and `glwe_cmux_neg_assign` normalize directly into the destination at its precision, including when the other input is wider.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
+- `BlindRotationKeyLayout` and `CircuitBootstrappingKeyLayout` implement core's `ValidateSecurity` for the key moduli under the GLWE secret. Input LWE ciphertexts require separate validation. The correctness suite checks every message in its constant and exponent test presets.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
 - **Breaking:** `FheUint::from_fhe_uint_prepared_tmp_bytes` requires `M: GLWEBytesOf<BE>`. `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` require `Module<BE>: VecZnxAddAssign<BE>`. Use `FheUintPrepared::decrypt_tmp_bytes` to size the arena for packing and decryption.
@@ -296,6 +297,7 @@
 
 - `GetAutomorphismKey::rotation_keys` resolves the identity, a direct key or a power-of-two chain at the operand degree. It checks each switch at its precision and reports lookup failures with the step, precision and source in `CoreError::RotationKeyLookup`.
 - **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
+- **Fix:** `key_k` and key layouts with a digit offset reject precision overflow in release builds. Modulus validation cannot accept a wrapped precision.
 - **Breaking:** Implementors of `GLWEPack` must add `glwe_pack_slice` for sorted coefficient and ciphertext pairs and `glwe_pack_galois_elements_iter` for the packing rotations. `GLWEPackImpl` supplies both defaults. The slice and map forms use the same scratch query and consume their inputs identically.
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.
