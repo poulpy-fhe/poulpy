@@ -16,8 +16,8 @@ use poulpy_hal::{
 
 use crate::{
     hal_impl::assert_holds,
-    runtime::{Binding, GpuBuf, GpuRuntime, Label, launch, read_at, write_at},
-    znx::Column,
+    runtime::{Binding, Cell, GpuBuf, GpuRuntime, Label, Word, launch, launch_words, read_at, write_at},
+    znx::{Column, center},
 };
 
 /// The widest modulus served, in 64-bit words, that of the CPU backends.
@@ -60,14 +60,14 @@ fn store(dst: &mut [u32], base: u32, at: u32, x: &Array<u32>, #[comptime] w: usi
 
 /// `x + 2^(32 w) top` minus `q` when it is at least `q`, for a value below `2 q`.
 #[cube]
-fn reduce_once(x: &Array<u32>, top: u32, q: &Array<u32>, #[comptime] w: usize) -> Array<u32> {
+fn reduce_once<W: Word>(x: &Array<u32>, top: u32, q: &Array<u32>, #[comptime] w: usize) -> Array<u32> {
     let mut less = Array::<u32>::new(w);
     let mut borrow = 0u32;
     #[unroll]
     for i in 0..w {
-        let d = u64::cast_from(x[i]) - u64::cast_from(q[i]) - u64::cast_from(borrow);
-        less[i] = u32::cast_from(d);
-        borrow = u32::cast_from(d >> 63u64);
+        let d = W::of(x[i]) - W::of(q[i]) - W::of(borrow);
+        less[i] = W::low(d);
+        borrow = W::high(d) >> 31u32;
     }
     let keep = top < borrow;
     #[unroll]
@@ -79,36 +79,36 @@ fn reduce_once(x: &Array<u32>, top: u32, q: &Array<u32>, #[comptime] w: usize) -
 
 /// `a + b mod q` for residues.
 #[cube]
-fn add_mod(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, #[comptime] w: usize) -> Array<u32> {
+fn add_mod<W: Word>(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, #[comptime] w: usize) -> Array<u32> {
     let mut sum = Array::<u32>::new(w);
-    let mut carry = 0u64;
+    let mut carry = 0u32;
     #[unroll]
     for i in 0..w {
-        let s = u64::cast_from(a[i]) + u64::cast_from(b[i]) + carry;
-        sum[i] = u32::cast_from(s);
-        carry = s >> 32u64;
+        let s = W::of(a[i]) + W::of(b[i]) + W::of(carry);
+        sum[i] = W::low(s);
+        carry = W::high(s);
     }
-    reduce_once(&sum, u32::cast_from(carry), q, w)
+    reduce_once::<W>(&sum, carry, q, w)
 }
 
 /// `a - b mod q` for residues.
 #[cube]
-fn sub_mod(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, #[comptime] w: usize) -> Array<u32> {
+fn sub_mod<W: Word>(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, #[comptime] w: usize) -> Array<u32> {
     let mut diff = Array::<u32>::new(w);
-    let mut borrow = 0u64;
+    let mut borrow = 0u32;
     #[unroll]
     for i in 0..w {
-        let d = u64::cast_from(a[i]) - u64::cast_from(b[i]) - borrow;
-        diff[i] = u32::cast_from(d);
-        borrow = d >> 63u64;
+        let d = W::of(a[i]) - W::of(b[i]) - W::of(borrow);
+        diff[i] = W::low(d);
+        borrow = W::high(d) >> 31u32;
     }
-    let mask = 0u32 - u32::cast_from(borrow);
-    let mut carry = 0u64;
+    let mask = 0u32 - borrow;
+    let mut carry = 0u32;
     #[unroll]
     for i in 0..w {
-        let s = u64::cast_from(diff[i]) + u64::cast_from(q[i] & mask) + carry;
-        diff[i] = u32::cast_from(s);
-        carry = s >> 32u64;
+        let s = W::of(diff[i]) + W::of(q[i] & mask) + W::of(carry);
+        diff[i] = W::low(s);
+        carry = W::high(s);
     }
     diff
 }
@@ -116,7 +116,7 @@ fn sub_mod(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, #[comptime] w: usize)
 /// `a b 2^(-32 w) mod q` for a residue `a` and any `b` of `w` words, with `inv = -q^(-1) mod 2^32`. The running sum
 /// stays below `2 q`.
 #[cube]
-fn mont_mul(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, inv: u32, #[comptime] w: usize) -> Array<u32> {
+fn mont_mul<W: Word>(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, inv: u32, #[comptime] w: usize) -> Array<u32> {
     let mut t = Array::<u32>::new(w);
     #[unroll]
     for i in 0..w {
@@ -125,28 +125,28 @@ fn mont_mul(a: &Array<u32>, b: &Array<u32>, q: &Array<u32>, inv: u32, #[comptime
     let mut top = 0u32;
     #[unroll]
     for i in 0..w {
-        let word = u64::cast_from(b[i]);
-        let mut carry = 0u64;
+        let word = b[i];
+        let mut carry = 0u32;
         #[unroll]
         for j in 0..w {
-            let s = u64::cast_from(t[j]) + u64::cast_from(a[j]) * word + carry;
-            t[j] = u32::cast_from(s);
-            carry = s >> 32u64;
+            let s = W::product(a[j], word) + W::of(t[j]) + W::of(carry);
+            t[j] = W::low(s);
+            carry = W::high(s);
         }
-        let high = u64::cast_from(top) + carry;
-        let m = u64::cast_from(t[0] * inv);
-        carry = (u64::cast_from(t[0]) + m * u64::cast_from(q[0])) >> 32u64;
+        let high = W::of(top) + W::of(carry);
+        let m = t[0] * inv;
+        carry = W::high(W::product(m, q[0]) + W::of(t[0]));
         #[unroll]
         for j in 1..w {
-            let s = u64::cast_from(t[j]) + m * u64::cast_from(q[j]) + carry;
-            t[j - 1] = u32::cast_from(s);
-            carry = s >> 32u64;
+            let s = W::product(m, q[j]) + W::of(t[j]) + W::of(carry);
+            t[j - 1] = W::low(s);
+            carry = W::high(s);
         }
-        let s = high + carry;
-        t[w - 1] = u32::cast_from(s);
-        top = u32::cast_from(s >> 32u64);
+        let s = high + W::of(carry);
+        t[w - 1] = W::low(s);
+        top = W::high(s);
     }
-    reduce_once(&t, top, q, w)
+    reduce_once::<W>(&t, top, q, w)
 }
 
 /// The transform index of slot `pos = 2 i + j`: `bitrev((e - 1) / 2)` for `e = (-1)^j 5^i mod 2n`.
@@ -193,7 +193,7 @@ fn permute_kernel(
 /// transform, which scale by the inverse of the degree.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn stage_kernel(
+fn stage_kernel<W: Word>(
     data: &mut [u32],
     table: &[u32],
     half: u32,
@@ -216,27 +216,27 @@ fn stage_kernel(
         let u = load_mut(data, data_base, a, w);
         let v = load_mut(data, data_base, b, w);
         if comptime!(inverse) {
-            let sum = add_mod(&u, &v, &q, w);
-            let diff = sub_mod(&u, &v, &q, w);
+            let sum = add_mod::<W>(&u, &v, &q, w);
+            let diff = sub_mod::<W>(&u, &v, &q, w);
             if comptime!(last) {
                 let n_inv = load(table, scale_base, 0u32, w);
                 let twiddle = load(table, scale_base, 1u32, w);
-                let sum = mont_mul(&n_inv, &sum, &q, inv, w);
+                let sum = mont_mul::<W>(&n_inv, &sum, &q, inv, w);
                 store(data, data_base, a, &sum, w);
-                let diff = mont_mul(&twiddle, &diff, &q, inv, w);
+                let diff = mont_mul::<W>(&twiddle, &diff, &q, inv, w);
                 store(data, data_base, b, &diff, w);
             } else {
                 let twiddle = load(table, twiddle_base, (half >> log_t) + block, w);
                 store(data, data_base, a, &sum, w);
-                let diff = mont_mul(&twiddle, &diff, &q, inv, w);
+                let diff = mont_mul::<W>(&twiddle, &diff, &q, inv, w);
                 store(data, data_base, b, &diff, w);
             }
         } else {
             let twiddle = load(table, twiddle_base, (half >> log_t) + block, w);
-            let v = mont_mul(&twiddle, &v, &q, inv, w);
-            let sum = add_mod(&u, &v, &q, w);
+            let v = mont_mul::<W>(&twiddle, &v, &q, inv, w);
+            let sum = add_mod::<W>(&u, &v, &q, w);
             store(data, data_base, a, &sum, w);
-            let diff = sub_mod(&u, &v, &q, w);
+            let diff = sub_mod::<W>(&u, &v, &q, w);
             store(data, data_base, b, &diff, w);
         }
     }
@@ -245,9 +245,9 @@ fn stage_kernel(
 /// The balanced digits modulo `2^(base2k size)` of the integers `src`, of `limbs` words each.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn write_kernel(
-    dst: &mut [u64],
-    src: &[u64],
+fn write_kernel<W: Word>(
+    dst: &mut [W],
+    src: &[W],
     n: u32,
     dst_base: u32,
     dst_stride: u32,
@@ -259,27 +259,27 @@ fn write_kernel(
     let i = ABSOLUTE_POS as u32;
     if i < n {
         let first = src_base + i * limbs;
-        let bits = u64::cast_from(base2k);
-        let mut carry = 0u64;
+        let mut carry = W::of(0u32);
         for from_last in 0..size {
             let position = from_last * base2k;
             let word = position >> 6u32;
             let shift = position & 63u32;
-            let mut digit = 0u64;
+            let mut digit = W::of(0u32);
             if word < limbs {
-                digit = src[(first + word) as usize] >> u64::cast_from(shift);
+                digit = W::right(src[(first + word) as usize], shift);
                 if shift != 0u32 && word + 1u32 < limbs {
-                    digit |= src[(first + word + 1u32) as usize] << u64::cast_from(64u32 - shift);
+                    digit |= W::left(src[(first + word + 1u32) as usize], 64u32 - shift);
                 }
             }
-            if bits == 64u64 {
+            if base2k == 64u32 {
                 let sum = digit + carry;
-                carry = u64::cast_from(sum < digit) | (sum >> 63u64);
+                carry = W::of(u32::cast_from(sum < digit)) | W::right(sum, 63u32);
                 digit = sum;
             } else {
-                digit = (digit & ((1u64 << bits) - 1u64)) + carry;
-                carry = (digit + (1u64 << (bits - 1u64))) >> bits;
-                digit -= carry << bits;
+                let unit = W::left(W::of(1u32), base2k);
+                let centered = center::<W>((digit & (unit - W::of(1u32))) + carry, base2k, W::right(unit, 1u32));
+                digit = centered.0;
+                carry = centered.1;
             }
             dst[(dst_base + (size - 1u32 - from_last) * dst_stride + i) as usize] = digit;
         }
@@ -289,9 +289,10 @@ fn write_kernel(
 /// The residues of the integers whose limbs are those of `src`, of any digits, by Horner's rule.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn read_kernel(
+fn read_kernel<W: Word>(
     dst: &mut [u32],
-    src: &[u64],
+    // The halves of the limbs: the source may share the allocation of `dst`.
+    src: &[u32],
     table: &[u32],
     n: u32,
     dst_base: u32,
@@ -314,10 +315,10 @@ fn read_kernel(
             let mut exponent = base2k;
             while exponent != 0u32 {
                 if exponent & 1u32 != 0u32 {
-                    r = mont_mul(&r, &factor, &q, inv, w);
+                    r = mont_mul::<W>(&r, &factor, &q, inv, w);
                 }
                 exponent >>= 1u32;
-                factor = mont_mul(&factor, &factor, &q, inv, w);
+                factor = mont_mul::<W>(&factor, &factor, &q, inv, w);
             }
             r
         } else {
@@ -331,15 +332,16 @@ fn read_kernel(
             digit[j] = 0u32;
         }
         for limb in 0..size {
-            let word = src[(src_base + limb * src_stride + i) as usize];
-            let negative = word >> 63u64 == 1u64;
-            let magnitude = select(negative, 0u64 - word, word);
-            digit[0] = u32::cast_from(magnitude);
-            digit[1] = u32::cast_from(magnitude >> 32u64);
-            let shifted = mont_mul(&radix, &value, &q, inv, w);
-            let residue = mont_mul(&one, &digit, &q, inv, w);
-            let plus = add_mod(&shifted, &residue, &q, w);
-            let minus = sub_mod(&shifted, &residue, &q, w);
+            let (low, high) = u32::halves(src, (src_base + limb * src_stride + i) as usize);
+            let word = W::join(low, high);
+            let negative = high >> 31u32 == 1u32;
+            let magnitude = W::pick(negative, W::of(0u32) - word, word);
+            digit[0] = W::low(magnitude);
+            digit[1] = W::high(magnitude);
+            let shifted = mont_mul::<W>(&radix, &value, &q, inv, w);
+            let residue = mont_mul::<W>(&one, &digit, &q, inv, w);
+            let plus = add_mod::<W>(&shifted, &residue, &q, w);
+            let minus = sub_mod::<W>(&shifted, &residue, &q, w);
             #[unroll]
             for j in 0..w {
                 value[j] = select(negative, minus[j], plus[j]);
@@ -451,8 +453,8 @@ impl<RT: GpuRuntime> GBFVDevicePlans<RT> {
         for stage in 0..log_n {
             let log_t = if inverse { stage } else { log_n - 1 - stage };
             let last = inverse && stage == log_n - 1;
-            launch!(
-                RT, Label::GbfvStage, self.bytes(4 * half + (half >> log_t)), stage_kernel, (half, RT::GROUP, RT::GROUP);
+            launch_words!(
+                RT, W, Label::GbfvStage, self.bytes(4 * half + (half >> log_t)), stage_kernel::<W>, (half, RT::GROUP, RT::GROUP);
                 [*data => u32, table => u32];
                 [half as u32, log_t, data.base::<u32>(), at(0), at(twiddles), at(scales), self.inv];
                 [inverse, last, words]
@@ -480,9 +482,9 @@ impl<RT: GpuRuntime> GBFVDevicePlans<RT> {
             }
             return;
         }
-        launch!(
-            RT, Label::GbfvWrite, self.bytes(res.n) + 8 * res.n * res.size, write_kernel, (res.n, RT::GROUP, RT::GROUP);
-            [res.binding => u64, *work => u64];
+        launch_words!(
+            RT, W, Label::GbfvWrite, self.bytes(res.n) + 8 * res.n * res.size, write_kernel::<W>, (res.n, RT::GROUP, RT::GROUP);
+            [res.binding => W, *work => W];
             [res.n as u32, res.base, res.stride, res.size as u32, work.base::<u64>(), base2k as u32];
             [self.limbs as u32]
         );
@@ -492,9 +494,9 @@ impl<RT: GpuRuntime> GBFVDevicePlans<RT> {
     pub(crate) fn decode(&self, res: &Binding, a: &Column, base2k: usize, work: &Binding) {
         let log_n = self.check(a.n, base2k, [res, work]);
         let table = self.table.view().binding().expect("encoding table storage");
-        launch!(
-            RT, Label::GbfvRead, self.bytes(a.n) + 8 * a.n * a.size, read_kernel, (a.n, RT::GROUP, RT::GROUP);
-            [*work => u32, a.binding => u64, table => u32];
+        launch_words!(
+            RT, W, Label::GbfvRead, self.bytes(a.n) + 8 * a.n * a.size, read_kernel::<W>, (a.n, RT::GROUP, RT::GROUP);
+            [*work => u32, a.binding => u32, table => u32];
             [
                 a.n as u32, work.base::<u32>(), a.base, a.stride, a.size as u32, base2k as u32, table.base::<u32>(),
                 self.inv,

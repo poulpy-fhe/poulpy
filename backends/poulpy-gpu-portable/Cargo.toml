@@ -19,14 +19,15 @@ test-utils = []
 enable-cuda = ["cubecl/cuda"]
 enable-hip = ["cubecl/hip"]
 # The wgpu runtime, with the shader compiler of each target.
-enable-metal = ["cubecl/wgpu-msl"]
-enable-vulkan = ["cubecl/vulkan"]
-enable-wgpu = ["cubecl/webgpu"]
+enable-metal = ["cubecl/wgpu-msl", "dep:tokio", "dep:wasm-bindgen-futures"]
+enable-vulkan = ["cubecl/vulkan", "dep:tokio", "dep:wasm-bindgen-futures"]
+enable-wgpu = ["cubecl/webgpu", "dep:tokio", "dep:wasm-bindgen-futures"]
 enable-core = ["dep:poulpy-core", "poulpy-cpu-portable/enable-core"]
 enable-ckks = ["enable-core", "dep:poulpy-ckks", "dep:anyhow", "poulpy-cpu-portable/enable-ckks"]
 enable-blas = ["enable-ckks", "dep:poulpy-blas"]
 enable-gbfv = ["enable-core", "dep:poulpy-gbfv", "dep:dashu-int", "poulpy-cpu-portable/enable-gbfv"]
 enable-bin-fhe = ["enable-core", "dep:poulpy-bin-fhe", "poulpy-cpu-portable/enable-bin-fhe"]
+enable-mhe = ["enable-core", "dep:poulpy-mhe", "poulpy-cpu-portable/enable-mhe"]
 
 [dependencies]
 poulpy-hal = {workspace = true}
@@ -36,6 +37,7 @@ poulpy-ckks = {workspace = true, optional = true}
 poulpy-blas = {workspace = true, optional = true}
 poulpy-gbfv = {workspace = true, optional = true}
 poulpy-bin-fhe = {workspace = true, optional = true}
+poulpy-mhe = {workspace = true, optional = true}
 dashu-int = {workspace = true, optional = true}
 anyhow = {workspace = true, optional = true}
 bytemuck = {workspace = true}
@@ -43,8 +45,16 @@ cubecl = {workspace = true}
 # `StreamId`, to pin the client: `cubecl` does not re-export it.
 cubecl-environment = {workspace = true}
 pollster = {workspace = true}
+tokio = {workspace = true, optional = true}
 
-[dev-dependencies]
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen-futures = {workspace = true, optional = true}
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+getrandom = {workspace = true, features = ["wasm_js"]}
+wasm-bindgen-test = {workspace = true}
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Shared test helpers and the portable comparison backends.
 poulpy-cpu-portable = {workspace = true, features = ["enable-core", "enable-blas"]}
 # The parity of the device sampler with the official ChaCha8.
@@ -64,7 +74,7 @@ rand_core = {workspace = true}
 
 [package.metadata.docs.rs]
 # The Vulkan runtime builds without a vendor toolkit, unlike CUDA and HIP.
-features = ["enable-vulkan", "enable-ckks", "enable-blas", "enable-gbfv", "enable-bin-fhe"]
+features = ["enable-vulkan", "enable-ckks", "enable-blas", "enable-gbfv", "enable-bin-fhe", "enable-mhe"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [[bench]]

@@ -168,7 +168,7 @@ jobs:
       # The GPU crate's backend, registrations, tests and benches need a
       # runtime feature; Vulkan's builds without a vendor toolkit.
       - name: Clippy GPU backend
-        run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe -- -D warnings
+        run: cargo clippy -p poulpy-gpu-portable --all-targets --features enable-vulkan,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe,enable-mhe -- -D warnings
 
       - name: Run portable arithmetic, NTT and Quad tests on wasm32
         run: |
@@ -213,9 +213,21 @@ jobs:
       - name: Build the GPU backend for wasm32
         run: >-
           cargo build --locked --target wasm32-unknown-unknown -p poulpy-gpu-portable
-          --features enable-wgpu,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe
+          --features enable-wgpu,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe,enable-mhe
         env:
           RUSTFLAGS: --cfg getrandom_backend="custom"
+
+      - name: Run WebGPU client tests in Chrome
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/backends/poulpy-gpu-portable/tests/webdriver.json
+          WASM_BINDGEN_TEST_TIMEOUT: 90
+          CARGO_PROFILE_TEST_DEBUG: 0
+        run: |
+          cargo install --locked wasm-bindgen-cli --version 0.2.129 --bin wasm-bindgen-test-runner
+          export CHROMEDRIVER="$(command -v chromedriver)"
+          cargo test --locked --target wasm32-unknown-unknown -p poulpy-gpu-portable \
+            --features enable-wgpu,enable-ckks,enable-blas,enable-gbfv,enable-bin-fhe,enable-mhe --tests
 
       - name: Check scheme documentation
         run: RUSTDOCFLAGS="-D warnings" cargo doc -p poulpy-core -p poulpy-ckks -p poulpy-bin-fhe -p poulpy-mhe -p poulpy-blas -p poulpy-libm -p poulpy-gbfv --no-deps --features poulpy-core/enable-core,poulpy-ckks/test-utils,poulpy-blas/test-utils,poulpy-libm/test-utils,poulpy-gbfv/test-utils

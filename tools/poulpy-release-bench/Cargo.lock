@@ -3428,6 +3428,8 @@ dependencies = [
  "poulpy-cpu-portable",
  "poulpy-gbfv",
  "poulpy-hal",
+ "tokio",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

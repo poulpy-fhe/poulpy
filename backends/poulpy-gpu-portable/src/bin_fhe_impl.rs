@@ -430,7 +430,6 @@ macro_rules! register {
     ($backend:ty) => {
         impl ::poulpy_bin_fhe::oep::BlindRotationDeclare for $backend {}
         ::poulpy_bin_fhe::impl_blind_rotation_mod_switch_reference_full!($backend);
-        ::poulpy_bin_fhe::impl_blind_rotation_key_encrypt_sk_reference_full!($backend);
         ::poulpy_bin_fhe::impl_blind_rotation_key_compressed_encrypt_sk_reference_full!($backend);
         ::poulpy_bin_fhe::impl_blind_rotation_key_prepared_factory_reference_full!($backend);
         ::poulpy_bin_fhe::impl_blind_rotation_key_decompress_reference_full!($backend);

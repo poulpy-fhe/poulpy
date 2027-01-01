@@ -28,9 +28,9 @@ use cubecl::prelude::*;
 
 use super::{
     DftColumn, Substitution,
-    primes::{Consts, FOLD_TERMS, barrett60, fold64, sel4},
+    primes::{Consts, FOLD_TERMS, barrett60, fold, fold64, reduce60, sel4},
 };
-use crate::runtime::{GpuRuntime, Label, launch};
+use crate::runtime::{GpuRuntime, Label, Word, launch, launch_words};
 
 /// Default limbs by which the capacities of a thread's operand copies grow,
 /// a module's [`crate::GpuHandle::convolution_capacity_step`], which a module
@@ -58,7 +58,7 @@ const PAIRWISE: u32 = 1;
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn convolution_kernel(
+fn convolution_kernel<W: Word>(
     res: &mut [u32],
     a: &[u32],
     b: &[u32],
@@ -130,18 +130,18 @@ fn convolution_kernel(
             let top = j + offset;
             let mut v = top + 1u32 - min(top + 1u32, a_size);
             let end = min(top + 1u32, b_size);
-            let mut acc = 0u64;
+            let mut acc = W::of(0u32);
             while v < end {
                 let block_end = min(v + FOLD_TERMS, end);
-                acc = fold64(acc, r);
+                acc = fold::<W>(acc, r);
                 while v < block_end {
                     let u = (top - v - a_first) as usize;
                     let w = (v - b_first) as usize;
-                    acc += u64::cast_from(x[u]) * u64::cast_from(y[w]);
+                    acc += W::product(x[u], y[w]);
                     v += 1u32;
                 }
             }
-            let mut value = barrett60(fold64(acc, r), q, mu);
+            let mut value = reduce60::<W>(fold::<W>(acc, r), q, mu);
             let index = res_base + j * res_stride + word;
             if accumulate {
                 let sum = value + res[index as usize];
@@ -674,7 +674,7 @@ fn convolution_sum_kernel(
 /// residue streams through the operands.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments, unused_assignments)]
-fn convolution_scale_kernel(
+fn convolution_scale_kernel<W: Word>(
     res: &mut [u32],
     a0: &[u32],
     a1: &[u32],
@@ -732,24 +732,32 @@ fn convolution_scale_kernel(
         if u < a_size {
             // Up to four products of canonical residues: below `2^62`.
             let b0_word = b_plane + galois_slot(b_slot, log_b, b0_mul, b_shift);
-            let mut acc =
-                u64::cast_from(a0[(a0_base + u * a0_stride + word) as usize]) * u64::cast_from(b0[(b0_base + b0_word) as usize]);
+            let mut acc = W::product(
+                a0[(a0_base + u * a0_stride + word) as usize],
+                b0[(b0_base + b0_word) as usize],
+            );
             if terms > 1 {
                 let b1_word = b_plane + galois_slot(b_slot, log_b, b1_mul, b_shift);
-                acc += u64::cast_from(a1[(a1_base + u * a1_stride + word) as usize])
-                    * u64::cast_from(b1[(b1_base + b1_word) as usize]);
+                acc += W::product(
+                    a1[(a1_base + u * a1_stride + word) as usize],
+                    b1[(b1_base + b1_word) as usize],
+                );
             }
             if terms > 2 {
                 let b2_word = b_plane + galois_slot(b_slot, log_b, b2_mul, b_shift);
-                acc += u64::cast_from(a2[(a2_base + u * a2_stride + word) as usize])
-                    * u64::cast_from(b2[(b2_base + b2_word) as usize]);
+                acc += W::product(
+                    a2[(a2_base + u * a2_stride + word) as usize],
+                    b2[(b2_base + b2_word) as usize],
+                );
             }
             if terms > 3 {
                 let b3_word = b_plane + galois_slot(b_slot, log_b, b3_mul, b_shift);
-                acc += u64::cast_from(a3[(a3_base + u * a3_stride + word) as usize])
-                    * u64::cast_from(b3[(b3_base + b3_word) as usize]);
+                acc += W::product(
+                    a3[(a3_base + u * a3_stride + word) as usize],
+                    b3[(b3_base + b3_word) as usize],
+                );
             }
-            value = barrett60(fold64(acc, r), q, mu);
+            value = reduce60::<W>(fold::<W>(acc, r), q, mu);
         }
         if accumulate {
             let sum = value + res[index as usize];
@@ -781,8 +789,8 @@ fn launch_scale<RT: GpuRuntime>(res: &DftColumn, group: &Group, offset: usize, a
     let units = 4 * n * limbs;
     let read = limbs.min(a.size.saturating_sub(offset));
     let bytes = 4 * (group.len * 4 * (n * read + b.n) + units * (1 + accumulate as usize));
-    launch!(
-        RT, if accumulate { Label::CnvScaleAdd } else { Label::CnvScale }, bytes, convolution_scale_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, if accumulate { Label::CnvScaleAdd } else { Label::CnvScale }, bytes, convolution_scale_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
             res.binding => u32,
             term(0).0.binding => u32,
@@ -1261,8 +1269,8 @@ fn launch<RT: GpuRuntime>(
         (_, true) => Label::CnvSingleAdd,
         _ => Label::CnvSingle,
     };
-    launch!(
-        RT, label, 4 * (units * (a_len * columns + written) + 4 * b.n * b_len * columns), convolution_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, label, 4 * (units * (a_len * columns + written) + 4 * b.n * b_len * columns), convolution_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
             res.binding => u32,
             a.binding => u32,

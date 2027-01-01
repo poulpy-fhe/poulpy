@@ -30,7 +30,7 @@ type BE<RT> = NTT4x30Gpu<RT>;
 type Key<RT> = CircuitBootstrappingKeyPrepared<GpuBuf<RT>, CGGI, BE<RT>>;
 
 /// The `count` limbs of `blocks` from limb `first`.
-fn run(blocks: &Column, first: usize, count: usize) -> Column {
+pub(crate) fn run(blocks: &Column, first: usize, count: usize) -> Column {
     assert!(first + count <= blocks.size, "limb selection out of range");
     Column {
         binding: blocks.binding.clone(),
@@ -55,13 +55,17 @@ impl Batch {
         count * (layout.rank().as_usize() + 1) * layout.size()
     }
 
-    fn new(blocks: Column, count: usize, layout: GLWELayout) -> Self {
+    pub(crate) fn count(&self) -> usize {
+        self.count
+    }
+
+    pub(crate) fn new(blocks: Column, count: usize, layout: GLWELayout) -> Self {
         assert!(blocks.size == Self::blocks(count, &layout) && blocks.stride as usize == blocks.n);
         Self { blocks, count, layout }
     }
 
     /// `count` columns from column `first`, those of the ciphertexts side by side.
-    fn columns(&self, first: usize, count: usize) -> Columns {
+    pub(crate) fn columns(&self, first: usize, count: usize) -> Columns {
         let size = self.layout.size();
         assert!((first + count) * size <= self.blocks.size, "column selection out of range");
         Columns {
@@ -77,7 +81,7 @@ impl Batch {
     }
 
     /// The mask columns of every ciphertext.
-    fn masks(&self) -> Column {
+    pub(crate) fn masks(&self) -> Column {
         let bodies = self.count * self.layout.size();
         run(&self.blocks, bodies, self.blocks.size - bodies)
     }

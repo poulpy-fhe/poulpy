@@ -19,7 +19,7 @@ use crate::{
     NTT4x30Gpu,
     hal_impl::{column_mut, columns_mut, columns_ref},
     module::handle,
-    runtime::{Binding, GpuBuf, GpuRuntime, Label, access, launch},
+    runtime::{Binding, GpuBuf, GpuRuntime, Label, Word, access, launch, launch_words},
     znx::{Columns, center, check_normalize, normalize_columns, shift_right},
 };
 
@@ -33,18 +33,18 @@ struct ShapingTables<RT: GpuRuntime>(Mutex<HashMap<ShapingKey, Arc<GpuBuf<RT>>>>
 
 #[cube]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn product(
-    a: &[u64],
-    p: &[u64],
+pub(crate) fn product<W: Word>(
+    a: &[W],
+    p: &[W],
     i: u32,
     n: u32,
     a_base: u32,
     p_base: u32,
     terms: u32,
     #[comptime] invariant: bool,
-) -> u64 {
+) -> W {
     let stride = n / terms;
-    let mut sum = 0u64;
+    let mut sum = W::of(0u32);
     for t in 0..terms {
         let coeff = p[(p_base + t) as usize];
         let shift = t * stride;
@@ -53,19 +53,19 @@ pub(crate) fn product(
             if i >= shift {
                 index = i - shift;
             }
-            sum += coeff * a[(a_base + index) as usize];
+            sum += W::times(coeff, a[(a_base + index) as usize]);
             if t != 0u32 {
                 let other = i + shift;
                 if other < n {
-                    sum += coeff * a[(a_base + other) as usize];
+                    sum += W::times(coeff, a[(a_base + other) as usize]);
                 } else if other > n {
-                    sum -= coeff * a[(a_base + 2u32 * n - other) as usize];
+                    sum -= W::times(coeff, a[(a_base + 2u32 * n - other) as usize]);
                 }
             }
         } else if i >= shift {
-            sum += coeff * a[(a_base + i - shift) as usize];
+            sum += W::times(coeff, a[(a_base + i - shift) as usize]);
         } else {
-            sum -= coeff * a[(a_base + n + i - shift) as usize];
+            sum -= W::times(coeff, a[(a_base + n + i - shift) as usize]);
         }
     }
     sum
@@ -79,10 +79,10 @@ fn shift_signed(word: u64, lambda: u32) -> u64 {
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn preimage_kernel(
-    h: &mut [u64],
-    low: &[u64],
-    table: &[u64],
+fn preimage_kernel<W: Word>(
+    h: &mut [W],
+    low: &[W],
+    table: &[W],
     n: u32,
     cols: u32,
     h_base: u32,
@@ -98,10 +98,10 @@ fn preimage_kernel(
     if unit < n * cols {
         let col = unit / n;
         let i = unit - col * n;
-        let modulus = 1u64 << lambda as u64;
-        let mask = modulus - 1u64;
-        let mut value = product(low, table, i, n, low_base + col * low_step, table_base, terms, invariant) & mask;
-        if value > mask >> 1u64 {
+        let modulus = W::left(W::of(1u32), lambda);
+        let mask = modulus - W::of(1u32);
+        let mut value = product::<W>(low, table, i, n, low_base + col * low_step, table_base, terms, invariant) & mask;
+        if value > W::right(mask, 1u32) {
             value -= modulus;
         }
         h[(h_base + col * h_step + i) as usize] = value;
@@ -112,11 +112,11 @@ fn preimage_kernel(
 /// subtracted from limb `limb` up as centered digits, and its part past the first limb, an integer, is dropped.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn sum_kernel(
-    sum: &mut [u64],
-    a: &[u64],
-    h: &[u64],
-    table: &[u64],
+fn sum_kernel<W: Word>(
+    sum: &mut [W],
+    a: &[W],
+    h: &[W],
+    table: &[W],
     n: u32,
     cols: u32,
     size: u32,
@@ -141,25 +141,23 @@ fn sum_kernel(
         let i = unit - col * n;
         let sum_at = sum_base + col * sum_step + i;
         let a_at = a_base + col * a_step + i;
-        let ab = a_base2k as u64;
-        let ab_up = 64u64 - ab;
-        let mask = (1u64 << ab) - 1u64;
-        let half = (1u64 << ab) >> 1u64;
-        let gh = product(h, table, i, n, h_base + col * h_step, table_base + terms, terms, invariant);
+        let ab_up = 64u32 - a_base2k;
+        let mask = W::left(W::of(1u32), a_base2k) - W::of(1u32);
+        let half = W::left(W::of(1u32), a_base2k - 1u32);
+        let gh = product::<W>(h, table, i, n, h_base + col * h_step, table_base + terms, terms, invariant);
         // `g*h << shift` as a 128-bit two's complement value.
-        let up = shift as u64;
-        let mut lo = gh << up;
-        let mut hi = ((0u64 - (gh >> 63u64)) << up) | ((gh >> 1u64) >> (63u64 - up));
-        let mut carry = 0u64;
+        let mut lo = W::left(gh, shift);
+        let mut hi = W::left(W::of(0u32) - W::right(gh, 63u32), shift) | W::right(W::right(gh, 1u32), 63u32 - shift);
+        let mut carry = W::of(0u32);
         let mut left = size;
         while left != 0u32 {
             left -= 1u32;
             let mut word = a[(a_at + left * a_stride) as usize];
             if left <= limb {
-                let (digit, next) = center((lo & mask) + carry, ab, half);
+                let (digit, next) = center::<W>((lo & mask) + carry, a_base2k, half);
                 word -= digit;
                 carry = next;
-                let shifted = shift_right(lo, hi, ab, ab_up);
+                let shifted = shift_right::<W>(lo, hi, a_base2k, ab_up);
                 lo = shifted.0;
                 hi = shifted.1;
             }
@@ -187,7 +185,7 @@ fn multiple_kernel(
 ) {
     let i = ABSOLUTE_POS as u32;
     if i < n {
-        carry[(carry_base + i) as usize] = product(h, table, i, n, h_base, table_base + terms, terms, invariant);
+        carry[(carry_base + i) as usize] = product::<u64>(h, table, i, n, h_base, table_base + terms, terms, invariant);
         carry[(carry_base + carry_stride + i) as usize] = 0u64 - low[(low_base + i) as usize];
     }
 }
@@ -234,10 +232,10 @@ pub(crate) fn preimage<RT: GpuRuntime, R: Ring>(
     lambda: usize,
 ) {
     let (n, cols, terms) = (low.first.n, low.count, profile.period());
-    launch!(
-        RT, Label::ShapingPreimage, cols * n * (terms + 1) * 8, preimage_kernel, (cols * n, RT::GROUP, RT::GROUP);
-        [h.first.binding => u64, low.first.binding => u64, *table => u64];
-        [n as u32, cols as u32, h.first.base, h.step, low.first.base, low.step, table.base::<u64>(), terms as u32, lambda as u32];
+    launch_words!(
+        RT, W, Label::ShapingPreimage, cols * n * (terms + 1) * 8, preimage_kernel::<W>, (cols * n, RT::GROUP, RT::GROUP);
+        [h.first.binding => W, low.first.binding => W, *table => W];
+        [n as u32, cols as u32, h.first.base, h.step, low.first.base, low.step, table.base::<W>(), terms as u32, lambda as u32];
         [conjugate_invariant::<R>()]
     );
 }
@@ -304,12 +302,12 @@ unsafe impl<RT: GpuRuntime, R: Ring> CKKSShapedRoundingImpl<R> for NTT4x30Gpu<RT
         let terms = profile.period();
         let limb = position.div_ceil(a_base2k) - 1;
         let shift = a_base2k * (limb + 1) - position;
-        launch!(
-            RT, Label::ShapingSum, cols * n * (terms + 2 * size) * 8, sum_kernel, (cols * n, RT::GROUP, RT::GROUP);
-            [sum.first.binding => u64, a.first.binding => u64, h.first.binding => u64, table => u64];
+        launch_words!(
+            RT, W, Label::ShapingSum, cols * n * (terms + 2 * size) * 8, sum_kernel::<W>, (cols * n, RT::GROUP, RT::GROUP);
+            [sum.first.binding => W, a.first.binding => W, h.first.binding => W, table => W];
             [
                 n as u32, cols as u32, size as u32, sum.first.base, sum.step, sum.first.stride, a.first.base, a.step,
-                a.first.stride, h.first.base, h.step, table.base::<u64>(), terms as u32, a_base2k as u32, limb as u32,
+                a.first.stride, h.first.base, h.step, table.base::<W>(), terms as u32, a_base2k as u32, limb as u32,
                 shift as u32
             ];
             [conjugate_invariant::<R>()]

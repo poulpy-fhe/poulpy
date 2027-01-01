@@ -471,6 +471,290 @@ fn f32_encoding_stays_on_the_device() {
     encoding_stays_on_the_device::<f32, ConjugateInvariant>();
 }
 
+/// [`crate::ckks_encode_slots`] writes the plaintext and the coefficients of the blocking encoding, and returns its refusal,
+/// the slots and the plaintext left as they were.
+#[test]
+fn asynchronous_encoding_matches_the_blocking_one() {
+    use poulpy_ckks::{
+        CKKSLayout, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::layouts::Backend;
+
+    type Buffer = CKKSEncodingBuffer<<Gpu as Backend>::OwnedBuf, f64>;
+
+    let n = 64;
+    let module = Module::<Gpu>::new(n);
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: (n as usize).into(),
+            base2k: 52usize.into(),
+            k: 104usize.into(),
+            rank: 0usize.into(),
+        },
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(45),
+            ..Default::default()
+        },
+    };
+    let mut values: Vec<f64> = (0..n).map(|i| (i as f64 * 0.7).sin()).collect();
+    for held in [true, false] {
+        if !held {
+            values[5] = 1e30;
+        }
+        let encode = |blocking: bool| {
+            let mut pt = fixture_plaintext::<_, Standard>(&module, &layout, 31);
+            let mut slots = Buffer::from_host::<Gpu>(&values);
+            let result = if blocking {
+                <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_encode_slots_into(&module, &mut pt, &mut slots)
+            } else {
+                pollster::block_on(crate::ckks_encode_slots(&module, &mut pt, &mut slots))
+            };
+            (
+                result.map_err(|error| error.to_string()),
+                snapshot::<Gpu, _, Standard>(&pt),
+                slots.to_host::<Gpu>(),
+            )
+        };
+        let (blocking, asynchronous) = (encode(true), encode(false));
+        assert_eq!(asynchronous.0.is_ok(), held);
+        assert_eq!(asynchronous.0.is_ok(), blocking.0.is_ok());
+        assert!(asynchronous.1 == blocking.1, "plaintexts differ");
+        assert_eq!(asynchronous.2, blocking.2);
+        assert_eq!(asynchronous.2 == values, !held);
+    }
+}
+
+#[test]
+fn asynchronous_codec_reuses_workspace() {
+    use poulpy_ckks::{
+        GLWEPlaintextMeta, Scale, SetCKKSInfos,
+        layouts::{
+            CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, CKKSPlaintextAlloc, CKKSPlaintextOwned,
+            ScratchArenaTakeCKKSEncodingBuffer,
+        },
+        oep::CKKSEncodingImpl,
+    };
+    use poulpy_hal::{
+        api::ScratchOwnedAlloc,
+        layouts::{Backend, CopyFromHost, ScratchOwned},
+    };
+
+    fn run(
+        module: &Module<Gpu>,
+        pt: &mut CKKSPlaintextOwned<Gpu, Standard>,
+        buffer: &mut impl CKKSEncodingBufferToBackendMut<Gpu, f32>,
+    ) {
+        pollster::block_on(crate::ckks_encode_slots(module, pt, buffer)).unwrap();
+        pollster::block_on(crate::ckks_decode_slots(module, pt, buffer)).unwrap();
+    }
+
+    let module = Module::<Gpu>::new(64);
+    let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 52usize.into(), 127usize.into());
+    pt.set_meta(GLWEPlaintextMeta {
+        scale: Scale::Log(0),
+        ..Default::default()
+    });
+    let mut values = [0.0f32; 64];
+    values[..32].fill(1.0);
+    let mut owned = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, f32>::from_host::<Gpu>(&values);
+    run(&module, &mut pt, &mut owned);
+    let bytes = <Gpu as CKKSEncodingImpl<f32, Standard>>::ckks_encoding_buffer_tmp_bytes(values.len());
+    let mut scratch = ScratchOwned::<Gpu>::alloc(bytes);
+    let poison = vec![0xa5; Gpu::len_bytes(&scratch.data)];
+    Gpu::copy_from_host(&mut scratch.data, &poison);
+    let (mut carved, _) = scratch
+        .arena()
+        .take_ckks_encoding_buffer_with_workspace::<f32>(values.len(), bytes);
+    carved.to_backend_mut().data.copy_from_host(bytemuck::cast_slice(&values));
+    let tracer = crate::runtime::Tracer::start(false);
+    run(&module, &mut pt, &mut owned);
+    run(&module, &mut pt, &mut carved);
+    let (trace, _) = tracer.finish();
+    assert_eq!(trace.host.allocations, 0);
+    assert_eq!(owned.to_host::<Gpu>(), values);
+    let used = Gpu::to_host_bytes(&scratch.data);
+    let decoded = bytemuck::cast_slice::<u8, f32>(&used[..size_of_val(&values)]);
+    assert_eq!(decoded, values);
+    let fft = Gpu::scratch_aligned(size_of_val(&values));
+    assert!(used[fft..fft + size_of_val(&values)].iter().all(|&b| b == 0));
+    assert_eq!(&used[bytes - 4..bytes], &[0; 4]);
+}
+
+#[test]
+fn test_decode_slots_wide_f32() {
+    use poulpy_ckks::{
+        CKKSLayout, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+
+    fn check<R: Ring + poulpy_ckks::reference::encoding::CKKSSlotEmbedding>()
+    where
+        Module<Gpu>: GLWEFill<Gpu, R>,
+        Module<NTT4x30Portable>: GLWEFill<NTT4x30Portable, R>,
+        NTT4x30Portable: CKKSEncodingImpl<f32, R>,
+    {
+        use poulpy_ckks::CKKSModuleInfos;
+        let device = Module::<Gpu>::new(64);
+        let portable = Module::<NTT4x30Portable>::new(64);
+        for k in [104usize, 127] {
+            let layout = CKKSLayout {
+                glwe_layout: GLWELayout {
+                    n: 64usize.into(),
+                    base2k: 52usize.into(),
+                    k: k.into(),
+                    rank: 0usize.into(),
+                },
+                meta: GLWEPlaintextMeta {
+                    scale: Scale::Log(0),
+                    ..Default::default()
+                },
+            };
+            let dirty = vec![f32::NAN; 2 * device.ckks_max_slots::<R>()];
+            let mut expected = CKKSEncodingBuffer::from_host::<NTT4x30Portable>(&dirty);
+            let host = fixture_plaintext::<_, R>(&portable, &layout, 29);
+            NTT4x30Portable::ckks_decode_slots_into(&portable, &host, &mut expected).unwrap();
+            let pt = fixture_plaintext::<_, R>(&device, &layout, 29);
+            let mut slots = CKKSEncodingBuffer::from_host::<Gpu>(&dirty);
+            pollster::block_on(crate::ckks_decode_slots(&device, &pt, &mut slots)).unwrap();
+            assert_eq!(
+                bytemuck::cast_slice::<f32, u32>(&slots.to_host::<Gpu>()),
+                bytemuck::cast_slice::<f32, u32>(&expected.to_host::<NTT4x30Portable>())
+            );
+        }
+    }
+    check::<Standard>();
+    check::<ConjugateInvariant>();
+}
+
+/// A refusal names the operation called, blocking or not, and the decoding of a precision that the host codec refuses reads
+/// nothing back.
+#[test]
+fn codec_refusals_match_the_blocking_ones() {
+    use poulpy_ckks::{
+        CKKSCompositionError, CKKSLayout, GLWEPlaintextMeta, Scale, layouts::CKKSEncodingBuffer, oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::layouts::Backend;
+
+    let n = 64usize;
+    let module = Module::<Gpu>::new(n as u64);
+    let layout = |base2k: usize, k: usize, log_delta: usize| CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: n.into(),
+            base2k: base2k.into(),
+            k: k.into(),
+            rank: 0usize.into(),
+        },
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(log_delta),
+            ..Default::default()
+        },
+    };
+    let buffer = |value: f64| CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, f64>::from_host::<Gpu>(&vec![value; n]);
+
+    for blocking in [true, false] {
+        let mut pt = fixture_plaintext::<_, Standard>(&module, &layout(8, 8, 0), 31);
+        let mut slots = buffer(256.0);
+        let result = if blocking {
+            <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_encode_slots_into(&module, &mut pt, &mut slots)
+        } else {
+            pollster::block_on(crate::ckks_encode_slots(&module, &mut pt, &mut slots))
+        };
+        let error = result.unwrap_err();
+        assert!(
+            matches!(
+                error.composition(),
+                Some(CKKSCompositionError::PlaintextCoefficientOverflow {
+                    op: "ckks_encode_slots_into",
+                    ..
+                })
+            ),
+            "{error:?}"
+        );
+    }
+
+    let pt = fixture_plaintext::<_, Standard>(&module, &layout(52, 156, 45), 31);
+    let mut slots = buffer(0.0);
+    let events = super::host_events(|| {
+        let result = <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_decode_slots_into(&module, &pt, &mut slots);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("at most 127 torus bits"));
+        let result = pollster::block_on(crate::ckks_decode_slots(&module, &pt, &mut slots));
+        assert_eq!(result.unwrap_err().to_string(), error);
+    });
+    assert_eq!(events, (0, 0, 0));
+}
+
+/// The codec of `f32` takes a plaintext and values of one scratch arena, which a device without 64-bit integers cannot bind
+/// together.
+#[test]
+fn f32_codec_shares_an_arena() {
+    use poulpy_ckks::{
+        CKKSLayout, GLWEPlaintextMeta, Scale,
+        layouts::{
+            CKKSEncodingBuffer, CKKSEncodingBufferToBackendMut, ScratchArenaTakeCKKSEncodingBuffer, ScratchArenaTakeCKKSPlaintext,
+        },
+        oep::CKKSEncodingImpl,
+        test_suite::parity::helpers::fixture_plaintext,
+    };
+    use poulpy_core::layouts::GLWELayout;
+    use poulpy_hal::{
+        api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
+        layouts::{Backend, CopyFromHost, CopyToHost, ScratchOwned},
+    };
+
+    let n = 64usize;
+    let module = Module::<Gpu>::new(n as u64);
+    let layout = CKKSLayout {
+        glwe_layout: GLWELayout {
+            n: n.into(),
+            base2k: 17usize.into(),
+            k: 51usize.into(),
+            rank: 0usize.into(),
+        },
+        meta: GLWEPlaintextMeta {
+            scale: Scale::Log(30),
+            ..Default::default()
+        },
+    };
+    let values: Vec<f32> = (0..n).map(|i| (i as f32 * 0.7).sin()).collect();
+    for slots in [false, true] {
+        let mut expected = fixture_plaintext::<_, Standard>(&module, &layout, 31);
+        let mut buffer = CKKSEncodingBuffer::<<Gpu as Backend>::OwnedBuf, f32>::from_host::<Gpu>(&values);
+        let mut scratch = ScratchOwned::<Gpu>::alloc(1 << 16);
+        let (mut pt, arena) = scratch.borrow().take_ckks_plaintext_like_scratch::<_, Standard>(&expected);
+        let (mut carved, _) = arena.take_ckks_encoding_buffer_scratch::<f32>(n);
+        carved.to_backend_mut().data.copy_from_host(bytemuck::cast_slice(&values));
+        if slots {
+            Gpu::ckks_encode_slots_into(&module, &mut expected, &mut buffer).unwrap();
+            Gpu::ckks_encode_slots_into(&module, &mut pt, &mut carved).unwrap();
+        } else {
+            Gpu::ckks_encode_coeffs_into(&module, &mut expected, &buffer).unwrap();
+            Gpu::ckks_encode_coeffs_into(&module, &mut pt, &carved).unwrap();
+        }
+        assert!(
+            snapshot::<Gpu, _, Standard>(&pt) == snapshot::<Gpu, _, Standard>(&expected),
+            "plaintexts differ"
+        );
+        if slots {
+            Gpu::ckks_decode_slots_into(&module, &expected, &mut buffer).unwrap();
+            Gpu::ckks_decode_slots_into(&module, &pt, &mut carved).unwrap();
+        } else {
+            Gpu::ckks_decode_coeffs_into(&module, &expected, &mut buffer).unwrap();
+            Gpu::ckks_decode_coeffs_into(&module, &pt, &mut carved).unwrap();
+        }
+        let decoded = buffer.to_host::<Gpu>();
+        let mut bytes = vec![0; size_of_val(decoded.as_slice())];
+        carved.to_backend_mut().data.copy_to_host(&mut bytes);
+        assert!(bytes == bytemuck::cast_slice::<f32, u8>(&decoded));
+        assert!(decoded.iter().zip(&values).all(|(got, value)| (got - value).abs() < 1e-5));
+    }
+}
+
 /// Coefficients at the ends of the range of a plaintext and of its integers, one ulp and one unit past them, halfway
 /// between two integers and not finite: the device writes the limbs of the portable backend or returns its error,
 /// leaving the plaintext as it was. A replicated plaintext bounds the integers before their shaping.

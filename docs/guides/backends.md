@@ -90,7 +90,7 @@ The implementation is written once, and each CubeCL runtime has its own backend 
 | `NTT4x30Hip` | HIP | AMD | `enable-hip` |
 | `NTT4x30Wgpu` | wgpu | Metal on Apple, Vulkan, other wgpu targets | `enable-metal`, `enable-vulkan`, `enable-wgpu` |
 
-Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv` and `enable-bin-fhe` add the scheme layers.
+Each type serves both rings like the CPU types, and `enable-core`, `enable-ckks`, `enable-blas`, `enable-gbfv`, `enable-bin-fhe` and `enable-mhe` add the scheme layers.
 A backend type owns one device for the life of the process: the first device of its runtime, or the one chosen with `GpuRuntime::select_device` before the first module or buffer of that runtime is created.
 
 Buffers live on the device, so data moves explicitly.
@@ -98,6 +98,9 @@ The GPU backend generates the CKKS bootstrapping keys and prepares them with `Bo
 The binary-FHE client also generates and prepares its keys, encrypts and decrypts on the device. The host uploads each encrypted word or bit, and one polynomial to prepare the keys, and reads each decrypted word. Allocating a prepared word uploads its public packing constant once.
 A host backend can also generate the keys and encrypt: `TransferInto` moves the layouts to the GPU backend, which prepares and evaluates, and moves results back to decrypt.
 Operations are queued; `Module::synchronize` returns once they have completed, and a transfer to the host waits for what it reads.
+In a browser, await `Wgpu::initialize()` before creating the first module or buffer. An unavailable device index returns an error. Await `download()` on a buffer or view to read its contents and `handle(&module).synchronized()` to wait for queued work.
+For CKKS, await `poulpy_gpu_portable::ckks_encode_slots` or `poulpy_gpu_portable::ckks_encode_coeffs` to encode and `poulpy_gpu_portable::ckks_decode_slots` to decode on a `CKKSEncodingBuffer`, then await `buffer.data.download()` to read the slots. Synchronous encoding and standalone transforms return an error on WebAssembly. Synchronous decoding returns an error when a range check or host staging would block. For GBFV, call `GBFVEncodingOps::gbfv_decode_slots` and download the buffer.
+`FheUint::decrypt` blocks as well: call `glwe_decrypt`, download the plaintext and pass it to `FheUint::decode_plaintext_host`.
 Normalization at radices above 62 bits uses host staging.
 The GPU draws secrets, noise and uniform masks on the device under ChaCha8. A module requesting Poseidon2 for any role is refused before device setup. With the same generators and seeds, CPU and GPU draws agree.
 CKKS encoding and decoding of `f32` and `f64` run on the device with the operations of the portable codec computed on integers, which returns the same bytes. An encoding reads the verdict of its range check back before it writes the plaintext.
