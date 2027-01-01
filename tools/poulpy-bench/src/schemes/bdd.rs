@@ -6,7 +6,10 @@ use poulpy_bin_fhe::{
     bdd_arithmetic::*,
     blind_rotation::*,
     circuit_bootstrapping::*,
-    reference::{bdd::FheUintPrepareReference, blind_rotation::BlindRotationExecuteReference},
+    reference::{
+        bdd::FheUintPrepareReference,
+        blind_rotation::{BlindRotationExecuteReference, BlindRotationKeyEncryptSkReference},
+    },
     test_suite::parity::{ParityBackend, fill_digits},
 };
 use poulpy_core::{Distribution, GLWECopy, TransferInto, api::*, layouts::*};
@@ -15,7 +18,7 @@ use poulpy_hal::{
     layouts::{Backend, HostBytesBackend, Module, ScratchArena, ScratchOwned, ZnxViewMut},
 };
 
-/// Module operations used by the two BDD benchmark points and their reference versions.
+/// Module operations used by the BDD benchmark points and their reference versions.
 pub trait BddBenchModule<B: ParityBackend>:
     ModuleNew<B>
     + BlindRotationKeyPreparedFactory<CGGI, B>
@@ -349,6 +352,62 @@ impl std::fmt::Display for BddPoint {
     }
 }
 
+impl BddPoint {
+    fn key_layout(&self) -> BlindRotationKeyLayout {
+        BlindRotationKeyLayout {
+            n_glwe: self.n.into(),
+            n_lwe: self.n_lwe.into(),
+            base2k: 17usize.into(),
+            dnum: 3usize.into(),
+            k_aux: 17usize.into(),
+            rank: 1usize.into(),
+        }
+    }
+}
+
+fn runner_blind_rotation_key_encrypt_sk<B: ParityBackend + 'static, M: Measurement, const REFERENCE: bool>(
+    b: &mut Bencher<'_, M>,
+    params: &BddPoint,
+) where
+    Module<B>: BddBenchModule<B>
+        + GLWESecretPreparedFactory<B>
+        + BlindRotationKeyEncryptSk<CGGI, B>
+        + BlindRotationKeyEncryptSkReference<CGGI, B>,
+{
+    let name = if REFERENCE {
+        "blind_rotation_key_encrypt_sk_reference"
+    } else {
+        "blind_rotation_key_encrypt_sk"
+    };
+    timed::<B, _, _>(b, name, params, || {
+        let layout = params.key_layout();
+        let module = Module::<B>::new(params.n as u64);
+        let mut source = module.source([5; 32]);
+        let mut secret = module.glwe_secret_alloc(layout.rank);
+        module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut source);
+        let mut sk = module.glwe_secret_prepared_alloc(layout.rank);
+        module.glwe_secret_prepare(&mut sk, &secret);
+        let mut lwe = module.lwe_secret_alloc(layout.n_lwe);
+        module.lwe_secret_fill_binary_block(&mut lwe, params.block, &mut source);
+        let mut key = BlindRotationKey::<B::OwnedBuf, CGGI, i64>::alloc(&module, &layout);
+        let mut scratch = ScratchOwned::<B>::alloc(if REFERENCE {
+            module.blind_rotation_key_encrypt_sk_tmp_bytes_reference(&layout)
+        } else {
+            module.blind_rotation_key_encrypt_sk_tmp_bytes(&layout)
+        });
+        let (mut xe, mut xa) = (module.source([6; 32]), module.source([7; 32]));
+        module.synchronize();
+        Box::new(move || {
+            if REFERENCE {
+                module.blind_rotation_key_encrypt_sk_reference(&mut key, &lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+            } else {
+                module.blind_rotation_key_encrypt_sk(&mut key, &lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+            }
+            module.synchronize();
+        })
+    })
+}
+
 fn runner_blind_rotation_execute<B: ParityBackend + 'static, M: Measurement, const REFERENCE: bool>(
     b: &mut Bencher<'_, M>,
     params: &BddPoint,
@@ -364,19 +423,7 @@ fn runner_blind_rotation_execute<B: ParityBackend + 'static, M: Measurement, con
         },
         params,
         || {
-            let rotation = Rotation::<B>::new(
-                BlindRotationKeyLayout {
-                    n_glwe: params.n.into(),
-                    n_lwe: params.n_lwe.into(),
-                    base2k: 17usize.into(),
-                    dnum: 3usize.into(),
-                    k_aux: 17usize.into(),
-                    rank: 1usize.into(),
-                },
-                Distribution::BinaryBlock(params.block),
-                1,
-                34,
-            );
+            let rotation = Rotation::<B>::new(params.key_layout(), Distribution::BinaryBlock(params.block), 1, 34);
             let mut res = rotation.module.glwe_alloc_from_infos(&rotation.output);
             let mut scratch = rotation.scratch(REFERENCE, &res);
             rotation.module.synchronize();
@@ -427,12 +474,25 @@ fn runner_fhe_uint_prepare<B: ParityBackend + 'static, M: Measurement, const REF
     )
 }
 
-/// Registers the backend and reference measurements for both operations at the BDD example dimensions.
+/// Registers the backend and reference measurements at the BDD example dimensions.
 pub fn bench_bdd<B: ParityBackend + 'static>(c: &mut Criterion)
 where
-    Module<B>: BddBenchModule<B>,
+    Module<B>: BddBenchModule<B>
+        + GLWESecretPreparedFactory<B>
+        + BlindRotationKeyEncryptSk<CGGI, B>
+        + BlindRotationKeyEncryptSkReference<CGGI, B>,
 {
     let ops = [
+        BenchOp {
+            layer: "bin_fhe",
+            name: "blind_rotation_key_encrypt_sk",
+            runner: runner_blind_rotation_key_encrypt_sk::<B, _, false>,
+        },
+        BenchOp {
+            layer: "bin_fhe",
+            name: "blind_rotation_key_encrypt_sk_reference",
+            runner: runner_blind_rotation_key_encrypt_sk::<B, _, true>,
+        },
         BenchOp {
             layer: "bin_fhe",
             name: "blind_rotation_execute",

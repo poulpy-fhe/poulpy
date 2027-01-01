@@ -18,7 +18,7 @@ use std::{
 use cubecl::{prelude::*, server::Handle};
 use poulpy_hal::layouts::{CopyFromHost, CopyToHost};
 
-use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream, upload::wiped_copy};
+use super::{Binding, GpuRuntime, HostEvent, Label, access, host_event, launch, on_stream, upload::wiped_bytes};
 
 /// Owned allocations are padded like host ones (`poulpy_hal::layouts::padded_bytes`):
 /// a host-staged transfer moves an owned buffer byte for byte, so both sides
@@ -125,6 +125,11 @@ pub(crate) mod parked {
     /// Parks the buffers this thread drops until the guard is dropped, which releases them.
     pub(crate) struct Parking(());
 
+    #[cfg(feature = "enable-ckks")]
+    pub(crate) fn active() -> bool {
+        PARKED.with_borrow(Option::is_some)
+    }
+
     pub(crate) fn start() -> Parking {
         PARKED.with_borrow_mut(|parked| *parked = Some(Vec::new()));
         Parking(())
@@ -182,15 +187,25 @@ fn released() -> std::sync::MutexGuard<'static, Vec<(TypeId, String)>> {
 /// reports: a device fault, a launch failure an allocation alive at the call
 /// carries, or one a buffer carried when it was released since the last call.
 pub(crate) fn synchronize<RT: GpuRuntime>() {
+    let _access = access::shared();
+    pollster::block_on(synchronized::<RT>());
+}
+
+/// [`synchronize`] without blocking the thread, for the work queued when it is called.
+pub(crate) fn synchronized<RT: GpuRuntime>() -> impl Future<Output = ()> + use<RT> {
+    host_event(HostEvent::Sync, 0);
     let handles: Vec<Handle> = live()
         .values()
         .filter(|(runtime, _)| *runtime == TypeId::of::<RT>())
         .map(|(_, handle)| handle.clone())
         .collect();
     let _access = access::shared();
-    pollster::block_on(RT::client().sync_buffers(handles.iter()))
-        .unwrap_or_else(|error| panic!("device synchronization failed: {error:?}"));
-    raise_released::<RT>("device synchronization failed");
+    let done = RT::client().sync_buffers(handles.iter());
+    async move {
+        done.await
+            .unwrap_or_else(|error| panic!("device synchronization failed: {error:?}"));
+        raise_released::<RT>("device synchronization failed");
+    }
 }
 
 /// Panics with the first launch failure a buffer of the runtime carried when
@@ -248,6 +263,20 @@ fn allocate<RT: GpuRuntime>(len: usize) -> Option<Allocation> {
     })
 }
 
+fn read_handle(id: u64, handle: &Handle, reserved: usize, offset: usize, len: usize) -> Handle {
+    assert!(offset <= reserved && len <= reserved - offset, "device read out of bounds");
+    host_event(HostEvent::Read, id);
+    handle
+        .clone()
+        .offset_start(offset as u64)
+        .offset_end((reserved - offset - len) as u64)
+}
+
+fn source<RT: GpuRuntime>(allocation: &Allocation, offset: usize, len: usize) -> Handle {
+    settle::<RT>(allocation);
+    read_handle(allocation.id, &allocation.handle, allocation.reserved, offset, len)
+}
+
 fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mut [u8]) {
     let Some(allocation) = allocation else {
         assert!(dst.is_empty(), "read from an empty device buffer");
@@ -256,15 +285,7 @@ fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mu
     if dst.is_empty() {
         return;
     }
-    let end = offset + dst.len();
-    assert!(end <= allocation.reserved, "device read out of bounds");
-    settle::<RT>(allocation);
-    let handle = allocation
-        .handle
-        .clone()
-        .offset_start(offset as u64)
-        .offset_end((allocation.reserved - end) as u64);
-    host_event(HostEvent::Read, allocation.id);
+    let handle = source::<RT>(allocation, offset, dst.len());
     let _access = access::shared();
     let bytes = RT::client()
         .read_one(handle)
@@ -274,12 +295,30 @@ fn read<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, dst: &mu
     dst.copy_from_slice(&bytes[..dst.len()]);
 }
 
+fn download<RT: GpuRuntime>(handle: Option<Handle>, len: usize) -> impl Future<Output = Vec<u8>> + use<RT> {
+    let pending = handle.map(|handle| {
+        let _access = access::shared();
+        RT::client().read_async(vec![handle])
+    });
+    async move {
+        let Some(pending) = pending else { return Vec::new() };
+        let read = pending.await.unwrap_or_else(|error| panic!("device read failed: {error:?}"));
+        raise_released::<RT>("device read failed");
+        read[0][..len].to_vec()
+    }
+}
+
 fn write<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, src: &[u8]) {
     write_padded::<RT>(allocation, offset, src.len(), src);
 }
 
-/// [`write`] of `src` and the zeros up to `len` bytes, as one host copy, erased once CubeCL is done with it.
+/// [`write`] of `src` and the zeros up to `len` bytes, as one host copy.
 fn write_padded<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, len: usize, src: &[u8]) {
+    write_filled::<RT>(allocation, offset, len, |bytes| bytes[..src.len()].copy_from_slice(src));
+}
+
+/// [`write`] of the `len` bytes that `fill` writes over zeros, to one host copy erased once CubeCL is done with it.
+fn write_filled<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, len: usize, fill: impl FnOnce(&mut [u8])) {
     let Some(allocation) = allocation else {
         assert!(len == 0, "write to an empty device buffer");
         return;
@@ -297,7 +336,7 @@ fn write_padded<RT: GpuRuntime>(allocation: &Option<Allocation>, offset: usize, 
         .offset_end((allocation.reserved - end) as u64);
     host_event(HostEvent::Write, allocation.id);
     let _access = access::shared();
-    RT::client().write(&handle, wiped_copy(src, len));
+    RT::client().write(&handle, wiped_bytes(len, fill));
 }
 
 /// Writes `src` at byte `offset` of `allocation` and zeroes the following
@@ -330,6 +369,12 @@ fn allocation_of(binding: &Binding) -> Option<Allocation> {
 /// Reads `dst.len()` bytes at byte `offset` of the allocation `binding` views.
 pub(crate) fn read_at<RT: GpuRuntime>(binding: &Binding, offset: usize, dst: &mut [u8]) {
     read::<RT>(&allocation_of(binding), offset, dst);
+}
+
+#[cfg(feature = "enable-ckks")]
+pub(crate) fn download_binding<RT: GpuRuntime>(binding: &Binding) -> impl Future<Output = Vec<u8>> + use<RT> {
+    let handle = read_handle(binding.id, &binding.handle, binding.reserved, binding.offset, binding.len);
+    download::<RT>(Some(handle), binding.len)
 }
 
 /// Writes `src` at byte `offset` of the allocation `binding` views.
@@ -485,6 +530,11 @@ impl<RT: GpuRuntime> GpuBuf<RT> {
         bytes
     }
 
+    /// [`GpuRef::download`] of the whole buffer.
+    pub fn download(&self) -> impl Future<Output = Vec<u8>> + use<RT> {
+        self.view().download()
+    }
+
     /// Writes `src` at the start of the buffer and zeroes the rest.
     pub(crate) fn write_prefix(&mut self, src: &[u8]) {
         write_prefix_at::<RT>(&self.allocation, 0, self.len, src);
@@ -597,6 +647,23 @@ impl<RT: GpuRuntime> GpuRef<'_, RT> {
         self.offset
     }
 
+    /// The bytes the view holds once the work queued before the call completes, read without blocking the thread: a browser
+    /// refuses the transfers of [`CopyToHost`], which wait for them.
+    ///
+    /// The future does not borrow the view. Later work on the buffer does not change what it returns.
+    ///
+    /// # Panics
+    ///
+    /// The future panics on a launch failure the buffer carries, as a transfer does.
+    pub fn download(&self) -> impl Future<Output = Vec<u8>> + use<RT> {
+        let handle = self
+            .allocation
+            .as_ref()
+            .filter(|_| self.len != 0)
+            .map(|a| source::<RT>(a, self.offset, self.len));
+        download::<RT>(handle, self.len)
+    }
+
     /// Serializes writers to the auxiliary storage of a shared coefficient buffer on this allocation.
     #[cfg(feature = "enable-ckks")]
     pub(crate) fn lock_codec(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -640,6 +707,12 @@ impl<RT: GpuRuntime> GpuMut<'_, RT> {
     /// Writes `src` at the start of the view and zeroes the rest.
     pub(crate) fn write_prefix(&mut self, src: &[u8]) {
         write_prefix_at::<RT>(&self.allocation, self.offset, self.len, src);
+    }
+
+    /// Writes the view with the bytes that `fill` writes over zeros. Their host copy is erased, so they can be secret.
+    #[cfg(feature = "enable-bin-fhe")]
+    pub(crate) fn write_with(&mut self, fill: impl FnOnce(&mut [u8])) {
+        write_filled::<RT>(&self.allocation, self.offset, self.len, fill);
     }
 }
 

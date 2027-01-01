@@ -5,20 +5,21 @@ poulpy_bin_fhe::bin_fhe_reference_test_suite!(mod reference, backend = crate::te
 
 use poulpy_bench::schemes::bdd::{Gadget, Gadgets};
 use poulpy_bin_fhe::{
-    api::{FheUintPrepare, FheUintPreparedEncryptSk},
+    api::{BlindRotationKeyEncryptSk, FheUintPrepare, FheUintPreparedEncryptSk},
     bdd_arithmetic::{FheUint, FheUintPrepared, FheUintPreparedFactory, GetGGSWBit, UnsignedInteger},
-    blind_rotation::BlindRotationKeyLayout,
+    blind_rotation::{BlindRotationKey, BlindRotationKeyLayout, CGGI},
     reference::bdd::FheUintPrepareReference,
 };
 use poulpy_core::{
     Distribution,
-    api::GLWESecretPreparedFactory,
-    layouts::{GLWEAlloc, SetK},
-    test_suite::assert_refuses_before_scratch,
+    api::{GLWESecretPreparedFactory, GLWESecretSampling, LWESecretSampling},
+    layouts::{GLWEAlloc, GLWESecretAlloc, LWEInfos, LWESecretAlloc, SetK},
+    test_suite::{assert_refuses_before_scratch, assert_wipes_scratch},
 };
+use poulpy_cpu_portable::NTT4x30Portable;
 use poulpy_hal::{
     api::{ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, DataView, ScratchOwned},
+    layouts::{Backend, DataView, Module, ScratchOwned},
 };
 
 type Gpu = crate::tests::Gpu;
@@ -300,7 +301,8 @@ fn client_stays_on_the_device() {
     } = Preparation::<u32>::new(256, 77, 7, 2, true);
     let mut keys = None;
     let events = host_events(|| keys = Some(Preparation::<u32>::keys(&module, &layout, 7)));
-    assert_eq!(events, (0, 1, 0), "keys");
+    // The base of the LWE secret, and the seeds of the three batches of the blind-rotation key.
+    assert_eq!(events, (0, 4, 0), "keys");
     let (secret, key) = keys.unwrap();
     let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
     module.glwe_secret_prepare(&mut sk, &secret);
@@ -317,12 +319,12 @@ fn client_stays_on_the_device() {
                 &module, &output,
             )),
     );
-    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.encrypt_sk_tmp_bytes(&module), |work| {
+    assert_wipes_scratch::<Gpu>(packed.encrypt_sk_tmp_bytes(&module), |work| {
         let events = host_events(|| packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, work));
         assert_eq!(events, (0, 1, 0), "encryption");
     });
     let mut got = 0;
-    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(packed.decrypt_tmp_bytes(&module), |work| {
+    assert_wipes_scratch::<Gpu>(packed.decrypt_tmp_bytes(&module), |work| {
         let events = host_events(|| got = packed.decrypt(&module, &sk, work));
         assert_eq!((events, got), ((1, 0, 0), word), "decryption");
     });
@@ -332,8 +334,163 @@ fn client_stays_on_the_device() {
     assert_eq!(events, (0, 32, 0), "encryption of the prepared bits");
     got = 0;
     // Packing reuses the public unit from preparation. Only the decrypted word is downloaded.
-    poulpy_core::test_suite::assert_wipes_scratch::<Gpu>(bits.decrypt_tmp_bytes(&module, &key), |work| {
+    assert_wipes_scratch::<Gpu>(bits.decrypt_tmp_bytes(&module, &key), |work| {
         let events = host_events(|| got = bits.decrypt(&module, &sk, &key, work));
         assert_eq!((events, got), ((1, 0, 0), word), "decryption of the prepared bits");
     });
+}
+
+/// The blind-rotation key is that of `NTT4x30Portable`, limb for limb, with its noise estimates and its distribution. The
+/// sources advance alike, and the scratch is left erased.
+#[test]
+fn blind_rotation_key_matches_portable() {
+    // More coefficients than a batch, an incomplete last limb, one coefficient, noise wider than the last limb, and a batch
+    // that the largest buffer of a browser does not hold whole.
+    for infos in [
+        layout(256, 35, 17, 3, 17, 1),
+        layout(64, 33, 12, 2, 17, 2),
+        layout(64, 1, 52, 1, 60, 3),
+        layout(64, 3, 62, 2, 65, 1),
+        layout(4096, 33, 17, 3, 17, 1),
+    ] {
+        macro_rules! key {
+            ($backend:ty) => {{
+                let module = Module::<$backend>::new(infos.n_glwe.as_usize() as u64);
+                let mut secret = module.glwe_secret_alloc(infos.rank);
+                module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut module.source([7; 32]));
+                let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+                module.glwe_secret_prepare(&mut sk, &secret);
+                let mut sk_lwe = module.lwe_secret_alloc(infos.n_lwe);
+                module.lwe_secret_fill_binary_prob(&mut sk_lwe, 0.5, &mut module.source([6; 32]));
+                let mut key = BlindRotationKey::<<$backend as Backend>::OwnedBuf, CGGI, i64>::alloc(&module, &infos);
+                let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+                let bytes = module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos);
+                let snapshot = |key: &BlindRotationKey<_, CGGI, i64>| {
+                    key.keys()
+                        .iter()
+                        .map(|key| (<$backend>::to_host_bytes(key.data().data()), key.noise()))
+                        .collect::<Vec<_>>()
+                };
+                assert_wipes_scratch::<$backend>(bytes, |scratch| {
+                    module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut xe, &mut xa, scratch)
+                });
+                let (before, distribution) = (snapshot(&key), key.distribution());
+                if infos.n_glwe.as_usize() == 64 {
+                    let (mut noise, mut mask) = (module.source([10; 32]), module.source([11; 32]));
+                    assert_refuses_before_scratch::<$backend>(
+                        bytes - 1,
+                        "blind_rotation_key_encrypt_sk: insufficient scratch",
+                        |s| module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut noise, &mut mask, s),
+                    );
+                    assert!(snapshot(&key) == before && key.distribution() == distribution);
+                    assert!(noise.new_public_seed() == module.source([10; 32]).new_public_seed());
+                    assert!(mask.new_public_seed() == module.source([11; 32]).new_public_seed());
+                }
+                (
+                    before,
+                    distribution,
+                    [*xe.new_private_seed().as_bytes(), *xa.new_private_seed().as_bytes()],
+                )
+            }};
+        }
+        let (expected, got) = (key!(NTT4x30Portable), key!(Gpu));
+        for (i, (expected, got)) in expected.0.iter().zip(&got.0).enumerate() {
+            assert!(expected.0 == got.0, "{infos:?}: element {i} differs");
+            assert!(
+                got.1.is_some() && expected.1 == got.1,
+                "{infos:?}: the noise of element {i} differs"
+            );
+        }
+        assert_eq!(expected.0.len(), got.0.len());
+        assert!(expected.1 == got.1, "{infos:?}: the distributions differ");
+        assert!(expected.2 == got.2, "{infos:?}: the sources differ");
+    }
+}
+
+/// A key without elements, a layout without rows and one past the module degree meet the outcome of `NTT4x30Portable`.
+#[test]
+fn blind_rotation_key_refusals_match_portable() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    macro_rules! outcome {
+        ($backend:ty, $degree:expr, $infos:expr) => {{
+            let infos: BlindRotationKeyLayout = $infos;
+            catch_unwind(AssertUnwindSafe(|| {
+                let module = Module::<$backend>::new($degree);
+                let mut scratch = ScratchOwned::<$backend>::alloc(module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos));
+                let mut secret = module.glwe_secret_alloc(infos.rank);
+                module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut module.source([7; 32]));
+                let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+                module.glwe_secret_prepare(&mut sk, &secret);
+                let mut sk_lwe = module.lwe_secret_alloc(1usize.into());
+                module.lwe_secret_fill_binary_prob(&mut sk_lwe, 0.5, &mut module.source([6; 32]));
+                let mut key = BlindRotationKey::<<$backend as Backend>::OwnedBuf, CGGI, i64>::alloc(&module, &infos);
+                let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+                module.blind_rotation_key_encrypt_sk(&mut key, &sk_lwe, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+            }))
+            .map_err(|panic| match panic.downcast::<String>() {
+                Ok(message) => *message,
+                Err(panic) => panic.downcast_ref::<&str>().expect("a message").to_string(),
+            })
+        }};
+    }
+    for (degree, infos, refused) in [
+        (64, layout(64, 0, 17, 3, 17, 1), true),
+        (64, layout(64, 1, 17, 0, 17, 1), false),
+        (64, layout(128, 1, 17, 3, 17, 1), true),
+    ] {
+        let (expected, got) = (outcome!(NTT4x30Portable, degree, infos), outcome!(Gpu, degree, infos));
+        assert_eq!(expected.is_err(), refused, "{infos:?}");
+        assert_eq!(expected, got, "{infos:?}");
+    }
+}
+
+/// The encryption of a packed word and its decryption are those of `NTT4x30Portable`, limb for limb.
+#[test]
+fn client_matches_portable() {
+    use poulpy_core::{
+        GLWECopy,
+        api::GLWEDecrypt,
+        layouts::{GLWELayout, GLWEPlaintextAlloc},
+    };
+
+    let input = GLWELayout {
+        n: 256usize.into(),
+        base2k: 17usize.into(),
+        k: 34usize.into(),
+        rank: 2usize.into(),
+    };
+    let word = 0x9e37_79b9u32;
+    macro_rules! client {
+        ($backend:ty) => {{
+            let module = Module::<$backend>::new(256);
+            let mut secret = module.glwe_secret_alloc(input.rank);
+            module.glwe_secret_fill_ternary_prob(&mut secret, 0.5, &mut module.source([7; 32]));
+            let mut sk = module.glwe_secret_prepared_alloc_from_infos(&secret);
+            module.glwe_secret_prepare(&mut sk, &secret);
+            let mut packed: FheUint<<$backend as Backend>::OwnedBuf, u32, i64> = FheUint::alloc_from_infos(&module, &input);
+            let mut scratch = ScratchOwned::<$backend>::alloc(
+                packed
+                    .encrypt_sk_tmp_bytes::<_, $backend>(&module)
+                    .max(packed.decrypt_tmp_bytes::<_, $backend>(&module))
+                    .max(GLWEDecrypt::<$backend>::glwe_decrypt_tmp_bytes(&module, &packed))
+                    .max(GLWECopy::<$backend>::glwe_copy_tmp_bytes(&module, &input, &packed)),
+            );
+            let (mut xe, mut xa) = (module.source([8; 32]), module.source([9; 32]));
+            packed.encrypt_sk(&module, word, &sk, &mut xe, &mut xa, &mut scratch.borrow());
+            let mut phase = module.glwe_plaintext_alloc_from_infos(&packed);
+            module.glwe_decrypt(&packed, &mut phase, &sk, &mut scratch.borrow());
+            let mut ciphertext = module.glwe_alloc_from_infos(&input);
+            module.glwe_copy(&mut ciphertext, &packed, &mut scratch.borrow());
+            (
+                <$backend>::to_host_bytes(ciphertext.data().data()),
+                <$backend>::to_host_bytes(phase.data().data()),
+                packed.decrypt(&module, &sk, &mut scratch.borrow()),
+            )
+        }};
+    }
+    let (expected, got) = (client!(NTT4x30Portable), client!(Gpu));
+    assert!(expected.0 == got.0, "the ciphertexts differ");
+    assert!(expected.1 == got.1, "the phases differ");
+    assert_eq!((expected.2, got.2), (word, word));
 }

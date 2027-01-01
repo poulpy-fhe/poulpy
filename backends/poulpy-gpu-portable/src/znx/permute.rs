@@ -4,7 +4,7 @@
 use cubecl::prelude::*;
 
 use super::Column;
-use crate::runtime::{Binding, GpuRuntime, Label, launch};
+use crate::runtime::{Binding, GpuRuntime, Label, Word, launch_words};
 
 /// A signed permutation, as the gather each output coefficient performs.
 #[derive(Clone, Copy)]
@@ -30,9 +30,9 @@ fn inverse_odd(p: i64, modulus: u64) -> u32 {
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments, unused_assignments)]
-fn permute_kernel(
-    res: &mut [u64],
-    a: &[u64],
+fn permute_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
     n: u32,
     limbs: u32,
     words: u32,
@@ -73,8 +73,8 @@ fn permute_kernel(
                 zero = true;
             }
         }
-        let mut lo = 0u64;
-        let mut hi = 0u64;
+        let mut lo = W::of(0u32);
+        let mut hi = W::of(0u32);
         if !zero {
             let src = a_base + limb * a_stride + index * words;
             lo = a[src as usize];
@@ -82,11 +82,11 @@ fn permute_kernel(
                 hi = a[(src + 1u32) as usize];
             }
             if negate {
-                hi = 0u64 - hi;
-                if lo != 0u64 {
-                    hi -= 1u64;
+                hi = W::of(0u32) - hi;
+                if lo != W::of(0u32) {
+                    hi -= W::of(1u32);
                 }
-                lo = 0u64 - lo;
+                lo = W::of(0u32) - lo;
             }
         }
         let dst = res_base + limb * res_stride + t * words;
@@ -112,11 +112,11 @@ pub(crate) fn permute<RT: GpuRuntime>(res: &Column, a: &Column, map: Map) {
         Map::AutomorphismCI { p } => (inverse_odd(p, 4 * n), 0u32, 1u32),
     };
     let units = res.n * res.size;
-    launch!(
-        RT, if res.words == 2 { Label::BigPermute } else { Label::ZnxPermute }, units * 16 * res.words as usize, permute_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, if res.words == 2 { Label::BigPermute } else { Label::ZnxPermute }, units * 16 * res.words as usize, permute_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
-            a.binding => u64,
+            res.binding => W,
+            a.binding => W,
         ];
         [
             res.n as u32,
@@ -137,9 +137,9 @@ pub(crate) fn permute<RT: GpuRuntime>(res: &Column, a: &Column, map: Map) {
 
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn ci_kernel(
-    res: &mut [i64],
-    a: &[i64],
+fn ci_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
     res_n: u32,
     limbs: u32,
     res_base: u32,
@@ -153,7 +153,7 @@ fn ci_kernel(
     if pos < res_n * limbs {
         let limb = pos / res_n;
         let t = pos - limb * res_n;
-        let mut value = 0i64;
+        let mut value = W::of(0u32);
         if limb < a_size {
             let src = a_base + limb * a_stride;
             if trace == 0u32 {
@@ -162,12 +162,12 @@ fn ci_kernel(
                 if t < n {
                     value = a[(src + t) as usize];
                 } else if t > n {
-                    value = 0i64 - a[(src + res_n - t) as usize];
+                    value = W::of(0u32) - a[(src + res_n - t) as usize];
                 }
             } else {
                 // `a` has degree `2n`: `res_0 = 2 a_0`, `res_t = a_t - a_{2n-t}`.
                 if t == 0u32 {
-                    value = a[src as usize] * 2i64;
+                    value = a[src as usize] + a[src as usize];
                 } else {
                     value = a[(src + t) as usize] - a[(src + 2u32 * res_n - t) as usize];
                 }
@@ -183,11 +183,11 @@ fn ci_map<RT: GpuRuntime>(res: &Column, a: &Column, trace: u32) {
         return;
     }
     let units = res.n * res.size;
-    launch!(
-        RT, Label::ZnxRingMap, units * 16, ci_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::ZnxRingMap, units * 16, ci_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => i64,
-            a.binding => i64,
+            res.binding => W,
+            a.binding => W,
         ];
         [
             res.n as u32,
@@ -214,13 +214,13 @@ pub(crate) fn ci_trace<RT: GpuRuntime>(res: &Column, a: &Column) {
 }
 
 #[cube(launch_unchecked)]
-fn move_kernel(res: &mut [u64], tmp: &mut [u64], limb_words: u32, limbs: u32, res_base: u32, res_stride: u32) {
+fn move_kernel<W: Word>(res: &mut [W], tmp: &mut [W], limb_words: u32, limbs: u32, res_base: u32, res_stride: u32) {
     let pos = ABSOLUTE_POS as u32;
     if pos < limb_words * limbs {
         let limb = pos / limb_words;
         let word = pos - limb * limb_words;
         res[(res_base + limb * res_stride + word) as usize] = tmp[pos as usize];
-        tmp[pos as usize] = 0u64;
+        tmp[pos as usize] = W::of(0u32);
     }
 }
 
@@ -232,11 +232,11 @@ pub(crate) fn move_from_temp<RT: GpuRuntime>(res: &Column, tmp: &Binding) {
         return;
     }
     let units = limb_words * res.size;
-    launch!(
-        RT, Label::ZnxMove, units * 24, move_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::ZnxMove, units * 24, move_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
-            tmp => u64,
+            res.binding => W,
+            tmp => W,
         ];
         [
             limb_words as u32,

@@ -28,7 +28,7 @@ use super::{
     tables::{RingTables, Table},
 };
 use crate::{
-    runtime::{Binding, GpuBuf, GpuRuntime, Label, NttGeometry, launch},
+    runtime::{Binding, Cell, GpuBuf, GpuRuntime, Label, NttGeometry, Pair, Word, launch},
     znx::Column,
 };
 
@@ -96,8 +96,8 @@ struct Tile {
 impl Tile {
     /// `mt` stages as `ceil(mt / 4)` sub-passes of near-equal radix, with as
     /// many tiles per workgroup as reach the runtime's thread count (and its
-    /// least tile count, strided or not) within its shared memory and 1024
-    /// threads. `busy` sizes the threads of a contiguous tile by its largest
+    /// least tile count, strided or not) within its shared memory and its
+    /// most threads. `busy` sizes the threads of a contiguous tile by its largest
     /// sub-pass (see [`BUSY_TILES`]).
     fn new(geometry: NttGeometry, log_n: u32, first: u32, mt: u32, inverse: bool, busy: bool) -> Self {
         assert!((1..=MAX_TILE_STAGES).contains(&mt) && first + mt <= log_n);
@@ -123,10 +123,10 @@ impl Tile {
         };
         let lanes = geometry.log_shared_lanes;
         let mut log_w = geometry.log_threads.saturating_sub(log_tpt).max(least);
-        while log_w > 0 && (mt + log_w > lanes || log_tpt + log_w > 10) {
+        while log_w > 0 && (mt + log_w > lanes || log_tpt + log_w > geometry.log_max_threads) {
             log_w -= 1;
         }
-        assert!(mt + log_w <= lanes && log_tpt + log_w <= 10);
+        assert!(mt + log_w <= lanes && log_tpt + log_w <= geometry.log_max_threads);
         let (mut sub_k, mut sub_a) = ([0; MAX_SUBS], [0; MAX_SUBS]);
         for step in 0..nsubs {
             // Sub-passes in stage order are 0, 1, ..; the inverse runs them backwards.
@@ -204,8 +204,8 @@ impl Tile {
     }
 }
 
-/// `x mod q` in `[0, q)` for the `i64` of words `(lo, hi)`; `nq` is `-q`
-/// modulo `2^32` (see [`Consts::nq`]).
+/// `x mod q` in `[0, q)` for the `i64` of words `(lo, hi)` and rank `at` in
+/// `src`; `nq` is `-q` modulo `2^32` (see [`Consts::nq`]).
 ///
 /// `x + 2^63 = lo + hb 2^32` with `hb = hi ^ 2^31`, so `x = lo + hb r + c63`
 /// modulo `q`; that sum is below `2^60` and one Barrett step with
@@ -213,19 +213,13 @@ impl Tile {
 /// make the quotient as a high product, and the remainder, below `2q`, is
 /// exact in the low words.
 #[cube]
-fn load_limb(lo: u32, hi: u32, nq: u32, r: u32, c63: u32, mu: u32) -> u32 {
+fn load_limb<S: Cell, W: Word>(src: &[S], at: usize, nq: u32, r: u32, c63: u32, mu: u32) -> u32 {
+    let (lo, hi) = S::halves(src, at);
     let hb = hi ^ 0x8000_0000u32;
-    let t = (lo as u64) + (hb as u64) * (r as u64) + (c63 as u64);
-    let quotient = u32::cast_from(t >> 28u64).mul_hi(mu) >> 1u32;
-    let d = u32::cast_from(t) + quotient * nq;
+    let t = W::of(lo) + W::product(hb, r) + W::of(c63);
+    let quotient = W::low(W::right(t, 28u32)).mul_hi(mu) >> 1u32;
+    let d = W::low(t) + quotient * nq;
     min(d, d + nq)
-}
-
-/// [`load_limb`] of an `i64` loaded as one 64-bit word.
-#[cube]
-fn load_word<S: Int>(word: S, nq: u32, r: u32, c63: u32, mu: u32) -> u32 {
-    let v = u64::cast_from(word);
-    load_limb(u32::cast_from(v), u32::cast_from(v >> 32u64), nq, r, c63, mu)
 }
 
 /// Forward butterfly on lanes in `[0, 4q)`; `wq` is the twiddle's companion,
@@ -376,7 +370,7 @@ fn slot_from(at: usize, #[comptime] lane: usize, #[comptime] g: Tile) -> usize {
 /// touch no memory.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments, unused_assignments)]
-fn tile_pass<S: Int>(
+fn tile_pass<S: Cell, W: Word>(
     dst: &mut [u32],
     src: &[S],
     tw: &[u32],
@@ -503,7 +497,7 @@ fn tile_pass<S: Int>(
             let at = slot(w, r, g);
             #[unroll]
             for l in 0..comptime!(1usize << (mt - ltp)) {
-                sh[slot_from(at, comptime!(l << ltp), g)] = u32::cast_from(src[sbase + plane + first + r + (l << ltp)]);
+                sh[slot_from(at, comptime!(l << ltp), g)] = S::half(src, sbase + plane + first + r + (l << ltp));
             }
         }
         sync_cube();
@@ -543,14 +537,14 @@ fn tile_pass<S: Int>(
                     if step > 0u32 || g.gather {
                         x.push(sh[slot_from(at, comptime!(l << ltl), g)]);
                     } else if source == SOURCE_RESIDUES {
-                        x.push(u32::cast_from(src[sbase + plane + first + (e << lgs)]));
+                        x.push(S::half(src, sbase + plane + first + (e << lgs)));
                     } else {
                         let j = first + (e << lgs);
                         let mut js = j;
                         if embeds {
                             js = j >> src_lg;
                         }
-                        let mut direct = load_word::<S>(src[sbase + js], nq, load_r, load_c63, load_mu);
+                        let mut direct = load_limb::<S, W>(src, sbase + js, nq, load_r, load_c63, load_mu);
                         if embeds {
                             direct = select((j & src_mask) == 0usize, direct, 0u32);
                         }
@@ -561,7 +555,7 @@ fn tile_pass<S: Int>(
                                 // `other` is a multiple of the gap exactly when `j` is.
                                 other >>= src_lg;
                             }
-                            let mut reflected = load_word::<S>(src[sbase + other], nq, load_r, load_c63, load_mu);
+                            let mut reflected = load_limb::<S, W>(src, sbase + other, nq, load_r, load_c63, load_mu);
                             if embeds {
                                 reflected = select((j & src_mask) == 0usize, reflected, 0u32);
                             }
@@ -643,10 +637,11 @@ struct Span<'a> {
 /// longer for its slowest.
 const BUSY_TILES: usize = 1 << 13;
 
-/// A launch of `tile_pass` whose source holds words `S`: `u64` for the
-/// coefficients, `u32` for the residues.
+/// A launch of `tile_pass` whose source holds words `S`: `u32` for the
+/// residues, `u64` for the coefficients, or `u32` pairs without 64-bit
+/// integers.
 #[allow(clippy::too_many_arguments)]
-fn launch<RT: GpuRuntime, S: Int>(
+fn launch<RT: GpuRuntime, S: Cell, W: Word>(
     table: &Table<'_, RT>,
     tile: Tile,
     inverse: bool,
@@ -661,7 +656,7 @@ fn launch<RT: GpuRuntime, S: Int>(
     let polys = 4 * limbs;
     let tiles = polys << (tile.log_n - tile.mt);
     let tile = if tiles >= BUSY_TILES {
-        Tile::new(RT::NTT, tile.log_n, tile.first, tile.mt, inverse, true)
+        Tile::new(RT::ntt(), tile.log_n, tile.first, tile.mt, inverse, true)
     } else {
         tile
     };
@@ -689,7 +684,7 @@ fn launch<RT: GpuRuntime, S: Int>(
     };
     let (limb_magic, limb_log) = limb_div(limbs);
     launch!(
-        RT, label, (polys << tile.log_n) * 8, tile_pass::<S>, (tiles, 1 << tile.log_w, 1 << (tile.log_w + tile.log_tpt));
+        RT, label, (polys << tile.log_n) * 8, tile_pass::<S, W>, (tiles, 1 << tile.log_w, 1 << (tile.log_w + tile.log_tpt));
         [
             dst.binding => u32,
             src.binding => S,
@@ -739,7 +734,7 @@ pub(crate) fn forward<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &DftColum
     }
     let log_n = res.n.ilog2();
     let table = tables.of(res.n);
-    let passes = passes(RT::NTT, log_n, false);
+    let passes = passes(RT::ntt(), log_n, false);
     let load = if tables.invariant() {
         SOURCE_LIMBS_INVARIANT
     } else {
@@ -760,14 +755,19 @@ pub(crate) fn forward<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &DftColum
                 stride: a.stride,
             };
             let log_gap = (res.n / a.n).trailing_zeros();
-            launch::<RT, u64>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
+            if RT::native_words() {
+                launch::<RT, u64, u64>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
+            } else {
+                // The source may share the allocation of the destination, which WebGPU binds once, as one type.
+                launch::<RT, u32, Pair>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
+            }
         } else {
             let src = Span {
                 binding: &res.binding,
                 base: res.base,
                 stride: res.stride,
             };
-            launch::<RT, u32>(&table, tile, false, false, mode, SOURCE_RESIDUES, limbs, dst, src, 0);
+            launch::<RT, u32, u64>(&table, tile, false, false, mode, SOURCE_RESIDUES, limbs, dst, src, 0);
         }
     }
 }
@@ -779,9 +779,9 @@ pub(crate) fn forward<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &DftColum
 /// blocks at once would hold more lanes in shared memory than
 /// `NttGeometry::log_shared_lanes` allows.
 pub(crate) fn inverse_head<RT: GpuRuntime>(log_n: u32, blocks: usize) -> Option<u32> {
-    let passes = passes(RT::NTT, log_n, true);
+    let passes = passes(RT::ntt(), log_n, true);
     let mt = passes[0].mt;
-    (passes.len() == 2 && passes[0].first + mt == log_n && blocks << mt <= 1 << RT::NTT.log_shared_lanes).then_some(mt)
+    (passes.len() == 2 && passes[0].first + mt == log_n && blocks << mt <= 1 << RT::ntt().log_shared_lanes).then_some(mt)
 }
 
 /// The launches of [`inverse`] after the first, in place: `dst` holds the
@@ -804,11 +804,11 @@ fn inverse_from<RT: GpuRuntime>(tables: RingTables<'_, RT>, dst: &DftColumn, src
         return;
     }
     let table = tables.of(dst.n);
-    let passes = passes(RT::NTT, dst.n.ilog2(), true);
+    let passes = passes(RT::ntt(), dst.n.ilog2(), true);
     for (index, &tile) in passes.iter().enumerate().skip(skip) {
         let last = index + 1 == passes.len();
         let from = if index == 0 { src } else { dst };
-        launch::<RT, u32>(
+        launch::<RT, u32, u64>(
             &table,
             tile,
             true,

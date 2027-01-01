@@ -31,7 +31,9 @@ use cubecl::prelude::*;
 use poulpy_hal::{prng::STREAM_CHUNK, wipe_bytes};
 
 use super::Column;
-use crate::runtime::{Binding, GpuRuntime, Label, launch};
+#[cfg(feature = "enable-bin-fhe")]
+use super::Columns;
+use crate::runtime::{Binding, GpuRuntime, Label, Word, launch_words};
 
 /// Words of a thread's generator: the 16 words of its current block, the
 /// index of its next word and its block counter.
@@ -142,6 +144,20 @@ fn new_key(k0: u32, k1: u32, k2: u32, k3: u32, k4: u32, k5: u32, k6: u32, k7: u3
     key
 }
 
+/// The key stored from word `at` of `seeds`.
+#[cfg(feature = "enable-bin-fhe")]
+#[cube]
+fn stored_key<W: Word>(seeds: &[W], at: u32) -> Array<u32> {
+    let mut key = Array::<u32>::new(8usize);
+    #[unroll]
+    for i in 0..4usize {
+        let word = seeds[at as usize + i];
+        key[2 * i] = W::low(word);
+        key[2 * i + 1] = W::high(word);
+    }
+    key
+}
+
 #[cube]
 fn next_u32(rng: &mut Array<u32>, key: &Array<u32>, stream: u32) -> u32 {
     if rng[NEXT] == 16u32 {
@@ -153,17 +169,17 @@ fn next_u32(rng: &mut Array<u32>, key: &Array<u32>, stream: u32) -> u32 {
 }
 
 #[cube]
-fn next_u64(rng: &mut Array<u32>, key: &Array<u32>, stream: u32) -> u64 {
-    let lo = u64::cast_from(next_u32(rng, key, stream));
-    let hi = u64::cast_from(next_u32(rng, key, stream));
-    lo | (hi << 32u64)
+fn next_u64<W: Word>(rng: &mut Array<u32>, key: &Array<u32>, stream: u32) -> W {
+    let lo = next_u32(rng, key, stream);
+    let hi = next_u32(rng, key, stream);
+    W::join(lo, hi)
 }
 
 /// `w64(S, t)` of the sampling laws, `S` the keystream `stream` under `key`.
 #[cube]
-fn w64_at(key: &Array<u32>, stream: u32, t: u32) -> u64 {
+fn w64_at<W: Word>(key: &Array<u32>, stream: u32, t: u32) -> W {
     let mut rng = rng_at(key, stream, 2u32 * t);
-    next_u64(&mut rng, key, stream)
+    next_u64::<W>(&mut rng, key, stream)
 }
 
 /// A uniform integer below `limit > 0`, by rejection on the bits of `limit - 1`.
@@ -183,14 +199,14 @@ fn below_u32(limit: u32, rng: &mut Array<u32>, key: &Array<u32>, stream: u32) ->
 /// Adds the signed digit `digit` to word `index` of `res`, an `i64` or the
 /// low word of an `i128`, wrapping.
 #[cube]
-fn add_digit(res: &mut [u64], index: u32, words: u32, digit: u64) {
+fn add_digit<W: Word>(res: &mut [W], index: u32, words: u32, digit: W) {
     let lo = res[index as usize];
     let sum = lo + digit;
     res[index as usize] = sum;
     if words == 2u32 {
         // The high word takes the sign extension of the digit and the carry.
-        let carry = u64::cast_from(sum < lo);
-        let extension = 0u64 - (digit >> 63u64);
+        let carry = W::of(u32::cast_from(sum < lo));
+        let extension = W::of(0u32) - W::right(digit, 63u32);
         res[(index + 1u32) as usize] += extension + carry;
     }
 }
@@ -243,13 +259,13 @@ fn mw_is(a: &Array<u32>, value: u32, #[comptime] w: usize) -> bool {
 
 /// `dst = a + b`.
 #[cube]
-fn mw_add(dst: &mut Array<u32>, a: &Array<u32>, b: &Array<u32>, #[comptime] w: usize) {
-    let mut carry = 0u64;
+fn mw_add<W: Word>(dst: &mut Array<u32>, a: &Array<u32>, b: &Array<u32>, #[comptime] w: usize) {
+    let mut carry = W::of(0u32);
     #[unroll]
     for i in 0..w {
-        let sum = u64::cast_from(a[i]) + u64::cast_from(b[i]) + carry;
-        dst[i] = u32::cast_from(sum);
-        carry = sum >> 32u64;
+        let sum = W::of(a[i]) + W::of(b[i]) + carry;
+        dst[i] = W::low(sum);
+        carry = W::right(sum, 32u32);
     }
 }
 
@@ -269,29 +285,29 @@ fn mw_sub(dst: &mut Array<u32>, a: &Array<u32>, b: &Array<u32>, #[comptime] w: u
 
 /// `dst = a * s`.
 #[cube]
-fn mw_mul_u32(dst: &mut Array<u32>, a: &Array<u32>, s: u32, #[comptime] w: usize) {
-    let mut carry = 0u64;
+fn mw_mul_u32<W: Word>(dst: &mut Array<u32>, a: &Array<u32>, s: u32, #[comptime] w: usize) {
+    let mut carry = W::of(0u32);
     #[unroll]
     for i in 0..w {
-        let product = u64::cast_from(a[i]) * u64::cast_from(s) + carry;
-        dst[i] = u32::cast_from(product);
-        carry = product >> 32u64;
+        let product = W::product(a[i], s) + carry;
+        dst[i] = W::low(product);
+        carry = W::right(product, 32u32);
     }
 }
 
 /// `dst = a * b`, the low `w` limbs. Not unrolled: a large sigma takes
 /// many limbs, and the kernel stays linear in them.
 #[cube]
-fn mw_mul(dst: &mut Array<u32>, a: &Array<u32>, b: &Array<u32>, #[comptime] w: usize) {
+fn mw_mul<W: Word>(dst: &mut Array<u32>, a: &Array<u32>, b: &Array<u32>, #[comptime] w: usize) {
     for i in 0..w {
         dst[i] = 0u32;
     }
     for i in 0..w {
-        let mut carry = 0u64;
+        let mut carry = W::of(0u32);
         for j in 0..(w - i) {
-            let acc = u64::cast_from(dst[i + j]) + u64::cast_from(a[i]) * u64::cast_from(b[j]) + carry;
-            dst[i + j] = u32::cast_from(acc);
-            carry = acc >> 32u64;
+            let acc = W::of(dst[i + j]) + W::product(a[i], b[j]) + carry;
+            dst[i + j] = W::low(acc);
+            carry = W::right(acc, 32u32);
         }
     }
 }
@@ -338,7 +354,7 @@ fn mw_below(dst: &mut Array<u32>, limit: &Array<u32>, rng: &mut Array<u32>, key:
 /// Bernoulli(exp(-num / den)) for `num <= den`: the series test of
 /// Canonne, Kamath and Steinke, exactly.
 #[cube]
-fn bernoulli_exp_unit(
+fn bernoulli_exp_unit<W: Word>(
     num: &Array<u32>,
     den: &Array<u32>,
     rng: &mut Array<u32>,
@@ -352,7 +368,7 @@ fn bernoulli_exp_unit(
     let mut done = false;
     let mut result = false;
     while !done {
-        mw_mul_u32(&mut limit, den, j, w);
+        mw_mul_u32::<W>(&mut limit, den, j, w);
         mw_below(&mut draw, &limit, rng, key, stream, w);
         if mw_lt(&draw, num, w) {
             j += 1u32;
@@ -380,8 +396,8 @@ fn bernoulli_exp_one(rng: &mut Array<u32>, key: &Array<u32>, stream: u32) -> boo
 /// significant digit.
 #[cube]
 #[allow(clippy::too_many_arguments)]
-fn add_wide_digits(
-    res: &mut [u64],
+fn add_wide_digits<W: Word>(
+    res: &mut [W],
     value: &mut Array<u32>,
     i: u32,
     res_base: u32,
@@ -408,16 +424,16 @@ fn add_wide_digits(
         }
         value[j as usize] = word;
     }
-    let mask = (1u64 << u64::cast_from(base2k)) - 1u64;
-    let half = 1u64 << u64::cast_from(base2k - 1u32);
+    let mask = W::left(W::of(1u32), base2k) - W::of(1u32);
+    let half = W::left(W::of(1u32), base2k - 1u32);
     let digit_limbs = base2k / 32u32;
     let digit_bits = base2k % 32u32;
     let mut limb = size;
     while limb > first {
         limb -= 1u32;
-        let low = (u64::cast_from(value[0]) | (u64::cast_from(value[1]) << 32u64)) & mask;
+        let low = W::join(value[0], value[1]) & mask;
         let up = low >= half;
-        let digit = low - ((0u64 - u64::cast_from(up)) & (mask + 1u64));
+        let digit = low - ((W::of(0u32) - W::of(u32::cast_from(up))) & (mask + W::of(1u32)));
         // value = floor(value / 2^base2k) + up, arithmetically.
         let fill = 0u32 - (value[w - 1] >> 31u32);
         #[unroll]
@@ -444,7 +460,7 @@ fn add_wide_digits(
             carry = u32::cast_from(carry == 1u32 && sum == 0u32);
             value[j] = sum;
         }
-        add_digit(res, res_base + limb * res_stride + words * i, words, digit);
+        add_digit::<W>(res, res_base + limb * res_stride + words * i, words, digit);
     }
 }
 
@@ -455,8 +471,8 @@ fn add_wide_digits(
 /// places it: the bits consumed digit by digit, sign-extended, balanced.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn uniform_kernel(
-    res: &mut [u64],
+fn uniform_kernel<W: Word>(
+    res: &mut [W],
     n: u32,
     res_base: u32,
     res_stride: u32,
@@ -480,26 +496,26 @@ fn uniform_kernel(
         let chunk = i / CHUNK;
         let mut rng = rng_at(&key, chunk, 2u32 * (i % CHUNK) * bits.div_ceil(64u32));
         if bits <= base2k - shift {
-            let mask = (1u64 << u64::cast_from(bits)) - 1u64;
-            let sign_bit = 1u64 << u64::cast_from(bits - 1u32);
-            let word = next_u64(&mut rng, &key, chunk) & mask;
+            let mask = W::left(W::of(1u32), bits) - W::of(1u32);
+            let sign_bit = W::left(W::of(1u32), bits - 1u32);
+            let word = next_u64::<W>(&mut rng, &key, chunk) & mask;
             let signed = (word ^ sign_bit) - sign_bit;
-            add_digit(
+            add_digit::<W>(
                 res,
                 res_base + (size - 1u32) * res_stride + words * i,
                 words,
-                signed << u64::cast_from(shift),
+                W::left(signed, shift),
             );
         } else {
-            let mask = (1u64 << u64::cast_from(base2k)) - 1u64;
-            let half = 1u64 << u64::cast_from(base2k - 1u32);
+            let mask = W::left(W::of(1u32), base2k) - W::of(1u32);
+            let half = W::left(W::of(1u32), base2k - 1u32);
             // The `available` bits read and not yet consumed, least significant first.
-            let mut pending = 0u64;
+            let mut pending = W::of(0u32);
             let mut available = 0u32;
             let mut remaining = bits;
             let mut padding = shift;
-            let mut sign = 0u64;
-            let mut carry = 0u64;
+            let mut sign = W::of(0u32);
+            let mut carry = W::of(0u32);
             let mut limb = size;
             while limb > 0u32 {
                 limb -= 1u32;
@@ -509,38 +525,89 @@ fn uniform_kernel(
                 }
                 let mut word = pending;
                 if available < width {
-                    let fresh = next_u64(&mut rng, &key, chunk);
-                    word |= fresh << u64::cast_from(available);
-                    pending = fresh >> u64::cast_from(width - available);
+                    let fresh = next_u64::<W>(&mut rng, &key, chunk);
+                    word |= W::left(fresh, available);
+                    pending = W::right(fresh, width - available);
                     available += 64u32 - width;
                 } else {
-                    pending >>= u64::cast_from(width);
+                    pending = W::right(pending, width);
                     available -= width;
                 }
-                word &= (1u64 << u64::cast_from(width)) - 1u64;
+                word &= W::left(W::of(1u32), width) - W::of(1u32);
                 remaining -= width;
                 if width != 0u32 {
-                    sign = word >> u64::cast_from(width - 1u32);
+                    sign = W::right(word, width - 1u32);
                 }
-                let extension = (0u64 - sign) << u64::cast_from(width + padding);
-                let raw = ((word << u64::cast_from(padding)) | extension) & mask;
+                let extension = W::left(W::of(0u32) - sign, width + padding);
+                let raw = (W::left(word, padding) | extension) & mask;
                 let balanced = raw + carry + half;
                 let digit = (balanced & mask) - half;
-                carry = balanced >> u64::cast_from(base2k);
+                carry = W::right(balanced, base2k);
                 padding = 0u32;
-                add_digit(res, res_base + limb * res_stride + words * i, words, digit);
+                add_digit::<W>(res, res_base + limb * res_stride + words * i, words, digit);
             }
         }
     }
 }
 
-/// `Noise::CenteredBinomial { eta }`, one thread per coefficient: at position
-/// `r` of its chunk, the `2 eta` bits from bit `2 eta r` of the stream of its
-/// chunk, the ones among the first `eta` minus the ones among the next `eta`.
+/// Adds a centered binomial of parameter `eta` to coefficient `i` of a column: at position `r` of its chunk, the
+/// `2 eta` bits from bit `2 eta r` of the stream of its chunk under `key`, the ones among the first `eta` minus the
+/// ones among the next `eta`.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+fn binomial<W: Word>(
+    res: &mut [W],
+    key: &Array<u32>,
+    i: u32,
+    res_base: u32,
+    res_stride: u32,
+    words: u32,
+    size: u32,
+    first: u32,
+    base2k: u32,
+    shift: u32,
+    raw: u32,
+    eta: u32,
+) {
+    let chunk = i / CHUNK;
+    let offset = 2u32 * eta * (i % CHUNK);
+    let mut rng = rng_at(key, chunk, 2u32 * (offset / 64u32));
+    let start = offset % 64u32;
+    let mut bits = W::right(next_u64::<W>(&mut rng, key, chunk), start);
+    // The `2 eta <= 64` bits cross into the next word only when `start >= 1`, so no shift is by 64.
+    if start + 2u32 * eta > 64u32 {
+        bits |= W::left(next_u64::<W>(&mut rng, key, chunk), 64u32 - start);
+    }
+    let mask = W::left(W::of(1u32), eta) - W::of(1u32);
+    let ones = W::low(bits & mask).count_ones();
+    let others = W::low(W::right(bits, eta) & mask).count_ones();
+    let signed = ones - others;
+    let extension = 0u32 - (signed >> 31u32);
+    if raw != 0u32 {
+        let sample = W::join(signed, extension);
+        add_digit::<W>(
+            res,
+            res_base + (size - 1u32) * res_stride + words * i,
+            words,
+            W::left(sample, shift),
+        );
+    } else {
+        let mut value = Array::<u32>::new(4usize);
+        value[0] = signed;
+        value[1] = extension;
+        value[2] = extension;
+        value[3] = extension;
+        add_wide_digits::<W>(
+            res, &mut value, i, res_base, res_stride, words, first, size, base2k, shift, 4usize,
+        );
+    }
+}
+
+/// `Noise::CenteredBinomial { eta }`, one thread per coefficient: see [`binomial`].
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn binomial_kernel(
-    res: &mut [u64],
+fn binomial_kernel<W: Word>(
+    res: &mut [W],
     n: u32,
     res_base: u32,
     res_stride: u32,
@@ -563,38 +630,53 @@ fn binomial_kernel(
     let i = ABSOLUTE_POS as u32;
     if i < n {
         let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
-        let chunk = i / CHUNK;
-        let offset = 2u32 * eta * (i % CHUNK);
-        let mut rng = rng_at(&key, chunk, 2u32 * (offset / 64u32));
-        let start = u64::cast_from(offset % 64u32);
-        let mut bits = next_u64(&mut rng, &key, chunk) >> start;
-        // The `2 eta <= 64` bits cross into the next word only when `start >= 1`, so no shift is by 64.
-        if start + u64::cast_from(2u32 * eta) > 64u64 {
-            bits |= next_u64(&mut rng, &key, chunk) << (64u64 - start);
-        }
-        let mask = (1u64 << u64::cast_from(eta)) - 1u64;
-        let ones = u32::cast_from(bits & mask).count_ones();
-        let others = u32::cast_from((bits >> u64::cast_from(eta)) & mask).count_ones();
-        let signed = ones - others;
-        let extension = 0u32 - (signed >> 31u32);
-        if raw != 0u32 {
-            let sample = u64::cast_from(signed) | (u64::cast_from(extension) << 32u64);
-            add_digit(
-                res,
-                res_base + (size - 1u32) * res_stride + words * i,
-                words,
-                sample << u64::cast_from(shift),
-            );
-        } else {
-            let mut value = Array::<u32>::new(4usize);
-            value[0] = signed;
-            value[1] = extension;
-            value[2] = extension;
-            value[3] = extension;
-            add_wide_digits(
-                res, &mut value, i, res_base, res_stride, words, first, size, base2k, shift, 4usize,
-            );
-        }
+        binomial::<W>(
+            res, &key, i, res_base, res_stride, words, size, first, base2k, shift, raw, eta,
+        );
+    }
+}
+
+/// [`binomial_kernel`] of `cols` columns `res_step` words apart, column `c` under the key of rank `c` from word
+/// `seeds_base` of `seeds`.
+#[cfg(feature = "enable-bin-fhe")]
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments)]
+fn binomials_kernel<W: Word>(
+    res: &mut [W],
+    seeds: &[W],
+    n: u32,
+    cols: u32,
+    res_base: u32,
+    res_step: u32,
+    res_stride: u32,
+    words: u32,
+    size: u32,
+    first: u32,
+    base2k: u32,
+    shift: u32,
+    raw: u32,
+    eta: u32,
+    seeds_base: u32,
+) {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < n * cols {
+        let col = pos / n;
+        let key = stored_key::<W>(seeds, seeds_base + SEED_WORDS * col);
+        let base = res_base + col * res_step;
+        binomial::<W>(
+            res,
+            &key,
+            pos - col * n,
+            base,
+            res_stride,
+            words,
+            size,
+            first,
+            base2k,
+            shift,
+            raw,
+            eta,
+        );
     }
 }
 
@@ -606,8 +688,8 @@ fn binomial_kernel(
 /// `e` of `w64(129b + 128)` is set.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn table_kernel(
-    res: &mut [u64],
+fn table_kernel<W: Word>(
+    res: &mut [W],
     table: &[u32],
     n: u32,
     res_base: u32,
@@ -634,15 +716,15 @@ fn table_kernel(
         let r = i % CHUNK;
         let batch = 129u32 * (r / 64u32);
         let place = r % 64u32;
-        let high = w64_at(&key, chunk, batch + place);
-        let low = w64_at(&key, chunk, batch + 64u32 + place);
-        let sign = (w64_at(&key, chunk, batch + 128u32) >> u64::cast_from(place)) & 1u64;
-        let u0 = u32::cast_from(high >> 32u64);
-        let u1 = u32::cast_from(high);
-        let u2 = u32::cast_from(low >> 32u64);
-        let u3 = u32::cast_from(low);
+        let high = w64_at::<W>(&key, chunk, batch + place);
+        let low = w64_at::<W>(&key, chunk, batch + 64u32 + place);
+        let sign = W::right(w64_at::<W>(&key, chunk, batch + 128u32), place) & W::of(1u32);
+        let u0 = W::high(high);
+        let u1 = W::low(high);
+        let u2 = W::high(low);
+        let u3 = W::low(low);
         // Every threshold is scanned, whatever the draw.
-        let mut magnitude = 0u64;
+        let mut magnitude = W::of(0u32);
         for e in 0..entries {
             let t0 = table[(4u32 * e) as usize];
             let t1 = table[(4u32 * e + 1u32) as usize];
@@ -652,17 +734,17 @@ fn table_kernel(
             ge = (u2 > t2) || (u2 == t2 && ge);
             ge = (u1 > t1) || (u1 == t1 && ge);
             ge = (u0 > t0) || (u0 == t0 && ge);
-            magnitude += u64::cast_from(ge);
+            magnitude += W::of(u32::cast_from(ge));
         }
-        let negate = 0u64 - sign;
+        let negate = W::of(0u32) - sign;
         let signed = (magnitude ^ negate) - negate;
-        let extension = u32::cast_from(0u64 - (signed >> 63u64));
+        let extension = 0u32 - (W::high(signed) >> 31u32);
         let mut value = Array::<u32>::new(4usize);
-        value[0] = u32::cast_from(signed);
-        value[1] = u32::cast_from(signed >> 32u64);
+        value[0] = W::low(signed);
+        value[1] = W::high(signed);
         value[2] = extension;
         value[3] = extension;
-        add_wide_digits(
+        add_wide_digits::<W>(
             res, &mut value, i, res_base, res_stride, words, first, size, base2k, shift, 4usize,
         );
     }
@@ -676,8 +758,8 @@ fn table_kernel(
 /// acceptance test, `w` limbs each.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn rejection_kernel(
-    res: &mut [u64],
+fn rejection_kernel<W: Word>(
+    res: &mut [W],
     consts: &[u32],
     n: u32,
     res_base: u32,
@@ -730,7 +812,7 @@ fn rejection_kernel(
                 let mut drawn = false;
                 while !drawn {
                     mw_below(&mut u, &t, &mut rng, &key, chunk, w);
-                    drawn = bernoulli_exp_unit(&u, &t, &mut rng, &key, chunk, w);
+                    drawn = bernoulli_exp_unit::<W>(&u, &t, &mut rng, &key, chunk, w);
                 }
                 let mut v = 0u32;
                 while bernoulli_exp_one(&mut rng, &key, chunk) {
@@ -739,20 +821,20 @@ fn rejection_kernel(
                 negative = (next_u32(&mut rng, &key, chunk) & 1u32) == 1u32;
                 let mut ok = v <= v_max;
                 if ok {
-                    mw_mul_u32(&mut a, &t, v, w);
-                    mw_add(&mut y, &u, &a, w);
+                    mw_mul_u32::<W>(&mut a, &t, v, w);
+                    mw_add::<W>(&mut y, &u, &a, w);
                     ok = !(negative && mw_is(&y, 0u32, w)) && !mw_lt(&bound, &y, w);
                 }
                 if ok {
                     // (y t vd - vn)^2 against the acceptance denominator.
-                    mw_mul(&mut a, &y, &t, w);
-                    mw_mul(&mut b, &a, &variance_den, w);
+                    mw_mul::<W>(&mut a, &y, &t, w);
+                    mw_mul::<W>(&mut b, &a, &variance_den, w);
                     if mw_lt(&b, &variance_num, w) {
                         mw_sub(&mut a, &variance_num, &b, w);
                     } else {
                         mw_sub(&mut a, &b, &variance_num, w);
                     }
-                    mw_mul(&mut b, &a, &a, w);
+                    mw_mul::<W>(&mut b, &a, &a, w);
                     // Bernoulli(exp(-b / den)): exp(-1) once per whole unit, then the remainder.
                     let mut whole = 0u32;
                     while !mw_lt(&b, &acceptance_den, w) {
@@ -766,7 +848,7 @@ fn rejection_kernel(
                         unit += 1u32;
                     }
                     if ok {
-                        ok = bernoulli_exp_unit(&b, &acceptance_den, &mut rng, &key, chunk, w);
+                        ok = bernoulli_exp_unit::<W>(&b, &acceptance_den, &mut rng, &key, chunk, w);
                     }
                 }
                 accepted = ok;
@@ -780,7 +862,7 @@ fn rejection_kernel(
                     y[j] = sum;
                 }
             }
-            add_wide_digits(res, &mut y, i, res_base, res_stride, words, 0u32, size, base2k, shift, w);
+            add_wide_digits::<W>(res, &mut y, i, res_base, res_stride, words, 0u32, size, base2k, shift, w);
         }
     }
 }
@@ -792,11 +874,12 @@ fn rejection_kernel(
 /// of the word `65b + 64` is set.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn probability_kernel(
-    res: &mut [u64],
+fn probability_kernel<W: Word>(
+    res: &mut [W],
     n: u32,
     res_base: u32,
-    threshold: u64,
+    threshold_low: u32,
+    threshold_high: u32,
     always: u32,
     k0: u32,
     k1: u32,
@@ -813,17 +896,18 @@ fn probability_kernel(
         let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
         let chunk = i / CHUNK;
         let r = i % CHUNK;
+        let threshold = W::join(threshold_low, threshold_high);
         let value = if ternary {
             let batch = r / 64u32;
             let place = r % 64u32;
-            let draw = w64_at(&key, chunk, 65u32 * batch + place);
-            let nonzero = u64::cast_from(always == 1u32 || draw < threshold);
+            let draw = w64_at::<W>(&key, chunk, 65u32 * batch + place);
+            let nonzero = W::of(u32::cast_from(always == 1u32 || draw < threshold));
             // Read whatever the draw, so that the words read do not depend on the secret.
-            let sign = (w64_at(&key, chunk, 65u32 * batch + 64u32) >> u64::cast_from(place)) & 1u64;
-            (0u64 - nonzero) & ((0u64 - sign) | 1u64)
+            let sign = W::right(w64_at::<W>(&key, chunk, 65u32 * batch + 64u32), place) & W::of(1u32);
+            (W::of(0u32) - nonzero) & ((W::of(0u32) - sign) | W::of(1u32))
         } else {
-            let draw = w64_at(&key, chunk, r);
-            u64::cast_from(always == 1u32 || draw < threshold)
+            let draw = w64_at::<W>(&key, chunk, r);
+            W::of(u32::cast_from(always == 1u32 || draw < threshold))
         };
         res[(res_base + i) as usize] = value;
     }
@@ -850,8 +934,8 @@ fn fixed_weight_steps(n: u32, weight: u32, own: u32) -> u32 {
 /// The bit of position `t` in the bitmap word `w`, zero when `t` lies in
 /// another word, without a branch on `t`.
 #[cube]
-fn fixed_weight_bit(w: u32, t: u32) -> u64 {
-    (1u64 << u64::cast_from(t % 64u32)) & (0u64 - u64::cast_from(w == t / 64u32))
+fn fixed_weight_bit<W: Word>(w: u32, t: u32) -> W {
+    W::left(W::of(1u32), t % 64u32) & (W::of(0u32) - W::of(u32::cast_from(w == t / 64u32)))
 }
 
 /// The words below the own word of block `own` of a fixed-weight draw, one
@@ -860,25 +944,24 @@ fn fixed_weight_bit(w: u32, t: u32) -> u64 {
 /// whose position it found taken. A block writes at or below its own word: a
 /// step `j` takes a position `t <= j`, or `j` when `t` is taken.
 #[cube(launch_unchecked)]
-fn fixed_weight_scan_kernel(bits: &mut [u64], n: u32, words: u32, weight: u32, own: u32, #[comptime] ternary: bool) {
+fn fixed_weight_scan_kernel<W: Word>(bits: &mut [W], n: u32, words: u32, weight: u32, own: u32, #[comptime] ternary: bool) {
     let w = ABSOLUTE_POS as u32;
     if w < own {
         let negative = bits[(3u32 * words + 64u32) as usize];
         let mut occupied = bits[w as usize];
-        let mut minus = 0u64;
+        let mut minus = W::of(0u32);
         if ternary {
             minus = bits[(words + w) as usize];
         }
         // Bit `b`: the position step `b` drew lies in `w` and was taken.
-        let mut taken = 0u64;
+        let mut taken = W::of(0u32);
         for b in 0..fixed_weight_steps(n, weight, own) {
-            let step = u64::cast_from(b);
-            let t = u32::cast_from(bits[(3u32 * words + b) as usize]);
-            let bit = fixed_weight_bit(w, t);
-            taken |= (((occupied & bit) >> u64::cast_from(t % 64u32)) & 1u64) << step;
-            let placed = bit & !occupied;
+            let t = W::low(bits[(3u32 * words + b) as usize]);
+            let bit = fixed_weight_bit::<W>(w, t);
+            taken |= W::left(W::right(occupied & bit, t % 64u32) & W::of(1u32), b);
+            let placed = bit ^ (bit & occupied);
             occupied |= placed;
-            minus |= placed & (0u64 - ((negative >> step) & 1u64));
+            minus |= placed & (W::of(0u32) - (W::right(negative, b) & W::of(1u32)));
         }
         bits[w as usize] = occupied;
         if ternary {
@@ -902,8 +985,8 @@ fn fixed_weight_scan_kernel(bits: &mut [u64], n: u32, words: u32, weight: u32, o
 /// the steps and on the rejections of the draws.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn fixed_weight_draw_kernel(
-    bits: &mut [u64],
+fn fixed_weight_draw_kernel<W: Word>(
+    bits: &mut [W],
     n: u32,
     words: u32,
     weight: u32,
@@ -924,35 +1007,34 @@ fn fixed_weight_draw_kernel(
         let mut next = own + 1u32;
         if init == 1u32 {
             for w in 0..tail + FIXED_WEIGHT_TAIL {
-                bits[w as usize] = 0u64;
+                bits[w as usize] = W::of(0u32);
             }
             let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
             for i in 0..8u32 {
-                bits[(tail + 66u32 + i) as usize] = u64::cast_from(key[i as usize]);
+                bits[(tail + 66u32 + i) as usize] = W::of(key[i as usize]);
             }
             next = (n - weight) / 64u32;
         } else {
             let start = fixed_weight_start(n, weight, own);
             let negative = bits[(tail + 64u32) as usize];
-            let mut taken = 0u64;
+            let mut taken = W::of(0u32);
             for w in 0..own {
                 taken |= bits[(2u32 * words + w) as usize];
             }
             let mut occupied = bits[own as usize];
-            let mut minus = 0u64;
+            let mut minus = W::of(0u32);
             if ternary {
                 minus = bits[(words + own) as usize];
             }
             for b in 0..fixed_weight_steps(n, weight, own) {
-                let step = u64::cast_from(b);
-                let t = u32::cast_from(bits[(tail + b) as usize]);
-                let bit = fixed_weight_bit(own, t);
-                taken |= (((occupied & bit) >> u64::cast_from(t % 64u32)) & 1u64) << step;
+                let t = W::low(bits[(tail + b) as usize]);
+                let bit = fixed_weight_bit::<W>(own, t);
+                taken |= W::left(W::right(occupied & bit, t % 64u32) & W::of(1u32), b);
                 // A taken position sends the value to `j`, free: every earlier step wrote below `j`.
-                let moved = (0u64 - ((taken >> step) & 1u64)) & (1u64 << u64::cast_from((start + b) % 64u32));
-                let placed = (bit & !occupied) | moved;
+                let moved = (W::of(0u32) - (W::right(taken, b) & W::of(1u32))) & W::left(W::of(1u32), (start + b) % 64u32);
+                let placed = (bit ^ (bit & occupied)) | moved;
                 occupied |= placed;
-                minus |= placed & (0u64 - ((negative >> step) & 1u64));
+                minus |= placed & (W::of(0u32) - (W::right(negative, b) & W::of(1u32)));
             }
             bits[own as usize] = occupied;
             if ternary {
@@ -962,22 +1044,22 @@ fn fixed_weight_draw_kernel(
         if next < words {
             let mut key = Array::<u32>::new(8usize);
             for i in 0..8u32 {
-                key[i as usize] = u32::cast_from(bits[(tail + 66u32 + i) as usize]);
+                key[i as usize] = W::low(bits[(tail + 66u32 + i) as usize]);
             }
-            let mut rng = rng_at(&key, 0u32, u32::cast_from(bits[(tail + 65u32) as usize]));
+            let mut rng = rng_at(&key, 0u32, W::low(bits[(tail + 65u32) as usize]));
             let start = fixed_weight_start(n, weight, next);
-            let mut negative = 0u64;
+            let mut negative = W::of(0u32);
             for b in 0..fixed_weight_steps(n, weight, next) {
-                bits[(tail + b) as usize] = u64::cast_from(below_u32(start + b + 1u32, &mut rng, &key, 0u32));
+                bits[(tail + b) as usize] = W::of(below_u32(start + b + 1u32, &mut rng, &key, 0u32));
                 if ternary {
-                    negative |= u64::cast_from(next_u32(&mut rng, &key, 0u32) & 1u32) << u64::cast_from(b);
+                    negative |= W::left(W::of(next_u32(&mut rng, &key, 0u32) & 1u32), b);
                 }
             }
             bits[(tail + 64u32) as usize] = negative;
-            bits[(tail + 65u32) as usize] = u64::cast_from(rng[COUNTER] * 16u32 + rng[NEXT] - 16u32);
+            bits[(tail + 65u32) as usize] = W::of(rng[COUNTER] * 16u32 + rng[NEXT] - 16u32);
         } else {
             for w in 0..FIXED_WEIGHT_TAIL {
-                bits[(tail + w) as usize] = 0u64;
+                bits[(tail + w) as usize] = W::of(0u32);
             }
         }
     }
@@ -988,19 +1070,19 @@ fn fixed_weight_draw_kernel(
 /// below `n` is `1`, `-1` or `0`, written without a branch on the bits. The
 /// thread zeroes its word of the three arrays of the temporary.
 #[cube(launch_unchecked)]
-fn fixed_weight_write_kernel(res: &mut [u64], bits: &mut [u64], n: u32, res_base: u32, words: u32) {
+fn fixed_weight_write_kernel<W: Word>(res: &mut [W], bits: &mut [W], n: u32, res_base: u32, words: u32) {
     let w = ABSOLUTE_POS as u32;
     if w < words {
         let occupied = bits[w as usize];
         let negative = bits[(words + w) as usize];
-        bits[w as usize] = 0u64;
-        bits[(words + w) as usize] = 0u64;
-        bits[(2u32 * words + w) as usize] = 0u64;
+        bits[w as usize] = W::of(0u32);
+        bits[(words + w) as usize] = W::of(0u32);
+        bits[(2u32 * words + w) as usize] = W::of(0u32);
         let start = 64u32 * w;
         for b in 0..min(n - start, 64u32) {
-            let nonzero = 0u64 - ((occupied >> u64::cast_from(b)) & 1u64);
-            let sign = 0u64 - ((negative >> u64::cast_from(b)) & 1u64);
-            res[(res_base + start + b) as usize] = nonzero & (sign | 1u64);
+            let nonzero = W::of(0u32) - (W::right(occupied, b) & W::of(1u32));
+            let sign = W::of(0u32) - (W::right(negative, b) & W::of(1u32));
+            res[(res_base + start + b) as usize] = nonzero & (sign | W::of(1u32));
         }
     }
 }
@@ -1011,8 +1093,8 @@ fn fixed_weight_write_kernel(res: &mut [u64], bits: &mut [u64], n: u32, res_base
 /// chunk is written whole by the thread of its first coefficient.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn block_kernel(
-    res: &mut [u64],
+fn block_kernel<W: Word>(
+    res: &mut [W],
     n: u32,
     res_base: u32,
     block: u32,
@@ -1036,20 +1118,61 @@ fn block_kernel(
         for a in (chunk * CHUNK).div_ceil(block)..last.div_ceil(block) {
             let index = below_u32(block + 1u32, &mut rng, &key, chunk);
             for j in 0..block {
-                res[(res_base + a * block + j) as usize] = u64::cast_from(j == index);
+                res[(res_base + a * block + j) as usize] = W::of(u32::cast_from(j == index));
             }
         }
     }
 }
 
-/// The mask, one thread per ChaCha8 block of keystream 0: 64-bit word `q` of
+/// The ChaCha8 blocks a mask of `draws` coefficients takes.
+#[cube]
+fn mask_blocks(draws: u32) -> u32 {
+    // CubeCL's `div_ceil` adds before it divides, so it wraps for `draws` near `u32::MAX`.
+    draws / 8u32 + u32::cast_from(!draws.is_multiple_of(8u32))
+}
+
+/// The coefficients of a mask from block `block` of keystream 0 under `key`: 64-bit word `q` of
 /// block `b` is draw `t = 8b + q`, coefficient `t mod n` of limb `floor(t / n)`,
 /// for `t < draws`, its low `base2k` bits balanced, the low `pad` bits cleared
 /// on limb `live - 1`.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+fn mask_block<W: Word>(
+    res: &mut [W],
+    key: &Array<u32>,
+    block: u32,
+    n: u32,
+    res_base: u32,
+    res_stride: u32,
+    live: u32,
+    draws: u32,
+    base2k: u32,
+    pad: u32,
+) {
+    let mut rng = rng_at_block(key, 0u32, block);
+    let mask = W::left(W::of(1u32), base2k) - W::of(1u32);
+    let half = W::left(W::of(1u32), base2k - 1u32);
+    let left = draws - block * 8u32;
+    for q in 0..8u32 {
+        let draw = next_u64::<W>(&mut rng, key, 0u32);
+        if q < left {
+            let t = block * 8u32 + q;
+            let limb = t / n;
+            let i = t - limb * n;
+            let mut value = (draw & mask) - half;
+            if limb + 1u32 == live {
+                value &= W::left(W::join(u32::MAX, u32::MAX), pad);
+            }
+            res[(res_base + limb * res_stride + i) as usize] = value;
+        }
+    }
+}
+
+/// The mask, one thread per block: see [`mask_block`].
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn mask_kernel(
-    res: &mut [u64],
+fn mask_kernel<W: Word>(
+    res: &mut [W],
     n: u32,
     res_base: u32,
     res_stride: u32,
@@ -1067,26 +1190,38 @@ fn mask_kernel(
     k7: u32,
 ) {
     let block = ABSOLUTE_POS as u32;
-    // CubeCL's `div_ceil` adds before it divides, so it wraps for `draws` near `u32::MAX`.
-    if block < draws / 8u32 + u32::cast_from(!draws.is_multiple_of(8u32)) {
+    if block < mask_blocks(draws) {
         let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
-        let mut rng = rng_at_block(&key, 0u32, block);
-        let mask = (1u64 << u64::cast_from(base2k)) - 1u64;
-        let half = 1u64 << u64::cast_from(base2k - 1u32);
-        let left = draws - block * 8u32;
-        for q in 0..8u32 {
-            let draw = next_u64(&mut rng, &key, 0u32);
-            if q < left {
-                let t = block * 8u32 + q;
-                let limb = t / n;
-                let i = t - limb * n;
-                let mut value = (draw & mask) - half;
-                if limb + 1u32 == live {
-                    value &= u64::MAX << u64::cast_from(pad);
-                }
-                res[(res_base + limb * res_stride + i) as usize] = value;
-            }
-        }
+        mask_block::<W>(res, &key, block, n, res_base, res_stride, live, draws, base2k, pad);
+    }
+}
+
+/// [`mask_kernel`] of `cols` columns `res_step` words apart, column `c` under the key of rank `c` from word
+/// `seeds_base` of `seeds`.
+#[cfg(feature = "enable-bin-fhe")]
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments)]
+fn masks_kernel<W: Word>(
+    res: &mut [W],
+    seeds: &[W],
+    n: u32,
+    cols: u32,
+    res_base: u32,
+    res_step: u32,
+    res_stride: u32,
+    live: u32,
+    draws: u32,
+    base2k: u32,
+    pad: u32,
+    seeds_base: u32,
+) {
+    let pos = ABSOLUTE_POS as u32;
+    let blocks = mask_blocks(draws);
+    if pos < cols * blocks {
+        let col = pos / blocks;
+        let key = stored_key::<W>(seeds, seeds_base + SEED_WORDS * col);
+        let base = res_base + col * res_step;
+        mask_block::<W>(res, &key, pos - col * blocks, n, base, res_stride, live, draws, base2k, pad);
     }
 }
 
@@ -1114,9 +1249,9 @@ pub(crate) fn add_uniform<RT: GpuRuntime>(res: &Column, place: &Placement, bits:
     );
     let mut k = key(seed);
     let units = res.n;
-    launch!(
-        RT, Label::SampleUniform, units * place.size * 16 * res.words as usize, uniform_kernel, (units, RT::GROUP, RT::GROUP);
-        [res.binding => u64];
+    launch_words!(
+        RT, W, Label::SampleUniform, units * place.size * 16 * res.words as usize, uniform_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [res.binding => W];
         [
             res.n as u32,
             res.base,
@@ -1144,9 +1279,9 @@ pub(crate) fn add_binomial<RT: GpuRuntime>(
 ) {
     let mut k = key(seed);
     let units = res.n;
-    launch!(
-        RT, Label::SampleBinomial, units * ((place.size - first) * 16 * res.words as usize + 16), binomial_kernel, (units, RT::GROUP, RT::GROUP);
-        [res.binding => u64];
+    launch_words!(
+        RT, W, Label::SampleBinomial, units * ((place.size - first) * 16 * res.words as usize + 16), binomial_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [res.binding => W];
         [
             res.n as u32,
             res.base,
@@ -1177,9 +1312,9 @@ pub(crate) fn add_table<RT: GpuRuntime>(
 ) {
     let mut k = key(seed);
     let units = res.n;
-    launch!(
-        RT, Label::SampleTable, units * ((place.size - first) * 16 * res.words as usize + entries * 16), table_kernel, (units, RT::GROUP, RT::GROUP);
-        [res.binding => u64, table => u32];
+    launch_words!(
+        RT, W, Label::SampleTable, units * ((place.size - first) * 16 * res.words as usize + entries * 16), table_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [res.binding => W, table => u32];
         [
             res.n as u32,
             res.base,
@@ -1208,9 +1343,9 @@ pub(crate) fn add_rejection<RT: GpuRuntime>(
     seed: &[u8; 32],
 ) {
     let mut k = key(seed);
-    launch!(
-        RT, Label::SampleRejection, res.n * (place.size * 16 * res.words as usize + limbs * 20), rejection_kernel, (res.n.div_ceil(STREAM_CHUNK), RT::GROUP, RT::GROUP);
-        [res.binding => u64, consts => u32];
+    launch_words!(
+        RT, W, Label::SampleRejection, res.n * (place.size * 16 * res.words as usize + limbs * 20), rejection_kernel::<W>, (res.n.div_ceil(STREAM_CHUNK), RT::GROUP, RT::GROUP);
+        [res.binding => W, consts => u32];
         [
             res.n as u32,
             res.base,
@@ -1232,13 +1367,14 @@ pub(crate) fn add_rejection<RT: GpuRuntime>(
 pub(crate) fn fill_probability<RT: GpuRuntime>(res: &Column, threshold: Option<u64>, ternary: bool, seed: &[u8; 32]) {
     let mut k = key(seed);
     let units = res.n;
-    launch!(
-        RT, Label::SampleSecret, units * 8, probability_kernel, (units, RT::GROUP, RT::GROUP);
-        [res.binding => u64];
+    launch_words!(
+        RT, W, Label::SampleSecret, units * 8, probability_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [res.binding => W];
         [
             res.n as u32,
             res.base,
-            threshold.unwrap_or(0),
+            threshold.unwrap_or(0) as u32,
+            (threshold.unwrap_or(0) >> 32) as u32,
             threshold.is_none() as u32,
             k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
@@ -1269,10 +1405,10 @@ pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, we
         "the temporary of a fixed-weight secret takes 3 * ceil(n / 64) + 74 words"
     );
     let draw = |own: usize, init: bool, k: &[u32; 8]| {
-        launch!(
-            RT, Label::SampleSecret, 8 * (if init { 3 * words } else { own }) + 1024, fixed_weight_draw_kernel,
+        launch_words!(
+            RT, W, Label::SampleSecret, 8 * (if init { 3 * words } else { own }) + 1024, fixed_weight_draw_kernel::<W>,
             (1, RT::GROUP, RT::GROUP);
-            [bits => u64];
+            [bits => W];
             [
                 n as u32,
                 words as u32,
@@ -1289,18 +1425,18 @@ pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, we
     wipe_bytes(bytemuck::bytes_of_mut(&mut k));
     for own in (n - weight) / 64..words {
         if own > 0 {
-            launch!(
-                RT, Label::SampleSecret, own * 560, fixed_weight_scan_kernel, (own, RT::GROUP, RT::GROUP);
-                [bits => u64];
+            launch_words!(
+                RT, W, Label::SampleSecret, own * 560, fixed_weight_scan_kernel::<W>, (own, RT::GROUP, RT::GROUP);
+                [bits => W];
                 [n as u32, words as u32, weight as u32, own as u32];
                 [ternary]
             );
         }
         draw(own, false, &[0; 8]);
     }
-    launch!(
-        RT, Label::SampleSecret, words * 40 + n * 8, fixed_weight_write_kernel, (words, RT::GROUP, RT::GROUP);
-        [res.binding => u64, bits => u64];
+    launch_words!(
+        RT, W, Label::SampleSecret, words * 40 + n * 8, fixed_weight_write_kernel::<W>, (words, RT::GROUP, RT::GROUP);
+        [res.binding => W, bits => W];
         [n as u32, res.base, words as u32];
         []
     );
@@ -1310,9 +1446,9 @@ pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, we
 /// divides `res.n`: the kernel writes whole blocks.
 pub(crate) fn fill_block<RT: GpuRuntime>(res: &Column, block: usize, seed: &[u8; 32]) {
     let mut k = key(seed);
-    launch!(
-        RT, Label::SampleSecret, res.n * 8, block_kernel, (res.n.div_ceil(STREAM_CHUNK), RT::GROUP, RT::GROUP);
-        [res.binding => u64];
+    launch_words!(
+        RT, W, Label::SampleSecret, res.n * 8, block_kernel::<W>, (res.n.div_ceil(STREAM_CHUNK), RT::GROUP, RT::GROUP);
+        [res.binding => W];
         [
             res.n as u32,
             res.base,
@@ -1331,9 +1467,9 @@ pub(crate) fn fill_block<RT: GpuRuntime>(res: &Column, block: usize, seed: &[u8;
 pub(crate) fn fill_mask<RT: GpuRuntime>(res: &Column, live: usize, base2k: usize, pad: usize, seed: &[u8; 32]) {
     let draws = live * res.n;
     let mut k = key(seed);
-    launch!(
-        RT, Label::SampleMask, draws * 8, mask_kernel, (draws.div_ceil(8), RT::GROUP, RT::GROUP);
-        [res.binding => u64];
+    launch_words!(
+        RT, W, Label::SampleMask, draws * 8, mask_kernel::<W>, (draws.div_ceil(8), RT::GROUP, RT::GROUP);
+        [res.binding => W];
         [
             res.n as u32,
             res.base,
@@ -1349,10 +1485,109 @@ pub(crate) fn fill_mask<RT: GpuRuntime>(res: &Column, live: usize, base2k: usize
     wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
+/// Bytes of a stored seed.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) const SEED_BYTES: usize = 32;
+
+/// 64-bit words of a stored seed.
+#[cfg(feature = "enable-bin-fhe")]
+const SEED_WORDS: u32 = (SEED_BYTES / size_of::<u64>()) as u32;
+
+/// Seeds in device storage, [`SEED_BYTES`] each, those of a launch side by side.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) struct StoredSeeds {
+    pub(crate) binding: Binding,
+    /// Rank of the first.
+    pub(crate) first: usize,
+    pub(crate) count: usize,
+}
+
+#[cfg(feature = "enable-bin-fhe")]
+impl StoredSeeds {
+    /// The word the first starts at, for a launch over `cols` columns.
+    fn base(&self, cols: usize) -> u32 {
+        assert!(self.count == cols, "one seed per column");
+        let base = self.binding.base::<u64>() as usize + self.first * SEED_WORDS as usize;
+        assert!(
+            (self.first + self.count) * SEED_BYTES <= self.binding.len,
+            "seed selection out of range"
+        );
+        u32::try_from(base + cols * SEED_WORDS as usize).expect("seeds beyond the 32-bit word range");
+        base as u32
+    }
+}
+
+/// [`fill_mask`] of every column of `res`, column `c` under seed `c`.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) fn fill_masks<RT: GpuRuntime>(res: &Columns, live: usize, base2k: usize, pad: usize, seeds: &StoredSeeds) {
+    let Columns { first, count, step } = res;
+    let draws = live * first.n;
+    let base = seeds.base(*count);
+    launch_words!(
+        RT, W, Label::SampleMasks, count * draws * 8, masks_kernel::<W>, (count * draws.div_ceil(8), RT::GROUP, RT::GROUP);
+        [
+            first.binding => W,
+            seeds.binding => W,
+        ];
+        [
+            first.n as u32,
+            *count as u32,
+            first.base,
+            *step,
+            first.stride,
+            live as u32,
+            draws as u32,
+            base2k as u32,
+            pad as u32,
+            base,
+        ];
+        []
+    );
+}
+
+/// [`add_binomial`] to every column of `res`, column `c` under seed `c`.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) fn add_binomials<RT: GpuRuntime>(
+    res: &Columns,
+    place: &Placement,
+    first_limb: usize,
+    raw: bool,
+    eta: usize,
+    seeds: &StoredSeeds,
+) {
+    let Columns { first, count, step } = res;
+    let units = count * first.n;
+    let base = seeds.base(*count);
+    launch_words!(
+        RT, W, Label::SampleBinomials, units * ((place.size - first_limb) * 16 * first.words as usize + 16), binomials_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [
+            first.binding => W,
+            seeds.binding => W,
+        ];
+        [
+            first.n as u32,
+            *count as u32,
+            first.base,
+            *step,
+            first.stride,
+            first.words,
+            place.size as u32,
+            first_limb as u32,
+            place.base2k as u32,
+            place.shift as u32,
+            u32::from(raw),
+            eta as u32,
+            base,
+        ];
+        []
+    );
+}
+
 /// The `words` words of keystream `stream` under `seed` from its word
 /// `start`, for the test that the generator is ChaCha8 and starts at any word.
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",
@@ -1388,6 +1623,7 @@ fn keystream_kernel(
 
 #[cfg(all(
     test,
+    not(target_family = "wasm"),
     any(
         feature = "enable-cuda",
         feature = "enable-hip",
@@ -1400,7 +1636,7 @@ pub(crate) fn keystream<RT: GpuRuntime>(seed: &[u8; 32], stream: u32, start: u32
     let out = crate::runtime::GpuBuf::<RT>::zeroed(words * 4);
     let binding = out.view().binding().expect("buffer holds storage");
     let k = key(seed);
-    launch!(
+    crate::runtime::launch!(
         RT, Label::SampleSecret, words * 4, keystream_kernel, (1, RT::GROUP, RT::GROUP);
         [binding => u32];
         [words as u32, stream, start, k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]];

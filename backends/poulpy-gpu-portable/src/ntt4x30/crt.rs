@@ -14,7 +14,7 @@ use super::{
     tables::RingTables,
 };
 use crate::{
-    runtime::{GpuRuntime, Label, launch},
+    runtime::{Cell, GpuRuntime, Label, Word, launch_words},
     znx::Column,
 };
 
@@ -50,37 +50,34 @@ fn garner(r0: u32, r1: u32, r2: u32, r3: u32, #[comptime] c: Consts) -> (u32, u3
 /// `x0 + x1 W1 + x2 W2 + x3 W3` in `[0, Q)`, the weights cut in 32-bit pieces
 /// and the 62-bit partial products summed by column.
 #[cube]
-fn accumulate(x0: u32, x1: u32, x2: u32, x3: u32, #[comptime] c: Consts) -> (u64, u64) {
-    let y1 = u64::cast_from(x1);
-    let y2 = u64::cast_from(x2);
-    let y3 = u64::cast_from(x3);
-    let c0 = u64::cast_from(x0) + y1 * (c.w1 as u64) + y2 * (c.w2[0] as u64) + y3 * (c.w3[0] as u64);
-    let c1 = y2 * (c.w2[1] as u64) + y3 * (c.w3[1] as u64);
-    let c2 = y3 * (c.w3[2] as u64);
-    let lo = c0 + (c1 << 32u64);
-    let k = u64::cast_from(lo < c0);
-    let hi = c2 + (c1 >> 32u64) + k;
+fn accumulate<W: Word>(x0: u32, x1: u32, x2: u32, x3: u32, #[comptime] c: Consts) -> (W, W) {
+    let c0 = W::of(x0) + W::product(x1, c.w1) + W::product(x2, c.w2[0]) + W::product(x3, c.w3[0]);
+    let c1 = W::product(x2, c.w2[1]) + W::product(x3, c.w3[1]);
+    let c2 = W::product(x3, c.w3[2]);
+    let lo = c0 + W::join(0u32, W::low(c1));
+    let k = W::of(u32::cast_from(lo < c0));
+    let hi = c2 + W::of(W::high(c1)) + k;
     (lo, hi)
 }
 
 /// Subtracts `Q` from `(lo, hi)` when it is at least `(Q + 1) / 2`.
 #[cube]
-fn center(lo: u64, hi: u64, #[comptime] c: Consts) -> (u64, u64) {
-    let below = u64::cast_from(lo < c.half_lo);
-    let ge = u64::cast_from(hi >= below + c.half_hi);
-    let m = 0u64 - ge;
-    let al = m & c.q_lo;
-    let ah = m & c.q_hi;
-    let b = u64::cast_from(lo < al);
+fn center<W: Word>(lo: W, hi: W, #[comptime] c: Consts) -> (W, W) {
+    let below = W::of(u32::cast_from(lo < W::join(c.half_lo[0], c.half_lo[1])));
+    let ge = W::of(u32::cast_from(hi >= below + W::join(c.half_hi[0], c.half_hi[1])));
+    let m = W::of(0u32) - ge;
+    let al = m & W::join(c.q_lo[0], c.q_lo[1]);
+    let ah = m & W::join(c.q_hi[0], c.q_hi[1]);
+    let b = W::of(u32::cast_from(lo < al));
     (lo - al, hi - ah - b)
 }
 
 /// The centered value of the residues `r0..r3` of a coefficient, as its low and high words.
 #[cube]
-fn reconstruct(r0: u32, r1: u32, r2: u32, r3: u32, #[comptime] c: Consts) -> (u64, u64) {
+fn reconstruct<W: Word>(r0: u32, r1: u32, r2: u32, r3: u32, #[comptime] c: Consts) -> (W, W) {
     let (x1, x2, x3) = garner(r0, r1, r2, r3, c);
-    let (lo, hi) = accumulate(r0, x1, x2, x3, c);
-    center(lo, hi, c)
+    let (lo, hi) = accumulate::<W>(r0, x1, x2, x3, c);
+    center::<W>(lo, hi, c)
 }
 
 /// `(i x - y) / 2` modulo prime `k`, in `[0, q)`, for `x` and `y` in `[0, 2q)`
@@ -103,15 +100,23 @@ fn half_difference(x: u32, y: u32, #[comptime] c: Consts, #[comptime] k: u32) ->
 /// `f[j] = alpha^-j` word `k n + j` of `basis`, `u = f[j] b_i` and `v = f[i] b_j`,
 /// `c_i = (alpha^n u - v) / 2` and `c_j = (alpha^n v - u) / 2`.
 #[cube]
-fn residue_pair(dft: &[u32], basis: &[u32], block: u32, i: u32, n: u32, #[comptime] c: Consts, #[comptime] k: u32) -> (u32, u32) {
+fn residue_pair<D: Cell>(
+    dft: &[D],
+    basis: &[D],
+    block: u32,
+    i: u32,
+    n: u32,
+    #[comptime] c: Consts,
+    #[comptime] k: u32,
+) -> (u32, u32) {
     let q = comptime!(c.q[k as usize]);
     let nq = comptime!(c.nq[k as usize]);
     let plane = block + k * n;
     let j = (n - i) & (n - 1u32);
-    let x = dft[(plane + i) as usize];
-    let y = dft[(plane + j) as usize];
-    let u = mul_lazy(x, basis[(k * n + j) as usize], q, nq);
-    let v = mul_lazy(y, basis[(k * n + i) as usize], q, nq);
+    let x = D::half(dft, (plane + i) as usize);
+    let y = D::half(dft, (plane + j) as usize);
+    let u = mul_lazy(x, D::half(basis, (k * n + j) as usize), q, nq);
+    let v = mul_lazy(y, D::half(basis, (k * n + i) as usize), q, nq);
     let first = i == 0u32;
     (
         select(first, x, half_difference(u, v, c, k)),
@@ -122,39 +127,39 @@ fn residue_pair(dft: &[u32], basis: &[u32], block: u32, i: u32, n: u32, #[compti
 /// The centered value over the standard ring of coefficient `i` of the block
 /// starting at `block`, as its low and high words.
 #[cube]
-pub(crate) fn crt_at(dft: &[u32], block: u32, i: u32, n: u32, #[comptime] c: Consts) -> (u64, u64) {
-    let r0 = dft[(block + i) as usize];
-    let r1 = dft[(block + n + i) as usize];
-    let r2 = dft[(block + 2u32 * n + i) as usize];
-    let r3 = dft[(block + 3u32 * n + i) as usize];
-    reconstruct(r0, r1, r2, r3, c)
+pub(crate) fn crt_at<W: Word, D: Cell>(dft: &[D], block: u32, i: u32, n: u32, #[comptime] c: Consts) -> (W, W) {
+    let r0 = D::half(dft, (block + i) as usize);
+    let r1 = D::half(dft, (block + n + i) as usize);
+    let r2 = D::half(dft, (block + 2u32 * n + i) as usize);
+    let r3 = D::half(dft, (block + 3u32 * n + i) as usize);
+    reconstruct::<W>(r0, r1, r2, r3, c)
 }
 
 /// The centered values over the conjugate-invariant ring of coefficient `i`
 /// and of its reflection `n - i` of the block starting at `block`, in this
 /// order. `basis` is the basis change of degree `n`.
 #[cube]
-pub(crate) fn crt_pair_at(
-    dft: &[u32],
-    basis: &[u32],
+pub(crate) fn crt_pair_at<W: Word, D: Cell>(
+    dft: &[D],
+    basis: &[D],
     block: u32,
     i: u32,
     n: u32,
     #[comptime] c: Consts,
-) -> ((u64, u64), (u64, u64)) {
-    let (r0, s0) = residue_pair(dft, basis, block, i, n, c, 0u32);
-    let (r1, s1) = residue_pair(dft, basis, block, i, n, c, 1u32);
-    let (r2, s2) = residue_pair(dft, basis, block, i, n, c, 2u32);
-    let (r3, s3) = residue_pair(dft, basis, block, i, n, c, 3u32);
-    (reconstruct(r0, r1, r2, r3, c), reconstruct(s0, s1, s2, s3, c))
+) -> ((W, W), (W, W)) {
+    let (r0, s0) = residue_pair::<D>(dft, basis, block, i, n, c, 0u32);
+    let (r1, s1) = residue_pair::<D>(dft, basis, block, i, n, c, 1u32);
+    let (r2, s2) = residue_pair::<D>(dft, basis, block, i, n, c, 2u32);
+    let (r3, s3) = residue_pair::<D>(dft, basis, block, i, n, c, 3u32);
+    (reconstruct::<W>(r0, r1, r2, r3, c), reconstruct::<W>(s0, s1, s2, s3, c))
 }
 
 /// A unit owns coefficient `i` of a limb and, over the conjugate-invariant
 /// ring, its reflection `n - i`, whose basis change shares its products.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn to_big_kernel(
-    res: &mut [u64],
+fn to_big_kernel<W: Word>(
+    res: &mut [W],
     dft: &[u32],
     basis: &[u32],
     n: u32,
@@ -175,19 +180,19 @@ fn to_big_kernel(
         let i = pos - limb * per_limb;
         let j = (n - i) & (n - 1u32);
         let block = dft_base + limb * dft_stride;
-        let mut lo = 0u64;
-        let mut hi = 0u64;
-        let mut lo_j = 0u64;
-        let mut hi_j = 0u64;
+        let mut lo = W::of(0u32);
+        let mut hi = W::of(0u32);
+        let mut lo_j = W::of(0u32);
+        let mut hi_j = W::of(0u32);
         if limb < dft_size {
             if invariant {
-                let (value, value_j) = crt_pair_at(dft, basis, block, i, n, c);
+                let (value, value_j) = crt_pair_at::<W, u32>(dft, basis, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
                 lo_j = value_j.0;
                 hi_j = value_j.1;
             } else {
-                let value = crt_at(dft, block, i, n, c);
+                let value = crt_at::<W, u32>(dft, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
             }
@@ -207,8 +212,8 @@ fn to_big_kernel(
 /// clears the residues of the coefficients it owns, which no other unit reads.
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn to_big_clearing_kernel(
-    res: &mut [u64],
+fn to_big_clearing_kernel<W: Word>(
+    res: &mut [W],
     // The temporary, bound twice: cleared through this view, read through `dft`.
     clear: &mut [u32],
     basis: &[u32],
@@ -231,19 +236,19 @@ fn to_big_clearing_kernel(
         let i = pos - limb * per_limb;
         let j = (n - i) & (n - 1u32);
         let block = dft_base + limb * dft_stride;
-        let mut lo = 0u64;
-        let mut hi = 0u64;
-        let mut lo_j = 0u64;
-        let mut hi_j = 0u64;
+        let mut lo = W::of(0u32);
+        let mut hi = W::of(0u32);
+        let mut lo_j = W::of(0u32);
+        let mut hi_j = W::of(0u32);
         if limb < dft_size {
             if invariant {
-                let (value, value_j) = crt_pair_at(dft, basis, block, i, n, c);
+                let (value, value_j) = crt_pair_at::<W, u32>(dft, basis, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
                 lo_j = value_j.0;
                 hi_j = value_j.1;
             } else {
-                let value = crt_at(dft, block, i, n, c);
+                let value = crt_at::<W, u32>(dft, block, i, n, c);
                 lo = value.0;
                 hi = value.1;
             }
@@ -278,10 +283,10 @@ pub(crate) fn to_big<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &Column, d
     let per_limb = if tables.invariant() { res.n / 2 + 1 } else { res.n };
     let units = per_limb * res.size;
     let bytes = res.n * res.size * 16 + res.n * res.size.min(dft.size) * 16;
-    launch!(
-        RT, Label::CrtToBig, bytes, to_big_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::CrtToBig, bytes, to_big_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
+            res.binding => W,
             dft.binding => u32,
             basis => u32,
         ];
@@ -311,10 +316,10 @@ pub(crate) fn to_big_clearing<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &
     let basis = tables.basis_or(res.n, &dft.binding);
     let per_limb = if tables.invariant() { res.n / 2 + 1 } else { res.n };
     let units = per_limb * res.size;
-    launch!(
-        RT, Label::CrtToBigClearing, res.n * res.size * 16 + res.n * dft.size * 32, to_big_clearing_kernel, (units, RT::GROUP, RT::GROUP);
+    launch_words!(
+        RT, W, Label::CrtToBigClearing, res.n * res.size * 16 + res.n * dft.size * 32, to_big_clearing_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
-            res.binding => u64,
+            res.binding => W,
             dft.binding => u32,
             basis => u32,
             dft.binding => u32,

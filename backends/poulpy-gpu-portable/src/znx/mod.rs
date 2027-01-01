@@ -14,6 +14,8 @@ pub(crate) mod sample;
 
 pub(crate) use gadget::gadget_decompose;
 pub(crate) use lincomb::{Term, gaps, lincomb, lincomb_decimating};
+#[cfg(any(feature = "enable-ckks", feature = "enable-gbfv"))]
+pub(crate) use normalize::center;
 #[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
 pub(crate) use normalize::normalize_columns;
 pub(crate) use normalize::{
@@ -23,7 +25,7 @@ pub(crate) use normalize::{
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use normalize::{ConstTerm, normalize_products};
 #[cfg(feature = "enable-ckks")]
-pub(crate) use normalize::{add_word, center, shift_right};
+pub(crate) use normalize::{add_word, shift_right};
 pub(crate) use permute::{Map, ci_embed, ci_trace, move_from_temp, permute};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use products::CONST_TERMS;

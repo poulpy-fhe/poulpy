@@ -217,6 +217,7 @@
 - `glwe_cmux`, `glwe_cmux_assign` and `glwe_cmux_neg_assign` normalize directly into the destination at its precision, including when the other input is wider.
 - Blind rotation validates its operands with `blind_rotation::assert_blind_rotation_execute`. Each implementation checks its own scratch requirement.
 - Integer preparation rejects an oversized extraction dimension before writing to scratch or clearing prepared bits. Prepared circuit-bootstrapping bundles require a common gadget layout across their automorphism keys.
+- Add `blind_rotation::assert_blind_rotation_key_encrypt_sk`, the checks `blind_rotation_key_encrypt_sk_reference` runs before its first write. An override of `BlindRotationKeyEncryptSkImpl` calls it.
 - Add `FheUint::switch_to_lwe_key`, the key switches of `get_bit_lwe`, which are the same for every bit, and `FheUint::bit_lwe_index`, the coefficient it extracts for a bit. An override that extracts several bits calls them.
 - **Breaking:** `FheUint::from_fhe_uint_prepared_tmp_bytes` requires `M: GLWEBytesOf<BE>`. `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` require `Module<BE>: VecZnxAddAssign<BE>`. Use `FheUintPrepared::decrypt_tmp_bytes` to size the arena for packing and decryption.
 - `FheUint::encrypt_sk`, `FheUint::decrypt`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` run on a backend without host-accessible storage. Encrypting a word uploads one plaintext, and decrypting it reads one back into wiped host staging. Prepared words retain their public packing unit.
@@ -224,7 +225,14 @@
 
 ### `poulpy-gpu-portable`
 
-- The crate compiles for `wasm32-unknown-unknown` with `enable-wgpu` once the application selects a `getrandom` source. Its transfers still block, so it does not run in a browser.
+- The crate compiles for `wasm32-unknown-unknown` with `enable-wgpu` once the application selects a `getrandom` source.
+- Concurrent calls to `Wgpu::initialize` share one device setup and reuse a device already opened through CubeCL. Initialization, buffer reads with `GpuBuf::download` and `GpuRef::download`, and waiting for queued work with `GpuHandle::synchronized` are nonblocking. The transfers and `synchronize` of `poulpy-hal` still block.
+- The kernels of CKKS bootstrapping key generation, and those of encryption and decryption in CKKS, GBFV and binary FHE, run without 64-bit integers on a device that has none, and write the same bytes. So do those of the CKKS, PaCo, SHIP and GBFV encodings and decodings.
+- Recorded CKKS decodes reserve their temporary workspace for the life of the graph. A call to `GpuHandle::synchronized` during recording selects closure replay.
+- `ckks_encode_slots`, `ckks_encode_coeffs` and `ckks_decode_slots` provide nonblocking CKKS encoding and decoding in a browser, using caller scratch or reusable module workspaces. `Wgpu::initialize` returns an error for an unavailable device index.
+- **Behaviour:** `blind_rotation_key_encrypt_sk_tmp_bytes` reserves scratch for up to 32 GGSW ciphertexts, limited by the device buffer size. Encryption uploads the seeds once per batch.
+  On a Radeon RX 7900 XTX and Ryzen 9 9950X (HIP), the `poulpy-bench` runner `NTT4x30Gpu<Hip>/bin_fhe/blind_rotation_key_encrypt_sk/n_glwe=1024,n_lwe=567,block_size=7,base2k=17` takes 7.63–7.66 ms against 234.8–236.5 ms for `blind_rotation_key_encrypt_sk_reference` with the same parameters. At batch limits of 16, 32 and 64 the same runner takes 9.74–9.75, 7.68–7.72 and 7.03–7.13 ms respectively. Each comparison uses two runs of ten samples in reversed order.
+- `enable-mhe` registers `poulpy-mhe` on every backend type. A party generates its shares on the device, also on one without 64-bit integers, and the host only writes a small table before the first Gaussian flood of each `sigma` on a module.
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
   On a Radeon RX 7900 XTX with a Ryzen 9 9950X (Vulkan, CubeCL 0.12.0-pre.4), the `poulpy-bench` standard runner `NTT4x30Gpu<Wgpu>/ckks/ckks_decode_slots_into/(n=32768,base2k=52,k=624,log_delta=40,dsize=3)` takes 210–211 µs on device and 503–517 µs with host staging. The runner decodes a 127-bit plaintext. Ranges cover two runs of 20 samples in reversed order.
   The host-adapter and SHIP selector scratch queries include the device transform, replicated shaping workspace and range-check word.
@@ -283,6 +291,7 @@
 
 - `GetAutomorphismKey::rotation_keys` resolves the identity, a direct key or a power-of-two chain at the operand degree. It checks each switch at its precision and reports lookup failures with the step, precision and source in `CoreError::RotationKeyLookup`.
 - **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
+- Add `GGSW::data` and `GLWESecretPrepared::data`, the storage of each.
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.
