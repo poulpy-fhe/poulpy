@@ -9,7 +9,7 @@ mod replay;
 mod upload;
 mod word;
 
-pub(crate) use buffer::{GpuBuf, GpuMut, GpuRef, read_at, synchronize, synchronized, write_at};
+pub(crate) use buffer::{GpuBuf, GpuMut, GpuRef, parked, read_at, synchronize, synchronized, write_at};
 #[cfg(feature = "enable-ckks")]
 pub(crate) use buffer::{download_binding, wipe_binding};
 #[cfg(feature = "enable-cuda")]

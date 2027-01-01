@@ -226,9 +226,10 @@
 ### `poulpy-gpu-portable`
 
 - The crate compiles for `wasm32-unknown-unknown` with `enable-wgpu` once the application selects a `getrandom` source.
-- Concurrent calls to `Wgpu::initialize` share one device setup. Initialization, buffer reads with `GpuBuf::download` and `GpuRef::download`, and waiting for queued work with `GpuHandle::synchronized` are nonblocking. The transfers and `synchronize` of `poulpy-hal` still block.
+- Concurrent calls to `Wgpu::initialize` share one device setup and reuse a device already opened through CubeCL. Initialization, buffer reads with `GpuBuf::download` and `GpuRef::download`, and waiting for queued work with `GpuHandle::synchronized` are nonblocking. The transfers and `synchronize` of `poulpy-hal` still block.
 - The kernels of CKKS bootstrapping key generation, and those of encryption and decryption in CKKS, GBFV and binary FHE, run without 64-bit integers on a device that has none, and write the same bytes. So do those of the CKKS, PaCo, SHIP and GBFV encodings and decodings.
-- `encode_slots` and `decode_slots` provide nonblocking CKKS encoding and decoding in a browser, using caller scratch or reusable module workspaces. `Wgpu::initialize` returns an error for an unavailable device index.
+- Recorded CKKS decodes reserve their temporary workspace for the life of the graph. A call to `GpuHandle::synchronized` during recording selects closure replay.
+- `ckks_encode_slots`, `ckks_encode_coeffs` and `ckks_decode_slots` provide nonblocking CKKS encoding and decoding in a browser, using caller scratch or reusable module workspaces. `Wgpu::initialize` returns an error for an unavailable device index.
 - **Behaviour:** `blind_rotation_key_encrypt_sk_tmp_bytes` reserves scratch for up to 32 GGSW ciphertexts, limited by the device buffer size. Encryption uploads the seeds once per batch.
   On a Radeon RX 7900 XTX and Ryzen 9 9950X (HIP), the `poulpy-bench` runner `NTT4x30Gpu<Hip>/bin_fhe/blind_rotation_key_encrypt_sk/n_glwe=1024,n_lwe=567,block_size=7,base2k=17` takes 7.63–7.66 ms against 234.8–236.5 ms for `blind_rotation_key_encrypt_sk_reference` with the same parameters. At batch limits of 16, 32 and 64 the same runner takes 9.74–9.75, 7.68–7.72 and 7.03–7.13 ms respectively. Each comparison uses two runs of ten samples in reversed order.
 - `enable-mhe` registers `poulpy-mhe` on every backend type. A party generates its shares on the device, also on one without 64-bit integers, and the host only writes a small table before the first Gaussian flood of each `sigma` on a module.

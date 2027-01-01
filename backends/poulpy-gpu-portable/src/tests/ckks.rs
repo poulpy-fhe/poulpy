@@ -471,7 +471,7 @@ fn f32_encoding_stays_on_the_device() {
     encoding_stays_on_the_device::<f32, ConjugateInvariant>();
 }
 
-/// [`crate::encode_slots`] writes the plaintext and the coefficients of the blocking encoding, and returns its refusal,
+/// [`crate::ckks_encode_slots`] writes the plaintext and the coefficients of the blocking encoding, and returns its refusal,
 /// the slots and the plaintext left as they were.
 #[test]
 fn asynchronous_encoding_matches_the_blocking_one() {
@@ -509,7 +509,7 @@ fn asynchronous_encoding_matches_the_blocking_one() {
             let result = if blocking {
                 <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_encode_slots_into(&module, &mut pt, &mut slots)
             } else {
-                pollster::block_on(crate::encode_slots(&module, &mut pt, &mut slots))
+                pollster::block_on(crate::ckks_encode_slots(&module, &mut pt, &mut slots))
             };
             (
                 result.map_err(|error| error.to_string()),
@@ -546,8 +546,8 @@ fn asynchronous_codec_reuses_workspace() {
         pt: &mut CKKSPlaintextOwned<Gpu, Standard>,
         buffer: &mut impl CKKSEncodingBufferToBackendMut<Gpu, f32>,
     ) {
-        pollster::block_on(crate::encode_slots(module, pt, buffer)).unwrap();
-        pollster::block_on(crate::decode_slots(module, pt, buffer)).unwrap();
+        pollster::block_on(crate::ckks_encode_slots(module, pt, buffer)).unwrap();
+        pollster::block_on(crate::ckks_decode_slots(module, pt, buffer)).unwrap();
     }
 
     let module = Module::<Gpu>::new(64);
@@ -618,7 +618,7 @@ fn test_decode_slots_wide_f32() {
             NTT4x30Portable::ckks_decode_slots_into(&portable, &host, &mut expected).unwrap();
             let pt = fixture_plaintext::<_, R>(&device, &layout, 29);
             let mut slots = CKKSEncodingBuffer::from_host::<Gpu>(&dirty);
-            pollster::block_on(crate::decode_slots(&device, &pt, &mut slots)).unwrap();
+            pollster::block_on(crate::ckks_decode_slots(&device, &pt, &mut slots)).unwrap();
             assert_eq!(
                 bytemuck::cast_slice::<f32, u32>(&slots.to_host::<Gpu>()),
                 bytemuck::cast_slice::<f32, u32>(&expected.to_host::<NTT4x30Portable>())
@@ -662,7 +662,7 @@ fn codec_refusals_match_the_blocking_ones() {
         let result = if blocking {
             <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_encode_slots_into(&module, &mut pt, &mut slots)
         } else {
-            pollster::block_on(crate::encode_slots(&module, &mut pt, &mut slots))
+            pollster::block_on(crate::ckks_encode_slots(&module, &mut pt, &mut slots))
         };
         let error = result.unwrap_err();
         assert!(
@@ -683,7 +683,7 @@ fn codec_refusals_match_the_blocking_ones() {
         let result = <Gpu as CKKSEncodingImpl<f64, Standard>>::ckks_decode_slots_into(&module, &pt, &mut slots);
         let error = result.unwrap_err().to_string();
         assert!(error.contains("at most 127 torus bits"));
-        let result = pollster::block_on(crate::decode_slots(&module, &pt, &mut slots));
+        let result = pollster::block_on(crate::ckks_decode_slots(&module, &pt, &mut slots));
         assert_eq!(result.unwrap_err().to_string(), error);
     });
     assert_eq!(events, (0, 0, 0));

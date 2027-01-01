@@ -143,7 +143,6 @@ unsafe impl<RT: GpuRuntime> HalModuleImpl for NTT4x30Gpu<RT> {
     }
 
     fn synchronize(_module: &Module<Self>) {
-        crate::runtime::host_event(crate::runtime::HostEvent::Sync, 0);
         crate::runtime::synchronize::<RT>();
     }
 }

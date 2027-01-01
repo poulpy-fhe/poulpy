@@ -93,7 +93,7 @@ mod tests;
 
 pub use backend::NTT4x30Gpu;
 #[cfg(feature = "enable-ckks")]
-pub use ckks_impl::{decode_slots, encode_slots};
+pub use ckks_impl::{ckks_decode_slots, ckks_encode_coeffs, ckks_encode_slots};
 pub use module::{GpuHandle, MAX_CAPACITY_STEP, handle};
 pub use ntt4x30::AutomorphismPlan;
 pub use replay::Replay;

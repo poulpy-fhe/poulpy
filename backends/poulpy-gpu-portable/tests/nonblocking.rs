@@ -84,7 +84,7 @@ async fn decode_wide_plaintext() {
         api::CKKSEncodingOps,
         layouts::{CKKSEncodingBuffer, CKKSPlaintextAlloc},
     };
-    use poulpy_gpu_portable::{decode_slots, encode_slots};
+    use poulpy_gpu_portable::{ckks_decode_slots, ckks_encode_coeffs, ckks_encode_slots};
 
     let module = Module::<NTT4x30Wgpu>::new(64);
     let mut values = [0.0f32; 64];
@@ -100,7 +100,15 @@ async fn decode_wide_plaintext() {
         };
         let mut pt = plaintext();
         let mut short = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&values[..32]);
-        let error = decode_slots(&module, &pt, &mut short).await.unwrap_err();
+        let error = ckks_encode_coeffs(&module, &mut pt, &short).await.unwrap_err();
+        assert!(matches!(
+            error.composition(),
+            Some(CKKSCompositionError::InvalidOperand {
+                op: "ckks_encode_coeffs_into",
+                ..
+            })
+        ));
+        let error = ckks_decode_slots(&module, &pt, &mut short).await.unwrap_err();
         assert!(matches!(
             error.composition(),
             Some(CKKSCompositionError::InvalidOperand {
@@ -116,23 +124,44 @@ async fn decode_wide_plaintext() {
         }
         let mut buffer = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&values);
         #[cfg(target_arch = "wasm32")]
+        {
+            assert!(module.ckks_encode_slots_into(&mut pt, &mut buffer).is_err());
+            assert!(module.ckks_encode_coeffs_into(&mut pt, &buffer).is_err());
+            assert!(
+                CKKSEncodingOps::<NTT4x30Wgpu, f32>::ckks_encoding_buffer_slots_to_coeffs_assign(&module, &mut buffer).is_err()
+            );
+            assert!(
+                CKKSEncodingOps::<NTT4x30Wgpu, f32>::ckks_encoding_buffer_coeffs_to_slots_assign(&module, &mut buffer).is_err()
+            );
+            let mut untouched = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&values);
+            ckks_decode_slots(&module, &pt, &mut untouched).await.unwrap();
+            assert!(untouched.data.download().await.iter().all(|&b| b == 0));
+            assert_eq!(buffer.data.download().await, bytemuck::cast_slice::<f32, u8>(&values));
+        }
+        #[cfg(target_arch = "wasm32")]
         if k == 127 {
             assert!(module.ckks_decode_slots_into(&pt, &mut buffer).is_err());
             assert_eq!(buffer.data.download().await, bytemuck::cast_slice::<f32, u8>(&values));
         }
         {
             // Finish another encode while the first one's range check is pending in the browser.
-            let mut first = pin!(encode_slots(&module, &mut pt, &mut buffer));
+            let mut first = pin!(ckks_encode_slots(&module, &mut pt, &mut buffer));
             let started = poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx))).await;
             let mut other = plaintext();
             let mut zero = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&[0.0f32; 64]);
-            encode_slots(&module, &mut other, &mut zero).await.unwrap();
+            ckks_encode_slots(&module, &mut other, &mut zero).await.unwrap();
             match started {
                 Poll::Pending => first.await.unwrap(),
                 Poll::Ready(result) => result.unwrap(),
             }
         }
-        decode_slots(&module, &pt, &mut buffer).await.unwrap();
+        let mut from_coeffs = plaintext();
+        ckks_encode_coeffs(&module, &mut from_coeffs, &buffer).await.unwrap();
+        let invalid = CKKSEncodingBuffer::from_host::<NTT4x30Wgpu>(&[f32::NAN; 64]);
+        assert!(ckks_encode_coeffs(&module, &mut from_coeffs, &invalid).await.is_err());
+        ckks_decode_slots(&module, &from_coeffs, &mut buffer).await.unwrap();
+        assert_eq!(buffer.data.download().await, bytemuck::cast_slice::<f32, u8>(&values));
+        ckks_decode_slots(&module, &pt, &mut buffer).await.unwrap();
         for (bytes, expected) in buffer.data.download().await.chunks_exact(4).zip(values) {
             assert_eq!(f32::from_ne_bytes(bytes.try_into().unwrap()), expected);
         }

@@ -125,6 +125,11 @@ pub(crate) mod parked {
     /// Parks the buffers this thread drops until the guard is dropped, which releases them.
     pub(crate) struct Parking(());
 
+    #[cfg(feature = "enable-ckks")]
+    pub(crate) fn active() -> bool {
+        PARKED.with_borrow(Option::is_some)
+    }
+
     pub(crate) fn start() -> Parking {
         PARKED.with_borrow_mut(|parked| *parked = Some(Vec::new()));
         Parking(())
@@ -188,6 +193,7 @@ pub(crate) fn synchronize<RT: GpuRuntime>() {
 
 /// [`synchronize`] without blocking the thread, for the work queued when it is called.
 pub(crate) fn synchronized<RT: GpuRuntime>() -> impl Future<Output = ()> + use<RT> {
+    host_event(HostEvent::Sync, 0);
     let handles: Vec<Handle> = live()
         .values()
         .filter(|(runtime, _)| *runtime == TypeId::of::<RT>())

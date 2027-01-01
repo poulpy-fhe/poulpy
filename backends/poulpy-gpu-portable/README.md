@@ -50,7 +50,7 @@ cargo bench -p poulpy-gpu-portable --bench gbfv_bootstrapping --features enable-
 
 ### WebGPU browser tests
 
-Use `Wgpu::initialize().await` before creating a module. The CKKS client awaits `encode_slots` and `decode_slots`, then reads the result with `buffer.data.download().await`.
+Use `Wgpu::initialize().await` before creating a module. The CKKS client awaits `ckks_encode_slots` or `ckks_encode_coeffs` and `ckks_decode_slots`, then reads the result with `buffer.data.download().await`.
 
 From the workspace root with Chrome and ChromeDriver on the path, run the tests on SwiftShader with the same settings as CI.
 

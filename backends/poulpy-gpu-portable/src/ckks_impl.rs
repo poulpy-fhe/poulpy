@@ -17,9 +17,13 @@ use poulpy_ckks::{
     },
     layouts::{
         CKKSEncodingBuffer, CKKSEncodingBufferBackendMut, CKKSEncodingBufferBackendRef, CKKSEncodingBufferInfos,
-        CKKSEncodingBufferToBackendMut, CKKSPlaintextOwned, PaCoContext, ShipCoeffEncodings, ShipPlan, ckks_plaintext_one,
+        CKKSEncodingBufferToBackendMut, CKKSEncodingBufferToBackendRef, CKKSPlaintextOwned, PaCoContext, ShipCoeffEncodings,
+        ShipPlan, ckks_plaintext_one,
     },
-    oep::{CKKSEncodingImpl, decode_slot_coefficients, validate_decode_slots, validate_slots, with_encoding_plans},
+    oep::{
+        CKKSEncodingImpl, decode_slot_coefficients, validate_coefficients, validate_decode_slots, validate_slots,
+        with_encoding_plans,
+    },
     reference::encoding::{CKKSSlotEmbedding, ckks_dequantize_coeffs_into_reference, ckks_quantize_coeffs_into_reference},
     shaping::ShapingProfile,
 };
@@ -441,7 +445,7 @@ where
 ///
 /// # Errors
 /// Invalid shapes and unsupported precisions are rejected before writing `slots`.
-pub async fn decode_slots<RT, R, F, P, C>(module: &Module<NTT4x30Gpu<RT>>, pt: &P, slots: &mut C) -> CKKSResult<()>
+pub async fn ckks_decode_slots<RT, R, F, P, C>(module: &Module<NTT4x30Gpu<RT>>, pt: &P, slots: &mut C) -> CKKSResult<()>
 where
     RT: GpuRuntime,
     R: Ring + CKKSSlotEmbedding,
@@ -544,11 +548,11 @@ where
 }
 
 /// Encodes planar `slots` into `pt` and replaces them with its coefficients. The range check
-/// completes asynchronously before the plaintext is written.
+/// completes asynchronously before the plaintext is written and its slot kind narrowed to the ring.
 ///
 /// # Errors
 /// Invalid shapes and unrepresentable coefficients leave the plaintext and slots unchanged.
-pub async fn encode_slots<RT, R, F, P, C>(module: &Module<NTT4x30Gpu<RT>>, pt: &mut P, slots: &mut C) -> CKKSResult<()>
+pub async fn ckks_encode_slots<RT, R, F, P, C>(module: &Module<NTT4x30Gpu<RT>>, pt: &mut P, slots: &mut C) -> CKKSResult<()>
 where
     RT: GpuRuntime,
     R: Ring + CKKSSlotEmbedding,
@@ -568,12 +572,66 @@ where
             return Ok(());
         }
     }
-    let mut values = slots.to_backend_ref().data.region(0, len * size_of::<F>()).download().await;
+    let host = download_scalars::<RT, F>(&slots.to_backend_ref().data, len).await;
+    encode_host::<RT, R, F, P, C>(module, pt, slots, host, count)
+        .map_err(|error| error.at_operand_call("ckks_quantize_coeffs_into", "ckks_encode_slots_into"))
+}
+
+async fn download_scalars<RT: GpuRuntime, F: CKKSEncodingScalar>(data: &GpuRef<'_, RT>, len: usize) -> HostScalars {
+    let mut values = data.region(0, len * size_of::<F>()).download().await;
     let mut host = HostScalars(poulpy_hal::alloc_aligned(values.len()));
     host.0[..values.len()].copy_from_slice(&values);
     wipe_host_stage(&mut values);
-    encode_host::<RT, R, F, P, C>(module, pt, slots, host, count)
-        .map_err(|error| error.at_operand_call("ckks_quantize_coeffs_into", "ckks_encode_slots_into"))
+    host
+}
+
+/// Quantizes one coefficient per polynomial term at the scale of `pt` without blocking.
+/// On success the slot kind is narrowed to the ring. Concurrent encodes can share the input.
+///
+/// # Errors
+/// Invalid shapes and unrepresentable coefficients leave the plaintext unchanged.
+pub async fn ckks_encode_coeffs<RT, R, F, P, C>(module: &Module<NTT4x30Gpu<RT>>, pt: &mut P, coeffs: &C) -> CKKSResult<()>
+where
+    RT: GpuRuntime,
+    R: Ring + CKKSSlotEmbedding,
+    F: CKKSEncodingScalar,
+    P: CKKSPlaintextToBackendMut<NTT4x30Gpu<RT>, R> + IntPolyInfos + SetCKKSInfos,
+    C: CKKSEncodingBufferToBackendRef<NTT4x30Gpu<RT>, F>,
+{
+    validate_coefficients("ckks_encode_coeffs_into", module.max_n(), pt, coeffs.len())?;
+    // The shared input's auxiliary region cannot be held across an await.
+    quantize_coeffs(module, pt, &coeffs.to_backend_ref(), None)
+        .await
+        .map_err(|error| error.at_operand_call("ckks_quantize_coeffs_into", "ckks_encode_coeffs_into"))
+}
+
+async fn quantize_coeffs<RT, R, F, P>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    pt: &mut P,
+    coeffs: &CKKSEncodingBufferBackendRef<'_, NTT4x30Gpu<RT>, F>,
+    arena: Option<Binding>,
+) -> CKKSResult<()>
+where
+    RT: GpuRuntime,
+    R: Ring + CKKSSlotEmbedding,
+    F: CKKSEncodingScalar,
+    P: CKKSPlaintextToBackendMut<NTT4x30Gpu<RT>, R> + IntPolyInfos + SetCKKSInfos,
+{
+    let len = CKKSEncodingBufferInfos::len(coeffs);
+    if let Some(format) = format_of::<F>()
+        && let Some(quantization) = device_quantization::<RT, R, P>(pt, len)
+        && let Some(values) = coeffs.data.region(0, len * size_of::<F>()).binding()
+    {
+        let work = with_encoding_plans::<NTT4x30Gpu<RT>, F, R, _>(module, |plans| Ok(plans.workspace(arena, len)))?;
+        let verdict = Verdict::<RT>::new(work.flag.clone());
+        verdict.check_coeffs(&values, len, &quantization, format);
+        if verdict.holds_async().await {
+            quantize_device::<RT, R, P>(module, pt, &values, Some(&work.shaping), &quantization, format);
+            return Ok(());
+        }
+    }
+    let host = download_scalars::<RT, F>(&coeffs.data, len).await;
+    quantize_host::<RT, R, F, _>(module, pt, &host.0[..len * size_of::<F>()], len)
 }
 
 /// The host transform of the first `len` values of a device buffer: moved to
@@ -628,7 +686,7 @@ struct CodecWorkspace<RT: GpuRuntime> {
     shaping: Binding,
     flag: Binding,
     buffers: CodecBuffers<RT>,
-    pool: CodecPool<RT>,
+    pool: Option<CodecPool<RT>>,
 }
 
 impl<RT: GpuRuntime> Drop for CodecWorkspace<RT> {
@@ -637,9 +695,8 @@ impl<RT: GpuRuntime> Drop for CodecWorkspace<RT> {
             wipe_binding::<RT>(&self.fft);
             wipe_binding::<RT>(&self.shaping);
         }
-        if self.buffers.0.len() != 0 || self.buffers.1.len() != 0 {
-            self.pool
-                .lock()
+        if let Some(pool) = &self.pool {
+            pool.lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(std::mem::take(&mut self.buffers));
         }
@@ -650,15 +707,12 @@ impl<RT: GpuRuntime, F: CKKSEncodingScalar> EncodingPlans<RT, F> {
     // A pending operation keeps its own buffers across await, including until cancellation.
     fn workspace(&self, arena: Option<Binding>, len: usize) -> CodecWorkspace<RT> {
         let layout = CodecLayout::new::<F>(len);
-        let (mut direct, mut words) = if arena.is_some() && RT::native_words() {
-            Default::default()
-        } else {
-            self.buffers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pop()
-                .unwrap_or_default()
-        };
+        // A graph retains its temporary bindings for every replay, beyond the workspace lease.
+        let pool = (!crate::runtime::parked::active() && (arena.is_none() || !RT::native_words())).then(|| self.buffers.clone());
+        let (mut direct, mut words) = pool
+            .as_ref()
+            .and_then(|pool| pool.lock().unwrap_or_else(|e| e.into_inner()).pop())
+            .unwrap_or_default();
         let binding = arena.unwrap_or_else(|| {
             if direct.len() == 0 {
                 direct = GpuBuf::uninit(CodecLayout::new::<F>(self.max_n).bytes);
@@ -686,7 +740,7 @@ impl<RT: GpuRuntime, F: CKKSEncodingScalar> EncodingPlans<RT, F> {
             shaping,
             flag,
             buffers: (direct, words),
-            pool: self.buffers.clone(),
+            pool,
         }
     }
 
@@ -740,34 +794,13 @@ where
     where
         P: CKKSPlaintextToBackendMut<Self, R> + IntPolyInfos + SetCKKSInfos,
     {
-        let len = CKKSEncodingBufferInfos::len(coeffs);
-        if let Some(format) = format_of::<F>()
-            && let Some(quantization) = device_quantization::<RT, R, P>(pt, len)
-            && let Some(values) = coeffs.data.region(0, len * size_of::<F>()).binding()
-        {
-            // The input can be shared across modules. Serialize uses of its borrowed auxiliary region
-            // until the last consuming launch is queued on the runtime's single stream.
-            let _access = access::shared();
-            let workspace = coeffs.workspace();
-            let _guard = workspace.map(GpuRef::lock_codec);
-            let arena = workspace.and_then(GpuRef::binding);
-            let accepted = with_encoding_plans::<Self, F, R, _>(module, |plans| {
-                let work = plans.workspace(arena, len);
-                let verdict = Verdict::<RT>::new(work.flag.clone());
-                verdict.check_coeffs(&values, len, &quantization, format);
-                if !verdict.holds() {
-                    return Ok(false);
-                }
-                quantize_device::<RT, R, P>(module, pt, &values, Some(&work.shaping), &quantization, format);
-                Ok(true)
-            })?;
-            if accepted {
-                return Ok(());
-            }
+        if cfg!(target_family = "wasm") {
+            return Err(anyhow::anyhow!("CKKS encoding requires a range check, await ckks_encode_coeffs").into());
         }
-        // The host names the coefficient it refuses.
-        let host_coeffs = download::<RT, F>(&coeffs.data, len);
-        quantize_host::<RT, R, F, _>(module, pt, &host_coeffs.0[..len * size_of::<F>()], len)
+        let _access = access::shared();
+        let workspace = coeffs.workspace();
+        let _guard = workspace.map(GpuRef::lock_codec);
+        pollster::block_on(quantize_coeffs(module, pt, coeffs, workspace.and_then(GpuRef::binding)))
     }
 
     fn ckks_materialize_slots_into<P, C>(module: &Module<Self>, pt: &mut P, slots: &mut C) -> CKKSResult<()>
@@ -777,6 +810,9 @@ where
     {
         let len = slots.len();
         let count = validate_slots::<Self, R>(module, pt, len)?;
+        if cfg!(target_family = "wasm") {
+            return Err(anyhow::anyhow!("CKKS encoding requires a range check, await ckks_encode_slots").into());
+        }
         if let Some(format) = format_of::<F>()
             && let Some(quantization) = device_quantization::<RT, R, P>(pt, count)
         {
@@ -830,7 +866,7 @@ where
         };
         if precision <= MAX_DEVICE_BITS {
             if cfg!(target_family = "wasm") {
-                return Err(anyhow::anyhow!("CKKS decoding requires host staging, await decode_slots").into());
+                return Err(anyhow::anyhow!("CKKS decoding requires host staging, await ckks_decode_slots").into());
             }
             download_limbs::<Self, R>(&device, &mut staged.host);
         }
@@ -852,7 +888,7 @@ where
         let format = decode_format::<F>(pt, slots.len() / 2);
         if cfg!(target_family = "wasm") && format.is_none() {
             validate_decode_slots::<Self, R>(module, pt, slots.len())?;
-            return Err(anyhow::anyhow!("CKKS decoding requires a range check, await decode_slots").into());
+            return Err(anyhow::anyhow!("CKKS decoding requires a range check, await ckks_decode_slots").into());
         }
         decode_slot_coefficients(module, pt, slots)?;
         if let Some(format) = format {
@@ -866,6 +902,9 @@ where
         plans: &Self::Plans,
         values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
+        if cfg!(target_family = "wasm") {
+            return Err(anyhow::anyhow!("CKKS transforms require a blocking range check").into());
+        }
         let len = CKKSEncodingBufferInfos::len(values);
         if let Some(format) = format_of::<F>() {
             let slots = values.data.region(0, len * size_of::<F>());
@@ -888,6 +927,9 @@ where
         plans: &Self::Plans,
         values: &mut CKKSEncodingBufferBackendMut<'_, Self, F>,
     ) -> CKKSResult<()> {
+        if cfg!(target_family = "wasm") {
+            return Err(anyhow::anyhow!("CKKS transforms require a blocking range check").into());
+        }
         let len = CKKSEncodingBufferInfos::len(values);
         if let Some(format) = format_of::<F>() {
             let m = len / 2;
@@ -1091,4 +1133,58 @@ mod hip {
     use super::*;
     impl_ckks!(crate::NTT4x30Hip);
     impl_ckks_standard!(crate::NTT4x30Hip);
+}
+
+#[cfg(all(
+    test,
+    not(target_family = "wasm"),
+    any(
+        feature = "enable-hip",
+        feature = "enable-cuda",
+        feature = "enable-vulkan",
+        feature = "enable-metal",
+        feature = "enable-wgpu"
+    )
+))]
+#[test]
+fn replayed_decode_preserves_pending_encoding() {
+    use crate::{Replay, tests::Runtime};
+    use poulpy_ckks::{Scale, layouts::CKKSPlaintextAlloc, test_suite::parity::helpers::snapshot};
+    use poulpy_hal::layouts::Standard;
+
+    type Gpu = NTT4x30Gpu<Runtime>;
+    let module = Module::<Gpu>::new(64);
+    let plaintext = || {
+        let mut pt = module.ckks_plaintext_alloc_from_slots::<Standard>(32, 52usize.into(), 104usize.into());
+        pt.set_meta(GLWEPlaintextMeta {
+            scale: Scale::Log(20),
+            ..Default::default()
+        });
+        pt
+    };
+    let values = std::array::from_fn::<_, 64, _>(|i| i as f32);
+    let mut expected = plaintext();
+    let mut decoded = CKKSEncodingBuffer::from_host::<Gpu>(&values);
+    Gpu::ckks_encode_slots_into(&module, &mut expected, &mut decoded).unwrap();
+    let zero = plaintext();
+    Gpu::ckks_decode_slots_into(&module, &zero, &mut decoded).unwrap();
+    let mut replay = Replay::<Runtime>::record(|| Gpu::ckks_decode_slots_into(&module, &zero, &mut decoded).unwrap());
+    assert!(replay.is_graph());
+    replay.check();
+
+    for blocking in [true, false] {
+        let mut pt = plaintext();
+        let slots = CKKSEncodingBuffer::from_host::<Gpu>(&values);
+        let view = CKKSEncodingBufferToBackendRef::<Gpu, f32>::to_backend_ref(&slots);
+        let q = device_quantization::<Runtime, Standard, _>(&pt, values.len()).unwrap();
+        let pending = transformed(&module, &view, values.len(), &q, Format::F32).unwrap();
+        replay.replay();
+        assert!(if blocking {
+            pending.verdict.holds()
+        } else {
+            pollster::block_on(pending.verdict.holds_async())
+        });
+        pending.store(&module, &mut pt, &view.data, &q, Format::F32);
+        assert!(snapshot::<Gpu, _, Standard>(&expected) == snapshot::<Gpu, _, Standard>(&pt));
+    }
 }

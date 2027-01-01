@@ -6,8 +6,6 @@
 //! side on the same card.
 
 use cubecl::prelude::Client;
-#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
-use cubecl::wgpu::{AutoGraphicsApi, RuntimeOptions, WgpuInitError, try_init_setup_async};
 #[cfg(any(
     feature = "enable-cuda",
     feature = "enable-hip",
@@ -16,6 +14,11 @@ use cubecl::wgpu::{AutoGraphicsApi, RuntimeOptions, WgpuInitError, try_init_setu
     feature = "enable-wgpu"
 ))]
 use cubecl::{Device, RuntimeId};
+#[cfg(any(feature = "enable-metal", feature = "enable-vulkan", feature = "enable-wgpu"))]
+use cubecl::{
+    device_handle::DeviceHandle,
+    wgpu::{AutoCompiler, AutoGraphicsApi, RuntimeOptions, WgpuInitError, WgpuServer, try_init_setup_async},
+};
 #[cfg(any(
     feature = "enable-cuda",
     feature = "enable-hip",
@@ -351,7 +354,7 @@ gpu_runtime!(
 impl Wgpu {
     /// Initializes the selected WebGPU device without blocking. In a browser, await this before
     /// creating any [`NTT4x30Wgpu`](crate::NTT4x30Wgpu) module or buffer. Concurrent calls share
-    /// one device setup. A failed initialization can be retried.
+    /// one device setup. An existing CubeCL service is reused. A failed initialization can be retried.
     ///
     /// # Errors
     /// Returns an error if the selected device is unavailable or CubeCL cannot initialize it.
@@ -376,7 +379,16 @@ impl Wgpu {
             })?;
         let setup = async move {
             let _guard = guard;
-            try_init_setup_async::<AutoGraphicsApi>(&device, RuntimeOptions::try_default()?).await?;
+            let id = RuntimeId::strip(Device::Wgpu(device.clone()).to_id());
+            let registered = || DeviceHandle::<WgpuServer<AutoCompiler>>::try_get(id).is_some();
+            if !registered() {
+                match try_init_setup_async::<AutoGraphicsApi>(&device, RuntimeOptions::try_default()?).await {
+                    Ok(_) => {}
+                    // Another CubeCL user may have registered the adapter during setup.
+                    Err(WgpuInitError::Registration { .. }) if registered() => {}
+                    Err(error) => return Err(error),
+                }
+            }
             client.get_or_init(|| pinned_client(&Device::Wgpu(device)));
             Ok(())
         };
