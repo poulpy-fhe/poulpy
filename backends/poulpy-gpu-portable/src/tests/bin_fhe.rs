@@ -141,9 +141,9 @@ fn prepared_bits<T: UnsignedInteger>(
     let (module, input, key, mut scratch) = (&prep.module, &prep.input, &prep.key, prep.scratch(reference));
     let scratch = &mut scratch.borrow();
     if reference {
-        module.fhe_uint_prepare_custom_multi_thread_reference(threads, &mut res, input, start, count, key, scratch);
+        module.fhe_uint_prepare_custom_multi_thread_reference(threads, &mut res, input, start, count, None, key, scratch);
     } else {
-        module.fhe_uint_prepare_custom_multi_thread(threads, &mut res, input, start, count, key, scratch);
+        module.fhe_uint_prepare_custom_multi_thread(threads, &mut res, input, start, count, None, key, scratch);
     }
     (0..T::BITS as usize)
         .map(|bit| Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data()))
@@ -185,6 +185,17 @@ fn check<T: UnsignedInteger>(prep: &Preparation<T>, start: usize, count: usize, 
 #[test]
 fn fhe_uint_prepare_matches_reference() {
     // Two blocks: two products per batch, and twice as many past eight result limbs.
+    let fallback = Preparation::<u8>::new(64, 6, 1, 1, false);
+    let module = &fallback.module;
+    let plan = fallback.key.parts().0.prepare_to_constant(module, 1, 1, &fallback.output);
+    let mut res = module.fhe_uint_prepared_alloc_from_infos(&fallback.output);
+    let bytes = module.fhe_uint_prepare_custom_multi_thread_tmp_bytes(2, 5, 1, &fallback.output, &fallback.input, &fallback.key);
+    poulpy_core::test_suite::with_scratch::<Gpu, _>(bytes, |s| {
+        module.fhe_uint_prepare_custom_multi_thread(2, &mut res, &fallback.input, 1, 5, Some(&plan), &fallback.key, s)
+    });
+    for (bit, expected) in prepared_bits(&fallback, true, 1, 5, 2).iter().enumerate() {
+        assert!(Gpu::to_host_bytes(GetGGSWBit::<Gpu>::get_bit(&res, bit).data().data()) == *expected);
+    }
     let byte = Preparation::<u8>::new(64, 6, 3, 1, false);
     for (start, count, threads, launches) in [(0, 8, 1, 2), (0, 8, 4, 2), (3, 1, 1, 2), (2, 5, 2, 2), (4, 0, 1, 0)] {
         let (blocks, batches) = check(&byte, start, count, threads);
@@ -216,7 +227,7 @@ fn fhe_uint_prepare_refuses_incomplete_key_before_clearing_bits() {
         .blind_rotation_key_mut()
         .set_monomials(Some(Vec::new()));
     assert_refuses_before_scratch::<Gpu>(scratch.borrow().available(), "incomplete monomial table", |s| {
-        module.fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 1, 1, &byte.key, s);
+        module.fhe_uint_prepare_custom_multi_thread(1, &mut res, &byte.input, 1, 1, None, &byte.key, s);
     });
     assert!(snapshot(&res) == before);
 }

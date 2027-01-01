@@ -33,6 +33,7 @@ pub trait BddBenchModule<B: ParityBackend>:
     + GLWESecretSampling<B>
     + LWESecretSampling<B>
     + GLWECopy<B>
+    + CircuitBootstrappingExecute<CGGI, B>
     + FheUintPrepare<CGGI, B>
     + FheUintPrepareReference<CGGI, B>
     + ModuleSynchronize<B>
@@ -55,6 +56,7 @@ impl<B: ParityBackend, M> BddBenchModule<B> for M where
         + GLWESecretSampling<B>
         + LWESecretSampling<B>
         + GLWECopy<B>
+        + CircuitBootstrappingExecute<CGGI, B>
         + FheUintPrepare<CGGI, B>
         + FheUintPrepareReference<CGGI, B>
         + ModuleSynchronize<B>
@@ -387,7 +389,7 @@ fn runner_blind_rotation_execute<B: ParityBackend + 'static, M: Measurement, con
         },
     )
 }
-fn runner_fhe_uint_prepare<B: ParityBackend + 'static, M: Measurement, const REFERENCE: bool>(
+fn runner_fhe_uint_prepare<B: ParityBackend + 'static, M: Measurement, const REFERENCE: bool, const REUSE: bool>(
     b: &mut Bencher<'_, M>,
     params: &BddPoint,
 ) where
@@ -397,6 +399,8 @@ fn runner_fhe_uint_prepare<B: ParityBackend + 'static, M: Measurement, const REF
         b,
         if REFERENCE {
             "fhe_uint_prepare_custom_multi_thread_reference"
+        } else if REUSE {
+            "fhe_uint_prepare_custom_multi_thread_with_plan"
         } else {
             "fhe_uint_prepare"
         },
@@ -404,6 +408,7 @@ fn runner_fhe_uint_prepare<B: ParityBackend + 'static, M: Measurement, const REF
         || {
             let prep = Preparation::<u32, B>::new(params.n, params.n_lwe, params.block, 1, true);
             let mut res = prep.module.fhe_uint_prepared_alloc_from_infos(&prep.output);
+            let plan = REUSE.then(|| prep.key.parts().0.prepare_to_constant(&prep.module, 1, 1, &prep.output));
             let mut scratch = prep.scratch(REFERENCE);
             prep.module.synchronize();
             Box::new(move || {
@@ -414,9 +419,12 @@ fn runner_fhe_uint_prepare<B: ParityBackend + 'static, M: Measurement, const REF
                         &prep.input,
                         0,
                         32,
+                        None,
                         &prep.key,
                         &mut scratch.borrow(),
                     );
+                } else if let Some(plan) = &plan {
+                    res.prepare_with_plan(&prep.module, &prep.input, plan, &prep.key, &mut scratch.borrow());
                 } else {
                     prep.module
                         .fhe_uint_prepare(&mut res, &prep.input, &prep.key, &mut scratch.borrow());
@@ -446,12 +454,17 @@ where
         BenchOp {
             layer: "bin_fhe",
             name: "fhe_uint_prepare",
-            runner: runner_fhe_uint_prepare::<B, _, false>,
+            runner: runner_fhe_uint_prepare::<B, _, false, false>,
+        },
+        BenchOp {
+            layer: "bin_fhe",
+            name: "fhe_uint_prepare_custom_multi_thread_with_plan",
+            runner: runner_fhe_uint_prepare::<B, _, false, true>,
         },
         BenchOp {
             layer: "bin_fhe",
             name: "fhe_uint_prepare_custom_multi_thread_reference",
-            runner: runner_fhe_uint_prepare::<B, _, true>,
+            runner: runner_fhe_uint_prepare::<B, _, true, false>,
         },
     ];
     bench_ops(

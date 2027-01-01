@@ -6,8 +6,8 @@ use super::{
 use crate::{
     api::{
         BDDCircuitExecute1WTo1W, BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyEncryptSk,
-        BlindRotationKeyPreparedFactory, CircuitBootstrappingKeyEncryptSk, CircuitBootstrappingKeyPreparedFactory,
-        FheUintPrepare, FheUintPreparedEncryptSk,
+        BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
+        CircuitBootstrappingKeyPreparedFactory, FheUintPrepare, FheUintPreparedEncryptSk,
     },
     bootstrapping::CGGI,
     circuits::{GetBitCircuitInfo, Node},
@@ -34,7 +34,7 @@ use poulpy_core::{
         GLWETensorKeyLayout, GLWEToLWEKeyAlloc, GLWEToLWEKeyLayout, LWEAlloc, LWEInfos, LWESecretAlloc,
     },
 };
-use poulpy_hal::layouts::{HostBytesBackend, Module, WriterTo};
+use poulpy_hal::layouts::{HostBytesBackend, Module, ScratchArena, WriterTo};
 
 struct SelectBits {
     nodes: [[Node; 2]; 8],
@@ -265,13 +265,15 @@ where
         + LWESecretSampling<BR>
         + BDDCircuitExecute1WTo1W<BR>
         + BDDCircuitExecute2WTo1W<BR>,
-    Module<BT>: BDDKeyPreparedFactory<CGGI, BT>
+    Module<BT>: poulpy_hal::api::ModuleNew<BT>
+        + BDDKeyPreparedFactory<CGGI, BT>
         + CircuitBootstrappingKeyPreparedFactory<CGGI, BT>
         + BlindRotationKeyPreparedFactory<CGGI, BT>
         + GGLWEToGGSWKeyPreparedFactory<BT>
         + GLWEAutomorphismKeyPreparedFactory<BT>
         + GLWESwitchingKeyPreparedFactory<BT>
         + GLWEToLWEKeyPreparedFactory<BT>
+        + CircuitBootstrappingExecute<CGGI, BT>
         + FheUintPrepare<CGGI, BT>
         + GLWERotate<BT>
         + GLWEKeyswitch<BT>
@@ -372,7 +374,60 @@ where
             module_test.fhe_uint_prepare(&mut res_test, &input_test, &key_test, s)
         });
         assert_eq!(observe(module_ref, &res_ref), observe(module_test, &res_test));
-        for (start, count) in [(1usize, 5usize), (2, 0), (0, 8)] {
+        assert_panics_with("parallel worker count must be non-zero", || {
+            module_test.fhe_uint_prepare_custom_multi_thread_tmp_bytes(0, 1, 3, &output, &bits_layout, &layout)
+        });
+        let plan = key_test.cbt.prepare_to_constant(module_test, 1, 1, &output);
+        let invalid = key_test.cbt.prepare_to_constant(module_test, 2, 1, &output);
+        let other_layout = GGSWLayout {
+            dnum: 1usize.into(),
+            ..output
+        };
+        let wrong_output = key_test.cbt.prepare_to_constant(module_test, 1, 1, &other_layout);
+        let input_before = snapshot_glwe::<BT, _>(&input_test);
+        for (invalid, message) in [
+            (&invalid, "fhe_uint_prepare: expected a binary constant plan"),
+            (&wrong_output, "circuit-bootstrapping plan/output layout mismatch"),
+        ] {
+            let before = snapshot_prepared_bits(&res_test.bits);
+            assert_refuses_before_scratch::<BT>(bt_bytes, message, |s| {
+                module_test.fhe_uint_prepare_custom_multi_thread(1, &mut res_test, &input_test, 1, 1, Some(invalid), &key_test, s)
+            });
+            assert!(before == snapshot_prepared_bits(&res_test.bits));
+        }
+        let before = snapshot_prepared_bits(&res_test.bits);
+        let foreign = Module::<BT>::new((2 * module_test.n()) as u64);
+        assert_refuses_before_scratch::<BT>(bt_bytes, "invalid packed word degree", |s| {
+            foreign.fhe_uint_prepare_custom_multi_thread(1, &mut res_test, &input_test, 1, 1, Some(&plan), &key_test, s)
+        });
+        assert!(before == snapshot_prepared_bits(&res_test.bits));
+        let table = key_test.cbt.brk.x_pow_a.replace(Vec::new());
+        assert_refuses_before_scratch::<BT>(bt_bytes, "incomplete monomial table", |s| {
+            module_test.fhe_uint_prepare_custom_multi_thread(1, &mut res_test, &input_test, 1, 1, Some(&plan), &key_test, s)
+        });
+        assert!(before == snapshot_prepared_bits(&res_test.bits));
+        key_test.cbt.brk.x_pow_a = table;
+
+        // No binary LUT fits this layout. An empty range only clears the selectors.
+        let empty_layout = GGSWLayout {
+            dnum: (module_test.n() / 2).into(),
+            k_digit: 1usize.into(),
+            k_aux: 2usize.into(),
+            ..output
+        };
+        let mut empty = module_test.fhe_uint_prepared_alloc_from_infos(&empty_layout);
+        let bytes = module_test.fhe_uint_prepare_custom_multi_thread_tmp_bytes(2, 0, 3, &empty_layout, &bits_layout, &layout);
+        assert_eq!(bytes, 0);
+        with_scratch::<BT, _>(bytes, |s| {
+            module_test.fhe_uint_prepare_custom_multi_thread(2, &mut empty, &input_test, 3, 0, None, &key_test, s)
+        });
+        assert!(
+            snapshot_prepared_bits(&empty.bits)
+                .iter()
+                .all(|bit| bit.bytes.iter().all(|&b| b == 0))
+        );
+
+        let ranges = [(1usize, 5usize), (2, 0), (0, 8)].map(|(start, count)| {
             with_scratch::<BR, _>(br_bytes, |s| {
                 module_ref.fhe_uint_prepare_custom(&mut res_ref, &input_ref, start, count, &key_ref, s)
             });
@@ -381,22 +436,46 @@ where
             });
             let expected = observe(module_ref, &res_ref);
             assert_eq!(expected, observe(module_test, &res_test));
+            (start, count, expected)
+        });
+        for selected in [None, Some(&plan)] {
             for threads in [1usize, 2, 4] {
-                let workers = poulpy_hal::execution::worker_count::<BT::TaskExecutor>(threads, count);
-                with_scratch::<BT, _>(bt_bytes * workers, |s| {
-                    module_test.fhe_uint_prepare_custom_multi_thread(
+                for &(start, count, ref expected) in &ranges {
+                    let bytes = module_test.fhe_uint_prepare_custom_multi_thread_tmp_bytes(
                         threads,
-                        &mut res_test,
-                        &input_test,
-                        start,
                         count,
-                        &key_test,
-                        s,
-                    )
-                });
-                assert_eq!(expected, observe(module_test, &res_test));
+                        3,
+                        &output,
+                        &bits_layout,
+                        &layout,
+                    );
+                    let workers = poulpy_hal::execution::worker_count::<BT::TaskExecutor>(threads, count);
+                    assert_eq!(bytes, bt_bytes * workers);
+                    let before = snapshot_prepared_bits(&res_test.bits);
+                    let run = |res: &mut FheUintPrepared<_, u8, BT>, s: &mut ScratchArena<'_, BT>| {
+                        module_test.fhe_uint_prepare_custom_multi_thread(
+                            threads,
+                            res,
+                            &input_test,
+                            start,
+                            count,
+                            selected,
+                            &key_test,
+                            s,
+                        );
+                    };
+                    if bytes != 0 {
+                        assert_refuses_before_scratch::<BT>(bytes - 1, "fhe_uint_prepare: insufficient scratch", |s| {
+                            run(&mut res_test, s)
+                        });
+                        assert!(before == snapshot_prepared_bits(&res_test.bits));
+                    }
+                    with_scratch::<BT, _>(bytes, |s| run(&mut res_test, s));
+                    assert_eq!(expected, &observe(module_test, &res_test));
+                }
             }
         }
+        assert_eq!(input_before, snapshot_glwe::<BT, _>(&input_test));
         let mut right_ref = module_ref.fhe_uint_prepared_alloc_from_infos(&output);
         let mut right_test = module_test.fhe_uint_prepared_alloc_from_infos(&output);
         with_scratch::<BR, _>(br_bytes, |s| {

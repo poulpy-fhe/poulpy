@@ -211,6 +211,9 @@
 
 ### `poulpy-bin-fhe`
 
+- **Breaking:** Calls and implementations of `fhe_uint_prepare_custom_multi_thread` and its reference counterpart take a plan before the key. Pass `None` to build one plan per nonempty range or `Some(&plan)` to reuse it. The serial and receiver methods keep their signatures. Use `FheUintPrepared::prepare_with_plan` for a whole word and `fhe_uint_prepare_custom_multi_thread_tmp_bytes` for the total parallel workspace. Custom `FheUintPrepareImpl` implementations inherit that query from the per-worker budget. Empty ranges clear the selectors without sizing a worker. Preparation checks degrees and extraction keys before writing. The `test_lifecycle_parity` suite requires `ModuleNew` on the tested backend.
+- **Breaking:** Implementations of `FheUintIdentity` must provide `identity_tmp_bytes` and `identity_multi_thread_tmp_bytes`. Unary and binary arithmetic size their workers through the selected circuit query and align each retained output.
+- **Breaking:** Implementations of `FheUintPrepareDebug` must provide `fhe_uint_prepare_debug_tmp_bytes`. Use this query to include the extracted LWE in the diagnostic workspace.
 - Import ciphertexts, keys, LUTs and plans from `layouts`, algorithms from `bootstrapping`, word encodings from `encoding` and BDD descriptions from `circuits`. The `api` module also exports the integer arithmetic traits. Existing domain paths remain available.
 - **Breaking:** Two-word BDD scratch queries now take `a_infos, b_infos` in place of `ggsw_infos` so workers have enough space in either operand order ([#646](https://github.com/poulpy-fhe/poulpy/issues/646)). Pass the layout twice for matching inputs. This applies to the serial and multi-thread queries on the two-word `FheUint` arithmetic traits and `BDDCircuitExecute2WTo1W`. Custom `BDDCircuitExecute2WTo1WImpl` implementations must accept both layouts and cover both in each worker's budget. For mixed selectors take the maximum of `bdd_circuit_execute_circuit_tmp_bytes` over the input layouts.
 - **Fix:** One-word BDD queries reserve the selected circuit's worker scratch.
@@ -226,6 +229,7 @@
 ### `poulpy-gpu-portable`
 
 - The crate compiles for `wasm32-unknown-unknown` with `enable-wgpu` once the application selects a `getrandom` source. Its transfers still block, so it does not run in a browser.
+- Batched BinFHE integer preparation accepts a reusable circuit bootstrapping plan and validates it before writing output bits.
 - CKKS encoding and decoding of `f32`, `f64` and `Quad` run on the device, on both rings and on replicated layouts, and return the bytes of the CPU backends. An encoding reads one word back, the verdict of its range check, and a refused one is repeated on the host.
   On a Radeon RX 7900 XTX with a Ryzen 9 9950X (Vulkan, CubeCL 0.12.0-pre.4), the `poulpy-bench` standard runner `NTT4x30Gpu<Wgpu>/ckks/ckks_decode_slots_into/(n=32768,base2k=52,k=624,log_delta=40,dsize=3)` takes 210–211 µs on device and 503–517 µs with host staging. The runner decodes a 127-bit plaintext. Ranges cover two runs of 20 samples in reversed order.
   The host-adapter and SHIP selector scratch queries include the device transform, replicated shaping workspace and range-check word.
@@ -267,7 +271,7 @@
 
 - The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
-- The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters.
+- **Breaking:** `BddBenchModule` now requires `CircuitBootstrappingExecute<CGGI, B>`. The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters and measures preparation with a reusable plan.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.
 
 - Add `bench_gbfv_bootstrapping_replayed_with_client::<BE, BC, S>(c, record)`: the ring and field bootstrappings of `bench_gbfv_bootstrapping_with_client`, without and on the set's schedule, timing replays of a bootstrapping `record` recorded once, in the group `<backend>/gbfv/gbfv_bootstrap_replayed`, the plain group's name with `_replayed` and its ids, through the body of the plain bootstrappings, its first replay checked on the client, as `bench_ckks_bootstrapping_replayed_with_client` does for CKKS.

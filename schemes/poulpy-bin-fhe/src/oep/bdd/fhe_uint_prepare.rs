@@ -1,7 +1,7 @@
 use crate::{
     bootstrapping::BlindRotationAlgo,
     encoding::UnsignedInteger,
-    layouts::{BDDKeyHelper, BDDKeyInfos, FheUint, FheUintPrepared},
+    layouts::{BDDKeyHelper, BDDKeyInfos, CircuitBootstrappingPlan, FheUint, FheUintPrepared},
 };
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
@@ -27,6 +27,26 @@ pub unsafe trait FheUintPrepareImpl<BRA: BlindRotationAlgo>: Backend {
         R: GGSWInfos,
         A: GLWEInfos,
         B: BDDKeyInfos;
+    /// Derived from the selected per-worker query and the backend executor's worker count.
+    fn fhe_uint_prepare_custom_multi_thread_tmp_bytes<R, A, B>(
+        module: &Module<Self>,
+        threads: usize,
+        bit_count: usize,
+        block_size: usize,
+        res_infos: &R,
+        bits_infos: &A,
+        bdd_infos: &B,
+    ) -> usize
+    where
+        R: GGSWInfos,
+        A: GLWEInfos,
+        B: BDDKeyInfos,
+    {
+        crate::oep::derived::bdd::fhe_uint_prepare_custom_multi_thread_tmp_bytes_derived::<BRA, Self, _, _, _>(
+            module, threads, bit_count, block_size, res_infos, bits_infos, bdd_infos,
+        )
+    }
+
     /// Default body: `fhe_uint_prepare_derived`, the selected [`Self::fhe_uint_prepare_custom`] over the bits
     /// `0..T::BITS`.
     #[allow(clippy::too_many_arguments)]
@@ -71,6 +91,7 @@ pub unsafe trait FheUintPrepareImpl<BRA: BlindRotationAlgo>: Backend {
         bits: &FheUint<Self::OwnedBuf, T, Self::ZnxWord>,
         bit_start: usize,
         bit_count: usize,
+        plan: Option<&CircuitBootstrappingPlan<Self::OwnedBuf>>,
         key: &K,
         scratch: &mut ScratchArena<'_, Self>,
     ) where

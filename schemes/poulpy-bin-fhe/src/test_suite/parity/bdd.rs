@@ -510,6 +510,9 @@ where
         ..key
     };
     let mut outputs = Vec::new();
+    assert_panics_with("BDD scratch size overflow", || {
+        module.bdd_circuit_execute_tmp_bytes(usize::MAX, &layout, &key)
+    });
     for keys in [[key, key], [key, wide], [wide, key]] {
         let bits = [0, 1].map(|i| {
             let raw = fixture_ggsw(module, &keys[i], 31 + i as u8);

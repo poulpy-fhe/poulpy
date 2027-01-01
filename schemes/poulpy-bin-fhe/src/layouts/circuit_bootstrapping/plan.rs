@@ -1,6 +1,6 @@
 use crate::{
     api::CircuitBootstrappingExecute,
-    bootstrapping::BlindRotationAlgo,
+    bootstrapping::{BlindRotationAlgo, circuit_bootstrapping_log_gap_in},
     layouts::{
         CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared, LookupTable,
         LookupTableInfos,
@@ -182,6 +182,30 @@ impl<D: Data> CircuitBootstrappingPlan<D> {
         L: LWEToBackendRef<BE> + LWEInfos,
     {
         module.circuit_bootstrapping_execute_prepared(res, lwe, self, key, scratch);
+    }
+
+    /// Checks the binary constant-output plan used for packed integer preparation.
+    ///
+    /// # Panics
+    /// Panics before execution if the output, key or bit encoding differs.
+    pub fn assert_fhe_uint_compatible<BRA, BE>(&self, output: &impl GGSWInfos, key: &CircuitBootstrappingKeyPrepared<D, BRA, BE>)
+    where
+        BRA: BlindRotationAlgo,
+        BE: Backend<OwnedBuf = D, ZnxWord = i64>,
+    {
+        assert_eq!(
+            self.output_layout,
+            output.ggsw_layout(),
+            "circuit-bootstrapping plan/output layout mismatch"
+        );
+        self.assert_key_compatible(key);
+        assert!(
+            self.log_domain == 1
+                && self.extension_factor == 1
+                && self.log_gap_out().is_none()
+                && self.log_gap_in == circuit_bootstrapping_log_gap_in(output, 1, 1),
+            "fhe_uint_prepare: expected a binary constant plan"
+        );
     }
 
     pub(crate) fn assert_key_compatible<BRA, BE>(&self, key: &CircuitBootstrappingKeyPrepared<D, BRA, BE>)

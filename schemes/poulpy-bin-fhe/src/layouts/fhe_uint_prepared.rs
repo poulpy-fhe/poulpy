@@ -1,12 +1,17 @@
 use crate::{
-    api::{BDDKeyPreparedFactory, FheUintPrepare, FheUintPreparedEncryptSk, GLWECmux},
-    bootstrapping::BlindRotationAlgo,
+    api::{BDDKeyPreparedFactory, CircuitBootstrappingExecute, FheUintPrepare, FheUintPreparedEncryptSk, GLWECmux},
+    bootstrapping::{BlindRotationAlgo, circuit_bootstrapping_log_gap_in},
     circuits::BitSize,
     encoding::{FromBits, ToBits, UnsignedInteger, packing_unit_host},
-    layouts::{BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyPrepared, FheUint},
+    layouts::{
+        BDDKey, BDDKeyHelper, BDDKeyInfos, BDDKeyPrepared, BlindRotationKeyInfos, CircuitBootstrappingKeyInfos,
+        CircuitBootstrappingPlan, CircuitBootstrappingPlanLayout, FheUint, get_bit_lwe_tmp_bytes,
+        validation::{assert_packed_word_degree, check_extraction_key, check_monomials},
+    },
 };
 use poulpy_core::{
-    ComponentNoise, GLWEBytesOf, GLWEDecrypt, GLWEPack, GLWEPlaintextBytesOf, ScratchArenaTakeGLWE,
+    ComponentNoise, GLWEBytesOf, GLWEDecrypt, GLWEKeyswitch, GLWEPack, GLWEPlaintextBytesOf, LWEBytesOf, LWEFromGLWE,
+    ScratchArenaTakeGLWE,
     api::GGSWPreparedFactory,
     layouts::{
         Base2K, Degree, Dnum, GGSWInfos, GGSWPreparedToBackendMut, GLWEInfos, GLWESecretPreparedToBackendRef, GetAutomorphismKey,
@@ -289,6 +294,50 @@ impl<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>> BDDKeyPrepared<BE::Owne
     }
 }
 
+pub(crate) fn prepare_bit_tmp_bytes<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>>(
+    module: &Module<BE>,
+    block_size: usize,
+    extension_factor: usize,
+    res_infos: &impl GGSWInfos,
+    bits_infos: &impl GLWEInfos,
+    bdd_infos: &impl BDDKeyInfos,
+    transform: usize,
+) -> usize
+where
+    Module<BE>: LWEFromGLWE<BE> + GLWEKeyswitch<BE> + CircuitBootstrappingExecute<BRA, BE>,
+{
+    let mut lwe_infos = bits_infos.lwe_layout();
+    lwe_infos.n = bdd_infos.cbt_infos().brk_infos().n_lwe();
+    let extraction = get_bit_lwe_tmp_bytes(
+        module,
+        &lwe_infos,
+        bits_infos,
+        bdd_infos.ks_glwe_infos().as_ref(),
+        &bdd_infos.ks_lwe_infos(),
+    );
+    let plan = CircuitBootstrappingPlanLayout {
+        output_layout: res_infos.ggsw_layout(),
+        log_domain: Some(1),
+        log_gap_in: Some(circuit_bootstrapping_log_gap_in(res_infos, 1, 1)),
+        log_gap_out: None,
+        extension_factor: 1,
+        block_size,
+    };
+    let mut bootstrap = module.circuit_bootstrapping_execute_prepared_tmp_bytes(&plan, &bdd_infos.cbt_infos());
+    if extension_factor != 1 {
+        bootstrap = bootstrap.max(module.circuit_bootstrapping_execute_to_constant_tmp_bytes(
+            block_size,
+            extension_factor,
+            res_infos,
+            &bdd_infos.cbt_infos(),
+        ));
+    }
+    let operation = extraction.max(bootstrap).max(transform);
+    BE::scratch_aligned(module.lwe_bytes_of_from_infos(&lwe_infos))
+        .checked_add(BE::scratch_aligned(operation))
+        .expect("FheUint worker scratch size overflows usize")
+}
+
 /// Backend-level factory for bootstrapping a packed [`FheUint`] into
 /// a [`FheUintPrepared`].
 ///
@@ -296,10 +345,33 @@ impl<BRA: BlindRotationAlgo, BE: Backend<ZnxWord = i64>> BDDKeyPrepared<BE::Owne
 /// GLWE, applies the circuit bootstrapping pipeline (blind rotation + trace +
 /// key-switch), and DFT-prepares the resulting GGSW in-place.
 ///
-/// The `_custom` and `_multi_thread` variants allow partial updates (only a
-/// contiguous range of bits) and backend-selected parallel execution,
-/// respectively. Serial backends execute these methods serially.
+/// The custom variants prepare a contiguous range and zero the remaining bits.
+/// Serial backends execute these methods serially.
 impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBuf, T, BE> {
+    /// Checks the preparation operands before clearing any selectors and returns the exclusive bit end.
+    pub fn check_preparation<BRA: BlindRotationAlgo>(
+        &self,
+        module: &Module<BE>,
+        bits: &FheUint<BE::OwnedBuf, T, i64>,
+        start: usize,
+        count: usize,
+        plan: Option<&CircuitBootstrappingPlan<BE::OwnedBuf>>,
+        key: &(impl BDDKeyHelper<BE::OwnedBuf, BRA, BE> + BDDKeyInfos),
+    ) -> usize {
+        let cbt = key.get_cbt_key().0;
+        let brk = cbt.blind_rotation_key();
+        let end = bits.prepare_bit_end(start, count, brk.n_lwe());
+        assert_packed_word_degree::<T>(module.n(), self.n(), [bits.n(), brk.n_glwe()]);
+        if let Some(plan) = plan {
+            plan.assert_fhe_uint_compatible(&self.ggsw_layout(), cbt);
+        }
+        if count != 0 {
+            check_extraction_key(bits, key);
+            check_monomials(brk, module.n(), 1);
+        }
+        end
+    }
+
     pub fn prepare<BRA, M, K>(
         &mut self,
         module: &M,
@@ -330,6 +402,26 @@ impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBu
         module.fhe_uint_prepare_custom(self, other, bit_start, bit_end - bit_start, key, scratch);
     }
 
+    /// Prepares all bits with one worker and a reusable binary constant plan.
+    /// Uses the same scratch as [`Self::prepare`].
+    ///
+    /// # Panics
+    /// An incompatible plan or insufficient scratch leaves the destination unchanged.
+    pub fn prepare_with_plan<BRA, M, K>(
+        &mut self,
+        module: &M,
+        other: &FheUint<BE::OwnedBuf, T, BE::ZnxWord>,
+        plan: &CircuitBootstrappingPlan<BE::OwnedBuf>,
+        key: &K,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) where
+        BRA: BlindRotationAlgo,
+        K: BDDKeyHelper<BE::OwnedBuf, BRA, BE> + BDDKeyInfos,
+        M: FheUintPrepare<BRA, BE>,
+    {
+        module.fhe_uint_prepare_custom_multi_thread(1, self, other, 0, T::BITS as usize, Some(plan), key, scratch);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_custom_multi_thread<BRA, M, K>(
         &mut self,
@@ -346,6 +438,6 @@ impl<T: UnsignedInteger, BE: Backend<ZnxWord = i64>> FheUintPrepared<BE::OwnedBu
         M: FheUintPrepare<BRA, BE>,
     {
         assert!(bit_start <= bit_end);
-        module.fhe_uint_prepare_custom_multi_thread(threads, self, other, bit_start, bit_end - bit_start, key, scratch);
+        module.fhe_uint_prepare_custom_multi_thread(threads, self, other, bit_start, bit_end - bit_start, None, key, scratch);
     }
 }

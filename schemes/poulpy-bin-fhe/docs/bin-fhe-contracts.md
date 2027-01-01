@@ -10,7 +10,7 @@ Import layouts from [`layouts`](../src/layouts/mod.rs) and operations from [`api
 The [blind rotation](../src/api/blind_rotation.rs), [circuit bootstrapping](../src/api/circuit_bootstrapping.rs),
 [selection](../src/api/selection.rs) and [BDD](../src/api/bdd.rs) families have matching delegate and OEP modules.
 [Integer arithmetic](../src/api/arithmetic.rs) selects a circuit and calls the corresponding BDD operation.
-The crate root re-exports the operation traits. Two-word arithmetic forwards its scratch queries to the BDD executor.
+The crate root re-exports the operation traits. Integer arithmetic forwards its scratch queries to the BDD executor.
 Module operations follow `API -> delegate -> OEP`, including
 `LookupTableFactory`, whose delegate requires only its backend hook. LUT
 algorithms live in independently callable reference functions; a backend opts
@@ -113,10 +113,17 @@ reference budget deduplicates equal shapes before checking the ordered
 constituent combinations. Do not substitute a single maximum-width layout:
 a selected implementation's workspace can depend on either operand.
 
-Queries for reusable per-worker storage return bytes rounded by
-`worker_scratch_bytes` and must be multiplied using the documented worker-count
-convention; do not assume all execution variants share a budget. An arena below
-an operation's query panics at entry, before any write.
+Use `fhe_uint_prepare_tmp_bytes` with extension factor one for serial preparation.
+For a range, `fhe_uint_prepare_custom_multi_thread_tmp_bytes` returns the total
+across active workers, including zero bytes for an empty range. The same
+budget covers a borrowed plan and one prepared by the call. A supplied plan
+must match the output layout, key layouts and block size, with a binary domain,
+constant output and extension factor one. The range operation clears unselected
+bits after validating the plan and scratch.
+
+The one-word and two-word executors retain one aligned GLWE per output bit of
+the word. The remaining workspace covers the larger of circuit evaluation and
+packing. The selected circuit query receives the layouts of all input words.
 
 Blind-selection scratch queries take the output, a slice describing every input
 in the map, and the selector. Pass actual input capacities: the reduction can

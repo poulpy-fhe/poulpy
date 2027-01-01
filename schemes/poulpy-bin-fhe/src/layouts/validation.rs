@@ -1,5 +1,6 @@
 use super::{
-    BlindRotationKeyInfos, BlindRotationKeyPrepared, CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, LookupTable,
+    BDDKeyInfos, BlindRotationKeyInfos, BlindRotationKeyPrepared, CircuitBootstrappingKey, CircuitBootstrappingKeyInfos,
+    LookupTable,
 };
 use crate::{
     bootstrapping::{BlindRotationAlgo, CGGI},
@@ -7,12 +8,34 @@ use crate::{
 };
 use poulpy_core::{
     Distribution, GetDistribution,
-    layouts::{GGLWEInfos, GGSWInfos, GLWEInfos, LWEInfos},
+    layouts::{Degree, GGLWEInfos, GGSWInfos, GLWEInfos, LWEInfos},
 };
 use poulpy_hal::{
     layouts::{Backend, Data, Module, ZnxWord},
     sampling::valid_uniform_precision,
 };
+
+pub(crate) fn assert_packed_word_degree<T: UnsignedInteger>(
+    module_degree: usize,
+    output_degree: Degree,
+    inputs: impl IntoIterator<Item = Degree>,
+) {
+    assert!(
+        output_degree.as_usize() == module_degree
+            && module_degree.is_multiple_of(T::BITS as usize)
+            && inputs.into_iter().all(|degree| degree == output_degree),
+        "invalid packed word degree"
+    );
+}
+
+pub(crate) fn check_extraction_key(word: &impl GLWEInfos, key: &impl BDDKeyInfos) {
+    let lwe = key.ks_lwe_infos();
+    let compatible = match key.ks_glwe_infos() {
+        Some(bridge) => bridge.n == word.n() && bridge.rank_in == word.rank() && bridge.rank_out == lwe.rank_in,
+        None => word.rank() == lwe.rank_in,
+    };
+    assert!(lwe.n == word.n() && compatible, "incompatible word extraction key");
+}
 
 pub(crate) fn check_mask_precision(infos: &impl LWEInfos) {
     assert!(
@@ -149,8 +172,16 @@ pub fn assert_blind_rotation_execute<BE, R, L>(
             brk.dist,
         );
     }
-    if brk.block_size() > 1 || lut.extension_factor() > 1 {
+    check_monomials(brk, module.n(), lut.extension_factor());
+}
+
+pub(crate) fn check_monomials<D: Data, BRA: BlindRotationAlgo, BE: Backend>(
+    brk: &BlindRotationKeyPrepared<D, BRA, BE>,
+    n: usize,
+    extension_factor: usize,
+) {
+    if brk.block_size() > 1 || extension_factor > 1 {
         let powers = brk.monomials().expect("invalid key: x_pow_a has not been initialized");
-        assert!(powers.len() >= 2 * module.n(), "invalid key: incomplete monomial table");
+        assert!(powers.len() >= 2 * n, "invalid key: incomplete monomial table");
     }
 }
