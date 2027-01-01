@@ -13,11 +13,17 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// [`super::CKKSModuleInfos::ckks_galois_element`] gives at the module's degree.
 /// Shifts wrap modulo the slot count, so a negative shift rotates backwards.
 ///
-/// Non-identity rotation requires a set of automorphism evaluation keys (`keys`).  The
-/// key collection `H` must contain the key for the Galois element
-/// corresponding to shift `k`.
+/// [`GetAutomorphismKey::rotation_keys`] resolves the keys before execution.
+/// The identity needs no key. Other shifts use the direct key if present.
+/// If it is missing, the rotation uses one key per set bit of the forward
+/// or backward distance, from low to high. It tries the direction with fewer
+/// set bits first, preferring forward on ties. For example, keys for shifts
+/// `1` and `4` suffice for `5`. A full set of positive powers of two covers
+/// negative shifts too. Only [`poulpy_core::CoreError::MissingAutomorphismKey`]
+/// triggers another decomposition. A malformed key, insufficient coverage or
+/// a refusal from the key source stops the rotation.
 ///
-/// Rotation does not consume homomorphic capacity.
+/// Rotation does not consume homomorphic capacity. Each key switch adds noise.
 ///
 /// # Metadata
 ///
@@ -40,25 +46,41 @@ use crate::{CKKSCtBounds, SetCKKSInfos};
 /// `k / R` values, and its key switch is rounded with shaping. A narrower
 /// destination requires key coverage of `dst.k() + λ`, where `λ` is the
 /// source layout's shaping depth at `src.log_delta()`. Otherwise the key
-/// covers `src.k()`; a full layout requires `min(src.k(), dst.k())`.
+/// covers `src.k()`. A full layout requires `min(src.k(), dst.k())`.
+/// Only the first step can narrow the source. Later steps need key coverage
+/// of the output precision.
 pub trait CKKSRotateOps<BE: Backend, Rg: Ring = Standard> {
+    /// Scratch for an in-place rotation at `ct_infos` or an out-of-place
+    /// rotation between operands of that same layout. For a key chain, take
+    /// the maximum over the key layouts in use.
     fn ckks_rotate_tmp_bytes<C, K>(&self, ct_infos: &C, key_infos: &K) -> usize
     where
         C: CKKSCtBounds,
         K: GGLWEInfos;
 
+    /// Scratch for an out-of-place rotation using the source and destination
+    /// layouts before rotation. For a key chain, use this query for the first
+    /// step and take the maximum with [`Self::ckks_rotate_tmp_bytes`] for later
+    /// steps at the stamped output layout.
+    fn ckks_rotate_into_tmp_bytes<Dst, Src, K>(&self, dst: &Dst, src: &Src, key: &K) -> usize
+    where
+        Dst: CKKSCtBounds,
+        Src: CKKSCtBounds,
+        K: GGLWEInfos;
+
     /// Computes `dst = rotate(src, k)`: shifts all slots by `k` positions.
-    ///
-    /// `k` may be negative (shifts in the opposite direction).  The `keys`
-    /// collection must contain the automorphism key for shift amount `k`.
     ///
     /// # Errors
     ///
-    /// A shift of zero slots returns the errors of
-    /// [`CKKSCopyOps::ckks_copy`](crate::api::CKKSCopyOps::ckks_copy), another
-    /// `MissingAutomorphismKey` or `AutomorphismKeyTooNarrow` when `keys` has no key for the shift covering
-    /// the consumed input width, including the shaping depth for a replicated layout, and `InsufficientHomomorphicCapacity` when `dst` is narrower
-    /// than `src` by more than its budget. `dst` is untouched on `Err`.
+    /// `InvalidOperand` for an inadmissible shift, narrowing across different
+    /// `base2k` values, or incompatible operand or key layouts in a decomposition.
+    /// Narrowing past the source budget returns `InsufficientHomomorphicCapacity`.
+    /// Identity shifts propagate [`CKKSCopyOps::ckks_copy`](crate::api::CKKSCopyOps::ckks_copy) errors.
+    /// Other shifts return `MissingAutomorphismKey` on absence and
+    /// `AutomorphismKeyTooNarrow` for insufficient key coverage. A key-source
+    /// refusal is propagated as an error without trying another decomposition. Scratch shortfalls detected during preflight
+    /// return [`CKKSError::Internal`](crate::CKKSError::Internal).
+    /// `dst` is untouched on `Err`.
     fn ckks_rotate_into<Dst, Src, H>(
         &self,
         k: i64,
@@ -77,7 +99,12 @@ pub trait CKKSRotateOps<BE: Backend, Rg: Ring = Standard> {
     ///
     /// # Errors
     ///
-    /// `MissingAutomorphismKey` or `AutomorphismKeyTooNarrow` when `keys` has no key for the shift covering `dst.k()`. `dst` is untouched on `Err`.
+    /// `InvalidOperand` for an inadmissible shift or incompatible component key
+    /// layout, `MissingAutomorphismKey` on absence, and
+    /// `AutomorphismKeyTooNarrow` for insufficient coverage of `dst.k()`.
+    /// A key-source refusal is propagated without trying another decomposition.
+    /// Insufficient scratch for a decomposition returns
+    /// [`CKKSError::Internal`](crate::CKKSError::Internal). `dst` is untouched on `Err`.
     fn ckks_rotate_assign<Dst, H>(&self, k: i64, dst: &mut Dst, keys: &H, scratch: &mut ScratchArena<'_, BE>) -> Result<()>
     where
         H: GetAutomorphismKey<BE, Rg>,

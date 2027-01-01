@@ -2,20 +2,19 @@ use crate::CKKSResult as Result;
 use poulpy_core::{
     GLWEAutomorphism, GLWEShift,
     layouts::{
-        GGLWEInfos, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
+        GGLWEInfos, GLWEInfos, GLWELayout, GLWENarrowedLayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision,
         prepared::GLWEAutomorphismKeyPreparedBackendRef,
     },
 };
 use poulpy_hal::layouts::{Backend, Ring, ScratchArena, Standard};
 
 use crate::{
-    CKKSCtBounds, CKKSInfos, CKKSLayout, GLWEPlaintextInfos, SetCKKSInfos,
+    CKKSCtBounds, CKKSInfos, CKKSLayout, GLWEPlaintextInfos, Scale, SetCKKSInfos,
     api::CKKSRoundOps,
     checked_log_budget_sub, ckks_offset_unary,
     layouts::validation::ensure_scratch,
     reference::mul::{is_replicated, with_shaped_bytes},
-    shaping::product_depth,
-    shaping::take_wide,
+    shaping::{product_depth, shaped_scratch_bytes, take_wide},
 };
 
 pub trait CKKSRotateReference<BE: Backend, Rg: Ring = Standard> {
@@ -26,6 +25,16 @@ pub trait CKKSRotateReference<BE: Backend, Rg: Ring = Standard> {
         Self: GLWEAutomorphism<BE, Rg> + GLWEShift<BE, Rg> + CKKSRoundOps<BE, Rg>,
     {
         automorphism_tmp_bytes(self, ct_infos, key_infos)
+    }
+
+    fn ckks_rotate_with_key_into_tmp_bytes_reference<Dst, Src, K>(&self, dst: &Dst, src: &Src, key: &K) -> usize
+    where
+        Dst: CKKSCtBounds,
+        Src: CKKSCtBounds,
+        K: GGLWEInfos,
+        Self: GLWEAutomorphism<BE, Rg> + GLWEShift<BE, Rg> + CKKSRoundOps<BE, Rg>,
+    {
+        automorphism_into_tmp_bytes(self, dst, src, key)
     }
 
     fn ckks_rotate_with_key_into_reference<Dst, Src>(
@@ -59,7 +68,7 @@ pub trait CKKSRotateReference<BE: Backend, Rg: Ring = Standard> {
 
 impl<BE: Backend, Rg: Ring> CKKSRotateReference<BE, Rg> for poulpy_hal::layouts::Module<BE> {}
 
-/// Scratch of [`automorphism_into`] and [`automorphism_assign`].
+/// Scratch of [`automorphism_assign`], also covering [`automorphism_into`] at the same layout.
 pub(crate) fn automorphism_tmp_bytes<BE, Rg, M, C, K>(module: &M, ct_infos: &C, key_infos: &K) -> usize
 where
     BE: Backend,
@@ -74,6 +83,53 @@ where
             .max(module.glwe_shift_tmp_bytes(res.max_size()))
     };
     with_shaped_bytes(module, ct_infos, ct_infos.k(), is_replicated(ct_infos), plain)
+}
+
+fn automorphism_into_tmp_bytes<BE, Rg, M>(
+    module: &M,
+    dst: &impl CKKSCtBounds,
+    src: &impl CKKSCtBounds,
+    key: &impl GGLWEInfos,
+) -> usize
+where
+    BE: Backend,
+    Rg: Ring,
+    M: GLWEAutomorphism<BE, Rg> + GLWEShift<BE, Rg> + CKKSRoundOps<BE, Rg> + ?Sized,
+{
+    let offset = ckks_offset_unary(dst, src);
+    let dst = GLWENarrowedLayout::new(dst, dst.k().min(src.k()));
+    let plain = |out: &GLWENarrowedLayout| {
+        if offset == 0 {
+            module.glwe_automorphism_tmp_bytes(out, src, key)
+        } else {
+            module
+                .glwe_automorphism_tmp_bytes(out, out, key)
+                .max(module.glwe_shift_tmp_bytes(out.max_size()))
+        }
+    };
+    let Some(lambda) = product_depth(src.slot_layout(), src.log_delta()) else {
+        return plain(&dst);
+    };
+    let widen = |bits: usize| bits.checked_add(lambda).expect("CKKS rotation precision overflow");
+    let wide = GLWELayout {
+        k: widen(dst.k().as_usize()).into(),
+        ..dst.glwe_layout()
+    };
+    let round_dst = CKKSLayout {
+        glwe_layout: dst.glwe_layout(),
+        meta: src.meta(),
+    };
+    let mut round_src = CKKSLayout {
+        glwe_layout: wide,
+        meta: src.meta(),
+    };
+    round_src.meta.scale = Scale::Log(widen(src.log_delta()));
+    shaped_scratch_bytes(
+        module,
+        &round_dst,
+        &round_src,
+        plain(&GLWENarrowedLayout::new(&wide, wide.k())),
+    )
 }
 
 /// `dst = τ(src · 2^offset)` by the automorphism of `key`, where `offset` aligns `src` on the pre-call `dst`, which
@@ -96,15 +152,8 @@ where
 {
     let offset = ckks_offset_unary(dst, src);
     let log_budget = checked_log_budget_sub(op, src.log_budget(), offset)?;
-    if is_replicated(src) {
-        let stamped = CKKSLayout {
-            glwe_layout: GLWELayout {
-                k: (log_budget + src.log_delta()).into(),
-                ..dst.glwe_layout()
-            },
-            meta: src.meta(),
-        };
-        ensure_scratch(op, scratch, automorphism_tmp_bytes(module, &stamped, key))?;
+    if is_replicated(src) || src.base2k() != dst.base2k() {
+        ensure_scratch(op, scratch, automorphism_into_tmp_bytes(module, dst, src, key))?;
     }
 
     // Stamp before the key switch, not after. The key switch normalizes its

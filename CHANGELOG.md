@@ -281,6 +281,8 @@
 
 ### `poulpy-core`
 
+- `GetAutomorphismKey::rotation_keys` resolves the identity, a direct key or a power-of-two chain at the operand degree. It checks each switch at its precision and reports lookup failures with the step, precision and source in `CoreError::RotationKeyLookup`.
+- **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.
@@ -336,6 +338,8 @@
 
 ### `poulpy-ckks`
 
+- **Behaviour:** `ckks_rotate_into` and `ckks_rotate_assign` compose power-of-two rotations when the direct rotation key is missing. Use `ckks_rotate_into_tmp_bytes` with both operand layouts for the first step, then take the maximum with the in-place queries for the remaining keys. Narrowing requires equal radices.
+- **Breaking:** Direct implementations of `CKKSRotateOps` must provide `ckks_rotate_into_tmp_bytes`. Backends implementing `CKKSRotateImpl` must provide `ckks_rotate_with_key_into_tmp_bytes`. Both queries take the source and destination layouts.
 - `ckks_fold` copies or embeds canonical inputs with matching limb counts directly and recenters sums at the digit headroom limit. An inbound key switch normalizes the combined real and imaginary parts. Without a switch, the fold centers each component before adding them. `ckks_unfold` uses the normalized output of the outbound key switch and rounds the final sparse sums and differences directly to the leaf precision. Both preserve the output digits.
 - **Fix:** `Quad` uses binary128 `libm` for `min` and `max` on wasm32.
 - **Breaking:** Implementors of `ScratchArenaTakeCKKSEncodingBuffer` must provide `take_ckks_encoding_buffer_with_workspace`. Pass the scalar count and the total returned by `ckks_encoding_buffer_tmp_bytes` to the corresponding method on the underlying arena.

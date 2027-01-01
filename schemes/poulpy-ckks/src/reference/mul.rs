@@ -22,8 +22,7 @@ use crate::{
         CKKSCiphertextViewMut,
         validation::{ensure_scratch, factor_layout, product_key_k, tensor_intermediate_k},
     },
-    shaping::MAX_PASS_BITS,
-    shaping::take_wide,
+    shaping::{MAX_PASS_BITS, shaped_scratch_bytes, take_wide},
 };
 use crate::{
     CKKSInfos, GLWEPlaintextInfos, SetCKKSInfos, ckks_mul_pt_checks, get_mul_ct_params,
@@ -1052,8 +1051,6 @@ where
         glwe_layout,
         meta: Default::default(),
     };
-    let round = module.ckks_round_tmp_bytes(&ckks(layout), &ckks(wide));
-    let wide_bytes = BE::scratch_aligned(BE::vec_znx_bytes_of(wide.n.as_usize(), wide.rank.as_usize() + 1, wide.size()));
     let shaped = plain(&wide, tensor_k).max(plain(&wide, widen(tensor_k)));
-    plain(&layout, tensor_k).max(wide_bytes + shaped.max(round))
+    plain(&layout, tensor_k).max(shaped_scratch_bytes(module, &ckks(layout), &ckks(wide), shaped))
 }

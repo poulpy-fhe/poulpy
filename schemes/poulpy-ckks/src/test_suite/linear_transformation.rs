@@ -1064,10 +1064,10 @@ impl<BE: Backend, Rg: Ring> GetAutomorphismKey<BE, Rg> for MixedDsize<BE, Rg> {
         p: i64,
         k: TorusPrecision,
     ) -> poulpy_core::Result<GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>> {
-        let key = self.keys.get(&p).ok_or(poulpy_core::CoreError::GGLWEKeyUse {
-            op: "get_automorphism_key",
-            detail: format!("no automorphism key for p={p}"),
-        })?;
+        let key = self
+            .keys
+            .get(&p)
+            .ok_or(poulpy_core::CoreError::MissingAutomorphismKey { p })?;
         let _ = k;
         if self.coarse_ps.contains(&p) {
             key.with_k_digit(self.coarse)

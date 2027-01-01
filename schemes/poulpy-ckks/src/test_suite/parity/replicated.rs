@@ -25,7 +25,7 @@ use crate::{
     polynomial::{Basis, Polynomial, SplitStrategy},
     reference::encoding::CKKSSlotEmbedding,
     shaping::{ShapingProfile, ShapingUnit, conjugate_invariant},
-    test_suite::{CKKSTestParams, replicated::round_trip_conversion},
+    test_suite::{CKKSTestParams, helpers::QueryLog, replicated::round_trip_conversion},
 };
 use poulpy_core::{
     GLWEAdd, GLWEAutomorphismKeyPreparedFactory, GLWEFill, GLWETensorKeyPreparedFactory, LinearTransformation,
@@ -686,6 +686,8 @@ where
         |module, dst, src, key, scratch| module.ckks_rotate_into(8, dst, src, key, scratch),
     );
 
+    mixed_radix_rotations::<B, Rg>(params, module, &mut results);
+
     for (label, add) in [("add_one_assign", true), ("sub_one_assign", false)] {
         let mut out = fixture_ciphertext::<B, Rg>(module, &la, 71);
         let bytes = if add {
@@ -799,7 +801,76 @@ fn narrow_automorphisms<B, Rg: Ring>(
             }
             assert_eq!(snapshot::<B, _, Rg>(&source), source_before);
         }
+        if p != -1 && slot_layout != SlotLayout::Full {
+            let gal = |step| module.ckks_galois_element::<Rg>(step);
+            let first = key_layout_bits(params.n, b, 180, 10, params.rank, params.rank);
+            let second = key_layout_bits(params.n, b, 110, 10, params.rank, params.rank);
+            let keys = HashMap::from([
+                (gal(8), prepared_automorphism_key::<B, Rg>(module, &first, gal(8), 96)),
+                (gal(16), prepared_automorphism_key::<B, Rg>(module, &second, gal(16), 97)),
+            ]);
+            let bytes = CKKSRotateOps::<B, Rg>::ckks_rotate_tmp_bytes(module, &source, &first).max(
+                CKKSRotateOps::<B, Rg>::ckks_rotate_tmp_bytes(module, &destination_layout, &second),
+            );
+            let mut out = fixture_ciphertext::<B, Rg>(module, &destination_layout, 98);
+            let log = QueryLog::new(&keys);
+            with_scratch::<B, _>(bytes, |s| module.ckks_rotate_into(24, &mut out, &source, &log, s)).unwrap();
+            let first_k = (110 + ShapingProfile::new(&shaped_layout).shaping_depth(40)).into();
+            assert_eq!(
+                log.take(),
+                [(gal(24), first_k), (gal(8), first_k), (gal(16), 110usize.into())]
+            );
+            let mut expected = fixture_ciphertext::<B, Rg>(module, &destination_layout, 99);
+            with_scratch::<B, _>(bytes, |s| module.ckks_rotate_into(8, &mut expected, &source, &keys, s)).unwrap();
+            with_scratch::<B, _>(bytes, |s| module.ckks_rotate_assign(16, &mut expected, &keys, s)).unwrap();
+            assert_eq!(snapshot::<B, _, Rg>(&expected), snapshot::<B, _, Rg>(&out));
+            assert_eq!(snapshot::<B, _, Rg>(&source), source_before);
+            results.push(("binary_shaped_rotate", snapshot::<B, _, Rg>(&out)));
+        }
     }
+}
+
+fn mixed_radix_rotations<B, Rg: Ring>(params: CKKSTestParams, module: &Module<B>, results: &mut Vec<(&'static str, Snapshot)>)
+where
+    B: Backend<ZnxWord = i64> + CKKSRotateImpl<Rg>,
+    Module<B>: GLWEAutomorphismKeyPreparedFactory<B, Rg> + GLWEFill<B, Rg>,
+{
+    let slot_layout = SlotLayout::Replicated(ShapingUnit::U16_40.layout(1).unwrap());
+    let mut source_layout = ct_layout(params, 700, 40, slot_layout);
+    source_layout.glwe_layout.base2k = 15usize.into();
+    source_layout.meta.log_sparsity = 0;
+    let mut destination_layout = source_layout;
+    destination_layout.glwe_layout.base2k = 8usize.into();
+    let source = fixture_ciphertext::<B, Rg>(module, &source_layout, 91);
+    let source_before = snapshot::<B, _, Rg>(&source);
+    let key_layout = key_layout_bits(params.n, 8, 700, 8, params.rank, params.rank);
+    let gal = |step| module.ckks_galois_element::<Rg>(step);
+    let keys = HashMap::from([8, 16].map(|step| {
+        let p = gal(step);
+        (p, prepared_automorphism_key::<B, Rg>(module, &key_layout, p, step as u8))
+    }));
+    let into_bytes = B::ckks_rotate_into_tmp_bytes(module, &destination_layout, &source, &key_layout);
+    let assign_bytes = B::ckks_rotate_tmp_bytes(module, &destination_layout, &key_layout);
+
+    for (shift, bytes, label) in [
+        (8, into_bytes, "mixed_radix_shaped_rotate"),
+        (24, into_bytes.max(assign_bytes), "mixed_radix_binary_shaped_rotate"),
+    ] {
+        let mut out = fixture_ciphertext::<B, Rg>(module, &destination_layout, 95);
+        let before = snapshot::<B, _, Rg>(&out);
+        let err = with_scratch::<B, _>(bytes - 1, |scratch| {
+            module.ckks_rotate_into(shift, &mut out, &source, &keys, scratch)
+        })
+        .unwrap_err();
+        assert!(matches!(err, crate::CKKSError::Internal(_)));
+        assert_eq!(snapshot::<B, _, Rg>(&out), before);
+        with_scratch::<B, _>(bytes, |scratch| {
+            module.ckks_rotate_into(shift, &mut out, &source, &keys, scratch)
+        })
+        .unwrap();
+        results.push((label, snapshot::<B, _, Rg>(&out)));
+    }
+    assert_eq!(snapshot::<B, _, Rg>(&source), source_before);
 }
 
 /// The conjugations of the standard ring.

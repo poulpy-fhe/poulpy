@@ -13,6 +13,15 @@ impl<BE: Backend + CKKSRotateImpl<Rg>, Rg: Ring> CKKSRotateOps<BE, Rg> for Modul
         BE::ckks_rotate_tmp_bytes(self, ct_infos, key_infos)
     }
 
+    fn ckks_rotate_into_tmp_bytes<Dst, Src, K>(&self, dst: &Dst, src: &Src, key: &K) -> usize
+    where
+        Dst: CKKSCtBounds,
+        Src: CKKSCtBounds,
+        K: GGLWEInfos,
+    {
+        BE::ckks_rotate_into_tmp_bytes(self, dst, src, key)
+    }
+
     fn ckks_rotate_into<Dst, Src, H>(
         &self,
         k: i64,

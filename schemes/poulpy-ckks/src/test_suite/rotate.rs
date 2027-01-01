@@ -111,6 +111,33 @@ fn rotate_aligned<BE, F, E>(
             &mut scratch.borrow(),
         );
     }
+    let before = snapshot::<BE, _, Standard>(&ct);
+    let mut powers = HashMap::new();
+    for step in [1, 2] {
+        let p = galois_element(step, 2 * params.n as i64);
+        powers.insert(
+            p,
+            atks.remove(&p)
+                .unwrap_or_else(|| gen_atk(&params, module, p, &sk_raw, &mut scratch.borrow())),
+        );
+    }
+    let bytes = module.ckks_rotate_tmp_bytes(&ct, &params.atk_layout());
+    let mut out = alloc_ct(&params, module, params.k);
+    with_scratch::<BE, _>(bytes, |s| module.ckks_rotate_into(3 - m as i64, &mut out, &ct, &powers, s)).unwrap();
+    assert_unary_output_meta("binary rotation", &out, params.k, &ct);
+    let (want_re, want_im) = want_rotate(&re1, &im1, 3, m);
+    assert_decrypt_precision(
+        "binary rotation",
+        &params,
+        module,
+        &encoder,
+        &out,
+        &sk,
+        &want_re,
+        &want_im,
+        &mut scratch.borrow(),
+    );
+    assert_eq!(before, snapshot::<BE, _, Standard>(&ct));
 }
 
 pub fn test_rotate_smaller_output<BE, F, E>(

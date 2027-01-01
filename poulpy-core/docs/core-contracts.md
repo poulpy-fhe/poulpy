@@ -177,16 +177,28 @@ own layout. It covers a copy of that key at fewer digits, `gglwe_copy`
 `k_offset + dnum' * k_digit + k_aux`; the `_assign` operations switch the copy
 in place.
 
-`GetAutomorphismKey::get_automorphism_key` and `GetTensorKey::get_tensor_key`
-return `CoreError::GGLWEKeyUse` for a key that does not cover the width asked
-for, so a scheme can report it as an error. An operation given a key directly
-panics through `layouts::assert_key_covers`. An override refuses the same
-inputs.
+An automorphism key source returns `CoreError::MissingAutomorphismKey` when it
+has no key for the requested element. `GetAutomorphismKey::get_automorphism_key`
+returns `CoreError::GGLWEKeyUse` if the source supplies a key for another
+element. Both checked automorphism and tensor key lookups return
+`CoreError::GGLWEKeyTooNarrow` when the key does not cover the requested width.
+An operation given a key directly panics through `layouts::assert_key_covers`
+on insufficient coverage. An override refuses the same inputs.
 
 References, derived defaults and overrides share the gadget operand, product
 window and limb placement helpers of `poulpy_core::gadget` and the refusal
 checks of `poulpy_core::layouts` (`assert_key_covers`, `assert_no_row_offset`,
 `assert_linear_transformation_into`, `assert_linear_transformation_sum`).
+
+`GetAutomorphismKey::rotation_keys` resolves the Galois element at the operand degree.
+It prefers a direct key, then tries the shorter of the forward and backward
+power-of-two decompositions first, preferring forward on ties. It checks each
+key at the supplied first or subsequent precision and returns the borrowed
+views in execution order. Only an absent key permits another decomposition.
+`CoreError::RotationKeyLookup` carries the original source error, the precision
+and the signed step when a chain fails. If both chains lack a key, it reports
+the original direct request. The caller validates the selected keys' layouts
+and scratch before applying any switch. Identity needs no key.
 
 ## Public keys
 

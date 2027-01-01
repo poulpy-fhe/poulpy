@@ -56,10 +56,7 @@ struct MixedDsize<'a, BE: Backend, Rg: Ring> {
 
 impl<BE: Backend, Rg: Ring> GetAutomorphismKey<BE, Rg> for MixedDsize<'_, BE, Rg> {
     fn lookup_automorphism_key(&self, p: i64, _k: TorusPrecision) -> Result<GLWEAutomorphismKeyPreparedBackendRef<'_, BE, Rg>> {
-        let key = self.atks.get(&p).ok_or(CoreError::GGLWEKeyUse {
-            op: "get_automorphism_key",
-            detail: format!("no automorphism key for p={p}"),
-        })?;
+        let key = self.atks.get(&p).ok_or(CoreError::MissingAutomorphismKey { p })?;
         if self.coarse_ps.contains(&p) {
             key.with_k_digit(self.coarse)
         } else {
@@ -86,10 +83,7 @@ impl<BE: Backend, G: Fn(i64) -> i64, Rg: Ring> GetAutomorphismKey<BE, Rg> for Mi
             .iter()
             .filter(|&&rot| rot != 0)
             .position(|&rot| (self.galois)(rot) == p)
-            .ok_or(CoreError::GGLWEKeyUse {
-                op: "get_automorphism_key",
-                detail: format!("no automorphism key for p={p}"),
-            })?;
+            .ok_or(CoreError::MissingAutomorphismKey { p })?;
         let map = &self.maps[position % self.maps.len()];
         Ok(map[&p].to_backend_ref())
     }
