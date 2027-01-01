@@ -1,8 +1,8 @@
 #![allow(clippy::too_many_arguments)]
 use crate::{
     api::CircuitBootstrappingExecute,
-    blind_rotation::BlindRotationAlgo,
-    circuit_bootstrapping::{CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlanLayout},
+    bootstrapping::{BlindRotationAlgo, circuit_bootstrapping_log_gap_in},
+    layouts::{CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlanLayout},
 };
 use poulpy_core::layouts::{GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, LWEInfos, LWEToBackendRef};
 use poulpy_hal::layouts::{Backend, ScratchArena};
@@ -101,11 +101,7 @@ where
         &CircuitBootstrappingPlanLayout {
             output_layout: res_infos.ggsw_layout(),
             log_domain: Some(log_domain),
-            log_gap_in: Some(crate::circuit_bootstrapping::circuit_bootstrapping_log_gap_in(
-                res_infos,
-                log_domain,
-                extension_factor,
-            )),
+            log_gap_in: Some(circuit_bootstrapping_log_gap_in(res_infos, log_domain, extension_factor)),
             log_gap_out: Some(log_gap_out),
             extension_factor,
             block_size,

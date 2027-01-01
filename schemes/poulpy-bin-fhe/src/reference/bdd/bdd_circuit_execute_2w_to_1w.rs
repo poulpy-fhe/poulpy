@@ -1,5 +1,10 @@
 use super::word_tmp_bytes;
-use crate::bdd_arithmetic::*;
+use crate::{
+    api::BDDCircuitExecute,
+    circuits::{BitSize, GetBitCircuitInfo},
+    encoding::UnsignedInteger,
+    layouts::{FheUint, FheUintPrepared, GetGGSWBit, max_selector_tmp_bytes},
+};
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
 
@@ -22,7 +27,8 @@ impl<'a, T: UnsignedInteger, BE: Backend<ZnxWord = i64>> BitSize for FheUintHelp
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes`].
+/// [`crate::api::BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes`] as selected by
+/// [`impl_bdd_circuit_execute_2w_to_1w_reference_full!`](crate::impl_bdd_circuit_execute_2w_to_1w_reference_full).
 pub fn bdd_circuit_execute_2w_to_1w_multi_thread_tmp_bytes_reference<BE: Backend<ZnxWord = i64>, C, T, R, A, B, H>(
     module: &Module<BE>,
     threads: usize,
@@ -48,7 +54,8 @@ where
     word_tmp_bytes::<BE, T>(module, threads, res_infos, circuit.output_size(), worker_bytes, key)
 }
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread`].
+/// [`crate::api::BDDCircuitExecute2WTo1W::bdd_circuit_execute_2w_to_1w_multi_thread`] as selected by
+/// [`impl_bdd_circuit_execute_2w_to_1w_reference_full!`](crate::impl_bdd_circuit_execute_2w_to_1w_reference_full).
 pub fn bdd_circuit_execute_2w_to_1w_multi_thread_reference<BE, C, H, T>(
     module: &Module<BE>,
     threads: usize,

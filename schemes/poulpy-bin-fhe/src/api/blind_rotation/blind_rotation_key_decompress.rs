@@ -1,4 +1,7 @@
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyInfos};
+use crate::{
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyInfos},
+};
 use poulpy_hal::layouts::{Backend, ScratchArena};
 
 /// Decompresses a blind-rotation key into coefficient-domain storage.

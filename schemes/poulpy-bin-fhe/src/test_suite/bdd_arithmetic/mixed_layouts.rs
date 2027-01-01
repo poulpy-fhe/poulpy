@@ -1,35 +1,17 @@
-use super::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext, decrypt_checked};
+use super::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext, arithmetic::check_scratch, decrypt_checked};
 use crate::{
-    bdd_arithmetic::{
-        BDDCircuitExecute2WTo1W, FheUint, FheUintAdd, FheUintPrepared, FheUintPreparedEncryptSk, FheUintPreparedFactory,
-        FheUintSltu, FheUintSub,
-    },
-    blind_rotation::BlindRotationAlgo,
-    test_suite::parity::{ParityBackend, assert_short_scratch_panics, fixture_glwe, snapshot_glwe, snapshot_prepared_bits},
+    api::{BDDCircuitExecute2WTo1W, FheUintAdd, FheUintPreparedEncryptSk, FheUintSltu, FheUintSub},
+    bootstrapping::BlindRotationAlgo,
+    layouts::{FheUint, FheUintPrepared, FheUintPreparedFactory},
+    test_suite::parity::{ParityBackend, fixture_glwe},
 };
 use poulpy_core::{
     GLWEDecrypt,
     layouts::{Base2K, GGSWInfos, GGSWLayout, GLWELayout, TorusPrecision},
     test_suite::with_scratch,
 };
-use poulpy_hal::layouts::{Backend, HostBackend, HostDataMut, HostDataRef, Module, ScratchArena};
+use poulpy_hal::layouts::{Backend, HostBackend, HostDataMut, HostDataRef, Module};
 use std::marker::PhantomData;
-
-fn check_scratch<BE: Backend<ZnxWord = i64>>(
-    res: &mut FheUint<BE::OwnedBuf, u32, i64>,
-    inputs: [&FheUintPrepared<BE::OwnedBuf, u32, BE>; 2],
-    bytes: usize,
-    run: impl Fn(&mut FheUint<BE::OwnedBuf, u32, i64>, &mut ScratchArena<'_, BE>),
-) {
-    let snapshot = || inputs.map(|word| snapshot_prepared_bits(&word.bits));
-    let inputs_before = snapshot();
-    let before = snapshot_glwe::<BE, _>(res);
-    assert_short_scratch_panics::<BE, _>(bytes, "bdd_circuit_execute_2w_to_1w: insufficient scratch", |s| run(res, s));
-    assert_eq!(before, snapshot_glwe::<BE, _>(res));
-    assert!(inputs_before == snapshot());
-    with_scratch::<BE, _>(bytes, |s| run(res, s));
-    assert!(inputs_before == snapshot());
-}
 
 /// Checks two-word circuits in both orders across a selector limb boundary.
 pub fn test_bdd_mixed_layouts<BRA, BE>(ctx: &TestContext<BRA, BE>)

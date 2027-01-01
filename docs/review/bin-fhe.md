@@ -2,6 +2,8 @@
 
 ## Structure and names
 
+- **Layouts and setup.** Keep ciphertexts, keys, LUTs and plans with their shared layout checks. Algorithm selection and bootstrapping setup stay separate from storage.
+- **Circuits are independent of words.** Circuit descriptions depend only on bits and nodes. Integer operations select a circuit and call the BDD executor. Selection operations must also work without a circuit.
 - **Operation traits live in `api`.** Every replaceable operation, LUT construction included, is an API trait under `api`; other blanket `Module<BE>` impls are only data helpers. A convenience method on a container forwards in one line to a public API trait.
 - **No scheme prefix.** Names lead with the object acted on (`glwe_cmux`, `blind_rotation_`, `circuit_bootstrapping_`, `fhe_uint_`), and the `FheUint` arithmetic traits are receiver traits.
 - **Algorithms are type markers.** A blind-rotation algorithm is a zero-sized marker, the type parameter of its keys and keyed traits, selecting the algorithm only, with no runtime switch. API traits take the marker or integer type first and `BE` last.

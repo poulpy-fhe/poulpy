@@ -6,18 +6,21 @@ The crate depends on no concrete backend.
 
 ## User-facing API
 
-Import operations from `poulpy_bin_fhe::api`; they are also re-exported at the crate root.
-Every operation follows `API -> delegate -> OEP`, including LUT construction;
-key allocation and sizing are direct on the module. Backends explicitly select
-their implementations.
+Import operation traits from [`api`](src/api/mod.rs) and ciphertexts, keys, LUTs and plans
+from [`layouts`](src/layouts/mod.rs). [`bootstrapping`](src/bootstrapping/mod.rs) supplies the
+`CGGI` algorithm marker. [`encoding`](src/encoding.rs) defines the packed word representation.
+[`circuits`](src/circuits/mod.rs) describes the binary decision diagrams used by integer operations.
 
 - [Blind rotation](src/api/blind_rotation.rs) exposes LUT evaluation, standard
   and compressed key encryption, decompression, preparation, and LUT helpers.
 - [Circuit bootstrapping](src/api/circuit_bootstrapping.rs) exposes constant
   and exponent execution, reusable plans, key encryption, and preparation.
+- [Selection](src/api/selection.rs) groups CMux, CSwap, rotations by encrypted bits, selection and retrieval.
+- [BDD execution](src/api/bdd.rs) evaluates circuits on prepared bits. The [integer operations](src/api/arithmetic.rs)
+  select a circuit for each `u32` operation.
 
-Each execution trait includes its scratch queries. Use the selected module's
-query for the actual inputs and output before calling the matching operation.
+Use the selected module's scratch query for the actual inputs and output.
+Two-word integer operations expose matching serial and parallel scratch queries.
 The API module documentation includes generic examples; key convenience methods
 remain available, and traits that moved to `api` keep their domain-module paths.
 

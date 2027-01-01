@@ -1,4 +1,7 @@
-use crate::{bdd_arithmetic::*, blind_rotation::BlindRotationAlgo};
+use crate::{
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BDDKey, BDDKeyInfos, BDDKeyPrepared},
+};
 use poulpy_hal::layouts::*;
 /// Backend implementation contract for [`BDDKeyPreparedFactory`](crate::api::BDDKeyPreparedFactory).
 ///

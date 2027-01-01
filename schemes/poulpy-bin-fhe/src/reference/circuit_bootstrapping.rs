@@ -2,16 +2,13 @@
 //! Canonical circuit bootstrap algorithms over the public core and scheme operations.
 //! Plan preparation constructs its LUT on the host, then uploads it through the LUT factory.
 use crate::{
-    blind_rotation::{
-        BlindRotationAlgo, BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookUpTableLayout,
-        LookUpTableRotationDirection, LookupTable, LookupTableFactory, lookup_table_scale,
-    },
-    check_mask_precision,
-    circuit_bootstrapping::{
-        CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan,
-        CircuitBootstrappingPlanLayout,
-        circuit::{CircuitBootstrappingExecutionConfig, CircuitBootstrappingOutput},
-        circuit_bootstrapping_log_gap_in, circuit_bootstrapping_lut_shape,
+    api::{BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, LookupTableFactory},
+    bootstrapping::{BlindRotationAlgo, circuit_bootstrapping_log_gap_in, circuit_bootstrapping_lut_shape},
+    layouts::{
+        CircuitBootstrappingExecutionConfig, CircuitBootstrappingKey, CircuitBootstrappingKeyInfos,
+        CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared, CircuitBootstrappingOutput, CircuitBootstrappingPlan,
+        CircuitBootstrappingPlanLayout, LookUpTableLayout, LookUpTableRotationDirection, LookupTable, lookup_table_scale,
+        validation::circuit_bootstrapping_key_encrypt_sk_checks,
     },
 };
 use itertools::Itertools;
@@ -28,7 +25,7 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::{ModuleLogN, ModuleN},
-    layouts::{Backend, Data, Module, ScratchArena, ZnxWord},
+    layouts::{Backend, Module, ScratchArena},
     source::Source,
 };
 use std::collections::HashMap;
@@ -88,44 +85,6 @@ where
                 + module.blind_rotation_key_encrypt_sk_tmp_bytes(&infos.brk_infos()),
         )
         .max(module.glwe_tensor_key_encrypt_sk_tmp_bytes(&infos.tsk_infos()))
-}
-/// Refuses, before the first key's encryption writes the scratch, what any of the three key encryptions of
-/// [`circuit_bootstrapping_key_encrypt_sk_reference`] would refuse later.
-pub(crate) fn circuit_bootstrapping_key_encrypt_sk_checks(
-    n: usize,
-    res: &CircuitBootstrappingKey<impl Data, impl BlindRotationAlgo, impl ZnxWord>,
-    sk_lwe: &(impl GetDistribution + LWEInfos),
-    sk_glwe: &(impl GLWEInfos + GetDistribution),
-) {
-    super::blind_rotation::check_key_encryption(n, res.brk.keys(), sk_lwe, sk_glwe);
-    let atk = res.atk_infos();
-    let tsk = res.tsk_infos();
-    assert!(
-        sk_glwe.n() == atk.n(),
-        "the GLWE secret degree differs from the automorphism key's"
-    );
-    assert!(sk_glwe.n() == tsk.n(), "the GLWE secret degree differs from the tensor key's");
-    assert!(
-        sk_glwe.rank() == atk.rank(),
-        "the GLWE secret rank differs from the automorphism key's"
-    );
-    assert!(
-        sk_glwe.rank() == tsk.rank(),
-        "the GLWE secret rank differs from the tensor key's"
-    );
-    // The scratch query uses one layout per component, including a one-limb blind-rotation digit.
-    assert!(
-        res.brk.ggsw_layout() == res.brk_infos().ggsw_layout(),
-        "blind rotation key digit width differs from its radix"
-    );
-    assert!(
-        res.atk
-            .iter()
-            .all(|(p, key)| p & 1 == 1 && key.gglwe_layout() == atk.gglwe_layout()),
-        "invalid automorphism key element or layout"
-    );
-    check_mask_precision(&atk);
-    check_mask_precision(&tsk);
 }
 pub fn circuit_bootstrapping_key_encrypt_sk_reference<S0, S1, M, BRA, BE>(
     module: &M,
@@ -381,7 +340,7 @@ where
         log_domain,
         log_gap_in: shape.log_gap_in,
         extension_factor,
-        key_layout: crate::circuit_bootstrapping::CircuitBootstrappingKeyLayout {
+        key_layout: CircuitBootstrappingKeyLayout {
             brk_layout: key.brk_infos(),
             atk_layout: key.atk_infos(),
             tsk_layout: key.tsk_infos(),

@@ -1,12 +1,17 @@
 use crate::{
-    bdd_arithmetic::*,
-    blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
-    circuit_bootstrapping::*,
+    api::CircuitBootstrappingExecute,
+    bootstrapping::BlindRotationAlgo,
+    encoding::UnsignedInteger,
+    layouts::{
+        BDDKeyHelper, BDDKeyInfos, BlindRotationKeyInfos, CircuitBootstrappingKeyInfos, FheUint, FheUintPrepared,
+        get_bit_lwe_tmp_bytes,
+    },
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::layouts::*;
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`FheUintPrepare::fhe_uint_prepare_tmp_bytes`].
+/// [`crate::api::FheUintPrepare::fhe_uint_prepare_tmp_bytes`] as selected by
+/// [`impl_fhe_uint_prepare_reference_full!`](crate::impl_fhe_uint_prepare_reference_full).
 pub fn fhe_uint_prepare_tmp_bytes_reference<BRA: BlindRotationAlgo, BE, R, A, B>(
     module: &Module<BE>,
     block_size: usize,
@@ -44,7 +49,8 @@ where
     )
 }
 #[allow(clippy::too_many_arguments)]
-/// Independently callable canonical implementation of [`FheUintPrepare::fhe_uint_prepare_custom_multi_thread`].
+/// [`crate::api::FheUintPrepare::fhe_uint_prepare_custom_multi_thread`] as selected by
+/// [`impl_fhe_uint_prepare_reference_full!`](crate::impl_fhe_uint_prepare_reference_full).
 pub fn fhe_uint_prepare_custom_multi_thread_reference<BRA: BlindRotationAlgo, BE, K, T: UnsignedInteger>(
     module: &Module<BE>,
     threads: usize,

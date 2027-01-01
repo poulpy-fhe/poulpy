@@ -6,14 +6,19 @@ use poulpy_hal::{
     source::Source,
 };
 
-use crate::blind_rotation::{
-    BlindRotationAlgo, BlindRotationExecute, BlindRotationKey, BlindRotationKeyEncryptSk, BlindRotationKeyLayout,
-    BlindRotationKeyPrepared, BlindRotationKeyPreparedFactory, LookUpTableLayout, LookUpTableRotationDirection, LookupTable,
-    LookupTableFactory,
+use crate::{
+    api::{
+        BlindRotationExecute, BlindRotationKeyEncryptSk, BlindRotationKeyPreparedFactory, BlindRotationModSwitch,
+        LookupTableFactory,
+    },
+    bootstrapping::BlindRotationAlgo,
+    layouts::{
+        BlindRotationKey, BlindRotationKeyLayout, BlindRotationKeyPrepared, LookUpTableLayout, LookUpTableRotationDirection,
+        LookupTable,
+    },
+    test_suite::parity::{assert_short_scratch_panics, snapshot_glwe},
 };
 
-use crate::api::BlindRotationModSwitch;
-use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_glwe};
 use poulpy_core::api::{GLWESecretSampling, LWESecretSampling};
 use poulpy_core::layouts::GGSWAlloc;
 use poulpy_core::test_suite::noise::glwe_decrypt_checked;

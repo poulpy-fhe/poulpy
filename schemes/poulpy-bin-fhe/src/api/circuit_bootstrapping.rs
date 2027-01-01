@@ -10,8 +10,8 @@
 //!
 //! ```
 //! use poulpy_bin_fhe::{
-//!     api::CircuitBootstrappingExecute, blind_rotation::CGGI,
-//!     circuit_bootstrapping::CircuitBootstrappingKeyPrepared,
+//!     api::CircuitBootstrappingExecute, bootstrapping::CGGI,
+//!     layouts::CircuitBootstrappingKeyPrepared,
 //! };
 //! use poulpy_core::layouts::{
 //!     GGSWAtViewMut, GGSWAtViewRef, GGSWInfos, GGSWToBackendMut, LWEInfos, LWEToBackendRef,

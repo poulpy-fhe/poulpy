@@ -1,6 +1,6 @@
 use crate::{
-    blind_rotation::BlindRotationAlgo,
-    circuit_bootstrapping::{CircuitBootstrappingKey, CircuitBootstrappingKeyInfos},
+    bootstrapping::BlindRotationAlgo,
+    layouts::{CircuitBootstrappingKey, CircuitBootstrappingKeyInfos},
 };
 use poulpy_core::{
     GetDistribution,

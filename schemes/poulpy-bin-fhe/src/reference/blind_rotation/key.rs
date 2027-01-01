@@ -1,5 +1,9 @@
 #![allow(clippy::too_many_arguments)]
-use crate::{check_mask_precision, oep::BlindRotationDeclare};
+use crate::{
+    bootstrapping::{BlindRotationAlgo, CGGI},
+    layouts::{BlindRotationKey, validation::check_key_encryption},
+    oep::BlindRotationDeclare,
+};
 use poulpy_hal::{
     api::{ScratchArenaTakeScalarZnx, VecZnxSwitchRing},
     layouts::{
@@ -9,46 +13,9 @@ use poulpy_hal::{
 };
 
 use poulpy_core::{
-    Distribution, GGSWEncryptSk, GetDistribution,
+    GGSWEncryptSk, GetDistribution,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
 };
-
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey, CGGI};
-
-pub(crate) fn check_key_encryption(
-    n: usize,
-    keys: &[impl GGSWInfos],
-    sk_lwe: &(impl LWEInfos + GetDistribution),
-    sk_glwe: &(impl GLWEInfos + GetDistribution),
-) {
-    assert!(
-        keys.len() == sk_lwe.n().as_usize() && !keys.is_empty(),
-        "the key count differs from the LWE secret dimension"
-    );
-    assert!(sk_glwe.n().as_usize() <= n, "operand degree exceeds the module degree");
-    let layout = keys[0].ggsw_layout();
-    check_mask_precision(&layout);
-    assert!(
-        sk_glwe.rank() == layout.rank,
-        "the GLWE secret rank differs from the key rank"
-    );
-    assert!(
-        matches!(
-            sk_lwe.dist(),
-            Distribution::BinaryBlock(_) | Distribution::BinaryFixed(_) | Distribution::BinaryProb(_) | Distribution::ZERO
-        ),
-        "invalid GLWESecret distribution: must be BinaryBlock, BinaryFixed or BinaryProb (or ZERO for debugging)"
-    );
-    assert!(sk_glwe.n() == layout.n && layout.n.as_usize() == n, "operand degrees differ");
-    assert!(
-        keys.iter().all(|k| k.ggsw_layout() == layout),
-        "blind rotation key layouts differ"
-    );
-    assert!(
-        *sk_glwe.dist() != Distribution::NONE,
-        "glwe secret distribution is NONE (have you prepared the key?)"
-    );
-}
 
 pub(super) fn project_secret<BE: Backend<ZnxWord = i64> + BlindRotationDeclare>(
     module: &Module<BE>,

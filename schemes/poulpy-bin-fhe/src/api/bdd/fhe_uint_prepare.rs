@@ -1,4 +1,8 @@
-use crate::{bdd_arithmetic::*, blind_rotation::BlindRotationAlgo};
+use crate::{
+    bootstrapping::BlindRotationAlgo,
+    encoding::UnsignedInteger,
+    layouts::{BDDKeyHelper, BDDKeyInfos, FheUint, FheUintPrepared},
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
 /// Bootstraps packed integer bits into prepared GGSW ciphertexts.

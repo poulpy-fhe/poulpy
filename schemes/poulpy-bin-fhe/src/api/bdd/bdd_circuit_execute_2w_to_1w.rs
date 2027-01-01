@@ -1,4 +1,8 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    circuits::GetBitCircuitInfo,
+    encoding::UnsignedInteger,
+    layouts::{FheUint, FheUintPrepared},
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
 /// Backend-level executor for two-input BDD circuits (`Z × Z → Z`).

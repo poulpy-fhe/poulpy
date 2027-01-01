@@ -1,7 +1,15 @@
 //! Blind rotation compares coefficient-domain fixtures prepared separately.
 use super::{ParityBackend, assert_panics_with, fixture_ggsw, fixture_glwe, snapshot_glwe};
-use crate::oep::BlindRotationDeclare;
-use crate::{api::*, blind_rotation::*, reference::blind_rotation::*};
+use crate::{
+    api::*,
+    bootstrapping::CGGI,
+    layouts::{
+        BlindRotationKey, BlindRotationKeyCompressed, BlindRotationKeyLayout, BlindRotationKeyPrepared,
+        LookUpTableRotationDirection, LookupTable,
+    },
+    oep::BlindRotationDeclare,
+    reference::blind_rotation::*,
+};
 use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{api::GGSWPreparedFactory, layouts::*, *};
 use poulpy_hal::api::VecZnxSwitchRing;

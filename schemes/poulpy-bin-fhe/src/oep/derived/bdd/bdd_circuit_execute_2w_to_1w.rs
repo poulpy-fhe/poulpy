@@ -1,4 +1,9 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    api::BDDCircuitExecute2WTo1W,
+    circuits::GetBitCircuitInfo,
+    encoding::UnsignedInteger,
+    layouts::{FheUint, FheUintPrepared},
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
 #[allow(clippy::too_many_arguments)]
