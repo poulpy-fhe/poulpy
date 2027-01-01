@@ -37,6 +37,7 @@
 ### CPU backends
 
 - `poulpy-cpu-portable` and the scheme crates build for `wasm32-unknown-unknown`, including `test-utils` for `poulpy-gbfv` and `poulpy-blas`. `kernels::zq::le_words` and `kernels::zq::from_le_words` convert between an integer and its 64-bit words on 32-bit and 64-bit targets.
+- The AVX-512 `bin_fhe` benchmark binary runs encrypted word arithmetic with `enable-avx512f` and `enable-bin-fhe`.
 - **Behaviour:** the `vec_znx_big_normalize` of every CPU backend type (portable FFT64 and NTT4x30, the Rayon types, AVX, AVX-512, IFMA and NEON) and of `poulpy-cpu-oracle` starts with `oep::check_big_normalize` of `poulpy-hal` without a witness as with one, so an invalid call without a witness is refused before any write with its messages: a destination of another degree with "normalize: operand degree differs from the result degree", where the portable kernels said "big normalize: degree mismatch", and, on 64-bit big words, a radix above 62, which the portable kernels, the Rayon FFT64 kernel and the oracle accepted. Valid calls write the same bits.
 - **Fix:** portable addition and subtraction accept a coefficient window of the result width beside a dense operand whose degree divides that width, including a non-power-of-two width. A narrower operand must be dense: every portable embedding slot, the in-place forms, `vec_znx_big_from_small` and the small-operand forms of `VecZnxBig` included, refuses a window of another width than the result with the message of `layouts::check_embedded_operand` of `poulpy-hal` before any write, where the in-place and from-small kernels embedded it as a dense operand. The Rayon, AVX, AVX-512 and NEON types reach the same kernels.
 - **Behaviour:** the portable kernels with an embedding slot, and the AVX, AVX-512 and NEON convolutions that share them, refuse an operand degree that does not embed into the result degree with the message of `layouts::check_embedded_degree` of `poulpy-hal`, in place of a message formatting both degrees.
@@ -211,6 +212,12 @@
 
 ### `poulpy-bin-fhe`
 
+- `FheUintMul` computes a wrapping product with at least two polynomial coefficients per bit. `FheUintDiv` and `FheUintDivu` compute signed and unsigned quotients with a reusable `FheUintDivisionPlan`. Both return all ones on division by zero. Signed overflow wraps. Both the carry and quotient stages pack borrowed ciphertexts directly from scratch.
+- Logical and arithmetic shifts and left and right rotations share encrypted intermediate results across output bits through stage-parallel CMux evaluation. They retain the coefficient output of the per-bit BDD circuits at every supported width.
+- **Breaking:** Callers of the two-word BDD scratch reference need `Module<BE>: GLWECmux<BE>`. Callers of the evaluation reference also need `GLWEZero<BE>`, `VecZnxAddScalarAssign<BE>` and `ModuleCoreAlloc`.
+- The 27 BDD integer operations and their serial and parallel scratch queries support `u8`, `u16`, `u64` and `u128` alongside `u32`. The degree must be a multiple of the word width. New operations include bitwise NOT, wrapping negation, equality, inequality, signed and unsigned comparisons and extrema, and rotations. Shift and rotation counts are reduced modulo the width.
+- `FheUintSelect` selects between two packed words with a prepared bit in one CMux.
+- **Breaking:** `FheUint::noise_stats` takes the expected value as the encrypted word type `T: ToBits` instead of `u32`. Pass a value of the matching width to check every bit.
 - **Breaking:** Calls and implementations of `fhe_uint_prepare_custom_multi_thread` and its reference counterpart take a plan before the key. Pass `None` to build one plan per nonempty range or `Some(&plan)` to reuse it. The serial and receiver methods keep their signatures. Use `FheUintPrepared::prepare_with_plan` for a whole word and `fhe_uint_prepare_custom_multi_thread_tmp_bytes` for the total parallel workspace. Custom `FheUintPrepareImpl` implementations inherit that query from the per-worker budget. Empty ranges clear the selectors without sizing a worker. Preparation checks degrees and extraction keys before writing. The `test_lifecycle_parity` suite requires `ModuleNew` on the tested backend.
 - **Breaking:** Implementations of `FheUintIdentity` must provide `identity_tmp_bytes` and `identity_multi_thread_tmp_bytes`. Unary and binary arithmetic size their workers through the selected circuit query and align each retained output.
 - **Breaking:** Implementations of `FheUintPrepareDebug` must provide `fhe_uint_prepare_debug_tmp_bytes`. Use this query to include the extracted LWE in the diagnostic workspace.
@@ -270,6 +277,7 @@
 ### `poulpy-bench`
 
 - The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
+- `bench_word_arithmetic` measures encrypted 32-bit unsigned maximum, signed comparison, multiplication and signed and unsigned division with prepared inputs. It also compares all five shared shifts and rotations with the independent circuits in `test_suite::bdd_arithmetic::per_bit`. The AVX-512 `bin_fhe` binary registers these runners.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
 - **Breaking:** `BddBenchModule` now requires `CircuitBootstrappingExecute<CGGI, B>`. The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters and measures preparation with a reusable plan.
 - The AVX2 and AVX-512 `keyswitch_dft_sum` binaries compare `core/glwe_keyswitch_dft_sum` with `core/glwe_keyswitch_dft_sum_composed` on 16 independent switches at degrees 1,024 and 65,536. With `enable-rayon` they also run the parallel backends, and the `full` binaries include the parallel NTT bootstrap.
@@ -288,6 +296,7 @@
 
 - `GetAutomorphismKey::rotation_keys` resolves the identity, a direct key or a power-of-two chain at the operand degree. It checks each switch at its precision and reports lookup failures with the step, precision and source in `CoreError::RotationKeyLookup`.
 - **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
+- **Breaking:** Implementors of `GLWEPack` must add `glwe_pack_slice` for sorted coefficient and ciphertext pairs and `glwe_pack_galois_elements_iter` for the packing rotations. `GLWEPackImpl` supplies both defaults. The slice and map forms use the same scratch query and consume their inputs identically.
 - **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.

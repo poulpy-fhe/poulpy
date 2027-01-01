@@ -3446,6 +3446,7 @@ dependencies = [
 name = "poulpy-bin-fhe"
 version = "0.11.0"
 dependencies = [
+ "arrayvec",
  "byteorder",
  "itertools 0.15.0",
  "paste",

@@ -1,6 +1,6 @@
 use super::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext, arithmetic::check_scratch, decrypt_checked};
 use crate::{
-    api::{BDDCircuitExecute2WTo1W, FheUintAdd, FheUintPreparedEncryptSk, FheUintSltu, FheUintSub},
+    api::{BDDCircuitExecute2WTo1W, FheUintAdd, FheUintPreparedEncryptSk, FheUintRotl, FheUintSltu, FheUintSra, FheUintSub},
     bootstrapping::BlindRotationAlgo,
     layouts::{FheUint, FheUintPrepared, FheUintPreparedFactory},
     test_suite::parity::{ParityBackend, fixture_glwe},
@@ -68,5 +68,17 @@ where
         let sltu_bytes = res.sltu_tmp_bytes(module, &glwe, &left, &right, key);
         check_scratch(&mut res, [a, b], sltu_bytes, |res, s| res.sltu(module, a, b, key, s));
         assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), u32::from(x < y));
+
+        let rotl_bytes = res.rotl_multi_thread_tmp_bytes(module, threads, &glwe, &left, &right, key);
+        check_scratch(&mut res, [a, b], rotl_bytes, |res, s| {
+            res.rotl_multi_thread(module, threads, a, b, key, s)
+        });
+        assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), x.rotate_left(y));
+
+        let sra_bytes = res.sra_multi_thread_tmp_bytes(module, threads, &glwe, &left, &right, key);
+        check_scratch(&mut res, [a, b], sra_bytes, |res, s| {
+            res.sra_multi_thread(module, threads, a, b, key, s)
+        });
+        assert_eq!(decrypt_checked(module, &res, &ctx.sk_glwe), (x as i32).wrapping_shr(y) as u32);
     }
 }

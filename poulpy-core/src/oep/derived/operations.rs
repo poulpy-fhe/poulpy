@@ -224,7 +224,11 @@ mod trace {
     }
 
     /// The Galois elements a trace of a degree-`n` operand visits over `levels`, in order.
-    fn trace_rotations<Rg: Ring>(n: usize, levels: Range<usize>, reverse: bool) -> impl Iterator<Item = i64> + use<Rg> {
+    pub(super) fn trace_rotations<Rg: Ring>(
+        n: usize,
+        levels: Range<usize>,
+        reverse: bool,
+    ) -> impl Iterator<Item = i64> + use<Rg> {
         let slots = Rg::CYCLOTOMIC_ORDER_FACTOR * n as i64 / 4;
         (0..levels.len()).map(move |t| {
             let level = if reverse { levels.end - 1 - t } else { levels.start + t };
@@ -510,7 +514,7 @@ mod packing {
     //! divisible by `2^log_gap_out`. All inputs must share the same degree, radix,
     //! precision and rank. These conditions are checked before input or destination
     //! mutation. The input ciphertexts are consumed by valid calls.
-    use crate::layouts::{operand_degree, operand_galois_element};
+    use crate::layouts::operand_degree;
 
     use crate::api::GLWEBytesOf;
     use std::collections::HashMap;
@@ -526,10 +530,10 @@ mod packing {
     };
 
     #[allow(clippy::too_many_arguments)]
-    fn pack_internal<M, A, B, H, BE: Backend>(
+    fn pack_internal<M, A, H, BE: Backend>(
         module: &M,
-        a: &mut Option<&mut A>,
-        b: &mut Option<&mut B>,
+        a: Option<&mut A>,
+        b: Option<&mut A>,
         i: usize,
         p: i64,
         keys: &H,
@@ -544,16 +548,15 @@ mod packing {
             + GLWENormalize<BE>
             + ?Sized,
         A: GLWEToBackendMut<BE> + GLWEInfos,
-        B: GLWEToBackendMut<BE> + GLWEInfos,
         H: GetAutomorphismKey<BE>,
     {
         // Goal is to evaluate: a = a + b*X^t + phi(a - b*X^t))
         // We also use the identity: AUTO(a * X^t, g) = -X^t * AUTO(a, g)
         // where t = 2^(log_n - i - 1) and g = 5^{2^(i - 1)}
-        if let Some(a) = a.as_deref_mut() {
+        if let Some(a) = a {
             let t: i64 = 1 << (a.n().log2() - i - 1);
 
-            if let Some(b) = b.as_deref_mut() {
+            if let Some(b) = b {
                 let a_layout = a.glwe_layout();
                 let (mut tmp_b, mut scratch_1) = scratch.borrow().take_glwe_scratch(&a_layout);
                 module.glwe_rotate_assign(-t, a, &mut scratch_1);
@@ -575,7 +578,7 @@ mod packing {
                     .unwrap_or_else(|e| panic!("pack rotation {p}: {e}"));
                 module.glwe_automorphism_add_assign(a, &key, scratch)
             }
-        } else if let Some(b) = b.as_deref_mut() {
+        } else if let Some(b) = b {
             let t: i64 = 1 << (b.n().log2() - i - 1);
 
             let b_layout = b.glwe_layout();
@@ -625,10 +628,20 @@ mod packing {
         (lvl_0 + lvl_1).max(module.glwe_trace_tmp_bytes(res, a, key))
     }
 
+    pub(crate) fn glwe_pack_galois_elements_iter_derived(module_n: usize, n: Degree) -> impl Iterator<Item = i64> {
+        let degree = operand_degree(module_n, &[n]);
+        super::trace::trace_rotations::<Standard>(degree, 0..n.log2(), false)
+    }
+
+    pub(crate) enum PackInputs<'a, 'b, A> {
+        Map(HashMap<usize, &'b mut A>),
+        Slice(&'a mut [(usize, &'b mut A)]),
+    }
+
     pub(crate) fn glwe_pack_derived<BE, M, R, A, H>(
         module: &M,
         res: &mut R,
-        mut a: HashMap<usize, &mut A>,
+        mut a: PackInputs<'_, '_, A>,
         log_gap_out: usize,
         keys: &H,
         scratch: &mut ScratchArena<'_, BE>,
@@ -650,71 +663,101 @@ mod packing {
     {
         assert!(log_gap_out <= res.log_n(), "packing log_gap_out exceeds log_n");
         let gap = 1usize << log_gap_out;
-        assert!(!a.is_empty(), "packing requires at least one input");
-        assert!(
-            a.keys().all(|&index| index < res.n().as_usize() && index % gap == 0),
-            "packing indices must be below N and divisible by 2^log_gap_out"
-        );
-        // The merge tree and the closing trace both run at the input layout, which
-        // every input shares. Keys may differ per rotation; the bound is read off
-        // the first one, as on any path sized from a single key layout.
-        let a_layout = a
-            .values()
-            .next()
-            .map(|input| input.glwe_layout())
-            .expect("packing requires at least one input");
-        for (&index, input) in &a {
-            assert_eq!(input.glwe_layout(), a_layout, "packing input {index} has a different layout");
-        }
-        let key_infos = keys
-            .get_automorphism_key(-1, a_layout.k().max(res.k()))
-            .unwrap_or_else(|e| panic!("packing rotation -1: {e}"));
-        assert!(
-            scratch.available() >= glwe_pack_tmp_bytes_derived::<BE, _, _, _, _>(module, res, &a_layout, &key_infos),
-            "scratch.available(): {} < GLWEPack::glwe_pack_tmp_bytes: {}",
-            scratch.available(),
-            glwe_pack_tmp_bytes_derived::<BE, _, _, _, _>(module, res, &a_layout, &key_infos)
-        );
-
-        let mut scratch_local = scratch.borrow();
-        let log_n: usize = res.log_n();
-        for i in 0..(log_n - log_gap_out) {
-            let t: usize = (1 << log_n).min(1 << (log_n - 1 - i));
-
-            let p: i64 = if i == 0 {
-                -1
-            } else {
-                operand_galois_element::<Standard>(1 << log_n, 1 << (i - 1))
-            };
-
-            for j in 0..t {
-                let mut lo: Option<&mut A> = a.remove(&j);
-                let mut hi: Option<&mut A> = a.remove(&(j + t));
-
-                scratch_local = scratch_local.apply_mut(|scratch| {
-                    pack_internal(module, &mut lo, &mut hi, i, p, keys, scratch);
-                });
-
-                if let Some(lo) = lo {
-                    a.insert(j, lo);
-                } else if let Some(hi) = hi {
-                    a.insert(j, hi);
+        let mut layout = None;
+        let mut check = |index: usize, input: &A| {
+            assert!(
+                index < res.n().as_usize() && index.is_multiple_of(gap),
+                "packing indices must be below N and divisible by 2^log_gap_out"
+            );
+            let first = layout.get_or_insert_with(|| input.glwe_layout());
+            assert_eq!(input.glwe_layout(), *first, "packing input {index} has a different layout");
+        };
+        match &a {
+            PackInputs::Map(map) => {
+                for (&index, input) in map {
+                    check(index, input);
+                }
+            }
+            PackInputs::Slice(entries) => {
+                assert!(
+                    entries.windows(2).all(|pair| pair[0].0 < pair[1].0),
+                    "packing indices must be strictly increasing"
+                );
+                for (index, input) in entries.iter() {
+                    check(*index, input);
                 }
             }
         }
-
-        scratch_local.apply_mut(|scratch| {
-            module.glwe_trace(
-                res,
-                log_n - log_gap_out..log_n,
-                false,
-                true,
-                *a.get_mut(&0).unwrap(),
-                keys,
-                scratch,
+        let a_layout = layout.expect("packing requires at least one input");
+        let log_n = res.log_n();
+        let levels = log_n - log_gap_out;
+        let degree = res.n();
+        let rotations = || glwe_pack_galois_elements_iter_derived(module.n(), degree);
+        for (i, p) in rotations().enumerate() {
+            let k = if i < levels { a_layout.k() } else { a_layout.k().max(res.k()) };
+            let key = keys
+                .get_automorphism_key(p, k)
+                .unwrap_or_else(|e| panic!("packing rotation {p}: {e}"));
+            assert!(
+                key.rank_in() == a_layout.rank() && key.rank_out() == a_layout.rank(),
+                "packing key rank differs from the input rank"
             );
-        });
+            let needed = glwe_pack_tmp_bytes_derived::<BE, _, _, _, _>(module, res, &a_layout, &key);
+            assert!(
+                scratch.available() >= needed,
+                "scratch.available(): {} < GLWEPack::glwe_pack_tmp_bytes: {needed}",
+                scratch.available()
+            );
+        }
+
+        for (i, p) in rotations().take(levels).enumerate() {
+            let t = 1 << (log_n - 1 - i);
+            let mut merge = |lo: Option<&mut A>, hi: Option<&mut A>| {
+                pack_internal(module, lo, hi, i, p, keys, scratch);
+            };
+            match &mut a {
+                PackInputs::Map(map) => {
+                    for j in (0..t).step_by(gap) {
+                        let mut lo = map.remove(&j);
+                        let mut hi = map.remove(&(j + t));
+                        if lo.is_some() || hi.is_some() {
+                            merge(lo.as_deref_mut(), hi.as_deref_mut());
+                            map.insert(j, lo.or(hi).unwrap());
+                        }
+                    }
+                }
+                PackInputs::Slice(entries) => {
+                    // Group the two children of each live parent, low child first.
+                    entries.sort_unstable_by_key(|(index, _)| (index % t, *index));
+                    let mut read = 0;
+                    let mut live = 0;
+                    while read < entries.len() {
+                        let (first, rest) = entries[read..].split_first_mut().unwrap();
+                        let j = first.0 % t;
+                        let paired = rest.first().is_some_and(|next| next.0 == j + t);
+                        if first.0 < t {
+                            merge(Some(first.1), paired.then(|| &mut *rest[0].1));
+                        } else {
+                            merge(None, Some(first.1));
+                        }
+                        first.0 = j;
+                        entries.swap(live, read);
+                        read += 1 + usize::from(paired);
+                        live += 1;
+                    }
+                    *entries = &mut std::mem::take(entries)[..live];
+                }
+            }
+        }
+        let root = match a {
+            PackInputs::Map(mut map) => map.remove(&0).unwrap(),
+            PackInputs::Slice(entries) => &mut *entries[0].1,
+        };
+        module.glwe_trace(res, log_n - log_gap_out..log_n, false, true, root, keys, scratch);
     }
 }
 
-pub(crate) use packing::{glwe_pack_derived, glwe_pack_galois_elements_derived, glwe_pack_tmp_bytes_derived};
+pub(crate) use packing::{
+    PackInputs, glwe_pack_derived, glwe_pack_galois_elements_derived, glwe_pack_galois_elements_iter_derived,
+    glwe_pack_tmp_bytes_derived,
+};

@@ -3,6 +3,7 @@ use crate::{
     encoding::{FromBits, ToBits, UnsignedInteger, WipeOnDrop, write_word_host},
     layouts::{FheUintPrepared, GetGGSWBit, validation::check_word_encryption},
 };
+use arrayvec::ArrayVec;
 use poulpy_core::{
     ComponentNoise, GLWEAdd, GLWEBytesOf, GLWECopy, GLWEDecrypt, GLWEEncryptSk, GLWEKeyswitch, GLWENoise, GLWEPack,
     GLWEPlaintextBytesOf, GLWERotate, GLWESub, GLWETrace, LWEFromGLWE, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext,
@@ -11,7 +12,7 @@ use poulpy_core::{
         Base2K, Degree, GGLWEInfos, GGSWInfos, GLWE, GLWEAlloc, GLWEBackendRef, GLWEInfos, GLWELayout, GLWENarrowedLayout,
         GLWEPlaintext, GLWEPlaintextAlloc, GLWEPlaintextLayout, GLWESecretPreparedToBackendRef, GLWEToBackendMut,
         GLWEToBackendRef, GetAutomorphismKey, LWEInfos, LWEToBackendMut, ModuleCoreAlloc, Rank, SetK, Statement, TorusPrecision,
-        prepared::{GGLWEPreparedBackendRef, GGSWPreparedToBackendRef},
+        prepared::{GGLWEPreparedBackendRef, GGSWPreparedToBackendRef, GLWEAutomorphismKeyPreparedBackendRef},
     },
 };
 #[cfg(feature = "capture")]
@@ -171,8 +172,13 @@ impl<D: Data, T: UnsignedInteger + ToBits> FheUint<D, T, i64> {
 }
 
 impl<D: Data, T: UnsignedInteger + FromBits> FheUint<D, T, i64> {
-    pub fn noise_stats<S, M, BE>(&self, module: &M, want: u32, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Stats
+    /// Measures coefficient errors against the packed encoding of the entire word.
+    ///
+    /// # Panics
+    /// Panics for incompatible degrees or insufficient scratch. The ciphertext is read-only.
+    pub fn noise_stats<S, M, BE>(&self, module: &M, want: T, sk: &S, scratch: &mut ScratchArena<'_, BE>) -> Stats
     where
+        T: ToBits,
         BE: Backend<OwnedBuf: HostDataMut + HostDataRef, ZnxWord = i64> + HostBackend,
         Self: GLWEToBackendRef<BE>,
         S: GLWESecretPreparedToBackendRef<BE> + GLWEInfos,
@@ -332,7 +338,7 @@ impl<D: Data, T: UnsignedInteger> FheUint<D, T, i64> {
         Self::pack_bits(module, &mut self.bits, &mut bits, keys, scratch);
     }
 
-    fn pack_bits<BE: Backend<ZnxWord = i64>, G, R, H>(
+    pub(crate) fn pack_bits<BE: Backend<ZnxWord = i64>, G, R, H>(
         module: &(impl ModuleLogN + GLWEPack<BE>),
         res: &mut R,
         bits: &mut [G],
@@ -344,13 +350,16 @@ impl<D: Data, T: UnsignedInteger> FheUint<D, T, i64> {
         H: GetAutomorphismKey<BE>,
     {
         let log_gap = module.log_n() - T::LOG_BITS as usize;
-        let cts = bits
+        let inputs = bits
             .iter_mut()
             .take(T::BITS as usize)
             .enumerate()
-            .map(|(i, bit)| (T::bit_index(i) << log_gap, bit))
-            .collect();
-        module.glwe_pack(res, cts, log_gap, keys, scratch);
+            .map(|(i, bit)| (T::bit_index(i) << log_gap, bit));
+        if inputs.len() <= MAX_WORD_BITS {
+            pack_indexed(module, res, inputs, log_gap, keys, scratch);
+        } else {
+            module.glwe_pack(res, inputs.collect(), log_gap, keys, scratch);
+        }
     }
 
     /// Scratch bytes of [`FheUint::splice_u16`] for operands `a` and `b` into `res`: its two byte splices run one after the other.
@@ -571,6 +580,60 @@ where
         .get_automorphism_key(first, res_infos.k().max(a_infos.k()))
         .unwrap_or_else(|e| panic!("trace rotation {first}: {e}"));
     module.glwe_trace_tmp_bytes(res_infos, a_infos, &atk)
+}
+
+pub(crate) const MAX_WORD_BITS: usize = u128::BITS as usize;
+
+pub(crate) fn take_word_slots<'a, BE: Backend, const N: usize>(
+    mut scratch: ScratchArena<'a, BE>,
+    count: usize,
+    layout: &impl GLWEInfos,
+) -> (
+    ArrayVec<poulpy_core::layouts::GLWEViewMut<'a, BE, Standard>, N>,
+    ScratchArena<'a, BE>,
+) {
+    let mut slots = ArrayVec::new();
+    for _ in 0..count {
+        let (slot, rest) = scratch.take_glwe_scratch(layout);
+        slots.push(slot);
+        scratch = rest;
+    }
+    (slots, scratch)
+}
+
+pub(crate) fn pack_indexed<'a, BE: Backend, G: GLWEToBackendMut<BE> + GLWEInfos + 'a>(
+    module: &impl GLWEPack<BE>,
+    res: &mut (impl GLWEToBackendMut<BE> + GLWEInfos),
+    inputs: impl Iterator<Item = (usize, &'a mut G)>,
+    log_gap: usize,
+    keys: &impl GetAutomorphismKey<BE>,
+    scratch: &mut ScratchArena<'_, BE>,
+) {
+    let mut entries: ArrayVec<_, MAX_WORD_BITS> = inputs.collect();
+    entries.sort_unstable_by_key(|&(index, _)| index);
+    module.glwe_pack_slice(res, &mut entries, log_gap, keys, scratch);
+}
+
+pub(crate) fn word_pack_tmp_bytes<BE: Backend>(
+    module: &impl GLWEPack<BE>,
+    res_infos: &impl GLWEInfos,
+    keys: &impl GetAutomorphismKey<BE>,
+    extra: impl Fn(&GLWEAutomorphismKeyPreparedBackendRef<'_, BE>) -> usize,
+) -> usize {
+    let mut bytes = 0;
+    for p in module.glwe_pack_galois_elements_iter(res_infos.n()) {
+        let atk = keys
+            .get_automorphism_key(p, res_infos.k())
+            .unwrap_or_else(|e| panic!("packing rotation {p}: {e}"));
+        assert!(
+            atk.rank_in() == res_infos.rank() && atk.rank_out() == res_infos.rank(),
+            "packing key rank differs from the output rank"
+        );
+        bytes = bytes
+            .max(module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk))
+            .max(extra(&atk));
+    }
+    bytes
 }
 
 /// Scratch bytes of tracing `res_infos` in place over `levels`, sized from the key of the first rotation as the trace reads it.
@@ -912,17 +975,9 @@ impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
             res_infos.base2k() == bit_infos.base2k(),
             "prepared bit radix differs from the output radix"
         );
-        let mut bytes = module.glwe_cmux_tmp_bytes(res_infos, res_infos, bit_infos);
-        for p in module.glwe_pack_galois_elements(res_infos.n()) {
-            let atk = keys
-                .get_automorphism_key(p, res_infos.k())
-                .unwrap_or_else(|e| panic!("packing rotation {p}: {e}"));
-            assert!(
-                atk.rank_in() == res_infos.rank() && atk.rank_out() == res_infos.rank(),
-                "packing key rank differs from the output rank"
-            );
-            bytes = bytes.max(module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk));
-        }
+        let bytes = module
+            .glwe_cmux_tmp_bytes(res_infos, res_infos, bit_infos)
+            .max(word_pack_tmp_bytes(module, res_infos, keys, |_| 0));
         BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
             .checked_mul(T::BITS as usize + 2)
             .and_then(|temps| temps.checked_add(bytes))
@@ -951,6 +1006,32 @@ impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
         Self::pack_prepared_into(module, &mut self.bits, other, keys, scratch)
     }
 
+    pub(crate) fn set_unit<BE: Backend<OwnedBuf = D, ZnxWord = i64>>(
+        module: &Module<BE>,
+        one: &mut (impl GLWEToBackendMut<BE> + GLWEInfos),
+        other: &FheUintPrepared<D, T, BE>,
+    ) where
+        Module<BE>: VecZnxAddAssign<BE>,
+    {
+        BE::wipe_view(one.to_backend_mut().data_mut().data_mut());
+        module.vec_znx_add_assign(
+            one.to_backend_mut().data_mut(),
+            0,
+            &vec_znx_backend_ref::<BE, Standard>(&other.packing_unit),
+            0,
+        );
+        one.set_canonical(true);
+
+        #[cfg(feature = "capture")]
+        BE::declare_encoded(
+            module,
+            EncodedRole::Constant,
+            one.base2k().as_usize(),
+            one.to_backend_mut().data_mut(),
+            0,
+        );
+    }
+
     pub(super) fn pack_prepared_into<M, H, BE, R>(
         module: &M,
         res: &mut R,
@@ -975,24 +1056,8 @@ impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
         let (mut zero, rest) = scratch.borrow().take_glwe_scratch::<_, Standard>(res);
         let (mut one, rest) = rest.take_glwe_scratch::<_, Standard>(res);
         BE::wipe_view(zero.to_backend_mut().data_mut().data_mut());
-        BE::wipe_view(one.to_backend_mut().data_mut().data_mut());
-        module.borrow().vec_znx_add_assign(
-            one.to_backend_mut().data_mut(),
-            0,
-            &vec_znx_backend_ref::<BE, Standard>(&other.packing_unit),
-            0,
-        );
         zero.set_canonical(true);
-        one.set_canonical(true);
-
-        #[cfg(feature = "capture")]
-        BE::declare_encoded(
-            module.borrow(),
-            EncodedRole::Constant,
-            res.base2k().as_usize(),
-            one.to_backend_mut().data_mut(),
-            0,
-        );
+        FheUint::<BE::OwnedBuf, T, i64>::set_unit(module.borrow(), &mut one, other);
 
         let (mut out_bits, mut work) = rest.take_glwe_slice_scratch::<_, Standard>(T::BITS as usize, res);
         for (i, bit) in out_bits.iter_mut().enumerate() {

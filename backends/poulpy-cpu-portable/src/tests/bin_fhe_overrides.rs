@@ -7,10 +7,14 @@ use poulpy_bin_fhe::{
     circuit_bootstrapping::CircuitBootstrappingKeyInfos,
     reference::bdd::{BDDCircuitExecuteReference, for_each_word_bit},
     test_suite::bdd_arithmetic::{
-        TestContext, test_fhe_uint_encrypt_sk_rejects_degree, test_fhe_uint_from_fhe_uint_prepared,
-        test_fhe_uint_prepared_encrypt_sk_rejects_degree,
+        TestContext, test_bdd_add, test_bdd_identity, test_fhe_uint_encrypt_sk_rejects_degree,
+        test_fhe_uint_from_fhe_uint_prepared, test_fhe_uint_prepared_encrypt_sk_rejects_degree,
     },
-    test_suite::parity::lifecycle::test_lifecycle_parity,
+};
+use poulpy_bin_fhe::{
+    encoding::UnsignedInteger,
+    layouts::{BDDKeyHelper, BDDKeyInfos, CircuitBootstrappingPlan, FheUintPrepared},
+    reference::bdd::FheUintPrepareReference,
 };
 use poulpy_core::test_suite::assert_refuses_before_scratch;
 use poulpy_core::{layouts::*, reference::keyswitching::GLWEKeyswitchReference};
@@ -319,7 +323,9 @@ unsafe impl BDDCircuitExecuteImpl for OverrideBackend {
 #[test]
 fn test_bdd_word_scratch_includes_circuit_override() {
     UNARY_CIRCUIT_QUERIES.set(0);
-    test_lifecycle_parity(&Module::<crate::FFT64Portable>::new(64), &Module::<OverrideBackend>::new(64));
+    let ctx = TestContext::<CGGI, OverrideBackend>::new();
+    test_bdd_identity(&ctx);
+    test_bdd_add(&ctx);
     assert!(UNARY_CIRCUIT_QUERIES.get() > 0);
 }
 
@@ -331,7 +337,66 @@ poulpy_bin_fhe::impl_glwe_blind_retrieval_derived_full!(OverrideBackend);
 poulpy_bin_fhe::impl_bdd_circuit_execute_1w_to_1w_reference_full!(OverrideBackend);
 poulpy_bin_fhe::impl_bdd_circuit_execute_2w_to_1w_reference_full!(OverrideBackend);
 poulpy_bin_fhe::impl_fhe_uint_prepared_encrypt_sk_reference_full!(OverrideBackend);
-poulpy_bin_fhe::impl_fhe_uint_prepare_reference_full!(OverrideBackend, CGGI);
+
+// Five selectors are an intermediate batch of both byte division schedules.
+const PARTIAL_BATCH_EXTRA: usize = 1 << 20;
+
+fn batch_extra(count: usize) -> usize {
+    if count == 5 { PARTIAL_BATCH_EXTRA } else { 0 }
+}
+unsafe impl FheUintPrepareImpl<CGGI> for OverrideBackend {
+    fn fhe_uint_prepare_tmp_bytes<R: GGSWInfos, A: GLWEInfos, B: BDDKeyInfos>(
+        module: &Module<Self>,
+        block: usize,
+        extension: usize,
+        res: &R,
+        bits: &A,
+        key: &B,
+    ) -> usize {
+        module.fhe_uint_prepare_tmp_bytes_reference(block, extension, res, bits, key) + PARTIAL_BATCH_EXTRA
+    }
+
+    fn fhe_uint_prepare_custom_multi_thread_tmp_bytes<R: GGSWInfos, A: GLWEInfos, B: BDDKeyInfos>(
+        module: &Module<Self>,
+        threads: usize,
+        count: usize,
+        block: usize,
+        res: &R,
+        bits: &A,
+        key: &B,
+    ) -> usize {
+        let workers = poulpy_hal::execution::worker_count::<Self::TaskExecutor>(threads, count);
+        if workers == 0 {
+            return 0;
+        }
+        let bytes = module.fhe_uint_prepare_tmp_bytes_reference(block, 1, res, bits, key);
+        workers * bytes + batch_extra(count)
+    }
+
+    fn fhe_uint_prepare_custom_multi_thread<K, T: UnsignedInteger>(
+        module: &Module<Self>,
+        threads: usize,
+        res: &mut FheUintPrepared<Self::OwnedBuf, T, Self>,
+        bits: &FheUint<Self::OwnedBuf, T, i64>,
+        start: usize,
+        count: usize,
+        plan: Option<&CircuitBootstrappingPlan<Self::OwnedBuf>>,
+        key: &K,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) where
+        K: BDDKeyHelper<Self::OwnedBuf, CGGI, Self> + BDDKeyInfos,
+    {
+        let extra = batch_extra(count);
+        let (_, mut work) = scratch.borrow().split_at(extra);
+        module.fhe_uint_prepare_custom_multi_thread_reference(threads, res, bits, start, count, plan, key, &mut work)
+    }
+}
+
+#[test]
+fn division_budgets_the_largest_partial_preparation() {
+    let ctx = TestContext::<CGGI, OverrideBackend>::new();
+    poulpy_bin_fhe::test_suite::bdd_arithmetic::test_bdd_mul_div(&ctx, &[[21u8, 3, 63, 7, 7]]);
+}
 poulpy_bin_fhe::impl_bdd_key_encrypt_sk_reference_full!(OverrideBackend, CGGI);
 poulpy_bin_fhe::impl_bdd_key_prepared_factory_reference_full!(OverrideBackend, CGGI);
 

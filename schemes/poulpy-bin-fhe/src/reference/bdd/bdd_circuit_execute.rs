@@ -2,7 +2,7 @@ use crate::{
     api::{BDDCircuitExecute, GLWECmux},
     circuits::{BitSize, GetBitCircuitInfo, Node},
     encoding::UnsignedInteger,
-    layouts::{FheUint, GetGGSWBit, max_selector_tmp_bytes},
+    layouts::{FheUint, GetGGSWBit, max_selector_tmp_bytes, validation::assert_packed_word_degree, word_pack_tmp_bytes},
 };
 use poulpy_core::{layouts::*, *};
 use poulpy_hal::{api::*, layouts::*};
@@ -119,6 +119,7 @@ pub(super) fn word_tmp_bytes<BE: Backend<ZnxWord = i64>, T: UnsignedInteger>(
 where
     Module<BE>: BDDCircuitExecute<BE> + GLWEPack<BE>,
 {
+    assert_packed_word_degree::<T>(module.n(), res_infos.n(), layouts.iter().map(|layout| layout.n));
     let retained = BE::scratch_aligned(module.glwe_bytes_of_from_infos(res_infos))
         .checked_mul(T::BITS as usize)
         .expect("BDD scratch size overflow");
@@ -126,8 +127,7 @@ where
         module.bdd_circuit_execute_circuit_tmp_bytes(res_infos, layout, circuit)
     });
     let bdd_bytes = bdd_parallel_tmp_bytes::<BE>(threads, circuit.output_size(), worker_bytes);
-    let atk = key.get_automorphism_key(-1, res_infos.k()).unwrap_or_else(|e| panic!("{e}"));
-    let pack_bytes = module.glwe_pack_tmp_bytes(res_infos, res_infos, &atk);
+    let pack_bytes = word_pack_tmp_bytes(module, res_infos, key, |_| 0);
     retained
         .checked_add(bdd_bytes.max(pack_bytes))
         .expect("BDD scratch size overflow")
@@ -156,7 +156,7 @@ fn bdd_parallel_tmp_bytes<BE: Backend>(threads: usize, output_size: usize, worke
         .expect("BDD scratch size overflow")
 }
 
-trait BddTrivialOne<BE: Backend> {
+pub(super) trait BddTrivialOne<BE: Backend> {
     type Prepared: Sync;
 
     fn prepare_bdd_trivial_one<R: GLWEInfos>(&self, infos: &R) -> Self::Prepared;

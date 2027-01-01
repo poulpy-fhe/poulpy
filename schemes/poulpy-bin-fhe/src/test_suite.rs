@@ -237,6 +237,66 @@ macro_rules! bin_fhe_backend_test_suite {
                 }
 
                 #[test]
+                fn bdd_u8() {
+                    test_suite::test_bdd_u8(&CTX);
+                }
+
+                #[test]
+                fn bdd_u16() {
+                    test_suite::test_bdd_u16(&CTX);
+                }
+
+                #[test]
+                fn bdd_u32() {
+                    test_suite::test_bdd_u32(&CTX);
+                }
+
+                #[test]
+                fn bdd_u64() {
+                    test_suite::test_bdd_u64(&CTX);
+                }
+
+                #[test]
+                fn bdd_u128() {
+                    test_suite::test_bdd_u128(&CTX);
+                }
+
+                macro_rules! check_products {
+                    ($word:ty, $signed:ty, $cases:expr) => {{
+                        let cases = $cases.map(|[a, b]: [$word; 2]| {
+                            let signed = if b == 0 {
+                                <$word>::MAX
+                            } else {
+                                (a as $signed).wrapping_div(b as $signed) as $word
+                            };
+                            [
+                                a,
+                                b,
+                                a.wrapping_mul(b),
+                                signed,
+                                a.checked_div(b).unwrap_or(<$word>::MAX),
+                            ]
+                        });
+                        test_suite::test_bdd_mul_div(&CTX, &cases);
+                    }};
+                }
+
+                #[test]
+                fn bdd_mul_div() {
+                    check_products!(u8, i8, [[209, 7], [128, 255], [201, 0], [0, 0], [255, 253]]);
+                }
+
+                #[test]
+                #[ignore = "full-width encrypted multiplication and division"]
+                fn bdd_mul_div_wide() {
+                    let a = 0xa53c_f00d_90ab_cdef_81d5_e836_f4aa_c397_u128;
+                    check_products!(u16, i16, [[a as u16, 23]]);
+                    check_products!(u32, i32, [[a as u32, 23]]);
+                    check_products!(u64, i64, [[a as u64, 23]]);
+                    check_products!(u128, i128, [[a, 23]]);
+                }
+
+                #[test]
                 fn bdd_identity() {
                     test_suite::test_bdd_identity(&CTX);
                 }

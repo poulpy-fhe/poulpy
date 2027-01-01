@@ -17,6 +17,7 @@ enable-bin-fhe = []
 capture = ["poulpy-hal/capture"]
 
 [dependencies]
+arrayvec = {workspace = true}
 poulpy-hal = {workspace = true}
 poulpy-core = {workspace = true}
 itertools = {workspace = true}

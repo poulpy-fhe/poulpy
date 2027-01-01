@@ -57,6 +57,43 @@ whole-stream backend hook. `GLWEBlindRetrieval` rearranges a vector in place
 through conditional swaps and provides an inverse permutation. Both paths
 have caller-selected parity tests.
 
+## Integer circuits
+
+All 31 word operations support `u8`, `u16`, `u32`, `u64` and `u128`. The
+output and inputs must have the module degree, which must be a multiple
+of the word width. The word type selects the width of the circuit.
+
+Addition, subtraction, multiplication and negation wrap at the word width. Comparisons
+produce a word containing zero or one. Ordered comparisons and extrema
+interpret the words in two's complement unless the operation ends in `u`.
+Equality and inequality compare all bits.
+
+`mul` needs at least twice the word width in coefficients for its column counters.
+`div` interprets both words in two's complement and truncates toward zero. The
+minimum signed value divided by minus one wraps to the minimum. `divu` uses
+unsigned floor division. Both return all ones for any zero divisor.
+
+These three operations use serial stages. The prepared inputs must match the
+packed output rank and radix and cover its precision, which must be at least
+three bits for the half-step in packing. Allow additional precision for the
+noise of the chosen parameters. Supply the full packing key set. Division also needs the BDD key
+for intermediate circuit bootstrapping. Build `FheUintDivisionPlan<T, BE, SIGNED>`
+with the packed and shared selector layouts and the prepared key. Each call
+overwrites the plan's intermediate words. Size scratch with `plan.layout()`
+and the matching `div_tmp_bytes` or `divu_tmp_bytes` query.
+
+Shifts and rotations use the low `log2(T::BITS)` count bits. The reference
+evaluator shares each CMux stage across the output bits and runs it through
+the backend executor. Rotations wrap the source index at the word boundary.
+The shared schedule reproduces the per-bit circuits, including the high-to-low
+selector order of the `u32` shifts. Rotations use low-to-high order at every width.
+
+`select` takes one prepared GGSW bit and two packed branches under the same key.
+One selects the first branch and zero selects the second. Both branches and the
+output must have the same GLWE layout. The selector must match their degree,
+rank and radix, and its decomposition must cover the word ciphertext precision.
+Use `select_tmp_bytes` for the single CMux. No packing key is required.
+
 ## Replacing an operation
 
 An override reproduces the reference as the [layering contract](../../../docs/guides/layering-contract.md) states. Parity

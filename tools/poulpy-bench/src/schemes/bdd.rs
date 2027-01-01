@@ -478,3 +478,6 @@ where
         c,
     );
 }
+
+mod arithmetic;
+pub use arithmetic::bench_word_arithmetic;

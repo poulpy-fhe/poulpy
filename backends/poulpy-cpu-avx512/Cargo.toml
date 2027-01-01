@@ -109,3 +109,8 @@ required-features = ["enable-avx512f", "enable-gbfv"]
 name = "fold_cmux"
 harness = false
 required-features = ["enable-avx512f", "enable-ckks", "enable-bin-fhe"]
+
+[[bench]]
+name = "bin_fhe"
+harness = false
+required-features = ["enable-avx512f", "enable-bin-fhe"]
