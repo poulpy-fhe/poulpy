@@ -317,7 +317,7 @@ let input_layout = preset.input_layout();
 let bootstrap_layout = preset.bootstrap_layout();
 ```
 
-Generate the keys once and pass `&preset` to `BootstrappingContextPrepared::compile` or `compile_unprepared`.
+Generate the keys once and pass `&preset` to `BootstrappingContextPrepared::compile_preset` or `compile_preset_unprepared`.
 The context checks the preset's input scale and working width before looking up keys.
 Size the destination and scratch with `preset.bootstrap_layout()`.
 Each call can leave any number of bits from `preset.input_k()` through `preset.max_output_k()`, inclusive.
@@ -326,9 +326,7 @@ Set the destination's working width before every call because the bootstrap leav
 ```rust
 use poulpy_core::layouts::{LWEInfos, SetK};
 
-let ctx = BootstrappingContextPrepared::<_, f64>::compile(
-    &module, preset.base2k().into(), &preset, &mut setup_scratch,
-)?;
+let ctx = BootstrappingContextPrepared::<_, f64>::compile_preset(&module, &preset, &mut setup_scratch)?;
 for output_k in [preset.input_k() + 2 * preset.log_delta(), preset.max_output_k()] {
     let layout = preset.bootstrap_layout_for_output_k(output_k)?;
     ct_out.set_k(layout.k());

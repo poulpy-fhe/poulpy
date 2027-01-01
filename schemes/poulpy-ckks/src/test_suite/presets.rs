@@ -43,7 +43,7 @@ use crate::{
     },
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeySet, BootstrappingKeysLayout, BootstrappingKeysPrepared,
-        BootstrappingLinearKeys, BootstrappingPipeline, BootstrappingPlan, BootstrappingSetup, CIConversion, CKKSCiphertextAlloc,
+        BootstrappingLinearKeys, BootstrappingPipeline, BootstrappingPlan, CIConversion, CKKSCiphertextAlloc,
         CKKSCiphertextOwned, CKKSDFTFactors, CKKSModRaiseInfos, CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared,
         CoeffsMaskPrepared, DFTOutputFormat, DFTPlan, DFTType, Decode, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan,
         EvalModRing, ModRaisePlan, ModRaisePrepared, Split,
@@ -286,7 +286,7 @@ where
         if roundtrip_keys {
             Self::roundtrip_keys(client, &keys);
         }
-        let context = compile_context::<BE, f64>(module, preset.base2k().into(), preset);
+        let context = compile_preset_context(module, preset);
         if plan.log_secret_gap() > plan.log_gap() {
             let expected = compiled_key_rotations(&context, 2 * preset.n() as i64).1;
             assert_eq!(key_set_shape(&keys).1, expected);
@@ -1079,9 +1079,7 @@ where
         let (sk_raw, _) = dense_secret(&module, &preset);
         let (plan, layout) = (preset.plan(), preset.keys_layout());
         let mut scratch = ScratchOwned::<BE>::alloc(bootstrap_setup_tmp_bytes(&module, &preset.bootstrap_layout(), plan, layout));
-        let context =
-            BootstrappingContextPrepared::<BE, f64>::compile(&module, preset.base2k().into(), plan, &mut scratch.borrow())
-                .unwrap();
+        let context = BootstrappingContextPrepared::<BE, f64>::compile_preset(&module, &preset, &mut scratch.borrow()).unwrap();
         let (mut xs, mut xa, mut xe) = sources(&module);
         let from_context = context
             .generate_keys(&module, &sk_raw, layout, &mut xs, &mut xe, &mut xa, &mut scratch.borrow())
@@ -1643,7 +1641,7 @@ where
     let sk_layout = preset.bootstrap_layout().glwe_layout;
     let mut sk_raw = module.glwe_secret_alloc_from_infos(&sk_layout);
     module.glwe_secret_fill_ternary_hw(&mut sk_raw, preset.dense_secret_hamming_weight(), &mut module.source([0; 32]));
-    let context = compile_context::<BE, f64>(&module, preset.base2k().into(), &preset);
+    let context = compile_preset_context(&module, &preset);
     let compiled = {
         let bytes = bootstrap_setup_tmp_bytes(&module, &standard.bootstrap_layout(), standard.plan(), standard.keys_layout());
         with_scratch::<BE, _>(bytes, |s| {
@@ -3081,11 +3079,29 @@ where
     });
 }
 
+fn compile_preset_context<BE: Backend>(module: &Module<BE>, preset: &BootstrappingPreset) -> BootstrappingContextPrepared<BE, f64>
+where
+    Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+        + CKKSDFTOps<BE>
+        + CKKSDFTMatrixOps<BE, f64>
+        + CKKSEncodingOps<BE, f64>
+        + CKKSEncodingOps<BE, f64, ConjugateInvariant>
+        + crate::api::CKKSRightOperandPreparedFactory<BE>,
+    CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
+{
+    let bytes = BootstrappingContextPrepared::<BE, f64>::compile_unprepared_tmp_bytes(module, preset.plan()).unwrap();
+    let context = with_scratch::<BE, _>(bytes, |s| {
+        BootstrappingContextPrepared::<BE, f64>::compile_preset_unprepared(module, preset, s)
+    })
+    .unwrap();
+    with_scratch::<BE, _>(context.prepare_tmp_bytes(module), |s| context.prepare(module, s)).unwrap()
+}
+
 /// [`BootstrappingContextPrepared::compile`] of `plan`, each stage on an arena of exactly its query.
-pub(crate) fn compile_context<'a, BE, F>(
+pub(crate) fn compile_context<BE, F>(
     module: &Module<BE>,
     base2k: Base2K,
-    setup: impl Into<BootstrappingSetup<'a>>,
+    plan: &BootstrappingPlan,
 ) -> BootstrappingContextPrepared<BE, F>
 where
     BE: Backend,
@@ -3098,10 +3114,9 @@ where
     Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
     CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE> + LWEInfos,
 {
-    let setup = setup.into();
-    let bytes = BootstrappingContextPrepared::<BE, F>::compile_unprepared_tmp_bytes(module, setup).unwrap();
+    let bytes = BootstrappingContextPrepared::<BE, F>::compile_unprepared_tmp_bytes(module, plan).unwrap();
     let unprepared = with_scratch::<BE, _>(bytes, |s| {
-        BootstrappingContextPrepared::<BE, F>::compile_unprepared(module, base2k, setup, s)
+        BootstrappingContextPrepared::<BE, F>::compile_unprepared(module, base2k, plan, s)
     })
     .unwrap();
     let bytes = unprepared.prepare_tmp_bytes(module);

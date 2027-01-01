@@ -27,41 +27,11 @@ use super::{
     key_widths::{RotationKeyOffsets, StageWidths},
 };
 
-/// Input to [`BootstrappingContextPrepared::compile`]. Pass `&preset` for the preset's keys
-/// and runtime output widths, or `&plan` for keys sized independently at the working width.
-#[derive(Clone, Copy)]
-pub struct BootstrappingSetup<'a> {
-    plan: &'a BootstrappingPlan,
-    widths: Option<PresetWidths>,
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct PresetWidths {
     pub(crate) log_delta: usize,
     pub(crate) min: usize,
     pub(crate) max: usize,
-}
-
-impl<'a> From<&'a BootstrappingPlan> for BootstrappingSetup<'a> {
-    fn from(plan: &'a BootstrappingPlan) -> Self {
-        Self { plan, widths: None }
-    }
-}
-
-impl<'a> From<&'a BootstrappingPreset> for BootstrappingSetup<'a> {
-    fn from(preset: &'a BootstrappingPreset) -> Self {
-        Self::for_preset(preset.plan(), preset.log_delta(), preset.input_k(), preset.bootstrap_k())
-    }
-}
-
-impl<'a> BootstrappingSetup<'a> {
-    pub(crate) fn for_preset(plan: &'a BootstrappingPlan, log_delta: usize, input_k: usize, max: usize) -> Self {
-        let min = plan.bootstrap_k(input_k, log_delta);
-        Self {
-            plan,
-            widths: Some(PresetWidths { log_delta, min, max }),
-        }
-    }
 }
 
 /// Compiled [`BootstrappingPlan`]: the resident DFT matrices and encoded EvalMod
@@ -260,6 +230,12 @@ pub struct BootstrappingContext<BE: Backend, F> {
 pub type BootstrappingContextUnprepared<BE, F> = BootstrappingContext<BE, F>;
 
 impl<BE: Backend, F> BootstrappingContext<BE, F> {
+    pub(crate) fn with_preset_widths(mut self, log_delta: usize, input_k: usize, max: usize) -> Self {
+        let min = self.plan.bootstrap_k(input_k, log_delta);
+        self.preset_widths = Some(PresetWidths { log_delta, min, max });
+        self
+    }
+
     /// Scratch required by [`Self::prepare`]: the largest selected preparation
     /// budget among the matrices and the first factor on the raise.
     pub fn prepare_tmp_bytes(&self, module: &Module<BE>) -> usize
@@ -366,9 +342,7 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F>
 where
     F: CKKSEncodingScalar,
 {
-    /// Compiles a [`BootstrappingSetup`] into backend-resident matrices and EvalMod.
-    /// With a preset, use its radix and input scale. ModUp runs at its maximum width
-    /// and the destination selects the remaining stages' width on each call.
+    /// Compiles `plan` directly into backend-resident matrices and EvalMod.
     ///
     /// Each stage carries its own coefficient metadata (`DFTPlan::meta` /
     /// `EvalModPlan::meta`), including the CoeffsToSlots scaling resolved by
@@ -389,10 +363,10 @@ where
     /// [`InvalidPlan`](crate::CKKSCompositionError::InvalidPlan) for transforms whose slots, times the gap of the
     /// plaintexts, do not fit the module, a replicated layout of a degree above the module's, as
     /// [`CKKSDFTMatrixOps::ckks_dft_matrix_new`], and EvalMod's compilation.
-    pub fn compile<'a>(
+    pub fn compile(
         module: &Module<BE>,
         base2k: Base2K,
-        setup: impl Into<BootstrappingSetup<'a>>,
+        plan: &BootstrappingPlan,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<Self>
     where
@@ -404,10 +378,30 @@ where
         Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
         CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
     {
-        Self::compile_unprepared(module, base2k, setup, scratch)?.prepare(module, scratch)
+        Self::compile_unprepared(module, base2k, plan, scratch)?.prepare(module, scratch)
     }
 
-    /// Scratch of [`Self::compile_unprepared`] for the given plan or preset. On the standard ring, the largest of
+    /// Compiles the preset at its radix for all supported output widths. ModUp uses
+    /// the maximum width. Each call selects the remaining stages' width at the preset input scale.
+    /// Scratch requirements are those of [`Self::compile`] for [`BootstrappingPreset::plan`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::compile`].
+    pub fn compile_preset(module: &Module<BE>, preset: &BootstrappingPreset, scratch: &mut ScratchArena<'_, BE>) -> Result<Self>
+    where
+        Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+            + CKKSDFTOps<BE>
+            + CKKSDFTMatrixOps<BE, F>
+            + CKKSEncodingOps<BE, F>
+            + CKKSRightOperandPreparedFactory<BE>,
+        Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+        CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
+    {
+        Self::compile_preset_unprepared(module, preset, scratch)?.prepare(module, scratch)
+    }
+
+    /// Scratch of [`Self::compile_unprepared`] for `plan`. On the standard ring, the largest of
     /// the queries of the stages, which run one after the other on the same scratch,
     /// [`CKKSDFTMatrixOps::ckks_dft_matrix_new_tmp_bytes`] of each matrix and the slot encoding
     /// EvalMod stages its coefficients through. On the conjugate-invariant ring, of bootstrap
@@ -419,12 +413,11 @@ where
     /// # Errors
     ///
     /// As [`Self::compile`], and the plan-versus-ring error of [`CKKSDFTMatrixOps::ckks_dft_matrix_new`].
-    pub fn compile_unprepared_tmp_bytes<'a>(module: &Module<BE>, setup: impl Into<BootstrappingSetup<'a>>) -> Result<usize>
+    pub fn compile_unprepared_tmp_bytes(module: &Module<BE>, plan: &BootstrappingPlan) -> Result<usize>
     where
         Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSEncodingOps<BE, F>,
         Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
     {
-        let plan = setup.into().plan;
         if plan.eval_mod_ring() == EvalModRing::Standard {
             return Self::stages_tmp_bytes(module, plan);
         }
@@ -462,26 +455,25 @@ where
     /// # Errors
     ///
     /// As [`Self::compile`].
-    pub fn compile_unprepared<'a>(
+    pub fn compile_unprepared(
         module: &Module<BE>,
         base2k: Base2K,
-        setup: impl Into<BootstrappingSetup<'a>>,
+        plan: &BootstrappingPlan,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<BootstrappingContext<BE, F>>
     where
         Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSEncodingOps<BE, F>,
         Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
     {
-        let BootstrappingSetup { plan, widths } = setup.into();
         let EvalModRing::ConjugateInvariant { pre, post } = plan.eval_mod_ring() else {
-            return Self::compile_stages(module, base2k, plan, widths, scratch);
+            return Self::compile_stages(module, base2k, plan, scratch);
         };
         // `compile_stages` resolves the DFT formats at the degree of `module`, `2N`, where
         // every slot of degree `N` would be a sparse plan's: resolve them at the bootstrap's
         // degree first.
         let log_n = module.log_n() - 1;
         let plan = plan.with_dft_formats_resolved_at(log_n);
-        let mut context = Self::compile_stages(module, base2k, &plan, widths, scratch)?;
+        let mut context = Self::compile_stages(module, base2k, &plan, scratch)?;
         context.eval_mod_ci = Some(EvalModCI::compile(
             module,
             base2k,
@@ -493,12 +485,30 @@ where
         Ok(context)
     }
 
+    /// First stage of [`Self::compile_preset`]. Size scratch with
+    /// [`Self::compile_unprepared_tmp_bytes`] on [`BootstrappingPreset::plan`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::compile_unprepared`].
+    pub fn compile_preset_unprepared(
+        module: &Module<BE>,
+        preset: &BootstrappingPreset,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<BootstrappingContext<BE, F>>
+    where
+        Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSEncodingOps<BE, F>,
+        Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+    {
+        let context = Self::compile_unprepared(module, preset.base2k().into(), preset.plan(), scratch)?;
+        Ok(context.with_preset_widths(preset.log_delta(), preset.input_k(), preset.bootstrap_k()))
+    }
+
     /// The stages on `module`: the DFT matrices, and EvalMod on the standard ring.
     fn compile_stages(
         module: &Module<BE>,
         base2k: Base2K,
         plan: &BootstrappingPlan,
-        preset_widths: Option<PresetWidths>,
         scratch: &mut ScratchArena<'_, BE>,
     ) -> Result<BootstrappingContext<BE, F>>
     where
@@ -534,7 +544,7 @@ where
 
         Ok(BootstrappingContext {
             plan: plan.clone(),
-            preset_widths,
+            preset_widths: None,
             log_n,
             coeffs_to_slots,
             coeffs_to_slots_first_factor,

@@ -17,7 +17,7 @@ mod run;
 
 #[allow(deprecated)]
 pub use context::BootstrappingContextUnprepared;
-pub use context::{BootstrappingContext, BootstrappingContextPrepared, BootstrappingSetup};
+pub use context::{BootstrappingContext, BootstrappingContextPrepared};
 pub(crate) use eval_mod_ci::CIPreForm;
 pub use eval_mod_ci::{CIConversion, CIPrePrepared, EvalModCIPrepared, EvalModRing};
 pub use key_widths::BootstrappingKeyWidths;

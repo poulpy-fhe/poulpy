@@ -19,9 +19,9 @@ use crate::{
     },
     layouts::{
         BootstrappingContextPrepared, BootstrappingKeys, BootstrappingKeysLayout, BootstrappingLinearKeys, BootstrappingPipeline,
-        BootstrappingPlan, BootstrappingSetup, BootstrappingTechniques, CKKSCiphertextOwned, CKKSPlaintextOwned, DFTOutputFormat,
-        DFTPlan, DFTType, Decode, DftScalar, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan, EvalModType,
-        EvalRoundPlus, SparseSecretEncapsulation,
+        BootstrappingPlan, BootstrappingTechniques, CKKSCiphertextOwned, CKKSPlaintextOwned, DFTOutputFormat, DFTPlan, DFTType,
+        Decode, DftScalar, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan, EvalModType, EvalRoundPlus,
+        SparseSecretEncapsulation,
     },
     oep::{CKKSBootstrappingImpl, CKKSEncapsulatedModUpImpl},
     polynomial::SplitStrategy,
@@ -615,15 +615,13 @@ where
             <Module<BE> as CKKSEncodingHostOps<BE, F>>::ckks_encoding_host_tmp_bytes(module, n / 2),
         );
     // Staged compilation: preparation runs with exactly its advertised scratch.
-    let setup = if pipeline == BootstrappingPipeline::C2SFirst && encapsulate {
-        BootstrappingSetup::for_preset(&plan, log_delta, k_in, k_boot)
-    } else {
-        (&plan).into()
-    };
-    let unprepared = with_scratch::<BE, _>(compile, |scratch| {
-        BootstrappingContextPrepared::<BE, F>::compile_unprepared(module, b.into(), setup, scratch)
+    let mut unprepared = with_scratch::<BE, _>(compile, |scratch| {
+        BootstrappingContextPrepared::<BE, F>::compile_unprepared(module, b.into(), &plan, scratch)
     })
     .unwrap();
+    if pipeline == BootstrappingPipeline::C2SFirst && encapsulate {
+        unprepared = unprepared.with_preset_widths(log_delta, k_in, k_boot);
+    }
     let ctx = with_scratch::<BE, _>(unprepared.prepare_tmp_bytes(module), |scratch| {
         unprepared.prepare(module, scratch)
     })
