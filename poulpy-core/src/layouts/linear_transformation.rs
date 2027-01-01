@@ -473,6 +473,27 @@ pub struct LinearTransformationPlan {
 }
 
 impl LinearTransformationPlan {
+    /// Products per output limb and passes for a rank-one BSGS evaluation.
+    /// The diagonal sum includes the giant switches. Each baby and giant can
+    /// also write a separate intermediate. The two widths are in limbs.
+    pub fn accumulation_counts(&self, diagonal_limbs: usize, switch_limbs: usize) -> (usize, usize) {
+        let diagonals: usize = self.index.iter().map(Vec::len).sum();
+        let giants = self
+            .giant_galois
+            .iter()
+            .zip(&self.index)
+            .filter(|(_, babies)| !babies.is_empty())
+            .map(|(&galois, _)| galois);
+        let switches = self.rotations.giant_key_switches(giants);
+        let products = diagonals
+            .saturating_mul(diagonal_limbs)
+            .saturating_add(switches.saturating_mul(switch_limbs));
+        (
+            products.max(switch_limbs),
+            self.baby_galois.len() + self.index.len() + switches,
+        )
+    }
+
     /// Galois elements, at `cyclotomic_order`, required for all non-identity baby and giant steps.
     pub fn galois_elements(&self, cyclotomic_order: i64) -> Vec<i64> {
         self.rotations.galois_elements(
@@ -859,6 +880,17 @@ mod hypercube_tests {
     fn key_switches(schedule: &HypercubeSchedule) -> usize {
         let babies: BTreeSet<HypercubeCoordinate> = schedule.values().flatten().map(|&(b, _)| b).collect();
         babies.len() + schedule.len() - usize::from(babies.contains(&(0, 0))) - usize::from(schedule.contains_key(&(0, 0)))
+    }
+
+    #[test]
+    fn accumulation_counts_include_only_nonidentity_giant_switches() {
+        let plan = LinearTransformationLayout {
+            galois: (0..3).map(|r| galois_from_parts(false, r)).collect(),
+            slots: 8,
+            strategy: LinearTransformationStrategy::Direct,
+        }
+        .index();
+        assert_eq!(plan.accumulation_counts(2, 5), (3 * 2 + 2 * 5, 1 + 3 + 2));
     }
 
     /// The plan of the strategy maps the coordinates to Galois elements and covers each diagonal once.

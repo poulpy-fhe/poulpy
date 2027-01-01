@@ -128,10 +128,12 @@ mod bootstrapping_presets {
     fn ifma_radix() {
         let presets = poulpy_ckks::presets::bootstrapping::all().unwrap().into_iter();
         for preset in presets.filter(|preset| preset.plan().eval_mod_ring() == EvalModRing::Standard) {
-            // The 126-bit prime product leaves three bits more than NTT4x30's.
-            assert_eq!(preset.max_backend_base2k::<crate::NTT3x42Ifma>(BOOTSTRAP_FAILURE_BITS), 56);
+            let ntt = preset.max_backend_base2k::<crate::NTT4x30Avx512>(BOOTSTRAP_FAILURE_BITS);
+            let max = preset.max_backend_base2k::<crate::NTT3x42Ifma>(BOOTSTRAP_FAILURE_BITS);
+            // Six extra CRT bits buy three radix bits, sometimes four with fewer limbs.
+            assert!((ntt + 3..=ntt + 4).contains(&max));
             let adapted = preset_for_backend::<crate::NTT3x42Ifma>(&preset).unwrap();
-            assert_eq!(adapted.base2k(), 56);
+            assert_eq!(adapted.base2k(), max);
             // Building the adapted preset validated its keys at the new radix.
             assert_eq!(adapted.validate_security_128(adapted.dense_secret()), Ok(()));
         }

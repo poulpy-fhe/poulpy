@@ -4,6 +4,36 @@
 
 Use `squaring = false` for independent products, and `true` if any term is a square $A_r^2$. Count each square once: a single square uses `d = 1`. The square model conservatively budgets every term as a square. Distinct terms must use independent inputs, with independent centered uniform coefficients of magnitude at most $2^{K-1}$. The models neglect discrete endpoint corrections and approximate output tails as Gaussian. These estimates are not guarantees for arbitrary inputs or other correlations, including operand reuse across terms.
 
+## Per-bootstrap arithmetic target
+
+Full and shaped CKKS transforms multiply fixed diagonals by reused baby rotations. GBFV maps also reuse operands.
+Even inside one accumulation, these terms need not be independent. A union bound over the outputs would still require a valid bound for each output.
+
+For CRT arithmetic, `Module::max_base2k_bounded` uses the triangle inequality. If every digit has magnitude at most `2^(K-1)`, then the magnitude of every coefficient of a sum of `d` products is at most `d W 2^(2K-2)`.
+Here `W = N` on the standard ring. On the [conjugate-invariant ring](#conjugate-invariant-ring), `W = 4N - 3` suffices because the absolute values of integer structure constants are bounded by their squares.
+The check uses integer division by `W` and `d` on `floor(Q/2)` for the actual odd prime product `Q`. It covers squares, fixed inputs and arbitrary reuse, without a probability budget.
+
+CKKS counts diagonal limbs and giant switches for each factor, including placement maps and the first factor on the raise. It allows twice the raised limb count for a digit decomposition with partial limbs and for the two tensor cross terms.
+A partial digit limb with `r` active bits contributes at most `2^(r-K) <= r/K` times the full magnitude for `1 <= r <= K`. This also covers decompositions with more narrow digits than input limbs.
+CI conversions use the standard ring at degree `2N`. GBFV uses the prepared map widths, key digits, polynomial baby steps and tensor precision. Its calibrated radix stays fixed.
+Backends without a known CRT modulus have no such bound. FFT64 fixtures use the statistical estimate only for sizing.
+
+The other events are the sparse carry at the raise and, for [shaped CKKS](replicated.md#guard-budget), guard growth.
+For the carry, assume a fixed-weight ternary secret with 32 nonzero coefficients.
+Model the 32 mask rounding remainders in any one coefficient as independent uniforms on `[-1/2, 1/2]`.
+The body contributes at most half a unit. All remaining displacement from the intended center must total at most `1/64` unit, including finite-grid corrections, incoming error and, as applicable, the CKKS message or the lifted field overflow.
+This is a precondition on the input. The preset cannot infer it from the ciphertext.
+
+For the total to reach distance 16 from the center, the sum of the 32 distances from one corner of the unit cube must be at most `33/64`.
+The simplex volume bounds each tail by `(33/64)^32 / 32!`.
+Charging both signs and all `N` coefficients gives at most `2^-132` at degree `2^14` and `2^-130` at `2^16`.
+The CKKS interval has `K = 16`. GBFV ring and ordinary field polynomials cover integer offsets through 15 inclusive.
+A lifted field center can be fractional. Radius 16 covers every integer at distance below 16 when `2B < round(p² / aux) / p` for `B = 16`.
+The inequality compares the rational spacing directly. At `p = 65537` and `aux = 2048` it is just above 32. Larger tables with spacing at most 32 retain radius 15 and fail the arithmetic check.
+
+These estimates cover the modeled events in one bootstrap. The remaining noise budget, measured precision, and probability of failure of a surrounding circuit are separate quantities.
+A successful decryption checks the implementation on that input. It cannot establish a tail probability of `2^-128`.
+
 ## NTT: centered reconstruction
 
 Let $Q$ be the actual product of CRT primes. Squaring repeats off-diagonal coefficient pairs, giving at most twice the variance of an independent product. For even $N$, the two diagonal squares in an even-indexed coefficient have opposite signs, so their means cancel. Let $s=2$ when `squaring` is true and $s=1$ otherwise. The standard-deviation budget for $d$ independent terms is

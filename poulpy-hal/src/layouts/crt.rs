@@ -220,7 +220,14 @@ unsafe impl<P: PrimeSet, T: LaneElem> Pod for CrtWord<P, T> {}
 /// Byte-layout contract: `n` consecutive `P::Lanes<T>::LEN`-lane CRT blocks per
 /// limb, in the NTT ordering of `P`. Cross-backend interchange also
 /// requires the relevant layout-compatibility marker.
-impl<P: PrimeSet, T: LaneElem> DftWord for CrtWord<P, T> {}
+impl<P: PrimeSet, T: LaneElem> DftWord for CrtWord<P, T> {
+    fn crt_modulus() -> Option<u128> {
+        P::Q.as_slice().iter().try_fold(1u128, |q, &p| {
+            let prime: u64 = p.into();
+            q.checked_mul(u128::from(prime))
+        })
+    }
+}
 
 impl<P: PrimeSet, T: LaneElem> Add for CrtWord<P, T> {
     type Output = Self;

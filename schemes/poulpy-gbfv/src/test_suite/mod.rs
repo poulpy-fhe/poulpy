@@ -30,11 +30,20 @@ pub use helpers::{
 /// [`GBFVBootstrappingPreset::N14_BASE2K_47`](crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47)
 /// at degree `2^14`, the module also gets the ignored
 /// `gbfv_bootstrapping_calibration_n14_base2k_47_ring`, `_field` and `_field_lifted`, the
-/// calibrations of that set's presets.
+/// calibrations of that set's presets, and `gbfv_bootstrap_arithmetic_n14_base2k_47`.
 #[macro_export]
 macro_rules! gbfv_backend_test_suite {
     (mod $name:ident, backend = $backend:ty, base2k_47 $(,)?) => {
         $crate::gbfv_backend_test_suite!(@suite $name, $backend, {
+            #[test]
+            #[ignore = "five bootstrappings at a ring of degree 2^14"]
+            fn gbfv_bootstrap_arithmetic_n14_base2k_47() {
+                noise::bootstrapping::test_gbfv_bootstrap_arithmetic_n14(
+                    &Module::<$backend>::new(1 << 14),
+                    &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_47,
+                );
+            }
+
             #[test]
             #[ignore = "two bootstrappings at a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrapping_calibration_n14_base2k_47_ring() {
@@ -211,6 +220,11 @@ macro_rules! gbfv_backend_test_suite {
             }
 
             #[test]
+            fn gbfv_bootstrap_arithmetic() {
+                noise::bootstrapping::test_gbfv_bootstrap_arithmetic(&module());
+            }
+
+            #[test]
             fn gbfv_bootstrap_levels() {
                 noise::bootstrapping::test_gbfv_bootstrap_levels(&module());
             }
@@ -276,6 +290,15 @@ macro_rules! gbfv_backend_test_suite {
             #[ignore = "the bootstrapping preset, a ring of degree 2^14; run explicitly with --ignored --release"]
             fn gbfv_bootstrap_field_lifted_n14() {
                 noise::bootstrapping::test_gbfv_bootstrap_field_lifted_n14(&Module::<$backend>::new(1 << 14));
+            }
+
+            #[test]
+            #[ignore = "five bootstrappings at a ring of degree 2^14"]
+            fn gbfv_bootstrap_arithmetic_n14() {
+                noise::bootstrapping::test_gbfv_bootstrap_arithmetic_n14(
+                    &Module::<$backend>::new(1 << 14),
+                    &$crate::presets::GBFVBootstrappingPreset::N14_BASE2K_17,
+                );
             }
 
             #[test]

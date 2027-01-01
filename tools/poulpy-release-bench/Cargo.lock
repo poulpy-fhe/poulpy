@@ -3334,6 +3334,7 @@ dependencies = [
  "poulpy-core",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
+ "poulpy-gbfv",
  "poulpy-hal",
 ]
 
@@ -3347,6 +3348,7 @@ dependencies = [
  "poulpy-core",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
+ "poulpy-gbfv",
  "poulpy-hal",
  "rand_distr",
 ]
@@ -3362,6 +3364,7 @@ dependencies = [
  "poulpy-core",
  "poulpy-cpu-portable",
  "poulpy-cpu-rayon",
+ "poulpy-gbfv",
  "poulpy-hal",
  "rand_distr",
  "rayon",
@@ -3377,6 +3380,7 @@ dependencies = [
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
+ "poulpy-gbfv",
  "poulpy-hal",
  "rand 0.10.3",
  "rand_chacha 0.10.0",
@@ -3392,6 +3396,7 @@ dependencies = [
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-portable",
+ "poulpy-gbfv",
  "poulpy-hal",
  "rayon",
 ]
@@ -3415,11 +3420,13 @@ dependencies = [
  "bytemuck",
  "cubecl",
  "cubecl-environment",
+ "dashu-int",
  "pollster",
  "poulpy-blas",
  "poulpy-ckks",
  "poulpy-core",
  "poulpy-cpu-portable",
+ "poulpy-gbfv",
  "poulpy-hal",
  "tokio",
  "wasm-bindgen-futures",

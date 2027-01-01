@@ -28,7 +28,7 @@ use poulpy_gbfv::{
 };
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{HostStaged, Module, ScratchOwned},
+    layouts::{DftWord, HostStaged, Module, ScratchOwned},
 };
 
 use crate::{
@@ -39,6 +39,9 @@ use crate::{
     },
     timed,
 };
+
+/// Arithmetic failure target in bits for a complete GBFV bootstrap.
+pub const GBFV_BOOTSTRAP_FAILURE_BITS: usize = 128;
 
 /// The degree of the `N = 2^14` parameters.
 const N: usize = 1 << 14;
@@ -168,7 +171,7 @@ type Record<'a> = &'a dyn Fn(&str, &str, Box<dyn FnMut()>) -> Box<dyn FnMut()>;
 
 /// What a point's bootstrapping binds, shared by the timed call and, with a recording, the
 /// recorded body.
-struct BootstrapPoint<BE: GBFVBenchBackend> {
+pub struct BootstrapPoint<BE: GBFVBenchBackend> {
     module: Module<BE>,
     run: GBFVBootstrappingRun<BE>,
     dst: GBFVCiphertextOwned<BE>,
@@ -189,65 +192,80 @@ where
     let params: GbfvBootstrappingBenchParams = *params;
     timed::<BE, M, _>(bencher, op, &params, move || {
         let backend: String = backend_name::<BE>();
-        let module: Module<BE> = Module::<BE>::new(N as u64);
-        let run: GBFVBootstrappingRun<BE> = B::build(&module, &params);
-        let (dst, scratch) = bootstrap_buffers(&module, &run);
-        let point = Rc::new(RefCell::new(BootstrapPoint {
-            module,
-            run,
-            dst,
-            scratch,
-        }));
+        let point = Rc::new(RefCell::new(BootstrapPoint::<BE>::new::<B>(&params)));
         let body = point.clone();
-        let mut call: Box<dyn FnMut()> = Box::new(move || {
-            let point = &mut *body.borrow_mut();
-            bootstrap_once(&point.module, &point.run, &mut point.dst, &mut point.scratch);
-        });
+        let mut call: Box<dyn FnMut()> = Box::new(move || body.borrow_mut().bootstrap_queued());
         if let Some(record) = record {
             call = record(&backend, &params.to_string(), call);
         }
         call();
         {
             let point = point.borrow();
-            point.module.synchronize();
-            let budget: f64 = point.run.check(&point.module, &point.dst);
+            point.synchronize();
+            let budget: f64 = point.check();
             println!("PRECISION backend={backend} op={op} params={params} noise_budget={budget:.1}b");
         }
         Box::new(move || {
             call();
-            point.borrow().module.synchronize();
+            point.borrow().synchronize();
         })
     });
 }
 
-/// The output and the scratch arena of a bootstrapping of `run`.
-fn bootstrap_buffers<BE>(module: &Module<BE>, run: &GBFVBootstrappingRun<BE>) -> (GBFVCiphertextOwned<BE>, ScratchOwned<BE>)
+impl<BE: GBFVBenchBackend> BootstrapPoint<BE>
 where
-    BE: GBFVBenchBackend,
     Module<BE>: GBFVBenchModule<BE>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
-    let out_layout: GLWELayout = run.output_layout();
-    let dst: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&out_layout);
-    let bytes: usize = module.gbfv_bootstrap_tmp_bytes(&out_layout, run.input(), run.context(), run.keys_layout());
-    (dst, ScratchOwned::<BE>::alloc(bytes))
-}
+    /// Builds a complete bootstrap and allocates its reusable output and scratch.
+    ///
+    /// # Panics
+    ///
+    /// On a step benchmark, a setup failure or a CRT preset outside the arithmetic bound.
+    pub fn new<B: GBFVRunBuilder<BE>>(params: &GbfvBootstrappingBenchParams) -> Self {
+        assert!(params.step.is_none(), "expected a complete bootstrap");
+        let module = Module::<BE>::new(N as u64);
+        let run = B::build(&module, params);
+        if BE::DftWord::crt_modulus().is_some() {
+            params
+                .set
+                .validate_arithmetic(run.context(), GBFV_BOOTSTRAP_FAILURE_BITS)
+                .unwrap();
+        }
+        let layout = run.output_layout();
+        let dst = module.gbfv_ciphertext_alloc_from_infos(&layout);
+        let bytes = module.gbfv_bootstrap_tmp_bytes(&layout, run.input(), run.context(), run.keys_layout());
+        let scratch = ScratchOwned::<BE>::alloc(bytes);
+        Self {
+            module,
+            run,
+            dst,
+            scratch,
+        }
+    }
 
-/// One bootstrapping of `run`'s input into `dst`.
-fn bootstrap_once<BE>(
-    module: &Module<BE>,
-    run: &GBFVBootstrappingRun<BE>,
-    dst: &mut GBFVCiphertextOwned<BE>,
-    scratch: &mut ScratchOwned<BE>,
-) where
-    BE: GBFVBenchBackend,
-    Module<BE>: GBFVBenchModule<BE>,
-    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
-{
-    let scratch = &mut scratch.borrow();
-    module
-        .gbfv_bootstrap(dst, run.input(), run.context(), run.keys(), scratch)
-        .unwrap();
+    /// Enqueues one bootstrap of the reference input.
+    pub fn bootstrap_queued(&mut self) {
+        self.module
+            .gbfv_bootstrap(
+                &mut self.dst,
+                self.run.input(),
+                self.run.context(),
+                self.run.keys(),
+                &mut self.scratch.borrow(),
+            )
+            .unwrap();
+    }
+
+    /// Waits for queued work on the evaluation backend.
+    pub fn synchronize(&self) {
+        self.module.synchronize();
+    }
+
+    /// Verifies every decrypted slot and returns the noise budget in bits.
+    pub fn check(&self) -> f64 {
+        self.run.check(&self.module, &self.dst)
+    }
 }
 
 /// The module, the bootstrapping, the input of the point's step and the layout of its output.

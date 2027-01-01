@@ -12,7 +12,7 @@ use crate::{layout::CoeffLayout, model::ROW_STRIDE};
 
 /// The degree of the ring.
 const LOG_N: usize = 15;
-/// The largest radix `max_backend_base2k` allows at a failure of `2^-128`.
+/// Fixed radix of the network fixture.
 const BASE2K: usize = 53;
 /// The transforms, on 14 layers.
 const C2S_SCHEDULE: &[(usize, usize)] = &[(3, 1), (3, 1024), (3, 128), (3, 16), (2, 2)];

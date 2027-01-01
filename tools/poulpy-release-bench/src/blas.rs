@@ -29,7 +29,7 @@ use poulpy_hal::{
 };
 use serde_json::{Value, json};
 
-use crate::runner::{CaseArgs, direct};
+use crate::runner::{CaseArgs, direct_samples};
 
 const LOG_N: usize = 15;
 const LOG_DS: [usize; 3] = [5, 6, 7];
@@ -117,7 +117,7 @@ where
         Op::SumRows => point_blas_reduction::<BE, BC, ConjugateInvariant>(&bp, "blas_sum_rows", true, matrices),
     };
     let setup_ns = start.elapsed().as_nanos() as u64;
-    let timings = direct(&mut call, &|| {}, args.warmup, args.iters)?.expect("direct timing is always available");
+    let timings = direct_samples(&mut call, &|| {}, args.warmup, args.iters);
 
     let key = &check.key_layout;
     Ok(json!({

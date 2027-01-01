@@ -23,7 +23,7 @@ use poulpy_core::{
     },
     test_suite::assert_refuses_before_scratch,
 };
-use poulpy_hal::layouts::{ConjugateInvariant, Data, Ring, Standard, ZnxWord};
+use poulpy_hal::layouts::{ConjugateInvariant, Data, DftWord, Ring, Standard, ZnxWord};
 use poulpy_hal::{
     api::{ModuleNew, ModuleSynchronize, ScratchOwnedAlloc, ScratchOwnedBorrow, VecZnxAutomorphism, VecZnxSwitchRing},
     layouts::{
@@ -34,8 +34,8 @@ use poulpy_hal::{
 };
 
 use crate::{
-    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSLayout, CKKSResult, CoeffsMeta, GLWEPlaintextMeta, ReplicatedLayout,
-    SetCKKSInfos, SlotLayout, SlotsKind,
+    CKKSCompositionError, CKKSCtBounds, CKKSInfos, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, ReplicatedLayout, SetCKKSInfos,
+    SlotLayout, SlotsKind,
     api::{
         CKKSAddOps, CKKSAllOpsTmpBytes, CKKSBootstrappingOps, CKKSCopyOps, CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory,
         CKKSDFTOps, CKKSDecryptOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar, CKKSEncryptOps, CKKSEvalModOps,
@@ -70,23 +70,53 @@ use crate::{
 /// Plaintext budget bits (above `log_delta`) used to measure the output precision.
 pub const PRECISION_LOG_BUDGET: usize = 8;
 
-/// Failure probability, `2^-BOOTSTRAP_FAILURE_BITS` per bootstrap, the test and
-/// benchmark radix is selected for (see [`preset_for_backend`]).
+/// Per-bootstrap arithmetic target for replicated CRT presets.
 pub const BOOTSTRAP_FAILURE_BITS: usize = 128;
 
 use crate::presets::bootstrapping::BootstrappingPreset;
 
-/// The preset at the largest radix backend `BE` takes for a bootstrap failure
-/// probability of `2^-BOOTSTRAP_FAILURE_BITS` ([`BootstrappingPreset::max_backend_base2k`]):
-/// above the nominal radix the keys are re-derived as the preset derives them,
-/// below it as [`preset_with_max_base2k`] adapts them.
+/// Selects the bounded CRT radix or a statistical FFT fixture without a failure guarantee.
+/// Above the nominal radix keys follow the preset. Below it [`preset_with_max_base2k`] caps their digits.
 pub fn preset_for_backend<BE: MaxBase2k>(preset: &BootstrappingPreset) -> anyhow::Result<BootstrappingPreset> {
-    let max = preset.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS);
-    if max > preset.base2k() {
+    let max = if BE::DftWord::crt_modulus().is_some() {
+        preset.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS)
+    } else {
+        estimated_fixture_radix::<BE>(preset)
+    };
+    if max == 0 || max > preset.base2k() {
         preset.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS)
     } else {
         preset_with_max_base2k(preset, max)
     }
+}
+
+fn estimated_fixture_radix<BE: MaxBase2k>(preset: &BootstrappingPreset) -> usize {
+    let n = preset.n();
+    let ci = preset.plan().eval_mod_ring() != EvalModRing::Standard;
+    let shaped = matches!(preset.spec.slot_layout, SlotLayout::Replicated(_));
+    let eval = preset.plan().eval_mod().max_ciphertext_products();
+    for radix in (1..=preset.base2k()).rev() {
+        let limbs = preset.bootstrap_k().div_ceil(radix);
+        let (products, transforms) = preset.transform_accumulations(radix, limbs);
+        let outputs = if shaped {
+            (transforms + 2 * (4 * eval + 4)) * 4 * limbs
+        } else {
+            (transforms + eval + if ci { 2 } else { 0 }) * 2 * limbs
+        };
+        let bits = BOOTSTRAP_FAILURE_BITS + usize::from(shaped) + outputs.next_power_of_two().ilog2() as usize;
+        let linear = Module::<BE>::max_base2k::<Standard>(n, products, bits, false);
+        let nonlinear =
+            if ci {
+                Module::<BE>::max_base2k_squares::<ConjugateInvariant>(n, limbs, 1, bits)
+                    .min(Module::<BE>::max_base2k::<Standard>(2 * n, limbs, bits, false))
+            } else {
+                Module::<BE>::max_base2k_squares::<Standard>(n, limbs, 1, bits)
+            };
+        if linear.min(nonlinear) >= radix {
+            return radix;
+        }
+    }
+    0
 }
 
 /// Caps the nominal preset at the caller's explicit test or benchmark radix.
@@ -138,17 +168,6 @@ impl<BE: Backend, M> PresetRunModule<BE> for M where
 {
 }
 
-/// The bootstrap of a preset run: its context and keys, and those of the CI ring. It returns how many times its
-/// stages looked the tensor key up.
-type Bootstrap<BE> = Box<
-    dyn FnMut(
-        &Module<BE>,
-        &mut CKKSCiphertextOwned<BE>,
-        &CKKSCiphertextOwned<BE>,
-        &mut ScratchArena<'_, BE>,
-    ) -> CKKSResult<usize>,
->;
-
 /// A preset set up end to end and ready to bootstrap repeatedly.
 ///
 /// `BE` evaluates: it compiles the context, prepares the keys and bootstraps.
@@ -160,7 +179,8 @@ pub struct BootstrappingPresetRun<BE: Backend, BC: Backend = BE> {
     preset: BootstrappingPreset,
     module: Module<BE>,
     client: Module<BC>,
-    bootstrap: Bootstrap<BE>,
+    context: BootstrappingContextPrepared<BE, f64>,
+    keys: BootstrappingKeysPrepared<BE::OwnedBuf, BE>,
     scratch: ScratchOwned<BE>,
     client_scratch: ScratchOwned<BC>,
     input: CKKSCiphertextOwned<BE>,
@@ -168,8 +188,7 @@ pub struct BootstrappingPresetRun<BE: Backend, BC: Backend = BE> {
     sk: GLWESecretPrepared<BC::OwnedBuf, BC>,
     want_re: Vec<f64>,
     want_im: Vec<f64>,
-    /// The tensor-key lookups of the stages of the last bootstrap.
-    tensor_lookups: usize,
+    complex_tensor_lookups: usize,
 }
 
 impl<BE, BC> BootstrappingPresetRun<BE, BC>
@@ -222,23 +241,40 @@ where
         let (plan, keys_layout) = (preset.plan(), preset.keys_layout());
         let (layout, input_layout) = (preset.bootstrap_layout(), preset.input_layout());
         let client_scratch = ScratchOwned::<BC>::alloc(bootstrap_setup_tmp_bytes(&client, &layout, plan, keys_layout));
-        let widths = plan.key_widths(preset.log_n(), preset.bootstrap_k(), preset.input_k(), preset.log_delta());
-        let label = preset_label(&preset);
         let bytes = module.ckks_bootstrap_tmp_bytes(&layout, &input_layout, &context, keys_layout);
-        let bootstrap: Bootstrap<BE> = Box::new(move |module, output, input, scratch| {
-            let logged = LoggedBootstrappingKeys::new::<BE>(&keys);
-            module.ckks_bootstrap(output, input, &context, &logged, scratch)?;
-            Ok(logged.assert_lookups_at(&widths, &label))
-        });
-        Self::with_bootstrap(
+        let values = match input_layout.meta.slot_layout {
+            SlotLayout::Full => preset.n() / 2,
+            SlotLayout::Replicated(layout) => 1 << layout.log_k(),
+        };
+        let (want_re, want_im) = test_vector_1::<f64>(values);
+        let input = module.ckks_ciphertext_alloc_from_glwe_infos(&input_layout);
+        let output = module.ckks_ciphertext_alloc_from_glwe_infos(&layout);
+
+        let mut run = Self {
             preset,
             module,
-            poisoned_scratch::<BE>(bytes),
             client,
+            context,
+            keys,
+            scratch: poisoned_scratch::<BE>(bytes),
             client_scratch,
+            input,
+            output,
             sk,
-            bootstrap,
-        )
+            want_re,
+            want_im,
+            complex_tensor_lookups: 0,
+        };
+        run.encrypt_input(SlotsKind::Complex);
+        run.complex_tensor_lookups = run.bootstrap_checked();
+        assert_eq!(run.output.k().as_usize(), run.preset.output_k());
+        assert_eq!(run.output.meta(), run.preset.output_layout().meta());
+        assert_eq!(run.output.log_delta(), run.input.log_delta());
+        assert_eq!(
+            run.output.k().as_usize() - run.input.k().as_usize(),
+            run.preset.output_k() - run.preset.input_k()
+        );
+        run
     }
 
     /// The context of `preset` compiled on `module`, and its keys generated on `client` under `sk_raw`, round-tripped
@@ -324,51 +360,24 @@ where
         }
     }
 
-    /// Encrypts the reference vector at the preset's input layout on the client,
-    /// moves it to the evaluated backend, and runs one bootstrap to check the
-    /// output width.
-    fn with_bootstrap(
-        preset: BootstrappingPreset,
-        module: Module<BE>,
-        scratch: ScratchOwned<BE>,
-        client: Module<BC>,
-        client_scratch: ScratchOwned<BC>,
-        sk: GLWESecretPrepared<BC::OwnedBuf, BC>,
-        bootstrap: Bootstrap<BE>,
-    ) -> Self {
-        let (input_layout, bootstrap_layout) = (preset.input_layout(), preset.bootstrap_layout());
-        let values = match preset.input_layout().meta.slot_layout {
-            SlotLayout::Full => preset.n() / 2,
-            SlotLayout::Replicated(layout) => 1 << layout.log_k(),
-        };
-        let (want_re, want_im) = test_vector_1::<f64>(values);
-        let input = module.ckks_ciphertext_alloc_from_glwe_infos(&input_layout);
-        let output = module.ckks_ciphertext_alloc_from_glwe_infos(&bootstrap_layout);
-
-        let mut run = Self {
-            preset,
-            module,
-            client,
-            bootstrap,
-            scratch,
-            client_scratch,
-            input,
-            output,
-            sk,
-            want_re,
-            want_im,
-            tensor_lookups: 0,
-        };
-        run.encrypt_input(SlotsKind::Complex);
-        run.bootstrap();
-        assert_eq!(run.output.k().as_usize(), run.preset.output_k());
-        assert_eq!(run.output.meta(), run.preset.output_layout().meta());
-        assert_eq!(run.output.log_delta(), run.input.log_delta());
-        assert_eq!(
-            run.output.k().as_usize() - run.input.k().as_usize(),
-            run.preset.output_k() - run.preset.input_k()
-        );
-        run
+    fn bootstrap_checked(&mut self) -> usize {
+        let preset = &self.preset;
+        let widths = preset
+            .plan()
+            .key_widths(preset.log_n(), preset.bootstrap_k(), preset.input_k(), preset.log_delta());
+        let logged = LoggedBootstrappingKeys::new::<BE>(&self.keys);
+        self.output.set_k(preset.bootstrap_layout().k());
+        self.module
+            .ckks_bootstrap(
+                &mut self.output,
+                &self.input,
+                &self.context,
+                &logged,
+                &mut self.scratch.borrow(),
+            )
+            .unwrap();
+        self.synchronize();
+        logged.assert_lookups_at(&widths, &preset_label(preset))
     }
 
     /// Encrypts the reference vector into the input, at the preset's input layout
@@ -411,17 +420,13 @@ where
     /// bootstrap evaluates with one EvalMod, where complex slots take two. Bootstraps it
     /// once to check the output and the path.
     pub fn with_real_slots(mut self) -> Self {
-        let complex = self.tensor_lookups;
+        let complex = self.complex_tensor_lookups;
         self.want_im.fill(0.0);
         self.encrypt_input(SlotsKind::Real);
-        self.bootstrap();
+        let real = self.bootstrap_checked();
         assert!(complex > 0, "the complex run relinearized nothing");
         // The step resolves its tensor key once on either route, before EvalMod's own lookups.
-        assert_eq!(
-            2 * (self.tensor_lookups - 1),
-            complex - 1,
-            "real slots did not take the one-EvalMod path"
-        );
+        assert_eq!(2 * (real - 1), complex - 1, "real slots did not take the one-EvalMod path");
         assert_eq!(self.output.k().as_usize(), self.preset.output_k());
         assert_eq!(self.output.meta().slots, SlotsKind::Real);
         self
@@ -444,7 +449,15 @@ where
     /// this returns. [`Self::synchronize`] waits for it.
     pub fn bootstrap_queued(&mut self) {
         self.output.set_k(self.preset.bootstrap_layout().k());
-        self.tensor_lookups = (self.bootstrap)(&self.module, &mut self.output, &self.input, &mut self.scratch.borrow()).unwrap();
+        self.module
+            .ckks_bootstrap(
+                &mut self.output,
+                &self.input,
+                &self.context,
+                &self.keys,
+                &mut self.scratch.borrow(),
+            )
+            .unwrap();
     }
 
     /// Returns once the evaluated backend has completed the work queued so far.
@@ -500,7 +513,16 @@ where
         let mut layout = self.preset.bootstrap_layout();
         layout.glwe_layout.k = k.into();
         let mut output = self.module.ckks_ciphertext_alloc_from_glwe_infos(&layout);
-        let err = (self.bootstrap)(&self.module, &mut output, &self.input, &mut self.scratch.borrow()).unwrap_err();
+        let err = self
+            .module
+            .ckks_bootstrap(
+                &mut output,
+                &self.input,
+                &self.context,
+                &self.keys,
+                &mut self.scratch.borrow(),
+            )
+            .unwrap_err();
         assert!(
             matches!(err.composition(), Some(CKKSCompositionError::AutomorphismKeyTooNarrow { .. })),
             "{}: expected a key refused at entry, got: {err}",
@@ -720,14 +742,14 @@ pub fn replicated_presets(fixture_base2k: usize) -> Vec<BootstrappingPreset> {
     capped.collect()
 }
 
-/// Runs every preset of [`replicated_presets`] on `BE`, with the keys generated, the batch encrypted and the output
+/// Runs [`replicated_presets`] and 256 values at logN14 and logN15 at the selected radix, with the keys generated, the batch encrypted and the output
 /// decrypted on the client `BC`, which a host backend plays for itself, and checks the precision of the data values
 /// against the one the preset advertises, with the preset's keys and with a full-width key back from the ephemeral
 /// secret; then every preset on 64 values of `U8_40`, whose guards widen the EvalMod scale. Full-size bootstraps are
-/// slow, so backends register this as an ignored test, on the NTT types whose radix takes the presets' 52 bits.
+/// slow, so NTT backends register this as an ignored test. Only the extra `U8_40` cases use `fixture_base2k`.
 pub fn test_ckks_bootstrap_replicated_presets_with_client<BE, BC>(fixture_base2k: usize)
 where
-    BE: Backend<ZnxWord = i64> + HostStaged + 'static,
+    BE: Backend<ZnxWord = i64> + HostStaged + MaxBase2k + 'static,
     BC: TestContextBackend,
     Module<BE>: CKKSDFTMatrixPreparedFactory<BE> + PresetRunModule<BE> + CKKSDFTOps<BE> + GLWECIKeyPreparedFactory<BE>,
     Module<BE>: CKKSEncodingOps<BE, f64, ConjugateInvariant> + GLWETensorKeyPreparedFactory<BE, ConjugateInvariant>,
@@ -737,7 +759,10 @@ where
     for<'a> <BC as Backend>::BufMut<'a>: HostDataMut,
 {
     let backend = std::any::type_name::<BE>().rsplit("::").next().unwrap();
-    for preset in replicated_presets(fixture_base2k) {
+    let layout = ShapingUnit::U32_45.layout(8).unwrap();
+    let large_batches = [n14_d20_k109_p22_s2c(layout).unwrap(), n15_d20_k389_p21_s2c(layout).unwrap()];
+    for nominal in replicated_presets(usize::MAX).into_iter().chain(large_batches) {
+        let preset = preset_for_backend::<BE>(&nominal).unwrap();
         BootstrappingPresetRun::<BE, BC>::setup(preset.clone()).check(backend);
         let mut full = preset.clone();
         let wide = full.keys_layout.tensor_key;
@@ -868,16 +893,16 @@ where
         "a compact cosine behind the split raise measured {precision} bits"
     );
     BootstrappingPresetRun::<BE>::setup(preset).check(backend);
-    // The radix model does not cover the maps of a replicated layout.
     let layout = ShapingUnit::U16_40.layout(3).unwrap();
     let replicated = insecure_n11_d20_k109_p23_s2c(layout).unwrap();
-    assert_eq!(replicated.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS), 0);
-    let err = replicated.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS).unwrap_err();
-    assert!(
-        err.to_string()
-            .ends_with(": a replicated preset has no backend radix model, take its radix with with_base2k"),
-        "{err}"
-    );
+    let shaped = n14_d20_k109_p22_s2c(ShapingUnit::U32_45.layout(6).unwrap()).unwrap();
+    let max = shaped.max_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS);
+    if BE::DftWord::crt_modulus().is_some() {
+        assert!(shaped.with_backend_base2k::<BE>(BOOTSTRAP_FAILURE_BITS).unwrap().base2k() <= max);
+    } else {
+        assert_eq!(max, 0);
+    }
+    assert_eq!(shaped.max_backend_base2k::<BE>(129), 0);
     BootstrappingPresetRun::<BE>::setup(replicated).check(backend);
 }
 

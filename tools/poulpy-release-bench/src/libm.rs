@@ -43,7 +43,7 @@ use poulpy_libm::{
 };
 use serde_json::{Value, json};
 
-use crate::runner::{CaseArgs, direct};
+use crate::runner::{CaseArgs, direct_samples};
 
 /// The cases of the release set.
 pub const CASES: [&str; 4] = ["rsqrt_r16", "rsqrt_r256", "softmax_b20", "inv_r256"];
@@ -627,7 +627,7 @@ where
         Case::Inverse { min } => inverse::<BE, BC>(min)?,
     };
     let setup_ns = start.elapsed().as_nanos() as u64;
-    let timings = direct(&mut point.call, &|| {}, args.warmup, args.iters)?.expect("direct timing is always available");
+    let timings = direct_samples(&mut point.call, &|| {}, args.warmup, args.iters);
 
     let (mut abs, mut rel) = (0.0f64, 0.0f64);
     for (have, want) in point.have.iter().zip(&point.want) {
