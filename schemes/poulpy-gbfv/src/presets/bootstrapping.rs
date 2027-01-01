@@ -483,6 +483,10 @@ impl GBFVBootstrappingPreset {
         products = products.max(tensor_switch).max(2 * tensor);
         let max = Module::<BE>::max_base2k_bounded::<Standard>(n, products)
             .context("GBFV arithmetic: no exact accumulation bound for this backend")?;
+        self.validate_radix(max)
+    }
+
+    fn validate_radix(&self, max: usize) -> Result<()> {
         ensure!(
             self.base2k <= max,
             "GBFV arithmetic: {} exceeds backend radix {max}",
@@ -514,8 +518,14 @@ mod tests {
     use super::*;
     use crate::bootstrapping::LutSymmetry;
 
-    /// Each set keeps 128 bits of security at its key shapes, and its schedules stay within the
-    /// precision of its ciphertexts, above the bits the mod raise reads.
+    #[test]
+    fn arithmetic_rejects_a_radix_above_the_backend_limit() {
+        let preset = GBFVBootstrappingPreset::N14_BASE2K_47;
+        preset.validate_radix(47).unwrap();
+        let err = preset.validate_radix(46).unwrap_err();
+        assert_eq!(err.to_string(), "GBFV arithmetic: n14_base2k_47 exceeds backend radix 46");
+    }
+
     #[test]
     fn lifted_radius_tracks_fractional_spacing() {
         for preset in [GBFVBootstrappingPreset::N14_BASE2K_17, GBFVBootstrappingPreset::N14_BASE2K_47] {
@@ -533,6 +543,8 @@ mod tests {
         }
     }
 
+    /// Each set keeps 128 bits of security at its key shapes, and its schedules stay within the
+    /// precision of its ciphertexts, above the bits the mod raise reads.
     #[test]
     fn presets_are_secure_and_scheduled_within_their_precision() {
         for preset in [

@@ -76,6 +76,7 @@
 
 ### `poulpy-ckks`
 
+- **Behaviour:** `BootstrappingPresetRun` checks key lookups during setup and uses the prepared keys directly for repeated bootstraps.
 - **Breaking, behaviour:** `BootstrappingPreset::max_backend_base2k` and `with_backend_base2k` require an exact CRT bound for both full and replicated layouts. On FFT64 the former returns zero and the latter returns an error. Use `with_base2k` for an explicit radix. Replicated layouts also check the sparse carry, constant quantization and guard growth through the folded cosine.
 - **Breaking:** `test_ckks_bootstrap_replicated_presets_with_client` requires `MaxBase2k` on the evaluating backend. It checks `U32_45` at the selected radix, including 256 values at logN14 and logN15.
 
@@ -278,7 +279,7 @@
 ### `poulpy-release-bench`
 
 - Release bootstrapping requires an exact CRT bound. Release records and Markdown tables include scheduled GBFV ring and field bootstraps and shaped CKKS bootstraps at degrees 16384 and 32768 on batches of 16, 64 and 256 values.
-- **Behaviour:** CKKS bootstrap setup includes decryption and refuses to time an output below the advertised precision.
+- **Behaviour:** CKKS bootstrap setup includes decryption and refuses to time an output below the advertised precision. CKKS and GBFV verify one synchronized GPU replay before warm-up and include recording and verification in setup time.
 
 ### `poulpy-bench`
 

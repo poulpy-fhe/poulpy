@@ -30,7 +30,7 @@ Pass a preset name to `--presets` for all three batch sizes or append `_b16`, `_
 The runner selects a radix for each layout and backend. The record gives the batch size, period and maps under `preset.shaping`, along with the selected and nominal radices under `preset`.
 `--presets` filters CKKS cases and `--pow2 on` selects only the full layouts.
 
-`BootstrappingPresetRun` checks the output width during setup. The runner decrypts the output and checks the minimum precision of both components against the advertised precision before timing.
+`BootstrappingPresetRun` checks the output width and key lookups during setup. Timed calls use the prepared keys directly. The runner decrypts the output and checks the minimum precision of both components against the advertised precision before timing.
 
 ### GBFV bootstrapping
 
@@ -48,6 +48,7 @@ The default is 3 warm-ups and 20 timed calls. Each sample covers one bootstrap f
 `table` accepts a single host record or a merged release and prints Markdown tables with setup time, median latency and output quality. Failed and unavailable cases retain their status.
 
 The GPU backends are also measured with the bootstrap recorded once as a graph and replayed (`mode: "replay"`), each iteration being one replay followed by a device synchronization.
+Replay setup also includes graph recording and one synchronized, verified replay before warm-up.
 On a runtime that records no graph, that row has `status: "unavailable"` and the direct measurement stands.
 A graph dropped during the iterations fails the row rather than mixing replayed and direct timings.
 A last CKKS output below the advertised precision is flagged in the record and table.

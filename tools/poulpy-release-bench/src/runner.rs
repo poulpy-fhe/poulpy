@@ -74,7 +74,7 @@ pub struct Timings {
 /// Times the bootstraps of a run. `queue` issues one bootstrap and `sync`
 /// returns once the backend has completed it: a timed iteration covers both.
 /// `None` when the mode is not available on the backend.
-pub type Measure = fn(queue: &mut dyn FnMut(), sync: &dyn Fn(), warmup: usize, iters: usize) -> Result<Option<Timings>>;
+pub type Measure = fn(&RunArgs, &mut dyn FnMut(), &dyn Fn(), &mut dyn FnMut() -> Result<()>) -> Result<Option<Timings>>;
 
 fn timed(queue: &mut dyn FnMut(), sync: &dyn Fn()) -> u64 {
     let start = Instant::now();
@@ -83,15 +83,23 @@ fn timed(queue: &mut dyn FnMut(), sync: &dyn Fn()) -> u64 {
     start.elapsed().as_nanos() as u64
 }
 
-/// Every iteration calls the operation: the bootstrap, or the call of a libm or
-/// blas case.
-pub fn direct(queue: &mut dyn FnMut(), sync: &dyn Fn(), warmup: usize, iters: usize) -> Result<Option<Timings>> {
-    sync();
-    Ok(Some(Timings {
+pub fn direct_samples(queue: &mut dyn FnMut(), sync: &dyn Fn(), warmup: usize, iters: usize) -> Timings {
+    Timings {
         warmup_ns: (0..warmup).map(|_| timed(queue, sync)).collect(),
         samples_ns: (0..iters).map(|_| timed(queue, sync)).collect(),
         extra: None,
-    }))
+    }
+}
+
+pub fn direct(
+    args: &RunArgs,
+    queue: &mut dyn FnMut(),
+    sync: &dyn Fn(),
+    verify: &mut dyn FnMut() -> Result<()>,
+) -> Result<Option<Timings>> {
+    sync();
+    verify()?;
+    Ok(Some(direct_samples(queue, sync, args.warmup, args.iters)))
 }
 
 /// The bootstrap is recorded once as a graph and every iteration replays the
@@ -100,29 +108,53 @@ pub fn direct(queue: &mut dyn FnMut(), sync: &dyn Fn(), warmup: usize, iters: us
 /// backend then stands. Fails if the graph is dropped during the iterations,
 /// since `Replay` then calls the bootstrap directly.
 #[cfg(any(feature = "cuda", feature = "hip", feature = "metal", feature = "vulkan"))]
-pub fn replay<RT: GpuRuntime>(queue: &mut dyn FnMut(), sync: &dyn Fn(), warmup: usize, iters: usize) -> Result<Option<Timings>> {
+pub fn replay<RT: GpuRuntime>(
+    args: &RunArgs,
+    queue: &mut dyn FnMut(),
+    sync: &dyn Fn(),
+    verify: &mut dyn FnMut() -> Result<()>,
+) -> Result<Option<Timings>> {
     sync();
-    let mut replay = Replay::<RT>::record(queue);
+    verify()?;
+    let mut graph = Replay::<RT>::record(queue);
     sync();
-    if !replay.is_graph() {
+    if !graph.is_graph() {
         return Ok(None);
     }
-    let mut times = (0..warmup + iters)
+    let mut times = replay_samples(args, &mut graph, Replay::replay, Replay::is_graph, sync, verify)?;
+    times.extra = Some(json!({
+        "launches": graph.launches(),
+        "retained_bytes": graph.retained_bytes(),
+    }));
+    Ok(Some(times))
+}
+
+#[cfg(any(test, feature = "cuda", feature = "hip", feature = "metal", feature = "vulkan"))]
+fn replay_samples<G>(
+    args: &RunArgs,
+    graph: &mut G,
+    replay: fn(&mut G),
+    is_graph: fn(&G) -> bool,
+    sync: &dyn Fn(),
+    verify: &mut dyn FnMut() -> Result<()>,
+) -> Result<Timings> {
+    replay(graph);
+    sync();
+    anyhow::ensure!(is_graph(graph), "the graph was dropped during verification");
+    verify()?;
+    let mut times = (0..args.warmup + args.iters)
         .map(|i| {
-            let ns = timed(&mut || replay.replay(), sync);
-            anyhow::ensure!(replay.is_graph(), "the graph was dropped at replay {i}");
+            let ns = timed(&mut || replay(graph), sync);
+            anyhow::ensure!(is_graph(graph), "the graph was dropped at replay {i}");
             Ok(ns)
         })
         .collect::<Result<Vec<_>>>()?;
-    let samples_ns = times.split_off(warmup);
-    Ok(Some(Timings {
+    let samples_ns = times.split_off(args.warmup);
+    Ok(Timings {
         warmup_ns: times,
         samples_ns,
-        extra: Some(json!({
-            "launches": replay.launches(),
-            "retained_bytes": replay.retained_bytes(),
-        })),
-    }))
+        extra: None,
+    })
 }
 
 type ShapedBuilder = fn(ReplicatedLayout) -> Result<BootstrappingPreset>;
@@ -332,17 +364,17 @@ impl RunArgs {
         mut check: impl FnMut(&mut T) -> (bool, Value),
     ) -> Result<Value> {
         let start = Instant::now();
-        let mut run = setup();
-        sync(&run);
-        let (valid, precision) = check(&mut run);
-        anyhow::ensure!(valid, "bootstrap below advertised precision: {precision}");
-        result["setup_ns"] = json!(start.elapsed().as_nanos() as u64);
-        let run = RefCell::new(run);
+        let run = RefCell::new(setup());
         let timings = measure(
+            self,
             &mut || queue(&mut run.borrow_mut()),
             &|| sync(&run.borrow()),
-            self.warmup,
-            self.iters,
+            &mut || {
+                let (valid, precision) = check(&mut run.borrow_mut());
+                anyhow::ensure!(valid, "bootstrap below advertised precision: {precision}");
+                result["setup_ns"] = json!(start.elapsed().as_nanos() as u64);
+                Ok(())
+            },
         )?;
         if let Some(timings) = timings {
             result["warmup_ns"] = json!(timings.warmup_ns);
@@ -375,9 +407,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn verifies_before_timing_and_after_the_last_sample() {
-        let args = RunArgs {
+    fn args() -> RunArgs {
+        RunArgs {
             preset: String::new(),
             gbfv: false,
             pow2: false,
@@ -385,7 +416,56 @@ mod tests {
             warmup: 1,
             iters: 2,
             device: None,
-        };
+        }
+    }
+
+    #[test]
+    fn refuses_a_dropped_graph_before_warmup() {
+        let mut recorded = true;
+        let err = replay_samples(
+            &args(),
+            &mut recorded,
+            |active| *active = false,
+            |active| *active,
+            &|| {},
+            &mut || panic!("verified a fallback call"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(err.to_string(), "the graph was dropped during verification");
+    }
+
+    #[test]
+    fn refuses_an_invalid_replay_before_warmup() {
+        let args = RunArgs { replay: true, ..args() };
+        let mut checks = Vec::new();
+        let err = args
+            .measure(
+                |args, mut queue, sync, verify| {
+                    sync();
+                    verify()?;
+                    replay_samples(args, &mut queue, |run| run(), |_| true, sync, verify).map(Some)
+                },
+                json!({}),
+                || 0,
+                |n| {
+                    assert_eq!(*n, 0, "started warmup after an invalid replay");
+                    *n += 1;
+                },
+                |_| {},
+                |n| {
+                    checks.push(*n);
+                    (*n == 0, json!(*n))
+                },
+            )
+            .unwrap_err();
+        assert_eq!(checks, [0, 1]);
+        assert_eq!(err.to_string(), "bootstrap below advertised precision: 1");
+    }
+
+    #[test]
+    fn verifies_before_timing_and_after_the_last_sample() {
+        let args = args();
         let mut checks = Vec::new();
         let result = args
             .measure(

@@ -543,7 +543,7 @@ def cmd_run(opts):
             "iterations": opts.iters,
             "rayon_threads": threads,
             "timed_region": "one bootstrap, libm function or blas operation call, followed by a device synchronization",
-            "excluded": "setup, reported as setup_ns: context compilation, plans, key generation and preparation, encryption and one checking call, including decryption. Both bootstrap suites also decrypt the last output after the timed iterations, outside setup_ns",
+            "excluded": "setup, reported as setup_ns: context compilation, plans, key generation and preparation, encryption and one checking call, including decryption. Replay setup also includes graph recording and one verified replay. Both bootstrap suites also decrypt the last output after the timed iterations, outside setup_ns",
             "statistics": "latency is the median of the timed iterations, spread is the median absolute deviation over the median",
             "process": "one process per measurement, run sequentially",
             "load_average_start": os.getloadavg(),
@@ -642,7 +642,7 @@ def cmd_table(opts):
             if r["suite"] == "gbfv":
                 info = r["gbfv"]
                 scheme, name = "GBFV", info.get("preset", info["case"])
-                variant = info.get("variant", "—")
+                variant = info.get("variant", "-")
                 if info.get("scheduled"):
                     variant += ", scheduled"
             else:
@@ -651,8 +651,8 @@ def cmd_table(opts):
                 variant = "pow2" if preset["pow2_keys"] else "default"
                 if shape := preset.get("shaping"):
                     variant = f"{shape['maps']}, {shape['values']} values, {shape['unit']}"
-            setup = f"{r['setup_ns'] / 1e9:.3f}" if "setup_ns" in r else "—"
-            median, output = "—", r["status"]
+            setup = f"{r['setup_ns'] / 1e9:.3f}" if "setup_ns" in r else "-"
+            median, output = "-", r["status"]
             if r["status"] == "ok":
                 median = f"{r['timing']['median_ns'] / 1e6:.3f}"
                 precision = r["precision"]
