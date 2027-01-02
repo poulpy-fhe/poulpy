@@ -18,8 +18,8 @@ use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
     znx::{
-        Columns, Map, Store, Term, check_normalize, ci_embed, ci_trace, gadget_decompose, gaps, lift_limbs, lincomb,
-        lincomb_decimating, normalize_columns, normalize_columns_as, permute,
+        Map, Store, Term, check_normalize, ci_embed, ci_trace, gadget_decompose, gaps, lift_limbs, lincomb, lincomb_decimating,
+        normalize_columns, normalize_columns_as, permute,
     },
 };
 
@@ -37,16 +37,6 @@ pub(crate) fn copy_columns<RT: GpuRuntime, R: Ring>(
         return;
     };
     lincomb::<RT>(&res, a.first.size, Term::plus(&a), Term::zero(&a));
-}
-
-/// `a *= 2^k` at precision `a_k`, in place on every column and without a temporary: whole digits are moved up first,
-/// and a shift within a digit normalizes each limb after reading it.
-pub(crate) fn shift_up<RT: GpuRuntime>(a: &Columns, base2k: usize, a_k: usize, k: usize) {
-    let (steps, bits) = (k / base2k, k % base2k);
-    lift_limbs::<RT>(a, steps);
-    if steps < a.first.size {
-        normalize_columns::<RT>(a, base2k, a_k, bits as i64, a, base2k);
-    }
 }
 
 /// Normalizes `a`, scaled as `shift` says, a precision and an offset, and adds its digits to `res`, or subtracts them, as
@@ -156,34 +146,19 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxImpl<R> for NTT4x30Gpu<RT> {
         if cols == 0 {
             return;
         }
-        assert!(a_offset <= 0, "vec_znx_normalize_assign: a_offset must be <= 0");
-        assert!(
-            a_offset == 0 || a.size().checked_mul(base2k) == Some(k),
-            "vec_znx_normalize_assign: a shifting offset needs the full destination precision"
-        );
         check_normalize(a.n(), a.size(), base2k, k, a.n(), base2k, false);
         let Some(a) = column_range(a, a_col, cols) else { return };
-        normalize_columns::<RT>(&a, base2k, k, a_offset, &a, base2k);
-    }
-
-    // In place, without the temporary of the default body.
-    fn vec_znx_lsh_assign(
-        _module: &Module<Self>,
-        cols: usize,
-        base2k: usize,
-        k: usize,
-        a: &mut VecZnxBackendMut<'_, Self, R>,
-        a_col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        check_columns(cols, &[(a_col, 1, a.cols())]);
-        if cols == 0 {
-            return;
+        // The kernel would write a limb before reading it: whole limbs are moved first.
+        let (mut offset, radix) = (a_offset, base2k as i64);
+        if offset >= radix {
+            let steps = usize::try_from(offset / radix).unwrap_or(usize::MAX);
+            lift_limbs::<RT>(&a, steps);
+            if steps >= a.first.size {
+                return;
+            }
+            offset %= radix;
         }
-        let (a_k, _) = lsh_normalization(base2k, k, a.size(), a.size());
-        check_normalize(a.n(), a.size(), base2k, a_k, a.n(), base2k, false);
-        let Some(a) = column_range(a, a_col, cols) else { return };
-        shift_up::<RT>(&a, base2k, a_k, k);
+        normalize_columns::<RT>(&a, base2k, k, offset, &a, base2k);
     }
 
     fn vec_znx_lsh_add(

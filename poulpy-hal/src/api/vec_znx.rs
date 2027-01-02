@@ -132,7 +132,7 @@ pub trait VecZnxGadgetDecompose<B: Backend, Rg: Ring = Standard> {
 /// class      variant
 /// mutation   in-place
 /// definition a[a_col] = canon([[old(a)[a_col]]]_base2k * 2^a_offset, base2k, k, a.size()); the other columns of a are untouched
-/// domain     a: a VecZnx or a window of one, read at base2k; base2k in 1..=62; every input digit in [-2^62, 2^62]; k <= a.size() * base2k; a_offset <= 0; a_offset != 0 requires k == a.size() * base2k
+/// domain     a: a VecZnx or a window of one, read at base2k; base2k in 1..=62; every input digit in [-2^62, 2^62]; k <= a.size() * base2k
 /// requires   scratch >= vec_znx_normalize_tmp_bytes()
 /// ensures    a[a_col] is canonical at radix base2k and precision k and congruent modulo 1 to rnd([[old(a)[a_col]]]_base2k * 2^a_offset, k)
 /// fallback   none; required
@@ -569,7 +569,7 @@ pub trait VecZnxRshSub<B: Backend, Rg: Ring = Standard> {
 /// domain     a: a VecZnx or a window of one, read at base2k; base2k in 1..=62; every input digit in [-2^62, 2^62]
 /// requires   scratch >= vec_znx_lsh_tmp_bytes(a.size())
 /// ensures    a[a_col] is canonical at radix base2k and precision a.size() * base2k and congruent modulo 1 to rnd([[old(a)[a_col]]]_base2k * 2^k, a.size() * base2k); the other columns are untouched
-/// fallback   default body: shift into an a.size()-limb temporary, then copy back
+/// fallback   default body: in-place normalization with offset = +k
 /// override   allowed, with vec_znx_lsh_tmp_bytes
 /// test       test_vec_znx_lsh_assign, test_vec_znx_lsh_assign_derived
 /// ```
@@ -912,7 +912,7 @@ pub trait VecZnxCopy<B: Backend, Rg: Ring = Standard> {
     /// ensures    an empty res changes nothing
     /// fallback   default body: vec_znx_copy on each vector in increasing order
     /// override   allowed, bit-exact
-    /// test       test_vec_znx_columns
+    /// test       test_column_pairs_and_sums_derived
     /// ```
     fn vec_znx_copy_columns_to(&self, res: &mut [VecZnxBackendMut<'_, B, Rg>], a: &VecZnxBackendRef<'_, B, Rg>, a_col: usize);
 }

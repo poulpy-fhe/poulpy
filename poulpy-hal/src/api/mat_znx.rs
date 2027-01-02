@@ -100,7 +100,7 @@ pub trait MatZnxNormalize<B: Backend, Rg: Ring = Standard> {
 /// class      derived
 /// mutation   in-place
 /// definition a[i,c][a_col] = canon([[old(a)[i,c][a_col]]]_base2k * 2^a_offset, base2k, k, a.size()) for every row i and input column c; the other output columns of a are untouched
-/// domain     a: a MatZnx read at base2k; base2k in 1..=62; every input digit in [-2^62, 2^62]; k <= a.size() * base2k; a_offset <= 0; a_offset != 0 requires k == a.size() * base2k
+/// domain     a: a MatZnx read at base2k; base2k in 1..=62; every input digit in [-2^62, 2^62]; k <= a.size() * base2k
 /// requires   scratch >= mat_znx_normalize_tmp_bytes()
 /// ensures    a[i,c][a_col] is canonical at radix base2k and precision k and congruent modulo 1 to rnd([[old(a)[i,c][a_col]]]_base2k * 2^a_offset, k) for every entry
 /// fallback   default body: vec_znx_normalize_assign on every (row, input column) entry

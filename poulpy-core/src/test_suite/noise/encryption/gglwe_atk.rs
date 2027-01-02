@@ -92,16 +92,14 @@ pub fn test_gglwe_automorphism_key_encrypt_sk<
                 let sk_backend_as_vec = crate::test_suite::noise::scalar_znx_as_vec_znx_backend_ref::<BE, Rg>(&sk_backend);
                 let mut sk_out_backend_as_vec =
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_out_backend);
-                for i in 0..atk.rank().into() {
-                    module.vec_znx_automorphism(
-                        1,
-                        module.galois_element_inv::<Rg>(p),
-                        &mut sk_out_backend_as_vec,
-                        i,
-                        &sk_backend_as_vec,
-                        i,
-                    );
-                }
+                module.vec_znx_automorphism(
+                    atk.rank().into(),
+                    module.galois_element_inv::<Rg>(p),
+                    &mut sk_out_backend_as_vec,
+                    0,
+                    &sk_backend_as_vec,
+                    0,
+                );
             }
             BE::copy_to_host(&sk_out_backend.data, sk_out.data_mut().data.as_mut());
             let mut sk_out_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(sk_out.rank());
@@ -196,16 +194,14 @@ pub fn test_gglwe_automorphism_key_compressed_encrypt_sk<BE: crate::test_suite::
                 let sk_backend_as_vec = crate::test_suite::noise::scalar_znx_as_vec_znx_backend_ref::<BE, Rg>(&sk_backend);
                 let mut sk_out_backend_as_vec =
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_out_backend);
-                for i in 0..atk_compressed.rank().into() {
-                    module.vec_znx_automorphism(
-                        1,
-                        module.galois_element_inv::<Rg>(p),
-                        &mut sk_out_backend_as_vec,
-                        i,
-                        &sk_backend_as_vec,
-                        i,
-                    );
-                }
+                module.vec_znx_automorphism(
+                    atk_compressed.rank().into(),
+                    module.galois_element_inv::<Rg>(p),
+                    &mut sk_out_backend_as_vec,
+                    0,
+                    &sk_backend_as_vec,
+                    0,
+                );
             }
             BE::copy_to_host(&sk_out_backend.data, sk_out.data_mut().data.as_mut());
             let mut sk_out_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(sk_out.rank());

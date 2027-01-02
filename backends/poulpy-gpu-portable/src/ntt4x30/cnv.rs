@@ -19,7 +19,7 @@
 //! - one product of a column of `a` by a column of `b`, overwriting or
 //!   accumulating;
 //! - the pairwise product `(a_i + a_j) * (b_i + b_j)`, the sums being formed
-//!   in registers, of one pair of columns or of every pair of a range;
+//!   in registers;
 //! - the three products of a rank-1 tensor in one walk: `d0 = a_0 b_0` and
 //!   `d2 = a_1 b_1` into two columns, and
 //!   `(a_0 + a_1)(b_0 + b_1) - d0 - d2` into a third.
@@ -49,20 +49,6 @@ fn galois_slot(slot: u32, log_b: u32, mul: u32, shift: u32) -> u32 {
     let point = slot.reverse_bits() >> up;
     let exponent = (mul * ((point << shift) + 1u32)) & ((1u32 << (log_b + shift)) - 1u32);
     (exponent >> shift).reverse_bits() >> up
-}
-
-/// The pair `(i, j)`, `i < j`, of rank `c` among the pairs of `cols` columns in row order.
-#[cube]
-pub(super) fn pair_of(c: u32, cols: u32) -> (u32, u32) {
-    let mut i = 0u32;
-    let mut row = cols - 1u32;
-    let mut left = c;
-    while left >= row {
-        left -= row;
-        row -= 1u32;
-        i += 1u32;
-    }
-    (i, i + 1u32 + left)
 }
 
 /// `res = a * b`.
@@ -99,8 +85,7 @@ fn convolution_kernel<W: Word>(
     // The automorphism `b` is read through.
     b_mul: u32,
     b_shift: u32,
-    // Columns of `b` between those of two columns of the product. In the pairwise form, the columns whose pairs
-    // the product goes through, `a2` and `b2` being the ones after `a` and `b`.
+    // Columns of `b` between those of two columns of the product.
     b_step: u32,
     offset: u32,
     #[comptime] c: Consts,
@@ -119,18 +104,7 @@ fn convolution_kernel<W: Word>(
         let plane = word >> log_n;
         let slot = word - (plane << log_n);
         let log_b = log_n - b_gap;
-        let mut a_word = at;
-        let mut a2_word = at;
-        let mut b_word = ((4u32 * col * b_step + plane) << log_b) + galois_slot(slot >> b_gap, log_b, b_mul, b_shift);
-        let mut b2_word = b_word;
-        if comptime!(form == PAIRWISE) {
-            let (i, j) = pair_of(col, b_step);
-            a_word = word + (i << (log_n + 2u32));
-            a2_word = word + ((j - 1u32) << (log_n + 2u32));
-            let b_at = (plane << log_b) + (slot >> b_gap);
-            b_word = b_at + (i << (log_b + 2u32));
-            b2_word = b_at + ((j - 1u32) << (log_b + 2u32));
-        }
+        let b_word = ((4u32 * col * b_step + plane) << log_b) + galois_slot(slot >> b_gap, log_b, b_mul, b_shift);
         let q = sel4(plane, c.q);
         let r = sel4(plane, c.r);
         let mu = sel4(plane, c.mu60);
@@ -140,19 +114,19 @@ fn convolution_kernel<W: Word>(
         let mut x = Array::<u32>::new(a_cap);
         let mut y = Array::<u32>::new(b_cap);
         for t in 0..a_len {
-            let limb = (a_first + t) * a_stride;
-            let mut value = a[(a_base + limb + a_word) as usize];
+            let index = (a_first + t) * a_stride + at;
+            let mut value = a[(a_base + index) as usize];
             if comptime!(form == PAIRWISE) {
-                let sum = value + a[(a2_base + limb + a2_word) as usize];
+                let sum = value + a[(a2_base + index) as usize];
                 value = min(sum, sum - q);
             }
             x[t as usize] = value;
         }
         for t in 0..b_len {
-            let limb = (b_first + t) * b_stride;
-            let mut value = b[(b_base + limb + b_word) as usize];
+            let index = (b_first + t) * b_stride + b_word;
+            let mut value = b[(b_base + index) as usize];
             if comptime!(form == PAIRWISE) {
-                let sum = value + b[(b2_base + limb + b2_word) as usize];
+                let sum = value + b[(b2_base + index) as usize];
                 value = min(sum, sum - q);
             }
             y[t as usize] = value;
@@ -1281,8 +1255,7 @@ struct Operands<'a> {
     a2: &'a DftColumn,
     b: &'a DftColumn,
     b2: &'a DftColumn,
-    /// Columns of the right operand between those of two columns of the product, or in the pairwise form the columns
-    /// whose pairs the product goes through.
+    /// Columns of the right operand between those of two columns of the product.
     b_step: usize,
     b_plan: Substitution,
 }
@@ -1323,10 +1296,7 @@ fn launch<RT: GpuRuntime>(
         b_step,
         b_plan,
     } = operands;
-    assert!(
-        form == PAIRWISE || a.cols == res.cols,
-        "convolution between different column counts"
-    );
+    assert!(a.cols == res.cols, "convolution between different column counts");
     if limbs == 0 || res.cols == 0 {
         return;
     }
@@ -1412,13 +1382,8 @@ pub(crate) fn convolution<RT: GpuRuntime>(
 
 /// `res[j] = sum_{u + v = j + offset} (a[u] + a2[u]) * (b[v] + b2[v])` for
 /// every limb of `res`. `a2` and `b2` are columns of the vectors of `a` and `b`.
-///
-/// For `cols` columns, `res` holds their pairs in row order: `a` and `b` are then the first ones, and `a2` and `b2`
-/// the ones after them.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn convolution_pairwise<RT: GpuRuntime>(
     res: &DftColumn,
-    cols: usize,
     a: &DftColumn,
     a2: &DftColumn,
     b: &DftColumn,
@@ -1426,7 +1391,6 @@ pub(crate) fn convolution_pairwise<RT: GpuRuntime>(
     offset: usize,
     step: usize,
 ) {
-    assert!(res.cols == cols * (cols - 1) / 2, "one product column per pair of columns");
     let b_plan = Substitution::new(b.n, 1, false);
     launch::<RT>(
         PAIRWISE,
@@ -1439,7 +1403,7 @@ pub(crate) fn convolution_pairwise<RT: GpuRuntime>(
             a2,
             b,
             b2,
-            b_step: cols,
+            b_step: 0,
             b_plan,
         },
         step,

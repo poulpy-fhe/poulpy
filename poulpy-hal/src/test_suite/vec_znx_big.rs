@@ -20,7 +20,8 @@ use crate::{
     },
     layouts::{
         Backend, DataView, DigestU64, HostDataRef, Module, Ring, RoundingCarry, RoundingWitness, ScalarZnx, ScalarZnxOwned,
-        VecZnx, VecZnxBackendMut, VecZnxOwned, VecZnxShape, VecZnxToBackendMut, ZnxView, ZnxViewMut, rounding_remainder_size,
+        VecZnx, VecZnxBackendMut, VecZnxBig, VecZnxOwned, VecZnxShape, VecZnxToBackendMut, ZnxView, ZnxViewMut,
+        rounding_remainder_size,
     },
     oep::{HalVecZnxBigImpl, vec_znx_big_normalize_carry_tmp_bytes_derived},
     source::Source,
@@ -57,9 +58,7 @@ where
     Module<BE>: VecZnxBigAlloc<BE> + VecZnxBigFromSmall<BE, Rg>,
 {
     let mut res = module.vec_znx_big_alloc(a.n(), a.cols(), a.size());
-    for j in 0..a.cols() {
-        module.vec_znx_big_from_small(1, &mut res.to_backend_mut(), j, &vec_znx_backend_ref::<BE, Rg>(a), j);
-    }
+    module.vec_znx_big_from_small(a.cols(), &mut res.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(a), 0);
     res
 }
 
@@ -115,21 +114,19 @@ where
     let (a_base2k, res_base2k) = base2k;
     let shape = backend.shape();
     let mut res_backend = module.vec_znx_alloc(shape.n(), shape.cols(), res_size);
-    for j in 0..shape.cols() {
-        module.vec_znx_big_normalize(
-            1,
-            &mut <VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res_backend),
-            res_base2k,
-            res_k,
-            res_offset,
-            j,
-            &backend.to_backend_ref(),
-            a_base2k,
-            j,
-            &mut [],
-            &mut scratch.arena(),
-        );
-    }
+    module.vec_znx_big_normalize(
+        shape.cols(),
+        &mut <VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res_backend),
+        res_base2k,
+        res_k,
+        res_offset,
+        0,
+        &backend.to_backend_ref(),
+        a_base2k,
+        0,
+        &mut [],
+        &mut scratch.arena(),
+    );
     download_vec_znx::<BE, Rg>(&res_backend)
 }
 
@@ -201,26 +198,24 @@ pub fn test_vec_znx_big_add<BR: crate::test_suite::TestBackend<Rg>, BT: crate::t
                 let mut res_big_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
                 // Reference
-                for i in 0..cols {
-                    module_ref.vec_znx_big_add(
-                        1,
-                        &mut res_big_ref.to_backend_mut(),
-                        i,
-                        &a_ref.to_backend_ref(),
-                        i,
-                        &b_ref.to_backend_ref(),
-                        i,
-                    );
-                    module_test.vec_znx_big_add(
-                        1,
-                        &mut res_big_test.to_backend_mut(),
-                        i,
-                        &a_test.to_backend_ref(),
-                        i,
-                        &b_test.to_backend_ref(),
-                        i,
-                    );
-                }
+                module_ref.vec_znx_big_add(
+                    cols,
+                    &mut res_big_ref.to_backend_mut(),
+                    0,
+                    &a_ref.to_backend_ref(),
+                    0,
+                    &b_ref.to_backend_ref(),
+                    0,
+                );
+                module_test.vec_znx_big_add(
+                    cols,
+                    &mut res_big_test.to_backend_mut(),
+                    0,
+                    &a_test.to_backend_ref(),
+                    0,
+                    &b_test.to_backend_ref(),
+                    0,
+                );
 
                 let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
                 let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -270,10 +265,8 @@ pub fn test_vec_znx_big_add_assign<BR: crate::test_suite::TestBackend<Rg>, BT: c
             let mut res_big_ref = big_from_small(module_ref, &res);
             let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-            for i in 0..cols {
-                module_ref.vec_znx_big_add_assign(1, &mut res_big_ref.to_backend_mut(), i, &a_ref.to_backend_ref(), i);
-                module_test.vec_znx_big_add_assign(1, &mut res_big_test.to_backend_mut(), i, &a_test.to_backend_ref(), i);
-            }
+            module_ref.vec_znx_big_add_assign(cols, &mut res_big_ref.to_backend_mut(), 0, &a_ref.to_backend_ref(), 0);
+            module_test.vec_znx_big_add_assign(cols, &mut res_big_test.to_backend_mut(), 0, &a_test.to_backend_ref(), 0);
 
             let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
             let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -327,26 +320,24 @@ pub fn test_vec_znx_big_add_small<BR: crate::test_suite::TestBackend<Rg>, BT: cr
                 let mut res_big_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
                 // Reference
-                for i in 0..cols {
-                    module_ref.vec_znx_big_add_small(
-                        1,
-                        &mut res_big_ref.to_backend_mut(),
-                        i,
-                        &a_ref.to_backend_ref(),
-                        i,
-                        &vec_znx_backend_ref::<BR, Rg>(&b_ref),
-                        i,
-                    );
-                    module_test.vec_znx_big_add_small(
-                        1,
-                        &mut res_big_test.to_backend_mut(),
-                        i,
-                        &a_test.to_backend_ref(),
-                        i,
-                        &vec_znx_backend_ref::<BT, Rg>(&b_test),
-                        i,
-                    );
-                }
+                module_ref.vec_znx_big_add_small(
+                    cols,
+                    &mut res_big_ref.to_backend_mut(),
+                    0,
+                    &a_ref.to_backend_ref(),
+                    0,
+                    &vec_znx_backend_ref::<BR, Rg>(&b_ref),
+                    0,
+                );
+                module_test.vec_znx_big_add_small(
+                    cols,
+                    &mut res_big_test.to_backend_mut(),
+                    0,
+                    &a_test.to_backend_ref(),
+                    0,
+                    &vec_znx_backend_ref::<BT, Rg>(&b_test),
+                    0,
+                );
 
                 assert_eq!(b.digest_u64(), b_digest);
                 let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
@@ -402,22 +393,20 @@ pub fn test_vec_znx_big_add_small_assign<
             let mut res_big_ref = big_from_small(module_ref, &res);
             let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-            for i in 0..cols {
-                module_ref.vec_znx_big_add_small_assign(
-                    1,
-                    &mut res_big_ref.to_backend_mut(),
-                    i,
-                    &vec_znx_backend_ref::<BR, Rg>(&a_ref),
-                    i,
-                );
-                module_test.vec_znx_big_add_small_assign(
-                    1,
-                    &mut res_big_test.to_backend_mut(),
-                    i,
-                    &vec_znx_backend_ref::<BT, Rg>(&a_test),
-                    i,
-                );
-            }
+            module_ref.vec_znx_big_add_small_assign(
+                cols,
+                &mut res_big_ref.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BR, Rg>(&a_ref),
+                0,
+            );
+            module_test.vec_znx_big_add_small_assign(
+                cols,
+                &mut res_big_test.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BT, Rg>(&a_test),
+                0,
+            );
 
             assert_eq!(a.digest_u64(), a_digest);
 
@@ -467,17 +456,8 @@ pub fn test_vec_znx_big_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT:
                 let mut res_big_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
                 // Reference
-                for i in 0..cols {
-                    module_ref.vec_znx_big_automorphism(1, p, &mut res_big_ref.to_backend_mut(), i, &a_ref.to_backend_ref(), i);
-                    module_test.vec_znx_big_automorphism(
-                        1,
-                        p,
-                        &mut res_big_test.to_backend_mut(),
-                        i,
-                        &a_test.to_backend_ref(),
-                        i,
-                    );
-                }
+                module_ref.vec_znx_big_automorphism(cols, p, &mut res_big_ref.to_backend_mut(), 0, &a_ref.to_backend_ref(), 0);
+                module_test.vec_znx_big_automorphism(cols, p, &mut res_big_test.to_backend_mut(), 0, &a_test.to_backend_ref(), 0);
 
                 let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
                 let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -529,22 +509,20 @@ pub fn test_vec_znx_big_automorphism_assign<
             let mut res_big_ref = big_from_small(module_ref, &res);
             let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-            for i in 0..cols {
-                module_ref.vec_znx_big_automorphism_assign(
-                    1,
-                    p,
-                    &mut res_big_ref.to_backend_mut(),
-                    i,
-                    &mut scratch_ref_automorphism.arena(),
-                );
-                module_test.vec_znx_big_automorphism_assign(
-                    1,
-                    p,
-                    &mut res_big_test.to_backend_mut(),
-                    i,
-                    &mut scratch_test_automorphism.arena(),
-                );
-            }
+            module_ref.vec_znx_big_automorphism_assign(
+                cols,
+                p,
+                &mut res_big_ref.to_backend_mut(),
+                0,
+                &mut scratch_ref_automorphism.arena(),
+            );
+            module_test.vec_znx_big_automorphism_assign(
+                cols,
+                p,
+                &mut res_big_test.to_backend_mut(),
+                0,
+                &mut scratch_test_automorphism.arena(),
+            );
 
             let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
             let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -591,10 +569,8 @@ pub fn test_vec_znx_big_negate<BR: crate::test_suite::TestBackend<Rg>, BT: crate
             let mut res_big_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
             // Reference
-            for i in 0..cols {
-                module_ref.vec_znx_big_negate(1, &mut res_big_ref.to_backend_mut(), i, &a_ref.to_backend_ref(), i);
-                module_test.vec_znx_big_negate(1, &mut res_big_test.to_backend_mut(), i, &a_test.to_backend_ref(), i);
-            }
+            module_ref.vec_znx_big_negate(cols, &mut res_big_ref.to_backend_mut(), 0, &a_ref.to_backend_ref(), 0);
+            module_test.vec_znx_big_negate(cols, &mut res_big_test.to_backend_mut(), 0, &a_test.to_backend_ref(), 0);
 
             let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
             let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -638,10 +614,8 @@ pub fn test_vec_znx_big_negate_assign<BR: crate::test_suite::TestBackend<Rg>, BT
         let mut res_big_ref = big_from_small(module_ref, &res);
         let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-        for i in 0..cols {
-            module_ref.vec_znx_big_negate_assign(1, &mut res_big_ref.to_backend_mut(), i);
-            module_test.vec_znx_big_negate_assign(1, &mut res_big_test.to_backend_mut(), i);
-        }
+        module_ref.vec_znx_big_negate_assign(cols, &mut res_big_ref.to_backend_mut(), 0);
+        module_test.vec_znx_big_negate_assign(cols, &mut res_big_test.to_backend_mut(), 0);
 
         let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
         let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -682,22 +656,20 @@ pub fn test_vec_znx_big_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: cr
         let mut x = module_ref.vec_znx_alloc(params.n, cols, a_size);
         module_ref.vec_znx_fill_uniform_source_all(1, a_size, &mut a, &mut source);
         module_ref.vec_znx_fill_uniform_source_all(62, a_size * 62, &mut x, &mut source);
-        for col in 0..cols {
-            module_ref.vec_znx_sub_negate_assign(
-                1,
-                &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
-                col,
-                &vec_znx_backend_ref::<BR, Rg>(&x),
-                col,
-            );
-            module_ref.vec_znx_add_assign(
-                1,
-                &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
-                col,
-                &vec_znx_backend_ref::<BR, Rg>(&x),
-                col,
-            );
-        }
+        module_ref.vec_znx_sub_negate_assign(
+            cols,
+            &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
+            0,
+            &vec_znx_backend_ref::<BR, Rg>(&x),
+            0,
+        );
+        module_ref.vec_znx_add_assign(
+            cols,
+            &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
+            0,
+            &vec_znx_backend_ref::<BR, Rg>(&x),
+            0,
+        );
 
         let a_ref = big_from_small(module_ref, &a);
         let a_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&a)));
@@ -792,33 +764,117 @@ where
         poisoned_arena(module.vec_znx_big_normalize_carry_tmp_bytes(res_size, quotient_size, dropped));
     // Every output starts dirty: a limb the kernel leaves unwritten cannot pass for a zero of the model.
     let mut res = dirty::<BE, Rg>(shape.n(), shape.cols(), res_size);
-    let mut quotient = dirty::<BE, Rg>(shape.n(), shape.cols(), quotient_size);
-    let mut remainder = remainder_size.map(|size| dirty::<BE, Rg>(shape.n(), shape.cols(), size));
-    for j in 0..shape.cols() {
+    let (n, cols) = (shape.n(), shape.cols());
+    let kept = with_witnesses::<BE, Rg>(n, cols, Taken::Carry(quotient_size, remainder_size), |witnesses| {
         module.vec_znx_big_normalize(
-            1,
+            cols,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
             res_base2k,
             res_k,
             res_offset,
-            j,
+            0,
             &backend.to_backend_ref(),
             a_base2k,
-            j,
-            &mut [RoundingWitness::Carry(RoundingCarry {
-                quotient: (vec_znx_backend_mut::<BE, Rg>(&mut quotient), j),
-                remainder: remainder
-                    .as_mut()
-                    .map(|remainder| (vec_znx_backend_mut::<BE, Rg>(remainder), j)),
-            })],
+            0,
+            witnesses,
             &mut scratch.arena(),
         );
-    }
+    });
+    let taken = |part: usize, size: usize| {
+        let mut host = VecZnxOwned::alloc(n, cols, size);
+        for (col, kept) in kept.iter().enumerate() {
+            let words = kept[part]
+                .chunks_exact(8)
+                .map(|word| i64::from_ne_bytes(word.try_into().unwrap()));
+            for (i, word) in words.enumerate() {
+                host.at_mut(col, i / n)[i % n] = word;
+            }
+        }
+        host
+    };
     (
         download_vec_znx::<BE, Rg>(&res),
-        download_vec_znx::<BE, Rg>(&quotient),
-        remainder.as_ref().map(download_vec_znx::<BE, Rg>),
+        taken(0, quotient_size),
+        remainder_size.map(|size| taken(1, size)),
     )
+}
+
+/// The limbs each witness of [`with_witnesses`] takes: those of the sum, or of the quotient and of the remainder.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Taken {
+    Sum(usize),
+    Carry(usize, Option<usize>),
+}
+
+/// Hands `run` one witness per column, on vectors of their own that follow each other in one dirty buffer, and returns the
+/// bytes each holds after it: the sum, or the quotient then the remainder.
+pub(super) fn with_witnesses<BE: Backend, Rg: Ring>(
+    n: usize,
+    cols: usize,
+    taken: Taken,
+    run: impl FnOnce(&mut [RoundingWitness<'_, BE, Rg>]),
+) -> Vec<Vec<Vec<u8>>> {
+    let bytes: Vec<usize> = match taken {
+        Taken::Sum(size) => vec![BE::vec_znx_big_bytes_of(n, 1, size)],
+        Taken::Carry(quotient, remainder) => [Some(quotient), remainder]
+            .into_iter()
+            .flatten()
+            .map(|size| BE::vec_znx_bytes_of(n, 1, size))
+            .collect(),
+    };
+    let mut buffer = poisoned_arena::<BE>(cols * bytes.iter().map(|&bytes| BE::scratch_aligned(bytes)).sum::<usize>());
+    {
+        let (mut arena, mut regions) = (buffer.arena(), Vec::new());
+        for _ in 0..cols {
+            for &bytes in &bytes {
+                let (region, rest) = arena.take_region(bytes);
+                regions.push(region);
+                arena = rest;
+            }
+        }
+        let mut regions = regions.into_iter();
+        let mut region = || regions.next().expect("one region per vector");
+        let mut witnesses: Vec<_> = (0..cols)
+            .map(|_| match taken {
+                Taken::Sum(size) => RoundingWitness::Sum(VecZnxBig::from_data(region(), n, 1, size), 0),
+                Taken::Carry(quotient, remainder) => RoundingWitness::Carry(RoundingCarry {
+                    quotient: (VecZnx::from_data(region(), n, 1, quotient), 0),
+                    remainder: remainder.map(|size| (VecZnx::from_data(region(), n, 1, size), 0)),
+                }),
+            })
+            .collect();
+        run(&mut witnesses);
+    }
+    let host = BE::to_host_bytes(&buffer.owned.data);
+    let mut at = 0;
+    (0..cols)
+        .map(|_| {
+            let mut vector = |&bytes: &usize| {
+                let start = at;
+                at += BE::scratch_aligned(bytes);
+                host[start..start + bytes].to_vec()
+            };
+            bytes.iter().map(&mut vector).collect()
+        })
+        .collect()
+}
+
+/// Asserts that the sums [`with_witnesses`] returns are the columns of `want`, zero past their limbs.
+pub(super) fn assert_sums<BE: Backend, Rg: Ring>(sums: &[Vec<Vec<u8>>], want: &VecZnxBigOwned<BE, Rg>, case: &str) {
+    // A dense vector is limb-major.
+    let host = BE::to_host_bytes(want.data());
+    let column_bytes = host.len() / (want.cols() * want.size());
+    for (col, sum) in sums.iter().enumerate() {
+        let (limbs, past) = sum[0].split_at(want.size() * column_bytes);
+        for (limb, have) in limbs.chunks_exact(column_bytes).enumerate() {
+            let want = &host[(limb * want.cols() + col) * column_bytes..][..column_bytes];
+            assert!(have == want, "the sum of column {col} differs at limb {limb}: {case}");
+        }
+        assert!(
+            past.iter().all(|&byte| byte == 0),
+            "the sum of column {col} is not zero past the source: {case}"
+        );
+    }
 }
 
 fn dirty<BE: Backend<ZnxWord = i64>, Rg: Ring>(n: usize, cols: usize, size: usize) -> VecZnx<BE::OwnedBuf, i64, Rg> {
@@ -1182,22 +1238,20 @@ pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg>
         let mut x = module_ref.vec_znx_alloc(params.n, cols, a_size);
         module_ref.vec_znx_fill_uniform_source_all(1, a_size, &mut a, &mut source);
         module_ref.vec_znx_fill_uniform_source_all(62, a_size * 62, &mut x, &mut source);
-        for col in 0..cols {
-            module_ref.vec_znx_sub_negate_assign(
-                1,
-                &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
-                col,
-                &vec_znx_backend_ref::<BR, Rg>(&x),
-                col,
-            );
-            module_ref.vec_znx_add_assign(
-                1,
-                &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
-                col,
-                &vec_znx_backend_ref::<BR, Rg>(&x),
-                col,
-            );
-        }
+        module_ref.vec_znx_sub_negate_assign(
+            cols,
+            &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
+            0,
+            &vec_znx_backend_ref::<BR, Rg>(&x),
+            0,
+        );
+        module_ref.vec_znx_add_assign(
+            cols,
+            &mut vec_znx_backend_mut::<BR, Rg>(&mut a),
+            0,
+            &vec_znx_backend_ref::<BR, Rg>(&x),
+            0,
+        );
         let source_host = download_vec_znx::<BR, Rg>(&a);
         let a_ref = big_from_small(module_ref, &a);
         let a_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&source_host));
@@ -1269,37 +1323,27 @@ pub fn test_vec_znx_big_normalize_carry<BR: TestBackend<Rg>, BT: TestBackend<Rg>
                          offset={res_offset} sum_size={sum_size}"
                     );
                     let mut res = module_test.vec_znx_alloc(params.n, cols, res_size);
-                    // The column of the witness starts from unrelated content.
-                    let mut before = module_ref.vec_znx_alloc(params.n, cols, sum_size);
-                    module_ref.vec_znx_fill_uniform_source_all(base2k, sum_size * base2k, &mut before, &mut source);
-                    let mut sum = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&before)));
-                    for col in 0..cols {
+                    let sums = with_witnesses::<BT, Rg>(params.n, cols, Taken::Sum(sum_size), |witnesses| {
                         module_test.vec_znx_big_normalize(
-                            1,
+                            cols,
                             &mut vec_znx_backend_mut::<BT, Rg>(&mut res),
                             res_base2k,
                             res_k,
                             res_offset,
-                            col,
+                            0,
                             &a_test.to_backend_ref(),
                             a_base2k,
-                            col,
-                            &mut [RoundingWitness::Sum(sum.to_backend_mut(), col)],
+                            0,
+                            witnesses,
                             &mut scratch_plain.arena(),
                         );
-                    }
+                    });
                     assert_eq!(
                         plain,
                         download_vec_znx::<BT, Rg>(&res),
                         "a sum witness changes the output: {case}"
                     );
-                    // Both are dense and limb-major, of one degree and one column count.
-                    let (taken, source) = (BT::to_host_bytes(sum.data()), BT::to_host_bytes(a_test.data()));
-                    assert!(taken.starts_with(&source), "the sum is not the source: {case}");
-                    assert!(
-                        taken[source.len()..].iter().all(|byte| *byte == 0),
-                        "the sum is not zero past the source: {case}"
-                    );
+                    assert_sums(&sums, &a_test, &case);
                 }
             }
         }
@@ -1350,26 +1394,24 @@ pub fn test_vec_znx_big_sub<BR: crate::test_suite::TestBackend<Rg>, BT: crate::t
                 let mut res_big_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
                 // Reference
-                for i in 0..cols {
-                    module_ref.vec_znx_big_sub(
-                        1,
-                        &mut res_big_ref.to_backend_mut(),
-                        i,
-                        &a_ref.to_backend_ref(),
-                        i,
-                        &b_ref.to_backend_ref(),
-                        i,
-                    );
-                    module_test.vec_znx_big_sub(
-                        1,
-                        &mut res_big_test.to_backend_mut(),
-                        i,
-                        &a_test.to_backend_ref(),
-                        i,
-                        &b_test.to_backend_ref(),
-                        i,
-                    );
-                }
+                module_ref.vec_znx_big_sub(
+                    cols,
+                    &mut res_big_ref.to_backend_mut(),
+                    0,
+                    &a_ref.to_backend_ref(),
+                    0,
+                    &b_ref.to_backend_ref(),
+                    0,
+                );
+                module_test.vec_znx_big_sub(
+                    cols,
+                    &mut res_big_test.to_backend_mut(),
+                    0,
+                    &a_test.to_backend_ref(),
+                    0,
+                    &b_test.to_backend_ref(),
+                    0,
+                );
 
                 let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
                 let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -1419,10 +1461,8 @@ pub fn test_vec_znx_big_sub_assign<BR: crate::test_suite::TestBackend<Rg>, BT: c
             let mut res_big_ref = big_from_small(module_ref, &res);
             let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-            for i in 0..cols {
-                module_ref.vec_znx_big_sub_assign(1, &mut res_big_ref.to_backend_mut(), i, &a_ref.to_backend_ref(), i);
-                module_test.vec_znx_big_sub_assign(1, &mut res_big_test.to_backend_mut(), i, &a_test.to_backend_ref(), i);
-            }
+            module_ref.vec_znx_big_sub_assign(cols, &mut res_big_ref.to_backend_mut(), 0, &a_ref.to_backend_ref(), 0);
+            module_test.vec_znx_big_sub_assign(cols, &mut res_big_test.to_backend_mut(), 0, &a_test.to_backend_ref(), 0);
 
             let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
             let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -1475,10 +1515,8 @@ pub fn test_vec_znx_big_sub_negate_assign<
             let mut res_big_ref = big_from_small(module_ref, &res);
             let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-            for i in 0..cols {
-                module_ref.vec_znx_big_sub_negate_assign(1, &mut res_big_ref.to_backend_mut(), i, &a_ref.to_backend_ref(), i);
-                module_test.vec_znx_big_sub_negate_assign(1, &mut res_big_test.to_backend_mut(), i, &a_test.to_backend_ref(), i);
-            }
+            module_ref.vec_znx_big_sub_negate_assign(cols, &mut res_big_ref.to_backend_mut(), 0, &a_ref.to_backend_ref(), 0);
+            module_test.vec_znx_big_sub_negate_assign(cols, &mut res_big_test.to_backend_mut(), 0, &a_test.to_backend_ref(), 0);
 
             let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
             let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -1531,26 +1569,24 @@ pub fn test_vec_znx_big_sub_small_a<BR: crate::test_suite::TestBackend<Rg>, BT: 
                 let mut res_big_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
                 // Reference
-                for i in 0..cols {
-                    module_ref.vec_znx_big_sub_small_a(
-                        1,
-                        &mut res_big_ref.to_backend_mut(),
-                        i,
-                        &vec_znx_backend_ref::<BR, Rg>(&b_ref),
-                        i,
-                        &a_ref.to_backend_ref(),
-                        i,
-                    );
-                    module_test.vec_znx_big_sub_small_a(
-                        1,
-                        &mut res_big_test.to_backend_mut(),
-                        i,
-                        &vec_znx_backend_ref::<BT, Rg>(&b_test),
-                        i,
-                        &a_test.to_backend_ref(),
-                        i,
-                    );
-                }
+                module_ref.vec_znx_big_sub_small_a(
+                    cols,
+                    &mut res_big_ref.to_backend_mut(),
+                    0,
+                    &vec_znx_backend_ref::<BR, Rg>(&b_ref),
+                    0,
+                    &a_ref.to_backend_ref(),
+                    0,
+                );
+                module_test.vec_znx_big_sub_small_a(
+                    cols,
+                    &mut res_big_test.to_backend_mut(),
+                    0,
+                    &vec_znx_backend_ref::<BT, Rg>(&b_test),
+                    0,
+                    &a_test.to_backend_ref(),
+                    0,
+                );
 
                 let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
                 let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -1604,26 +1640,24 @@ pub fn test_vec_znx_big_sub_small_b<BR: crate::test_suite::TestBackend<Rg>, BT: 
                 let mut res_big_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
                 // Reference
-                for i in 0..cols {
-                    module_ref.vec_znx_big_sub_small_b(
-                        1,
-                        &mut res_big_ref.to_backend_mut(),
-                        i,
-                        &a_ref.to_backend_ref(),
-                        i,
-                        &vec_znx_backend_ref::<BR, Rg>(&b_ref),
-                        i,
-                    );
-                    module_test.vec_znx_big_sub_small_b(
-                        1,
-                        &mut res_big_test.to_backend_mut(),
-                        i,
-                        &a_test.to_backend_ref(),
-                        i,
-                        &vec_znx_backend_ref::<BT, Rg>(&b_test),
-                        i,
-                    );
-                }
+                module_ref.vec_znx_big_sub_small_b(
+                    cols,
+                    &mut res_big_ref.to_backend_mut(),
+                    0,
+                    &a_ref.to_backend_ref(),
+                    0,
+                    &vec_znx_backend_ref::<BR, Rg>(&b_ref),
+                    0,
+                );
+                module_test.vec_znx_big_sub_small_b(
+                    cols,
+                    &mut res_big_test.to_backend_mut(),
+                    0,
+                    &a_test.to_backend_ref(),
+                    0,
+                    &vec_znx_backend_ref::<BT, Rg>(&b_test),
+                    0,
+                );
 
                 let res_small_ref = normalize_big_to_host(module_ref, base2k, &res_big_ref, &mut scratch_ref);
                 let res_small_test = normalize_big_to_host(module_test, base2k, &res_big_test, &mut scratch_test);
@@ -1678,22 +1712,20 @@ pub fn test_vec_znx_big_sub_small_a_assign<
             let mut res_big_ref = big_from_small(module_ref, &res);
             let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-            for i in 0..cols {
-                module_ref.vec_znx_big_sub_small_assign(
-                    1,
-                    &mut res_big_ref.to_backend_mut(),
-                    i,
-                    &vec_znx_backend_ref::<BR, Rg>(&a_ref),
-                    i,
-                );
-                module_test.vec_znx_big_sub_small_assign(
-                    1,
-                    &mut res_big_test.to_backend_mut(),
-                    i,
-                    &vec_znx_backend_ref::<BT, Rg>(&a_test),
-                    i,
-                );
-            }
+            module_ref.vec_znx_big_sub_small_assign(
+                cols,
+                &mut res_big_ref.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BR, Rg>(&a_ref),
+                0,
+            );
+            module_test.vec_znx_big_sub_small_assign(
+                cols,
+                &mut res_big_test.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BT, Rg>(&a_test),
+                0,
+            );
 
             assert_eq!(a.digest_u64(), a_digest);
 
@@ -1750,22 +1782,20 @@ pub fn test_vec_znx_big_sub_small_b_assign<
                 let mut res_big_ref = big_from_small(module_ref, &res);
                 let mut res_big_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&download_vec_znx::<BR, Rg>(&res)));
 
-                for i in 0..cols {
-                    module_ref.vec_znx_big_sub_small_negate_assign(
-                        1,
-                        &mut res_big_ref.to_backend_mut(),
-                        i,
-                        &vec_znx_backend_ref::<BR, Rg>(&a_ref),
-                        i,
-                    );
-                    module_test.vec_znx_big_sub_small_negate_assign(
-                        1,
-                        &mut res_big_test.to_backend_mut(),
-                        i,
-                        &vec_znx_backend_ref::<BT, Rg>(&a_test),
-                        i,
-                    );
-                }
+                module_ref.vec_znx_big_sub_small_negate_assign(
+                    cols,
+                    &mut res_big_ref.to_backend_mut(),
+                    0,
+                    &vec_znx_backend_ref::<BR, Rg>(&a_ref),
+                    0,
+                );
+                module_test.vec_znx_big_sub_small_negate_assign(
+                    cols,
+                    &mut res_big_test.to_backend_mut(),
+                    0,
+                    &vec_znx_backend_ref::<BT, Rg>(&a_test),
+                    0,
+                );
 
                 assert_eq!(a.digest_u64(), a_digest);
 
@@ -1814,22 +1844,20 @@ pub fn test_vec_znx_big_from_small<BR: crate::test_suite::TestBackend<Rg>, BT: c
             let mut res_ref: VecZnxBigOwned<BR, Rg> = module_ref.vec_znx_big_alloc(params.n, cols, res_size);
             let mut res_test: VecZnxBigOwned<BT, Rg> = module_test.vec_znx_big_alloc(params.n, cols, res_size);
 
-            for j in 0..cols {
-                module_ref.vec_znx_big_from_small(
-                    1,
-                    &mut res_ref.to_backend_mut(),
-                    j,
-                    &vec_znx_backend_ref::<BR, Rg>(&a_ref_backend),
-                    j,
-                );
-                module_test.vec_znx_big_from_small(
-                    1,
-                    &mut res_test.to_backend_mut(),
-                    j,
-                    &vec_znx_backend_ref::<BT, Rg>(&a_test_backend),
-                    j,
-                );
-            }
+            module_ref.vec_znx_big_from_small(
+                cols,
+                &mut res_ref.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BR, Rg>(&a_ref_backend),
+                0,
+            );
+            module_test.vec_znx_big_from_small(
+                cols,
+                &mut res_test.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BT, Rg>(&a_test_backend),
+                0,
+            );
 
             let got_ref = normalize_big_to_host(module_ref, base2k, &res_ref, &mut scratch_ref);
             let got_test = normalize_big_to_host(module_test, base2k, &res_test, &mut scratch_test);
@@ -1898,17 +1926,15 @@ pub fn test_vec_znx_big_inner_sum<BR: crate::test_suite::TestBackend<Rg>, BT: cr
                 let mut res_ref = big_from_small(module_ref, &upload_vec_znx::<BR, Rg>(&zeros));
                 let mut res_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&zeros));
 
-                for j in 0..cols {
-                    module_ref.vec_znx_big_inner_sum(1, &mut res_ref.to_backend_mut(), j, res_coeff, &a_ref.to_backend_ref(), j);
-                    module_test.vec_znx_big_inner_sum(
-                        1,
-                        &mut res_test.to_backend_mut(),
-                        j,
-                        res_coeff,
-                        &a_test.to_backend_ref(),
-                        j,
-                    );
-                }
+                module_ref.vec_znx_big_inner_sum(cols, &mut res_ref.to_backend_mut(), 0, res_coeff, &a_ref.to_backend_ref(), 0);
+                module_test.vec_znx_big_inner_sum(
+                    cols,
+                    &mut res_test.to_backend_mut(),
+                    0,
+                    res_coeff,
+                    &a_test.to_backend_ref(),
+                    0,
+                );
 
                 let got_ref = normalize_big_to_host(module_ref, base2k, &res_ref, &mut scratch_ref);
                 let got_test = normalize_big_to_host(module_test, base2k, &res_test, &mut scratch_test);
@@ -2072,26 +2098,24 @@ pub fn test_vec_znx_big_scalar_product<BR: crate::test_suite::TestBackend<Rg>, B
             let mut res_ref = big_from_small(module_ref, &upload_vec_znx::<BR, Rg>(&zeros));
             let mut res_test = big_from_small(module_test, &upload_vec_znx::<BT, Rg>(&zeros));
 
-            for j in 0..cols {
-                module_ref.vec_znx_big_scalar_product(
-                    1,
-                    &mut res_ref.to_backend_mut(),
-                    j,
-                    &vec_znx_backend_ref::<BR, Rg>(&a_ref_backend),
-                    j,
-                    &scalar_znx_backend_ref::<BR, Rg>(&b_ref),
-                    j,
-                );
-                module_test.vec_znx_big_scalar_product(
-                    1,
-                    &mut res_test.to_backend_mut(),
-                    j,
-                    &vec_znx_backend_ref::<BT, Rg>(&a_test_backend),
-                    j,
-                    &scalar_znx_backend_ref::<BT, Rg>(&b_test),
-                    j,
-                );
-            }
+            module_ref.vec_znx_big_scalar_product(
+                cols,
+                &mut res_ref.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BR, Rg>(&a_ref_backend),
+                0,
+                &scalar_znx_backend_ref::<BR, Rg>(&b_ref),
+                0,
+            );
+            module_test.vec_znx_big_scalar_product(
+                cols,
+                &mut res_test.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BT, Rg>(&a_test_backend),
+                0,
+                &scalar_znx_backend_ref::<BT, Rg>(&b_test),
+                0,
+            );
 
             let got_ref = normalize_big_to_host(module_ref, base2k, &res_ref, &mut scratch_ref);
             let got_test = normalize_big_to_host(module_test, base2k, &res_test, &mut scratch_test);

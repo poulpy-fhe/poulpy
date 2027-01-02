@@ -80,25 +80,21 @@ where
         let mut a = module.vec_znx_alloc(module.n(), cols_in, a_size);
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a, &mut source);
         let mut a_dft = module.vec_znx_dft_alloc(module.n(), cols_in, a_size);
-        for col in 0..cols_in {
+        {
             let a = <VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&a);
-            module.vec_znx_dft_apply(1, 1, 0, &mut a_dft.to_backend_mut(), col, &a, col);
+            module.vec_znx_dft_apply(cols_in, 1, 0, &mut a_dft.to_backend_mut(), 0, &a, 0);
         }
         if sparse && a_size > 1 {
             let mut a_dft = a_dft.to_backend_mut();
             let mut prefix = a_dft.with_limb_range_mut(0, a_size - 1);
-            for col in 0..cols_in {
-                module.vec_znx_dft_zero(1, &mut prefix, col);
-            }
+            module.vec_znx_dft_zero(cols_in, &mut prefix, 0);
         }
 
         let mut mat = module.mat_znx_alloc(module.n(), rows, cols_in, cols_out, key_size);
         for row in 0..rows {
             for col in 0..cols_in {
                 let mut view = MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat, row, col);
-                for out in 0..cols_out {
-                    module.vec_znx_fill_uniform_source(1, base2k, key_size * base2k, &mut view, out, &mut source);
-                }
+                module.vec_znx_fill_uniform_source(cols_out, base2k, key_size * base2k, &mut view, 0, &mut source);
             }
         }
         let mut pmat = module.vmp_pmat_alloc(module.n(), rows, cols_in, cols_out, key_size, PrepareHint::Reuse);
@@ -279,22 +275,20 @@ where
     let mut res: BackendGLWE<BE, Rg> = module.glwe_alloc_from_infos(res_infos);
     let (base2k, res_k) = (res_infos.base2k.as_usize(), res_infos.k.as_usize());
     let tmp_bytes = module.vec_znx_idft_normalize_tmp_bytes(acc_size, acc_size);
-    for col in 0..cols {
-        module.vec_znx_idft_normalize(
-            1,
-            &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res.data),
-            base2k,
-            res_k,
-            0,
-            col,
-            &mut acc.to_backend_mut(),
-            col,
-            base2k,
-            None,
-            &mut [],
-            &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
-        );
-    }
+    module.vec_znx_idft_normalize(
+        cols,
+        &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res.data),
+        base2k,
+        res_k,
+        0,
+        0,
+        &mut acc.to_backend_mut(),
+        0,
+        base2k,
+        None,
+        &mut [],
+        &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
+    );
     res
 }
 
@@ -880,18 +874,16 @@ where
         let mut a = module.vec_znx_alloc(module.n(), cols_in, input_size);
         module.vec_znx_fill_uniform_source_all(base2k, input_size * base2k, &mut a, &mut source);
         let mut a_dft = module.vec_znx_dft_alloc(module.n(), cols_in, input_size);
-        for col in 0..cols_in {
+        {
             let a = <VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&a);
-            module.vec_znx_dft_apply(1, 1, 0, &mut a_dft.to_backend_mut(), col, &a, col);
+            module.vec_znx_dft_apply(cols_in, 1, 0, &mut a_dft.to_backend_mut(), 0, &a, 0);
         }
 
         let mut sampled = module.mat_znx_alloc(module.n(), rows, cols_in, cols_out, size);
         for row in 0..rows {
             for col in 0..cols_in {
                 let mut view = MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut sampled, row, col);
-                for out in 0..cols_out {
-                    module.vec_znx_fill_uniform_source(1, base2k, size * base2k, &mut view, out, &mut source);
-                }
+                module.vec_znx_fill_uniform_source(cols_out, base2k, size * base2k, &mut view, 0, &mut source);
             }
         }
         let mut mat = download_mat_znx::<BE, Rg>(&sampled);
@@ -1040,17 +1032,15 @@ where
 {
     let host = upload_vec_znx::<BE, Rg>(v);
     let mut out = module.vec_znx_dft_alloc(v.n(), v.cols(), v.size());
-    for col in 0..v.cols() {
-        module.vec_znx_dft_apply(
-            1,
-            1,
-            0,
-            &mut out.to_backend_mut(),
-            col,
-            &<VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&host),
-            col,
-        );
-    }
+    module.vec_znx_dft_apply(
+        v.cols(),
+        1,
+        0,
+        &mut out.to_backend_mut(),
+        0,
+        &<VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&host),
+        0,
+    );
     out
 }
 
@@ -1065,22 +1055,20 @@ where
 {
     let (n, res_cols, res_size) = (res_dft.n(), res_dft.cols(), res_dft.size());
     let mut output = module.vec_znx_alloc(n, res_cols, res_size);
-    for col in 0..res_cols {
-        module.vec_znx_idft_normalize(
-            1,
-            &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut output),
-            base2k,
-            res_size * base2k,
-            0,
-            col,
-            &mut res_dft.to_backend_mut(),
-            col,
-            base2k,
-            None,
-            &mut [],
-            &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(res_size, res_size)).borrow(),
-        );
-    }
+    module.vec_znx_idft_normalize(
+        res_cols,
+        &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut output),
+        base2k,
+        res_size * base2k,
+        0,
+        0,
+        &mut res_dft.to_backend_mut(),
+        0,
+        base2k,
+        None,
+        &mut [],
+        &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(res_size, res_size)).borrow(),
+    );
     download_vec_znx::<BE, Rg>(&output)
 }
 
@@ -1448,22 +1436,20 @@ where
     let mut res: BackendGLWE<BE, Rg> = module.glwe_alloc_from_infos(res_infos);
     let (base2k, res_k) = (res_infos.base2k.as_usize(), res_infos.k.as_usize());
     let tmp_bytes = module.vec_znx_idft_normalize_tmp_bytes(size, size);
-    for col in 0..cols {
-        module.vec_znx_idft_normalize(
-            1,
-            &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res.data),
-            base2k,
-            res_k,
-            0,
-            col,
-            &mut acc.to_backend_mut(),
-            col,
-            base2k,
-            None,
-            &mut [],
-            &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
-        );
-    }
+    module.vec_znx_idft_normalize(
+        cols,
+        &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res.data),
+        base2k,
+        res_k,
+        0,
+        0,
+        &mut acc.to_backend_mut(),
+        0,
+        base2k,
+        None,
+        &mut [],
+        &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
+    );
     res
 }
 

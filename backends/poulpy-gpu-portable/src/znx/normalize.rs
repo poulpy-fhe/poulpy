@@ -875,7 +875,7 @@ fn normalize_kernel<W: Word, D: Cell>(
                         x_lo = value.0;
                         x_hi = value.1;
                     }
-                    if left < a_size {
+                    if left < a_size && a_col < a_cols {
                         let row = a_base + left * a_stride;
                         let with = add_word::<W>(x_lo, x_hi, a[(row + i) as usize]);
                         x_lo = with.0;

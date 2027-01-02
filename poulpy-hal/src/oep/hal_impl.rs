@@ -165,7 +165,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// Default body: `vec_znx_rsh_tmp_bytes_derived`.
     ///
     /// Family rule: the value must cover the `res_size`-limb temporary the `_add`
-    /// / `_sub` / `_assign` default bodies carve, not only the carry
+    /// / `_sub` default bodies carve, not only the carry
     /// `vec_znx_rsh` itself needs. A backend that overrides some but not all
     /// bodies of the family must therefore either leave this on the default or
     /// return a value large enough for the ones it did not override.
@@ -217,11 +217,11 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// Default body: `vec_znx_lsh_tmp_bytes_derived`.
     ///
     /// Family rule: the value must cover the `res_size`-limb temporary the `_add`
-    /// / `_sub` / `_assign` default bodies carve, not only the carry
+    /// / `_sub` default bodies carve, not only the carry
     /// `vec_znx_lsh` itself needs. A backend that overrides some but not all
     /// bodies of the family must therefore either leave this on the default or
     /// return a value large enough for the ones it did not override.
-    /// For example, a backend can override `vec_znx_lsh_assign` and leave
+    /// For example, a backend can override `vec_znx_lsh_add` and leave
     /// this `_tmp_bytes` on the default.
     /// A backend that fuses both `_add` and `_sub` still covers the aligned
     /// temporary plus the scratch of its own [`Self::vec_znx_lsh`]: a backend
@@ -300,8 +300,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     }
 
     /// `a[a_col] /= 2^k`, in place on the one selected column. Default body:
-    /// `vec_znx_rsh_assign_derived`, a `vec_znx_rsh` into an `a.size()`-limb
-    /// temporary carved out of [`Self::vec_znx_rsh_tmp_bytes`], then a copy back.
+    /// `vec_znx_rsh_assign_derived`, a [`Self::vec_znx_normalize_assign`] with `offset = -k`.
     fn vec_znx_rsh_assign(
         module: &Module<Self>,
         cols: usize,
@@ -315,8 +314,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     }
 
     /// `a[a_col] *= 2^k`, in place on the one selected column. Default body:
-    /// `vec_znx_lsh_assign_derived`, a `vec_znx_lsh` into an `a.size()`-limb
-    /// temporary carved out of [`Self::vec_znx_lsh_tmp_bytes`], then a copy back.
+    /// `vec_znx_lsh_assign_derived`, a [`Self::vec_znx_normalize_assign`] with `offset = +k`.
     fn vec_znx_lsh_assign(
         module: &Module<Self>,
         cols: usize,
@@ -721,19 +719,6 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     );
-
-    /// `res[res_col]` += the sum of `cols` consecutive columns of `a`. Default body: `vec_znx_big_sum_columns_add_assign_derived`,
-    /// one [`Self::vec_znx_big_add_assign`] per column.
-    fn vec_znx_big_sum_columns_add_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_big_sum_columns_add_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
 
     /// Default body: [`crate::oep::vec_znx_big_add_small_derived`]. Over the
     /// whole of `res`, limbs only `b` reaches keep `b`, limbs only `a` reaches
@@ -1146,20 +1131,6 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         crate::oep::vec_znx_dft_sum_columns_sub_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
     }
 
-    /// Subtracts both columns of every pair of `cols` consecutive columns of `a` from the columns of `res` from
-    /// `res_col` on, pairs in row order. Default body: `vec_znx_dft_sub_pairs_assign_derived`, two
-    /// [`Self::vec_znx_dft_sub_assign`] per pair.
-    fn vec_znx_dft_sub_pairs_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_sub_pairs_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
-
     fn vec_znx_dft_sub_negate_assign(
         module: &Module<Self>,
         cols: usize,
@@ -1313,22 +1284,6 @@ pub unsafe trait HalSvpImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         b: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     );
-
-    /// [`Self::svp_apply_dft_to_dft`] of every pair `i <= j` of `cols` consecutive columns of `a` and `b`, in row order.
-    /// Default body: `svp_apply_dft_to_dft_pairs_derived`, one call per pair.
-    #[allow(clippy::too_many_arguments)]
-    fn svp_apply_dft_to_dft_pairs(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::SvpPPolBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        b_col: usize,
-    ) {
-        crate::oep::svp_apply_dft_to_dft_pairs_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, b, b_col)
-    }
 
     /// Required, not derived: a default body would need a `VecZnxDft` temporary
     /// the scratch-free signature does not carry, so the derived body cannot be used.
@@ -1647,23 +1602,6 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         crate::oep::cnv_pairwise_apply_dft_derived::<Self, Rg>(module, cnv_offset, res, res_col, a, b, i, j, scratch)
-    }
-
-    /// [`Self::cnv_pairwise_apply_dft`] of every pair of `cols` consecutive columns of `a` and `b`, in row order.
-    /// Default body: `cnv_pairwise_apply_dft_pairs_derived`, one call per pair.
-    #[allow(clippy::too_many_arguments)]
-    fn cnv_pairwise_apply_dft_pairs(
-        module: &Module<Self>,
-        cols: usize,
-        cnv_offset: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::CnvPVecLBackendRef<'_, Self, Rg>,
-        b: &crate::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
-        col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::cnv_pairwise_apply_dft_pairs_derived::<Self, Rg>(module, cols, cnv_offset, res, res_col, a, b, col, scratch)
     }
 
     /// Returns scratch bytes required for [`Self::cnv_pvec_self_prepare`]. Default

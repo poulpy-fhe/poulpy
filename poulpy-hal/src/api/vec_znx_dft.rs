@@ -72,7 +72,7 @@ pub trait VecZnxDftApply<B: Backend, Rg: Ring = Standard> {
     /// ensures    an empty order changes nothing
     /// fallback   default body: vec_znx_dft_apply on each column in increasing order of c
     /// override   allowed, bit-exact
-    /// test       test_vec_znx_dft_columns
+    /// test       test_column_pairs_and_sums_derived
     /// ```
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_apply_columns_ordered(
@@ -219,7 +219,7 @@ pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
     /// ensures    cols = 0 changes nothing; the columns read from diag and cross are unspecified afterwards
     /// fallback   default body: the calls of the definition
     /// override   allowed, bit-exact, within the same query
-    /// test       test_vec_znx_dft_columns
+    /// test       test_column_pairs_and_sums_derived
     /// ```
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize_pairs(
@@ -348,31 +348,9 @@ pub trait VecZnxDftSubAssign<B: Backend, Rg: Ring = Standard> {
     /// ensures    cols = 0 changes nothing
     /// fallback   default body: vec_znx_dft_sub_assign of each column in increasing order
     /// override   allowed, bit-exact
-    /// test       test_vec_znx_dft_columns
+    /// test       test_column_pairs_and_sums_derived
     /// ```
     fn vec_znx_dft_sum_columns_sub_assign(
-        &self,
-        cols: usize,
-        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &VecZnxDftBackendRef<'_, B, Rg>,
-        a_col: usize,
-    );
-
-    /// Subtracts both columns of every pair of `cols` consecutive columns of `a` from a column of `res`.
-    ///
-    /// ```text
-    /// op         vec_znx_dft_sub_pairs_assign(cols, res, res_col, a, a_col)
-    /// class      derived
-    /// mutation   accumulate
-    /// definition for every pair (i, j), 0 <= i < j < cols, of rank c in the order (0,1), (0,2), ..., (1,2), ...: vec_znx_dft_sub_assign(1, res, res_col + c, a, a_col + i), then vec_znx_dft_sub_assign(1, res, res_col + c, a, a_col + j)
-    /// domain     as for vec_znx_dft_sub_assign at every pair; res_col + c < res.cols(), a_col + j < a.cols()
-    /// ensures    cols < 2 changes nothing
-    /// fallback   default body: the calls of the definition
-    /// override   allowed, bit-exact
-    /// test       test_vec_znx_dft_columns
-    /// ```
-    fn vec_znx_dft_sub_pairs_assign(
         &self,
         cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,

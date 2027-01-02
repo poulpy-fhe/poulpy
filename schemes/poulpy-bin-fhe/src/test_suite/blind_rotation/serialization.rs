@@ -37,9 +37,7 @@ where
         for row in 0..rows {
             for col_in in 0..cols {
                 let mut glwe = GGSWAtBackendMut::<BE>::at_backend_mut(ggsw, row, col_in);
-                for col in 0..cols {
-                    module.vec_znx_fill_uniform_source(1, 50, size * 50, glwe.data_mut(), col, &mut source);
-                }
+                module.vec_znx_fill_uniform_source(cols, 50, size * 50, glwe.data_mut(), 0, &mut source);
             }
         }
     }

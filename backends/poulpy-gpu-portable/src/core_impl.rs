@@ -1,8 +1,7 @@
 //! Registration of the `poulpy-core` extension points.
 //!
 //! Every family forwards to its reference body, which composes HAL methods,
-//! except the step hooks, the products that have a fused kernel, and the
-//! shifts in place of `core_shift`.
+//! except the step hooks and the products that have a fused kernel.
 
 use poulpy_core::{
     GLWELeftOperand, GLWELeftOperandRef, GLWENormalize, ScratchArenaTakeGLWE,
@@ -1440,7 +1439,6 @@ macro_rules! impl_mul_prepared_plain_sum {
 
 /// The families of both rings, registered through the upstream macros, which
 /// take a concrete backend type and expand once per ring: one invocation per runtime.
-/// `core_shift` registers the shifts for every runtime.
 macro_rules! impl_core {
     ($be:ty) => {
         $crate::core_automorphism::impl_automorphism!($be);
@@ -1464,6 +1462,7 @@ macro_rules! impl_core {
         ::poulpy_core::impl_glwe_copy_reference_full!($be);
         ::poulpy_core::impl_gglwe_copy_reference_full!($be);
         ::poulpy_core::impl_ggsw_copy_reference_full!($be);
+        ::poulpy_core::impl_glwe_shift_reference_full!($be);
         ::poulpy_core::impl_glwe_normalize_reference_full!($be);
         ::poulpy_core::impl_glwe_factored_evaluation_derived_full!($be);
         ::poulpy_core::impl_preparation_reference_full!($be);
@@ -1475,7 +1474,7 @@ macro_rules! impl_core {
 /// The standard-only and cross-ring families.
 macro_rules! impl_core_standard {
     ($be:ty) => {
-        $crate::core_conversion::impl_conversion!($be);
+        ::poulpy_core::impl_conversion_reference_full!($be);
         ::poulpy_core::impl_lwe_keyswitch_reference_full!($be);
         ::poulpy_core::impl_lwe_key_encryption_reference_full!($be);
         ::poulpy_core::impl_lwe_key_preparation_derived_full!($be);

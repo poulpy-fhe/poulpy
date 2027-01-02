@@ -26,7 +26,7 @@ use crate::{
     module::handle,
     ntt4x30::{
         AutomorphismPlan, DftColumn, DftTerm, Substitution, automorphism, combine, forward, inverse, inverse_tail,
-        subtract_columns, subtract_pairs, to_big, to_big_clearing,
+        subtract_columns, to_big, to_big_clearing,
     },
     runtime::GpuRuntime,
     znx::{
@@ -852,30 +852,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         let Some(res) = dft_column_mut(res, res_col) else { return };
         let Some(a) = a_columns else { return };
         subtract_columns::<RT>(&res, &a);
-    }
-
-    fn vec_znx_dft_sub_pairs_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &VecZnxDftBackendRef<'_, Self, R>,
-        a_col: usize,
-    ) {
-        let pairs = cols * cols.saturating_sub(1) / 2;
-        check_columns(pairs, &[(res_col, 1, res.cols())]);
-        check_columns(cols, &[(a_col, 1, a.cols())]);
-        if pairs == 0 {
-            return;
-        }
-        check_degree::<Self>(module.n(), res.n());
-        assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
-        let a_columns = dft_column_range(a, a_col, cols);
-        let Some(res) = dft_column_range(res, res_col, pairs) else {
-            return;
-        };
-        let Some(a) = a_columns else { return };
-        subtract_pairs::<RT>(&res, &a);
     }
 
     fn vec_znx_dft_add(

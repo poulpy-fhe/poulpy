@@ -185,7 +185,10 @@ fn phase_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: Ring>(
         module.vec_znx_idft_apply(first, &mut c0_big, 0, &products, 0, &mut scratch_2.borrow());
         let (mut products_big, mut scratch_3) = scratch_2.take_vec_znx_big_scratch(n, rank - first, size);
         module.vec_znx_idft_apply(rank - first, &mut products_big, 0, &products, first, &mut scratch_3);
-        module.vec_znx_big_sum_columns_add_assign(rank - first, &mut c0_big, 0, &products_big.to_backend_ref(), 0);
+        let products_big = products_big.to_backend_ref();
+        for col in 0..rank - first {
+            module.vec_znx_big_add_assign(1, &mut c0_big, 0, &products_big, col);
+        }
     }
 
     let c0_big_ref = c0_big.to_backend_ref();

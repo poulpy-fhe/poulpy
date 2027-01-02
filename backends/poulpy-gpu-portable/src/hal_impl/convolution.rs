@@ -476,41 +476,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
             convolution::<RT>(&res, &left, &right, 0, &plan, cnv_offset, false, step);
         } else {
             let (left2, right2) = (left_or_empty(a, j, &res), right_or_empty(b, j, &res));
-            convolution_pairwise::<RT>(&res, 2, &left, &left2, &right, &right2, cnv_offset, step);
+            convolution_pairwise::<RT>(&res, &left, &left2, &right, &right2, cnv_offset, step);
         }
-    }
-
-    fn cnv_pairwise_apply_dft_pairs(
-        module: &Module<Self>,
-        cols: usize,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &CnvPVecLBackendRef<'_, Self, R>,
-        b: &CnvPVecRBackendRef<'_, Self, R>,
-        col: usize,
-        _scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        let pairs = cols * cols.saturating_sub(1) / 2;
-        check_cnv_columns((pairs, res_col, res.cols()), cols, (col, 1, a.cols()), (col, 1, b.cols()));
-        if pairs == 0 {
-            return;
-        }
-        check_degree::<Self>(module.n(), res.n());
-        check_cnv_dft_term::<Self, R>(res.n(), a, col, b, col, 1);
-        let Some(res) = dft_column_range(res, res_col, pairs) else {
-            return;
-        };
-        convolution_pairwise::<RT>(
-            &res,
-            cols,
-            &left_or_empty(a, col, &res),
-            &left_or_empty(a, col + 1, &res),
-            &right_or_empty(b, col, &res),
-            &right_or_empty(b, col + 1, &res),
-            cnv_offset,
-            handle(module).convolution_capacity_step(),
-        );
     }
 
     fn cnv_by_const_apply_tmp_bytes(

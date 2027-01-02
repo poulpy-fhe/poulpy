@@ -151,24 +151,36 @@ pub unsafe fn vec_znx_normalize_assign_range_raw_portable<BE: ZnxNormalize>(
         res_k <= res_shape.size() * base2k,
         "normalize_assign: precision exceeds the destination"
     );
-    if res_offset != 0 {
-        assert_eq!(
-            res_k,
-            res_shape.size() * base2k,
-            "vec_znx_normalize_assign: a shifting offset needs the full destination precision"
-        );
-        assert!(
-            res_offset < 0,
-            "vec_znx_normalize_assign: only a negative offset is in place, a positive one would write a limb before reading it"
-        );
+    let mut res = LimbsMut::new(res_ptr, res_shape, res_col, coeff_start);
+    let (mut res_k, mut res_offset) = (res_k, res_offset);
+    // The walk would write a limb before reading it: whole limbs are moved first.
+    if res_offset >= base2k as i64 {
+        let steps = usize::try_from(res_offset / base2k as i64).unwrap_or(usize::MAX);
+        let kept = res.size.saturating_sub(steps);
+        for j in 0..res.size {
+            // SAFETY: the caller's contract covers the range of every limb of `res`, and distinct limbs never overlap.
+            unsafe {
+                let limb = res.ptr.add(j * res.stride);
+                if j < kept {
+                    std::ptr::copy_nonoverlapping(res.ptr.add((j + steps) * res.stride), limb, coeff_len);
+                } else {
+                    std::ptr::write_bytes(limb, 0, coeff_len);
+                }
+            }
+        }
+        if kept == 0 {
+            return;
+        }
+        res.size = kept;
+        res_k = res_k.min(kept * base2k);
+        res_offset %= base2k as i64;
     }
-    let res = LimbsMut::new(res_ptr, res_shape, res_col, coeff_start);
     let a = Limbs {
         ptr: res.ptr.cast_const(),
         stride: res.stride,
         size: res.size,
     };
-    // SAFETY: the caller's contract covers `res`; in place is the same column at one radix, offset below it.
+    // SAFETY: the caller's contract covers `res`; in place is the same column at one radix, the offset below it.
     unsafe { BE::znx_normalize(res, base2k, res_k, res_offset, a, base2k, coeff_len) }
 }
 

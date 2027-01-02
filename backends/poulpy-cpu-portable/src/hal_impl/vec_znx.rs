@@ -47,7 +47,12 @@ macro_rules! hal_impl_vec_znx_gadget_decompose {
 #[macro_export]
 macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
     ($ring:ty) => {
-        fn vec_znx_zero(module: &Module<Self>, cols: usize, res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, $ring>, res_col: usize) {
+        fn vec_znx_zero(
+            module: &Module<Self>,
+            cols: usize,
+            res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, $ring>,
+            res_col: usize,
+        ) {
             ::poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
                 <Self as HalVecZnxDefault<$ring>>::vec_znx_zero_default(module, res, res_col)
             });
@@ -150,21 +155,6 @@ macro_rules! hal_impl_vec_znx_without_normalize_or_decompose {
         fn vec_znx_negate_assign(module: &Module<Self>, cols: usize, a: &mut VecZnxBackendMut<'_, Self, $ring>, a_col: usize) {
             ::poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
                 <Self as HalVecZnxDefault<$ring>>::vec_znx_negate_assign_default(module, a, a_col)
-            });
-        }
-
-        fn vec_znx_lsh_assign(
-            module: &Module<Self>,
-            cols: usize,
-            base2k: usize,
-            k: usize,
-            a: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, $ring>,
-            a_col: usize,
-            scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
-        ) {
-            ::poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
-                let mut scratch = scratch.borrow();
-                <Self as HalVecZnxDefault<$ring>>::vec_znx_lsh_assign_default(module, base2k, k, a, a_col, &mut scratch);
             });
         }
 

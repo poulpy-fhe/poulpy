@@ -990,22 +990,20 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                 .collect();
             let mut u = module.scalar_znx_alloc(n, rank);
             let mut u_prepared = module.svp_ppol_alloc(n, rank, PrepareHint::Reuse);
-            for l in 0..rank {
-                module.scalar_znx_fill_distribution(
-                    1,
-                    &mut scalar_znx_backend_mut::<BE, Rg>(&mut u),
-                    l,
-                    *pk.dist(),
-                    &mut source_xu,
-                );
-                module.svp_ppol_prepare(
-                    1,
-                    &mut u_prepared.to_backend_mut(),
-                    l,
-                    &scalar_znx_backend_ref::<BE, Rg>(&u),
-                    l,
-                );
-            }
+            module.scalar_znx_fill_distribution(
+                rank,
+                &mut scalar_znx_backend_mut::<BE, Rg>(&mut u),
+                0,
+                *pk.dist(),
+                &mut source_xu,
+            );
+            module.svp_ppol_prepare(
+                rank,
+                &mut u_prepared.to_backend_mut(),
+                0,
+                &scalar_znx_backend_ref::<BE, Rg>(&u),
+                0,
+            );
 
             // Independent scalar products consume only the leading key limbs,
             // exercising the narrower matrix product without the library's selection.

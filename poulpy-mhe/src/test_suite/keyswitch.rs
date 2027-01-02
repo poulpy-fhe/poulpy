@@ -876,15 +876,13 @@ where
     Module<BE>: VecZnxCopy<BE>,
 {
     let mut mask = module.glwe_mask_alloc_from_infos(ct);
-    for j in 0..ct.rank().as_usize() {
-        module.vec_znx_copy(
-            1,
-            &mut vec_znx_backend_mut::<BE, Standard>(mask.data_mut()),
-            j,
-            &vec_znx_backend_ref::<BE, Standard>(ct.data()),
-            j + 1,
-        );
-    }
+    module.vec_znx_copy(
+        ct.rank().as_usize(),
+        &mut vec_znx_backend_mut::<BE, Standard>(mask.data_mut()),
+        0,
+        &vec_znx_backend_ref::<BE, Standard>(ct.data()),
+        1,
+    );
     mask
 }
 

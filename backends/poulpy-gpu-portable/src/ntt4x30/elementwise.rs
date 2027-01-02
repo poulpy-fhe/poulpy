@@ -5,7 +5,6 @@ use cubecl::prelude::*;
 
 use super::{
     DftColumn,
-    cnv::pair_of,
     primes::{Q, sel4},
 };
 use crate::runtime::{GpuRuntime, Label, launch};
@@ -183,71 +182,6 @@ pub(crate) fn subtract_columns<RT: GpuRuntime>(res: &DftColumn, a: &DftColumn) {
         [
             res.n.ilog2() + 2,
             limbs as u32,
-            res.base,
-            res.stride,
-            a.base,
-            a.stride,
-            a.cols as u32,
-        ];
-        [Q]
-    );
-}
-
-#[cube(launch_unchecked)]
-#[allow(clippy::too_many_arguments)]
-fn subtract_pairs_kernel(
-    res: &mut [u32],
-    a: &[u32],
-    // log2 of the words of a limb, `4n`.
-    log_block: u32,
-    limbs: u32,
-    cols: u32,
-    res_base: u32,
-    res_stride: u32,
-    a_base: u32,
-    a_stride: u32,
-    a_cols: u32,
-    #[comptime] q: [u32; 4],
-) {
-    let pos = ABSOLUTE_POS as u32;
-    if pos < ((limbs * cols) << log_block) {
-        let block = pos >> log_block;
-        let word = pos - (block << log_block);
-        // The columns of a limb follow each other.
-        let limb = block / cols;
-        let col = block - limb * cols;
-        let (i, j) = pair_of(col, a_cols);
-        let q = sel4(word >> (log_block - 2u32), q);
-        let index = res_base + limb * res_stride + (col << log_block) + word;
-        let from = a_base + limb * a_stride + word;
-        let first = res[index as usize] - a[(from + (i << log_block)) as usize];
-        let second = min(first, first + q) - a[(from + (j << log_block)) as usize];
-        res[index as usize] = min(second, second + q);
-    }
-}
-
-/// Subtracts both columns of every pair of columns of `a` from the columns of `res`, which hold the pairs in row
-/// order, over the limbs both have.
-pub(crate) fn subtract_pairs<RT: GpuRuntime>(res: &DftColumn, a: &DftColumn) {
-    assert!(
-        a.n == res.n && res.cols == a.cols * a.cols.saturating_sub(1) / 2,
-        "DFT-domain operands of different shapes"
-    );
-    let limbs = res.size.min(a.size);
-    if limbs == 0 || res.cols == 0 {
-        return;
-    }
-    let units = 4 * res.n * limbs * res.cols;
-    launch!(
-        RT, Label::DftCombine, units * 4 * 4, subtract_pairs_kernel, (units, RT::GROUP, RT::GROUP);
-        [
-            res.binding => u32,
-            a.binding => u32,
-        ];
-        [
-            res.n.ilog2() + 2,
-            limbs as u32,
-            res.cols as u32,
             res.base,
             res.stride,
             a.base,

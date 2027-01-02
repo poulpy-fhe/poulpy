@@ -55,8 +55,8 @@ where
     // The constants embedded at degree n, for the naive convolution.
     let mut b_embedded = VecZnx::alloc(n, b_cols, b_size);
 
-    let mut res_want = VecZnx::alloc(n, 1, res_size);
-    let mut res_big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, res_size);
+    let mut res_want = VecZnx::alloc(n, a_cols, res_size);
+    let mut res_big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, a_cols, res_size);
 
     module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
     let a = download_vec_znx::<BE, Rg>(&a_backend);
@@ -79,24 +79,24 @@ where
             .max(module.vec_znx_normalize_tmp_bytes()),
     );
 
-    for (a_col, b_col) in (0..a_cols).flat_map(|a_col| (0..b_cols).map(move |b_col| (a_col, b_col))) {
+    for b_col in 0..b_cols {
         for cnv_offset in 0..res_size {
             module.cnv_by_const_apply(
-                1,
+                a_cols,
                 cnv_offset,
                 &mut res_big.to_backend_mut(),
                 0,
                 &vec_znx_backend_ref::<BE, Rg>(&a_backend),
-                a_col,
+                0,
                 &vec_znx_backend_ref::<BE, Rg>(&b_backend),
                 b_col,
                 &mut scratch.arena(),
             );
 
-            let res_host_template = VecZnx::alloc(n, 1, res_size);
+            let res_host_template = VecZnx::alloc(n, a_cols, res_size);
             let mut res_have_backend = upload_vec_znx::<BE, Rg>(&res_host_template);
             module.vec_znx_big_normalize(
-                1,
+                a_cols,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut res_have_backend),
                 base2k,
                 res_size * base2k,
@@ -110,19 +110,20 @@ where
             );
             let res_have = download_vec_znx::<BE, Rg>(&res_have_backend);
 
-            bivariate_convolution_naive(
-                module,
-                base2k,
-                (cnv_offset + 1) as i64,
-                &mut res_want,
-                0,
-                &a,
-                a_col,
-                &b_embedded,
-                b_col,
-                &mut scratch_setup.arena(),
-            );
-
+            for a_col in 0..a_cols {
+                bivariate_convolution_naive(
+                    module,
+                    base2k,
+                    (cnv_offset + 1) as i64,
+                    &mut res_want,
+                    a_col,
+                    &a,
+                    a_col,
+                    &b_embedded,
+                    b_col,
+                    &mut scratch_setup.arena(),
+                );
+            }
             assert_eq!(res_want, res_have);
         }
     }
@@ -144,7 +145,7 @@ where
 {
     let mut source: Source = module.source([0u8; 32]);
 
-    let a_cols: usize = 2;
+    let (cols, a_cols) = (2, 3);
     let a_size: usize = 15;
     let b_size: usize = 3;
     let res_size: usize = a_size + b_size;
@@ -154,9 +155,9 @@ where
     module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
     module.vec_znx_fill_uniform_source_all(base2k, b_size * base2k, &mut b_backend, &mut source);
 
-    let mut acc_have: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, res_size);
-    let mut acc_want: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, res_size);
-    let mut term: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, res_size);
+    let mut acc_have: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, cols, res_size);
+    let mut acc_want: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, cols, res_size);
+    let mut term: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, cols, res_size);
     let mut scratch_apply: PoisonedArena<BE> = poisoned_arena(module.cnv_by_const_apply_tmp_bytes(0, res_size, a_size, b_size));
     let mut scratch_add: PoisonedArena<BE> = poisoned_arena(module.cnv_by_const_apply_add_tmp_bytes(0, res_size, a_size, b_size));
     let mut scratch_setup: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
@@ -166,7 +167,7 @@ where
         for add_offset in [0, 1, 2, res_size / 2, res_size - 1, res_size, res_size + 1] {
             // Fused: apply the first term, accumulate the second in place.
             module.cnv_by_const_apply(
-                1,
+                cols,
                 base_offset,
                 &mut acc_have.to_backend_mut(),
                 0,
@@ -177,7 +178,7 @@ where
                 &mut scratch_apply.arena(),
             );
             module.cnv_by_const_apply_add(
-                1,
+                cols,
                 add_offset,
                 &mut acc_have.to_backend_mut(),
                 0,
@@ -190,7 +191,7 @@ where
 
             // Composition: both terms into separate BIG buffers, then added.
             module.cnv_by_const_apply(
-                1,
+                cols,
                 base_offset,
                 &mut acc_want.to_backend_mut(),
                 0,
@@ -201,7 +202,7 @@ where
                 &mut scratch_apply.arena(),
             );
             module.cnv_by_const_apply(
-                1,
+                cols,
                 add_offset,
                 &mut term.to_backend_mut(),
                 0,
@@ -211,13 +212,13 @@ where
                 1,
                 &mut scratch_apply.arena(),
             );
-            module.vec_znx_big_add_assign(1, &mut acc_want.to_backend_mut(), 0, &term.to_backend_ref(), 0);
+            module.vec_znx_big_add_assign(cols, &mut acc_want.to_backend_mut(), 0, &term.to_backend_ref(), 0);
 
             let normalized = |big: &VecZnxBigOwned<BE, Rg>, scratch: &mut PoisonedArena<BE>| {
-                let res_host_template = VecZnx::alloc(n, 1, res_size);
+                let res_host_template = VecZnx::alloc(n, cols, res_size);
                 let mut res_backend = upload_vec_znx::<BE, Rg>(&res_host_template);
                 module.vec_znx_big_normalize(
-                    1,
+                    cols,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut res_backend),
                     base2k,
                     res_size * base2k,
@@ -270,12 +271,12 @@ where
     let mut a_backend = module.vec_znx_alloc(n, a_cols, a_size);
     let mut b_backend = module.vec_znx_alloc(n, b_cols, b_size);
 
-    let mut res_want = VecZnx::alloc(n, 1, res_size);
-    // Two-column DFT destination written at column 1: covers the
+    let mut res_want = VecZnx::alloc(n, a_cols, res_size);
+    // DFT destination written from column 1 on: covers the
     // column-interleaved `VecZnxDft` indexing of the backend kernels.
     let res_dft_col: usize = 1;
-    let mut res_dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, 2, res_size);
-    let mut res_big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, res_size);
+    let mut res_dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, a_cols + 1, res_size);
+    let mut res_big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, a_cols, res_size);
 
     module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
     let a = download_vec_znx::<BE, Rg>(&a_backend);
@@ -312,64 +313,64 @@ where
         );
     }
 
-    for a_col in 0..a.cols() {
-        for b_col in 0..b.cols() {
-            for cnv_offset in 0..res_size {
-                module.cnv_apply_dft(
-                    1,
-                    cnv_offset,
-                    &mut res_dft.to_backend_mut(),
-                    res_dft_col,
-                    &a_prep.to_backend_ref(),
-                    a_col,
-                    &b_prep.to_backend_ref(),
-                    b_col,
-                    0,
-                    1,
-                    &mut scratch_apply.arena(),
-                );
+    // Each column of `b` with every column of `a`, then the columns side by side.
+    for (b_col, b_step) in [(0, 0), (1, 0), (0, 1)] {
+        for cnv_offset in 0..res_size {
+            module.cnv_apply_dft(
+                a_cols,
+                cnv_offset,
+                &mut res_dft.to_backend_mut(),
+                res_dft_col,
+                &a_prep.to_backend_ref(),
+                0,
+                &b_prep.to_backend_ref(),
+                b_col,
+                b_step,
+                1,
+                &mut scratch_apply.arena(),
+            );
 
-                module.vec_znx_idft_apply(
-                    1,
-                    &mut res_big.to_backend_mut(),
-                    0,
-                    &res_dft.to_backend_ref(),
-                    res_dft_col,
-                    &mut scratch_setup.arena(),
-                );
+            module.vec_znx_idft_apply(
+                a_cols,
+                &mut res_big.to_backend_mut(),
+                0,
+                &res_dft.to_backend_ref(),
+                res_dft_col,
+                &mut scratch_setup.arena(),
+            );
 
-                let res_host_template = VecZnx::alloc(n, 1, res_size);
-                let mut res_have_backend = upload_vec_znx::<BE, Rg>(&res_host_template);
-                module.vec_znx_big_normalize(
-                    1,
-                    &mut vec_znx_backend_mut::<BE, Rg>(&mut res_have_backend),
-                    base2k,
-                    res_size * base2k,
-                    0,
-                    0,
-                    &res_big.to_backend_ref(),
-                    base2k,
-                    0,
-                    &mut [],
-                    &mut scratch_setup.arena(),
-                );
-                let res_have = download_vec_znx::<BE, Rg>(&res_have_backend);
+            let res_host_template = VecZnx::alloc(n, a_cols, res_size);
+            let mut res_have_backend = upload_vec_znx::<BE, Rg>(&res_host_template);
+            module.vec_znx_big_normalize(
+                a_cols,
+                &mut vec_znx_backend_mut::<BE, Rg>(&mut res_have_backend),
+                base2k,
+                res_size * base2k,
+                0,
+                0,
+                &res_big.to_backend_ref(),
+                base2k,
+                0,
+                &mut [],
+                &mut scratch_setup.arena(),
+            );
+            let res_have = download_vec_znx::<BE, Rg>(&res_have_backend);
 
+            for a_col in 0..a_cols {
                 bivariate_convolution_naive(
                     module,
                     base2k,
                     (cnv_offset + 1) as i64,
                     &mut res_want,
-                    0,
+                    a_col,
                     &a,
                     a_col,
                     &b,
-                    b_col,
+                    b_col + a_col * b_step,
                     &mut scratch_setup.arena(),
                 );
-
-                assert_eq!(res_want, res_have);
             }
+            assert_eq!(res_want, res_have);
         }
     }
     convolution_shapes::<M, BE, Rg>(module, n, base2k);
@@ -508,12 +509,12 @@ where
     let mut a_prep: CnvPVecLOwned<BE, Rg> = module.cnv_pvec_left_alloc(n, cols, a_size, PrepareHint::Reuse);
     let mut b_prep: CnvPVecROwned<BE, Rg> = module.cnv_pvec_right_alloc(n, cols, b_size, PrepareHint::Reuse);
 
-    // Two-column accumulators exercised at both columns: covers the
-    // column-interleaved `VecZnxDft` indexing of the backend kernels.
-    let res_cols: usize = 2;
+    // Accumulators written from column 1 on: covers the column-interleaved
+    // `VecZnxDft` indexing of the backend kernels.
+    let (res_cols, res_col) = (cols + 1, 1);
     let mut res_acc: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, res_cols, res_size);
     let mut res_ref: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, res_cols, res_size);
-    let mut tmp_dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, 1, res_size);
+    let mut tmp_dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, cols, res_size);
 
     let mut scratch_apply: PoisonedArena<BE> = poisoned_arena(module.cnv_apply_dft_tmp_bytes(0, res_size, a_size, b_size));
     let mut scratch_add: PoisonedArena<BE> = poisoned_arena(module.cnv_apply_dft_add_tmp_bytes(0, res_size, a_size, b_size));
@@ -540,73 +541,70 @@ where
         );
     }
 
-    for res_col in 0..res_cols {
-        // Identical deterministic initial accumulator content for both paths.
-        module.cnv_apply_dft(
-            1,
-            0,
-            &mut res_acc.to_backend_mut(),
-            res_col,
-            &a_prep.to_backend_ref(),
-            0,
-            &b_prep.to_backend_ref(),
-            0,
-            0,
-            1,
-            &mut scratch_apply.arena(),
-        );
-        module.cnv_apply_dft(
-            1,
-            0,
-            &mut res_ref.to_backend_mut(),
-            res_col,
-            &a_prep.to_backend_ref(),
-            0,
-            &b_prep.to_backend_ref(),
-            0,
-            0,
-            1,
-            &mut scratch_apply.arena(),
-        );
+    // Identical deterministic initial accumulator content for both paths.
+    module.cnv_apply_dft(
+        cols,
+        0,
+        &mut res_acc.to_backend_mut(),
+        res_col,
+        &a_prep.to_backend_ref(),
+        0,
+        &b_prep.to_backend_ref(),
+        0,
+        0,
+        1,
+        &mut scratch_apply.arena(),
+    );
+    module.cnv_apply_dft(
+        cols,
+        0,
+        &mut res_ref.to_backend_mut(),
+        res_col,
+        &a_prep.to_backend_ref(),
+        0,
+        &b_prep.to_backend_ref(),
+        0,
+        0,
+        1,
+        &mut scratch_apply.arena(),
+    );
 
-        for a_col in 0..cols {
-            for b_col in 0..cols {
-                for cnv_offset in (0..res_size).step_by(3) {
-                    module.cnv_apply_dft_add(
-                        1,
-                        cnv_offset,
-                        &mut res_acc.to_backend_mut(),
-                        res_col,
-                        &a_prep.to_backend_ref(),
-                        a_col,
-                        &b_prep.to_backend_ref(),
-                        b_col,
-                        0,
-                        1,
-                        &mut scratch_add.arena(),
-                    );
+    // Each column of `b` with every column of `a`, then the columns side by side.
+    for (b_col, b_step) in [(0, 0), (1, 0), (0, 1)] {
+        for cnv_offset in (0..res_size).step_by(3) {
+            module.cnv_apply_dft_add(
+                cols,
+                cnv_offset,
+                &mut res_acc.to_backend_mut(),
+                res_col,
+                &a_prep.to_backend_ref(),
+                0,
+                &b_prep.to_backend_ref(),
+                b_col,
+                b_step,
+                1,
+                &mut scratch_add.arena(),
+            );
 
-                    module.cnv_apply_dft(
-                        1,
-                        cnv_offset,
-                        &mut tmp_dft.to_backend_mut(),
-                        0,
-                        &a_prep.to_backend_ref(),
-                        a_col,
-                        &b_prep.to_backend_ref(),
-                        b_col,
-                        0,
-                        1,
-                        &mut scratch_apply.arena(),
-                    );
-                    module.vec_znx_dft_add_assign(1, &mut res_ref.to_backend_mut(), res_col, &tmp_dft.to_backend_ref(), 0);
+            module.cnv_apply_dft(
+                cols,
+                cnv_offset,
+                &mut tmp_dft.to_backend_mut(),
+                0,
+                &a_prep.to_backend_ref(),
+                0,
+                &b_prep.to_backend_ref(),
+                b_col,
+                b_step,
+                1,
+                &mut scratch_apply.arena(),
+            );
+            module.vec_znx_dft_add_assign(cols, &mut res_ref.to_backend_mut(), res_col, &tmp_dft.to_backend_ref(), 0);
 
-                    assert!(
-                        BE::to_host_bytes(res_acc.data()) == BE::to_host_bytes(res_ref.data()),
-                        "accumulate != apply + add (res_col={res_col} a_col={a_col} b_col={b_col} cnv_offset={cnv_offset})"
-                    );
-                }
-            }
+            assert!(
+                BE::to_host_bytes(res_acc.data()) == BE::to_host_bytes(res_ref.data()),
+                "accumulate != apply + add (b_col={b_col} b_step={b_step} cnv_offset={cnv_offset})"
+            );
         }
     }
 }
@@ -638,22 +636,23 @@ where
     let a_size: usize = 15;
     let b_size: usize = 15;
     let res_size: usize = a_size + b_size;
-    // Two-column destination written at column 1: covers the column-interleaved
+    // Destination written from column 1 on: covers the column-interleaved
     // `VecZnxDft` indexing of the backend kernels.
     let res_col: usize = 1;
 
-    let mut a_backend = module.vec_znx_alloc(n, cols, a_size);
+    // One more column than the sum has, for the terms that start at the second.
+    let mut a_backend = module.vec_znx_alloc(n, cols + 1, a_size);
     let mut b_backend = module.vec_znx_alloc(n, cols, b_size);
     module.vec_znx_fill_uniform_source_all(17, a_size * 17, &mut a_backend, &mut source);
     module.vec_znx_fill_uniform_source_all(17, b_size * 17, &mut b_backend, &mut source);
 
-    let mut a_prep: CnvPVecLOwned<BE, Rg> = module.cnv_pvec_left_alloc(n, cols, a_size, PrepareHint::Reuse);
+    let mut a_prep: CnvPVecLOwned<BE, Rg> = module.cnv_pvec_left_alloc(n, cols + 1, a_size, PrepareHint::Reuse);
     let mut b_prep: CnvPVecROwned<BE, Rg> = module.cnv_pvec_right_alloc(n, cols, b_size, PrepareHint::Reuse);
 
-    let mut res_fused: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, 2, res_size);
-    let mut res_ref: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, 2, res_size);
-    let mut big_fused: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, res_size);
-    let mut big_ref: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, 1, res_size);
+    let mut res_fused: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, cols + 1, res_size);
+    let mut res_ref: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(n, cols + 1, res_size);
+    let mut big_fused: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, cols, res_size);
+    let mut big_ref: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, cols, res_size);
 
     let mut scratch_sum: PoisonedArena<BE> = poisoned_arena(module.cnv_apply_dft_sum_tmp_bytes(0, res_size, a_size, b_size));
     let mut scratch_apply: PoisonedArena<BE> = poisoned_arena(module.cnv_apply_dft_tmp_bytes(0, res_size, a_size, b_size));
@@ -699,7 +698,7 @@ where
                 })
                 .collect();
             module.cnv_apply_dft_sum(
-                1,
+                cols,
                 cnv_offset,
                 &mut res_fused.to_backend_mut(),
                 res_col,
@@ -711,7 +710,7 @@ where
         for (idx, &(a_col, b_col)) in term_cols.iter().enumerate() {
             if idx == 0 {
                 module.cnv_apply_dft(
-                    1,
+                    cols,
                     cnv_offset,
                     &mut res_ref.to_backend_mut(),
                     res_col,
@@ -725,7 +724,7 @@ where
                 );
             } else {
                 module.cnv_apply_dft_add(
-                    1,
+                    cols,
                     cnv_offset,
                     &mut res_ref.to_backend_mut(),
                     res_col,
@@ -742,7 +741,7 @@ where
 
         // Compare in the normalized coefficient domain.
         module.vec_znx_idft_apply(
-            1,
+            cols,
             &mut big_fused.to_backend_mut(),
             0,
             &res_fused.to_backend_ref(),
@@ -750,7 +749,7 @@ where
             &mut scratch_setup.arena(),
         );
         module.vec_znx_idft_apply(
-            1,
+            cols,
             &mut big_ref.to_backend_mut(),
             0,
             &res_ref.to_backend_ref(),
@@ -758,11 +757,11 @@ where
             &mut scratch_setup.arena(),
         );
 
-        let host_template = VecZnx::alloc(n, 1, res_size);
+        let host_template = VecZnx::alloc(n, cols, res_size);
         let mut have_backend = upload_vec_znx::<BE, Rg>(&host_template);
         let mut want_backend = upload_vec_znx::<BE, Rg>(&host_template);
         module.vec_znx_big_normalize(
-            1,
+            cols,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut have_backend),
             base2k,
             res_size * base2k,
@@ -775,7 +774,7 @@ where
             &mut scratch_setup.arena(),
         );
         module.vec_znx_big_normalize(
-            1,
+            cols,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut want_backend),
             base2k,
             res_size * base2k,
@@ -1316,17 +1315,15 @@ fn bivariate_tensoring_naive<M, BE: crate::test_suite::TestBackend<Rg>, Rg: Ring
     }
 
     let mut res_backend = upload_vec_znx::<BE, Rg>(res);
-    for i in 0..cols {
-        module.vec_znx_normalize_assign(
-            1,
-            base2k,
-            res_backend.size() * base2k,
-            0,
-            &mut vec_znx_backend_mut::<BE, Rg>(&mut res_backend),
-            i,
-            scratch,
-        );
-    }
+    module.vec_znx_normalize_assign(
+        cols,
+        base2k,
+        res_backend.size() * base2k,
+        0,
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res_backend),
+        0,
+        scratch,
+    );
     *res = download_vec_znx::<BE, Rg>(&res_backend);
 }
 
@@ -1549,15 +1546,13 @@ where
     M: ModuleN + VecZnxSwitchRing<BE, Rg>,
 {
     let mut res = upload_vec_znx::<BE, Rg>(&VecZnx::alloc(n, a.cols(), a.size()));
-    for col in 0..a.cols() {
-        module.vec_znx_switch_ring(
-            1,
-            &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
-            col,
-            &vec_znx_backend_ref::<BE, Rg>(a),
-            col,
-        );
-    }
+    module.vec_znx_switch_ring(
+        a.cols(),
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        0,
+        &vec_znx_backend_ref::<BE, Rg>(a),
+        0,
+    );
     res
 }
 
@@ -2116,16 +2111,14 @@ where
     };
     let automorphism = |p: i64, b: &VecZnx<BE::OwnedBuf, i64, Rg>| {
         let mut res = module.vec_znx_alloc(b.n(), cols, b_size);
-        for col in 0..cols {
-            module.vec_znx_automorphism(
-                1,
-                p,
-                &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
-                col,
-                &vec_znx_backend_ref::<BE, Rg>(b),
-                col,
-            );
-        }
+        module.vec_znx_automorphism(
+            cols,
+            p,
+            &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+            0,
+            &vec_znx_backend_ref::<BE, Rg>(b),
+            0,
+        );
         res
     };
 

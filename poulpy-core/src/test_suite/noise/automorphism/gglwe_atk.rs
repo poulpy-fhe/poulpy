@@ -163,16 +163,14 @@ pub fn test_gglwe_automorphism_key_automorphism<
                 let sk_backend_as_vec = crate::test_suite::noise::scalar_znx_as_vec_znx_backend_ref::<BE, Rg>(&sk_backend);
                 let mut sk_auto_backend_as_vec =
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_auto_backend);
-                for i in 0..rank {
-                    module.vec_znx_automorphism(
-                        1,
-                        module.galois_element_inv::<Rg>(p0 * p1),
-                        &mut sk_auto_backend_as_vec,
-                        i,
-                        &sk_backend_as_vec,
-                        i,
-                    );
-                }
+                module.vec_znx_automorphism(
+                    rank,
+                    module.galois_element_inv::<Rg>(p0 * p1),
+                    &mut sk_auto_backend_as_vec,
+                    0,
+                    &sk_backend_as_vec,
+                    0,
+                );
             }
             BE::copy_to_host(&sk_auto_backend.data, sk_auto.data_mut().data.as_mut());
 
@@ -326,16 +324,14 @@ pub fn test_gglwe_automorphism_key_automorphism_assign<
                 let sk_backend_as_vec = crate::test_suite::noise::scalar_znx_as_vec_znx_backend_ref::<BE, Rg>(&sk_backend);
                 let mut sk_auto_backend_as_vec =
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_auto_backend);
-                for i in 0..rank {
-                    module.vec_znx_automorphism(
-                        1,
-                        module.galois_element_inv::<Rg>(p0 * p1),
-                        &mut sk_auto_backend_as_vec,
-                        i,
-                        &sk_backend_as_vec,
-                        i,
-                    );
-                }
+                module.vec_znx_automorphism(
+                    rank,
+                    module.galois_element_inv::<Rg>(p0 * p1),
+                    &mut sk_auto_backend_as_vec,
+                    0,
+                    &sk_backend_as_vec,
+                    0,
+                );
             }
             BE::copy_to_host(&sk_auto_backend.data, sk_auto.data_mut().data.as_mut());
 
@@ -468,16 +464,14 @@ pub fn test_gglwe_automorphism_key_automorphism_own_layout<
             let sk_backend_as_vec = crate::test_suite::noise::scalar_znx_as_vec_znx_backend_ref::<BE, Rg>(&sk_backend);
             let mut sk_auto_backend_as_vec =
                 crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_auto_backend);
-            for i in 0..rank {
-                module.vec_znx_automorphism(
-                    1,
-                    module.galois_element_inv::<Rg>(p0 * p1),
-                    &mut sk_auto_backend_as_vec,
-                    i,
-                    &sk_backend_as_vec,
-                    i,
-                );
-            }
+            module.vec_znx_automorphism(
+                rank,
+                module.galois_element_inv::<Rg>(p0 * p1),
+                &mut sk_auto_backend_as_vec,
+                0,
+                &sk_backend_as_vec,
+                0,
+            );
         }
         BE::copy_to_host(&sk_auto_backend.data, sk_auto.data_mut().data.as_mut());
         let mut sk_auto_prepared: GLWESecretPrepared<BE::OwnedBuf, BE, Rg> = module.glwe_secret_prepared_alloc(rank.into());

@@ -314,16 +314,14 @@ fn sample_glwe() -> GLWE<AlignedBuf, i64, Standard> {
     let module: Module<FFT64Portable> = Module::new(256);
     let mut ct: GLWE<AlignedBuf, i64, Standard> = module.glwe_alloc_from_infos(&layout);
     let mut source = module.source([7u8; 32]);
-    for col in 0..layout.rank.as_usize() + 1 {
-        module.vec_znx_fill_uniform_source(
-            1,
-            40,
-            ct.size() * 40,
-            &mut vec_znx_backend_mut::<FFT64Portable, Standard>(ct.data_mut()),
-            col,
-            &mut source,
-        );
-    }
+    module.vec_znx_fill_uniform_source(
+        layout.rank.as_usize() + 1,
+        40,
+        ct.size() * 40,
+        &mut vec_znx_backend_mut::<FFT64Portable, Standard>(ct.data_mut()),
+        0,
+        &mut source,
+    );
     ct
 }
 

@@ -110,28 +110,6 @@ pub trait VecZnxBigAddAssign<B: Backend, Rg: Ring = Standard> {
         a: &VecZnxBigBackendRef<'_, B, Rg>,
         a_col: usize,
     );
-
-    /// Adds the sum of `cols` consecutive columns of `a` into column `res_col` of `res`.
-    ///
-    /// ```text
-    /// op         vec_znx_big_sum_columns_add_assign(cols, res, res_col, a, a_col)
-    /// class      derived
-    /// mutation   accumulate
-    /// definition vec_znx_big_add_assign(1, res, res_col, a, a_col + c) for c = 0, 1, ..., cols - 1
-    /// domain     as for vec_znx_big_add_assign at every c; a_col + c < a.cols()
-    /// ensures    cols = 0 changes nothing
-    /// fallback   default body: vec_znx_big_add_assign of each column in increasing order
-    /// override   allowed, bit-exact
-    /// test       test_vec_znx_big_columns
-    /// ```
-    fn vec_znx_big_sum_columns_add_assign(
-        &self,
-        cols: usize,
-        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &VecZnxBigBackendRef<'_, B, Rg>,
-        a_col: usize,
-    );
 }
 
 /// Sum of a big-word vector and a coefficient-domain vector.

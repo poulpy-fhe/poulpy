@@ -3,10 +3,7 @@ use poulpy_hal::{
         Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
         VecZnxBigBackendMut, VecZnxBigBackendRef,
     },
-    oep::{
-        HalVecZnxBigImpl, check_big_normalize, check_big_normalize_witnesses, check_columns, vec_znx_big_normalize_each,
-        vec_znx_big_sum_columns_add_assign_derived,
-    },
+    oep::{HalVecZnxBigImpl, check_big_normalize, check_big_normalize_witnesses, check_columns, vec_znx_big_normalize_each},
     prng::{PRNGId, refuse_prng},
     sampling::Noise,
     source::Source,
@@ -22,7 +19,7 @@ use crate::{
     runtime::GpuRuntime,
     znx::{
         Column, KERNEL_RADIX, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_columns, normalize_columns_taking,
-        normalize_taking, permute, scalar_product, sum_columns,
+        normalize_taking, permute, scalar_product,
     },
 };
 
@@ -555,24 +552,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         };
         let (a, b) = (or_empty(a, &res), or_empty(b, &res));
         lincomb::<RT>(&res, res.first.size, Term::plus(&a), Term::minus(&b));
-    }
-
-    fn vec_znx_big_sum_columns_add_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut VecZnxBigBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &VecZnxBigBackendRef<'_, Self, R>,
-        a_col: usize,
-    ) {
-        if cols <= 1 || a.n() != res.n() {
-            return vec_znx_big_sum_columns_add_assign_derived::<Self, R>(module, cols, res, res_col, a, a_col);
-        }
-        check_columns(cols, &[(res_col, 0, res.cols()), (a_col, 1, a.cols())]);
-        let a_columns = big_column_range(a, a_col, cols);
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        let Some(a) = a_columns else { return };
-        sum_columns::<RT>(&res, &a);
     }
 
     fn vec_znx_big_normalize_carry_tmp_bytes(

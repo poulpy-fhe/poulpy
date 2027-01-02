@@ -244,9 +244,14 @@ where
     {
         let src = ScalarZnxAsVecZnxBackendRef::<BE>::as_vec_znx_backend(sk.data());
         let mut dst = ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(sigma.data_mut());
-        for col in 0..sk.rank().as_usize() {
-            module.vec_znx_automorphism(1, module.galois_element_inv::<Standard>(p), &mut dst, col, &src, col);
-        }
+        module.vec_znx_automorphism(
+            sk.rank().as_usize(),
+            module.galois_element_inv::<Standard>(p),
+            &mut dst,
+            0,
+            &src,
+            0,
+        );
     }
     let mut prepared: GLWESecretPrepared<AlignedBuf, BE> = module.glwe_secret_prepared_alloc(sk.rank());
     module.glwe_secret_prepare(&mut prepared, &sigma);

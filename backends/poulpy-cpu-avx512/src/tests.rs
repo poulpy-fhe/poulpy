@@ -86,9 +86,6 @@ poulpy_core::core_parity_test_suite! {
         glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
         glwe_tensor => poulpy_core::test_suite::parity::test_glwe_tensor_parity,
         glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     },
     ring_free_tests = {
         glwe_mul_xp_minus_one => poulpy_core::test_suite::parity::test_glwe_mul_xp_minus_one_parity,
@@ -96,7 +93,6 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
-        glwe_ci_conversion => poulpy_core::test_suite::parity::test_glwe_ci_conversion_parity,
         glwe_mul_monomial_sum => poulpy_core::test_suite::parity::test_glwe_mul_monomial_sum_parity,
     }
 }
@@ -160,9 +156,6 @@ poulpy_core::core_parity_test_suite! {
         glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
         glwe_tensor => poulpy_core::test_suite::parity::test_glwe_tensor_parity,
         glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     },
     ring_free_tests = {
         glwe_mul_xp_minus_one => poulpy_core::test_suite::parity::test_glwe_mul_xp_minus_one_parity,
@@ -170,7 +163,6 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
-        glwe_ci_conversion => poulpy_core::test_suite::parity::test_glwe_ci_conversion_parity,
         glwe_mul_monomial_sum => poulpy_core::test_suite::parity::test_glwe_mul_monomial_sum_parity,
     }
 }
@@ -214,9 +206,6 @@ poulpy_core::core_parity_test_suite! {
         glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
         glwe_tensor => poulpy_core::test_suite::parity::test_glwe_tensor_parity,
         glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     },
     ring_free_tests = {
         glwe_mul_xp_minus_one => poulpy_core::test_suite::parity::test_glwe_mul_xp_minus_one_parity,
@@ -224,7 +213,6 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
-        glwe_ci_conversion => poulpy_core::test_suite::parity::test_glwe_ci_conversion_parity,
         glwe_mul_monomial_sum => poulpy_core::test_suite::parity::test_glwe_mul_monomial_sum_parity,
     }
 }
@@ -387,9 +375,6 @@ poulpy_core::core_parity_test_suite! {
         glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
         glwe_tensor => poulpy_core::test_suite::parity::test_glwe_tensor_parity,
         glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     },
     ring_free_tests = {
         glwe_mul_xp_minus_one => poulpy_core::test_suite::parity::test_glwe_mul_xp_minus_one_parity,
@@ -397,7 +382,6 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
-        glwe_ci_conversion => poulpy_core::test_suite::parity::test_glwe_ci_conversion_parity,
         glwe_mul_monomial_sum => poulpy_core::test_suite::parity::test_glwe_mul_monomial_sum_parity,
     }
 }
@@ -441,9 +425,6 @@ poulpy_core::core_parity_test_suite! {
         glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
         glwe_tensor => poulpy_core::test_suite::parity::test_glwe_tensor_parity,
         glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     },
     ring_free_tests = {
         glwe_mul_xp_minus_one => poulpy_core::test_suite::parity::test_glwe_mul_xp_minus_one_parity,
@@ -451,7 +432,6 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
-        glwe_ci_conversion => poulpy_core::test_suite::parity::test_glwe_ci_conversion_parity,
         glwe_mul_monomial_sum => poulpy_core::test_suite::parity::test_glwe_mul_monomial_sum_parity,
     }
 }
@@ -565,9 +545,6 @@ poulpy_core::core_parity_test_suite! {
         glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
         glwe_tensor => poulpy_core::test_suite::parity::test_glwe_tensor_parity,
         glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     },
     ring_free_tests = {
         glwe_mul_xp_minus_one => poulpy_core::test_suite::parity::test_glwe_mul_xp_minus_one_parity,
@@ -575,7 +552,6 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
-        glwe_ci_conversion => poulpy_core::test_suite::parity::test_glwe_ci_conversion_parity,
         glwe_mul_monomial_sum => poulpy_core::test_suite::parity::test_glwe_mul_monomial_sum_parity,
     }
 }

@@ -227,17 +227,6 @@ impl_vec_znx_dft_delegate!(
     ) {
         B::vec_znx_dft_sum_columns_sub_assign(self, cols, res, res_col, a, a_col)
     }
-
-    fn vec_znx_dft_sub_pairs_assign(
-        &self,
-        cols: usize,
-        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &VecZnxDftBackendRef<'_, B, Rg>,
-        a_col: usize,
-    ) {
-        B::vec_znx_dft_sub_pairs_assign(self, cols, res, res_col, a, a_col)
-    }
 );
 
 impl_vec_znx_dft_delegate!(

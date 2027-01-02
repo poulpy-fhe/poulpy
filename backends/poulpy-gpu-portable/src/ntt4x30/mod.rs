@@ -37,10 +37,10 @@ pub(crate) use cnv::{TensorPair, convolution_tensor_sum, convolution_tensor_sum_
 pub(crate) use crt::{crt_at, crt_pair_at, to_big, to_big_clearing};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use elementwise::gather;
-pub(crate) use elementwise::{DftTerm, combine, subtract_columns, subtract_pairs};
+pub(crate) use elementwise::{DftTerm, combine, subtract_columns};
 pub(crate) use ntt::{forward, inverse, inverse_head, inverse_tail};
 pub(crate) use primes::Consts;
-pub(crate) use svp::{scale, scale_pairs};
+pub(crate) use svp::scale;
 pub(crate) use tables::{RingTables, Tables};
 pub(crate) use vmp::{
     MANY_SOURCES, Pmat, Tail, digit_product, digit_product_inverse, digit_products, digit_products_inverse, extract_rows,

@@ -10,12 +10,6 @@ use poulpy_core::reference::{
     keyswitching::glwe::{gglwe_product_digits_strided_reference, gglwe_product_digits_strided_tmp_bytes_reference},
     operations::GLWETensoringReference,
 };
-#[cfg(feature = "enable-core")]
-use poulpy_core::{
-    GLWEAdd, GLWECIEmbed, GLWECITrace, GLWECopy, GLWEMulXpMinusOne, GLWENegate, GLWENormalize, GLWERotate, GLWEShift, GLWESub,
-    GLWESwitchDegree, GLWEZero,
-    layouts::{BackendGLWE, GLWEToBackendMut},
-};
 use poulpy_hal::{
     AlignedBuf,
     api::{
@@ -64,17 +58,15 @@ fn vector<R: Ring>(n: usize, cols: usize, size: usize, seed: &mut u64) -> VecZnx
 fn transformed<R: Ring>(module: &Module<Gpu>, n: usize, cols: usize, size: usize, seed: &mut u64) -> VecZnxDftOwned<Gpu, R> {
     let source = vector::<R>(n, cols, size, seed);
     let mut dft = module.vec_znx_dft_alloc(n, cols, size);
-    for col in 0..cols {
-        module.vec_znx_dft_apply(
-            1,
-            1,
-            0,
-            &mut dft.to_backend_mut(),
-            col,
-            &vec_znx_backend_ref::<Gpu, R>(&source),
-            col,
-        );
-    }
+    module.vec_znx_dft_apply(
+        cols,
+        1,
+        0,
+        &mut dft.to_backend_mut(),
+        0,
+        &vec_znx_backend_ref::<Gpu, R>(&source),
+        0,
+    );
     dft
 }
 
@@ -114,17 +106,15 @@ fn digits_case<R: Ring>(
             a_size,
         );
         let mut dft = module.vec_znx_dft_alloc(n, cols_in, a_size);
-        for col in 0..cols_in {
-            module.vec_znx_dft_apply(
-                1,
-                1,
-                0,
-                &mut dft.to_backend_mut(),
-                col,
-                &vec_znx_backend_ref::<Gpu, R>(&source),
-                col,
-            );
-        }
+        module.vec_znx_dft_apply(
+            cols_in,
+            1,
+            0,
+            &mut dft.to_backend_mut(),
+            0,
+            &vec_znx_backend_ref::<Gpu, R>(&source),
+            0,
+        );
         dft
     };
     let matrix = MatZnx::from_data(
@@ -188,32 +178,30 @@ fn digits_case<R: Ring>(
         let mut rotated_want = transformed::<R>(module, n, cols_out, res_size, &mut accumulator_seed);
         let mut rotated_have = transformed::<R>(module, n, cols_out, res_size, &mut seed);
         let mut sum = module.vec_znx_dft_alloc(n, cols_out, product_size);
-        for col in 0..cols_out {
-            module.vec_znx_dft_copy(1, 1, 0, &mut sum.to_backend_mut(), col, &want.to_backend_ref(), col);
-        }
+        module.vec_znx_dft_copy(cols_out, 1, 0, &mut sum.to_backend_mut(), 0, &want.to_backend_ref(), 0);
         module.vec_znx_dft_add_assign(1, &mut sum.to_backend_mut(), 0, &body.to_backend_ref(), 0);
-        for col in 0..cols_out {
-            if accumulate {
-                module.vec_znx_dft_automorphism_add_with_plan(
-                    1,
-                    &plan,
-                    &mut rotated_want.to_backend_mut(),
-                    col,
-                    &sum.to_backend_ref(),
-                    col,
-                    &mut scratch.arena(),
-                );
-            } else {
-                module.vec_znx_dft_automorphism_with_plan(
-                    1,
-                    &plan,
-                    &mut rotated_want.to_backend_mut(),
-                    col,
-                    &sum.to_backend_ref(),
-                    col,
-                );
-            }
+
+        if accumulate {
+            module.vec_znx_dft_automorphism_add_with_plan(
+                cols_out,
+                &plan,
+                &mut rotated_want.to_backend_mut(),
+                0,
+                &sum.to_backend_ref(),
+                0,
+                &mut scratch.arena(),
+            );
+        } else {
+            module.vec_znx_dft_automorphism_with_plan(
+                cols_out,
+                &plan,
+                &mut rotated_want.to_backend_mut(),
+                0,
+                &sum.to_backend_ref(),
+                0,
+            );
         }
+
         crate::hal_impl::gglwe_product_fused(
             &mut rotated_have.to_backend_mut(),
             product_size,
@@ -1205,10 +1193,27 @@ macro_rules! bootstrap_shapes {
             let (cols, size) = (dft.cols(), dft.size());
             let mut big = module.vec_znx_big_alloc(n, cols, size);
             let mut out = upload(n, cols, size, &mut 1);
-            for col in 0..cols {
-                module.vec_znx_idft_apply(1, &mut big.to_backend_mut(), col, &dft.to_backend_ref(), col, &mut arena(module.vec_znx_idft_apply_tmp_bytes()).arena());
-                module.vec_znx_big_normalize(1, &mut vec_znx_backend_mut::<B, Standard>(&mut out), base2k, size * base2k, 0, col, &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big), base2k, col, &mut [], &mut arena(module.vec_znx_big_normalize_tmp_bytes()).arena());
-            }
+            module.vec_znx_idft_apply(
+                cols,
+                &mut big.to_backend_mut(),
+                0,
+                &dft.to_backend_ref(),
+                0,
+                &mut arena(module.vec_znx_idft_apply_tmp_bytes()).arena(),
+            );
+            module.vec_znx_big_normalize(
+                cols,
+                &mut vec_znx_backend_mut::<B, Standard>(&mut out),
+                base2k,
+                size * base2k,
+                0,
+                0,
+                &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
+                base2k,
+                0,
+                &mut [],
+                &mut arena(module.vec_znx_big_normalize_tmp_bytes()).arena(),
+            );
             B::to_host_bytes(out.data())
         };
         let mut results: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1371,7 +1376,7 @@ fn bootstrap_shapes_match_portable_at_full_degree() {
 }
 
 /// `vec_znx_big_normalize` on the backend `$be` at the radices `$a_base2k`
-/// to `$res_base2k`, from the same `i128` limbs: the normalized limbs.
+/// to `$res_base2k`, from two columns of the same `i128` limbs: the normalized limbs.
 macro_rules! big_normalized {
     ($be:ty, $bytes:expr, $res_bytes:expr, $n:expr, $size:expr, $res_size:expr, $a_base2k:expr, $res_base2k:expr, $offset:expr) => {{
         type B = $be;
@@ -1380,12 +1385,24 @@ macro_rules! big_normalized {
         let big = poulpy_hal::layouts::VecZnxBig::<<B as Backend>::OwnedBuf, i128, B>::from_data(
             B::from_host_bytes($bytes),
             $n,
-            1,
+            2,
             $size,
         );
         let mut res: VecZnx<<B as Backend>::OwnedBuf, i64> =
-            VecZnx::from_data(B::from_host_bytes($res_bytes), $n, 1, $res_size);
-        module.vec_znx_big_normalize(1, &mut vec_znx_backend_mut::<B, Standard>(&mut res), $res_base2k, $res_size * $res_base2k, $offset, 0, &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big), $a_base2k, 0, &mut [], &mut scratch.arena());
+            VecZnx::from_data(B::from_host_bytes($res_bytes), $n, 2, $res_size);
+        module.vec_znx_big_normalize(
+            2,
+            &mut vec_znx_backend_mut::<B, Standard>(&mut res),
+            $res_base2k,
+            $res_size * $res_base2k,
+            $offset,
+            0,
+            &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
+            $a_base2k,
+            0,
+            &mut [],
+            &mut scratch.arena(),
+        );
         B::to_host_bytes(res.data())
     }};
 }
@@ -1397,7 +1414,7 @@ fn big_normalize_at_wide_radices_matches_portable() {
     let (n, size) = (16usize, 3usize);
     let mut seed = 0x0123_4567_89ab_cdefu64;
     // Values of up to 120 bits, both signs.
-    let bytes: Vec<u8> = coefficients(2 * n * size, &mut seed)
+    let bytes: Vec<u8> = coefficients(4 * n * size, &mut seed)
         .chunks(16)
         .flat_map(|pair| {
             let (lo, hi) = (
@@ -1415,7 +1432,7 @@ fn big_normalize_at_wide_radices_matches_portable() {
         (100, 1, 40, 0),
     ] {
         // Both destinations start from the same unrelated content.
-        let before = coefficients(n * res_size, &mut seed);
+        let before = coefficients(2 * n * res_size, &mut seed);
         let have = big_normalized!(Gpu, &bytes, &before, n, size, res_size, a_base2k, res_base2k, offset);
         let want = big_normalized!(
             poulpy_cpu_portable::NTT4x30Portable,
@@ -1454,10 +1471,22 @@ macro_rules! big_carried {
             VecZnx::from_data(B::from_host_bytes(&$before[..$n * size * 8]), $n, 1, size)
         };
         let (mut res, mut quotient, mut remainder) = (column(res_size), column(quotient_size), column(remainder_size.unwrap_or(1)));
-        module.vec_znx_big_normalize(1, &mut vec_znx_backend_mut::<B, $ring>(&mut res), res_base2k, res_k, offset, 0, &VecZnxBigToBackendRef::to_backend_ref(&big), a_base2k, 0, &mut [poulpy_hal::layouts::RoundingWitness::Carry(RoundingCarry {
+        module.vec_znx_big_normalize(
+            1,
+            &mut vec_znx_backend_mut::<B, $ring>(&mut res),
+            res_base2k,
+            res_k,
+            offset,
+            0,
+            &VecZnxBigToBackendRef::to_backend_ref(&big),
+            a_base2k,
+            0,
+            &mut [poulpy_hal::layouts::RoundingWitness::Carry(RoundingCarry {
                 quotient: (vec_znx_backend_mut::<B, $ring>(&mut quotient), 0),
                 remainder: remainder_size.map(|_| (vec_znx_backend_mut::<B, $ring>(&mut remainder), 0)),
-            })], &mut scratch.arena());
+            })],
+            &mut scratch.arena(),
+        );
         (
             B::to_host_bytes(res.data()),
             B::to_host_bytes(quotient.data()),
@@ -1826,18 +1855,39 @@ fn idft_normalize_carry_is_the_carry_of_its_sum() {
 }
 
 /// `vec_znx_idft_normalize` on the backend `$be` at the radices `$a_base2k`
-/// to `$res_base2k`, from the transform of the same limbs plus an addend.
+/// to `$res_base2k`, from the transform of two columns of the same limbs, the first plus an addend.
 macro_rules! idft_normalized {
     ($be:ty, $bytes:expr, $addend:expr, $res_bytes:expr, $n:expr, $size:expr, $res_size:expr, $a_base2k:expr, $res_base2k:expr) => {{
         type B = $be;
         let module = Module::<B>::new($n as u64);
         let mut scratch = ScratchOwned::<B>::alloc(module.vec_znx_idft_normalize_tmp_bytes($res_size, $size));
-        let source = VecZnx::from_data(B::from_host_bytes($bytes), $n, 1, $size);
-        let addend = VecZnx::from_data(B::from_host_bytes($addend), $n, 1, $size);
-        let mut dft = module.vec_znx_dft_alloc($n, 1, $size);
-        module.vec_znx_dft_apply(1, 1, 0, &mut dft.to_backend_mut(), 0, &vec_znx_backend_ref::<B, Standard>(&source), 0);
-        let mut res: VecZnx<<B as Backend>::OwnedBuf, i64> = VecZnx::from_data(B::from_host_bytes($res_bytes), $n, 1, $res_size);
-        module.vec_znx_idft_normalize(1, &mut vec_znx_backend_mut::<B, Standard>(&mut res), $res_base2k, $res_size * $res_base2k, 0, 0, &mut dft.to_backend_mut(), 0, $a_base2k, Some((&vec_znx_backend_ref::<B, Standard>(&addend), 0..1)), &mut [], &mut scratch.arena());
+        let source = VecZnx::from_data(B::from_host_bytes($bytes), $n, 2, $size);
+        let addend = VecZnx::from_data(B::from_host_bytes($addend), $n, 2, $size);
+        let mut dft = module.vec_znx_dft_alloc($n, 2, $size);
+        module.vec_znx_dft_apply(
+            2,
+            1,
+            0,
+            &mut dft.to_backend_mut(),
+            0,
+            &vec_znx_backend_ref::<B, Standard>(&source),
+            0,
+        );
+        let mut res: VecZnx<<B as Backend>::OwnedBuf, i64> = VecZnx::from_data(B::from_host_bytes($res_bytes), $n, 2, $res_size);
+        module.vec_znx_idft_normalize(
+            2,
+            &mut vec_znx_backend_mut::<B, Standard>(&mut res),
+            $res_base2k,
+            $res_size * $res_base2k,
+            0,
+            0,
+            &mut dft.to_backend_mut(),
+            0,
+            $a_base2k,
+            Some((&vec_znx_backend_ref::<B, Standard>(&addend), 1..2)),
+            &mut [],
+            &mut scratch.arena(),
+        );
         B::to_host_bytes(res.data())
     }};
 }
@@ -1848,10 +1898,10 @@ macro_rules! idft_normalized {
 fn idft_normalize_at_wide_radices_matches_portable() {
     let (n, size) = (16usize, 3usize);
     let mut seed = 0x7654_3210_fedc_ba98u64;
-    let (bytes, addend) = (coefficients(n * size, &mut seed), coefficients(n * size, &mut seed));
+    let (bytes, addend) = (coefficients(2 * n * size, &mut seed), coefficients(2 * n * size, &mut seed));
     for (a_base2k, res_base2k, res_size) in [(100, 62, 5), (127, 64, 6), (50, 64, 3)] {
         // Both destinations start from the same unrelated content.
-        let before = coefficients(n * res_size, &mut seed);
+        let before = coefficients(2 * n * res_size, &mut seed);
         let have = idft_normalized!(Gpu, &bytes, &addend, &before, n, size, res_size, a_base2k, res_base2k);
         let want = idft_normalized!(
             poulpy_cpu_portable::NTT4x30Portable,
@@ -1860,81 +1910,6 @@ fn idft_normalize_at_wide_radices_matches_portable() {
             &before,
             n,
             size,
-            res_size,
-            a_base2k,
-            res_base2k
-        );
-        assert!(have == want, "radix {a_base2k} to {res_base2k}");
-    }
-}
-
-/// Several columns at radices beyond a kernel's, which take one normalization each, agree with the portable backend.
-#[test]
-fn columns_at_wide_radices_match_portable() {
-    macro_rules! normalized {
-        ($B:ty, $a:expr, $before:expr, $res_size:expr, $a_base2k:expr, $res_base2k:expr) => {{
-            let module = Module::<$B>::new(N as u64);
-            let of = |bytes: &[u8], cols: usize, size: usize| -> VecZnx<<$B as Backend>::OwnedBuf, i64> {
-                VecZnx::from_data(<$B>::from_host_bytes(bytes), N, cols, size)
-            };
-            let (a, res_k) = (of($a, 3, 3), $res_size * $res_base2k);
-            let mut scratch = ScratchOwned::<$B>::alloc(
-                module
-                    .vec_znx_idft_normalize_tmp_bytes($res_size, 3)
-                    .max(module.vec_znx_big_normalize_tmp_bytes()),
-            );
-            let mut big = module.vec_znx_big_alloc(N, 3, 3);
-            module.vec_znx_big_from_small(3, &mut big.to_backend_mut(), 0, &vec_znx_backend_ref::<$B, Standard>(&a), 0);
-            let mut of_big = of($before, 4, $res_size);
-            module.vec_znx_big_normalize(
-                3,
-                &mut vec_znx_backend_mut::<$B, Standard>(&mut of_big),
-                $res_base2k,
-                res_k,
-                0,
-                1,
-                &big.to_backend_ref(),
-                $a_base2k,
-                0,
-                &mut [],
-                &mut scratch.arena(),
-            );
-            let mut dft = module.vec_znx_dft_alloc(N, 3, 3);
-            module.vec_znx_dft_apply(
-                3,
-                1,
-                0,
-                &mut dft.to_backend_mut(),
-                0,
-                &vec_znx_backend_ref::<$B, Standard>(&a),
-                0,
-            );
-            let mut of_dft = of($before, 4, $res_size);
-            module.vec_znx_idft_normalize(
-                3,
-                &mut vec_znx_backend_mut::<$B, Standard>(&mut of_dft),
-                $res_base2k,
-                res_k,
-                0,
-                1,
-                &mut dft.to_backend_mut(),
-                0,
-                $a_base2k,
-                Some((&vec_znx_backend_ref::<$B, Standard>(&a), 1..3)),
-                &mut [],
-                &mut scratch.arena(),
-            );
-            (<$B>::to_host_bytes(of_big.data()), <$B>::to_host_bytes(of_dft.data()))
-        }};
-    }
-    let mut seed = 0x0b57_ac1e_u64;
-    for (a_base2k, res_base2k, res_size) in [(100, 62, 5), (127, 64, 6), (50, 64, 3), (50, 50, 3)] {
-        let (a, before) = (coefficients(N * 9, &mut seed), coefficients(N * 4 * res_size, &mut seed));
-        let have = normalized!(Gpu, &a, &before, res_size, a_base2k, res_base2k);
-        let want = normalized!(
-            poulpy_cpu_portable::NTT4x30Portable,
-            &a,
-            &before,
             res_size,
             a_base2k,
             res_base2k
@@ -1953,36 +1928,30 @@ fn dft_limb_range_view() {
     let outside = vector::<Standard>(n, cols, size, &mut seed);
     let inside = vector::<Standard>(n, cols, 3, &mut seed);
     let mut dft = module.vec_znx_dft_alloc(n, cols, size);
-    for col in 0..cols {
-        module.vec_znx_dft_apply(
-            1,
-            1,
-            0,
-            &mut dft.to_backend_mut(),
-            col,
-            &vec_znx_backend_ref::<Gpu, Standard>(&outside),
-            col,
-        );
-    }
+    module.vec_znx_dft_apply(
+        cols,
+        1,
+        0,
+        &mut dft.to_backend_mut(),
+        0,
+        &vec_znx_backend_ref::<Gpu, Standard>(&outside),
+        0,
+    );
     {
         let mut full = dft.to_backend_mut();
         let mut middle = full.with_limb_range_mut(1, 4);
-        for col in 0..cols {
-            module.vec_znx_dft_apply(1, 1, 0, &mut middle, col, &vec_znx_backend_ref::<Gpu, Standard>(&inside), col);
-        }
+        module.vec_znx_dft_apply(cols, 1, 0, &mut middle, 0, &vec_znx_backend_ref::<Gpu, Standard>(&inside), 0);
     }
     let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_idft_apply_tmp_bytes());
     let mut big = module.vec_znx_big_alloc(n, cols, size);
-    for col in 0..cols {
-        module.vec_znx_idft_apply(
-            1,
-            &mut big.to_backend_mut(),
-            col,
-            &dft.to_backend_ref(),
-            col,
-            &mut scratch.arena(),
-        );
-    }
+    module.vec_znx_idft_apply(
+        cols,
+        &mut big.to_backend_mut(),
+        0,
+        &dft.to_backend_ref(),
+        0,
+        &mut scratch.arena(),
+    );
     let got: Vec<i128> = bytemuck::pod_collect_to_vec(&Gpu::to_host_bytes(big.data()));
     let (outside, inside) = (
         download_vec_znx::<Gpu, Standard>(&outside),
@@ -2836,9 +2805,9 @@ fn gadget_operands_of_many_sources_match_one_at_a_time() {
             let mut arena = sources.arena();
             let (mut a, _) = arena.borrow().take_vec_znx_dft_slice_scratch::<R>(n, count, rank + 1, stored);
             for (i, a) in a.iter_mut().enumerate() {
-                for col in 0..=rank {
+                {
                     let coefficients = vec_znx_backend_ref::<Gpu, R>(&coefficients);
-                    module.vec_znx_dft_apply(1, count, i, &mut a.to_backend_mut(), col, &coefficients, col);
+                    module.vec_znx_dft_apply(rank + 1, count, i, &mut a.to_backend_mut(), 0, &coefficients, 0);
                 }
             }
             let mut a: Vec<VecZnxDftBackendMut<'_, Gpu, R>> = a.iter_mut().map(|a| a.with_limb_range_mut(0, a_size)).collect();
@@ -2952,25 +2921,13 @@ fn accumulating_key_switches_normalize_once() {
             )
         };
         let what = format!("n {n}, rank {rank}, radix {a_base2k}, digits of {k_digit}, canonical {canonical}");
-        let head = crate::hal_impl::product_runs_inverse_head::<super::Runtime>(n, rank + 1);
-        let mapped = head && R::CYCLOTOMIC_ORDER_FACTOR == 2;
-        // The launches of `body` under `labels`.
-        let traced_as = |labels: &[Label], body: &mut dyn FnMut()| {
-            let tracer = Tracer::start(false);
-            body();
-            let launches = tracer.finish().0.launches;
-            launches.iter().filter(|(label, _)| labels.contains(label)).count()
-        };
-        // The launches of `body` that round the key switch, and whether one maps it on its own.
+        // The launches of `body` that normalize residues or big values.
         let traced = |body: &mut dyn FnMut()| {
             let tracer = Tracer::start(false);
             body();
             let launches = tracer.finish().0.launches;
-            let count = |labels: [Label; 2]| launches.iter().filter(|(label, _)| labels.contains(label)).count();
-            (
-                count([Label::NormalizeResidues, Label::NormalizeBig]),
-                count([Label::ZnxPermute, Label::BigPermute]) > 0,
-            )
+            let rounds = |label: &Label| matches!(label.name(), "normalize.residues" | "normalize.big");
+            launches.iter().filter(|(label, _)| rounds(label)).count()
         };
         let dnum = 150usize.div_ceil(k_digit);
         for p in [-1i64, 5, 2 * n as i64 - 3] {
@@ -3000,7 +2957,7 @@ fn accumulating_key_switches_normalize_once() {
             let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&res_infos, &a_infos, &layout));
             let rounded = traced(&mut || module.glwe_automorphism_add(have, &a, &prepared, &mut scratch.arena()));
             assert!(state(want) == state(have), "add: {what}, p {p}");
-            assert_eq!(rounded, (1, !mapped), "add: {what}, p {p}");
+            assert_eq!(rounded, 1, "add: {what}, p {p}");
 
             let mut res = [(); 2].map(|_| {
                 let mut res = module.glwe_alloc_from_infos::<_, R>(&a_infos);
@@ -3014,28 +2971,7 @@ fn accumulating_key_switches_normalize_once() {
             let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
             let rounded = traced(&mut || module.glwe_automorphism_add_assign(have, &prepared, &mut scratch.arena()));
             assert!(state(want) == state(have), "add_assign: {what}, p {p}");
-            assert_eq!(rounded, (1, !mapped), "add_assign: {what}, p {p}");
-
-            // Out of place, then in place: one launch into a temporary and one back.
-            let permutes = [Label::ZnxPermute, Label::ZnxMove];
-            let mut res = [(); 2].map(|_| module.glwe_alloc_from_infos::<_, R>(&a_infos));
-            let [want, have] = &mut res;
-            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
-            module.glwe_automorphism_reference(want, &a, &prepared, &mut scratch.arena());
-            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
-            let permuted = traced_as(&permutes, &mut || {
-                module.glwe_automorphism(have, &a, &prepared, &mut scratch.arena())
-            });
-            assert!(state(want) == state(have), "automorphism: {what}, p {p}");
-            assert_eq!(permuted, 2, "automorphism: {what}, p {p}");
-            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
-            module.glwe_automorphism_assign_reference(want, &prepared, &mut scratch.arena());
-            let mut scratch = poisoned(module.glwe_automorphism_tmp_bytes(&a_infos, &a_infos, &layout));
-            let permuted = traced_as(&permutes, &mut || {
-                module.glwe_automorphism_assign(have, &prepared, &mut scratch.arena())
-            });
-            assert!(state(want) == state(have), "automorphism_assign: {what}, p {p}");
-            assert_eq!(permuted, 2, "automorphism_assign: {what}, p {p}");
+            assert_eq!(rounded, 1, "add_assign: {what}, p {p}");
         }
 
         let layout = GLWETensorKeyLayout {
@@ -3060,7 +2996,7 @@ fn accumulating_key_switches_normalize_once() {
         let mut scratch = poisoned(module.glwe_tensor_relinearize_tmp_bytes(&res_infos, &a_infos, &layout));
         let rounded = traced(&mut || module.glwe_tensor_relinearize(have, &a, &prepared, &mut scratch.arena()));
         assert!(state(want) == state(have), "relinearize: {what}");
-        assert_eq!(rounded, (1, false), "relinearize: {what}");
+        assert_eq!(rounded, 1, "relinearize: {what}");
     }
     for k_digit in [50, 100, 30] {
         for canonical in [true, false] {
@@ -3385,56 +3321,65 @@ fn mul_monomial_sum_takes_one_launch() {
     }
 }
 
-/// A GLWE of `limbs` allocated limbs, `k` bits of them live, holding random digits.
-#[cfg(feature = "enable-core")]
-fn random_glwe<R: Ring>(
-    module: &Module<Gpu>,
-    shape: (usize, usize),
-    limbs: usize,
-    k: usize,
-    seed: &mut u64,
-) -> BackendGLWE<Gpu, R> {
-    use poulpy_core::layouts::{GLWEAlloc, GLWELayout, SetK};
-    use poulpy_hal::layouts::CopyFromHost;
+/// The left shifts of a vector whose limbs take two launches, accumulated and in place, against portable: the walk resumes
+/// where it stopped.
+#[test]
+fn shifts_resume_across_launches() {
+    use poulpy_hal::{
+        api::{VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign, VecZnxLshSub, VecZnxLshTmpBytes},
+        oep::{HalModuleImpl, HalVecZnxImpl},
+    };
 
-    let (n, rank) = shape;
-    let mut glwe = module.glwe_alloc_from_infos::<_, R>(&GLWELayout {
-        n: n.into(),
-        base2k: GLWE_BASE2K.into(),
-        k: (limbs * GLWE_BASE2K).into(),
-        rank: rank.into(),
-    });
-    let bytes = coefficients(n * (rank + 1) * limbs, seed);
-    glwe.data_mut().data_mut().copy_from_host(&bytes);
-    glwe.set_k(k.into());
-    GLWEToBackendMut::<Gpu, R>::set_canonical(&mut glwe, false);
-    glwe
+    fn shifted<B: Backend<ZnxWord = i64> + HalModuleImpl + HalVecZnxImpl>(limbs: usize, res: &[u8], a: &[u8]) -> Vec<Vec<u8>>
+    where
+        ScratchOwned<B>: ScratchOwnedAlloc<B>,
+    {
+        let (module, base2k) = (Module::<B>::new(8), 50);
+        let a = VecZnx::<_, i64>::from_data(B::from_host_bytes(a), 8, 2, limbs);
+        let a = &vec_znx_backend_ref::<B, Standard>(&a);
+        let mut scratch = ScratchOwned::<B>::alloc(module.vec_znx_lsh_tmp_bytes(limbs));
+        (0..4)
+            .map(|op| {
+                let mut res = VecZnx::<_, i64>::from_data(B::from_host_bytes(res), 8, 2, limbs);
+                {
+                    let (res_mut, scratch) = (&mut vec_znx_backend_mut::<B, Standard>(&mut res), &mut scratch.arena());
+                    match op {
+                        0 => module.vec_znx_lsh(2, base2k, 13, res_mut, 0, a, 0, scratch),
+                        1 => module.vec_znx_lsh_add(2, base2k, 13, res_mut, 0, a, 0, scratch),
+                        2 => module.vec_znx_lsh_sub(2, base2k, 13, res_mut, 0, a, 0, scratch),
+                        _ => module.vec_znx_lsh_assign(2, base2k, 3 * base2k + 13, res_mut, 0, scratch),
+                    }
+                }
+                B::to_host_bytes(res.data())
+            })
+            .collect()
+    }
+    let (limbs, mut seed) = ((1 << 17) + 5, 0x10_u64);
+    let [res, a] = [(); 2].map(|_| coefficients(8 * 2 * limbs, &mut seed));
+    let have = shifted::<Gpu>(limbs, &res, &a);
+    assert!(have == shifted::<poulpy_cpu_portable::NTT4x30Portable>(limbs, &res, &a));
 }
 
-#[cfg(feature = "enable-core")]
-const GLWE_BASE2K: usize = 50;
-
-/// An operation on a destination with a scratch.
-#[cfg(feature = "enable-core")]
-type GlweOperation<'a, R> = &'a mut dyn FnMut(&mut BackendGLWE<Gpu, R>, &mut poulpy_hal::layouts::ScratchArena<'_, Gpu>);
-
 /// The launches `body` takes.
+#[cfg(feature = "enable-core")]
 fn launches_of(body: impl FnOnce()) -> usize {
     let tracer = crate::runtime::Tracer::start(false);
     body();
     tracer.finish().0.launches.len()
 }
 
-/// The draws of secrets, encryption, decryption, key switches, external products and products of ciphertexts take the same
-/// launches at ranks 1, 2 and 3, on both rings. The tensor products start at rank 2: those of rank 1 are fused further.
+/// The draws of secrets, encryption, key switches, external products, relinearization and the operations that read no key
+/// take the same launches at ranks 1, 2 and 3, on both rings. The relinearization starts at rank 2: that of rank 1 is
+/// fused further. Tensor products and decryption take launches per pair or per column.
 #[cfg(feature = "enable-core")]
 #[test]
-fn keyed_operations_launch_once_for_every_column() {
+fn launches_do_not_depend_on_the_rank() {
     use poulpy_core::{
-        GGSWPreparedFactory, GLWEAutomorphism, GLWEAutomorphismKeyPreparedFactory, GLWEDecrypt, GLWEEncryptPk, GLWEEncryptSk,
-        GLWEExternalProduct, GLWEFill, GLWEKeyswitch, GLWEMulPlain, GLWEPublicKeyGenerate, GLWEPublicKeyPreparedFactory,
-        GLWESecretPreparedFactory, GLWESecretSampling, GLWESecretTensorFromGLWESecret, GLWESecretTensorPreparedFactory,
-        GLWESwitchingKeyPreparedFactory, GLWETensorDecrypt, GLWETensorKeyPreparedFactory, GLWETensoring,
+        GGSWPreparedFactory, GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyPreparedFactory, GLWECopy, GLWEEncryptPk,
+        GLWEEncryptSk, GLWEExternalProduct, GLWEFill, GLWEKeyswitch, GLWEMulPlain, GLWENegate, GLWENormalize,
+        GLWEPublicKeyGenerate, GLWEPublicKeyPreparedFactory, GLWESecretPreparedFactory, GLWESecretSampling,
+        GLWESecretTensorFromGLWESecret, GLWESecretTensorPreparedFactory, GLWEShift, GLWESub, GLWESwitchingKeyPreparedFactory,
+        GLWETensorKeyPreparedFactory, GLWETensoring,
         layouts::{
             GGLWEToBackendMut, GGSWAlloc, GGSWAtViewMut, GGSWLayout, GLWEAlloc, GLWEAutomorphismKeyAlloc,
             GLWEAutomorphismKeyLayout, GLWELayout, GLWEPlaintextAlloc, GLWEPublicKeyAlloc, GLWESecretAlloc,
@@ -3479,9 +3424,7 @@ fn keyed_operations_launch_once_for_every_column() {
             let mut sk_prepared = module.glwe_secret_prepared_alloc(rank.into());
             count("prepare a secret", &mut || module.glwe_secret_prepare(&mut sk_prepared, &sk));
             let mut sk_tensor = module.glwe_secret_tensor_alloc::<$ring>(rank.into());
-            count("tensor a secret", &mut || {
-                module.glwe_secret_tensor_from_glwe_secret(&mut sk_tensor, &sk, &mut scratch.arena())
-            });
+            module.glwe_secret_tensor_from_glwe_secret(&mut sk_tensor, &sk, &mut scratch.arena());
             let mut sk_tensor_prepared = module.glwe_secret_tensor_prepared_alloc(rank.into());
             count("prepare a tensored secret", &mut || {
                 module.glwe_secret_tensor_prepare(&mut sk_tensor_prepared, &sk_tensor)
@@ -3492,10 +3435,6 @@ fn keyed_operations_launch_once_for_every_column() {
             let mut a = module.glwe_alloc_from_infos::<_, $ring>(&layout);
             count("encrypt", &mut || {
                 module.glwe_encrypt_sk(&mut a, &pt, &sk_prepared, &mut xe, &mut xa, &mut scratch.arena())
-            });
-            let mut decrypted = module.glwe_plaintext_alloc_from_infos::<_, $ring>(&plain);
-            count("decrypt", &mut || {
-                module.glwe_decrypt(&a, &mut decrypted, &sk_prepared, &mut scratch.arena())
             });
             let mut pk = module.glwe_public_key_alloc_from_infos::<_, $ring>(&layout);
             module.glwe_public_key_generate(&mut pk, &sk_prepared, &mut xe, &mut xa, &mut scratch.arena());
@@ -3574,27 +3513,27 @@ fn keyed_operations_launch_once_for_every_column() {
                 module.glwe_external_product(&mut res, &a, &prepared.to_backend_ref(), &mut scratch.arena())
             });
 
+            count("add", &mut || module.glwe_add_into(&mut res, &a, &a));
+            count("subtract", &mut || module.glwe_sub_assign(&mut res, &a));
+            count("negate", &mut || module.glwe_negate(&mut res, &a));
+            count("copy", &mut || module.glwe_copy(&mut res, &a, &mut scratch.arena()));
+            count("normalize", &mut || module.glwe_normalize(&mut res, &a, &mut scratch.arena()));
+            count("shift left", &mut || {
+                module.glwe_lsh_add(&mut res, &a, 3, &mut scratch.arena())
+            });
+            count("shift left in place", &mut || {
+                module.glwe_lsh_assign(&mut res, 53, &mut scratch.arena())
+            });
+            count("shift right in place", &mut || {
+                module.glwe_rsh_assign(3, &mut res, &mut scratch.arena())
+            });
             count("multiply by a plaintext", &mut || {
                 module.glwe_mul_plain(0, &mut res, &a, &pt, &mut scratch.arena())
             });
 
             if rank > 1 {
                 let mut tensor = module.glwe_tensor_alloc_from_infos::<_, $ring>(&layout);
-                count("tensor product", &mut || {
-                    module.glwe_tensor_apply(0, &mut tensor, &a, &a, &mut scratch.arena())
-                });
-                count("tensor square", &mut || {
-                    module.glwe_tensor_square_apply(0, &mut tensor, &a, &mut scratch.arena())
-                });
-                count("decrypt a tensor", &mut || {
-                    module.glwe_tensor_decrypt(
-                        &tensor,
-                        &mut decrypted,
-                        &sk_prepared,
-                        &sk_tensor_prepared,
-                        &mut scratch.arena(),
-                    )
-                });
+                module.glwe_tensor_apply(0, &mut tensor, &a, &a, &mut scratch.arena());
                 let key_layout = GLWETensorKeyLayout {
                     n: n.into(),
                     base2k: base2k.into(),
@@ -3646,446 +3585,6 @@ fn keyed_operations_launch_once_for_every_column() {
     }
 }
 
-/// Takes the carry or the sum of every rounding of a product step into one buffer, asking for them in one call or one by one.
-#[cfg(feature = "enable-core")]
-struct Taker {
-    buffer: ScratchOwned<Gpu>,
-    /// Limbs of a sum, or of a quotient and of a remainder.
-    sizes: (usize, Option<usize>),
-    together: bool,
-}
-
-#[cfg(feature = "enable-core")]
-impl Taker {
-    fn new(n: usize, cols: usize, sizes: (usize, Option<usize>), together: bool) -> Self {
-        let bytes = cols * (16 * n * (sizes.0 + sizes.1.unwrap_or(0)) + 2 * Gpu::SCRATCH_ALIGN);
-        Self {
-            buffer: ScratchOwned {
-                data: Gpu::from_host_bytes(&vec![0xA5; bytes]),
-                _phantom: std::marker::PhantomData,
-            },
-            sizes,
-            together,
-        }
-    }
-}
-
-#[cfg(feature = "enable-core")]
-impl<R: Ring> poulpy_core::oep::GGLWEProductRoundings<Gpu, R> for Taker {
-    fn round(
-        &mut self,
-        res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Gpu, R>,
-        cols: usize,
-        round: &mut poulpy_core::oep::GGLWEProductRound<'_, Gpu, R>,
-    ) {
-        let n = res.n();
-        let mut arena = self.buffer.arena();
-        let mut witnesses = Vec::new();
-        for _ in 0..cols {
-            let (first, second) = self.sizes;
-            let Some(second) = second else {
-                let (region, rest) = arena.take_region(Gpu::vec_znx_big_bytes_of(n, 1, first));
-                arena = rest;
-                let sum = poulpy_hal::layouts::VecZnxBig::from_data(region, n, 1, first);
-                witnesses.push(RoundingWitness::Sum(sum, 0));
-                continue;
-            };
-            let (quotient, rest) = arena.take_region(Gpu::vec_znx_bytes_of(n, 1, first));
-            let (remainder, rest) = rest.take_region(Gpu::vec_znx_bytes_of(n, 1, second));
-            arena = rest;
-            witnesses.push(RoundingWitness::Carry(RoundingCarry {
-                quotient: (VecZnx::from_data(quotient, n, 1, first), 0),
-                remainder: Some((VecZnx::from_data(remainder, n, 1, second), 0)),
-            }));
-        }
-        if self.together {
-            round(res, 0..cols, &mut witnesses, None);
-        } else {
-            for (col, witness) in witnesses.iter_mut().enumerate() {
-                round(res, col..col + 1, std::slice::from_mut(witness), None);
-            }
-        }
-    }
-}
-
-/// A product step takes the launches of the plain one when it hands over the carries or the sums of all its roundings, at
-/// ranks 1, 2 and 3, below and above the degree where it runs the head of its inverse transform, and hands over what it does
-/// for one column at a time.
-#[cfg(feature = "enable-core")]
-#[test]
-fn product_witnesses_take_no_launch_of_their_own() {
-    use poulpy_core::{
-        GLWESwitchingKeyPreparedFactory,
-        layouts::{GGLWEToBackendMut, GLWESwitchingKeyAlloc, GLWESwitchingKeyLayout, prepared::GGLWEPreparedToBackendRef},
-        oep::{GGLWEProductDigitsStridedImpl, GGLWEProductRoundings},
-    };
-
-    macro_rules! case {
-        ($ring:ty, $module:expr, $rank:expr, $seed:expr) => {{
-            let (module, rank, seed): (&Module<Gpu>, usize, &mut u64) = ($module, $rank, $seed);
-            let (n, base2k, size, k) = (module.n(), 50usize, 4usize, 147usize);
-            let layout = GLWESwitchingKeyLayout {
-                n: n.into(),
-                base2k: base2k.into(),
-                dnum: 3usize.into(),
-                k_digit: base2k.into(),
-                k_aux: base2k.into(),
-                rank_in: rank.into(),
-                rank_out: rank.into(),
-                k_offset: 0usize.into(),
-            };
-            let mut scratch = ScratchOwned::<Gpu>::alloc(64 << 20);
-            let mut key = module.glwe_switching_key_alloc_from_infos::<_, $ring>(&layout);
-            fill_key::<$ring>(&mut GGLWEToBackendMut::<Gpu, $ring>::to_backend_mut(&mut key), seed);
-            let mut prepared = module.glwe_switching_key_prepared_alloc_from_infos(&layout);
-            module.glwe_switching_key_prepare(&mut prepared, &key, &mut scratch.arena());
-            let a = transformed::<$ring>(module, n, rank, 3, seed);
-            let body = vector::<$ring>(n, 1, 3, seed);
-            let mut run = |witness: Option<&mut dyn GGLWEProductRoundings<Gpu, $ring>>| {
-                let mut res = vector::<$ring>(n, rank + 1, 3, &mut 7);
-                let mut res_dft = module.vec_znx_dft_alloc::<$ring>(n, rank + 1, size);
-                let launches = launches_of(|| {
-                    <Gpu as GGLWEProductDigitsStridedImpl<$ring>>::gglwe_product_idft_normalize(
-                        module,
-                        &mut vec_znx_backend_mut::<Gpu, $ring>(&mut res),
-                        base2k,
-                        k,
-                        0,
-                        &mut res_dft.to_backend_mut(),
-                        &a.to_backend_ref(),
-                        &prepared.to_backend_ref(),
-                        1,
-                        &[],
-                        Some((&vec_znx_backend_ref::<Gpu, $ring>(&body), 0)),
-                        base2k,
-                        witness,
-                        &mut scratch.arena(),
-                    )
-                });
-                (Gpu::to_host_bytes(res.data()), launches)
-            };
-            let (want, launches) = run(None);
-            for sizes in [(size, None), (1, Some(rounding_remainder_size(k, 0, size, base2k)))] {
-                let [together, apart] = [true, false].map(|together| {
-                    let mut taker = Taker::new(n, rank + 1, sizes, together);
-                    let (have, launches) = run(Some(&mut taker));
-                    (have, Gpu::to_host_bytes(&taker.buffer.data), launches)
-                });
-                let what = format!("degree {n}, rank {rank}, witnesses of {sizes:?} limbs");
-                assert!(together.0 == want && apart.0 == want, "another result with a witness: {what}");
-                assert!(
-                    together.1 == apart.1,
-                    "witnesses of all columns differ from those of each: {what}"
-                );
-                assert_eq!(together.2, launches, "launches with a witness, and without: {what}");
-            }
-        }};
-    }
-
-    let mut seed = 0x0ddba11_u64;
-    for log_n in [6, 13, 14] {
-        let module = Module::<Gpu>::new(1 << log_n);
-        for rank in [1, 2, 3] {
-            case!(Standard, &module, rank, &mut seed);
-            case!(ConjugateInvariant, &module, rank, &mut seed);
-        }
-    }
-}
-
-/// The columns of a tensor product are normalized in the launches of one column, whatever they hand over.
-#[test]
-fn tensor_columns_launch_once() {
-    use poulpy_hal::api::ScratchArenaTakeVecZnxDft;
-
-    let (n, base2k, size) = (1usize << 13, 50usize, 4usize);
-    let module = Module::<Gpu>::new(n as u64);
-    let mut seed = 0x0ddba11_u64;
-    let a = vector::<Standard>(n, 3, size, &mut seed);
-    let a = vec_znx_backend_ref::<Gpu, Standard>(&a);
-    let mut scratch = ScratchOwned::<Gpu>::alloc(64 << 20);
-    let mut held = ScratchOwned::<Gpu>::alloc(64 << 20);
-    let mut launches = |cols: usize, sizes: Option<(usize, bool)>| {
-        let count = cols * (cols + 1) / 2;
-        let mut res = vector::<Standard>(n, count, 3, &mut 7);
-        let (mut diag, rest) = scratch.arena().take_vec_znx_dft_scratch::<Standard>(n, cols, size);
-        let (mut cross, mut rest) = rest.take_vec_znx_dft_scratch::<Standard>(n, count - cols, size);
-        module.vec_znx_dft_apply(cols, 1, 0, &mut diag, 0, &a, 0);
-        module.vec_znx_dft_apply(count - cols, 1, 0, &mut cross, 0, &a, 0);
-        let mut witnesses = Vec::new();
-        let mut arena = held.arena();
-        if let Some((limbs, sum)) = sizes {
-            for _ in 0..count {
-                let bytes = match sum {
-                    true => Gpu::vec_znx_big_bytes_of(n, 1, limbs),
-                    false => Gpu::vec_znx_bytes_of(n, 1, limbs),
-                };
-                let (region, tail) = arena.take_region(bytes);
-                arena = tail;
-                witnesses.push(match sum {
-                    true => RoundingWitness::Sum(poulpy_hal::layouts::VecZnxBig::from_data(region, n, 1, limbs), 0),
-                    false => RoundingWitness::Carry(RoundingCarry {
-                        quotient: (VecZnx::from_data(region, n, 1, limbs), 0),
-                        remainder: None,
-                    }),
-                });
-            }
-        }
-        launches_of(|| {
-            module.vec_znx_idft_normalize_pairs(
-                cols,
-                &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
-                base2k,
-                3 * base2k,
-                0,
-                0,
-                &mut diag,
-                0,
-                &mut cross,
-                0,
-                base2k,
-                &mut witnesses,
-                &mut rest,
-            )
-        })
-    };
-    let one = launches(1, None);
-    for cols in 1..=3 {
-        for handed in [None, Some((size, true)), Some((1, false))] {
-            assert_eq!(launches(cols, handed), one, "{cols} columns handing over {handed:?}");
-        }
-    }
-}
-
-/// Columns read backwards, and columns copied to evenly spaced vectors of their own, take the launches of one column.
-#[test]
-fn reordered_and_separated_columns_launch_once() {
-    let (n, size) = (1 << 13, 3);
-    let module = Module::<Gpu>::new(n as u64);
-    let mut seed = 0x0ddba11_u64;
-    let a = vector::<Standard>(n, 3, size, &mut seed);
-    let a = vec_znx_backend_ref::<Gpu, Standard>(&a);
-    let traced = |body: &mut dyn FnMut()| {
-        let tracer = crate::runtime::Tracer::start(false);
-        body();
-        tracer.finish().0.launches.len()
-    };
-    let mut dft = module.vec_znx_dft_alloc::<Standard>(n, 3, size);
-    let mut ordered = |order: &[usize]| {
-        traced(&mut || module.vec_znx_dft_apply_columns_ordered(1, 0, &mut dft.to_backend_mut(), 0, &a, 0, order))
-    };
-    let one = ordered(&[0]);
-    assert_eq!(ordered(&[1, 0]), one);
-    assert_eq!(ordered(&[2, 1, 0]), one);
-
-    let bytes = Gpu::vec_znx_bytes_of(n, 1, size);
-    let mut buffer = ScratchOwned::<Gpu>::alloc(3 * bytes);
-    let mut rest = buffer.arena();
-    let mut res = Vec::new();
-    for _ in 0..3 {
-        let (region, tail) = rest.take_region(bytes);
-        rest = tail;
-        res.push(VecZnx::from_data(region, n, 1, size));
-    }
-    assert_eq!(traced(&mut || module.vec_znx_copy_columns_to(&mut res, &a, 0)), 1);
-}
-
-/// Every operation on GLWE ciphertexts that reads no key takes the launches of one column at every rank, on operands of
-/// different widths, wide allocations, plaintexts and ciphertexts without a limb. The `poulpy-core` parity suite
-/// compares the results.
-#[cfg(feature = "enable-core")]
-#[test]
-fn glwe_operations_launch_once_for_every_column() {
-    fn both_rings<R: Ring>(rank: usize, res_k: usize, a: (usize, usize), seed: &mut u64)
-    where
-        Module<Gpu>: GLWEAdd<Gpu, R>
-            + GLWESub<Gpu, R>
-            + GLWENegate<Gpu, R>
-            + GLWEZero<Gpu, R>
-            + GLWECopy<Gpu, R>
-            + GLWEShift<Gpu, R>
-            + GLWENormalize<Gpu, R>,
-    {
-        let module = &*MODULE;
-        let mut res = random_glwe::<R>(module, (N, rank), 5, res_k, seed);
-        // Nothing is accumulated from an operand without a limb.
-        let joins = (a.0 != 0) as usize;
-        let a = random_glwe::<R>(module, (N, rank), a.0, a.1, seed);
-        let b = random_glwe::<R>(module, (N, rank), 4, 200, seed);
-        let plaintext = random_glwe::<R>(module, (N, 0), 2, 100, seed);
-        let mut owned = ScratchOwned::<Gpu>::alloc(
-            GLWEShift::<Gpu, R>::glwe_shift_tmp_bytes(module, 5).max(GLWENormalize::<Gpu, R>::glwe_normalize_tmp_bytes(module)),
-        );
-        // The columns both operands have, then the others.
-        let mixed = if rank == 0 { 1 } else { 2 };
-        let mut check = |what: &str, want: usize, op: GlweOperation<'_, R>| {
-            let launches = launches_of(|| op(&mut res, &mut owned.arena()));
-            assert_eq!(launches, want, "{what}: rank {rank}, res_k {res_k}");
-        };
-        check("add", 1, &mut |res, _| module.glwe_add_into(res, &a, &b));
-        check("add a plaintext", mixed, &mut |res, _| {
-            module.glwe_add_into(res, &a, &plaintext)
-        });
-        check("add to a plaintext", mixed, &mut |res, _| {
-            module.glwe_add_into(res, &plaintext, &a)
-        });
-        check("add_assign", joins, &mut |res, _| module.glwe_add_assign(res, &a));
-        check("add_assign a plaintext", 1, &mut |res, _| {
-            module.glwe_add_assign(res, &plaintext)
-        });
-        check("sub", 1, &mut |res, _| module.glwe_sub(res, &a, &b));
-        check("sub a plaintext", mixed, &mut |res, _| module.glwe_sub(res, &a, &plaintext));
-        check("sub from a plaintext", mixed, &mut |res, _| {
-            module.glwe_sub(res, &plaintext, &a)
-        });
-        check("sub_assign", joins, &mut |res, _| module.glwe_sub_assign(res, &a));
-        // A negation, then an addition.
-        check("sub_negate_assign", 1 + joins, &mut |res, _| {
-            module.glwe_sub_negate_assign(res, &a)
-        });
-        check("negate", 1, &mut |res, _| module.glwe_negate(res, &a));
-        check("negate_assign", 1, &mut |res, _| module.glwe_negate_assign(res));
-        check("zero", 1, &mut |res, _| module.glwe_zero(res));
-        check("copy", 1, &mut |res, s| module.glwe_copy(res, &a, s));
-        check("copy a plaintext", mixed, &mut |res, s| module.glwe_copy(res, &plaintext, s));
-        check("normalize", 1, &mut |res, s| module.glwe_normalize(res, &a, s));
-        check("normalize_assign", 1, &mut |res, s| module.glwe_normalize_assign(res, s));
-        for k in [0, 1, GLWE_BASE2K - 1, GLWE_BASE2K, 2 * GLWE_BASE2K + 3, 1000] {
-            check("lsh", 1, &mut |res, s| module.glwe_lsh(res, &a, k, s));
-            check("lsh_add", joins, &mut |res, s| module.glwe_lsh_add(res, &a, k, s));
-            check("lsh_sub", joins, &mut |res, s| module.glwe_lsh_sub(res, &a, k, s));
-            check("lsh_add a plaintext", 1, &mut |res, s| {
-                module.glwe_lsh_add(res, &plaintext, k, s)
-            });
-            check("rsh_assign", 1, &mut |res, s| module.glwe_rsh_assign(k, res, s));
-            // Whole digits move in a launch of their own, and a shift past every limb has nothing to normalize.
-            let want = if (GLWE_BASE2K..5 * GLWE_BASE2K).contains(&k) { 2 } else { 1 };
-            check("lsh_assign", want, &mut |res, s| module.glwe_lsh_assign(res, k, s));
-        }
-    }
-
-    let module = &*MODULE;
-    let mut seed = 0x11ea_u64;
-    for rank in [0, 1, 2] {
-        for (res_k, a) in [(250, (3, 150)), (243, (5, 247)), (150, (7, 301)), (143, (0, 0))] {
-            both_rings::<Standard>(rank, res_k, a, &mut seed);
-            both_rings::<ConjugateInvariant>(rank, res_k, a, &mut seed);
-        }
-
-        // The ring operations of the standard ring, and the maps to and from the other.
-        let mut res = random_glwe::<Standard>(module, (N, rank), 5, 243, &mut seed);
-        let a = random_glwe::<Standard>(module, (N, rank), 3, 150, &mut seed);
-        let plaintext = random_glwe::<Standard>(module, (N, 0), 3, 150, &mut seed);
-        let half = random_glwe::<Standard>(module, (N / 2, rank), 3, 150, &mut seed);
-        let mut real = random_glwe::<ConjugateInvariant>(module, (N / 2, rank), 3, 150, &mut seed);
-        let mut owned = ScratchOwned::<Gpu>::alloc(module.glwe_ci_trace_tmp_bytes(&real, &a));
-        let mut check = |what: &str, want: usize, op: GlweOperation<'_, Standard>| {
-            let launches = launches_of(|| op(&mut res, &mut owned.arena()));
-            assert_eq!(launches, want, "{what}: rank {rank}");
-        };
-        check("rotate", 1, &mut |res, _| module.glwe_rotate(3, res, &a));
-        check("rotate a plaintext", if rank == 0 { 1 } else { 2 }, &mut |res, _| {
-            module.glwe_rotate(3, res, &plaintext)
-        });
-        // The rotated columns go through a temporary.
-        check("rotate_assign", 2, &mut |res, s| module.glwe_rotate_assign(3, res, s));
-        check("mul_xp_minus_one", 2, &mut |res, _| module.glwe_mul_xp_minus_one(3, res, &a));
-        check("mul_xp_minus_one_assign", 2, &mut |res, s| {
-            module.glwe_mul_xp_minus_one_assign(3, res, s)
-        });
-        check("ci_embed", 1, &mut |res, _| module.glwe_ci_embed(res, &real));
-        check("switch_degree", 1, &mut |res, _| module.glwe_switch_degree(res, &half));
-        // A trace, then its normalization.
-        check("ci_trace", 2, &mut |_, s| module.glwe_ci_trace(&mut real, &a, s));
-    }
-}
-
-/// An entry of a gadget ciphertext is copied in one launch, whatever its output rank.
-#[cfg(feature = "enable-core")]
-#[test]
-fn gadget_copies_launch_once_per_entry() {
-    use poulpy_core::{
-        GGLWECopy, GGSWCopy,
-        layouts::{GGLWEAlloc, GGLWELayout, GGSWAlloc, GGSWLayout},
-    };
-    let module = &*MODULE;
-    for (rank, base2k) in [(1usize, 50usize), (2, 50), (2, 49)] {
-        let ggsw = |base2k: usize, dnum: usize| GGSWLayout {
-            n: N.into(),
-            base2k: base2k.into(),
-            dnum: dnum.into(),
-            k_digit: 50usize.into(),
-            k_aux: 51usize.into(),
-            rank: rank.into(),
-        };
-        let gglwe = |base2k: usize, dnum: usize| GGLWELayout {
-            n: N.into(),
-            base2k: base2k.into(),
-            dnum: dnum.into(),
-            k_digit: 50usize.into(),
-            k_offset: 0usize.into(),
-            k_aux: 51usize.into(),
-            rank_in: 1usize.into(),
-            rank_out: rank.into(),
-            stride: 1,
-        };
-        let mut owned = ScratchOwned::<Gpu>::alloc(0);
-        let a = module.ggsw_alloc_from_infos::<_, Standard>(&ggsw(50, 3));
-        let mut res = module.ggsw_alloc_from_infos::<_, Standard>(&ggsw(base2k, 2));
-        let launches = launches_of(|| module.ggsw_copy(&mut res, &a, &mut owned.arena()));
-        assert_eq!(launches, 2 * (rank + 1), "ggsw_copy: rank {rank}, radix {base2k}");
-        let a = module.gglwe_alloc_from_infos::<_, Standard>(&gglwe(50, 3));
-        let mut res = module.gglwe_alloc_from_infos::<_, Standard>(&gglwe(base2k, 2));
-        let launches = launches_of(|| module.gglwe_copy(&mut res, &a, &mut owned.arena()));
-        assert_eq!(launches, 2, "gglwe_copy: rank {rank}, radix {base2k}");
-    }
-}
-
-/// The steps that walk or move limbs, on columns that take two launches, against portable: the walk resumes where it
-/// stopped, in place too.
-#[cfg(feature = "enable-core")]
-#[test]
-fn glwe_operations_resume_across_launches() {
-    use poulpy_core::{api::TransferInto, layouts::GLWEAlloc};
-    type Portable = poulpy_cpu_portable::NTT4x30Portable;
-
-    let limbs = (1 << 17) + 5;
-    let (portable, module) = (Module::<Portable>::new(8), Module::<Gpu>::new(8));
-    let mut seed = 0x10_u64;
-    let source = random_glwe::<Standard>(&module, (8, 1), limbs, limbs * GLWE_BASE2K - 7, &mut seed);
-    let host = |glwe: &BackendGLWE<Gpu>| {
-        let mut host = portable.glwe_alloc_from_infos::<_, Standard>(glwe);
-        glwe.transfer_into(&mut host);
-        host
-    };
-    let mut scratch = ScratchOwned::<Portable>::alloc(GLWEShift::<Portable>::glwe_shift_tmp_bytes(&portable, limbs));
-    let scratch_bytes =
-        GLWEShift::<Gpu>::glwe_shift_tmp_bytes(&module, limbs).max(GLWENormalize::<Gpu>::glwe_normalize_tmp_bytes(&module));
-    macro_rules! check {
-        ($launches:expr, |$m:ident, $res:ident, $a:ident, $s:ident| $op:expr) => {{
-            let mut res = random_glwe::<Standard>(&module, (8, 1), limbs, limbs * GLWE_BASE2K - 7, &mut seed);
-            let (mut want, source_host) = (host(&res), host(&source));
-            {
-                let ($m, $res, $a, $s) = (&portable, &mut want, &source_host, &mut scratch.arena());
-                $op;
-            }
-            let mut owned = ScratchOwned::<Gpu>::alloc(scratch_bytes);
-            let launches = launches_of(|| {
-                let ($m, $res, $a, $s) = (&module, &mut res, &source, &mut owned.arena());
-                $op;
-            });
-            assert!(want == host(&res), "{}", stringify!($op));
-            assert_eq!(launches, $launches, "{}", stringify!($op));
-        }};
-    }
-    check!(2, |m, res, a, s| m.glwe_lsh(res, a, 13, s));
-    check!(2, |m, res, a, s| m.glwe_lsh_add(res, a, 13, s));
-    check!(2, |m, res, a, s| m.glwe_lsh_sub(res, a, 13, s));
-    check!(2, |m, res, _a, s| m.glwe_rsh_assign(13, res, s));
-    check!(2, |m, res, _a, s| m.glwe_lsh_assign(res, 13, s));
-    check!(4, |m, res, _a, s| m.glwe_lsh_assign(res, 3 * GLWE_BASE2K + 13, s));
-    check!(2, |m, res, _a, s| m.glwe_normalize_assign(res, s));
-}
-
 /// The products of two to four sources against one key in one launch equal one launch per
 /// source, bit for bit, at the full degree the fused inverse launch needs, at the widest
 /// CoeffsToSlots shape and at shapes whose last limbs lose digits: the product with the first
@@ -4121,9 +3620,7 @@ fn many_source_products_match_one_launch_each_at_full_degree() {
         // Both sides read through a copy, the scratch views as the owned vectors.
         let host = |module: &Module<Gpu>, view: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Gpu>, cols: usize| {
             let mut owned = module.vec_znx_dft_alloc(n, cols, view.size());
-            for col in 0..cols {
-                module.vec_znx_dft_copy(1, 1, 0, &mut owned.to_backend_mut(), col, view, col);
-            }
+            module.vec_znx_dft_copy(cols, 1, 0, &mut owned.to_backend_mut(), 0, view, 0);
             DataView::data(&owned).to_host()
         };
         let plan = crate::ntt4x30::Substitution::new(n, 5, false);

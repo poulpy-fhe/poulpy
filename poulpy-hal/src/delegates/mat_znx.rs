@@ -32,7 +32,14 @@ impl_mat_znx_delegate!(
 
 impl_mat_znx_delegate!(
     MatZnxCopy<B, Rg>,
-    fn mat_znx_copy(&self, cols: usize, res: &mut MatZnxBackendMut<'_, B, Rg>, res_col: usize, a: &MatZnxBackendRef<'_, B, Rg>, a_col: usize) {
+    fn mat_znx_copy(
+        &self,
+        cols: usize,
+        res: &mut MatZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &MatZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
         B::mat_znx_copy(self, cols, res, res_col, a, a_col);
     }
 );

@@ -83,37 +83,33 @@ pub fn test_word_compat_svp_ppol_prepare_bytes<BA, BB, Rg: Ring>(
     let mut source = module_a.source([0u8; 32]);
 
     let mut scalar_a = module_a.scalar_znx_alloc(params.n, cols);
-    for col in 0..cols {
-        module_a.vec_znx_fill_uniform_source(
-            1,
-            base2k,
-            base2k,
-            &mut ScalarZnxAsVecZnxBackendMut::<BA, Rg>::as_vec_znx_backend_mut(&mut scalar_a),
-            col,
-            &mut source,
-        );
-    }
+    module_a.vec_znx_fill_uniform_source(
+        cols,
+        base2k,
+        base2k,
+        &mut ScalarZnxAsVecZnxBackendMut::<BA, Rg>::as_vec_znx_backend_mut(&mut scalar_a),
+        0,
+        &mut source,
+    );
     let scalar = download_scalar_znx::<BA, Rg>(&scalar_a);
     let scalar_b = upload_scalar_znx::<BB, Rg>(&scalar);
 
     let mut svp_a: SvpPPolOwned<BA, Rg> = module_a.svp_ppol_alloc(params.n, cols, PrepareHint::Reuse);
     let mut svp_b: SvpPPolOwned<BB, Rg> = module_b.svp_ppol_alloc(params.n, cols, PrepareHint::Reuse);
-    for j in 0..cols {
-        module_a.svp_ppol_prepare(
-            1,
-            &mut svp_a.to_backend_mut(),
-            j,
-            &scalar_znx_backend_ref::<BA, Rg>(&scalar_a),
-            j,
-        );
-        module_b.svp_ppol_prepare(
-            1,
-            &mut svp_b.to_backend_mut(),
-            j,
-            &scalar_znx_backend_ref::<BB, Rg>(&scalar_b),
-            j,
-        );
-    }
+    module_a.svp_ppol_prepare(
+        cols,
+        &mut svp_a.to_backend_mut(),
+        0,
+        &scalar_znx_backend_ref::<BA, Rg>(&scalar_a),
+        0,
+    );
+    module_b.svp_ppol_prepare(
+        cols,
+        &mut svp_b.to_backend_mut(),
+        0,
+        &scalar_znx_backend_ref::<BB, Rg>(&scalar_b),
+        0,
+    );
     assert!(
         BA::to_host_bytes(&svp_a.data) == BB::to_host_bytes(&svp_b.data),
         "shared DftWord but different SvpPPol buffer bytes: one backend violates the word contract"
@@ -150,16 +146,14 @@ pub fn test_word_compat_vmp_pmat_prepare_bytes<BA, BB, Rg: Ring>(
     let mut mat_a = module_a.mat_znx_alloc(params.n, rows, cols_in, cols_out, size);
     for row in 0..rows {
         for col_in in 0..cols_in {
-            for col in 0..cols_out {
-                module_a.vec_znx_fill_uniform_source(
-                    1,
-                    base2k,
-                    size * base2k,
-                    &mut MatZnxAtBackendMut::<BA, Rg>::at_backend_mut(&mut mat_a, row, col_in),
-                    col,
-                    &mut source,
-                );
-            }
+            module_a.vec_znx_fill_uniform_source(
+                cols_out,
+                base2k,
+                size * base2k,
+                &mut MatZnxAtBackendMut::<BA, Rg>::at_backend_mut(&mut mat_a, row, col_in),
+                0,
+                &mut source,
+            );
         }
     }
     let mat = download_mat_znx::<BA, Rg>(&mat_a);

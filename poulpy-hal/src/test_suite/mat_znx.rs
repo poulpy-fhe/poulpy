@@ -24,16 +24,14 @@ where
     let mut mat = module_ref.mat_znx_alloc(params.n, rows, cols_in, cols_out, size);
     for row in 0..rows {
         for col_in in 0..cols_in {
-            for col in 0..cols_out {
-                module_ref.vec_znx_fill_uniform_source(
-                    1,
-                    params.base2k,
-                    size * params.base2k,
-                    &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut mat, row, col_in),
-                    col,
-                    source,
-                );
-            }
+            module_ref.vec_znx_fill_uniform_source(
+                cols_out,
+                params.base2k,
+                size * params.base2k,
+                &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut mat, row, col_in),
+                0,
+                source,
+            );
         }
     }
     download_mat_znx::<BR, Rg>(&mat)
@@ -367,7 +365,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
                 "mat_znx_normalize changed the operand"
             );
 
-            let k = size * base2k - 1;
+            let (k, offset) = (size * base2k - 1, base2k as i64 + 3);
             let mut want = upload_mat_znx::<BR, Rg>(&a);
             for row in 0..rows {
                 for col_in in 0..cols_in {
@@ -375,7 +373,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
                         cols,
                         base2k,
                         k,
-                        0,
+                        offset,
                         &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut want, row, col_in),
                         a_col,
                         &mut scratch_ref_oracle.arena(),
@@ -388,7 +386,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
                 cols,
                 base2k,
                 k,
-                0,
+                offset,
                 &mut MatZnxToBackendMut::<BR, Rg>::to_backend_mut(&mut have_ref),
                 a_col,
                 &mut scratch_ref_assign.arena(),
@@ -398,7 +396,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
                 cols,
                 base2k,
                 k,
-                0,
+                offset,
                 &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut have_test),
                 a_col,
                 &mut scratch_test_assign.arena(),
@@ -409,7 +407,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
                 cols,
                 base2k,
                 k,
-                0,
+                offset,
                 &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut have_derived),
                 a_col,
                 &mut scratch_test_derived_assign.arena(),

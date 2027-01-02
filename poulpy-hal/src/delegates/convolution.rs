@@ -164,19 +164,6 @@ impl_cnv_delegate!(
     ) {
         BE::cnv_pairwise_apply_dft(self, cnv_offset, res, res_col, a, b, i, j, scratch)
     },
-    fn cnv_pairwise_apply_dft_pairs(
-        &self,
-        cols: usize,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        res_col: usize,
-        a: &CnvPVecLBackendRef<'_, BE, Rg>,
-        b: &CnvPVecRBackendRef<'_, BE, Rg>,
-        col: usize,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) {
-        BE::cnv_pairwise_apply_dft_pairs(self, cols, cnv_offset, res, res_col, a, b, col, scratch)
-    },
     fn cnv_pvec_self_prepare_tmp_bytes(&self, res_size: usize, a_size: usize) -> usize {
         BE::cnv_pvec_self_prepare_tmp_bytes(self, res_size, a_size)
     },

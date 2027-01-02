@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use crate::{
     layouts::*,
-    oep::{HalCnvImpl, HalSvpImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_big_normalize, check_idft_normalize},
+    oep::{HalCnvImpl, HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_big_normalize, check_idft_normalize},
 };
 
 /// Checks that the `cols` columns `first, first + step, ..` of every `(first, step, count)` operand lie below its `count`.
@@ -488,24 +488,6 @@ pub fn check_addend_columns<BE: Backend, Rg: Ring>(cols: usize, addend: &Option<
     }
 }
 
-/// `res[res_col]` += the sum of `cols` consecutive columns of `a`, one `vec_znx_big_add_assign` per column.
-#[doc(hidden)]
-pub fn vec_znx_big_sum_columns_add_assign_derived<BE, Rg: Ring>(
-    module: &Module<BE>,
-    cols: usize,
-    res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &VecZnxBigBackendRef<'_, BE, Rg>,
-    a_col: usize,
-) where
-    BE: HalVecZnxBigImpl<Rg>,
-{
-    check_columns(cols, &[(res_col, 0, res.cols()), (a_col, 1, a.cols())]);
-    for col in 0..cols {
-        BE::vec_znx_big_add_assign(module, 1, res, res_col, a, a_col + col);
-    }
-}
-
 /// `res[res_col]` -= the sum of `cols` consecutive columns of `a`, one `vec_znx_dft_sub_assign` per column.
 #[doc(hidden)]
 pub fn vec_znx_dft_sum_columns_sub_assign_derived<BE, Rg: Ring>(
@@ -553,73 +535,4 @@ pub fn cnv_apply_dft_sum_each<BE, Rg: Ring, K>(
 /// The pairs `(i, j)`, `i < j`, of `cols` columns in row order: `(0,1), (0,2), .., (1,2), ..`.
 fn pairs(cols: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..cols).flat_map(move |i| (i + 1..cols).map(move |j| (i, j)))
-}
-
-/// Subtracts both columns of every pair of `cols` consecutive columns of `a`, two
-/// [`vec_znx_dft_sub_assign`](crate::oep::HalVecZnxDftImpl::vec_znx_dft_sub_assign) per pair.
-#[doc(hidden)]
-pub fn vec_znx_dft_sub_pairs_assign_derived<BE, Rg: Ring>(
-    module: &Module<BE>,
-    cols: usize,
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &VecZnxDftBackendRef<'_, BE, Rg>,
-    a_col: usize,
-) where
-    BE: HalVecZnxDftImpl<Rg>,
-{
-    check_columns(cols * cols.saturating_sub(1) / 2, &[(res_col, 1, res.cols())]);
-    check_columns(cols, &[(a_col, 1, a.cols())]);
-    for (c, (i, j)) in pairs(cols).enumerate() {
-        BE::vec_znx_dft_sub_assign(module, 1, res, res_col + c, a, a_col + i);
-        BE::vec_znx_dft_sub_assign(module, 1, res, res_col + c, a, a_col + j);
-    }
-}
-
-/// [`svp_apply_dft_to_dft`](crate::oep::HalSvpImpl::svp_apply_dft_to_dft) of every pair `i <= j` of `cols` consecutive
-/// columns, one call per pair.
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-pub fn svp_apply_dft_to_dft_pairs_derived<BE, Rg: Ring>(
-    module: &Module<BE>,
-    cols: usize,
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &SvpPPolBackendRef<'_, BE, Rg>,
-    a_col: usize,
-    b: &VecZnxDftBackendRef<'_, BE, Rg>,
-    b_col: usize,
-) where
-    BE: HalSvpImpl<Rg>,
-{
-    check_columns(cols * (cols + 1) / 2, &[(res_col, 1, res.cols())]);
-    check_columns(cols, &[(a_col, 1, a.cols()), (b_col, 1, b.cols())]);
-    // A pair `i <= j` is the pair `i < j + 1` of one more column.
-    for (c, (i, j)) in pairs(cols + 1).enumerate() {
-        BE::svp_apply_dft_to_dft(module, 1, res, res_col + c, a, a_col + j - 1, 0, b, b_col + i);
-    }
-}
-
-/// [`cnv_pairwise_apply_dft`](crate::oep::HalCnvImpl::cnv_pairwise_apply_dft) of every pair of `cols` consecutive
-/// columns, one call per pair.
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-pub fn cnv_pairwise_apply_dft_pairs_derived<BE, Rg: Ring>(
-    module: &Module<BE>,
-    cols: usize,
-    cnv_offset: usize,
-    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-    res_col: usize,
-    a: &CnvPVecLBackendRef<'_, BE, Rg>,
-    b: &CnvPVecRBackendRef<'_, BE, Rg>,
-    col: usize,
-    scratch: &mut ScratchArena<'_, BE>,
-) where
-    BE: HalCnvImpl<Rg>,
-{
-    let count = cols * cols.saturating_sub(1) / 2;
-    check_cnv_columns((count, res_col, res.cols()), cols, (col, 1, a.cols()), (col, 1, b.cols()));
-    for (c, (i, j)) in pairs(cols).enumerate() {
-        BE::cnv_pairwise_apply_dft(module, cnv_offset, res, res_col + c, a, b, col + i, col + j, scratch);
-    }
 }

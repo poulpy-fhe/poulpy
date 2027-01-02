@@ -23,13 +23,13 @@ use crate::{
     source::{PrivateSeed, Source},
     test_suite::{
         PoisonedArena, TestBackend, TestParams, download_scalar_znx, download_vec_znx, poisoned_arena, scalar_znx_backend_mut,
-        source_of_seed, upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref, window::download_big,
+        upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref, window::download_big,
     },
 };
 
 const BASE2K: usize = 17;
 const SIZE: usize = 5;
-const COLS: usize = 2;
+const COLS: usize = 3;
 const SENTINEL: i64 = 7;
 
 /// Noises whose draws the per-backend checks compare across seeds and destinations.
@@ -68,7 +68,7 @@ fn host_scalar<Rg: Ring>(n: usize, cols: usize, mut value: impl FnMut() -> i64) 
     host
 }
 
-/// A host `VecZnx` of two columns of `size` limbs at degree `n`, every digit drawn from `source` in
+/// A host `VecZnx` of [`COLS`] columns of `size` limbs at degree `n`, every digit drawn from `source` in
 /// `[-2^(base2k-1), 2^(base2k-1))`.
 fn random_digits<Rg: Ring>(n: usize, size: usize, base2k: usize, source: &mut Source) -> VecZnxOwned<i64, Rg> {
     let mut host = VecZnxOwned::alloc(n, COLS, size);
@@ -78,7 +78,8 @@ fn random_digits<Rg: Ring>(n: usize, size: usize, base2k: usize, source: &mut So
     host
 }
 
-/// Uploads `start`, fills its column `col` with the secret that `dist` and `seed` fix, and downloads it.
+/// Uploads `start`, fills its columns from `col` on with the secrets that `dist` and the source of `seed` fix, and
+/// downloads it.
 fn fill<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     start: &ScalarZnx<AlignedBuf, i64, Rg>,
@@ -91,17 +92,17 @@ where
 {
     let mut res = upload_scalar_znx::<BE, Rg>(start);
     module.scalar_znx_fill_distribution(
-        1,
+        start.cols() - col,
         &mut scalar_znx_backend_mut::<BE, Rg>(&mut res),
         col,
         dist,
-        &mut source_of_seed(seed),
+        &mut module.source(*seed.as_bytes()),
     );
     download_scalar_znx::<BE, Rg>(&res)
 }
 
-/// Uploads `start`, adds to its column 1 the noise that `noise` and `seed` fix at radix `base2k` and precision `k`,
-/// and downloads it.
+/// Uploads `start`, adds to its columns from 1 on the noise that `noise` and the source of `seed` fix at radix `base2k`
+/// and precision `k`, and downloads it.
 fn add_noise<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     start: &VecZnxOwned<i64, Rg>,
@@ -115,19 +116,19 @@ where
 {
     let mut res = upload_vec_znx::<BE, Rg>(start);
     module.vec_znx_add_noise(
-        1,
+        COLS - 1,
         base2k,
         k,
         &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
         1,
         noise,
-        &mut source_of_seed(seed),
+        &mut module.source(*seed.as_bytes()),
     );
     download_vec_znx::<BE, Rg>(&res)
 }
 
-/// Moves `start` into a big-word layout, adds to its column 1 the noise that `noise` and `seed` fix at radix `base2k`
-/// and precision `k`, normalizes every column back at radix `base2k` over all its limbs, and downloads it.
+/// Moves `start` into a big-word layout, adds to its columns from 1 on the noise that `noise` and the source of `seed`
+/// fix at radix `base2k` and precision `k`, normalizes every column back at radix `base2k` over all its limbs, and downloads it.
 fn big_add_noise<BE: TestBackend<Rg>, Rg: Ring>(
     module: &Module<BE>,
     start: &VecZnxOwned<i64, Rg>,
@@ -146,27 +147,31 @@ where
     let (n, size) = (start.n(), start.size());
     let small = upload_vec_znx::<BE, Rg>(start);
     let mut big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, COLS, size);
-    for col in 0..COLS {
-        module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
-    }
-    module.vec_znx_big_add_noise(1, base2k, k, &mut big.to_backend_mut(), 1, noise, &mut source_of_seed(seed));
+    module.vec_znx_big_from_small(COLS, &mut big.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&small), 0);
+    module.vec_znx_big_add_noise(
+        COLS - 1,
+        base2k,
+        k,
+        &mut big.to_backend_mut(),
+        1,
+        noise,
+        &mut module.source(*seed.as_bytes()),
+    );
     let mut res = module.vec_znx_alloc(n, COLS, size);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
-    for col in 0..COLS {
-        module.vec_znx_big_normalize(
-            1,
-            &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
-            base2k,
-            size * base2k,
-            0,
-            col,
-            &big.to_backend_ref(),
-            base2k,
-            col,
-            &mut [],
-            &mut scratch.arena(),
-        );
-    }
+    module.vec_znx_big_normalize(
+        COLS,
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        base2k,
+        size * base2k,
+        0,
+        0,
+        &big.to_backend_ref(),
+        base2k,
+        0,
+        &mut [],
+        &mut scratch.arena(),
+    );
     download_vec_znx::<BE, Rg>(&res)
 }
 
@@ -376,7 +381,7 @@ where
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut res),
                 col,
                 dist,
-                &mut source_of_seed(&seed),
+                &mut module.source(*seed.as_bytes()),
             )
         });
         assert_eq!(refused, message, "{dist:?} in column {col}");
@@ -480,7 +485,7 @@ where
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut res).window_coeffs(0, case.coeffs),
                 case.col,
                 case.noise,
-                &mut source_of_seed(&seed),
+                &mut module.source(*seed.as_bytes()),
             )
         });
         assert_eq!(refused, case.message, "{case:?}");
@@ -509,7 +514,7 @@ where
                 &mut res.to_backend_mut().window_coeffs(0, case.coeffs),
                 case.col,
                 case.noise,
-                &mut source_of_seed(&seed),
+                &mut module.source(*seed.as_bytes()),
             )
         });
         assert_eq!(refused, case.message, "{case:?}");
@@ -620,7 +625,7 @@ where
         &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
         col,
         noise,
-        &mut source_of_seed(seed),
+        &mut module.source(*seed.as_bytes()),
     );
     let res = download_vec_znx::<BE, Rg>(&res);
     (0..live)
@@ -657,7 +662,15 @@ where
     let mut small = upload_vec_znx::<BE, Rg>(&host);
     let mut big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(module.n(), cols, size);
     module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
-    module.vec_znx_big_add_noise(1, BASE2K, k, &mut big.to_backend_mut(), col, noise, &mut source_of_seed(seed));
+    module.vec_znx_big_add_noise(
+        1,
+        BASE2K,
+        k,
+        &mut big.to_backend_mut(),
+        col,
+        noise,
+        &mut module.source(*seed.as_bytes()),
+    );
     module.vec_znx_big_sub_small_assign(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
     module.vec_znx_big_normalize(
@@ -877,21 +890,19 @@ where
 
             // The digits are only readable once normalized back into a `VecZnx`.
             let mut res = module.vec_znx_alloc(module.n(), COLS, SIZE);
-            for col_j in 0..COLS {
-                module.vec_znx_big_normalize(
-                    1,
-                    &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
-                    BASE2K,
-                    SIZE * BASE2K,
-                    0,
-                    col_j,
-                    &a.to_backend_ref(),
-                    BASE2K,
-                    col_j,
-                    &mut [],
-                    &mut scratch.arena(),
-                );
-            }
+            module.vec_znx_big_normalize(
+                COLS,
+                &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+                BASE2K,
+                SIZE * BASE2K,
+                0,
+                0,
+                &a.to_backend_ref(),
+                BASE2K,
+                0,
+                &mut [],
+                &mut scratch.arena(),
+            );
             assert_two_additions(&download_vec_znx::<BE, Rg>(&res), col_i, k);
         }
     }
@@ -978,7 +989,7 @@ fn fits(noise: Noise, k: usize) -> bool {
 }
 
 /// Asserts that `got` holds the digits of `want` in every column and limb, and that the column 0 and the limbs of
-/// column 1 from `live` on hold `start`. Returns whether a live limb of column 1 of `want` differs from `start`.
+/// the others from `live` on hold `start`. Returns whether a live limb of column 1 of `want` differs from `start`.
 fn assert_matches<Rg: Ring>(
     want: &VecZnxOwned<i64, Rg>,
     got: &VecZnxOwned<i64, Rg>,
@@ -993,9 +1004,9 @@ fn assert_matches<Rg: Ring>(
             "{what}: column 0, limb {limb} was written"
         );
     }
-    for limb in live..start.size() {
+    for (col, limb) in (1..COLS).flat_map(|col| (live..start.size()).map(move |limb| (col, limb))) {
         assert_eq!(
-            first_difference(want.at(1, limb), start.at(1, limb)),
+            first_difference(want.at(col, limb), start.at(col, limb)),
             None,
             "{what}: limb {limb} past the precision was written"
         );
@@ -1012,8 +1023,8 @@ fn assert_matches<Rg: Ring>(
     (0..live).any(|limb| want.at(1, limb) != start.at(1, limb))
 }
 
-/// Fills column 1 of a two-column `ScalarZnx` of degree `n` with `dist` under one seed on both backends, and asserts
-/// that column 0 is untouched on each side and that column 1 agrees.
+/// Fills the columns from 1 on of a `ScalarZnx` of degree `n` with `dist` from one source on both backends, and asserts
+/// that column 0 is untouched on each side and that the others agree.
 fn compare_secret<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     module_ref: &Module<BR>,
     module_test: &Module<BT>,
@@ -1037,11 +1048,13 @@ fn compare_secret<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
             "secret law at degree {n}: column 0 was written on the {side} backend"
         );
     }
-    assert_eq!(
-        first_difference(want.at(1, 0), got.at(1, 0)),
-        None,
-        "secret law at degree {n}: column 1 differs from the comparison backend"
-    );
+    for col in 1..COLS {
+        assert_eq!(
+            first_difference(want.at(col, 0), got.at(col, 0)),
+            None,
+            "secret law at degree {n}: column {col} differs from the comparison backend"
+        );
+    }
 }
 
 pub fn test_scalar_znx_fill_distribution_matches_reference<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(

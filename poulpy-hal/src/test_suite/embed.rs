@@ -62,15 +62,13 @@ where
     Module<BE>: ModuleN + VecZnxSwitchRing<BE, Rg>,
 {
     let mut res = upload_vec_znx::<BE, Rg>(&VecZnx::alloc(n, a.cols(), a.size()));
-    for col in 0..a.cols() {
-        module.vec_znx_switch_ring(
-            1,
-            &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
-            col,
-            &vec_znx_backend_ref::<BE, Rg>(a),
-            col,
-        );
-    }
+    module.vec_znx_switch_ring(
+        a.cols(),
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        0,
+        &vec_znx_backend_ref::<BE, Rg>(a),
+        0,
+    );
     res
 }
 
@@ -445,9 +443,7 @@ where
     Module<BE>: VecZnxBigFromSmall<BE, Rg>,
 {
     let mut big: VecZnxBigOwned<BE, Rg> = VecZnxBig::alloc(a.n(), a.cols(), a.size());
-    for col in 0..a.cols() {
-        module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(a), col);
-    }
+    module.vec_znx_big_from_small(a.cols(), &mut big.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(a), 0);
     big
 }
 
@@ -462,9 +458,13 @@ where
 {
     let dense = embed(module, n, a);
     let mut big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, a.cols(), a.size());
-    for col in 0..a.cols() {
-        module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&dense), col);
-    }
+    module.vec_znx_big_from_small(
+        a.cols(),
+        &mut big.to_backend_mut(),
+        0,
+        &vec_znx_backend_ref::<BE, Rg>(&dense),
+        0,
+    );
     big
 }
 
@@ -479,21 +479,19 @@ where
 {
     let size = big.size();
     let mut out = upload_vec_znx::<BE, Rg>(&VecZnx::alloc(big.n(), big.cols(), size));
-    for col in 0..big.cols() {
-        module.vec_znx_big_normalize(
-            1,
-            &mut vec_znx_backend_mut::<BE, Rg>(&mut out),
-            base2k,
-            size * base2k,
-            0,
-            col,
-            &big.to_backend_ref(),
-            base2k,
-            col,
-            &mut [],
-            &mut scratch.arena(),
-        );
-    }
+    module.vec_znx_big_normalize(
+        big.cols(),
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut out),
+        base2k,
+        size * base2k,
+        0,
+        0,
+        &big.to_backend_ref(),
+        base2k,
+        0,
+        &mut [],
+        &mut scratch.arena(),
+    );
     download_vec_znx::<BE, Rg>(&out)
 }
 
@@ -832,16 +830,14 @@ where
             // operand and its embedding promote to the same Big.
             let mut want: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(params.n, cols, res_size);
             let mut have: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(params.n, cols, res_size);
-            for col in 0..cols {
-                module.vec_znx_big_from_small(
-                    1,
-                    &mut want.to_backend_mut(),
-                    col,
-                    &vec_znx_backend_ref::<BE, Rg>(&a_small_dense),
-                    col,
-                );
-                module.vec_znx_big_from_small(1, &mut have.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&a), col);
-            }
+            module.vec_znx_big_from_small(
+                cols,
+                &mut want.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<BE, Rg>(&a_small_dense),
+                0,
+            );
+            module.vec_znx_big_from_small(cols, &mut have.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&a), 0);
             assert_eq!(
                 normalized(module, base2k, &want, &mut scratch),
                 normalized(module, base2k, &have, &mut scratch),

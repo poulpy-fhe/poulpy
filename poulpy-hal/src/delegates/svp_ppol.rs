@@ -107,19 +107,6 @@ impl_svp_delegate!(
     ) {
         B::svp_apply_dft_to_dft(self, cols, res, res_col, a, a_col, a_step, b, b_col)
     }
-
-    fn svp_apply_dft_to_dft_pairs(
-        &self,
-        cols: usize,
-        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &SvpPPolBackendRef<'_, B, Rg>,
-        a_col: usize,
-        b: &VecZnxDftBackendRef<'_, B, Rg>,
-        b_col: usize,
-    ) {
-        B::svp_apply_dft_to_dft_pairs(self, cols, res, res_col, a, a_col, b, b_col)
-    }
 );
 
 impl_svp_delegate!(

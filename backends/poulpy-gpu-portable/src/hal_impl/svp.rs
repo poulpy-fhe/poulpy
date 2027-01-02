@@ -10,7 +10,7 @@ use super::operand::{dft_column_range, empty_dft_like, scalar_column_range, svp_
 use crate::{
     NTT4x30Gpu,
     module::handle,
-    ntt4x30::{DftColumn, DftTerm, combine, forward, scale, scale_pairs},
+    ntt4x30::{DftTerm, combine, forward, scale},
     runtime::GpuRuntime,
 };
 
@@ -118,40 +118,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSvpImpl<R> for NTT4x30Gpu<RT> {
         let a = a_column.expect("svp_apply_dft_to_dft: a holds no storage");
         let b = b_columns.unwrap_or_else(|| empty_dft_like(&res));
         scale::<RT>(&res, &a, a_step, &b);
-    }
-
-    fn svp_apply_dft_to_dft_pairs(
-        _module: &Module<Self>,
-        cols: usize,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &SvpPPolBackendRef<'_, Self, R>,
-        a_col: usize,
-        b: &VecZnxDftBackendRef<'_, Self, R>,
-        b_col: usize,
-    ) {
-        let pairs = cols * (cols + 1) / 2;
-        check_columns(pairs, &[(res_col, 1, res.cols())]);
-        check_columns(cols, &[(a_col, 1, a.cols()), (b_col, 1, b.cols())]);
-        if cols == 0 {
-            return;
-        }
-        assert!(
-            a.n() == res.n() && b.n() == res.n(),
-            "svp_apply_dft_to_dft: operand degrees differ"
-        );
-        // Every operand is looked up, and checked, before an empty one returns.
-        let a_column = svp_column(a, a_col);
-        let b_columns = dft_column_range(b, b_col, cols);
-        let Some(res) = dft_column_range(res, res_col, pairs) else {
-            return;
-        };
-        let a = a_column.expect("svp_apply_dft_to_dft: a holds no storage");
-        let b = b_columns.unwrap_or_else(|| DftColumn {
-            cols,
-            ..empty_dft_like(&res)
-        });
-        scale_pairs::<RT>(&res, &a, &b);
     }
 
     fn svp_apply_dft_to_dft_assign(

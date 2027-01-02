@@ -393,7 +393,14 @@ impl_vec_znx_delegate!(
 
 impl_vec_znx_delegate!(
     monomial VecZnxRotateAssign<B>,
-    fn vec_znx_rotate_assign(&self, cols: usize, k: i64, a: &mut VecZnxBackendMut<'_, B>, a_col: usize, scratch: &mut ScratchArena<'_, B>) {
+    fn vec_znx_rotate_assign(
+        &self,
+        cols: usize,
+        k: i64,
+        a: &mut VecZnxBackendMut<'_, B>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
         B::vec_znx_rotate_assign(self, cols, k, a, a_col, scratch);
     }
 );

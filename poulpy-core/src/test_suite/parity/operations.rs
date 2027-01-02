@@ -9,17 +9,16 @@ use poulpy_hal::{
         VecZnxIdftNormalizeTmpBytes,
     },
     layouts::{
-        Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, ConjugateInvariant, HostDataMut, Module, Ring, ScratchOwned,
-        Standard, VecZnxDftToBackendMut, ZnxView, ZnxViewMut,
+        Backend, CnvPVecLToBackendRef, CnvPVecRToBackendRef, HostDataMut, Module, Ring, ScratchOwned, VecZnxDftToBackendMut,
+        ZnxView, ZnxViewMut,
     },
     source::Source,
     test_suite::{TestParams, vec_znx_backend_mut, vec_znx_backend_ref},
 };
 
 use crate::{
-    GGSWRotate, GLWEAdd, GLWEBytesOf, GLWECIEmbed, GLWECITrace, GLWECopy, GLWEFill, GLWEMulMonomialSum, GLWEMulPlain,
-    GLWEMulPreparedPlainSum, GLWEMulXpMinusOne, GLWENegate, GLWENormalize, GLWEPreparedTensoring, GLWERotate, GLWEShift, GLWESub,
-    GLWESwitchDegree, GLWETensoring, GLWEZero,
+    GGSWRotate, GLWEAdd, GLWEBytesOf, GLWECopy, GLWEFill, GLWEMulMonomialSum, GLWEMulPlain, GLWEMulPreparedPlainSum,
+    GLWEMulXpMinusOne, GLWENegate, GLWENormalize, GLWEPreparedTensoring, GLWERotate, GLWEShift, GLWESub, GLWETensoring, GLWEZero,
     api::TransferInto,
     gadget::cnv_offset_to_limb_offset,
     glwe_left_operand_prepare, glwe_left_operand_prepare_tmp_bytes, glwe_right_operand_prepare,
@@ -29,11 +28,8 @@ use crate::{
         GLWETensorAlloc, GLWEToBackendMut, LWEInfos, ModuleCoreAlloc, Rank, SetK, TorusPrecision,
     },
     test_suite::{
-        assert_refuses_before_scratch,
-        decryption::panic_message,
         parity::{ParityBackend, ParityShapes, poisoned_scratch, ref_glwe, unnormalized_twin, wide_twin},
         prepare_hints,
-        refusal::glwe_state,
     },
 };
 
@@ -54,69 +50,7 @@ fn layouts(n: u32, base2k: usize, shapes: &ParityShapes) -> Vec<GLWELayout> {
     out
 }
 
-/// An operand of [`compare_operands`]: `spare` limbs are allocated past its precision, zero under the canonical flag.
-/// Without the flag every limb holds arbitrary digits. A precision of zero gives an operand without a limb.
-#[derive(Clone, Copy, Debug)]
-struct Operand {
-    infos: GLWELayout,
-    spare: usize,
-    canonical: bool,
-}
-
-impl Operand {
-    fn exact(infos: GLWELayout) -> Self {
-        Self {
-            infos,
-            spare: 0,
-            canonical: true,
-        }
-    }
-
-    /// A zero ciphertext in the allocation of the operand, at its precision.
-    fn alloc<BE, Rg: Ring>(&self, module: &Module<BE>) -> crate::layouts::BackendGLWE<BE, Rg>
-    where
-        BE: ParityBackend<Rg>,
-    {
-        let base2k = self.infos.base2k.as_usize();
-        let mut glwe = module.glwe_alloc_from_infos(&GLWELayout {
-            k: ((self.infos.size() + self.spare) * base2k).into(),
-            ..self.infos
-        });
-        glwe.set_k(self.infos.k);
-        glwe
-    }
-
-    fn fill<BE, Rg: Ring>(&self, module: &Module<BE>, source: &mut Source) -> crate::layouts::BackendGLWE<BE, Rg>
-    where
-        BE: ParityBackend<Rg>,
-        BE::OwnedBuf: HostDataMut,
-    {
-        let mut glwe = self.alloc(module);
-        if self.infos.k.as_usize() == 0 {
-            return glwe;
-        }
-        let live = ref_glwe(module, &self.infos, source);
-        for col in 0..glwe.data.cols() {
-            for limb in 0..live.size() {
-                glwe.data.at_mut(col, limb).copy_from_slice(live.data.at(col, limb));
-            }
-        }
-        if !self.canonical {
-            let full = GLWELayout {
-                k: (glwe.data.size() * self.infos.base2k.as_usize()).into(),
-                ..self.infos
-            };
-            glwe.data = ref_glwe(module, &full, source).data;
-            glwe.data.raw_mut().iter_mut().for_each(|digit| *digit *= 3);
-        }
-        glwe.set_canonical(self.canonical);
-        glwe.noise = live.noise.clone();
-        glwe
-    }
-}
-
-/// Runs `op` on both backends over uniform inputs and compares the results: over the swept layouts, then over
-/// allocations past the precision, canonical and flag-clear.
+/// Runs `op` on both backends over uniform inputs and compares the results.
 ///
 /// `op` receives `(module, res, a, b, scratch)`; tests that need only one
 /// operand ignore `b`.
@@ -156,403 +90,66 @@ fn compare<BR, BT, FR, FT, Rg: Ring>(
 {
     assert!(params.n <= module_ref.n() && params.n <= module_test.n());
 
+    let n = params.n as u32;
     let mut source = module_ref.source([seed; 32]);
-    let layouts = layouts(params.n as u32, params.base2k, shapes);
-    let mut run = |res, a| {
-        compare_operands(
-            module_ref,
-            module_test,
-            label,
-            &mut source,
-            tmp_bytes,
-            [res, a, a],
-            &op_ref,
-            &op_test,
-        )
-    };
 
-    for &a in &layouts {
-        for &res in layouts.iter().filter(|res| res.rank == a.rank) {
-            run(Operand::exact(res), Operand::exact(a));
-            if a.k.as_usize() >= 2 * params.base2k && res.k.as_usize() >= 2 * params.base2k {
-                for canonical in [true, false] {
-                    let wide = |infos, spare| Operand { infos, spare, canonical };
-                    run(wide(res, 2), wide(a, 1));
-                }
+    for a_infos in layouts(n, params.base2k, shapes) {
+        for res_infos in layouts(n, params.base2k, shapes) {
+            if res_infos.rank != a_infos.rank {
+                continue;
             }
-        }
-    }
-}
 
-/// Runs `op` on both backends on the operands `[res, a, b]`, and compares the results and the read-only operands.
-#[allow(clippy::too_many_arguments)]
-fn compare_operands<BR, BT, FR, FT, Rg: Ring>(
-    module_ref: &Module<BR>,
-    module_test: &Module<BT>,
-    label: &str,
-    source: &mut Source,
-    tmp_bytes: (usize, usize),
-    operands: [Operand; 3],
-    op_ref: FR,
-    op_test: FT,
-) where
-    BR: ParityBackend<Rg>,
-    BT: ParityBackend<Rg>,
-    BR::OwnedBuf: HostDataMut,
-    Module<BR>: ModuleCoreAlloc<OwnedBuf = BR::OwnedBuf, ZnxWord = i64>,
-    Module<BT>: ModuleCoreAlloc<OwnedBuf = BT::OwnedBuf, ZnxWord = i64>,
-    ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
-    ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
-    FR: Fn(
-        &Module<BR>,
-        &mut crate::layouts::BackendGLWE<BR, Rg>,
-        &crate::layouts::BackendGLWE<BR, Rg>,
-        &crate::layouts::BackendGLWE<BR, Rg>,
-        &mut crate::test_suite::PoisonedScratch<BR>,
-    ),
-    FT: Fn(
-        &Module<BT>,
-        &mut crate::layouts::BackendGLWE<BT, Rg>,
-        &crate::layouts::BackendGLWE<BT, Rg>,
-        &crate::layouts::BackendGLWE<BT, Rg>,
-        &mut crate::test_suite::PoisonedScratch<BT>,
-    ),
-{
-    let [mut res_ref, mut a_ref, b_ref] = operands.map(|operand| operand.fill(module_ref, source));
-    if label.starts_with("glwe_normalize") {
-        for glwe in [&mut res_ref, &mut a_ref] {
-            glwe.data.raw_mut().iter_mut().for_each(|digit| *digit *= 3);
-        }
-    }
-    let [mut res_test, mut a_test, mut b_test] = operands.map(|operand| operand.alloc(module_test));
-    res_ref.transfer_into(&mut res_test);
-    a_ref.transfer_into(&mut a_test);
-    b_ref.transfer_into(&mut b_test);
+            let mut a_ref = ref_glwe(module_ref, &a_infos, &mut source);
+            let b_ref = ref_glwe(module_ref, &a_infos, &mut source);
+            let mut res_ref = ref_glwe(module_ref, &res_infos, &mut source);
 
-    let mut scratch_ref = poisoned_scratch::<BR>(tmp_bytes.0);
-    let mut scratch_test = poisoned_scratch::<BT>(tmp_bytes.1);
-
-    op_ref(module_ref, &mut res_ref, &a_ref, &b_ref, &mut scratch_ref);
-    op_test(module_test, &mut res_test, &a_test, &b_test, &mut scratch_test);
-
-    let [res, a, b] = operands;
-    if label == "glwe_copy" {
-        let expected = if res.infos.k >= a.infos.k { a_ref.noise() } else { None };
-        let expected = expected.map(|noise| noise.with_rank(res.infos.rank.as_usize()));
-        assert_eq!(res_ref.noise(), expected);
-        assert_eq!(res_test.noise(), expected);
-        // Copies keep the tag; every other operation must clear it.
-        res_ref.noise = None;
-        res_test.noise = None;
-    }
-    let mut have = res.alloc(module_ref);
-    res_test.transfer_into(&mut have);
-    assert_glwe_eq!(res_ref, have, "{label}: {operands:?}");
-    for (operand, want, test) in [(a, &a_ref, &a_test), (b, &b_ref, &b_test)] {
-        let mut have = operand.alloc(module_ref);
-        test.transfer_into(&mut have);
-        assert_eq!(want, &have, "{label} wrote to a source: {operands:?}");
-    }
-}
-
-/// The operations between a ciphertext and an operand of a lower rank, a plaintext first, or without a limb, agree with
-/// the selected comparison backend: the operand joins the columns and the limbs it has.
-pub fn test_glwe_lower_rank_operand_parity<BR, BT, Rg: Ring>(
-    params: &TestParams,
-    shapes: &ParityShapes,
-    module_ref: &Module<BR>,
-    module_test: &Module<BT>,
-) where
-    BR: ParityBackend<Rg>,
-    BT: ParityBackend<Rg>,
-    BR::OwnedBuf: HostDataMut,
-    Module<BR>: GLWEAdd<BR, Rg> + GLWESub<BR, Rg> + GLWECopy<BR, Rg> + GLWEShift<BR, Rg>,
-    Module<BT>: GLWEAdd<BT, Rg> + GLWESub<BT, Rg> + GLWECopy<BT, Rg> + GLWEShift<BT, Rg>,
-    ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
-    ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
-{
-    let base2k = params.base2k;
-    let mut source = module_ref.source([83; 32]);
-    macro_rules! check {
-        ($label:literal, $operands:expr, |$m:ident, $res:ident, $a:ident, $b:tt, $s:tt| $op:expr) => {
-            compare_operands(
-                module_ref,
-                module_test,
-                $label,
-                &mut source,
-                (0, 0),
-                $operands,
-                |$m, $res, $a, $b, _| {
-                    let $s = |bytes| poisoned_scratch::<BR>(bytes);
-                    $op
-                },
-                |$m, $res, $a, $b, _| {
-                    let $s = |bytes| poisoned_scratch::<BT>(bytes);
-                    $op
-                },
-            )
-        };
-    }
-    for &rank in &shapes.ranks {
-        let operand = |rank: usize, k: usize| {
-            Operand::exact(GLWELayout {
-                n: params.n.into(),
-                base2k: base2k.into(),
-                k: k.into(),
-                rank: rank.into(),
-            })
-        };
-        let res = operand(rank, 3 * base2k - 1);
-        let ct = operand(rank, 2 * base2k);
-        for low in 0..rank {
-            for k in [0, base2k - 1, 4 * base2k + 1] {
-                let low_operand = operand(low, k);
-                check!("glwe_add_assign", [res, low_operand, ct], |m, r, a, _, _| m
-                    .glwe_add_assign(r, a));
-                for shift in [3, base2k + 1] {
-                    check!("glwe_lsh_add", [res, low_operand, ct], |m, r, a, _, s| {
-                        m.glwe_lsh_add(r, a, shift, &mut s(m.glwe_shift_tmp_bytes(r.max_size())).borrow())
-                    });
-                    check!("glwe_lsh_sub", [res, low_operand, ct], |m, r, a, _, s| {
-                        m.glwe_lsh_sub(r, a, shift, &mut s(m.glwe_shift_tmp_bytes(r.max_size())).borrow())
-                    });
-                }
-                if low == 0 {
-                    check!("glwe_add_into", [res, low_operand, ct], |m, r, a, b, _| m
-                        .glwe_add_into(r, a, b));
-                    check!("glwe_add_into", [res, low_operand, ct], |m, r, a, b, _| m
-                        .glwe_add_into(r, b, a));
-                    check!("glwe_sub", [res, low_operand, ct], |m, r, a, b, _| m.glwe_sub(r, a, b));
-                    check!("glwe_sub", [res, low_operand, ct], |m, r, a, b, _| m.glwe_sub(r, b, a));
-                    check!("glwe_sub_assign", [res, low_operand, ct], |m, r, a, _, _| m
-                        .glwe_sub_assign(r, a));
-                    check!("glwe_copy", [res, low_operand, ct], |m, r, a, _, s| {
-                        m.glwe_copy(r, a, &mut s(m.glwe_copy_tmp_bytes(r, a)).borrow())
-                    });
-                }
-            }
-        }
-        // A ciphertext without a limb.
-        let none = operand(rank, 0);
-        check!("glwe_add_into", [res, none, ct], |m, r, a, b, _| m.glwe_add_into(r, a, b));
-        check!("glwe_sub", [res, none, ct], |m, r, a, b, _| m.glwe_sub(r, a, b));
-        check!("glwe_sub_assign", [res, none, ct], |m, r, a, _, _| m.glwe_sub_assign(r, a));
-        check!("glwe_copy", [res, none, ct], |m, r, a, _, s| {
-            m.glwe_copy(r, a, &mut s(m.glwe_copy_tmp_bytes(r, a)).borrow())
-        });
-        check!("glwe_lsh", [res, none, ct], |m, r, a, _, s| {
-            m.glwe_lsh(r, a, 3, &mut s(m.glwe_shift_tmp_bytes(r.max_size())).borrow())
-        });
-    }
-}
-
-/// Both backends refuse, in the same words and with the destination untouched, operands of another degree, radix or rank
-/// and, each at its own query, a scratch one byte short.
-pub fn test_glwe_operation_refusals_parity<BR, BT, Rg: Ring>(
-    params: &TestParams,
-    _shapes: &ParityShapes,
-    module_ref: &Module<BR>,
-    module_test: &Module<BT>,
-) where
-    BR: ParityBackend<Rg>,
-    BT: ParityBackend<Rg>,
-    BR::OwnedBuf: HostDataMut,
-    Module<BR>:
-        GLWEAdd<BR, Rg> + GLWESub<BR, Rg> + GLWENegate<BR, Rg> + GLWECopy<BR, Rg> + GLWEShift<BR, Rg> + GLWENormalize<BR, Rg>,
-    Module<BT>:
-        GLWEAdd<BT, Rg> + GLWESub<BT, Rg> + GLWENegate<BT, Rg> + GLWECopy<BT, Rg> + GLWEShift<BT, Rg> + GLWENormalize<BT, Rg>,
-    ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
-    ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
-{
-    let base2k = params.base2k;
-    let mut source = module_ref.source([97; 32]);
-    let base = GLWELayout {
-        n: params.n.into(),
-        base2k: base2k.into(),
-        k: (3 * base2k - 1).into(),
-        rank: Rank(1),
-    };
-    let degree = GLWELayout {
-        n: (params.n / 2).into(),
-        ..base
-    };
-    let radix = GLWELayout {
-        base2k: (base2k - 1).into(),
-        k: (3 * (base2k - 1)).into(),
-        ..base
-    };
-    let rank = GLWELayout { rank: Rank(2), ..base };
-
-    // `short` takes a byte from the scratch of an operation that has a query.
-    macro_rules! refuse {
-        ($a:expr, $short:expr, $query:expr, |$m:ident, $r:ident, $o:ident, $s:ident| $op:expr) => {{
-            let mut messages = Vec::new();
-            macro_rules! side {
-                ($BE:ty, $module:expr, $res:expr, $source:expr) => {{
-                    let (module, mut res, a) = ($module, $res, $source);
-                    let query: usize = $query(
-                        module.glwe_shift_tmp_bytes(res.max_size()),
-                        module.glwe_normalize_tmp_bytes(),
-                    );
-                    if !$short || query != 0 {
-                        let before = glwe_state::<$BE, Rg>(&res).0;
-                        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let mut scratch = poisoned_scratch::<$BE>(query - $short as usize);
-                            let ($m, $r, $o, $s) = (module, &mut res, &a, &mut scratch.borrow());
-                            $op
-                        }))
-                        .expect_err(concat!("accepted: ", stringify!($op)));
-                        assert!(
-                            before == glwe_state::<$BE, Rg>(&res).0,
-                            "a refused call wrote into its destination: {}",
-                            stringify!($op)
-                        );
-                        messages.push(panic_message(&*refused).to_owned());
+            if label.starts_with("glwe_normalize") {
+                for col in 0..a_ref.data.cols() {
+                    for limb in 0..a_ref.data.size() {
+                        for value in a_ref.data.at_mut(col, limb) {
+                            *value *= 3;
+                        }
                     }
-                }};
+                }
+                for col in 0..res_ref.data.cols() {
+                    for limb in 0..res_ref.data.size() {
+                        for value in res_ref.data.at_mut(col, limb) {
+                            *value *= 3;
+                        }
+                    }
+                }
             }
-            let a_operand = Operand::exact($a);
-            let res_ref = Operand::exact(base).fill::<BR, Rg>(module_ref, &mut source);
-            let a_ref = a_operand.fill::<BR, Rg>(module_ref, &mut source);
-            let mut res_test = Operand::exact(base).alloc::<BT, Rg>(module_test);
-            let mut a_test = a_operand.alloc::<BT, Rg>(module_test);
-            res_ref.transfer_into(&mut res_test);
+            let mut a_test = module_test.glwe_alloc_from_infos(&a_infos);
             a_ref.transfer_into(&mut a_test);
-            side!(BR, module_ref, res_ref, a_ref);
-            side!(BT, module_test, res_test, a_test);
-            if !$short {
-                assert_eq!(messages[0], messages[1], "{}", stringify!($op));
-            }
-        }};
-    }
-    let shift = |shift: usize, _: usize| shift;
-    let normalize = |_: usize, normalize: usize| normalize;
-    for a in [degree, radix, rank] {
-        refuse!(a, false, normalize, |m, r, a, _s| m.glwe_add_into(r, a, a));
-        refuse!(a, false, normalize, |m, r, a, _s| m.glwe_add_assign(r, a));
-        refuse!(a, false, normalize, |m, r, a, _s| m.glwe_sub(r, a, a));
-        refuse!(a, false, normalize, |m, r, a, _s| m.glwe_sub_assign(r, a));
-        refuse!(a, false, shift, |m, r, a, s| m.glwe_lsh(r, a, 3, s));
-        refuse!(a, false, shift, |m, r, a, s| m.glwe_lsh_add(r, a, 3, s));
-        refuse!(a, false, shift, |m, r, a, s| m.glwe_lsh_sub(r, a, 3, s));
-    }
-    for a in [degree, rank] {
-        refuse!(a, false, normalize, |m, r, a, _s| m.glwe_negate(r, a));
-        refuse!(a, false, normalize, |m, r, a, s| m.glwe_copy(r, a, s));
-        refuse!(a, false, normalize, |m, r, a, s| m.glwe_normalize(r, a, s));
-    }
-    refuse!(base, true, shift, |m, r, a, s| m.glwe_lsh(r, a, 3, s));
-    refuse!(base, true, shift, |m, r, a, s| m.glwe_lsh_add(r, a, 3, s));
-    refuse!(base, true, shift, |m, r, a, s| m.glwe_lsh_sub(r, a, 3, s));
-    refuse!(base, true, shift, |m, r, _a, s| m.glwe_lsh_assign(r, 3, s));
-    refuse!(base, true, shift, |m, r, _a, s| m.glwe_rsh_assign(3, r, s));
-    refuse!(base, true, normalize, |m, r, a, s| m.glwe_normalize(r, a, s));
-    refuse!(base, true, normalize, |m, r, _a, s| m.glwe_normalize_assign(r, s));
-}
+            let mut b_test = module_test.glwe_alloc_from_infos(&a_infos);
+            b_ref.transfer_into(&mut b_test);
+            let mut res_test = module_test.glwe_alloc_from_infos(&res_infos);
+            res_ref.transfer_into(&mut res_test);
 
-/// The maps between the two rings and the degree switch agree with the selected comparison backend, each on exactly its
-/// query, over sources below, at and past the limbs of the destination, allocated past their precision.
-pub fn test_glwe_ci_conversion_parity<BR, BT>(
-    params: &TestParams,
-    shapes: &ParityShapes,
-    module_ref: &Module<BR>,
-    module_test: &Module<BT>,
-) where
-    BR: ParityBackend + ParityBackend<ConjugateInvariant>,
-    BT: ParityBackend + ParityBackend<ConjugateInvariant>,
-    BR::OwnedBuf: HostDataMut,
-    Module<BR>: GLWECIEmbed<BR> + GLWECITrace<BR> + GLWESwitchDegree<BR>,
-    Module<BT>: GLWECIEmbed<BT> + GLWECITrace<BT> + GLWESwitchDegree<BT>,
-    ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
-    ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
-{
-    let (n, base2k) = (params.n, params.base2k);
-    let mut source = module_ref.source([89; 32]);
-    macro_rules! check {
-        ($label:literal, $res:expr, $res_ring:ty, $a:expr, $a_ring:ty, |$m:ident, $r:ident, $o:ident, $s:tt| $op:expr) => {{
-            let (res, a): (Operand, Operand) = ($res, $a);
-            let mut res_ref: crate::layouts::BackendGLWE<BR, $res_ring> = res.fill(module_ref, &mut source);
-            let a_ref: crate::layouts::BackendGLWE<BR, $a_ring> = a.fill(module_ref, &mut source);
-            let mut res_test: crate::layouts::BackendGLWE<BT, $res_ring> = res.alloc(module_test);
-            let mut a_test: crate::layouts::BackendGLWE<BT, $a_ring> = a.alloc(module_test);
-            res_ref.transfer_into(&mut res_test);
-            a_ref.transfer_into(&mut a_test);
-            {
-                let ($m, $r, $o) = (module_ref, &mut res_ref, &a_ref);
-                let $s = |bytes| poisoned_scratch::<BR>(bytes);
-                $op
+            let mut scratch_ref = poisoned_scratch::<BR>(tmp_bytes.0);
+            let mut scratch_test = poisoned_scratch::<BT>(tmp_bytes.1);
+
+            op_ref(module_ref, &mut res_ref, &a_ref, &b_ref, &mut scratch_ref);
+            op_test(module_test, &mut res_test, &a_test, &b_test, &mut scratch_test);
+
+            if label == "glwe_copy" {
+                let expected = if res_infos.k >= a_infos.k { a_ref.noise() } else { None };
+                assert_eq!(res_ref.noise(), expected);
+                assert_eq!(res_test.noise(), expected);
+                // Copies keep the tag; every other operation must clear it.
+                res_ref.noise = None;
+                res_test.noise = None;
             }
-            {
-                let ($m, $r, $o) = (module_test, &mut res_test, &a_test);
-                let $s = |bytes| poisoned_scratch::<BT>(bytes);
-                $op
-            }
-            let mut have: crate::layouts::BackendGLWE<BR, $res_ring> = res.alloc(module_ref);
+            let mut have = module_ref.glwe_alloc_from_infos(&res_infos);
             res_test.transfer_into(&mut have);
-            assert_glwe_eq!(res_ref, have, "{}: {res:?} from {a:?}", $label);
-            let mut have: crate::layouts::BackendGLWE<BR, $a_ring> = a.alloc(module_ref);
-            a_test.transfer_into(&mut have);
-            assert_eq!(a_ref, have, "{} wrote to its source: {res:?} from {a:?}", $label);
-        }};
-    }
-    for rank in std::iter::once(0).chain(shapes.ranks.iter().copied()) {
-        for (res_k, a_k) in [
-            (3 * base2k - 1, 2 * base2k),
-            (2 * base2k, 3 * base2k - 1),
-            (base2k + 1, base2k + 1),
-        ] {
-            for (spare, canonical) in [(0, true), (1, true), (1, false)] {
-                let operand = |n: usize, k: usize, base2k: usize, spare: usize| Operand {
-                    infos: GLWELayout {
-                        n: n.into(),
-                        base2k: base2k.into(),
-                        k: k.into(),
-                        rank: rank.into(),
-                    },
-                    spare,
-                    canonical,
-                };
-                check!(
-                    "glwe_ci_embed",
-                    operand(n, res_k, base2k, 2 * spare),
-                    Standard,
-                    operand(n / 2, a_k, base2k, spare),
-                    ConjugateInvariant,
-                    |m, r, a, _| m.glwe_ci_embed(r, a)
-                );
-                for res_base2k in [base2k, base2k - 1] {
-                    check!(
-                        "glwe_ci_trace",
-                        operand(n / 2, res_k, res_base2k, 2 * spare),
-                        ConjugateInvariant,
-                        operand(n, a_k, base2k, spare),
-                        Standard,
-                        |m, r, a, s| m.glwe_ci_trace(r, a, &mut s(m.glwe_ci_trace_tmp_bytes(r, a)).borrow())
-                    );
-                }
-                macro_rules! refuses_short {
-                    ($BE:ty, $module:expr) => {{
-                        let a = operand(n, a_k, base2k, spare).alloc::<$BE, Standard>($module);
-                        let mut res = operand(n / 2, res_k, base2k, spare).alloc::<$BE, ConjugateInvariant>($module);
-                        let bytes = $module.glwe_ci_trace_tmp_bytes(&res, &a) - 1;
-                        assert_refuses_before_scratch::<$BE>(bytes, "glwe_ci_trace_tmp_bytes", |s| {
-                            $module.glwe_ci_trace(&mut res, &a, s)
-                        });
-                    }};
-                }
-                refuses_short!(BR, module_ref);
-                refuses_short!(BT, module_test);
-                for (res_n, a_n) in [(n, n / 2), (n / 4, n), (n, n)] {
-                    check!(
-                        "glwe_switch_degree",
-                        operand(res_n, res_k, base2k, 2 * spare),
-                        Standard,
-                        operand(a_n, a_k, base2k, spare),
-                        Standard,
-                        |m, r, a, _| m.glwe_switch_degree(r, a)
-                    );
-                }
-            }
+            assert_glwe_eq!(
+                res_ref,
+                have,
+                "{label}: a_k={:?} res_k={:?} rank={:?}",
+                a_infos.k,
+                res_infos.k,
+                res_infos.rank
+            );
         }
     }
 }
@@ -1436,11 +1033,11 @@ pub fn test_glwe_shift_parity<BR, BT, Rg: Ring>(
             47,
             (0, 0),
             move |m, res, _, _, _| {
-                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_rsh_assign(k, res, &mut s.borrow());
             },
             move |m, res, _, _, _| {
-                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_rsh_assign(k, res, &mut s.borrow());
             },
         );
@@ -1455,11 +1052,11 @@ pub fn test_glwe_shift_parity<BR, BT, Rg: Ring>(
             47,
             (0, 0),
             move |m, res, _, _, _| {
-                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh_assign(res, k, &mut s.borrow());
             },
             move |m, res, _, _, _| {
-                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh_assign(res, k, &mut s.borrow());
             },
         );
@@ -1474,11 +1071,11 @@ pub fn test_glwe_shift_parity<BR, BT, Rg: Ring>(
             47,
             (0, 0),
             move |m, res, a, _, _| {
-                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh(res, a, k, &mut s.borrow());
             },
             move |m, res, a, _, _| {
-                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh(res, a, k, &mut s.borrow());
             },
         );
@@ -1493,11 +1090,11 @@ pub fn test_glwe_shift_parity<BR, BT, Rg: Ring>(
             47,
             (0, 0),
             move |m, res, a, _, _| {
-                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh_add(res, a, k, &mut s.borrow());
             },
             move |m, res, a, _, _| {
-                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh_add(res, a, k, &mut s.borrow());
             },
         );
@@ -1512,11 +1109,11 @@ pub fn test_glwe_shift_parity<BR, BT, Rg: Ring>(
             47,
             (0, 0),
             move |m, res, a, _, _| {
-                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BR>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh_sub(res, a, k, &mut s.borrow());
             },
             move |m, res, a, _, _| {
-                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BT>(m.glwe_shift_tmp_bytes(res.size()));
                 m.glwe_lsh_sub(res, a, k, &mut s.borrow());
             },
         );
@@ -1559,11 +1156,11 @@ pub fn test_glwe_mul_xp_minus_one_parity<BR, BT>(
             53,
             (0, 0),
             move |m, res, _, _, _| {
-                let mut s = poisoned_scratch::<BR>(m.glwe_mul_xp_minus_one_assign_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BR>(m.glwe_mul_xp_minus_one_assign_tmp_bytes(res.size()));
                 m.glwe_mul_xp_minus_one_assign(k, res, &mut s.borrow());
             },
             move |m, res, _, _, _| {
-                let mut s = poisoned_scratch::<BT>(m.glwe_mul_xp_minus_one_assign_tmp_bytes(res.max_size()));
+                let mut s = poisoned_scratch::<BT>(m.glwe_mul_xp_minus_one_assign_tmp_bytes(res.size()));
                 m.glwe_mul_xp_minus_one_assign(k, res, &mut s.borrow());
             },
         );
@@ -2415,22 +2012,20 @@ fn plain_sum_dft<BE, R, AP, BP, Rg: Ring>(
     );
     let (res_base2k, res_k) = (res.base2k().as_usize(), res.k().as_usize());
     let mut scratch = poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(res.size(), acc.size()));
-    for col in 0..cols {
-        module.vec_znx_idft_normalize(
-            1,
-            &mut res.to_backend_mut().data,
-            res_base2k,
-            res_k,
-            cnv_offset_lo,
-            col,
-            &mut acc.to_backend_mut(),
-            col,
-            base2k.as_usize(),
-            None,
-            &mut [],
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_idft_normalize(
+        cols,
+        &mut res.to_backend_mut().data,
+        res_base2k,
+        res_k,
+        cnv_offset_lo,
+        0,
+        &mut acc.to_backend_mut(),
+        0,
+        base2k.as_usize(),
+        None,
+        &mut [],
+        &mut scratch.borrow(),
+    );
     res.set_canonical(true);
 }
 

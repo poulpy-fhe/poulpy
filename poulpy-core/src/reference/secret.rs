@@ -19,7 +19,7 @@ use crate::{
     layouts::{
         Degree, GLWEInfos, GLWESecret, GLWESecretAlloc, GLWESecretPreparedToBackendMut, GLWESecretTensorPreparedToBackendMut,
         GLWESecretTensorToBackendMut, GLWESecretTensorToBackendRef, GLWESecretToBackendMut, GLWESecretToBackendRef, LWEInfos,
-        LWESecret, LWESecretAlloc, LWESecretToBackendMut, LWESecretToBackendRef, Rank, operand_degree,
+        LWESecret, LWESecretAlloc, LWESecretToBackendMut, LWESecretToBackendRef, Rank, operand_degree, pair_index,
     },
 };
 
@@ -182,7 +182,10 @@ where
             // sk_tensor = sk (x) sk
             // For example: (s0, s1) (x) (s0, s1) = (s0^2, s0s1, s1^2)
             let a_dft_ref = a_dft.to_backend_ref();
-            self.svp_apply_dft_to_dft_pairs(rank, &mut a_ij_dft, 0, &a_prepared_backend_ref, 0, &a_dft_ref, 0);
+            for i in 0..rank {
+                let first = pair_index(rank, i, i);
+                self.svp_apply_dft_to_dft(rank - i, &mut a_ij_dft, first, &a_prepared_backend_ref, i, 0, &a_dft_ref, i);
+            }
             self.vec_znx_idft_apply(
                 pairs,
                 &mut a_ij_big,

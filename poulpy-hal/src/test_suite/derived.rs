@@ -9,7 +9,7 @@
 //! (checked bit-for-bit against a second backend there); this test instead
 //! pins the *shape* of the default body's decomposition, the column
 //! alignment and call order, independently of any backend override. Where a
-//! backend does keep an override (ruling R10: `vec_znx_lsh_assign`,
+//! backend does keep an override (ruling R10:
 //! `vec_znx_mul_xp_minus_one_assign` and the three small-operand `VecZnxBig`
 //! products), the test additionally drives the op through `Module`, so the
 //! override is pinned to the same oracle as the default body. Coefficient- and
@@ -30,10 +30,10 @@ use crate::{
         VecZnxBigNormalizeTmpBytes, VecZnxBigSubAssign, VecZnxBigSubNegateAssign, VecZnxBigSubSmallA, VecZnxBigSubSmallB,
         VecZnxCIEmbed, VecZnxCopy, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism,
         VecZnxDftAutomorphismPlan, VecZnxDftZero, VecZnxFillUniformSource, VecZnxFillUniformSourceAll, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign, VecZnxLshSub, VecZnxLshTmpBytes, VecZnxMulXpMinusOne,
-        VecZnxMulXpMinusOneAssign, VecZnxMulXpMinusOneAssignTmpBytes, VecZnxNormalize, VecZnxNormalizeAssign,
-        VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign, VecZnxRshSub, VecZnxRshTmpBytes,
-        VecZnxSub, VecZnxSubAssign, VmpApplyDft, VmpApplyDftTmpBytes, VmpApplyDftToDft, VmpApplyDftToDftAdd,
+        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalizeTmpBytes, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign, VecZnxLshSub,
+        VecZnxLshTmpBytes, VecZnxMulXpMinusOne, VecZnxMulXpMinusOneAssign, VecZnxMulXpMinusOneAssignTmpBytes, VecZnxNormalize,
+        VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign, VecZnxRshSub,
+        VecZnxRshTmpBytes, VecZnxSub, VecZnxSubAssign, VmpApplyDft, VmpApplyDftTmpBytes, VmpApplyDftToDft, VmpApplyDftToDftAdd,
         VmpApplyDftToDftAddTmpBytes, VmpApplyDftToDftTmpBytes, VmpPMatAlloc, VmpPMatPrepare, VmpPMatPrepareTmpBytes,
     },
     layouts::{
@@ -49,13 +49,17 @@ use crate::{
         cnv_apply_dft_add_derived, cnv_apply_dft_add_tmp_bytes_derived, cnv_apply_dft_sum_derived,
         cnv_apply_dft_sum_tmp_bytes_derived, cnv_by_const_apply_add_derived, cnv_by_const_apply_add_tmp_bytes_derived,
         cnv_pairwise_apply_dft_derived, cnv_pairwise_apply_dft_tmp_bytes_derived, cnv_pvec_self_prepare_derived,
-        cnv_pvec_self_prepare_tmp_bytes_derived, vec_znx_idft_normalize_derived, vec_znx_idft_normalize_tmp_bytes_derived,
-        vmp_apply_dft_derived, vmp_apply_dft_to_dft_add_derived, vmp_apply_dft_to_dft_add_tmp_bytes_derived,
+        cnv_pvec_self_prepare_tmp_bytes_derived, vec_znx_dft_apply_columns_ordered_derived,
+        vec_znx_dft_sum_columns_sub_assign_derived, vec_znx_idft_normalize_derived, vec_znx_idft_normalize_pairs_derived,
+        vec_znx_idft_normalize_tmp_bytes_derived, vmp_apply_dft_derived, vmp_apply_dft_to_dft_add_derived,
+        vmp_apply_dft_to_dft_add_tmp_bytes_derived,
     },
     source::Source,
     test_suite::{
         TestBackend, TestParams, download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, scalar_znx_backend_ref,
-        upload_scalar_znx, upload_vec_znx, vec_znx::assert_canonical,
+        upload_scalar_znx, upload_vec_znx,
+        vec_znx::assert_canonical,
+        vec_znx_dft::{dft_of_uploaded_vec_znx, idft_apply_to_host},
     },
 };
 
@@ -92,16 +96,14 @@ pub fn test_vmp_apply_dft_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg> + HalVmpI
     let mut mat_backend = module.mat_znx_alloc(params.n, rows, cols_in, cols_out, size);
     for row in 0..rows {
         for col_in in 0..cols_in {
-            for col in 0..cols_out {
-                module.vec_znx_fill_uniform_source(
-                    1,
-                    base2k,
-                    size * base2k,
-                    &mut MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat_backend, row, col_in),
-                    col,
-                    &mut source,
-                );
-            }
+            module.vec_znx_fill_uniform_source(
+                cols_out,
+                base2k,
+                size * base2k,
+                &mut MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat_backend, row, col_in),
+                0,
+                &mut source,
+            );
         }
     }
 
@@ -275,16 +277,14 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
         let mut mat_backend = module.mat_znx_alloc(params.n, rows, cols_in, cols_out, mat_size);
         for row in 0..rows {
             for col_in in 0..cols_in {
-                for col in 0..cols_out {
-                    module.vec_znx_fill_uniform_source(
-                        1,
-                        base2k,
-                        mat_size * base2k,
-                        &mut MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat_backend, row, col_in),
-                        col,
-                        &mut source,
-                    );
-                }
+                module.vec_znx_fill_uniform_source(
+                    cols_out,
+                    base2k,
+                    mat_size * base2k,
+                    &mut MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat_backend, row, col_in),
+                    0,
+                    &mut source,
+                );
             }
         }
         let mut res_init_backend = module.vec_znx_alloc(params.n, cols_out, res_size);
@@ -310,9 +310,7 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
 
         let a_ref = vec_znx_backend_ref::<BE, Rg>(&a_backend);
         let mut a_dft = module.vec_znx_dft_alloc(params.n, cols_in, a_size);
-        for j in 0..cols_in {
-            module.vec_znx_dft_apply(1, 1, 0, &mut a_dft.to_backend_mut(), j, &a_ref, j);
-        }
+        module.vec_znx_dft_apply(cols_in, 1, 0, &mut a_dft.to_backend_mut(), 0, &a_ref, 0);
         let a_dft_ref = a_dft.to_backend_ref();
 
         let res_init_ref = vec_znx_backend_ref::<BE, Rg>(&res_init_backend);
@@ -323,11 +321,9 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
             let mut res_oracle = module.vec_znx_dft_alloc(params.n, cols_out, res_size);
             let mut res_derived = module.vec_znx_dft_alloc(params.n, cols_out, res_size);
             let mut res_module = module.vec_znx_dft_alloc(params.n, cols_out, res_size);
-            for j in 0..cols_out {
-                module.vec_znx_dft_apply(1, 1, 0, &mut res_oracle.to_backend_mut(), j, &res_init_ref, j);
-                module.vec_znx_dft_apply(1, 1, 0, &mut res_derived.to_backend_mut(), j, &res_init_ref, j);
-                module.vec_znx_dft_apply(1, 1, 0, &mut res_module.to_backend_mut(), j, &res_init_ref, j);
-            }
+            module.vec_znx_dft_apply(cols_out, 1, 0, &mut res_oracle.to_backend_mut(), 0, &res_init_ref, 0);
+            module.vec_znx_dft_apply(cols_out, 1, 0, &mut res_derived.to_backend_mut(), 0, &res_init_ref, 0);
+            module.vec_znx_dft_apply(cols_out, 1, 0, &mut res_module.to_backend_mut(), 0, &res_init_ref, 0);
 
             // Oracle: the contract definition of `vmp_apply_dft_to_dft_add`,
             // spelled out through the public api traits, a fresh product,
@@ -340,9 +336,7 @@ pub fn test_vmp_apply_dft_to_dft_add_derived<BE: TestBackend<Rg> + HalVmpImpl<Rg
                 limb_offset,
                 &mut scratch_setup.borrow(),
             );
-            for j in 0..cols_out {
-                module.vec_znx_dft_add_assign(1, &mut res_oracle.to_backend_mut(), j, &fresh.to_backend_ref(), j);
-            }
+            module.vec_znx_dft_add_assign(cols_out, &mut res_oracle.to_backend_mut(), 0, &fresh.to_backend_ref(), 0);
 
             // The derived free function, dispatched directly (bypassing the
             // OEP method entirely) with an arena sized only by its own
@@ -624,10 +618,11 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
+    let cols: usize = 2;
     let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
-        let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
+        let mut a_backend = module.vec_znx_alloc(params.n, cols, a_size);
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a_backend, &mut source);
 
         for res_size in [1usize, 2, 4] {
@@ -639,14 +634,14 @@ where
             );
 
             for k in 0..=(res_size * base2k) {
-                let mut orig_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut orig_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_fill_uniform_source_all(base2k, res_size * base2k, &mut orig_backend, &mut source);
                 let res = download_vec_znx::<BE, Rg>(&orig_backend);
                 let mut have_backend = upload_vec_znx::<BE, Rg>(&res);
                 let mut want_backend = upload_vec_znx::<BE, Rg>(&res);
 
                 module.vec_znx_lsh_add(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut have_backend),
@@ -657,9 +652,9 @@ where
                 );
 
                 // Oracle: shift into a fresh buffer, then combine on the api.
-                let mut tmp_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut tmp_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_lsh(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut tmp_backend),
@@ -669,7 +664,7 @@ where
                     &mut scratch_oracle.borrow(),
                 );
                 module.vec_znx_add(
-                    1,
+                    cols,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut want_backend),
                     0,
                     &vec_znx_backend_ref::<BE, Rg>(&orig_backend),
@@ -680,7 +675,7 @@ where
 
                 for backend in [&mut want_backend, &mut have_backend] {
                     module.vec_znx_normalize_assign(
-                        1,
+                        cols,
                         base2k,
                         res_size * base2k,
                         0,
@@ -715,10 +710,11 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
+    let cols: usize = 2;
     let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
-        let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
+        let mut a_backend = module.vec_znx_alloc(params.n, cols, a_size);
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a_backend, &mut source);
 
         for res_size in [1usize, 2, 4] {
@@ -730,14 +726,14 @@ where
             );
 
             for k in 0..=(res_size * base2k) {
-                let mut orig_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut orig_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_fill_uniform_source_all(base2k, res_size * base2k, &mut orig_backend, &mut source);
                 let res = download_vec_znx::<BE, Rg>(&orig_backend);
                 let mut have_backend = upload_vec_znx::<BE, Rg>(&res);
                 let mut want_backend = upload_vec_znx::<BE, Rg>(&res);
 
                 module.vec_znx_lsh_sub(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut have_backend),
@@ -748,9 +744,9 @@ where
                 );
 
                 // Oracle: shift into a fresh buffer, then combine on the api.
-                let mut tmp_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut tmp_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_lsh(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut tmp_backend),
@@ -760,7 +756,7 @@ where
                     &mut scratch_oracle.borrow(),
                 );
                 module.vec_znx_sub(
-                    1,
+                    cols,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut want_backend),
                     0,
                     &vec_znx_backend_ref::<BE, Rg>(&orig_backend),
@@ -771,7 +767,7 @@ where
 
                 for backend in [&mut want_backend, &mut have_backend] {
                     module.vec_znx_normalize_assign(
-                        1,
+                        cols,
                         base2k,
                         res_size * base2k,
                         0,
@@ -806,10 +802,11 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
+    let cols: usize = 2;
     let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
-        let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
+        let mut a_backend = module.vec_znx_alloc(params.n, cols, a_size);
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a_backend, &mut source);
 
         for res_size in [1usize, 2, 4] {
@@ -821,14 +818,14 @@ where
             );
 
             for k in 0..=(res_size * base2k) {
-                let mut orig_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut orig_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_fill_uniform_source_all(base2k, res_size * base2k, &mut orig_backend, &mut source);
                 let res = download_vec_znx::<BE, Rg>(&orig_backend);
                 let mut have_backend = upload_vec_znx::<BE, Rg>(&res);
                 let mut want_backend = upload_vec_znx::<BE, Rg>(&res);
 
                 module.vec_znx_rsh_add(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut have_backend),
@@ -839,9 +836,9 @@ where
                 );
 
                 // Oracle: shift into a fresh buffer, then combine on the api.
-                let mut tmp_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut tmp_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_rsh(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut tmp_backend),
@@ -851,7 +848,7 @@ where
                     &mut scratch_oracle.borrow(),
                 );
                 module.vec_znx_add(
-                    1,
+                    cols,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut want_backend),
                     0,
                     &vec_znx_backend_ref::<BE, Rg>(&orig_backend),
@@ -862,7 +859,7 @@ where
 
                 for backend in [&mut want_backend, &mut have_backend] {
                     module.vec_znx_normalize_assign(
-                        1,
+                        cols,
                         base2k,
                         res_size * base2k,
                         0,
@@ -897,10 +894,11 @@ where
         + VecZnxNormalizeTmpBytes,
 {
     let base2k: usize = params.base2k;
+    let cols: usize = 2;
     let mut source: Source = module.source([0u8; 32]);
 
     for a_size in [1usize, 2, 4] {
-        let mut a_backend = module.vec_znx_alloc(params.n, 1, a_size);
+        let mut a_backend = module.vec_znx_alloc(params.n, cols, a_size);
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a_backend, &mut source);
 
         for res_size in [1usize, 2, 4] {
@@ -912,14 +910,14 @@ where
             );
 
             for k in 0..=(res_size * base2k) {
-                let mut orig_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut orig_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_fill_uniform_source_all(base2k, res_size * base2k, &mut orig_backend, &mut source);
                 let res = download_vec_znx::<BE, Rg>(&orig_backend);
                 let mut have_backend = upload_vec_znx::<BE, Rg>(&res);
                 let mut want_backend = upload_vec_znx::<BE, Rg>(&res);
 
                 module.vec_znx_rsh_sub(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut have_backend),
@@ -930,9 +928,9 @@ where
                 );
 
                 // Oracle: shift into a fresh buffer, then combine on the api.
-                let mut tmp_backend = module.vec_znx_alloc(params.n, 1, res_size);
+                let mut tmp_backend = module.vec_znx_alloc(params.n, cols, res_size);
                 module.vec_znx_rsh(
-                    1,
+                    cols,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut tmp_backend),
@@ -942,7 +940,7 @@ where
                     &mut scratch_oracle.borrow(),
                 );
                 module.vec_znx_sub(
-                    1,
+                    cols,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut want_backend),
                     0,
                     &vec_znx_backend_ref::<BE, Rg>(&orig_backend),
@@ -953,7 +951,7 @@ where
 
                 for backend in [&mut want_backend, &mut have_backend] {
                     module.vec_znx_normalize_assign(
-                        1,
+                        cols,
                         base2k,
                         res_size * base2k,
                         0,
@@ -1221,9 +1219,7 @@ pub fn test_vec_znx_fill_uniform_source_all_derived<BE: TestBackend<Rg>, Rg: Rin
         for k in [size * base2k, size * base2k - 1] {
             let mut want = module.vec_znx_alloc(params.n, cols, size);
             let mut source = module.source([7u8; 32]);
-            for col in 0..cols {
-                module.vec_znx_fill_uniform_source(1, base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut want), col, &mut source);
-            }
+            module.vec_znx_fill_uniform_source(cols, base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut want), 0, &mut source);
             let want = download_vec_znx::<BE, Rg>(&want);
             assert_canonical(&want, base2k, k);
 
@@ -1384,24 +1380,22 @@ where
 
     let mut a_backend = module.scalar_znx_alloc(params.n, cols);
     let mut res_backend = module.scalar_znx_alloc(params.n, cols);
-    for col in 0..cols {
-        module.vec_znx_fill_uniform_source(
-            1,
-            base2k,
-            base2k,
-            &mut ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(&mut a_backend),
-            col,
-            &mut source,
-        );
-        module.vec_znx_fill_uniform_source(
-            1,
-            base2k,
-            base2k,
-            &mut ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(&mut res_backend),
-            col,
-            &mut source,
-        );
-    }
+    module.vec_znx_fill_uniform_source(
+        cols,
+        base2k,
+        base2k,
+        &mut ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(&mut a_backend),
+        0,
+        &mut source,
+    );
+    module.vec_znx_fill_uniform_source(
+        cols,
+        base2k,
+        base2k,
+        &mut ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(&mut res_backend),
+        0,
+        &mut source,
+    );
     let res = download_scalar_znx::<BE, Rg>(&res_backend);
     let a_vec_backend = upload_vec_znx::<BE, Rg>(&one_limb_vec_znx(&download_scalar_znx::<BE, Rg>(&a_backend)));
 
@@ -1472,24 +1466,22 @@ pub fn test_scalar_znx_ci_embed_derived<BE: TestBackend<ConjugateInvariant> + Ha
     let n: usize = params.n.max(2 * BE::MIN_DEGREE);
     let mut a_backend = module.scalar_znx_alloc::<ConjugateInvariant>(n >> 1, cols);
     let mut res_backend = module.scalar_znx_alloc(n, cols);
-    for col in 0..cols {
-        module.vec_znx_fill_uniform_source(
-            1,
-            base2k,
-            base2k,
-            &mut ScalarZnxAsVecZnxBackendMut::<BE, ConjugateInvariant>::as_vec_znx_backend_mut(&mut a_backend),
-            col,
-            &mut source,
-        );
-        module.vec_znx_fill_uniform_source(
-            1,
-            base2k,
-            base2k,
-            &mut ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(&mut res_backend),
-            col,
-            &mut source,
-        );
-    }
+    module.vec_znx_fill_uniform_source(
+        cols,
+        base2k,
+        base2k,
+        &mut ScalarZnxAsVecZnxBackendMut::<BE, ConjugateInvariant>::as_vec_znx_backend_mut(&mut a_backend),
+        0,
+        &mut source,
+    );
+    module.vec_znx_fill_uniform_source(
+        cols,
+        base2k,
+        base2k,
+        &mut ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(&mut res_backend),
+        0,
+        &mut source,
+    );
     let res = download_scalar_znx::<BE, Standard>(&res_backend);
     let a_vec_backend =
         upload_vec_znx::<BE, ConjugateInvariant>(&one_limb_vec_znx(&download_scalar_znx::<BE, ConjugateInvariant>(&a_backend)));
@@ -2256,17 +2248,15 @@ pub fn test_vec_znx_dft_automorphism_add_with_plan_derived<
         module.vec_znx_fill_uniform_source_all(base2k, res_size * base2k, &mut seed_backend, &mut source);
 
         let mut a_dft = module.vec_znx_dft_alloc(params.n, cols, a_size);
-        for col in 0..cols {
-            module.vec_znx_dft_apply(
-                1,
-                1,
-                0,
-                &mut a_dft.to_backend_mut(),
-                col,
-                &vec_znx_backend_ref::<BE, Rg>(&a_backend),
-                col,
-            );
-        }
+        module.vec_znx_dft_apply(
+            cols,
+            1,
+            0,
+            &mut a_dft.to_backend_mut(),
+            0,
+            &vec_znx_backend_ref::<BE, Rg>(&a_backend),
+            0,
+        );
 
         let mut scratch: PoisonedArena<BE> = poisoned_arena(
             crate::oep::vec_znx_dft_automorphism_add_with_plan_tmp_bytes_derived::<BE, Rg>(module, res_size, a_size),
@@ -2275,80 +2265,71 @@ pub fn test_vec_znx_dft_automorphism_add_with_plan_derived<
         for p in [1i64, 5, -3] {
             let plan = module.vec_znx_dft_automorphism_plan(params.n, p);
 
-            // Every column of both destinations carries the same seed, so a
-            // default body that wrote outside `col` would diverge from the
-            // oracle there too.
-            for col in 0..cols {
-                let mut have_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
-                let mut want_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
-                for dft in [&mut have_dft, &mut want_dft] {
-                    for seeded in 0..cols {
-                        module.vec_znx_dft_apply(
-                            1,
-                            1,
-                            0,
-                            &mut dft.to_backend_mut(),
-                            seeded,
-                            &vec_znx_backend_ref::<BE, Rg>(&seed_backend),
-                            seeded,
-                        );
-                    }
-                }
-
-                crate::oep::vec_znx_dft_automorphism_add_with_plan_derived::<BE, Rg>(
-                    module,
+            let mut have_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
+            let mut want_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
+            for dft in [&mut have_dft, &mut want_dft] {
+                module.vec_znx_dft_apply(
+                    cols,
                     1,
-                    &plan,
-                    &mut have_dft.to_backend_mut(),
-                    col,
-                    &a_dft.to_backend_ref(),
-                    col,
-                    &mut scratch.borrow(),
-                );
-
-                // Oracle: automorphism into a `min(res, a)`-limb temporary, then
-                // the DFT-domain accumulation, through the public api traits.
-                let mut rot = module.vec_znx_dft_alloc(params.n, 1, size);
-                module.vec_znx_dft_automorphism_with_plan(1, &plan, &mut rot.to_backend_mut(), 0, &a_dft.to_backend_ref(), col);
-                module.vec_znx_dft_add_assign(1, &mut want_dft.to_backend_mut(), col, &rot.to_backend_ref(), 0);
-
-                let res_template = VecZnxOwned::<i64, Rg>::alloc(params.n, cols, res_size);
-                let mut have_backend = upload_vec_znx::<BE, Rg>(&res_template);
-                let mut want_backend = upload_vec_znx::<BE, Rg>(&res_template);
-                let mut big = module.vec_znx_big_alloc(params.n, 1, res_size);
-                for (dft, out) in [(&mut have_dft, &mut have_backend), (&mut want_dft, &mut want_backend)] {
-                    for normalized in 0..cols {
-                        module.vec_znx_idft_apply(
-                            1,
-                            &mut big.to_backend_mut(),
-                            0,
-                            &dft.to_backend_ref(),
-                            normalized,
-                            &mut oracle_scratch.borrow(),
-                        );
-                        module.vec_znx_big_normalize(
-                            1,
-                            &mut vec_znx_backend_mut::<BE, Rg>(out),
-                            base2k,
-                            res_size * base2k,
-                            0,
-                            normalized,
-                            &big.to_backend_ref(),
-                            base2k,
-                            0,
-                            &mut [],
-                            &mut oracle_scratch.borrow(),
-                        );
-                    }
-                }
-
-                assert_eq!(
-                    download_vec_znx::<BE, Rg>(&want_backend),
-                    download_vec_znx::<BE, Rg>(&have_backend),
-                    "vec_znx_dft_automorphism_add_with_plan: default body != independent oracle (p {p} col {col} \
-                     res_size {res_size} a_size {a_size})"
+                    0,
+                    &mut dft.to_backend_mut(),
+                    0,
+                    &vec_znx_backend_ref::<BE, Rg>(&seed_backend),
+                    0,
                 );
             }
+
+            crate::oep::vec_znx_dft_automorphism_add_with_plan_derived::<BE, Rg>(
+                module,
+                cols,
+                &plan,
+                &mut have_dft.to_backend_mut(),
+                0,
+                &a_dft.to_backend_ref(),
+                0,
+                &mut scratch.borrow(),
+            );
+
+            // Oracle: automorphism into a `min(res, a)`-limb temporary, then
+            // the DFT-domain accumulation, through the public api traits.
+            let mut rot = module.vec_znx_dft_alloc(params.n, cols, size);
+            module.vec_znx_dft_automorphism_with_plan(cols, &plan, &mut rot.to_backend_mut(), 0, &a_dft.to_backend_ref(), 0);
+            module.vec_znx_dft_add_assign(cols, &mut want_dft.to_backend_mut(), 0, &rot.to_backend_ref(), 0);
+
+            let res_template = VecZnxOwned::<i64, Rg>::alloc(params.n, cols, res_size);
+            let mut have_backend = upload_vec_znx::<BE, Rg>(&res_template);
+            let mut want_backend = upload_vec_znx::<BE, Rg>(&res_template);
+            let mut big = module.vec_znx_big_alloc(params.n, cols, res_size);
+            for (dft, out) in [(&mut have_dft, &mut have_backend), (&mut want_dft, &mut want_backend)] {
+                module.vec_znx_idft_apply(
+                    cols,
+                    &mut big.to_backend_mut(),
+                    0,
+                    &dft.to_backend_ref(),
+                    0,
+                    &mut oracle_scratch.borrow(),
+                );
+                module.vec_znx_big_normalize(
+                    cols,
+                    &mut vec_znx_backend_mut::<BE, Rg>(out),
+                    base2k,
+                    res_size * base2k,
+                    0,
+                    0,
+                    &big.to_backend_ref(),
+                    base2k,
+                    0,
+                    &mut [],
+                    &mut oracle_scratch.borrow(),
+                );
+            }
+
+            assert_eq!(
+                download_vec_znx::<BE, Rg>(&want_backend),
+                download_vec_znx::<BE, Rg>(&have_backend),
+                "vec_znx_dft_automorphism_add_with_plan: default body != independent oracle (p {p} \
+                     res_size {res_size} a_size {a_size})"
+            );
         }
     }
 }
@@ -2386,85 +2367,74 @@ pub fn test_vec_znx_dft_automorphism_derived<BE: TestBackend<Rg> + HalVecZnxDftI
         let mut a_backend = module.vec_znx_alloc(params.n, cols, a_size);
         module.vec_znx_fill_uniform_source_all(base2k, a_size * base2k, &mut a_backend, &mut source);
         let mut a_dft = module.vec_znx_dft_alloc(params.n, cols, a_size);
-        for col in 0..cols {
-            module.vec_znx_dft_apply(
-                1,
-                1,
-                0,
-                &mut a_dft.to_backend_mut(),
-                col,
-                &vec_znx_backend_ref::<BE, Rg>(&a_backend),
-                col,
-            );
-        }
+        module.vec_znx_dft_apply(
+            cols,
+            1,
+            0,
+            &mut a_dft.to_backend_mut(),
+            0,
+            &vec_znx_backend_ref::<BE, Rg>(&a_backend),
+            0,
+        );
         for p in [1i64, 5, -3] {
-            for col in 0..cols {
-                let mut have_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
-                let mut api_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
-                let mut want_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
-                crate::oep::vec_znx_dft_automorphism_derived::<BE, Rg>(
-                    module,
-                    1,
-                    p,
-                    &mut have_dft.to_backend_mut(),
-                    col,
-                    &a_dft.to_backend_ref(),
-                    col,
+            let mut have_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
+            let mut api_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
+            let mut want_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
+            crate::oep::vec_znx_dft_automorphism_derived::<BE, Rg>(
+                module,
+                cols,
+                p,
+                &mut have_dft.to_backend_mut(),
+                0,
+                &a_dft.to_backend_ref(),
+                0,
+            );
+            module.vec_znx_dft_automorphism(cols, p, &mut api_dft.to_backend_mut(), 0, &a_dft.to_backend_ref(), 0);
+            let plan = module.vec_znx_dft_automorphism_plan(params.n, p);
+            module.vec_znx_dft_automorphism_with_plan(cols, &plan, &mut want_dft.to_backend_mut(), 0, &a_dft.to_backend_ref(), 0);
+            let res_template = VecZnxOwned::<i64, Rg>::alloc(params.n, cols, res_size);
+            let mut have_backend = upload_vec_znx::<BE, Rg>(&res_template);
+            let mut api_backend = upload_vec_znx::<BE, Rg>(&res_template);
+            let mut want_backend = upload_vec_znx::<BE, Rg>(&res_template);
+            let mut big = module.vec_znx_big_alloc(params.n, cols, res_size);
+            for (dft, out) in [
+                (&mut have_dft, &mut have_backend),
+                (&mut api_dft, &mut api_backend),
+                (&mut want_dft, &mut want_backend),
+            ] {
+                module.vec_znx_idft_apply(
+                    cols,
+                    &mut big.to_backend_mut(),
+                    0,
+                    &dft.to_backend_ref(),
+                    0,
+                    &mut oracle_scratch.borrow(),
                 );
-                module.vec_znx_dft_automorphism(1, p, &mut api_dft.to_backend_mut(), col, &a_dft.to_backend_ref(), col);
-                let plan = module.vec_znx_dft_automorphism_plan(params.n, p);
-                module.vec_znx_dft_automorphism_with_plan(
-                    1,
-                    &plan,
-                    &mut want_dft.to_backend_mut(),
-                    col,
-                    &a_dft.to_backend_ref(),
-                    col,
-                );
-                let res_template = VecZnxOwned::<i64, Rg>::alloc(params.n, cols, res_size);
-                let mut have_backend = upload_vec_znx::<BE, Rg>(&res_template);
-                let mut api_backend = upload_vec_znx::<BE, Rg>(&res_template);
-                let mut want_backend = upload_vec_znx::<BE, Rg>(&res_template);
-                let mut big = module.vec_znx_big_alloc(params.n, 1, res_size);
-                for (dft, out) in [
-                    (&mut have_dft, &mut have_backend),
-                    (&mut api_dft, &mut api_backend),
-                    (&mut want_dft, &mut want_backend),
-                ] {
-                    module.vec_znx_idft_apply(
-                        1,
-                        &mut big.to_backend_mut(),
-                        0,
-                        &dft.to_backend_ref(),
-                        col,
-                        &mut oracle_scratch.borrow(),
-                    );
-                    module.vec_znx_big_normalize(
-                        1,
-                        &mut vec_znx_backend_mut::<BE, Rg>(out),
-                        base2k,
-                        res_size * base2k,
-                        0,
-                        col,
-                        &big.to_backend_ref(),
-                        base2k,
-                        0,
-                        &mut [],
-                        &mut oracle_scratch.borrow(),
-                    );
-                }
-                let want = download_vec_znx::<BE, Rg>(&want_backend);
-                assert_eq!(
-                    want,
-                    download_vec_znx::<BE, Rg>(&have_backend),
-                    "vec_znx_dft_automorphism: default body != plan form (p {p} col {col} res_size {res_size} a_size {a_size})"
-                );
-                assert_eq!(
-                    want,
-                    download_vec_znx::<BE, Rg>(&api_backend),
-                    "vec_znx_dft_automorphism: api entry != plan form (p {p} col {col} res_size {res_size} a_size {a_size})"
+                module.vec_znx_big_normalize(
+                    cols,
+                    &mut vec_znx_backend_mut::<BE, Rg>(out),
+                    base2k,
+                    res_size * base2k,
+                    0,
+                    0,
+                    &big.to_backend_ref(),
+                    base2k,
+                    0,
+                    &mut [],
+                    &mut oracle_scratch.borrow(),
                 );
             }
+            let want = download_vec_znx::<BE, Rg>(&want_backend);
+            assert_eq!(
+                want,
+                download_vec_znx::<BE, Rg>(&have_backend),
+                "vec_znx_dft_automorphism: default body != plan form (p {p} res_size {res_size} a_size {a_size})"
+            );
+            assert_eq!(
+                want,
+                download_vec_znx::<BE, Rg>(&api_backend),
+                "vec_znx_dft_automorphism: api entry != plan form (p {p} res_size {res_size} a_size {a_size})"
+            );
         }
     }
 }
@@ -2502,27 +2472,23 @@ pub fn test_svp_apply_dft_derived<BE: TestBackend<Rg> + HalSvpImpl<Rg> + HalSvpI
     let cols: usize = 2;
 
     let mut scalar_backend = module.scalar_znx_alloc(params.n, cols);
-    for col in 0..cols {
-        module.vec_znx_fill_uniform_source(
-            1,
-            base2k,
-            base2k,
-            &mut ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(&mut scalar_backend),
-            col,
-            &mut source,
-        );
-    }
+    module.vec_znx_fill_uniform_source(
+        cols,
+        base2k,
+        base2k,
+        &mut ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(&mut scalar_backend),
+        0,
+        &mut source,
+    );
 
     let mut svp: SvpPPolOwned<BE, Rg> = module.svp_ppol_alloc(params.n, cols, PrepareHint::Reuse);
-    for col in 0..cols {
-        module.svp_ppol_prepare(
-            1,
-            &mut svp.to_backend_mut(),
-            col,
-            &scalar_znx_backend_ref::<BE, Rg>(&scalar_backend),
-            col,
-        );
-    }
+    module.svp_ppol_prepare(
+        cols,
+        &mut svp.to_backend_mut(),
+        0,
+        &scalar_znx_backend_ref::<BE, Rg>(&scalar_backend),
+        0,
+    );
 
     for (res_size, b_size) in [(3usize, 3usize), (2, 4), (4, 2)] {
         let mut b_backend = module.vec_znx_alloc(params.n, cols, b_size);
@@ -2539,17 +2505,15 @@ pub fn test_svp_apply_dft_derived<BE: TestBackend<Rg> + HalSvpImpl<Rg> + HalSvpI
             let mut have_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
             let mut want_dft = module.vec_znx_dft_alloc(params.n, cols, res_size);
             for dft in [&mut have_dft, &mut want_dft] {
-                for seeded in 0..cols {
-                    module.vec_znx_dft_apply(
-                        1,
-                        1,
-                        0,
-                        &mut dft.to_backend_mut(),
-                        seeded,
-                        &vec_znx_backend_ref::<BE, Rg>(&seed_backend),
-                        seeded,
-                    );
-                }
+                module.vec_znx_dft_apply(
+                    cols,
+                    1,
+                    0,
+                    &mut dft.to_backend_mut(),
+                    0,
+                    &vec_znx_backend_ref::<BE, Rg>(&seed_backend),
+                    0,
+                );
             }
 
             crate::oep::svp_apply_dft_derived::<BE, Rg>(
@@ -3237,6 +3201,123 @@ pub fn test_cnv_by_const_apply_add_derived<BE: TestBackend<Rg> + HalCnvImpl<Rg> 
             want, have_module,
             "cnv_by_const_apply_add: module dispatch != two-step oracle (cnv_offset {cnv_offset})"
         );
+    }
+}
+
+/// The operations on pairs of columns, sums of columns and reordered columns: each override against its OEP default body,
+/// over every column and over the last ones alone. DFT-domain results are compared after `idft` and `big_normalize`.
+pub fn test_column_pairs_and_sums_derived<BE, Rg: Ring>(params: &TestParams, module: &Module<BE>)
+where
+    BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl + HalVecZnxDftImpl<Rg> + HalVecZnxDftImpl,
+{
+    let (n, base2k, size) = (params.n, params.base2k, 3usize);
+    let all = 3usize;
+    // The pairs `i <= j` of every column.
+    let res_cols = all * (all + 1) / 2;
+    let mut source: Source = module.source([5u8; 32]);
+    let mut small = |cols: usize| {
+        let mut res = module.vec_znx_alloc::<Rg>(n, cols, size);
+        module.vec_znx_fill_uniform_source_all(base2k, size * base2k, &mut res, &mut source);
+        res
+    };
+    let (start, a) = (small(res_cols), small(all));
+    let a_dft = dft_of_uploaded_vec_znx(module, &a, 1, 0);
+    let mut scratch: PoisonedArena<BE> = poisoned_arena(
+        module
+            .vec_znx_big_normalize_tmp_bytes()
+            .max(module.vec_znx_idft_normalize_tmp_bytes(size, size)),
+    );
+    macro_rules! check_dft {
+        ($cols:expr, |$res:ident| $have:expr, $want:expr) => {{
+            let [have, want] = [true, false].map(|fused| {
+                let mut dft = dft_of_uploaded_vec_znx(module, &start, 1, 0);
+                {
+                    let $res = &mut dft.to_backend_mut();
+                    if fused { $have } else { $want }
+                }
+                idft_apply_to_host(module, base2k, &dft, size, &mut scratch)
+            });
+            assert!(want == have, "{} != default body over {} columns", stringify!($have), $cols);
+        }};
+    }
+    for (cols, col) in [(all, 0), (all - 1, 1)] {
+        let (a_ref, small_ref) = (&a_dft.to_backend_ref(), &vec_znx_backend_ref::<BE, Rg>(&a));
+        let order = if cols == all { vec![2, 0, 1] } else { vec![1, 0] };
+        check_dft!(
+            cols,
+            |res| BE::vec_znx_dft_sum_columns_sub_assign(module, cols, res, col, a_ref, col),
+            vec_znx_dft_sum_columns_sub_assign_derived::<BE, Rg>(module, cols, res, col, a_ref, col)
+        );
+        check_dft!(
+            cols,
+            |res| BE::vec_znx_dft_apply_columns_ordered(module, 1, 0, res, col, small_ref, col, &order),
+            vec_znx_dft_apply_columns_ordered_derived::<BE, Rg>(module, 1, 0, res, col, small_ref, col, &order)
+        );
+
+        let [have, want] = [true, false].map(|fused| {
+            let [mut diag, mut cross] = [&a, &start].map(|from| dft_of_uploaded_vec_znx(module, from, 1, 0));
+            let (diag, cross) = (&mut diag.to_backend_mut(), &mut cross.to_backend_mut());
+            let (mut res, k, scratch) = (
+                module.vec_znx_alloc::<Rg>(n, res_cols, size),
+                size * base2k - 1,
+                &mut scratch.arena(),
+            );
+            {
+                let res = &mut vec_znx_backend_mut::<BE, Rg>(&mut res);
+                if fused {
+                    BE::vec_znx_idft_normalize_pairs(
+                        module,
+                        cols,
+                        res,
+                        base2k,
+                        k,
+                        0,
+                        0,
+                        diag,
+                        col,
+                        cross,
+                        col,
+                        base2k,
+                        &mut [],
+                        scratch,
+                    );
+                } else {
+                    vec_znx_idft_normalize_pairs_derived::<BE, Rg>(
+                        module,
+                        cols,
+                        res,
+                        base2k,
+                        k,
+                        0,
+                        0,
+                        diag,
+                        col,
+                        cross,
+                        col,
+                        base2k,
+                        &mut [],
+                        scratch,
+                    );
+                }
+            }
+            download_vec_znx::<BE, Rg>(&res)
+        });
+        assert!(
+            want == have,
+            "vec_znx_idft_normalize_pairs != default body over {cols} columns"
+        );
+
+        let mut copies: Vec<_> = (0..cols).map(|_| module.vec_znx_alloc::<Rg>(n, 1, size)).collect();
+        let mut views: Vec<_> = copies.iter_mut().map(|copy| vec_znx_backend_mut::<BE, Rg>(copy)).collect();
+        BE::vec_znx_copy_columns_to(module, &mut views, small_ref, col);
+        drop(views);
+        let a = download_vec_znx::<BE, Rg>(&a);
+        for (c, copy) in copies.iter().map(download_vec_znx::<BE, Rg>).enumerate() {
+            assert!(
+                (0..size).all(|limb| copy.at(0, limb) == a.at(col + c, limb)),
+                "vec_znx_copy_columns_to: column {c} of {cols}"
+            );
+        }
     }
 }
 

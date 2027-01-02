@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Precision of the shifted ciphertexts: two limbs, three bits short of the
-/// allocation, so `glwe_rsh_assign` and `glwe_lsh_assign` take their partial-width paths.
+/// allocation, so `glwe_rsh_assign` and `glwe_lsh_assign` round above it.
 fn partial_k(params: &TestParams) -> usize {
     2 * params.base2k - 3
 }
@@ -54,6 +54,8 @@ pub fn test_glwe_shift_saturates<BE: crate::test_suite::noise::TestBackend<Rg>, 
     let layout = partial_layout(params, module.n());
     let mut src: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&layout);
     fill(&mut src.data);
+    // A digit past the radix, as an unnormalized operand may hold.
+    src.data.at_mut(0, 0)[0] = 1 << 61;
     let shift_bytes = module.glwe_shift_tmp_bytes(src.data.size());
 
     for &k in &[usize::MAX, 1 << (usize::BITS - 1), (1 << (usize::BITS - 1)) + 1] {

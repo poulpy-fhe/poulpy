@@ -339,33 +339,6 @@ pub trait CnvOps<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     );
 
-    /// Writes [`cnv_pairwise_apply_dft`](CnvOps::cnv_pairwise_apply_dft) of every pair of `cols` consecutive columns of `a` and `b` into `res`.
-    ///
-    /// ```text
-    /// op         cnv_pairwise_apply_dft_pairs(cols, cnv_offset, res, res_col, a, b, col, scratch)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition cnv_pairwise_apply_dft(cnv_offset, res, res_col + c, a, b, col + i, col + j, scratch) for every pair (i, j), 0 <= i < j < cols, of rank c in the order (0,1), (0,2), ..., (1,2), ...
-    /// domain     as for cnv_pairwise_apply_dft at every pair; res_col + c < res.cols(), col + j < a.cols(), col + j < b.cols()
-    /// requires   scratch >= cnv_pairwise_apply_dft_tmp_bytes(cnv_offset, res.size(), a.size(), b.size())
-    /// ensures    cols < 2 changes nothing
-    /// fallback   default body: the calls of the definition
-    /// override   allowed, bit-exact, within the same query
-    /// test       test_convolution_columns
-    /// ```
-    #[allow(clippy::too_many_arguments)]
-    fn cnv_pairwise_apply_dft_pairs(
-        &self,
-        cols: usize,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        res_col: usize,
-        a: &CnvPVecLBackendRef<'_, BE, Rg>,
-        b: &CnvPVecRBackendRef<'_, BE, Rg>,
-        col: usize,
-        scratch: &mut ScratchArena<'_, BE>,
-    );
-
     /// Returns the scratch bytes [`cnv_pvec_self_prepare`](CnvOps::cnv_pvec_self_prepare) requires for those sizes.
     ///
     /// ```text

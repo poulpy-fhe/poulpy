@@ -40,9 +40,6 @@ poulpy_core::core_parity_test_suite! {
         glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
         glwe_tensor => poulpy_core::test_suite::parity::test_glwe_tensor_parity,
         glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     },
     ring_free_tests = {
         glwe_mul_xp_minus_one => poulpy_core::test_suite::parity::test_glwe_mul_xp_minus_one_parity,
@@ -50,27 +47,7 @@ poulpy_core::core_parity_test_suite! {
         lwe_conversion => poulpy_core::test_suite::parity::test_lwe_conversion_parity,
         trace_packing => poulpy_core::test_suite::parity::test_trace_packing_parity,
         glwe_rotate => poulpy_core::test_suite::parity::test_glwe_rotate_parity,
-        glwe_ci_conversion => poulpy_core::test_suite::parity::test_glwe_ci_conversion_parity,
         glwe_mul_monomial_sum => poulpy_core::test_suite::parity::test_glwe_mul_monomial_sum_parity,
-    }
-}
-
-poulpy_core::core_parity_test_suite! {
-    mod core_parity_operations_ci,
-    backend_ref = poulpy_cpu_portable::NTT4x30Portable,
-    backend_test = super::Gpu,
-    ring = super::ConjugateInvariant,
-    params = TestParams { size: 1 << 8, base2k: 52, n: 1 << 8 },
-    tests = {
-        glwe_add => poulpy_core::test_suite::parity::test_glwe_add_parity,
-        glwe_sub => poulpy_core::test_suite::parity::test_glwe_sub_parity,
-        glwe_negate => poulpy_core::test_suite::parity::test_glwe_negate_parity,
-        glwe_normalize => poulpy_core::test_suite::parity::test_glwe_normalize_parity,
-        glwe_shift => poulpy_core::test_suite::parity::test_glwe_shift_parity,
-        glwe_copy_zero => poulpy_core::test_suite::parity::test_glwe_copy_zero_parity,
-        glwe_lower_rank_operand => poulpy_core::test_suite::parity::test_glwe_lower_rank_operand_parity,
-        glwe_operation_refusals => poulpy_core::test_suite::parity::test_glwe_operation_refusals_parity,
-        gadget_copy => poulpy_core::test_suite::parity::test_gadget_copy_parity,
     }
 }
 

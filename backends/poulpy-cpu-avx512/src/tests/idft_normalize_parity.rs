@@ -53,7 +53,15 @@ macro_rules! idft_normalize_case {
                                             let add = upload_vec_znx::<$be, $ring>(&add);
                                             let mut dft = $module.vec_znx_dft_alloc(n, 2, 5);
                                             for col in 0..2 {
-                                                $module.vec_znx_dft_apply(1, 1, 0, &mut dft.to_backend_mut(), col, &vec_znx_backend_ref::<$be, $ring>(&a), col);
+                                                $module.vec_znx_dft_apply(
+                                                    1,
+                                                    1,
+                                                    0,
+                                                    &mut dft.to_backend_mut(),
+                                                    col,
+                                                    &vec_znx_backend_ref::<$be, $ring>(&a),
+                                                    col,
+                                                );
                                             }
                                             let before = dft.data().to_vec();
                                             let mut res = host.vec_znx_alloc(n, 2, 6);
@@ -61,7 +69,20 @@ macro_rules! idft_normalize_case {
                                             let mut res = upload_vec_znx::<$be, $ring>(&res);
                                             let add_ref = vec_znx_backend_ref::<$be, $ring>(&add);
                                             let mut scratch = ScratchOwned::<$be>::alloc($bytes);
-                                            $module.vec_znx_idft_normalize(1, &mut vec_znx_backend_mut::<$be, $ring>(&mut res), 49, k, offset, 1, &mut dft.to_backend_mut(), 1, base, with_add.then_some((&add_ref, 0..1)), &mut [], &mut scratch.arena());
+                                            $module.vec_znx_idft_normalize(
+                                                1,
+                                                &mut vec_znx_backend_mut::<$be, $ring>(&mut res),
+                                                49,
+                                                k,
+                                                offset,
+                                                1,
+                                                &mut dft.to_backend_mut(),
+                                                1,
+                                                base,
+                                                with_add.then_some((&add_ref, 0..1)),
+                                                &mut [],
+                                                &mut scratch.arena(),
+                                            );
                                             for limb in 0..5 {
                                                 let start = limb * 2 * n * 16;
                                                 assert!(
@@ -104,7 +125,20 @@ macro_rules! idft_normalize_case {
                     let mut res = upload_vec_znx::<$parallel, $ring>(&res);
                     let mut scratch = ScratchOwned::<$parallel>::alloc(module.vec_znx_idft_normalize_tmp_bytes(2, 2));
                     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        module.vec_znx_idft_normalize(1, &mut vec_znx_backend_mut::<$parallel, $ring>(&mut res), 52, 104, 0, 0, &mut dft.to_backend_mut(), col, 52, None, &mut [], &mut scratch.arena());
+                        module.vec_znx_idft_normalize(
+                            1,
+                            &mut vec_znx_backend_mut::<$parallel, $ring>(&mut res),
+                            52,
+                            104,
+                            0,
+                            0,
+                            &mut dft.to_backend_mut(),
+                            col,
+                            52,
+                            None,
+                            &mut [],
+                            &mut scratch.arena(),
+                        );
                     })).unwrap_err();
                     assert_eq!(panic.downcast_ref::<&str>(), Some(&"operand column out of range"));
                 }

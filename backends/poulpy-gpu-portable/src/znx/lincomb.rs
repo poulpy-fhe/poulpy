@@ -5,7 +5,7 @@
 use cubecl::prelude::*;
 use poulpy_hal::layouts::check_embedded_degree;
 
-use super::{Column, Span};
+use super::Span;
 use crate::runtime::{GpuRuntime, Label, Word, launch_words};
 
 /// How an operand enters the combination.
@@ -244,77 +244,6 @@ fn lincomb_with<RT: GpuRuntime>(res: Span<'_>, limbs: usize, a: Term<'_>, b: Ter
             b_gap,
             b_up,
             b.sign as u32,
-        ];
-        []
-    );
-}
-
-#[cube(launch_unchecked)]
-#[allow(clippy::too_many_arguments)]
-fn sum_columns_kernel<W: Word>(
-    res: &mut [W],
-    a: &[W],
-    n: u32,
-    limbs: u32,
-    res_base: u32,
-    res_stride: u32,
-    a_base: u32,
-    a_step: u32,
-    a_stride: u32,
-    a_cols: u32,
-) {
-    let pos = ABSOLUTE_POS as u32;
-    if pos < n * limbs {
-        let limb = pos / n;
-        let i = pos - limb * n;
-        let index = res_base + limb * res_stride + 2u32 * i;
-        let mut lo = res[index as usize];
-        let mut hi = res[(index + 1u32) as usize];
-        for col in 0..a_cols {
-            let from = a_base + col * a_step + limb * a_stride + 2u32 * i;
-            let sum = lo + a[from as usize];
-            hi += a[(from + 1u32) as usize];
-            if sum < lo {
-                hi += W::of(1u32);
-            }
-            lo = sum;
-        }
-        res[index as usize] = lo;
-        res[(index + 1u32) as usize] = hi;
-    }
-}
-
-/// Adds every column of `a` to the one column `res`, over the limbs both have, on wide words.
-pub(crate) fn sum_columns<'a, RT: GpuRuntime>(res: &Column, a: impl Into<Span<'a>>) {
-    let Span {
-        first: a,
-        count: cols,
-        step,
-    } = a.into();
-    assert!(
-        res.words == 2 && a.words == 2 && a.n == res.n,
-        "a sum of wide columns of one degree"
-    );
-    let limbs = res.size.min(a.size);
-    if limbs == 0 || cols == 0 || res.n == 0 {
-        return;
-    }
-    let units = res.n * limbs;
-    launch_words!(
-        RT, W, Label::BigCombine, units * 16 * (2 + cols), sum_columns_kernel::<W>, (units, RT::GROUP, RT::GROUP);
-        [
-            res.binding => W,
-            a.binding => W,
-        ];
-        [
-            res.n as u32,
-            limbs as u32,
-            res.base,
-            res.stride,
-            a.base,
-            step,
-            a.stride,
-            cols as u32,
         ];
         []
     );

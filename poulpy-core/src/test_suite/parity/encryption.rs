@@ -259,15 +259,13 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         assert!(phase.noise().is_none());
         results.push(snapshot_glwe::<B, _, Rg>("mask_inner_product", &phase));
         let mut mask = module.glwe_mask_alloc_from_infos(&infos);
-        for j in 0..rank {
-            module.vec_znx_copy(
-                1,
-                &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(mask.data_mut()),
-                j,
-                &poulpy_hal::test_suite::vec_znx_backend_ref::<B, Rg>(out.data()),
-                j + 1,
-            );
-        }
+        module.vec_znx_copy(
+            rank,
+            &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(mask.data_mut()),
+            0,
+            &poulpy_hal::test_suite::vec_znx_backend_ref::<B, Rg>(out.data()),
+            1,
+        );
         let mut other = module.glwe_plaintext_alloc_from_infos(&infos);
         module.glwe_mask_inner_product(&mut other, &mask, &skp, &mut mask_scratch().arena());
         assert!(

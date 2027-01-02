@@ -115,16 +115,14 @@ where
     let rank = parties[0].0.rank();
     let mut sum: GLWESecret<AlignedBuf, i64> = module.glwe_secret_alloc(rank);
     for (sk, _) in parties {
-        for col in 0..rank.as_usize() {
-            module.vec_znx_add_scalar_assign(
-                1,
-                &mut ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(sum.data_mut()),
-                col,
-                0,
-                &ScalarZnxToBackendRef::<BE>::to_backend_ref(sk.data()),
-                col,
-            );
-        }
+        module.vec_znx_add_scalar_assign(
+            rank.as_usize(),
+            &mut ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(sum.data_mut()),
+            0,
+            0,
+            &ScalarZnxToBackendRef::<BE>::to_backend_ref(sk.data()),
+            0,
+        );
     }
     sum
 }

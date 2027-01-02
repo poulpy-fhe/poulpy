@@ -71,17 +71,15 @@ where
     let (cols_in, cols_out, rows, size) = (mat.cols_in(), mat.cols_out(), mat.rows(), mat.size());
     let input = upload_vec_znx::<BE, Rg>(a);
     let mut input_dft = module.vec_znx_dft_alloc(a.n(), cols_in, a.size());
-    for col in 0..cols_in {
-        module.vec_znx_dft_apply(
-            1,
-            1,
-            0,
-            &mut input_dft.to_backend_mut(),
-            col,
-            &<VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&input),
-            col,
-        );
-    }
+    module.vec_znx_dft_apply(
+        cols_in,
+        1,
+        0,
+        &mut input_dft.to_backend_mut(),
+        0,
+        &<VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&input),
+        0,
+    );
     let mat = upload_mat_znx::<BE, Rg>(mat);
     let mut key = module.vmp_pmat_alloc(a.n(), rows, cols_in, cols_out, size, PrepareHint::Reuse);
     module.vmp_pmat_prepare(
@@ -105,22 +103,20 @@ where
         &mut poisoned_scratch::<BE>(tmp).arena(),
     );
     let mut output = module.vec_znx_alloc(a.n(), cols_out, size);
-    for col in 0..cols_out {
-        module.vec_znx_idft_normalize(
-            1,
-            &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut output),
-            base2k,
-            size * base2k,
-            0,
-            col,
-            &mut result.to_backend_mut(),
-            col,
-            base2k,
-            None,
-            &mut [],
-            &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(size, size)).arena(),
-        );
-    }
+    module.vec_znx_idft_normalize(
+        cols_out,
+        &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut output),
+        base2k,
+        size * base2k,
+        0,
+        0,
+        &mut result.to_backend_mut(),
+        0,
+        base2k,
+        None,
+        &mut [],
+        &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(size, size)).arena(),
+    );
     download_vec_znx::<BE, Rg>(&output)
 }
 
@@ -155,9 +151,7 @@ pub fn test_gglwe_product_digits_strided_parity<BR, BT, Rg: Ring>(
             for row in 0..size.div_ceil(dsize) {
                 for col in 0..cols_in {
                     let mut view = MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut matrix, row, col);
-                    for out in 0..cols_out {
-                        r.vec_znx_fill_uniform_source(1, base2k, size * base2k, &mut view, out, &mut source);
-                    }
+                    r.vec_znx_fill_uniform_source(cols_out, base2k, size * base2k, &mut view, 0, &mut source);
                 }
             }
             let matrix = download_mat_znx::<BR, Rg>(&matrix);

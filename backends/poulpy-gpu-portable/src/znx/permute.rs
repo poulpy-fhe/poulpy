@@ -3,8 +3,6 @@
 
 use cubecl::prelude::*;
 
-#[cfg(feature = "enable-core")]
-use super::Columns;
 use super::Span;
 use crate::runtime::{Binding, GpuRuntime, Label, Word, launch_words};
 
@@ -149,81 +147,6 @@ pub(crate) fn permute<'a, RT: GpuRuntime>(res: impl Into<Span<'a>>, a: impl Into
             mul,
             add,
             invariant,
-        ];
-        []
-    );
-}
-
-#[cfg(feature = "enable-core")]
-#[cube(launch_unchecked)]
-#[allow(clippy::too_many_arguments)]
-fn unroll_kernel<W: Word>(
-    res: &mut [W],
-    a: &[W],
-    rows: u32,
-    n: u32,
-    cols: u32,
-    limbs: u32,
-    res_base: u32,
-    res_step: u32,
-    res_stride: u32,
-    a_base: u32,
-    a_step: u32,
-    a_stride: u32,
-    a_size: u32,
-) {
-    let pos = ABSOLUTE_POS as u32;
-    if pos < rows * n * cols * limbs {
-        let column = pos / rows;
-        let row = pos - column * rows;
-        let limb = column / (n * cols);
-        let column = column - limb * n * cols;
-        let source = column / n;
-        // Coefficient `t` of `X^-row * a` reads `a` at `t + row`, negated past `n`.
-        let index = column - source * n + row;
-        let mut value = W::of(0u32);
-        if limb < a_size {
-            value = a[(a_base + source * a_step + limb * a_stride + (index & (n - 1u32))) as usize];
-            if index >= n {
-                value = W::of(0u32) - value;
-            }
-        }
-        res[(res_base + column * res_step + limb * res_stride + row) as usize] = value;
-    }
-}
-
-/// Coefficient `r` of column `c * n + t` of `res` = coefficient `t` of `X^-r * a[c]`, `n` the degree of `a`, zero past
-/// its limbs. `res` has `n` columns per column of `a`, and at most `n` coefficients.
-#[cfg(feature = "enable-core")]
-pub(crate) fn unroll<RT: GpuRuntime>(res: &Columns, a: &Columns) {
-    let (rows, n) = (res.first.n, a.first.n);
-    assert!(res.first.words == 1 && a.first.words == 1, "an unrolling moves `i64` limbs");
-    assert!(
-        res.count == n * a.count && rows <= n,
-        "an unrolling writes one column per coefficient"
-    );
-    let units = rows * res.count * res.first.size;
-    if units == 0 {
-        return;
-    }
-    launch_words!(
-        RT, W, Label::ZnxPermute, units * 16, unroll_kernel::<W>, (units, RT::GROUP, RT::GROUP);
-        [
-            res.first.binding => W,
-            a.first.binding => W,
-        ];
-        [
-            rows as u32,
-            n as u32,
-            a.count as u32,
-            res.first.size as u32,
-            res.first.base,
-            res.step,
-            res.first.stride,
-            a.first.base,
-            a.step,
-            a.first.stride,
-            a.first.size as u32,
         ];
         []
     );

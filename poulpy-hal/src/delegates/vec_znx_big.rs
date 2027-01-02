@@ -87,17 +87,6 @@ impl_vec_znx_big_delegate!(
     ) {
         B::vec_znx_big_add_assign(self, cols, res, res_col, a, a_col)
     }
-
-    fn vec_znx_big_sum_columns_add_assign(
-        &self,
-        cols: usize,
-        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &VecZnxBigBackendRef<'_, B, Rg>,
-        a_col: usize,
-    ) {
-        B::vec_znx_big_sum_columns_add_assign(self, cols, res, res_col, a, a_col)
-    }
 );
 
 impl_vec_znx_big_delegate!(

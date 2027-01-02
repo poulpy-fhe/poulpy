@@ -20,8 +20,8 @@ use poulpy_hal::{
     sampling::{Distribution, Noise},
     source::PrivateSeed,
     test_suite::{
-        TestBackend, download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, source_of_seed, upload_scalar_znx,
-        upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref,
+        TestBackend, download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, upload_scalar_znx, upload_vec_znx,
+        vec_znx_backend_mut, vec_znx_backend_ref,
     },
 };
 use rand_chacha::{
@@ -91,7 +91,12 @@ fn from_streams<T>(prng: PRNGId, n: usize, seed: &PrivateSeed, mut draw: impl Fn
         .collect()
 }
 
-/// Column 1 of a `ScalarZnx` of `SENTINEL` at degree `n`, filled by `module` with `dist` under `seed`.
+/// The seed a draw takes from the source that `module` opens under `seed`.
+fn drawn_seed<BE: poulpy_hal::layouts::Backend>(module: &Module<BE>, seed: &PrivateSeed) -> PrivateSeed {
+    module.source(*seed.as_bytes()).new_private_seed()
+}
+
+/// Column 1 of a `ScalarZnx` of `SENTINEL` at degree `n`, filled by `module` with `dist` from the source of `seed`.
 fn fill<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize, dist: Distribution, seed: &PrivateSeed) -> Vec<i64>
 where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
@@ -108,12 +113,12 @@ where
         &mut scalar_znx_backend_mut::<BE, Rg>(&mut res),
         1,
         dist,
-        &mut source_of_seed(seed),
+        &mut module.source(*seed.as_bytes()),
     );
     download_scalar_znx::<BE, Rg>(&res).at(1, 0).to_vec()
 }
 
-/// The integers `module` adds with `noise` under `seed` to column 1 of zero narrow and wide vectors at degree `n`.
+/// The integers `module` adds with `noise` from the source of `seed` to column 1 of zero narrow and wide vectors at degree `n`.
 fn add_noise<BE, Rg: Ring>(module: &Module<BE>, n: usize, noise: Noise, seed: &PrivateSeed) -> Vec<IBig>
 where
     BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
@@ -135,9 +140,17 @@ where
         &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
         1,
         noise,
-        &mut source_of_seed(seed),
+        &mut module.source(*seed.as_bytes()),
     );
-    module.vec_znx_big_add_noise(1, BASE2K, K, &mut wide.to_backend_mut(), 1, noise, &mut source_of_seed(seed));
+    module.vec_znx_big_add_noise(
+        1,
+        BASE2K,
+        K,
+        &mut wide.to_backend_mut(),
+        1,
+        noise,
+        &mut module.source(*seed.as_bytes()),
+    );
     // Read the wide draw back into column 0 at full limb precision, retaining any nonzero padding.
     let mut scratch = ScratchOwned::<BE>::alloc(module.vec_znx_big_normalize_tmp_bytes());
     module.vec_znx_big_normalize(
@@ -173,7 +186,7 @@ where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
     let prng = module.sampling_prngs().secret;
-    let want: Vec<i64> = from_streams(prng, n, seed, |stream, len| {
+    let want: Vec<i64> = from_streams(prng, n, &drawn_seed(module, seed), |stream, len| {
         (0..len).map(|_| i64::from(stream.next_u64() < 1 << 63)).collect()
     });
     assert_eq!(
@@ -189,7 +202,7 @@ where
     BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
 {
     let prng = module.sampling_prngs().noise;
-    let want: Vec<IBig> = from_streams(prng, n, seed, |stream, len| {
+    let want: Vec<IBig> = from_streams(prng, n, &drawn_seed(module, seed), |stream, len| {
         (0..len).map(|_| IBig::from(stream.next_u64() as i64)).collect()
     });
     assert_eq!(
@@ -208,7 +221,7 @@ where
 {
     const ETA: usize = 21;
     let prng = module.sampling_prngs().noise;
-    let want: Vec<IBig> = from_streams(prng, n, seed, |stream, len| {
+    let want: Vec<IBig> = from_streams(prng, n, &drawn_seed(module, seed), |stream, len| {
         let bits: Vec<bool> = (0..(2 * ETA * len).div_ceil(64))
             .flat_map(|_| {
                 let word = stream.next_u64();

@@ -25,9 +25,9 @@
 //! their step hooks with fused launches. The gadget product adds, rotates
 //! and accumulates as it stores, or runs the first launch of its inverse
 //! transform. Products of several sources against one key share a launch
-//! that reads the key once. Every launch takes every column of the
-//! ciphertext, and that of a gadget ciphertext copy every output column of an
-//! entry. The launch that normalizes an automorphism added to its operand
+//! that reads the key once. Most launches take every column of the
+//! ciphertext, and that of a gadget ciphertext copy takes every output column
+//! of an entry. The launch that normalizes an automorphism added to its operand
 //! also applies the automorphism and the addition. A square reads one prepared
 //! operand. Each launch writes a batch of giant-step products of a linear
 //! transformation, and the gadget operands of the batch share their launches.
@@ -69,13 +69,9 @@ mod ckks_round;
 #[cfg(feature = "enable-core")]
 mod core_automorphism;
 #[cfg(feature = "enable-core")]
-mod core_conversion;
-#[cfg(feature = "enable-core")]
 mod core_impl;
 #[cfg(feature = "enable-core")]
 mod core_linear_transformation;
-#[cfg(feature = "enable-core")]
-mod core_shift;
 #[cfg(feature = "enable-ckks")]
 mod float;
 #[cfg(feature = "enable-gbfv")]

@@ -149,31 +149,6 @@ pub trait SvpApplyDftToDft<B: Backend, Rg: Ring = Standard> {
         b: &VecZnxDftBackendRef<'_, B, Rg>,
         b_col: usize,
     );
-
-    /// Writes the products `a[j] * b[i]`, `i <= j`, of `cols` consecutive columns of `a` and of `b` into `res`.
-    ///
-    /// ```text
-    /// op         svp_apply_dft_to_dft_pairs(cols, res, res_col, a, a_col, b, b_col)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition svp_apply_dft_to_dft(1, res, res_col + c, a, a_col + j, 1, b, b_col + i) for every pair (i, j), 0 <= i <= j < cols, of rank c in the order (0,0), (0,1), ..., (1,1), ...
-    /// domain     as for svp_apply_dft_to_dft at every pair; res_col + c < res.cols(), a_col + j < a.cols(), b_col + i < b.cols()
-    /// ensures    cols = 0 changes nothing
-    /// fallback   default body: the calls of the definition
-    /// override   allowed, bit-exact
-    /// test       test_svp_columns
-    /// ```
-    #[allow(clippy::too_many_arguments)]
-    fn svp_apply_dft_to_dft_pairs(
-        &self,
-        cols: usize,
-        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &SvpPPolBackendRef<'_, B, Rg>,
-        a_col: usize,
-        b: &VecZnxDftBackendRef<'_, B, Rg>,
-        b_col: usize,
-    );
 }
 
 /// In-place product of a DFT-domain vector by a prepared scalar polynomial.

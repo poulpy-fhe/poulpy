@@ -427,22 +427,8 @@ pub fn vec_znx_lsh_assign_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
-        let size: usize = ZnxInfos::size(a);
-        let (mut tmp, mut scratch) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(a), 1, size);
-        BE::vec_znx_lsh(
-            module,
-            1,
-            base2k,
-            k,
-            &mut tmp,
-            0,
-            &vec_znx_backend_ref_from_mut::<BE, Rg>(a),
-            a_col,
-            &mut scratch,
-        );
-        BE::vec_znx_copy(module, 1, a, a_col, &tmp.to_backend_ref(), 0);
-    });
+    let (res_k, offset) = lsh_normalization(base2k, k, a.size(), a.size());
+    BE::vec_znx_normalize_assign(module, cols, base2k, res_k, offset, a, a_col, scratch);
 }
 
 /// `a /= 2^k`. Sized by [`vec_znx_rsh_tmp_bytes_derived`].
