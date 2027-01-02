@@ -14,24 +14,21 @@ use poulpy_hal::{
     layouts::{Module, Ring, ScalarZnxBackendMut, VecZnxBackendMut, VecZnxBigBackendMut},
     oep::HalSamplingImpl,
     sampling::{Distribution, Noise},
-    source::PrivateSeed,
+    source::{PrivateSeed, Source},
 };
 
-use super::operand::{big_column_mut, column_mut, scalar_column};
+use super::operand::{big_column_range, column_range, scalar_column_range};
 #[cfg(feature = "enable-bin-fhe")]
-use crate::znx::{
-    Columns,
-    sample::{StoredSeeds, add_binomials},
-};
+use crate::znx::sample::{StoredSeeds, add_binomials};
 use crate::{
     NTT4x30Gpu,
     module::handle,
     runtime::{GpuBuf, GpuRuntime, access},
     znx::{
-        Column, Term, lincomb,
+        Column, Columns, Term, lincomb,
         sample::{
-            Placement, add_binomial, add_rejection, add_table, add_uniform, fill_block, fill_fixed_weight, fill_probability,
-            fixed_weight_bytes,
+            KeyWords, Placement, SEEDS, add_binomial, add_rejection, add_table, add_uniform, fill_block, fill_fixed_weight,
+            fill_mask, fill_probability, fixed_weight_bytes,
         },
     },
 };
@@ -154,25 +151,118 @@ pub(crate) fn add_encryption_noise<RT: GpuRuntime>(res: &Columns, base2k: usize,
     add_binomials::<RT>(res, &place, first, raw, eta, seeds);
 }
 
-/// Adds a draw of `noise` to `res`, an `i64` or `i128` column.
-fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, place: &Placement, noise: Noise, seed: &PrivateSeed) {
+/// Adds a draw of `noise` per column to `res`, `i64` or `i128` columns, at most [`SEEDS`] of them.
+fn add_noise<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Columns, place: &Placement, noise: Noise, keys: &KeyWords) {
     match noise {
-        Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, seed.as_bytes()),
+        Noise::Uniform { bits } => add_uniform::<RT>(res, place, bits, keys),
         Noise::CenteredBinomial { eta } => {
             let (first, raw) = binomial_limbs(place, eta);
-            add_binomial::<RT>(res, place, first, raw, eta, seed.as_bytes());
+            add_binomial::<RT>(res, place, first, raw, eta, keys);
         }
         Noise::Gaussian { sigma } => match &*gaussian_plan(module, sigma) {
             GaussianPlan::Table { table, entries } => {
                 let binding = table.view().binding().expect("the table holds storage");
-                add_table::<RT>(res, place, first_limb(place, *entries), &binding, *entries, seed.as_bytes());
+                add_table::<RT>(res, place, first_limb(place, *entries), &binding, *entries, keys);
             }
             GaussianPlan::Rejection { consts, limbs, v_max } => {
                 let binding = consts.view().binding().expect("the constants hold storage");
-                add_rejection::<RT>(res, place, &binding, *limbs, *v_max, seed.as_bytes());
+                add_rejection::<RT>(res, place, &binding, *limbs, *v_max, keys);
             }
         },
     }
+}
+
+/// Overwrites every one-limb column of `res`, at most [`SEEDS`] of them, with a draw of `dist`.
+fn fill_distribution<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Columns, dist: Distribution, keys: &KeyWords) {
+    // `floor(prob * 2^64)`, the product being exact: one is the only probability it does not fit.
+    let threshold = |prob: f64| (prob < 1.0).then(|| (prob * 2f64.powi(64)) as u64);
+    match dist {
+        Distribution::TernaryProb(prob) => fill_probability::<RT>(res, threshold(prob), true, keys),
+        Distribution::BinaryProb(prob) => fill_probability::<RT>(res, threshold(prob), false, keys),
+        Distribution::BinaryBlock(block) => fill_block::<RT>(res, block, keys),
+        Distribution::TernaryFixed(hw) | Distribution::BinaryFixed(hw) => {
+            handle(module).with_temp(res.count * fixed_weight_bytes(res.first.n), |temp| {
+                let bits = temp.view().binding().expect("temporary holds storage");
+                fill_fixed_weight::<RT>(res, &bits, hw, matches!(dist, Distribution::TernaryFixed(_)), keys);
+            })
+        }
+        _ => lincomb::<RT>(res, 1, Term::zero(&res.first), Term::zero(&res.first)),
+    }
+}
+
+/// Calls `draw` on `cols` columns from `col` on, [`SEEDS`] at a time, each group with the next seeds of `source`.
+fn for_each_group(cols: usize, col: usize, source: &mut Source, mut draw: impl FnMut(usize, usize, &KeyWords)) {
+    for first in (0..cols).step_by(SEEDS) {
+        let count = SEEDS.min(cols - first);
+        draw(col + first, count, &KeyWords::draw(source, count));
+    }
+}
+
+/// The body of `scalar_znx_fill_distribution_columns`.
+pub(super) fn fill_distribution_columns<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cols: usize,
+    res: &mut ScalarZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    res_col: usize,
+    dist: Distribution,
+    source: &mut Source,
+) {
+    dist.check_fill(res, res_col);
+    for_each_group(cols, res_col, source, |col, count, keys| {
+        if let Some(columns) = scalar_column_range(res, col, count) {
+            fill_distribution(module, &columns, dist, keys);
+        }
+    });
+}
+
+/// The body of `vec_znx_big_add_noise_columns`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn big_add_noise_columns<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cols: usize,
+    base2k: usize,
+    k: usize,
+    res: &mut VecZnxBigBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    res_col: usize,
+    noise: Noise,
+    source: &mut Source,
+) {
+    noise.check_add(module.n(), base2k, k, res, res_col);
+    let place = noise_placement(base2k, k);
+    for_each_group(cols, res_col, source, |col, count, keys| {
+        if let Some(columns) = big_column_range(res, col, count) {
+            add_noise(module, &columns, &place, noise, keys);
+        }
+    });
+}
+
+/// The body of `vec_znx_fill_uniform_source_columns`.
+pub(super) fn fill_uniform_columns<RT: GpuRuntime, R: Ring>(
+    cols: usize,
+    base2k: usize,
+    k: usize,
+    res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    res_col: usize,
+    source: &mut Source,
+) {
+    let live = k.div_ceil(base2k);
+    for_each_group(cols, res_col, source, |col, count, keys| {
+        let Some(columns) = column_range(res, col, count) else {
+            return;
+        };
+        fill_mask::<RT>(&columns, live, base2k, (base2k - k % base2k) % base2k, keys);
+        if live < columns.first.size {
+            let tail = Columns {
+                first: Column {
+                    base: columns.first.base + live as u32 * columns.first.stride,
+                    size: columns.first.size - live,
+                    ..columns.first
+                },
+                ..columns
+            };
+            lincomb::<RT>(&tail, tail.first.size, Term::zero(&tail.first), Term::zero(&tail.first));
+        }
+    });
 }
 
 /// The device samplers. They follow the sampling laws, so a draw depends only
@@ -189,27 +279,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         seed: &PrivateSeed,
     ) {
         dist.check_fill(res, res_col);
-        // `floor(prob * 2^64)`, the product being exact: one is the only probability it does not fit.
-        let threshold = |prob: f64| (prob < 1.0).then(|| (prob * 2f64.powi(64)) as u64);
-        if let Some(column) = scalar_column(res, res_col) {
-            match dist {
-                Distribution::TernaryProb(prob) => fill_probability::<RT>(&column, threshold(prob), true, seed.as_bytes()),
-                Distribution::BinaryProb(prob) => fill_probability::<RT>(&column, threshold(prob), false, seed.as_bytes()),
-                Distribution::BinaryBlock(block) => fill_block::<RT>(&column, block, seed.as_bytes()),
-                Distribution::TernaryFixed(hw) | Distribution::BinaryFixed(hw) => {
-                    handle(module).with_temp(fixed_weight_bytes(column.n), |temp| {
-                        let bits = temp.view().binding().expect("temporary holds storage");
-                        fill_fixed_weight::<RT>(
-                            &column,
-                            &bits,
-                            hw,
-                            matches!(dist, Distribution::TernaryFixed(_)),
-                            seed.as_bytes(),
-                        );
-                    })
-                }
-                _ => lincomb::<RT>(&column, 1, Term::zero(&column), Term::zero(&column)),
-            }
+        if let Some(column) = scalar_column_range(res, res_col, 1) {
+            fill_distribution(module, &column, dist, &KeyWords::one(seed));
         }
     }
 
@@ -224,8 +295,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         let place = noise_placement(base2k, k);
-        if let Some(res) = column_mut(res, res_col) {
-            add_noise(module, &res, &place, noise, seed);
+        if let Some(res) = column_range(res, res_col, 1) {
+            add_noise(module, &res, &place, noise, &KeyWords::one(seed));
         }
     }
 
@@ -240,8 +311,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
     ) {
         noise.check_add(module.n(), base2k, k, res, res_col);
         let place = noise_placement(base2k, k);
-        if let Some(res) = big_column_mut(res, res_col) {
-            add_noise(module, &res, &place, noise, seed);
+        if let Some(res) = big_column_range(res, res_col, 1) {
+            add_noise(module, &res, &place, noise, &KeyWords::one(seed));
         }
     }
 }

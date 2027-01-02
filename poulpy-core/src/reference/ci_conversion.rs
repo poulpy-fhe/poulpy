@@ -96,9 +96,7 @@ where
     assert!(res.n().as_usize() <= module.n());
     assert_eq!(res.rank(), a.rank());
     assert_eq!(res.base2k(), a.base2k());
-    for col in 0..res.rank().as_usize() + 1 {
-        module.vec_znx_ci_embed(&mut res.data, col, &a.data, col);
-    }
+    module.vec_znx_ci_embed_columns(res.rank().as_usize() + 1, &mut res.data, 0, &a.data, 0);
 }
 
 pub fn glwe_ci_trace_tmp_bytes_reference<BE, M, R, A>(module: &M, res_infos: &R, a_infos: &A) -> usize
@@ -179,9 +177,7 @@ where
             res_ref.rank() == src.rank(),
             "glwe_secret_ci_embed: embedded secret rank differs from the source rank"
         );
-        for j in 0..src.rank().as_usize() {
-            module.scalar_znx_ci_embed(res_ref.data_mut(), j, src.data(), j);
-        }
+        module.scalar_znx_ci_embed_columns(src.rank().as_usize(), res_ref.data_mut(), 0, src.data(), 0);
     }
     *res.dist_mut() = Distribution::ENCAPSULATED("conjugate-invariant");
 }

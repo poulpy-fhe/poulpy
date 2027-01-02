@@ -378,6 +378,7 @@ fn finish_giant(
             );
             gglwe_gadget_dft_apply(
                 module,
+                1,
                 &mut a_dft,
                 col - 1,
                 &small.to_backend_ref(),

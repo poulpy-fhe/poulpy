@@ -156,9 +156,10 @@ where
     A: GLWEInfos,
 {
     let lvl_0: usize = module.glwe_plaintext_bytes_of_from_infos(infos);
-    let lvl_1: usize = module
-        .glwe_normalize_tmp_bytes()
-        .max(glwe_decrypt_body_tmp_bytes::<M, _>(module, infos));
+    let lvl_1: usize =
+        module
+            .glwe_normalize_tmp_bytes()
+            .max(glwe_decrypt_body_tmp_bytes::<M, _>(module, infos, infos.rank().into()));
 
     lvl_0 + lvl_1
 }

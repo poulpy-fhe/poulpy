@@ -803,6 +803,7 @@ macro_rules! impl_rank_one_tensoring {
                 for i in 0..pairs {
                     gglwe_gadget_dft_apply(
                         module,
+                        1,
                         &mut input,
                         i,
                         a.data(),
@@ -860,7 +861,7 @@ macro_rules! impl_rank_one_tensoring {
                 let operand_size = gglwe_gadget_input_size(base2k, k_digit, dnum, a.k(), a_size);
                 // The digit layout runs before the output is taken, the product and
                 // the fused inverse transform after.
-                let layout = gglwe_gadget_dft_apply_tmp_bytes::<$be, _>(module, base2k, k_digit, dnum, a.k(), a_size);
+                let layout = gglwe_gadget_dft_apply_tmp_bytes::<$be, _>(module, 1, base2k, k_digit, dnum, a.k(), a_size);
                 let product = module.vec_znx_dft_bytes_of(n, tsk.rank_out().as_usize() + 1, output_size)
                     + GGLWEProductReference::<$be, $ring>::gglwe_product_dft_tmp_bytes_reference(
                         module,

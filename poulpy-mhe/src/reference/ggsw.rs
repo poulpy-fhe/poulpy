@@ -161,12 +161,11 @@ where
             let (mut row_pt, mut scratch_2) = rest.take_glwe_plaintext_scratch(&circ);
             // First write, so its checks of `pt` and `sk` refuse on an untouched scratch.
             self.gglwe_compressed_encrypt_sk(&mut res.col0, pt, sk, seeds.new_public_seed(), source_xe, &mut scratch_2);
-            for col in 0..r {
-                self.vec_znx_zero(
-                    &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(&mut zero),
-                    col,
-                );
-            }
+            self.vec_znx_zero_columns(
+                r,
+                &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(&mut zero),
+                0,
+            );
             for j in 0..r {
                 // Entry (row, i) of `circ_s[j]` encrypts zero under `sk` over row `i` of
                 // the gadget row's common mask matrix; entry (row, l) of `circ_u[j]`

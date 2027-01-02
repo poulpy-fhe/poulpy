@@ -3,8 +3,8 @@
 use super::{ParityBackend, ParityShapes, poisoned_scratch, ref_gglwe};
 use crate::layouts::LWEInfos;
 use crate::{
-    GGLWEExternalProduct, GGSWAutomorphism, GGSWExpandRows, GGSWExternalProduct, GGSWFromGGLWE, GGSWKeyswitch,
-    GLWEAutomorphismKeyAutomorphism, GLWEFill,
+    GGLWECopy, GGLWEExternalProduct, GGSWAutomorphism, GGSWCopy, GGSWExpandRows, GGSWExternalProduct, GGSWFromGGLWE,
+    GGSWKeyswitch, GLWEAutomorphismKeyAutomorphism, GLWEFill,
     api::{
         GGLWEPreparedFactory, GGLWEToGGSWKeyPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory,
         TransferInto,
@@ -179,6 +179,95 @@ pub fn test_gadget_external_product_parity<BR, BT, Rg: Ring>(
                 "backend prepared zero product"
             );
         }
+    }
+}
+
+/// Compare the GGLWE and GGSW copies, each on exactly its query: of the whole source, of its first digits, into limbs
+/// past its own and at another radix.
+pub fn test_gadget_copy_parity<BR, BT, Rg: Ring>(params: &TestParams, shapes: &ParityShapes, r: &Module<BR>, t: &Module<BT>)
+where
+    BR: ParityBackend<Rg>,
+    BT: ParityBackend<Rg>,
+    BR::OwnedBuf: HostDataMut,
+    Module<BR>: GGLWECopy<BR, Rg> + GGSWCopy<BR, Rg>,
+    Module<BT>: GGLWECopy<BT, Rg> + GGSWCopy<BT, Rg>,
+    ScratchOwned<BR>: ScratchOwnedAlloc<BR> + ScratchOwnedBorrow<BR>,
+    ScratchOwned<BT>: ScratchOwnedAlloc<BT> + ScratchOwnedBorrow<BT>,
+{
+    let mut source = r.source([109; 32]);
+    let b = params.base2k;
+    for &rank in &shapes.ranks {
+        let g = GGSWLayout {
+            n: Degree(params.n as u32),
+            base2k: Base2K(b as u32),
+            dnum: Dnum(3),
+            k_digit: crate::layouts::k_digit_of(Base2K(b as u32), Dsize(1)),
+            k_aux: TorusPrecision(b as u32 + 1),
+            rank: Rank(rank as u32),
+        };
+        let h = GGLWELayout {
+            n: g.n,
+            base2k: g.base2k,
+            dnum: g.dnum,
+            k_digit: g.k_digit,
+            k_offset: TorusPrecision(3),
+            k_aux: g.k_aux,
+            rank_in: Rank(1),
+            rank_out: g.rank,
+            stride: 1,
+        };
+        macro_rules! check {
+            ($alloc:ident, $infos:ident, $copy:ident, $query:ident) => {
+                for (base2k, dnum, k_aux) in [
+                    (b, 3, b + 1),
+                    (b, 2, b + 1),
+                    (b, 3, 2 * b + 1),
+                    (b, 2, 3 * b),
+                    (b - 1, 3, b + 1),
+                ] {
+                    let out = {
+                        let mut out = $infos;
+                        out.base2k = base2k.into();
+                        out.dnum = Dnum(dnum);
+                        out.k_aux = k_aux.into();
+                        out
+                    };
+                    let mut a_r = r.$alloc(&$infos);
+                    let mut out_r = r.$alloc(&out);
+                    for gadget in [&mut a_r, &mut out_r] {
+                        for row in 0..gadget.data.rows() {
+                            for col in 0..gadget.data.cols_in() {
+                                r.glwe_fill_from_source(&mut gadget.at_view_mut(row, col), &mut source);
+                            }
+                        }
+                    }
+                    a_r.noise = Some(super::fixture_noise($infos.k(), g.rank));
+                    let mut a_t = t.$alloc(&$infos);
+                    a_r.transfer_into(&mut a_t);
+                    let mut out_t = t.$alloc(&out);
+                    out_r.transfer_into(&mut out_t);
+                    r.$copy(
+                        &mut out_r,
+                        &a_r,
+                        &mut poisoned_scratch::<BR>(r.$query(&out, &$infos)).borrow(),
+                    );
+                    t.$copy(
+                        &mut out_t,
+                        &a_t,
+                        &mut poisoned_scratch::<BT>(t.$query(&out, &$infos)).borrow(),
+                    );
+                    let mut have = r.$alloc(&out);
+                    out_t.transfer_into(&mut have);
+                    assert_eq!(out_r, have, "{}: {out:?} from {:?}", stringify!($copy), $infos);
+                    assert_eq!(out_r.noise().is_some(), out.k() >= $infos.k(), "{}", stringify!($copy));
+                    let mut have = r.$alloc(&$infos);
+                    a_t.transfer_into(&mut have);
+                    assert_eq!(a_r, have, "{} wrote to its source", stringify!($copy));
+                }
+            };
+        }
+        check!(gglwe_alloc_from_infos, h, gglwe_copy, gglwe_copy_tmp_bytes);
+        check!(ggsw_alloc_from_infos, g, ggsw_copy, ggsw_copy_tmp_bytes);
     }
 }
 

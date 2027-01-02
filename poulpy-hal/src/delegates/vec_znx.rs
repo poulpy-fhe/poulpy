@@ -59,6 +59,10 @@ impl_vec_znx_delegate!(
     fn vec_znx_zero(&self, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize) {
         B::vec_znx_zero(self, res, res_col);
     }
+
+    fn vec_znx_zero_columns(&self, cols: usize, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize) {
+        B::vec_znx_zero_columns(self, cols, res, res_col)
+    }
 );
 
 impl_vec_znx_delegate!(
@@ -85,6 +89,22 @@ impl_vec_znx_delegate!(
     ) {
         B::vec_znx_normalize(self, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch);
     }
+
+    fn vec_znx_normalize_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_base2k: usize,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_normalize_columns(self, cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch)
+    }
 );
 
 impl_vec_znx_delegate!(
@@ -109,6 +129,20 @@ impl_vec_znx_delegate!(
     ) {
         B::vec_znx_gadget_decompose(self, res, res_col, a, a_col, base2k, k_digit, scratch);
     }
+
+    fn vec_znx_gadget_decompose_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+        base2k: usize,
+        k_digit: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_gadget_decompose_columns(self, cols, res, res_col, a, a_col, base2k, k_digit, scratch)
+    }
 );
 
 impl_vec_znx_delegate!(
@@ -123,6 +157,19 @@ impl_vec_znx_delegate!(
         scratch: &mut ScratchArena<'_, B>,
     ) {
         B::vec_znx_normalize_assign(self, base2k, k, a_offset, a, a_col, scratch);
+    }
+
+    fn vec_znx_normalize_columns_assign(
+        &self,
+        cols: usize,
+        base2k: usize,
+        k: usize,
+        a_offset: i64,
+        a: &mut VecZnxBackendMut<'_, B, Rg>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_normalize_columns_assign(self, cols, base2k, k, a_offset, a, a_col, scratch)
     }
 );
 
@@ -151,6 +198,17 @@ impl_vec_znx_delegate!(
         a_col: usize,
     ) {
         B::vec_znx_add_assign(self, res, res_col, a, a_col);
+    }
+
+    fn vec_znx_add_columns_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_add_columns_assign(self, cols, res, res_col, a, a_col)
     }
 );
 
@@ -289,6 +347,20 @@ impl_vec_znx_delegate!(
     ) {
         B::vec_znx_rsh(self, base2k, k, res, res_col, a, a_col, scratch);
     }
+
+    fn vec_znx_rsh_columns(
+        &self,
+        cols: usize,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_rsh_columns(self, cols, base2k, k, res, res_col, a, a_col, scratch)
+    }
 );
 
 impl_vec_znx_delegate!(
@@ -407,6 +479,18 @@ impl_vec_znx_delegate!(
     ) {
         B::vec_znx_automorphism(self, k, res, res_col, a, a_col);
     }
+
+    fn vec_znx_automorphism_columns(
+        &self,
+        cols: usize,
+        k: i64,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_automorphism_columns(self, cols, k, res, res_col, a, a_col)
+    }
 );
 
 impl_vec_znx_delegate!(
@@ -426,6 +510,17 @@ impl_vec_znx_delegate!(
         scratch: &mut ScratchArena<'_, B>,
     ) {
         B::vec_znx_automorphism_assign(self, k, res, res_col, scratch);
+    }
+
+    fn vec_znx_automorphism_columns_assign(
+        &self,
+        cols: usize,
+        k: i64,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_automorphism_columns_assign(self, cols, k, res, res_col, scratch)
     }
 );
 
@@ -474,6 +569,17 @@ impl_vec_znx_delegate!(
     ) {
         B::vec_znx_switch_ring(self, res, res_col, a, a_col);
     }
+
+    fn vec_znx_switch_ring_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_switch_ring_columns(self, cols, res, res_col, a, a_col)
+    }
 );
 
 impl_vec_znx_delegate!(
@@ -486,6 +592,17 @@ impl_vec_znx_delegate!(
         a_col: usize,
     ) {
         B::vec_znx_ci_embed(self, res, res_col, a, a_col);
+    }
+
+    fn vec_znx_ci_embed_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, ConjugateInvariant>,
+        a_col: usize,
+    ) {
+        B::vec_znx_ci_embed_columns(self, cols, res, res_col, a, a_col)
     }
 );
 
@@ -507,6 +624,21 @@ impl_vec_znx_delegate!(
     fn vec_znx_copy(&self, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize, a: &VecZnxBackendRef<'_, B, Rg>, a_col: usize) {
         B::vec_znx_copy(self, res, res_col, a, a_col);
     }
+
+    fn vec_znx_copy_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_copy_columns(self, cols, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_copy_columns_to(&self, res: &mut [VecZnxBackendMut<'_, B, Rg>], a: &VecZnxBackendRef<'_, B, Rg>, a_col: usize) {
+        B::vec_znx_copy_columns_to(self, res, a, a_col)
+    }
 );
 
 impl_vec_znx_delegate!(
@@ -520,6 +652,18 @@ impl_vec_znx_delegate!(
         source: &mut Source,
     ) {
         B::vec_znx_fill_uniform_source(self, base2k, k, res, res_col, source);
+    }
+
+    fn vec_znx_fill_uniform_source_columns(
+        &self,
+        cols: usize,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        source: &mut Source,
+    ) {
+        B::vec_znx_fill_uniform_source_columns(self, cols, base2k, k, res, res_col, source);
     }
 );
 

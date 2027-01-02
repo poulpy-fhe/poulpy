@@ -1,6 +1,6 @@
 use poulpy_core::{
     GGSWEncryptSk, GLWEAdd, GLWEAutomorphism, GLWEAutomorphismKeyEncryptSk, GLWEDecrypt, GLWEEncryptPk, GLWEEncryptSk,
-    GLWEExternalProduct, GLWEFill, GLWEKeyswitch, GLWEMulPlain, GLWENormalize, GLWEPublicKeyGenerate, GLWESub,
+    GLWEExternalProduct, GLWEFill, GLWEKeyswitch, GLWEMulPlain, GLWENormalize, GLWEPublicKeyGenerate, GLWEShift, GLWESub,
     GLWESwitchingKeyEncryptSk, GLWETensoring,
     api::{
         GGLWEPreparedFactory, GGSWPreparedFactory, GLWEAutomorphismKeyPreparedFactory, GLWEPublicKeyPreparedFactory,
@@ -261,7 +261,7 @@ where
 
 // ── operations ───────────────────────────────────────────────────────────────
 
-pub fn operations_ops<BE: Backend<ZnxWord = i64>, M: criterion::measurement::Measurement>() -> [BenchOp<M, CoreParams>; 8]
+pub fn operations_ops<BE: Backend<ZnxWord = i64>, M: criterion::measurement::Measurement>() -> [BenchOp<M, CoreParams>; 13]
 where
     Module<BE>: ModuleNew<BE>
         + ModuleSynchronize<BE>
@@ -269,6 +269,7 @@ where
         + GLWEAdd<BE>
         + GLWESub<BE>
         + GLWENormalize<BE>
+        + GLWEShift<BE>
         + GLWEMulPlain<BE>
         + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
@@ -303,6 +304,31 @@ where
             layer: "core",
             name: "glwe_normalize_assign",
             runner: operations::runner_glwe_normalize_assign::<BE, _>,
+        },
+        BenchOp {
+            layer: "core",
+            name: "glwe_lsh",
+            runner: operations::runner_glwe_lsh::<BE, _>,
+        },
+        BenchOp {
+            layer: "core",
+            name: "glwe_lsh_add",
+            runner: operations::runner_glwe_lsh_add::<BE, _>,
+        },
+        BenchOp {
+            layer: "core",
+            name: "glwe_lsh_sub",
+            runner: operations::runner_glwe_lsh_sub::<BE, _>,
+        },
+        BenchOp {
+            layer: "core",
+            name: "glwe_lsh_assign",
+            runner: operations::runner_glwe_lsh_assign::<BE, _>,
+        },
+        BenchOp {
+            layer: "core",
+            name: "glwe_rsh_assign",
+            runner: operations::runner_glwe_rsh_assign::<BE, _>,
         },
         BenchOp {
             layer: "core",
@@ -346,6 +372,7 @@ where
         + GLWEAdd<BE>
         + GLWESub<BE>
         + GLWENormalize<BE>
+        + GLWEShift<BE>
         + GLWEMulPlain<BE>
         + GLWESecretSampling<BE>
         + GLWETensorKeyPreparedFactory<BE>
@@ -461,6 +488,7 @@ where
         + GLWEAdd<BE>
         + GLWESub<BE>
         + GLWENormalize<BE>
+        + GLWEShift<BE>
         + GLWEMulPlain<BE>
         + GLWESecretSampling<BE>
         + GLWETensorKeyPreparedFactory<BE>
@@ -470,6 +498,29 @@ where
     ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
 {
     bench_ops(PhantomData::<BE>, &all_ops::<BE, WallTime>(), default_bench_params_core(), c);
+}
+
+/// The GLWE operations of [`operations_ops`] over every set of core parameters.
+pub fn bench_core_operations<BE>(c: &mut Criterion<WallTime>)
+where
+    BE: Backend<ZnxWord = i64>,
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GLWEFill<BE>
+        + GLWEAdd<BE>
+        + GLWESub<BE>
+        + GLWENormalize<BE>
+        + GLWEShift<BE>
+        + GLWEMulPlain<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    bench_ops(
+        PhantomData::<BE>,
+        &operations_ops::<BE, WallTime>(),
+        default_bench_params_core(),
+        c,
+    );
 }
 
 /// Every core op family, pinned to the single ring degree bin-fhe's
@@ -502,6 +553,7 @@ where
         + GLWEAdd<BE>
         + GLWESub<BE>
         + GLWENormalize<BE>
+        + GLWEShift<BE>
         + GLWEMulPlain<BE>
         + GLWESecretSampling<BE>
         + GLWETensorKeyPreparedFactory<BE>

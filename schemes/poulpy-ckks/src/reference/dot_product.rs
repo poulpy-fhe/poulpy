@@ -409,21 +409,20 @@ pub trait CKKSDotProductReference<BE: Backend, Rg: Ring = Standard>: Sized + Mod
         let (_, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, base2k);
         {
             let mut res_backend = res.to_backend_mut();
-            for col in 0..cols {
-                self.vec_znx_idft_normalize(
-                    res_backend.data_mut(),
-                    base2k,
-                    res_k,
-                    cnv_offset_lo,
-                    col,
-                    acc,
-                    col,
-                    base2k,
-                    None,
-                    None,
-                    &mut scratch.borrow(),
-                );
-            }
+            self.vec_znx_idft_normalize_columns(
+                cols,
+                res_backend.data_mut(),
+                base2k,
+                res_k,
+                cnv_offset_lo,
+                0,
+                acc,
+                0,
+                base2k,
+                None,
+                &mut [],
+                &mut scratch.borrow(),
+            );
         }
         res.set_canonical(true);
         Ok(())

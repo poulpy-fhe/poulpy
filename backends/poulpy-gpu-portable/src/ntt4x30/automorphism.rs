@@ -92,6 +92,7 @@ fn automorphism_kernel(
     a: &[u32],
     log_n: u32,
     limbs: u32,
+    cols: u32,
     res_base: u32,
     res_stride: u32,
     a_base: u32,
@@ -104,9 +105,16 @@ fn automorphism_kernel(
 ) {
     let pos = ABSOLUTE_POS as u32;
     let log_block = log_n + 2u32;
-    if pos < (limbs << log_block) {
-        let limb = pos >> log_block;
-        let word = pos - (limb << log_block);
+    if pos < ((limbs * cols) << log_block) {
+        let block = pos >> log_block;
+        let word = pos - (block << log_block);
+        // The columns of a limb follow each other.
+        let mut limb = block;
+        let mut column = 0u32;
+        if cols != 1u32 {
+            limb = block / cols;
+            column = (block - limb * cols) << log_block;
+        }
         let plane = word >> log_n;
         let slot = word - (plane << log_n);
         let mut x = 0u32;
@@ -115,9 +123,9 @@ fn automorphism_kernel(
             let point = slot.reverse_bits() >> up;
             let exponent = (mul * ((point << shift) + 1u32)) & ((1u32 << (log_n + shift)) - 1u32);
             let from = (exponent >> shift).reverse_bits() >> up;
-            x = a[(a_base + limb * a_stride + (plane << log_n) + from) as usize];
+            x = a[(a_base + limb * a_stride + column + (plane << log_n) + from) as usize];
         }
-        let index = res_base + limb * res_stride + word;
+        let index = res_base + limb * res_stride + column + word;
         if accumulate {
             let q = sel4(plane, q);
             let sum = x + res[index as usize];
@@ -127,7 +135,7 @@ fn automorphism_kernel(
     }
 }
 
-/// `res = sigma(a)` over every limb of `res` (limbs past `a`'s are zero), or
+/// `res = sigma(a)` in every column over every limb of `res` (limbs past `a`'s are zero), or
 /// `res += sigma(a)` over the limbs both have when `accumulate`. `res` and
 /// `a` must not overlap.
 pub(crate) fn automorphism<RT: GpuRuntime>(plan: &Substitution, res: &DftColumn, a: &DftColumn, accumulate: bool) {
@@ -136,10 +144,11 @@ pub(crate) fn automorphism<RT: GpuRuntime>(plan: &Substitution, res: &DftColumn,
         "automorphism plan applied at another degree"
     );
     let limbs = if accumulate { res.size.min(a.size) } else { res.size };
-    if limbs == 0 {
+    assert!(a.cols == res.cols, "automorphism between operands of different column counts");
+    if limbs == 0 || res.cols == 0 {
         return;
     }
-    let units = 4 * res.n * limbs;
+    let units = 4 * res.n * limbs * res.cols;
     launch!(
         RT, if accumulate { Label::DftAutomorphismAdd } else { Label::DftAutomorphism }, units * if accumulate { 12 } else { 8 }, automorphism_kernel, (units, RT::GROUP, RT::GROUP);
         [
@@ -149,6 +158,7 @@ pub(crate) fn automorphism<RT: GpuRuntime>(plan: &Substitution, res: &DftColumn,
         [
             res.n.ilog2(),
             limbs as u32,
+            res.cols as u32,
             res.base,
             res.stride,
             a.base,

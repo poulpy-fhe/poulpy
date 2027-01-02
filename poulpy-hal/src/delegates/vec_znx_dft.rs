@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::{
     api::{
         VecZnxDftAdd, VecZnxDftAddAssign, VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism,
@@ -62,6 +64,18 @@ impl_vec_znx_dft_delegate!(
     ) {
         B::vec_znx_idft_apply(self, res, res_col, a, a_col, scratch)
     }
+
+    fn vec_znx_idft_apply_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_idft_apply_columns(self, cols, res, res_col, a, a_col, scratch)
+    }
 );
 
 impl_vec_znx_dft_delegate!(
@@ -104,6 +118,47 @@ impl_vec_znx_dft_delegate!(
             self, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch,
         );
     }
+
+    fn vec_znx_idft_normalize_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        a: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        a_col: usize,
+        a_base2k: usize,
+        addend: Option<(&VecZnxBackendRef<'_, B, Rg>, Range<usize>)>,
+        witnesses: &mut [RoundingWitness<'_, B, Rg>],
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_idft_normalize_columns(
+            self, cols, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witnesses, scratch,
+        )
+    }
+
+    fn vec_znx_idft_normalize_pairs(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        diag: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        diag_col: usize,
+        cross: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        cross_col: usize,
+        a_base2k: usize,
+        witnesses: &mut [RoundingWitness<'_, B, Rg>],
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_idft_normalize_pairs(
+            self, cols, res, res_base2k, res_k, res_offset, res_col, diag, diag_col, cross, cross_col, a_base2k, witnesses, scratch,
+        )
+    }
 );
 
 impl_vec_znx_dft_delegate!(
@@ -118,6 +173,32 @@ impl_vec_znx_dft_delegate!(
         a_col: usize,
     ) {
         B::vec_znx_dft_apply(self, step, offset, res, res_col, a, a_col);
+    }
+
+    fn vec_znx_dft_apply_columns(
+        &self,
+        cols: usize,
+        step: usize,
+        offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_apply_columns(self, cols, step, offset, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_dft_apply_columns_ordered(
+        &self,
+        step: usize,
+        offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+        order: &[usize],
+    ) {
+        B::vec_znx_dft_apply_columns_ordered(self, step, offset, res, res_col, a, a_col, order)
     }
 );
 
@@ -147,6 +228,17 @@ impl_vec_znx_dft_delegate!(
     ) {
         B::vec_znx_dft_add_assign(self, res, res_col, a, a_col);
     }
+
+    fn vec_znx_dft_add_columns_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_add_columns_assign(self, cols, res, res_col, a, a_col)
+    }
 );
 
 impl_vec_znx_dft_delegate!(
@@ -175,6 +267,39 @@ impl_vec_znx_dft_delegate!(
     ) {
         B::vec_znx_dft_sub_assign(self, res, res_col, a, a_col);
     }
+
+    fn vec_znx_dft_sub_columns_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_sub_columns_assign(self, cols, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_dft_sum_columns_sub_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_sum_columns_sub_assign(self, cols, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_dft_sub_pairs_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_sub_pairs_assign(self, cols, res, res_col, a, a_col)
+    }
 );
 
 impl_vec_znx_dft_delegate!(
@@ -187,6 +312,17 @@ impl_vec_znx_dft_delegate!(
         a_col: usize,
     ) {
         B::vec_znx_dft_sub_negate_assign(self, res, res_col, a, a_col);
+    }
+
+    fn vec_znx_dft_sub_negate_columns_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_sub_negate_columns_assign(self, cols, res, res_col, a, a_col)
     }
 );
 
@@ -203,12 +339,29 @@ impl_vec_znx_dft_delegate!(
     ) {
         B::vec_znx_dft_copy(self, step, offset, res, res_col, a, a_col);
     }
+
+    fn vec_znx_dft_copy_columns(
+        &self,
+        cols: usize,
+        step: usize,
+        offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_copy_columns(self, cols, step, offset, res, res_col, a, a_col)
+    }
 );
 
 impl_vec_znx_dft_delegate!(
     VecZnxDftZero<B, Rg>,
     fn vec_znx_dft_zero(&self, res: &mut VecZnxDftBackendMut<'_, B, Rg>, res_col: usize) {
         B::vec_znx_dft_zero(self, res, res_col);
+    }
+
+    fn vec_znx_dft_zero_columns(&self, cols: usize, res: &mut VecZnxDftBackendMut<'_, B, Rg>, res_col: usize) {
+        B::vec_znx_dft_zero_columns(self, cols, res, res_col)
     }
 );
 
@@ -237,6 +390,18 @@ where
     ) {
         B::vec_znx_dft_automorphism_with_plan(self, plan, res, res_col, a, a_col);
     }
+
+    fn vec_znx_dft_automorphism_columns_with_plan(
+        &self,
+        cols: usize,
+        plan: &Self::Plan,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    ) {
+        B::vec_znx_dft_automorphism_columns_with_plan(self, cols, plan, res, res_col, a, a_col)
+    }
     fn vec_znx_dft_automorphism(
         &self,
         p: i64,
@@ -258,6 +423,19 @@ where
         scratch: &mut ScratchArena<'_, B>,
     ) {
         B::vec_znx_dft_automorphism_add_with_plan(self, plan, res, res_col, a, a_col, scratch);
+    }
+
+    fn vec_znx_dft_automorphism_columns_add_with_plan(
+        &self,
+        cols: usize,
+        plan: &Self::Plan,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    ) {
+        B::vec_znx_dft_automorphism_columns_add_with_plan(self, cols, plan, res, res_col, a, a_col, scratch)
     }
 }
 

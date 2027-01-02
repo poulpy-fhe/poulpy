@@ -4,20 +4,27 @@ use poulpy_hal::{
         Module, Ring, RoundingWitness, ScalarZnxBackendRef, ScratchArena, VecZnxBackendMut, VecZnxBackendRef,
         VecZnxBigBackendMut, VecZnxBigBackendRef,
     },
-    oep::{HalSamplingImpl, HalVecZnxBigImpl, check_big_normalize},
+    oep::{
+        HalSamplingImpl, HalVecZnxBigImpl, check_big_normalize, check_columns, check_witnesses,
+        vec_znx_big_normalize_columns_derived, vec_znx_big_sum_columns_add_assign_derived,
+    },
     prng::{PRNGId, refuse_prng},
     sampling::Noise,
-    source::PrivateSeed,
+    source::{PrivateSeed, Source},
 };
 
 use super::operand::{
-    TakenColumns, automorphism_map, big_column_mut, big_column_ref, check_embedding, column_mut, column_ref, empty_like,
-    permute_assign, scalar_column,
+    TakenColumns, automorphism_map, big_column_mut, big_column_range, big_column_ref, check_embedding, column_mut, column_range,
+    column_ref, empty_like, or_empty, permute_assign, scalar_column,
 };
+use super::sampling::big_add_noise_columns;
 use crate::{
     NTT4x30Gpu,
     runtime::GpuRuntime,
-    znx::{Column, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_taking, permute, scalar_product},
+    znx::{
+        Column, KERNEL_RADIX, Term, col_weighted_sum, inner_sum, lincomb, normalize, normalize_columns, normalize_columns_taking,
+        normalize_taking, permute, scalar_product, sum_columns,
+    },
 };
 
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
@@ -54,31 +61,65 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_big_add_assign(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        Self::vec_znx_big_add_columns_assign(module, 1, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_big_add_columns_assign(
+        _module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, Self, R>,
+        a_col: usize,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_embedding(res.shape(), a.shape());
-        let a_column = big_column_ref(a, a_col);
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        let Some(a) = a_column else { return };
-        lincomb::<RT>(&res, res.size.min(a.size), Term::plus(&res), Term::plus(&a));
+        let a_columns = big_column_range(a, a_col, cols);
+        let Some(res) = big_column_range(res, res_col, cols) else {
+            return;
+        };
+        let Some(a) = a_columns else { return };
+        lincomb::<RT>(&res, res.first.size.min(a.first.size), Term::plus(&res), Term::plus(&a));
     }
 
     fn vec_znx_big_add_small_assign(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        Self::vec_znx_big_add_small_columns_assign(module, 1, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_big_add_small_columns_assign(
+        _module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_col: usize,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_embedding(res.shape(), a.shape());
-        let a_column = column_ref(a, a_col);
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        let Some(a) = a_column else { return };
-        lincomb::<RT>(&res, res.size.min(a.size), Term::plus(&res), Term::plus(&a));
+        let a_columns = column_range(a, a_col, cols);
+        let Some(res) = big_column_range(res, res_col, cols) else {
+            return;
+        };
+        let Some(a) = a_columns else { return };
+        lincomb::<RT>(&res, res.first.size.min(a.first.size), Term::plus(&res), Term::plus(&a));
     }
 
     fn vec_znx_big_sub(
@@ -129,31 +170,65 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn vec_znx_big_sub_small_assign(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        Self::vec_znx_big_sub_small_columns_assign(module, 1, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_big_sub_small_columns_assign(
+        _module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_col: usize,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_embedding(res.shape(), a.shape());
-        let a_column = column_ref(a, a_col);
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        let Some(a) = a_column else { return };
-        lincomb::<RT>(&res, res.size.min(a.size), Term::plus(&res), Term::minus(&a));
+        let a_columns = column_range(a, a_col, cols);
+        let Some(res) = big_column_range(res, res_col, cols) else {
+            return;
+        };
+        let Some(a) = a_columns else { return };
+        lincomb::<RT>(&res, res.first.size.min(a.first.size), Term::plus(&res), Term::minus(&a));
     }
 
     fn vec_znx_big_sub_small_negate_assign(
-        _module: &Module<Self>,
+        module: &Module<Self>,
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        Self::vec_znx_big_sub_small_negate_columns_assign(module, 1, res, res_col, a, a_col)
+    }
+
+    fn vec_znx_big_sub_small_negate_columns_assign(
+        _module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_col: usize,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_embedding(res.shape(), a.shape());
-        let a_column = column_ref(a, a_col);
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_like(&res));
-        lincomb::<RT>(&res, res.size, Term::plus(&a), Term::minus(&res));
+        let a_columns = column_range(a, a_col, cols);
+        let Some(res) = big_column_range(res, res_col, cols) else {
+            return;
+        };
+        let a = or_empty(a_columns, &res);
+        lincomb::<RT>(&res, res.first.size, Term::plus(&a), Term::minus(&res));
     }
 
     fn vec_znx_big_inner_sum(
@@ -318,6 +393,142 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         }
     }
 
+    fn vec_znx_big_normalize_columns(
+        module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, Self, R>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, Self, R>,
+        a_base2k: usize,
+        a_col: usize,
+        witnesses: &mut [RoundingWitness<'_, Self, R>],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        check_witnesses(cols, witnesses);
+        if cols == 0 {
+            return;
+        }
+        for (col, witness) in witnesses.iter().enumerate() {
+            check_big_normalize::<Self, R>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col + col,
+                a,
+                a_base2k,
+                a_col + col,
+                Some(witness),
+                <Self as HalVecZnxBigImpl<R>>::vec_znx_big_normalize_carry_tmp_bytes,
+                scratch,
+            );
+        }
+        // One launch hands over witnesses that are evenly spaced, at the radices of a kernel.
+        let taken = TakenColumns::of_columns(witnesses)
+            .filter(|_| res.size() != 0 && res_base2k <= KERNEL_RADIX && a_base2k <= KERNEL_RADIX);
+        if !witnesses.is_empty() && taken.is_none() {
+            return vec_znx_big_normalize_columns_derived::<Self, R>(
+                module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witnesses, scratch,
+            );
+        }
+        check_big_normalize::<Self, R>(
+            module,
+            res,
+            res_base2k,
+            res_k,
+            res_offset,
+            res_col,
+            a,
+            a_base2k,
+            a_col,
+            None,
+            <Self as HalVecZnxBigImpl<R>>::vec_znx_big_normalize_carry_tmp_bytes,
+            scratch,
+        );
+        let a_columns = big_column_range(a, a_col, cols);
+        let Some(res) = column_range(res, res_col, cols) else { return };
+        let a = a_columns.unwrap_or_else(|| {
+            let mut empty = or_empty(None, &res);
+            empty.first.words = 2;
+            empty
+        });
+        match taken {
+            None => normalize_columns::<RT>(&res, res_base2k, res_k, res_offset, &a, a_base2k),
+            Some(taken) => normalize_columns_taking::<RT>(&res, res_base2k, res_k, res_offset, taken.taken(), &a, a_base2k),
+        }
+    }
+
+    fn vec_znx_big_add_small_columns(
+        _module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, Self, R>,
+        a_col: usize,
+        b: &VecZnxBackendRef<'_, Self, R>,
+        b_col: usize,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())]);
+        if cols == 0 {
+            return;
+        }
+        check_embedding(res.shape(), a.shape());
+        check_embedding(res.shape(), b.shape());
+        let (a, b) = (big_column_range(a, a_col, cols), column_range(b, b_col, cols));
+        let Some(res) = big_column_range(res, res_col, cols) else {
+            return;
+        };
+        let (a, b) = (or_empty(a, &res), or_empty(b, &res));
+        lincomb::<RT>(&res, res.first.size, Term::plus(&a), Term::plus(&b));
+    }
+
+    fn vec_znx_big_sub_small_a_columns(
+        _module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_col: usize,
+        b: &VecZnxBigBackendRef<'_, Self, R>,
+        b_col: usize,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())]);
+        if cols == 0 {
+            return;
+        }
+        check_embedding(res.shape(), a.shape());
+        check_embedding(res.shape(), b.shape());
+        let (a, b) = (column_range(a, a_col, cols), big_column_range(b, b_col, cols));
+        let Some(res) = big_column_range(res, res_col, cols) else {
+            return;
+        };
+        let (a, b) = (or_empty(a, &res), or_empty(b, &res));
+        lincomb::<RT>(&res, res.first.size, Term::plus(&a), Term::minus(&b));
+    }
+
+    fn vec_znx_big_sum_columns_add_assign(
+        module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, Self, R>,
+        a_col: usize,
+    ) {
+        if cols <= 1 || a.n() != res.n() {
+            return vec_znx_big_sum_columns_add_assign_derived::<Self, R>(module, cols, res, res_col, a, a_col);
+        }
+        check_columns(cols, &[(res_col, 0, res.cols()), (a_col, 1, a.cols())]);
+        let a_columns = big_column_range(a, a_col, cols);
+        let Some(res) = big_column_mut(res, res_col) else { return };
+        let Some(a) = a_columns else { return };
+        sum_columns::<RT>(&res, &a);
+    }
+
     fn vec_znx_big_normalize_carry_tmp_bytes(
         _module: &Module<Self>,
         _res_size: usize,
@@ -354,12 +565,27 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
         k: i64,
         a: &mut VecZnxBigBackendMut<'_, Self, R>,
         a_col: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        Self::vec_znx_big_automorphism_columns_assign(module, 1, k, a, a_col, scratch)
+    }
+
+    fn vec_znx_big_automorphism_columns_assign(
+        module: &Module<Self>,
+        cols: usize,
+        k: i64,
+        a: &mut VecZnxBigBackendMut<'_, Self, R>,
+        a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_columns(cols, &[(a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         poulpy_hal::layouts::assert_dense(a, "vec_znx_big_automorphism_assign");
         let map = automorphism_map::<R>(k);
-        let Some(a) = big_column_mut(a, a_col) else { return };
-        permute_assign(module, &a, map);
+        let Some(a) = big_column_range(a, a_col, cols) else { return };
+        permute_assign(module, &a, map, false);
     }
 
     fn vec_znx_big_add_noise(
@@ -375,6 +601,26 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxBigImpl<R> for NTT4x30Gpu<RT> {
             PRNGId::ChaCha8 => {
                 <Self as HalSamplingImpl<ChaCha8, R>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
             }
+            id @ PRNGId::Poseidon2 => refuse_prng(id),
+        }
+    }
+
+    fn vec_znx_big_add_noise_columns(
+        module: &Module<Self>,
+        cols: usize,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        noise: Noise,
+        source: &mut Source,
+    ) {
+        check_columns(cols, &[(res_col, 1, res.cols())]);
+        if cols == 0 {
+            return;
+        }
+        match module.sampling_prngs().noise {
+            PRNGId::ChaCha8 => big_add_noise_columns(module, cols, base2k, k, res, res_col, noise, source),
             id @ PRNGId::Poseidon2 => refuse_prng(id),
         }
     }

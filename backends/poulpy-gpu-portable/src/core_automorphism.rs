@@ -1,7 +1,8 @@
-//! `AutomorphismImpl`: the accumulating automorphism, fused, and the reference bodies for the rest.
+//! `AutomorphismImpl`: the accumulating automorphism, fused, the plain one, permuted over every column at once, and the
+//! reference bodies for the rest.
 
 use poulpy_core::{
-    GLWENormalize, ScratchArenaTakeGLWE,
+    GLWEKeyswitch, GLWENormalize, ScratchArenaTakeGLWE,
     gadget::{gglwe_gadget_dft_apply, gglwe_gadget_input_size, gglwe_product_output_size, precision_limbs},
     layouts::{
         GGLWEInfos, GLWEBackendRef, GLWEInfos, GLWELayout, GLWEToBackendMut, GLWEToBackendRef, GetGaloisElement, LWEInfos,
@@ -12,14 +13,16 @@ use poulpy_core::{
 };
 use poulpy_hal::{
     api::ScratchArenaTakeVecZnxDft,
-    layouts::{Module, Ring, ScratchArena, VecZnxDftBackendMut, VecZnxDftToBackendRef},
+    layouts::{Module, Ring, ScratchArena, VecZnxDftBackendMut, VecZnxDftToBackendRef, assert_dense},
     oep::check_rounding_parameters,
 };
 
 use crate::{
     NTT4x30Gpu,
     core_impl::{product_with_inverse_head, runs_inverse_head},
-    hal_impl::{columns_ref, copy_columns, idft_normalize_columns_after_inverse, idft_tail},
+    hal_impl::{
+        automorphism_map, columns_mut, columns_ref, copy_columns, idft_normalize_columns_after_inverse, idft_tail, permute_assign,
+    },
     runtime::GpuRuntime,
     znx::{Addend, KERNEL_RADIX},
 };
@@ -57,13 +60,12 @@ where
     .then_some(Fused { layout, output, operand })
 }
 
-/// The checks of the references, in their words.
-fn check<RT: GpuRuntime, R, A, Rg: Ring>(
+/// The checks of the references every automorphism starts with, in their words.
+fn check_operands<RT: GpuRuntime, R, A, Rg: Ring>(
     module: &Module<BE<RT>>,
     op: &str,
     res: &R,
     a: &A,
-    p: i64,
     key: &GGLWEPreparedBackendRef<'_, BE<RT>, Rg>,
     scratch: &ScratchArena<'_, BE<RT>>,
 ) where
@@ -78,6 +80,70 @@ fn check<RT: GpuRuntime, R, A, Rg: Ring>(
         "scratch.available(): {} < GLWEAutomorphism::glwe_automorphism_tmp_bytes: {bytes}",
         scratch.available(),
     );
+}
+
+/// `phi_p` of every column of `res`, in place.
+fn permute_columns<RT: GpuRuntime, R, Rg: Ring>(module: &Module<BE<RT>>, res: &mut R, p: i64)
+where
+    R: GLWEToBackendMut<BE<RT>, Rg>,
+{
+    let res = res.to_backend_mut();
+    assert_dense(res.data(), "vec_znx_automorphism_assign");
+    let map = automorphism_map::<Rg>(p);
+    if let Some(columns) = columns_mut(res.data()) {
+        permute_assign(module, &columns, map, false);
+    }
+}
+
+/// `glwe_automorphism_reference`, its last step over every column at once.
+pub(crate) fn automorphism<RT: GpuRuntime, R, A, Rg: Ring>(
+    module: &Module<BE<RT>>,
+    res: &mut R,
+    a: &A,
+    key: &GLWEAutomorphismKeyPreparedBackendRef<'_, BE<RT>, Rg>,
+    scratch: &mut ScratchArena<'_, BE<RT>>,
+) where
+    R: GLWEToBackendMut<BE<RT>, Rg> + GLWEInfos,
+    A: GLWEToBackendRef<BE<RT>, Rg> + GLWEInfos,
+    Module<BE<RT>>: GLWEAutomorphismReference<BE<RT>, Rg> + GLWEKeyswitch<BE<RT>, Rg>,
+{
+    let (p, key) = (key.p(), key.to_backend_ref());
+    check_operands(module, "glwe_automorphism", res, a, &key, scratch);
+    module.glwe_keyswitch(res, a, &key, scratch);
+    permute_columns(module, res, p);
+}
+
+/// `glwe_automorphism_assign_reference`, as [`automorphism`].
+pub(crate) fn automorphism_assign<RT: GpuRuntime, R, Rg: Ring>(
+    module: &Module<BE<RT>>,
+    res: &mut R,
+    key: &GLWEAutomorphismKeyPreparedBackendRef<'_, BE<RT>, Rg>,
+    scratch: &mut ScratchArena<'_, BE<RT>>,
+) where
+    R: GLWEToBackendMut<BE<RT>, Rg> + GLWEInfos,
+    Module<BE<RT>>: GLWEAutomorphismReference<BE<RT>, Rg> + GLWEKeyswitch<BE<RT>, Rg>,
+{
+    let (p, key) = (key.p(), key.to_backend_ref());
+    check_operands(module, "glwe_automorphism_assign", res, res, &key, scratch);
+    module.glwe_keyswitch_assign(res, &key, scratch);
+    permute_columns(module, res, p);
+}
+
+/// The checks of the references the fused launches stand for, in their words.
+fn check<RT: GpuRuntime, R, A, Rg: Ring>(
+    module: &Module<BE<RT>>,
+    op: &str,
+    res: &R,
+    a: &A,
+    p: i64,
+    key: &GGLWEPreparedBackendRef<'_, BE<RT>, Rg>,
+    scratch: &ScratchArena<'_, BE<RT>>,
+) where
+    R: GLWEInfos,
+    A: GLWEInfos,
+    Module<BE<RT>>: GLWEAutomorphismReference<BE<RT>, Rg>,
+{
+    check_operands(module, op, res, a, key, scratch);
     assert_no_row_offset(op, key);
     assert!(p & 1 == 1, "p must be odd");
     check_rounding_parameters::<BE<RT>>(
@@ -104,6 +170,7 @@ fn product<RT: GpuRuntime, Rg: Ring>(
         .take_vec_znx_dft_scratch::<Rg>(res_dft.n(), a.rank().as_usize(), operand);
     gglwe_gadget_dft_apply(
         module,
+        a.rank().as_usize(),
         &mut a_dft,
         0,
         a.data(),
@@ -241,7 +308,8 @@ fn accumulate<RT: GpuRuntime, R, Rg: Ring>(
 }
 
 /// `AutomorphismImpl` as `poulpy_core::impl_automorphism_reference_full!` registers it, every method forwarding to its
-/// reference body, except the additions [`automorphism_add`] and [`automorphism_add_assign`] fuse where they can.
+/// reference body, except the plain [`automorphism`] and [`automorphism_assign`], and the additions [`automorphism_add`]
+/// and [`automorphism_add_assign`] fuse where they can.
 macro_rules! impl_automorphism {
     ($be:ty) => {
         $crate::core_automorphism::impl_automorphism!($be, ::poulpy_hal::layouts::Standard);
@@ -275,7 +343,7 @@ macro_rules! impl_automorphism {
                 R: ::poulpy_core::layouts::GLWEToBackendMut<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
                 A: ::poulpy_core::layouts::GLWEToBackendRef<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
             {
-                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::automorphism::GLWEAutomorphismReference<$be, $ring>>::glwe_automorphism_reference(module, res, a, key, scratch)
+                $crate::core_automorphism::automorphism(module, res, a, key, scratch)
             }
 
             fn glwe_automorphism_assign<R>(
@@ -286,7 +354,7 @@ macro_rules! impl_automorphism {
             ) where
                 R: ::poulpy_core::layouts::GLWEToBackendMut<$be, $ring> + ::poulpy_core::layouts::GLWEInfos,
             {
-                <::poulpy_hal::layouts::Module<$be> as ::poulpy_core::reference::automorphism::GLWEAutomorphismReference<$be, $ring>>::glwe_automorphism_assign_reference(module, res, key, scratch)
+                $crate::core_automorphism::automorphism_assign(module, res, key, scratch)
             }
 
             fn glwe_automorphism_add<R, A>(

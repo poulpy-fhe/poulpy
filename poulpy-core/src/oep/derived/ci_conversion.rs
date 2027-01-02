@@ -19,7 +19,7 @@ use crate::{
 /// Writes each column of `a` into `res` at the degree of `res`: `X -> X^(N_res / N_a)`
 /// when it is larger, the coefficients at multiples of the ratio when it is smaller.
 /// `res` keeps the canonical flag of `a`.
-pub(crate) fn glwe_switch_degree_derived<BE, R, A>(module: &Module<BE>, res: &mut R, a: &A)
+pub fn glwe_switch_degree_derived<BE, R, A>(module: &Module<BE>, res: &mut R, a: &A)
 where
     BE: GLWECIConversionImpl,
     R: GLWEToBackendMut<BE> + GLWEInfos,

@@ -1,7 +1,7 @@
 use crate::{
     layouts::{Backend, ConjugateInvariant, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef, Standard},
     sampling::Distribution,
-    source::PrivateSeed,
+    source::{PrivateSeed, Source},
 };
 
 /// Substitution `X -> X^k` on a column of a scalar vector.
@@ -21,6 +21,30 @@ pub trait ScalarZnxAutomorphism<B: Backend, Rg: Ring = Standard> {
     /// Writes the image of `a[a_col]` under `X -> X^k` into `res[res_col]`.
     fn scalar_znx_automorphism(
         &self,
+        k: i64,
+        res: &mut ScalarZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &ScalarZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Writes the automorphism `X -> X^k` of `cols` consecutive columns of `a` into `res`.
+    ///
+    /// ```text
+    /// op         scalar_znx_automorphism_columns(cols, k, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition scalar_znx_automorphism(k, res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for scalar_znx_automorphism at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_automorphism_columns with res and a read as one-limb VecZnx
+    /// override   allowed, bit-exact
+    /// test       test_scalar_znx_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn scalar_znx_automorphism_columns(
+        &self,
+        cols: usize,
         k: i64,
         res: &mut ScalarZnxBackendMut<'_, B, Rg>,
         res_col: usize,
@@ -51,6 +75,29 @@ pub trait ScalarZnxCIEmbed<B: Backend> {
         a: &ScalarZnxBackendRef<'_, B, ConjugateInvariant>,
         a_col: usize,
     );
+
+    /// Embeds `cols` consecutive conjugate-invariant columns of `a` in the standard ring of twice their degree.
+    ///
+    /// ```text
+    /// op         scalar_znx_ci_embed_columns(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition scalar_znx_ci_embed(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for scalar_znx_ci_embed at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_ci_embed_columns with res and a read as one-limb VecZnx
+    /// override   allowed, bit-exact
+    /// test       test_ci_embed_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn scalar_znx_ci_embed_columns(
+        &self,
+        cols: usize,
+        res: &mut ScalarZnxBackendMut<'_, B>,
+        res_col: usize,
+        a: &ScalarZnxBackendRef<'_, B, ConjugateInvariant>,
+        a_col: usize,
+    );
 }
 
 /// Filling of a column with a secret drawn from a seed.
@@ -72,5 +119,27 @@ pub trait ScalarZnxFillDistribution<B: Backend, Rg: Ring = Standard> {
         res_col: usize,
         dist: Distribution,
         seed: &PrivateSeed,
+    );
+
+    /// Writes independent secrets of the law `dist` into `cols` consecutive columns of `res`, their seeds drawn from `source`.
+    ///
+    /// ```text
+    /// op         scalar_znx_fill_distribution_columns(cols, res, res_col, dist, source)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition scalar_znx_fill_distribution(res, res_col + c, dist, source.new_private_seed()) for c = 0, 1, ..., cols - 1, in that order
+    /// domain     as for scalar_znx_fill_distribution at every c; res_col + c < res.cols()
+    /// ensures    source advances by the 32 bytes of cols seeds, column res_col first; cols = 0 changes nothing
+    /// fallback   default body: scalar_znx_fill_distribution on each column in increasing order
+    /// override   allowed, drawing the same values
+    /// test       test_sampling_columns
+    /// ```
+    fn scalar_znx_fill_distribution_columns(
+        &self,
+        cols: usize,
+        res: &mut ScalarZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        dist: Distribution,
+        source: &mut Source,
     );
 }

@@ -67,7 +67,7 @@ where
     }
 
     // The full BIG output remains live during external product and IDFT.
-    tot + module.vec_znx_big_bytes_of(module.n(), 1, output_size)
+    tot + module.vec_znx_big_bytes_of(module.n(), (s_infos.rank() + 1).into(), output_size)
         + module.vec_znx_big_bytes_of(module.n(), (s_infos.rank() + 1).into(), output_size)
         + module.vec_znx_idft_apply_tmp_bytes()
         + module.glwe_normalize_tmp_bytes()
@@ -138,7 +138,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         let (mut a_prev, scratch_1) = scratch.take_glwe_scratch(res_a);
         let (mut b_prev, scratch_2) = scratch_1.take_glwe_scratch(res_b);
         let (mut res_dft, scratch_3) = scratch_2.take_vec_znx_dft_scratch(module.n(), cols, output_size);
-        let (res_big_tmp, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(module.n(), 1, output_size);
+        let (res_big_tmp, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(module.n(), cols, output_size);
         module.glwe_copy(&mut a_prev, res_a, &mut scratch_4);
         module.glwe_copy(&mut b_prev, res_b, &mut scratch_4);
 
@@ -152,9 +152,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             let mut tmp_res_big = tmp_res_big;
             module.glwe_external_product_dft(&mut res_dft, &tmp_c, s, &mut scratch_6.borrow());
             let res_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-            for col in 0..cols {
-                module.vec_znx_idft_apply(&mut tmp_res_big, col, &res_dft_ref, col, &mut scratch_6.borrow());
-            }
+            module.vec_znx_idft_apply_columns(cols, &mut tmp_res_big, 0, &res_dft_ref, 0, &mut scratch_6.borrow());
             (res_big, scratch_norm) = (tmp_res_big, scratch_6);
         }
 
@@ -164,54 +162,52 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         res_b.set_canonical(true);
         let mut res_a_backend = res_a.to_backend_mut();
 
-        for j in 0..cols {
-            module.vec_znx_big_add_small(
-                &mut res_big_tmp,
-                0,
-                &res_big_ref,
-                j,
-                &vec_znx_backend_ref_from_mut::<BE, Standard>(a_prev.data()),
-                j,
-            );
-            let res_big_tmp_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp);
-            module.vec_znx_big_normalize(
-                res_a_backend.data_mut(),
-                res_base2k,
-                res_a_k,
-                0,
-                j,
-                &res_big_tmp_ref,
-                s_base2k,
-                0,
-                None,
-                &mut scratch_norm.borrow(),
-            );
-        }
+        module.vec_znx_big_add_small_columns(
+            cols,
+            &mut res_big_tmp,
+            0,
+            &res_big_ref,
+            0,
+            &vec_znx_backend_ref_from_mut::<BE, Standard>(a_prev.data()),
+            0,
+        );
+        module.vec_znx_big_normalize_columns(
+            cols,
+            res_a_backend.data_mut(),
+            res_base2k,
+            res_a_k,
+            0,
+            0,
+            &vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp),
+            s_base2k,
+            0,
+            &mut [],
+            &mut scratch_norm.borrow(),
+        );
 
         let mut res_b_backend = res_b.to_backend_mut();
-        for j in 0..cols {
-            module.vec_znx_big_sub_small_a(
-                &mut res_big_tmp,
-                0,
-                &vec_znx_backend_ref_from_mut::<BE, Standard>(b_prev.data()),
-                j,
-                &res_big_ref,
-                j,
-            );
-            let res_big_tmp_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp);
-            module.vec_znx_big_normalize(
-                res_b_backend.data_mut(),
-                res_base2k,
-                res_b_k,
-                0,
-                j,
-                &res_big_tmp_ref,
-                s_base2k,
-                0,
-                None,
-                &mut scratch_norm.borrow(),
-            );
-        }
+        module.vec_znx_big_sub_small_a_columns(
+            cols,
+            &mut res_big_tmp,
+            0,
+            &vec_znx_backend_ref_from_mut::<BE, Standard>(b_prev.data()),
+            0,
+            &res_big_ref,
+            0,
+        );
+        module.vec_znx_big_normalize_columns(
+            cols,
+            res_b_backend.data_mut(),
+            res_base2k,
+            res_b_k,
+            0,
+            0,
+            &vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp),
+            s_base2k,
+            0,
+            &mut [],
+            &mut scratch_norm.borrow(),
+        );
     } else {
         let (mut tmp_a, scratch_1) = scratch.take_glwe_scratch(&GLWELayout {
             n: res_a.n(),
@@ -230,7 +226,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         module.glwe_normalize(&mut tmp_b, res_b, &mut scratch_2);
 
         let (mut res_dft, scratch_3) = scratch_2.take_vec_znx_dft_scratch(module.n(), cols, output_size);
-        let (res_big_tmp, scratch_4) = scratch_3.take_vec_znx_big_scratch(module.n(), 1, output_size);
+        let (res_big_tmp, scratch_4) = scratch_3.take_vec_znx_big_scratch(module.n(), cols, output_size);
 
         let (res_big, mut scratch_norm): (VecZnxBigViewMut<'_, BE>, _);
         {
@@ -242,9 +238,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             let mut tmp_res_big = tmp_res_big;
             module.glwe_external_product_dft(&mut res_dft, &tmp_c, s, &mut scratch_6.borrow());
             let res_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-            for col in 0..cols {
-                module.vec_znx_idft_apply(&mut tmp_res_big, col, &res_dft_ref, col, &mut scratch_6.borrow());
-            }
+            module.vec_znx_idft_apply_columns(cols, &mut tmp_res_big, 0, &res_dft_ref, 0, &mut scratch_6.borrow());
             (res_big, scratch_norm) = (tmp_res_big, scratch_6);
         }
 
@@ -254,54 +248,52 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         res_b.set_canonical(true);
         let mut res_a_backend = res_a.to_backend_mut();
 
-        for j in 0..cols {
-            module.vec_znx_big_add_small(
-                &mut res_big_tmp,
-                0,
-                &res_big_ref,
-                j,
-                &vec_znx_backend_ref_from_mut::<BE, Standard>(tmp_a.data()),
-                j,
-            );
-            let res_big_tmp_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp);
-            module.vec_znx_big_normalize(
-                res_a_backend.data_mut(),
-                res_base2k,
-                res_a_k,
-                0,
-                j,
-                &res_big_tmp_ref,
-                s_base2k,
-                0,
-                None,
-                &mut scratch_norm.borrow(),
-            );
-        }
+        module.vec_znx_big_add_small_columns(
+            cols,
+            &mut res_big_tmp,
+            0,
+            &res_big_ref,
+            0,
+            &vec_znx_backend_ref_from_mut::<BE, Standard>(tmp_a.data()),
+            0,
+        );
+        module.vec_znx_big_normalize_columns(
+            cols,
+            res_a_backend.data_mut(),
+            res_base2k,
+            res_a_k,
+            0,
+            0,
+            &vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp),
+            s_base2k,
+            0,
+            &mut [],
+            &mut scratch_norm.borrow(),
+        );
 
         let mut res_b_backend = res_b.to_backend_mut();
-        for j in 0..cols {
-            module.vec_znx_big_sub_small_a(
-                &mut res_big_tmp,
-                0,
-                &vec_znx_backend_ref_from_mut::<BE, Standard>(tmp_b.data()),
-                j,
-                &res_big_ref,
-                j,
-            );
-            let res_big_tmp_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp);
-            module.vec_znx_big_normalize(
-                res_b_backend.data_mut(),
-                res_base2k,
-                res_b_k,
-                0,
-                j,
-                &res_big_tmp_ref,
-                s_base2k,
-                0,
-                None,
-                &mut scratch_norm.borrow(),
-            );
-        }
+        module.vec_znx_big_sub_small_a_columns(
+            cols,
+            &mut res_big_tmp,
+            0,
+            &vec_znx_backend_ref_from_mut::<BE, Standard>(tmp_b.data()),
+            0,
+            &res_big_ref,
+            0,
+        );
+        module.vec_znx_big_normalize_columns(
+            cols,
+            res_b_backend.data_mut(),
+            res_base2k,
+            res_b_k,
+            0,
+            0,
+            &vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big_tmp),
+            s_base2k,
+            0,
+            &mut [],
+            &mut scratch_norm.borrow(),
+        );
     }
 }
 

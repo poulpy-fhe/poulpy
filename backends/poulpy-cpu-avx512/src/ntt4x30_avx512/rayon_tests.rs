@@ -151,6 +151,13 @@ backend_test_suite! {
         test_vec_znx_fill_uniform_source_all_derived => poulpy_hal::test_suite::derived::test_vec_znx_fill_uniform_source_all_derived,
         test_vec_znx_add_scalar_assign_derived => poulpy_hal::test_suite::derived::test_vec_znx_add_scalar_assign_derived,
         test_scalar_znx_automorphism_derived => poulpy_hal::test_suite::derived::test_scalar_znx_automorphism_derived,
+        test_vec_znx_columns => poulpy_hal::test_suite::columns::test_vec_znx_columns,
+        test_scalar_znx_columns => poulpy_hal::test_suite::columns::test_scalar_znx_columns,
+        test_vec_znx_big_columns => poulpy_hal::test_suite::columns::test_vec_znx_big_columns,
+        test_vec_znx_dft_columns => poulpy_hal::test_suite::columns::test_vec_znx_dft_columns,
+        test_sampling_columns => poulpy_hal::test_suite::columns::test_sampling_columns,
+        test_svp_columns => poulpy_hal::test_suite::columns::test_svp_columns,
+        test_convolution_columns => poulpy_hal::test_suite::columns::test_convolution_columns,
         test_vec_znx_big_add_small_derived => poulpy_hal::test_suite::derived::test_vec_znx_big_add_small_derived,
         test_vec_znx_big_sub_small_a_derived => poulpy_hal::test_suite::derived::test_vec_znx_big_sub_small_a_derived,
         test_vec_znx_big_sub_small_b_derived => poulpy_hal::test_suite::derived::test_vec_znx_big_sub_small_b_derived,
@@ -168,6 +175,7 @@ backend_test_suite! {
         test_vec_znx_mul_xp_minus_one_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_derived,
         test_vec_znx_mul_xp_minus_one_assign_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_assign_derived,
         test_scalar_znx_ci_embed_derived => poulpy_hal::test_suite::derived::test_scalar_znx_ci_embed_derived,
+        test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
         test_transfer_padded_lengths => poulpy_hal::test_suite::transfer::test_transfer_padded_lengths,
     }
 }

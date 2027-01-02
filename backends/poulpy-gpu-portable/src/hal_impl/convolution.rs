@@ -4,12 +4,12 @@ use poulpy_hal::{
         ScratchArena, VecZnxBackendRef, VecZnxBigBackendMut, VecZnxDftBackendMut, assert_dense, check_cnv_dft_term,
         check_cnv_dft_terms, check_degree, check_embedded_degree,
     },
-    oep::HalCnvImpl,
+    oep::{HalCnvImpl, check_cnv_columns, check_columns},
 };
 
 use super::operand::{
-    all_blocks, all_dft_blocks, big_column_mut, cnv_left_column, cnv_left_overwritten, cnv_right_column, cnv_right_overwritten,
-    column_ref, dft_column_mut, empty_dft_like,
+    all_blocks, all_dft_blocks, big_column_range, cnv_left_column, cnv_left_column_range, cnv_left_overwritten, cnv_right_column,
+    cnv_right_overwritten, column_range, column_ref, dft_column_mut, dft_column_range, empty_dft_like,
 };
 use crate::{
     NTT4x30Gpu,
@@ -36,7 +36,7 @@ fn check_mul_columns<RT: GpuRuntime, R: Ring>(
     for col in [0, 1] {
         check_degree::<BE<RT>>(module.n(), diag.n());
         check_cnv_dft_term::<BE<RT>, R>(diag.n(), a, col, b, col, 1);
-        assert!(col < diag.cols(), "operand column out of range");
+        assert!(col < diag.cols(), "convolution: result column out of range");
     }
     check_degree::<BE<RT>>(module.n(), cross.n());
     for col in [0, 1] {
@@ -131,52 +131,43 @@ pub(crate) fn glwe_mul_columns_sum<'p, RT: GpuRuntime, R: Ring>(
     true
 }
 
-/// `cnv_apply_dft_sum` into every column `c` of the dense `res`, over the products of column `c` of each left operand
-/// by column 0 of its right one read through its Galois element. Right operands of one limb scale the columns alike,
-/// as the limbs of one, in the launches of a single column.
-// The body of the core hook `GLWEMulPreparedPlainSumImpl`.
-#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
-#[allow(clippy::type_complexity)]
-pub(crate) fn cnv_apply_dft_sum_columns<RT: GpuRuntime, R: Ring>(
+/// The sums of the `terms` into the `cols` columns of `res` from `res_col` on, or added to them with `accumulate`, each
+/// term reading the next column of its left operand for each column.
+pub(crate) fn sum_columns<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
+    cols: usize,
     cnv_offset: usize,
     res: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
-    terms: &[(
-        CnvPVecLBackendRef<'_, NTT4x30Gpu<RT>, R>,
-        CnvPVecRBackendRef<'_, NTT4x30Gpu<RT>, R>,
-        i64,
-    )],
+    res_col: usize,
+    terms: &[CnvDftAccTerm<'_, NTT4x30Gpu<RT>, R>],
+    accumulate: bool,
 ) {
-    let cols = res.cols();
-    check_degree::<NTT4x30Gpu<RT>>(module.n(), res.n());
-    for (a, b, galois) in terms {
-        for col in 0..cols {
-            check_cnv_dft_term::<NTT4x30Gpu<RT>, R>(res.n(), a, col, b, 0, *galois);
-        }
+    check_columns(cols, &[(res_col, 1, res.cols())]);
+    for term in terms {
+        check_columns(cols, &[(term.a_col, 1, term.a.cols())]);
     }
-    let step = handle(module).convolution_capacity_step();
-    let sum = |res: DftColumn, offset: usize, col: usize, left: &dyn Fn(DftColumn) -> DftColumn| {
-        // A term with an operand without storage is zero.
-        let columns = terms.iter().filter_map(|(a, b, galois)| {
-            Some((
-                left(cnv_left_column(a, col)?),
-                cnv_right_column(b, 0)?,
-                right_plan(module, b, *galois),
-            ))
-        });
-        if !convolution_sum::<RT>(&res, columns, offset, false, step) {
-            combine::<RT>(&res, res.size, DftTerm::zero(&res), DftTerm::zero(&res));
-        }
+    if cols == 0 {
+        return;
+    }
+    check_degree::<NTT4x30Gpu<RT>>(module.n(), res.n());
+    check_cnv_dft_terms::<NTT4x30Gpu<RT>, R>(res.n(), terms);
+    // Every operand is looked up, and checked, before an empty one returns.
+    let columns: Vec<_> = terms
+        .iter()
+        .filter_map(|term| {
+            let (a, b) = (
+                cnv_left_column_range(&term.a, term.a_col, cols),
+                cnv_right_column(&term.b, term.b_col),
+            );
+            Some((a?, b?, right_plan(module, &term.b, term.b_galois)))
+        })
+        .collect();
+    let Some(res) = dft_column_range(res, res_col, cols) else {
+        return;
     };
-    if terms.iter().all(|(a, b, _)| b.size() == 1 && a.cols() == cols) {
-        let Some(res0) = dft_column_mut(res, 0) else { return };
-        let blocks = |column: DftColumn| all_dft_blocks(&column, column.size);
-        sum(blocks(res0), cnv_offset * cols, 0, &blocks);
-    } else {
-        for col in 0..cols {
-            let Some(res) = dft_column_mut(res, col) else { return };
-            sum(res, cnv_offset, col, &|column| column);
-        }
+    let step = handle(module).convolution_capacity_step();
+    if !convolution_sum::<RT>(&res, columns, cnv_offset, accumulate, step) && !accumulate {
+        combine::<RT>(&res, res.size, DftTerm::zero(&res), DftTerm::zero(&res));
     }
 }
 
@@ -261,6 +252,28 @@ pub(crate) fn right_plan<RT: GpuRuntime, R: Ring>(
     Substitution::new(b.n(), b_galois, handle(module).tables::<R>().invariant())
 }
 
+/// Column `col` of a left operand of a product into `res`, without limbs when it holds no storage.
+fn left_or_empty<RT: GpuRuntime, R: Ring>(
+    a: &CnvPVecLBackendRef<'_, NTT4x30Gpu<RT>, R>,
+    col: usize,
+    res: &DftColumn,
+) -> DftColumn {
+    cnv_left_column(a, col).unwrap_or_else(|| empty_dft_like(res))
+}
+
+/// Column `col` of a right operand of a product into `res`, without limbs when it holds no storage: it still has the
+/// embedded degree of its substitution.
+fn right_or_empty<RT: GpuRuntime, R: Ring>(
+    b: &CnvPVecRBackendRef<'_, NTT4x30Gpu<RT>, R>,
+    col: usize,
+    res: &DftColumn,
+) -> DftColumn {
+    cnv_right_column(b, col).unwrap_or_else(|| DftColumn {
+        n: b.n(),
+        ..empty_dft_like(res)
+    })
+}
+
 unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     fn cnv_pvec_left_prepare_tmp_bytes(_module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
         0
@@ -334,26 +347,46 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         b: &CnvPVecRBackendRef<'_, Self, R>,
         b_col: usize,
         b_galois: i64,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        Self::cnv_apply_dft_columns(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, 0, b_galois, scratch)
+    }
+
+    fn cnv_apply_dft_columns(
+        module: &Module<Self>,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &CnvPVecLBackendRef<'_, Self, R>,
+        a_col: usize,
+        b: &CnvPVecRBackendRef<'_, Self, R>,
+        b_col: usize,
+        b_step: usize,
+        b_galois: i64,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_cnv_columns(
+            (cols, res_col, res.cols()),
+            cols,
+            (a_col, 1, a.cols()),
+            (b_col, b_step, b.cols()),
+        );
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         check_cnv_dft_term::<Self, R>(res.n(), a, a_col, b, b_col, b_galois);
-        // Every operand is looked up, and checked, before an empty one returns.
-        let a_column = cnv_left_column(a, a_col);
+        let a_columns = cnv_left_column_range(a, a_col, cols);
         let b_column = cnv_right_column(b, b_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_dft_like(&res));
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let a = a_columns.unwrap_or_else(|| empty_dft_like(&res));
         let plan = right_plan(module, b, b_galois);
         let b = b_column.unwrap_or_else(|| empty_dft_like(&res));
-        convolution::<RT>(
-            &res,
-            &a,
-            &b,
-            &plan,
-            cnv_offset,
-            false,
-            handle(module).convolution_capacity_step(),
-        );
+        let step = handle(module).convolution_capacity_step();
+        convolution::<RT>(&res, &a, &b, b_step, &plan, cnv_offset, false, step);
     }
 
     fn cnv_apply_dft_add_tmp_bytes(
@@ -376,27 +409,47 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         b: &CnvPVecRBackendRef<'_, Self, R>,
         b_col: usize,
         b_galois: i64,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        Self::cnv_apply_dft_columns_add(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, 0, b_galois, scratch)
+    }
+
+    fn cnv_apply_dft_columns_add(
+        module: &Module<Self>,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &CnvPVecLBackendRef<'_, Self, R>,
+        a_col: usize,
+        b: &CnvPVecRBackendRef<'_, Self, R>,
+        b_col: usize,
+        b_step: usize,
+        b_galois: i64,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_cnv_columns(
+            (cols, res_col, res.cols()),
+            cols,
+            (a_col, 1, a.cols()),
+            (b_col, b_step, b.cols()),
+        );
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         check_cnv_dft_term::<Self, R>(res.n(), a, a_col, b, b_col, b_galois);
-        // Every operand is looked up, and checked, before an empty one returns.
-        let a_column = cnv_left_column(a, a_col);
+        let a_columns = cnv_left_column_range(a, a_col, cols);
         let b_column = cnv_right_column(b, b_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let plan = right_plan(module, b, b_galois);
-        let (Some(a), Some(b)) = (a_column, b_column) else {
+        let Some(res) = dft_column_range(res, res_col, cols) else {
             return;
         };
-        convolution::<RT>(
-            &res,
-            &a,
-            &b,
-            &plan,
-            cnv_offset,
-            true,
-            handle(module).convolution_capacity_step(),
-        );
+        let plan = right_plan(module, b, b_galois);
+        let (Some(a), Some(b)) = (a_columns, b_column) else {
+            return;
+        };
+        let step = handle(module).convolution_capacity_step();
+        convolution::<RT>(&res, &a, &b, b_step, &plan, cnv_offset, true, step);
     }
 
     fn cnv_apply_dft_sum_tmp_bytes(
@@ -417,25 +470,19 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         terms: &[CnvDftAccTerm<'_, Self, R>],
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        // Every term is checked before the first launch writes `res`.
-        check_degree::<Self>(module.n(), res.n());
-        check_cnv_dft_terms::<Self, R>(res.n(), terms);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        // The storage checks of the operand views, before the launches that resolve them again.
-        for term in terms {
-            let _ = (cnv_left_column(&term.a, term.a_col), cnv_right_column(&term.b, term.b_col));
-        }
-        // A term with an operand without storage is zero.
-        let columns = terms.iter().filter_map(|term| {
-            Some((
-                cnv_left_column(&term.a, term.a_col)?,
-                cnv_right_column(&term.b, term.b_col)?,
-                right_plan(module, &term.b, term.b_galois),
-            ))
-        });
-        if !convolution_sum::<RT>(&res, columns, cnv_offset, false, handle(module).convolution_capacity_step()) {
-            combine::<RT>(&res, res.size, DftTerm::zero(&res), DftTerm::zero(&res));
-        }
+        sum_columns(module, 1, cnv_offset, res, res_col, terms, false);
+    }
+
+    fn cnv_apply_dft_sum_columns(
+        module: &Module<Self>,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, R>,
+        res_col: usize,
+        terms: &mut [CnvDftAccTerm<'_, Self, R>],
+        _scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        sum_columns(module, cols, cnv_offset, res, res_col, terms, false);
     }
 
     fn cnv_pairwise_apply_dft_tmp_bytes(
@@ -463,35 +510,48 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         check_cnv_dft_term::<Self, R>(res.n(), a, i, b, i, 1);
         check_cnv_dft_term::<Self, R>(res.n(), a, j, b, j, 1);
         let Some(res) = dft_column_mut(res, res_col) else { return };
-        let left = |col: usize| cnv_left_column(a, col).unwrap_or_else(|| empty_dft_like(&res));
-        // An empty right column still has the embedded degree of its substitution.
-        let right = |col: usize| {
-            cnv_right_column(b, col).unwrap_or_else(|| DftColumn {
-                n: b.n(),
-                ..empty_dft_like(&res)
-            })
-        };
+        let step = handle(module).convolution_capacity_step();
+        let (left, right) = (left_or_empty(a, i, &res), right_or_empty(b, i, &res));
         if i == j {
-            convolution::<RT>(
-                &res,
-                &left(i),
-                &right(i),
-                &Substitution::new(b.n(), 1, false),
-                cnv_offset,
-                false,
-                handle(module).convolution_capacity_step(),
-            );
+            let plan = Substitution::new(b.n(), 1, false);
+            convolution::<RT>(&res, &left, &right, 0, &plan, cnv_offset, false, step);
         } else {
-            convolution_pairwise::<RT>(
-                &res,
-                &left(i),
-                &left(j),
-                &right(i),
-                &right(j),
-                cnv_offset,
-                handle(module).convolution_capacity_step(),
-            );
+            let (left2, right2) = (left_or_empty(a, j, &res), right_or_empty(b, j, &res));
+            convolution_pairwise::<RT>(&res, 2, &left, &left2, &right, &right2, cnv_offset, step);
         }
+    }
+
+    fn cnv_pairwise_apply_dft_pairs(
+        module: &Module<Self>,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &CnvPVecLBackendRef<'_, Self, R>,
+        b: &CnvPVecRBackendRef<'_, Self, R>,
+        col: usize,
+        _scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        let pairs = cols * cols.saturating_sub(1) / 2;
+        check_cnv_columns((pairs, res_col, res.cols()), cols, (col, 1, a.cols()), (col, 1, b.cols()));
+        if pairs == 0 {
+            return;
+        }
+        check_degree::<Self>(module.n(), res.n());
+        check_cnv_dft_term::<Self, R>(res.n(), a, col, b, col, 1);
+        let Some(res) = dft_column_range(res, res_col, pairs) else {
+            return;
+        };
+        convolution_pairwise::<RT>(
+            &res,
+            cols,
+            &left_or_empty(a, col, &res),
+            &left_or_empty(a, col + 1, &res),
+            &right_or_empty(b, col, &res),
+            &right_or_empty(b, col + 1, &res),
+            cnv_offset,
+            handle(module).convolution_capacity_step(),
+        );
     }
 
     fn cnv_by_const_apply_tmp_bytes(
@@ -505,7 +565,22 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn cnv_by_const_apply(
+        module: &Module<Self>,
+        cnv_offset: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_col: usize,
+        b: &VecZnxBackendRef<'_, Self, R>,
+        b_col: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        Self::cnv_by_const_apply_columns(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
+    }
+
+    fn cnv_by_const_apply_columns(
         _module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
@@ -515,7 +590,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         b_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        by_const::<RT, R>(cnv_offset, res, res_col, a, a_col, b, b_col, false);
+        by_const::<RT, R>(cols, cnv_offset, res, res_col, a, a_col, b, b_col, false);
     }
 
     fn cnv_by_const_apply_add_tmp_bytes(
@@ -529,7 +604,22 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn cnv_by_const_apply_add(
+        module: &Module<Self>,
+        cnv_offset: usize,
+        res: &mut VecZnxBigBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_col: usize,
+        b: &VecZnxBackendRef<'_, Self, R>,
+        b_col: usize,
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        Self::cnv_by_const_apply_columns_add(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
+    }
+
+    fn cnv_by_const_apply_columns_add(
         _module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
@@ -539,12 +629,13 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
         b_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        by_const::<RT, R>(cnv_offset, res, res_col, a, a_col, b, b_col, true);
+        by_const::<RT, R>(cols, cnv_offset, res, res_col, a, a_col, b, b_col, true);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn by_const<RT: GpuRuntime, R: Ring>(
+    cols: usize,
     cnv_offset: usize,
     res: &mut VecZnxBigBackendMut<'_, NTT4x30Gpu<RT>, R>,
     res_col: usize,
@@ -554,18 +645,24 @@ fn by_const<RT: GpuRuntime, R: Ring>(
     b_col: usize,
     accumulate: bool,
 ) {
+    check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+    if cols == 0 {
+        return;
+    }
     assert_dense(res, "cnv_by_const_apply");
     assert_dense(a, "cnv_by_const_apply");
     assert_dense(b, "cnv_by_const_apply");
     assert!(a.n() == res.n(), "cnv_by_const_apply: a.n() != res.n()");
     assert!(b.n() == 1, "cnv_by_const_apply: b is not a constant");
     // Every operand is looked up, and checked, before an empty one returns.
-    let a_column = column_ref(a, a_col);
+    let a_columns = column_range(a, a_col, cols);
     let b_column = column_ref(b, b_col);
-    let Some(res) = big_column_mut(res, res_col) else { return };
-    let (Some(a), Some(b)) = (a_column, b_column) else {
+    let Some(res) = big_column_range(res, res_col, cols) else {
+        return;
+    };
+    let (Some(a), Some(b)) = (a_columns, b_column) else {
         if !accumulate {
-            lincomb::<RT>(&res, res.size, Term::zero(&res), Term::zero(&res));
+            lincomb::<RT>(&res, res.first.size, Term::zero(&res), Term::zero(&res));
         }
         return;
     };

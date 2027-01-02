@@ -199,17 +199,17 @@ where
         "gbfv_add: first operand and destination degrees differ or exceed the module degree",
         |dst| add(dst, &ct, &ct),
     );
-    CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add: scratch below its query", |dst| {
-        with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst) - 1, |scratch| {
-            module.gbfv_add(dst, &ct, &ct, scratch)
-        })
-    });
-    let mut acc: GBFVCiphertextOwned<BE> = encrypted(&binomial_modulus(), &mut sources);
-    CiphertextState::assert_refused::<BE>(&mut acc, true, "gbfv_add_assign: scratch below its query", |dst| {
-        with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&*dst) - 1, |scratch| {
-            module.gbfv_add_assign(dst, &ct, scratch)
-        })
-    });
+    // No scratch is too short for a backend whose additions take none.
+    let bytes = module.gbfv_add_tmp_bytes(&dst);
+    if bytes > 0 {
+        CiphertextState::assert_refused::<BE>(&mut dst, false, "gbfv_add: scratch below its query", |dst| {
+            with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_add(dst, &ct, &ct, scratch))
+        });
+        let mut acc: GBFVCiphertextOwned<BE> = encrypted(&binomial_modulus(), &mut sources);
+        CiphertextState::assert_refused::<BE>(&mut acc, true, "gbfv_add_assign: scratch below its query", |dst| {
+            with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_add_assign(dst, &ct, scratch))
+        });
+    }
     let t: GBFVPlaintextModulusId = ct.ptxt_mod_id().unwrap();
     HostCiphertext::assert_matches_below_floor(module, 5 * CT_BASE2K, 5 * CT_BASE2K, t, "gbfv_add", |dst, a| {
         module.add_into(dst, a, a)
@@ -453,9 +453,11 @@ where
     let mut twice: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     module.add_into(&mut twice, &ct, &ct).unwrap();
     let narrow_bytes: usize = module.gbfv_add_tmp_bytes(&narrow);
-    CiphertextState::assert_refused::<BE>(&mut narrow_dst, false, "gbfv_add_pt: scratch below its query", |dst| {
-        into(dst, &twice, &pt_scaled_narrow, narrow_bytes - 1)
-    });
+    if narrow_bytes > 0 {
+        CiphertextState::assert_refused::<BE>(&mut narrow_dst, false, "gbfv_add_pt: scratch below its query", |dst| {
+            into(dst, &twice, &pt_scaled_narrow, narrow_bytes - 1)
+        });
+    }
     let mut acc: GBFVCiphertextOwned<BE> = encrypted(&prepared, &mut sources);
     let pt_scaled_seven: GBFVPlaintextScaled<BE> = module.scale_plaintext(&pt, &prepared_seven);
     CiphertextState::assert_refused::<BE>(
@@ -470,11 +472,12 @@ where
         "gbfv_add_pt_assign: plaintext scaled for another ciphertext layout than the destination's",
         |dst| with_scratch::<BE, _>(0, |scratch| module.gbfv_add_pt_assign(dst, &pt_scaled_narrow, scratch)),
     );
-    CiphertextState::assert_refused::<BE>(&mut acc, true, "gbfv_add_pt_assign: scratch below its query", |dst| {
-        with_scratch::<BE, _>(module.gbfv_add_tmp_bytes(&layout) - 1, |scratch| {
-            module.gbfv_add_pt_assign(dst, &pt_scaled, scratch)
-        })
-    });
+    let bytes = module.gbfv_add_tmp_bytes(&layout);
+    if bytes > 0 {
+        CiphertextState::assert_refused::<BE>(&mut acc, true, "gbfv_add_pt_assign: scratch below its query", |dst| {
+            with_scratch::<BE, _>(bytes - 1, |scratch| module.gbfv_add_pt_assign(dst, &pt_scaled, scratch))
+        });
+    }
     // Digits without a plaintext modulus, which a refusal keeps.
     let mut unrecorded: GBFVCiphertextOwned<BE> = module.gbfv_ciphertext_alloc_from_infos(&layout);
     HostCiphertext::upload_digits::<BE>(&mut unrecorded, &HostCiphertext::digits::<BE>(&ct));

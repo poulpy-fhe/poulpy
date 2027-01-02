@@ -36,6 +36,21 @@ pub trait VecZnxNormalizeTmpBytes {
 pub trait VecZnxZero<B: Backend, Rg: Ring = Standard> {
     /// Writes zero into every limb of `res[res_col]`.
     fn vec_znx_zero(&self, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize);
+
+    /// Zeroes every limb of `cols` consecutive columns of `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_zero_columns(cols, res, res_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_zero(res, res_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_zero at every c; res_col + c < res.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_zero on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_zero_columns(&self, cols: usize, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize);
 }
 
 /// Normalization of a column at a destination radix and precision, with a power-of-two offset.
@@ -55,6 +70,35 @@ pub trait VecZnxNormalize<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[a_col]`, scaled by `2^res_offset` and normalized at `res_base2k` and `res_k`, into `res[res_col]`.
     fn vec_znx_normalize(
         &self,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_base2k: usize,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    );
+
+    /// Normalizes `cols` consecutive columns of `a` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_normalize_columns(cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_normalize(res, res_base2k, res_k, res_offset, res_col + c, a, a_base2k, a_col + c, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_normalize at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// requires   scratch >= vec_znx_normalize_tmp_bytes()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_normalize on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_normalize_columns(
+        &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -121,6 +165,33 @@ pub trait VecZnxGadgetDecompose<B: Backend, Rg: Ring = Standard> {
         k_digit: usize,
         scratch: &mut ScratchArena<'_, B>,
     );
+
+    /// Decomposes `cols` consecutive columns of `a` into the gadget digits of `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_gadget_decompose_columns(cols, res, res_col, a, a_col, base2k, k_digit, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_gadget_decompose(res, res_col + c, a, a_col + c, base2k, k_digit, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_gadget_decompose at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// requires   scratch >= vec_znx_gadget_decompose_tmp_bytes()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_gadget_decompose on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_gadget_decompose_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+        base2k: usize,
+        k_digit: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    );
 }
 
 /// In-place normalization of a column at a radix and precision, with a power-of-two offset.
@@ -141,6 +212,32 @@ pub trait VecZnxNormalizeAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `a[a_col]` with its value scaled by `2^a_offset` and normalized at `base2k` and `k`.
     fn vec_znx_normalize_assign(
         &self,
+        base2k: usize,
+        k: usize,
+        a_offset: i64,
+        a: &mut VecZnxBackendMut<'_, B, Rg>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    );
+
+    /// Normalizes `cols` consecutive columns of `a` in place.
+    ///
+    /// ```text
+    /// op         vec_znx_normalize_columns_assign(cols, base2k, k, a_offset, a, a_col, scratch)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_normalize_assign(base2k, k, a_offset, a, a_col + c, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_normalize_assign at every c; a_col + c < a.cols()
+    /// requires   scratch >= vec_znx_normalize_tmp_bytes()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_normalize_assign on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_normalize_columns_assign(
+        &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         a_offset: i64,
@@ -191,6 +288,28 @@ pub trait VecZnxAddAssign<B: Backend, Rg: Ring = Standard> {
     /// Adds `a[a_col]` into `res[res_col]`.
     fn vec_znx_add_assign(
         &self,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Adds `cols` consecutive columns of `a` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_add_columns_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_add_assign(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_add_assign at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_add_assign on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_add_columns_assign(
+        &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -448,6 +567,33 @@ pub trait VecZnxRsh<B: Backend, Rg: Ring = Standard> {
         a_col: usize,
         scratch: &mut ScratchArena<'_, B>,
     );
+
+    /// Shifts `cols` consecutive columns of `a` right by `k` bits into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_rsh_columns(cols, base2k, k, res, res_col, a, a_col, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_rsh(base2k, k, res, res_col + c, a, a_col + c, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_rsh at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// requires   scratch >= vec_znx_rsh_tmp_bytes(res.size())
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_rsh on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_rsh_columns(
+        &self,
+        cols: usize,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    );
 }
 
 /// Accumulation of a right-shifted column into a destination.
@@ -670,6 +816,29 @@ pub trait VecZnxAutomorphism<B: Backend, Rg: Ring = Standard> {
         a: &VecZnxBackendRef<'_, B, Rg>,
         a_col: usize,
     );
+
+    /// Writes the automorphism `X -> X^p` of `cols` consecutive columns of `a` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_automorphism_columns(cols, k, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_automorphism(k, res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_automorphism at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_automorphism on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_automorphism_columns(
+        &self,
+        cols: usize,
+        k: i64,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
 }
 
 /// Scratch requirement of the in-place automorphism.
@@ -705,6 +874,29 @@ pub trait VecZnxAutomorphismAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `res[res_col]` with its image under `X -> X^k`.
     fn vec_znx_automorphism_assign(
         &self,
+        k: i64,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    );
+
+    /// Applies the automorphism `X -> X^p` to `cols` consecutive columns in place.
+    ///
+    /// ```text
+    /// op         vec_znx_automorphism_columns_assign(cols, k, res, res_col, scratch)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_automorphism_assign(k, res, res_col + c, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_automorphism_assign at every c; res_col + c < res.cols()
+    /// requires   scratch >= vec_znx_automorphism_assign_tmp_bytes()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_automorphism_assign on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_automorphism_columns_assign(
+        &self,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
@@ -797,6 +989,28 @@ pub trait VecZnxSwitchRing<B: Backend, Rg: Ring = Standard> {
         a: &VecZnxBackendRef<'_, B, Rg>,
         a_col: usize,
     );
+
+    /// Switches `cols` consecutive columns of `a` to the degree of `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_switch_ring_columns(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_switch_ring(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_switch_ring at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_switch_ring on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_switch_ring_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
 }
 
 /// Embedding of a conjugate-invariant column into the standard ring of twice its degree.
@@ -814,6 +1028,28 @@ pub trait VecZnxCIEmbed<B: Backend> {
     /// Writes the embedded `a[a_col]` into `res[res_col]`.
     fn vec_znx_ci_embed(
         &self,
+        res: &mut VecZnxBackendMut<'_, B>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, ConjugateInvariant>,
+        a_col: usize,
+    );
+
+    /// Embeds `cols` consecutive conjugate-invariant columns of `a` in the standard ring of twice their degree.
+    ///
+    /// ```text
+    /// op         vec_znx_ci_embed_columns(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_ci_embed(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_ci_embed at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_ci_embed on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_ci_embed_columns
+    /// ```
+    fn vec_znx_ci_embed_columns(
+        &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, ConjugateInvariant>,
@@ -857,6 +1093,43 @@ pub trait VecZnxCITrace<B: Backend> {
 pub trait VecZnxCopy<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[a_col]` into `res[res_col]`.
     fn vec_znx_copy(&self, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize, a: &VecZnxBackendRef<'_, B, Rg>, a_col: usize);
+
+    /// Copies `cols` consecutive columns of `a` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_copy_columns(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_copy(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_copy at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_copy on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_copy_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Copies consecutive columns of `a`, each into column 0 of a vector of its own.
+    ///
+    /// ```text
+    /// op         vec_znx_copy_columns_to(res, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_copy(res[c], 0, a, a_col + c) for c = 0, 1, ..., res.len() - 1
+    /// domain     as for vec_znx_copy at every c; res[c].cols() >= 1, a_col + c < a.cols()
+    /// ensures    an empty res changes nothing
+    /// fallback   default body: vec_znx_copy on each vector in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_copy_columns_to(&self, res: &mut [VecZnxBackendMut<'_, B, Rg>], a: &VecZnxBackendRef<'_, B, Rg>, a_col: usize);
 }
 
 /// Filling of a column with a uniform torus value drawn from a pseudorandom stream.
@@ -880,6 +1153,29 @@ pub trait VecZnxFillUniformSource<B: Backend, Rg: Ring = Standard> {
         res_col: usize,
         source: &mut Source,
     );
+
+    /// Writes independent uniform torus values of precision `k` into `cols` consecutive columns of `res`, drawing from `source`.
+    ///
+    /// ```text
+    /// op         vec_znx_fill_uniform_source_columns(cols, base2k, k, res, res_col, source)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_fill_uniform_source(base2k, k, res, res_col + c, source) for c = 0, 1, ..., cols - 1, in that order
+    /// domain     as for vec_znx_fill_uniform_source at every c; res_col + c < res.cols()
+    /// ensures    source advances by the 32 bytes of cols seeds, column res_col first; cols = 0 changes nothing
+    /// fallback   default body: vec_znx_fill_uniform_source on each column in increasing order
+    /// override   allowed, drawing the same values
+    /// test       test_sampling_columns
+    /// ```
+    fn vec_znx_fill_uniform_source_columns(
+        &self,
+        cols: usize,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        source: &mut Source,
+    );
 }
 
 /// Filling of every column with independent uniform torus values drawn from a pseudorandom stream.
@@ -891,7 +1187,7 @@ pub trait VecZnxFillUniformSource<B: Backend, Rg: Ring = Standard> {
 /// definition vec_znx_fill_uniform_source(base2k, k, res, c, source) for c = 0, 1, ..., res.cols() - 1, in that order
 /// domain     res: a VecZnx or a window of one; base2k in 1..=62; 0 < k <= res.size() * base2k; source: the caller's pseudorandom stream
 /// ensures    every column of res is uniform over the torus at precision k and canonical at radix base2k; source advances by the 32 bytes of res.cols() seeds, column 0 first
-/// fallback   default body: vec_znx_fill_uniform_source on each column in increasing order
+/// fallback   default body: vec_znx_fill_uniform_source_columns on every column
 /// override   allowed, drawing the same values
 /// test       test_vec_znx_fill_uniform_source_all_derived
 /// ```

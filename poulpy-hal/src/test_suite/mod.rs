@@ -15,6 +15,7 @@ use crate::layouts::{
 };
 use crate::oep::HalVecZnxImpl;
 
+pub mod columns;
 pub mod convolution;
 pub mod derived;
 pub mod embed;

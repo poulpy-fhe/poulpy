@@ -2,7 +2,8 @@
 
 use crate::{CKKSResult as Result, ckks_ensure_operand};
 use poulpy_core::{
-    gglwe_gadget_dft_apply, gglwe_gadget_dft_apply_tmp_bytes, gglwe_gadget_input_size, gglwe_product_accumulation_output_size,
+    gglwe_gadget_dft_apply_ordered, gglwe_gadget_dft_apply_tmp_bytes, gglwe_gadget_input_size,
+    gglwe_product_accumulation_output_size,
     layouts::{
         Base2K, GGLWEInfos, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, TorusPrecision, digits_aligned,
         prepared::GGLWEPreparedToBackendRef,
@@ -39,7 +40,7 @@ where
     let output_size = gglwe_product_accumulation_output_size(ct, ct, key, term_count, 0);
     let (base2k, k_digit, dnum) = (key.base2k(), key.k_digit(), key.dnum());
     let operand_size = gglwe_gadget_input_size(base2k, k_digit, dnum, ct.k(), a_size);
-    let layout = gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, base2k, k_digit, dnum, ct.k(), a_size);
+    let layout = gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, 2, base2k, k_digit, dnum, ct.k(), a_size);
     let mux = BE::gglwe_product_fused_tmp_bytes(module, output_size, output_size, operand_size, key);
     let n = ct.n().as_usize();
     let finalize = module.vec_znx_big_bytes_of(n, 2, output_size)
@@ -137,29 +138,26 @@ where
         let a_ref = GLWEToBackendRef::<BE>::to_backend_ref(ct);
         let mut a_dft_mut = a_dft.to_backend_mut();
         // The rank-2 input is (0, a_mask, a_body): the mask column then the body.
-        for (res_col, a_col) in [(0, 1), (1, 0)] {
-            gglwe_gadget_dft_apply(
-                module,
-                &mut a_dft_mut,
-                res_col,
-                a_ref.data(),
-                a_col,
-                key_base2k,
-                k_digit,
-                dnum,
-                ct.k(),
-                &mut scratch_1.borrow(),
-            );
-        }
+        gglwe_gadget_dft_apply_ordered(
+            module,
+            &[1, 0],
+            &mut a_dft_mut,
+            0,
+            a_ref.data(),
+            0,
+            key_base2k,
+            k_digit,
+            dnum,
+            ct.k(),
+            &mut scratch_1.borrow(),
+        );
     }
     let a_dft_ref = a_dft.to_backend_ref();
 
     let (mut sum_dft, mut scratch_2) = scratch_1.take_vec_znx_dft_scratch(n, 2, output_size);
     {
         let mut sum_dft_mut = sum_dft.to_backend_mut();
-        for col in 0..2 {
-            module.vec_znx_dft_zero(&mut sum_dft_mut, col);
-        }
+        module.vec_znx_dft_zero_columns(2, &mut sum_dft_mut, 0);
         for (key, twist) in keys.iter().zip(twists) {
             BE::gglwe_product_fused(
                 module,
@@ -180,29 +178,26 @@ where
     {
         let mut res_big_mut = res_big.to_backend_mut();
         let sum_dft_ref = sum_dft.to_backend_ref();
-        for col in 0..2 {
-            module.vec_znx_idft_apply(&mut res_big_mut, col, &sum_dft_ref, col, &mut scratch_3.borrow());
-        }
+        module.vec_znx_idft_apply_columns(2, &mut res_big_mut, 0, &sum_dft_ref, 0, &mut scratch_3.borrow());
     }
     let k = ct.k().as_usize();
     GLWEToBackendMut::<BE>::set_canonical(ct, true);
     {
         let res_big_ref = res_big.to_backend_ref();
         let mut ct_mut = GLWEToBackendMut::<BE>::to_backend_mut(ct);
-        for col in 0..2 {
-            module.vec_znx_big_normalize(
-                ct_mut.data_mut(),
-                base2k,
-                k,
-                0,
-                col,
-                &res_big_ref,
-                base2k,
-                col,
-                None,
-                &mut scratch_3.borrow(),
-            );
-        }
+        module.vec_znx_big_normalize_columns(
+            2,
+            ct_mut.data_mut(),
+            base2k,
+            k,
+            0,
+            0,
+            &res_big_ref,
+            base2k,
+            0,
+            &mut [],
+            &mut scratch_3.borrow(),
+        );
     }
     Ok(())
 }

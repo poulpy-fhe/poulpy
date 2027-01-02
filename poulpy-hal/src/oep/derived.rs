@@ -33,6 +33,10 @@
 
 #![allow(clippy::too_many_arguments)]
 
+mod columns;
+
+pub use columns::*;
+
 use crate::{
     api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft},
     layouts::{
@@ -501,7 +505,7 @@ pub fn vec_znx_mul_xp_minus_one_assign_derived<BE>(
     BE::vec_znx_copy(module, res, res_col, &tmp.to_backend_ref(), 0);
 }
 
-/// Every column of `res`, in increasing order, filled by `vec_znx_fill_uniform_source`
+/// Every column of `res`, in increasing order, filled by `vec_znx_fill_uniform_source_columns`
 /// on `source`: the draws of the per-column api op, column
 /// by column.
 #[doc(hidden)]
@@ -516,9 +520,7 @@ pub fn vec_znx_fill_uniform_source_all_derived<BE, R, Rg: Ring>(
     R: VecZnxToBackendMut<BE, Rg>,
 {
     let mut res = res.to_backend_mut();
-    for col in 0..res.cols() {
-        BE::vec_znx_fill_uniform_source(module, base2k, k, &mut res, col, source);
-    }
+    BE::vec_znx_fill_uniform_source_columns(module, res.cols(), base2k, k, &mut res, 0, source);
 }
 
 /// `res[res_col][res_limb] += a[a_col]`: an `add_assign` on the one-limb

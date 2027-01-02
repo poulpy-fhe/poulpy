@@ -77,9 +77,14 @@ where
 {
     assert_eq!((res.size(), res.rank()), (a.size(), a.rank()));
     let a_ref = a.to_backend_ref();
-    for col in 0..a.rank().as_usize() + 1 {
-        module.vec_znx_automorphism(p, res.to_backend_mut().data_mut(), col, a_ref.data(), col);
-    }
+    module.vec_znx_automorphism_columns(
+        a.rank().as_usize() + 1,
+        p,
+        res.to_backend_mut().data_mut(),
+        0,
+        a_ref.data(),
+        0,
+    );
     res.set_canonical(a_ref.is_canonical());
 }
 
@@ -517,22 +522,20 @@ where
         dst.set_canonical(true);
         let mut dst_ref = dst.to_backend_mut();
         let lowered_ref = lowered.to_backend_ref();
-        for col in 0..2 {
-            let addend = (col == 0).then_some((&lowered_ref, 0));
-            module.vec_znx_idft_normalize(
-                dst_ref.data_mut(),
-                base2k,
-                k_large,
-                0,
-                col,
-                &mut acc.to_backend_mut(),
-                col,
-                base2k,
-                addend,
-                None,
-                &mut scratch.borrow(),
-            );
-        }
+        module.vec_znx_idft_normalize_columns(
+            2,
+            dst_ref.data_mut(),
+            base2k,
+            k_large,
+            0,
+            0,
+            &mut acc.to_backend_mut(),
+            0,
+            base2k,
+            Some((&lowered_ref, 0..1)),
+            &mut [],
+            &mut scratch.borrow(),
+        );
     }
 
     dst.set_meta(meta);

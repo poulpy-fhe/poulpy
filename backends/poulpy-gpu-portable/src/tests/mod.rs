@@ -494,6 +494,24 @@ backend_test_suite! {
 }
 
 backend_test_suite! {
+    mod columns,
+    backend = super::Gpu,
+    params = TestParams { size: 1 << 13, base2k: 50, n: 8 },
+    tests = {
+        test_vec_znx_columns => poulpy_hal::test_suite::columns::test_vec_znx_columns,
+        test_scalar_znx_columns => poulpy_hal::test_suite::columns::test_scalar_znx_columns,
+        test_vec_znx_big_columns => poulpy_hal::test_suite::columns::test_vec_znx_big_columns,
+        test_vec_znx_dft_columns => poulpy_hal::test_suite::columns::test_vec_znx_dft_columns,
+        test_sampling_columns => poulpy_hal::test_suite::columns::test_sampling_columns,
+        test_svp_columns => poulpy_hal::test_suite::columns::test_svp_columns,
+        test_convolution_columns => poulpy_hal::test_suite::columns::test_convolution_columns,
+    },
+    ring_free_tests = {
+        test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+    }
+}
+
+backend_test_suite! {
     mod window,
     backend = super::Gpu,
     params = TestParams { size: 1 << 8, base2k: 50, n: 8 },
@@ -618,6 +636,22 @@ backend_test_suite! {
         test_cnv_apply_dft_sum_derived => poulpy_hal::test_suite::derived::test_cnv_apply_dft_sum_derived,
         test_cnv_pairwise_apply_dft_derived => poulpy_hal::test_suite::derived::test_cnv_pairwise_apply_dft_derived,
         test_cnv_by_const_apply_add_derived => poulpy_hal::test_suite::derived::test_cnv_by_const_apply_add_derived,
+    }
+}
+
+backend_test_suite! {
+    mod ci_columns,
+    backend = super::Gpu,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
+    params = TestParams { size: 1 << 13, base2k: 50, n: 8 },
+    tests = {
+        test_vec_znx_columns => poulpy_hal::test_suite::columns::test_vec_znx_columns,
+        test_scalar_znx_columns => poulpy_hal::test_suite::columns::test_scalar_znx_columns,
+        test_vec_znx_big_columns => poulpy_hal::test_suite::columns::test_vec_znx_big_columns,
+        test_vec_znx_dft_columns => poulpy_hal::test_suite::columns::test_vec_znx_dft_columns,
+        test_sampling_columns => poulpy_hal::test_suite::columns::test_sampling_columns,
+        test_svp_columns => poulpy_hal::test_suite::columns::test_svp_columns,
+        test_convolution_columns => poulpy_hal::test_suite::columns::test_convolution_columns,
     }
 }
 

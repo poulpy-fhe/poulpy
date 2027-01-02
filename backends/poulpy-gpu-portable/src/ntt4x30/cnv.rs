@@ -19,7 +19,7 @@
 //! - one product of a column of `a` by a column of `b`, overwriting or
 //!   accumulating;
 //! - the pairwise product `(a_i + a_j) * (b_i + b_j)`, the sums being formed
-//!   in registers;
+//!   in registers, of one pair of columns or of every pair of a range;
 //! - the three products of a rank-1 tensor in one walk: `d0 = a_0 b_0` and
 //!   `d2 = a_1 b_1` into two columns, and
 //!   `(a_0 + a_1)(b_0 + b_1) - d0 - d2` into a third.
@@ -51,6 +51,20 @@ fn galois_slot(slot: u32, log_b: u32, mul: u32, shift: u32) -> u32 {
     (exponent >> shift).reverse_bits() >> up
 }
 
+/// The pair `(i, j)`, `i < j`, of rank `c` among the pairs of `cols` columns in row order.
+#[cube]
+pub(super) fn pair_of(c: u32, cols: u32) -> (u32, u32) {
+    let mut i = 0u32;
+    let mut row = cols - 1u32;
+    let mut left = c;
+    while left >= row {
+        left -= row;
+        row -= 1u32;
+        i += 1u32;
+    }
+    (i, i + 1u32 + left)
+}
+
 /// `res = a * b`.
 const SINGLE: u32 = 0;
 /// `res = (a + a2) * (b + b2)`.
@@ -64,6 +78,7 @@ fn convolution_kernel<W: Word>(
     b: &[u32],
     log_n: u32,
     limbs: u32,
+    cols: u32,
     res_base: u32,
     res_stride: u32,
     a_base: u32,
@@ -84,6 +99,9 @@ fn convolution_kernel<W: Word>(
     // The automorphism `b` is read through.
     b_mul: u32,
     b_shift: u32,
+    // Columns of `b` between those of two columns of the product. In the pairwise form, the columns whose pairs
+    // the product goes through, `a2` and `b2` being the ones after `a` and `b`.
+    b_step: u32,
     offset: u32,
     #[comptime] c: Consts,
     #[comptime] form: u32,
@@ -92,12 +110,27 @@ fn convolution_kernel<W: Word>(
     #[comptime] a_cap: usize,
     #[comptime] b_cap: usize,
 ) {
-    let word = ABSOLUTE_POS as u32;
-    if word < (4u32 << log_n) {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < ((4u32 * cols) << log_n) {
+        // The columns of a limb follow each other: `at` counts from the first.
+        let at = pos;
+        let col = pos >> (log_n + 2u32);
+        let word = pos - (col << (log_n + 2u32));
         let plane = word >> log_n;
         let slot = word - (plane << log_n);
         let log_b = log_n - b_gap;
-        let b_word = (plane << log_b) + galois_slot(slot >> b_gap, log_b, b_mul, b_shift);
+        let mut a_word = at;
+        let mut a2_word = at;
+        let mut b_word = ((4u32 * col * b_step + plane) << log_b) + galois_slot(slot >> b_gap, log_b, b_mul, b_shift);
+        let mut b2_word = b_word;
+        if comptime!(form == PAIRWISE) {
+            let (i, j) = pair_of(col, b_step);
+            a_word = word + (i << (log_n + 2u32));
+            a2_word = word + ((j - 1u32) << (log_n + 2u32));
+            let b_at = (plane << log_b) + (slot >> b_gap);
+            b_word = b_at + (i << (log_b + 2u32));
+            b2_word = b_at + ((j - 1u32) << (log_b + 2u32));
+        }
         let q = sel4(plane, c.q);
         let r = sel4(plane, c.r);
         let mu = sel4(plane, c.mu60);
@@ -107,19 +140,19 @@ fn convolution_kernel<W: Word>(
         let mut x = Array::<u32>::new(a_cap);
         let mut y = Array::<u32>::new(b_cap);
         for t in 0..a_len {
-            let index = (a_first + t) * a_stride + word;
-            let mut value = a[(a_base + index) as usize];
+            let limb = (a_first + t) * a_stride;
+            let mut value = a[(a_base + limb + a_word) as usize];
             if comptime!(form == PAIRWISE) {
-                let sum = value + a[(a2_base + index) as usize];
+                let sum = value + a[(a2_base + limb + a2_word) as usize];
                 value = min(sum, sum - q);
             }
             x[t as usize] = value;
         }
         for t in 0..b_len {
-            let index = (b_first + t) * b_stride + b_word;
-            let mut value = b[(b_base + index) as usize];
+            let limb = (b_first + t) * b_stride;
+            let mut value = b[(b_base + limb + b_word) as usize];
             if comptime!(form == PAIRWISE) {
-                let sum = value + b[(b2_base + index) as usize];
+                let sum = value + b[(b2_base + limb + b2_word) as usize];
                 value = min(sum, sum - q);
             }
             y[t as usize] = value;
@@ -142,7 +175,7 @@ fn convolution_kernel<W: Word>(
                 }
             }
             let mut value = reduce60::<W>(fold::<W>(acc, r), q, mu);
-            let index = res_base + j * res_stride + word;
+            let index = res_base + j * res_stride + at;
             if accumulate {
                 let sum = value + res[index as usize];
                 value = min(sum, sum - q);
@@ -553,6 +586,7 @@ fn convolution_sum_kernel(
     b3: &[u32],
     log_n: u32,
     limbs: u32,
+    cols: u32,
     res_base: u32,
     res_stride: u32,
     a0_base: u32,
@@ -591,8 +625,11 @@ fn convolution_sum_kernel(
     #[comptime] a_cap: usize,
     #[comptime] b_cap: usize,
 ) {
-    let word = ABSOLUTE_POS as u32;
-    if word < (4u32 << log_n) {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < ((4u32 * cols) << log_n) {
+        // The columns of a limb follow each other, each times the same right operands: `at` counts from the first.
+        let at = pos;
+        let word = pos & ((4u32 << log_n) - 1u32);
         let plane = word >> log_n;
         let slot = word - (plane << log_n);
         let log_b = log_n - b_gap;
@@ -610,30 +647,30 @@ fn convolution_sum_kernel(
         let mut y = Array::<u32>::new(comptime!(terms as usize * b_cap));
         for t in 0..a_len {
             let limb = a_first + t;
-            let at = t as usize;
-            x[at] = a0[(a0_base + limb * a0_stride + word) as usize];
+            let copy = t as usize;
+            x[copy] = a0[(a0_base + limb * a0_stride + at) as usize];
             if terms > 1 {
-                x[a_cap + at] = a1[(a1_base + limb * a1_stride + word) as usize];
+                x[a_cap + copy] = a1[(a1_base + limb * a1_stride + at) as usize];
             }
             if terms > 2 {
-                x[comptime!(2 * a_cap) + at] = a2[(a2_base + limb * a2_stride + word) as usize];
+                x[comptime!(2 * a_cap) + copy] = a2[(a2_base + limb * a2_stride + at) as usize];
             }
             if terms > 3 {
-                x[comptime!(3 * a_cap) + at] = a3[(a3_base + limb * a3_stride + word) as usize];
+                x[comptime!(3 * a_cap) + copy] = a3[(a3_base + limb * a3_stride + at) as usize];
             }
         }
         for t in 0..b_len {
             let limb = b_first + t;
-            let at = t as usize;
-            y[at] = b0[(b0_base + limb * b0_stride + b0_word) as usize];
+            let copy = t as usize;
+            y[copy] = b0[(b0_base + limb * b0_stride + b0_word) as usize];
             if terms > 1 {
-                y[b_cap + at] = b1[(b1_base + limb * b1_stride + b1_word) as usize];
+                y[b_cap + copy] = b1[(b1_base + limb * b1_stride + b1_word) as usize];
             }
             if terms > 2 {
-                y[comptime!(2 * b_cap) + at] = b2[(b2_base + limb * b2_stride + b2_word) as usize];
+                y[comptime!(2 * b_cap) + copy] = b2[(b2_base + limb * b2_stride + b2_word) as usize];
             }
             if terms > 3 {
-                y[comptime!(3 * b_cap) + at] = b3[(b3_base + limb * b3_stride + b3_word) as usize];
+                y[comptime!(3 * b_cap) + copy] = b3[(b3_base + limb * b3_stride + b3_word) as usize];
             }
         }
 
@@ -658,7 +695,7 @@ fn convolution_sum_kernel(
                 }
             }
             let mut value = barrett60(fold64(acc, r), q, mu);
-            let index = res_base + j * res_stride + word;
+            let index = res_base + j * res_stride + at;
             if accumulate {
                 let sum = value + res[index as usize];
                 value = min(sum, sum - q);
@@ -686,6 +723,7 @@ fn convolution_scale_kernel<W: Word>(
     b3: &[u32],
     log_n: u32,
     limbs: u32,
+    cols: u32,
     res_base: u32,
     res_stride: u32,
     a0_base: u32,
@@ -715,9 +753,16 @@ fn convolution_scale_kernel<W: Word>(
 ) {
     let log_block = log_n + 2u32;
     let pos = ABSOLUTE_POS as u32;
-    if pos < (limbs << log_block) {
-        let j = pos >> log_block;
-        let word = pos - (j << log_block);
+    if pos < ((limbs * cols) << log_block) {
+        let block = pos >> log_block;
+        let word = pos - (block << log_block);
+        // The columns of a limb follow each other, each times the same right operands.
+        let mut j = block;
+        let mut at = word;
+        if cols != 1u32 {
+            j = block / cols;
+            at = word + ((block - j * cols) << log_block);
+        }
         let plane = word >> log_n;
         let slot = word - (plane << log_n);
         let log_b = log_n - b_gap;
@@ -727,35 +772,23 @@ fn convolution_scale_kernel<W: Word>(
         let r = sel4(plane, c.r);
         let mu = sel4(plane, c.mu60);
         let u = j + offset;
-        let index = res_base + j * res_stride + word;
+        let index = res_base + j * res_stride + at;
         let mut value = 0u32;
         if u < a_size {
             // Up to four products of canonical residues: below `2^62`.
             let b0_word = b_plane + galois_slot(b_slot, log_b, b0_mul, b_shift);
-            let mut acc = W::product(
-                a0[(a0_base + u * a0_stride + word) as usize],
-                b0[(b0_base + b0_word) as usize],
-            );
+            let mut acc = W::product(a0[(a0_base + u * a0_stride + at) as usize], b0[(b0_base + b0_word) as usize]);
             if terms > 1 {
                 let b1_word = b_plane + galois_slot(b_slot, log_b, b1_mul, b_shift);
-                acc += W::product(
-                    a1[(a1_base + u * a1_stride + word) as usize],
-                    b1[(b1_base + b1_word) as usize],
-                );
+                acc += W::product(a1[(a1_base + u * a1_stride + at) as usize], b1[(b1_base + b1_word) as usize]);
             }
             if terms > 2 {
                 let b2_word = b_plane + galois_slot(b_slot, log_b, b2_mul, b_shift);
-                acc += W::product(
-                    a2[(a2_base + u * a2_stride + word) as usize],
-                    b2[(b2_base + b2_word) as usize],
-                );
+                acc += W::product(a2[(a2_base + u * a2_stride + at) as usize], b2[(b2_base + b2_word) as usize]);
             }
             if terms > 3 {
                 let b3_word = b_plane + galois_slot(b_slot, log_b, b3_mul, b_shift);
-                acc += W::product(
-                    a3[(a3_base + u * a3_stride + word) as usize],
-                    b3[(b3_base + b3_word) as usize],
-                );
+                acc += W::product(a3[(a3_base + u * a3_stride + at) as usize], b3[(b3_base + b3_word) as usize]);
             }
             value = reduce60::<W>(fold::<W>(acc, r), q, mu);
         }
@@ -768,6 +801,13 @@ fn convolution_scale_kernel<W: Word>(
 }
 
 fn launch_scale<RT: GpuRuntime>(res: &DftColumn, group: &Group, offset: usize, accumulate: bool) {
+    // Columns that follow each other from limb to limb in every operand are the limbs of one.
+    if res.cols > 1
+        && let Some(flat) = res.flat()
+        && let Some(terms) = group.flat()
+    {
+        return launch_scale::<RT>(&flat, &terms, offset * res.cols, accumulate);
+    }
     let (a, b, _) = group.term(0);
     let (n, limbs) = (res.n, res.size);
     assert!(
@@ -782,13 +822,14 @@ fn launch_scale<RT: GpuRuntime>(res: &DftColumn, group: &Group, offset: usize, a
         group.iter().all(|(_, _, plan)| plan.n == b.n),
         "the right operands are read through automorphisms of their degree"
     );
-    if limbs == 0 {
+    if limbs == 0 || res.cols == 0 {
         return;
     }
     let term = |index: usize| group.term(index);
-    let units = 4 * n * limbs;
+    let cols = res.cols;
+    let units = 4 * n * limbs * cols;
     let read = limbs.min(a.size.saturating_sub(offset));
-    let bytes = 4 * (group.len * 4 * (n * read + b.n) + units * (1 + accumulate as usize));
+    let bytes = 4 * (group.len * 4 * (n * read * cols + b.n) + units * (1 + accumulate as usize));
     launch_words!(
         RT, W, if accumulate { Label::CnvScaleAdd } else { Label::CnvScale }, bytes, convolution_scale_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
@@ -805,6 +846,7 @@ fn launch_scale<RT: GpuRuntime>(res: &DftColumn, group: &Group, offset: usize, a
         [
             n.ilog2(),
             limbs as u32,
+            cols as u32,
             res.base,
             res.stride,
             term(0).0.base,
@@ -1095,12 +1137,28 @@ impl Group {
         a_t.size == a.size && b_t.size == b.size && b_t.n == b.n && plan_t.shift == b_plan.shift
     }
 
+    /// The terms with the columns of their left operands as the limbs of one, when every left operand allows it.
+    fn flat(&self) -> Option<Self> {
+        let mut flat = Self {
+            len: self.len,
+            ..Self::default()
+        };
+        for (to, (a, b, plan)) in flat.terms.iter_mut().zip(self.iter()) {
+            *to = Some((a.flat()?, b.limbs(0, 1, b.size), *plan));
+        }
+        Some(flat)
+    }
+
     fn launch<RT: GpuRuntime>(&self, res: &DftColumn, offset: usize, accumulate: bool, step: usize) {
+        assert!(
+            self.iter().all(|(a, b, _)| a.cols == res.cols && b.cols == 1),
+            "a sum of products by one column of each right operand"
+        );
         let (a, b, b_plan) = self.term(0);
         if b.size == 1 {
             launch_scale::<RT>(res, self, offset, accumulate);
         } else if self.len == 1 {
-            convolution::<RT>(res, a, b, b_plan, offset, accumulate, step);
+            convolution::<RT>(res, a, b, 0, b_plan, offset, accumulate, step);
         } else {
             launch_sum::<RT>(res, self, offset, accumulate, step);
         }
@@ -1122,13 +1180,13 @@ fn launch_sum<RT: GpuRuntime>(res: &DftColumn, group: &Group, offset: usize, acc
         group.iter().all(|(_, _, plan)| plan.n == b.n),
         "the right operands are read through automorphisms of their degree"
     );
-    if limbs == 0 {
+    if limbs == 0 || res.cols == 0 {
         return;
     }
     let offset = offset.min(a.size + b.size);
     let ranges = Ranges::new(limbs, offset, a.size, b.size);
     let term = |index: usize| group.term(index);
-    let units = 4 * n;
+    let units = 4 * n * res.cols;
     let bytes = 4 * (group.len * (units * ranges.a_len + 4 * b.n * ranges.b_len) + units * limbs * (1 + accumulate as usize));
     launch!(
         RT, if accumulate { Label::CnvSumAdd } else { Label::CnvSum }, bytes, convolution_sum_kernel, (units, RT::GROUP, RT::GROUP);
@@ -1146,6 +1204,7 @@ fn launch_sum<RT: GpuRuntime>(res: &DftColumn, group: &Group, offset: usize, acc
         [
             n.ilog2(),
             limbs as u32,
+            res.cols as u32,
             res.base,
             res.stride,
             term(0).0.base,
@@ -1222,6 +1281,9 @@ struct Operands<'a> {
     a2: &'a DftColumn,
     b: &'a DftColumn,
     b2: &'a DftColumn,
+    /// Columns of the right operand between those of two columns of the product, or in the pairwise form the columns
+    /// whose pairs the product goes through.
+    b_step: usize,
     b_plan: Substitution,
 }
 
@@ -1253,17 +1315,28 @@ fn launch<RT: GpuRuntime>(
     step: usize,
 ) {
     operands.check(res.n);
-    let Operands { a, a2, b, b2, b_plan } = operands;
-    if limbs == 0 {
+    let Operands {
+        a,
+        a2,
+        b,
+        b2,
+        b_step,
+        b_plan,
+    } = operands;
+    assert!(
+        form == PAIRWISE || a.cols == res.cols,
+        "convolution between different column counts"
+    );
+    if limbs == 0 || res.cols == 0 {
         return;
     }
-    let n = res.n;
+    let (n, cols) = (res.n, res.cols);
     let offset = offset.min(a.size + b.size);
     let ranges = Ranges::new(limbs, offset, a.size, b.size);
     let (a_len, b_len) = (ranges.a_len, ranges.b_len);
     let columns = if form == SINGLE { 1 } else { 2 };
     let written = limbs * (1 + accumulate as usize);
-    let units = 4 * n;
+    let units = 4 * n * cols;
     let label = match (form, accumulate) {
         (PAIRWISE, _) => Label::CnvPairwise,
         (_, true) => Label::CnvSingleAdd,
@@ -1279,6 +1352,7 @@ fn launch<RT: GpuRuntime>(
         [
             n.ilog2(),
             limbs as u32,
+            cols as u32,
             res.base,
             res.stride,
             a.base,
@@ -1296,6 +1370,7 @@ fn launch<RT: GpuRuntime>(
             (n / b.n).ilog2(),
             b_plan.mul,
             b_plan.shift,
+            b_step as u32,
             offset as u32,
         ];
         [Consts::get(), form, accumulate, ranges.a_cap(step), ranges.b_cap(step)]
@@ -1303,12 +1378,15 @@ fn launch<RT: GpuRuntime>(
 }
 
 /// `res[j] = sum_{u + v = j + offset} a[u] * sigma(b[v])` for every limb of
-/// `res`, `sigma` being `b_plan`, added to `res` when `accumulate`. Limbs
-/// without a term are zero, or unchanged when accumulating.
+/// every column of `res`, `sigma` being `b_plan`, added to `res` when `accumulate`. Limbs
+/// without a term are zero, or unchanged when accumulating. `b` is the right operand of the first
+/// column, those of the next ones `b_step` columns apart.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn convolution<RT: GpuRuntime>(
     res: &DftColumn,
     a: &DftColumn,
     b: &DftColumn,
+    b_step: usize,
     b_plan: &Substitution,
     offset: usize,
     accumulate: bool,
@@ -1325,6 +1403,7 @@ pub(crate) fn convolution<RT: GpuRuntime>(
             a2: a,
             b,
             b2: b,
+            b_step,
             b_plan: *b_plan,
         },
         step,
@@ -1333,8 +1412,13 @@ pub(crate) fn convolution<RT: GpuRuntime>(
 
 /// `res[j] = sum_{u + v = j + offset} (a[u] + a2[u]) * (b[v] + b2[v])` for
 /// every limb of `res`. `a2` and `b2` are columns of the vectors of `a` and `b`.
+///
+/// For `cols` columns, `res` holds their pairs in row order: `a` and `b` are then the first ones, and `a2` and `b2`
+/// the ones after them.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn convolution_pairwise<RT: GpuRuntime>(
     res: &DftColumn,
+    cols: usize,
     a: &DftColumn,
     a2: &DftColumn,
     b: &DftColumn,
@@ -1342,6 +1426,7 @@ pub(crate) fn convolution_pairwise<RT: GpuRuntime>(
     offset: usize,
     step: usize,
 ) {
+    assert!(res.cols == cols * (cols - 1) / 2, "one product column per pair of columns");
     let b_plan = Substitution::new(b.n, 1, false);
     launch::<RT>(
         PAIRWISE,
@@ -1349,7 +1434,14 @@ pub(crate) fn convolution_pairwise<RT: GpuRuntime>(
         offset,
         res.size,
         res,
-        Operands { a, a2, b, b2, b_plan },
+        Operands {
+            a,
+            a2,
+            b,
+            b2,
+            b_step: cols,
+            b_plan,
+        },
         step,
     );
 }
@@ -1384,6 +1476,7 @@ pub(crate) fn convolution_tensor_sum<RT: GpuRuntime>(
             a2,
             b,
             b2,
+            b_step: 0,
             b_plan: Substitution::new(b.n, 1, false),
         }
         .check(diag0.n);
@@ -1500,6 +1593,7 @@ pub(crate) fn convolution_tensor<RT: GpuRuntime>(
         a2: a1,
         b: b0,
         b2: b1,
+        b_step: 0,
         b_plan: Substitution::new(b0.n, 1, false),
     };
     operands.check(diag0.n);

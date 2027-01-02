@@ -33,6 +33,11 @@
 - **Breaking, behaviour:** `vec_znx_add_noise` and `vec_znx_big_add_noise` use the same `noise_limbs` rule. `Noise::binomial_in_last_limb` places the whole centered binomial draw in the last live limb when its padded magnitude is bounded by `2^61`. Larger bounds use balanced digits. The random draws are unchanged. The limbs of fresh encryptions can change.
 - The carry suite uses `HalVecZnxBigImpl` to test the fallback query independently.
 - HAL sampling tests compare draws with a reference backend. Each backend checks its draws against the oracle's PRNG through `poulpy_cpu_oracle::oracle_prng_test_suite!`.
+- The HAL operations that ciphertext code repeats over columns have forms that take several consecutive columns in one call, named after the operation with `_columns`. They cover copies, zeroing, normalizations, right shifts, automorphisms, ring switches, gadget decompositions, transforms and their inverses, the additions and subtractions on small, big and transformed vectors, scalar products, convolutions and draws. `cnv_pairwise_apply_dft_pairs`, `svp_apply_dft_to_dft_pairs`, `vec_znx_dft_sub_pairs_assign` and `vec_znx_idft_normalize_pairs` go through every pair of columns of a tensor product.
+  - Each form is a method of the API trait of its operation, and of the matching backend trait with a default body that calls the operation on each column in increasing order. A backend has nothing to implement, and may override a form with a bit-exact kernel. A column out of range is refused before any write.
+  - `vec_znx_big_normalize_columns`, `vec_znx_idft_normalize_columns` and `vec_znx_idft_normalize_pairs` take one `RoundingWitness` per column, or none. `vec_znx_copy_columns_to` copies each column into a vector of its own. `vec_znx_dft_apply_columns_ordered` transforms the columns of its operand in the order it is given.
+  - `vec_znx_fill_uniform_source_columns`, `vec_znx_big_add_noise_columns` and `scalar_znx_fill_distribution_columns` take a `Source` and draw one seed per column from it, in increasing order, so their values are those of one call per column. `vec_znx_fill_uniform_source_all` goes through the first.
+  - `test_suite::columns` compares each form with one call per column. Register it beside the other HAL suites.
 
 ### CPU backends
 
@@ -222,6 +227,7 @@
 - **Breaking:** `FheUint::from_fhe_uint_prepared_tmp_bytes` requires `M: GLWEBytesOf<BE>`. `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` require `Module<BE>: VecZnxAddAssign<BE>`. Use `FheUintPrepared::decrypt_tmp_bytes` to size the arena for packing and decryption.
 - `FheUint::encrypt_sk`, `FheUint::decrypt`, `FheUint::from_fhe_uint_prepared` and `FheUintPrepared::decrypt` run on a backend without host-accessible storage. Encrypting a word uploads one plaintext, and decrypting it reads one back into wiped host staging. Prepared words retain their public packing unit.
 - **Breaking:** The preparation of a block-binary blind-rotation key uploads one polynomial and rotates it into the monomials, where it uploaded each monomial. Callers of `BlindRotationKeyPreparedFactoryReference` need `Module<BE>: VecZnxRotate<BE>`.
+- **Behaviour:** Blind rotation, circuit bootstrapping and the BDD operations run each step over every column before the next one, with unchanged results. The scratch queries of blind rotation and `glwe_cswap_assign` cover the temporaries of every column.
 
 ### `poulpy-gpu-portable`
 
@@ -268,10 +274,15 @@
 - Over the standard ring, a hoisted baby rotation is applied by the launch that normalizes its key switch.
 - The gadget operands of a batch of giant steps, and of the sources of `gglwe_products_from_dft`, share their launches when the digits are whole limbs.
 - The gadget product with its inverse transform and normalization, the prepared plaintext sums and the relinearization normalize every column of a ciphertext in one launch.
+- Every launch of a GLWE operation that reads no key takes every column of the ciphertext: additions, subtractions, negation, zeroing, copies, shifts, normalizations, rotations, products by `X^k - 1`, the maps between the two rings and the degree switch, whatever the ranks of the operands. A launch of `gglwe_copy` or `ggsw_copy` takes every output column of an entry. `glwe_automorphism` and `glwe_automorphism_assign` permute every column at once. A left shift added to or subtracted from a ciphertext is accumulated as it is normalized.
+- Every launch of an operation that reads a key also takes every column of the ciphertext: encryption under a secret or a public key, decryption, key switches, automorphisms, external products, plaintext products, tensor products and their relinearization at every rank, blind rotation and circuit bootstrapping, and the draw and the preparation of secrets. One launch draws up to four columns of a mask, of noise or of a secret, each from its own seed, so the values are unchanged.
+  - A normalization that hands over the quotients and remainders, or the sums, of several columns writes them as it normalizes, in the same launch. Witnesses of different shapes, or unevenly spaced in memory, take one launch per column.
+- **Behaviour:** `glwe_shift_tmp_bytes` and `glwe_mul_xp_minus_one_assign_tmp_bytes` return 0, as the shifts run without a temporary and the product by `X^k - 1` in place uses one of the device. `glwe_ci_trace_tmp_bytes` covers the traces of every column. `vec_znx_lsh_assign` takes no scratch.
 - Over the standard ring, `glwe_automorphism_add` and `glwe_automorphism_add_assign` read the key switch through the automorphism and add the operand in the launch that normalizes the result.
 
 ### `poulpy-bench`
 
+- `bench_core_ckks` and `bench_core_binfhe` time `core/glwe_lsh`, `core/glwe_lsh_add`, `core/glwe_lsh_sub`, `core/glwe_lsh_assign` and `core/glwe_rsh_assign`, by one bit less than a limb. `bench_core_operations` runs the table of the GLWE operations alone, and the GPU `standard` binary registers it.
 - The AVX-512 `fold_cmux` binary times `ckks/ckks_fold_real_pair` with an inbound key, `bin_fhe/glwe_cmux` and `bin_fhe/glwe_cmux_assign`.
 - The GPU `standard` binary registers `ckks/ckks_ship_coeff_encodings` for complex SHIP inputs at degrees 1024 and 16384 with four support slots and `theta=16`.
 - The GPU `bin_fhe` benchmark compares blind rotation and 32-bit integer preparation with their reference implementations at the BDD example parameters.
@@ -292,8 +303,9 @@
 - `GetAutomorphismKey::rotation_keys` resolves the identity, a direct key or a power-of-two chain at the operand degree. It checks each switch at its precision and reports lookup failures with the step, precision and source in `CoreError::RotationKeyLookup`.
 - **Behaviour:** An automorphism key map returns `CoreError::MissingAutomorphismKey` for an absent Galois element. Custom sources can return this variant to distinguish absence from a refused lookup.
 - Add `GGSW::data` and `GLWESecretPrepared::data`, the storage of each.
-- **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run each column through `witness.round`.
+- **Breaking:** `GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize` takes an optional `GGLWEProductRoundings` witness before scratch. Pass `None` for ordinary calls. Overrides can forward a requested witness to `gglwe_product_idft_normalize_witnessed_derived` or run its columns through `witness.round`, which is handed their number and asks for them all at once or by consecutive ranges, with one `RoundingWitness` per column or none.
 - Backends can opt into `oep::ReferenceCompositions` and borrow prepared key views across compatible layouts.
+- The parity suite of the GLWE operations also sweeps allocations past the precision, canonical and flag-clear, and checks that the sources are left alone. `test_glwe_lower_rank_operand_parity`, `test_glwe_operation_refusals_parity`, `test_glwe_ci_conversion_parity` and `test_gadget_copy_parity` are new.
 - **Behaviour:** `Diagonals::set` and `Diagonals::compose` refuse with the static messages "diagonal length must divide slots" and "compose requires nested tiles", which no longer format the slot counts.
 - **Behaviour:** Ordinary and compressed GGSW encryption reuse a row transform across mask columns. Refresh both scratch queries for ranks above one.
 - `impl_encryption_reference_full!(@other BE, Rg)` selects the reference methods for a backend that supplies ordinary secret-key GLWE encryption, encryption with an existing mask, encryption of zero and their queries. `EncryptionImpl` no longer requires `GLWENormalizeImpl`.
@@ -340,6 +352,10 @@
 - **Behaviour:** the lazy giant steps of a linear transformation hold the gadget operands of a batch of `glwe_giant_step_batch` steps at once. Backends with a batch above 1 take more scratch.
 - `gadget::gglwe_gadget_dft_apply_from_dft` takes any `GGLWEInfos` as its key.
 - `layouts::assert_glwe_mul_prepared_plain_sum`, `assert_glwe_mul_monomial_sum`, `assert_gglwe_product_idft_normalize_automorphism` and `assert_gglwe_gadget_operands_from_dft` are the refusals an override runs first.
+- **Breaking:** `gglwe_gadget_dft_apply` and `gglwe_gadget_dft_apply_tmp_bytes` take the number of consecutive columns to transform right after the module. Pass 1 for the previous behavior.
+- `gglwe_gadget_dft_apply_ordered` transforms the columns of its operand in the order it is given. The SHIP multiplexer uses it, as its keys hold the body before the mask.
+- **Breaking:** `glwe_tensor_apply_prepared_right_reference` takes the `Module` itself and loses its type parameter `M`.
+- **Behaviour:** The reference bodies run each step over every column before the next step, through the `_columns` forms of `poulpy-hal`. The results are unchanged, bit for bit. Their temporaries hold every column, so several scratch queries grow, among them those of decryption, plaintext products, tensor products, relinearization and row expansion. Refresh the sizes of arenas computed by hand.
 
 ### `poulpy-mhe`
 

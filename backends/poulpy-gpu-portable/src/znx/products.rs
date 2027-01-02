@@ -2,7 +2,7 @@
 
 use cubecl::prelude::*;
 
-use super::Column;
+use super::{Column, Span};
 use crate::runtime::{Binding, GpuRuntime, Label, Word, launch_words};
 
 /// High 64 bits of the signed product `x * y`.
@@ -220,9 +220,12 @@ fn by_const_kernel<W: Word>(
     b: &[W],
     n: u32,
     limbs: u32,
+    cols: u32,
     res_base: u32,
+    res_step: u32,
     res_stride: u32,
     a_base: u32,
+    a_step: u32,
     a_stride: u32,
     a_size: u32,
     // Limb 0 of the degree-1 `b`.
@@ -233,9 +236,17 @@ fn by_const_kernel<W: Word>(
     #[comptime] accumulate: bool,
 ) {
     let pos = ABSOLUTE_POS as u32;
-    if pos < n * limbs {
-        let limb = pos / n;
-        let i = pos - limb * n;
+    if pos < n * limbs * cols {
+        let block = pos / n;
+        let i = pos - block * n;
+        // The columns of a limb follow each other.
+        let mut limb = block;
+        let mut col = 0u32;
+        if cols != 1u32 {
+            limb = block / cols;
+            col = block - limb * cols;
+        }
+        let a_base = a_base + col * a_step;
         // Terms `a[top - v] * b[v]` for `v` in `first..end`.
         let top = limb + offset;
         let first = top + 1u32 - min(top + 1u32, a_size);
@@ -252,7 +263,7 @@ fn by_const_kernel<W: Word>(
             }
             lo = sum;
         }
-        let index = res_base + limb * res_stride + 2u32 * i;
+        let index = res_base + col * res_step + limb * res_stride + 2u32 * i;
         if accumulate {
             let sum = lo + res[index as usize];
             hi += res[(index + 1u32) as usize];
@@ -381,14 +392,24 @@ pub(crate) fn const_term<W: Word>(
 pub(crate) const CONST_TERMS: usize = 4;
 
 /// `res[j][i] = sum_{u + v = j + offset} a[u][i] * b[v]` for every limb of
-/// `res`, `b` of degree 1, added to `res` when `accumulate`. Limbs without a
+/// every column of `res`, `b` one column of degree 1, added to `res` when `accumulate`. Limbs without a
 /// term are zero, or unchanged when accumulating.
-pub(crate) fn convolution_by_const<RT: GpuRuntime>(res: &Column, a: &Column, b: &Column, offset: usize, accumulate: bool) {
+pub(crate) fn convolution_by_const<'a, RT: GpuRuntime>(
+    res: impl Into<Span<'a>>,
+    a: impl Into<Span<'a>>,
+    b: &Column,
+    offset: usize,
+    accumulate: bool,
+) {
+    let (res, a) = (res.into(), a.into());
+    let (cols, res_step, a_step) = (res.count, res.step, a.step);
+    assert!(a.count == cols, "constant products between different column counts");
+    let (res, a) = (res.first, a.first);
     assert!(res.words == 2 && a.words == 1 && b.words == 1);
-    if res.size == 0 || res.n == 0 {
+    if res.size == 0 || res.n == 0 || cols == 0 {
         return;
     }
-    let units = res.n * res.size;
+    let units = res.n * res.size * cols;
     launch_words!(
         RT, W, if accumulate { Label::CnvByConstAdd } else { Label::CnvByConst }, units * (16 + 16 * a.size.min(b.size)), by_const_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
@@ -399,9 +420,12 @@ pub(crate) fn convolution_by_const<RT: GpuRuntime>(res: &Column, a: &Column, b: 
         [
             res.n as u32,
             res.size as u32,
+            cols as u32,
             res.base,
+            res_step,
             res.stride,
             a.base,
+            a_step,
             a.stride,
             a.size as u32,
             b.base,

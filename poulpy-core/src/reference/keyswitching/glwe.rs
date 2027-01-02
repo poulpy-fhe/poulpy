@@ -387,7 +387,7 @@ where
     (
         operand_size,
         module.vec_znx_dft_bytes_of(n, mask_cols, operand_size),
-        gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, base2k, k_digit, dnum, a_k, a_size),
+        gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, mask_cols, base2k, k_digit, dnum, a_k, a_size),
     )
 }
 
@@ -606,21 +606,20 @@ pub fn gglwe_product_idft_normalize_reference<BE, M, Rg: Ring>(
             module.vec_znx_dft_add_assign(res_dft, col, addend, *addend_col);
         }
     }
-    for col in 0..res_dft.cols() {
-        module.vec_znx_idft_normalize(
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            col,
-            res_dft,
-            col,
-            a_base2k,
-            if col == 0 { body } else { None },
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_idft_normalize_columns(
+        res_dft.cols(),
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        0,
+        res_dft,
+        0,
+        a_base2k,
+        body.map(|(body, col)| (body, col..col + 1)),
+        &mut [],
+        scratch,
+    );
 }
 
 #[doc(hidden)]
@@ -721,13 +720,13 @@ pub fn gglwe_product_fused_reference<BE, M, Rg: Ring>(
         }
     }
     let product = product.to_backend_ref();
-    for col in 0..cols {
-        match (automorphism, accumulate) {
-            (None, true) => module.vec_znx_dft_add_assign(res, col, &product, col),
-            (None, false) => module.vec_znx_dft_copy(1, 0, res, col, &product, col),
-            (Some(plan), true) => module.vec_znx_dft_automorphism_add_with_plan(plan, res, col, &product, col, &mut scratch_1),
-            (Some(plan), false) => module.vec_znx_dft_automorphism_with_plan(plan, res, col, &product, col),
+    match (automorphism, accumulate) {
+        (None, true) => module.vec_znx_dft_add_columns_assign(cols, res, 0, &product, 0),
+        (None, false) => module.vec_znx_dft_copy_columns(cols, 1, 0, res, 0, &product, 0),
+        (Some(plan), true) => {
+            module.vec_znx_dft_automorphism_columns_add_with_plan(cols, plan, res, 0, &product, 0, &mut scratch_1)
         }
+        (Some(plan), false) => module.vec_znx_dft_automorphism_columns_with_plan(cols, plan, res, 0, &product, 0),
     }
 }
 
@@ -792,9 +791,7 @@ pub fn gglwe_product_digits_strided_reference<BE: Backend, Rg: Ring>(
     for di in 0..dsize {
         let digit_size = ((a_size + di) / dsize).min(dnum);
         let (mut digit, mut digit_scratch) = scratch.borrow().take_vec_znx_dft_scratch(res.n(), cols, digit_size);
-        for col in 0..cols {
-            module.vec_znx_dft_copy(dsize, dsize - di - 1, &mut digit, col, a, col);
-        }
+        module.vec_znx_dft_copy_columns(cols, dsize, dsize - di - 1, &mut digit, 0, a, 0);
         // Digit-width contract on `GLWEKeyswitchReference`: `di == 0` overwrites at
         // full width, the accumulating digits above it are narrowed.
         if di == 0 {
@@ -870,21 +867,19 @@ pub(crate) fn glwe_keyswitch_operand<BE, M, A, Rg: Ring>(
 {
     let a = a.to_backend_ref();
     let (base2k, k_digit, dnum) = (key.base2k(), key.k_digit(), key.dnum());
-    for col_i in 0..a.rank().as_usize() {
-        let a_data: &VecZnxBackendRef<'_, BE, Rg> = &a.data;
-        gglwe_gadget_dft_apply(
-            module,
-            a_dft,
-            col_i,
-            a_data,
-            col_i + 1,
-            base2k,
-            k_digit,
-            dnum,
-            a.k(),
-            &mut scratch.borrow(),
-        );
-    }
+    gglwe_gadget_dft_apply(
+        module,
+        a.rank().as_usize(),
+        a_dft,
+        0,
+        &a.data,
+        1,
+        base2k,
+        k_digit,
+        dnum,
+        a.k(),
+        scratch,
+    );
 }
 
 #[allow(private_bounds)]
@@ -1017,19 +1012,18 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
         if canonical && a_base2k == key_base2k {
             glwe_keyswitch_operand(module, &mut a_dft, &&a, key, &mut scratch_2);
         } else {
-            for col in 1..a.rank().as_usize() + 1 {
-                module.vec_znx_normalize(
-                    &mut a_tmp.data,
-                    key_base2k,
-                    a_k,
-                    0,
-                    col,
-                    &a.data,
-                    a_base2k,
-                    col,
-                    &mut scratch_2.borrow(),
-                );
-            }
+            module.vec_znx_normalize_columns(
+                a.rank().as_usize(),
+                &mut a_tmp.data,
+                key_base2k,
+                a_k,
+                0,
+                1,
+                &a.data,
+                a_base2k,
+                1,
+                &mut scratch_2.borrow(),
+            );
             glwe_keyswitch_operand(module, &mut a_dft, &&a_tmp.to_backend_ref(), key, &mut scratch_2);
         }
 

@@ -281,7 +281,7 @@ fn encrypt_batch<RT: GpuRuntime>(
     let sum = dft.limbs(0, 1, column);
     for col in 0..rank {
         let product = dft.limbs(col * column, 1, column);
-        scale::<RT>(&product, &secret.limbs(col, 1, 1), &product);
+        scale::<RT>(&product, &secret.limbs(col, 1, 1), 0, &product);
         if col > 0 {
             combine::<RT>(&sum, column, DftTerm::plus(&sum), DftTerm::plus(&product));
         }
@@ -309,6 +309,7 @@ fn encrypt_batch<RT: GpuRuntime>(
         (size * 4 * n) as u32,
         Some(&Addend::Every(bodies)),
         base2k,
+        None,
         None,
     );
     res

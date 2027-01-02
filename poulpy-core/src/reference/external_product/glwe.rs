@@ -109,9 +109,7 @@ fn glwe_external_product_dft_fill<BE, M, Rg: Ring>(
     for di in 0..dsize {
         let (mut a_dft, mut scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(a.n(), cols, (a_size + di) / dsize);
 
-        for j in 0..cols {
-            module.vec_znx_dft_apply(dsize, dsize - 1 - di, &mut a_dft, j, a, j);
-        }
+        module.vec_znx_dft_apply_columns(cols, dsize, dsize - 1 - di, &mut a_dft, 0, a, 0);
 
         if di == 0 {
             module.vmp_apply_dft_to_dft(res_dft, &a_dft.to_backend_ref(), &ggsw.data, 0, &mut scratch_1.borrow());
@@ -221,17 +219,16 @@ where
         let (mut digits, mut scratch_1) = scratch.borrow().take_vec_znx_scratch(a.n().as_usize(), cols, size);
         // An input of precision 0 has no digit: the loop below reads no limb.
         if let Some(a_live) = precision_limbs::<BE, Rg>(&a.data, base2k, a.k()).filter(|_| size > 0) {
-            for j in 0..cols {
-                self.vec_znx_gadget_decompose(
-                    &mut digits,
-                    j,
-                    &a_live,
-                    j,
-                    base2k.as_usize(),
-                    k_digit.as_usize(),
-                    &mut scratch_1.borrow(),
-                );
-            }
+            self.vec_znx_gadget_decompose_columns(
+                cols,
+                &mut digits,
+                0,
+                &a_live,
+                0,
+                base2k.as_usize(),
+                k_digit.as_usize(),
+                &mut scratch_1.borrow(),
+            );
         }
         glwe_external_product_dft_fill(self, res_dft, &digits.to_backend_ref(), size, ggsw, &mut scratch_1);
     }
@@ -380,26 +377,23 @@ pub fn glwe_external_product_reference<BE, M, R, A, Rg: Ring>(
         .borrow()
         .take_vec_znx_big_scratch(res.n().as_usize(), cols, res_dft.size());
     let res_dft_ref = res_dft.to_backend_ref();
-    for col in 0..cols {
-        module.vec_znx_idft_apply(&mut res_big, col, &res_dft_ref, col, &mut scratch.borrow());
-    }
+    module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
     let res_big_ref = res_big.to_backend_ref();
     res.set_canonical(true);
     let mut res_ref = res.to_backend_mut();
-    for j in 0..cols {
-        module.vec_znx_big_normalize(
-            &mut res_ref.data,
-            res_base2k,
-            res_k,
-            0,
-            j,
-            &res_big_ref,
-            ggsw_base2k,
-            j,
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_big_normalize_columns(
+        cols,
+        &mut res_ref.data,
+        res_base2k,
+        res_k,
+        0,
+        0,
+        &res_big_ref,
+        ggsw_base2k,
+        0,
+        &mut [],
+        &mut scratch.borrow(),
+    );
 }
 
 pub fn glwe_external_product_assign_reference<BE, M, R, Rg: Ring>(
@@ -468,24 +462,21 @@ pub fn glwe_external_product_assign_reference<BE, M, R, Rg: Ring>(
         .borrow()
         .take_vec_znx_big_scratch(res.n().as_usize(), cols, res_dft.size());
     let res_dft_ref = res_dft.to_backend_ref();
-    for col in 0..cols {
-        module.vec_znx_idft_apply(&mut res_big, col, &res_dft_ref, col, &mut scratch.borrow());
-    }
+    module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
     let res_big_ref = res_big.to_backend_ref();
     res.set_canonical(true);
     let mut res_ref = res.to_backend_mut();
-    for j in 0..cols {
-        module.vec_znx_big_normalize(
-            &mut res_ref.data,
-            res_base2k,
-            res_k,
-            0,
-            j,
-            &res_big_ref,
-            ggsw_base2k,
-            j,
-            None,
-            &mut scratch.borrow(),
-        );
-    }
+    module.vec_znx_big_normalize_columns(
+        cols,
+        &mut res_ref.data,
+        res_base2k,
+        res_k,
+        0,
+        0,
+        &res_big_ref,
+        ggsw_base2k,
+        0,
+        &mut [],
+        &mut scratch.borrow(),
+    );
 }

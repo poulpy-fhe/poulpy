@@ -149,6 +149,34 @@ pub trait CnvOps<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     );
 
+    /// Writes the convolutions of `cols` consecutive columns of `a` by the constant `b[b_col]` into `res`.
+    ///
+    /// ```text
+    /// op         cnv_by_const_apply_columns(cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition cnv_by_const_apply(cnv_offset, res, res_col + c, a, a_col + c, b, b_col, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for cnv_by_const_apply at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// requires   scratch >= cnv_by_const_apply_tmp_bytes(cnv_offset, res.size(), a.size(), b.size())
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: cnv_by_const_apply on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_convolution_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn cnv_by_const_apply_columns(
+        &self,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, BE, Rg>,
+        a_col: usize,
+        b: &VecZnxBackendRef<'_, BE, Rg>,
+        b_col: usize,
+        scratch: &mut ScratchArena<'_, BE>,
+    );
+
     /// Returns the scratch bytes [`cnv_by_const_apply_add`](CnvOps::cnv_by_const_apply_add) requires for those sizes.
     ///
     /// ```text
@@ -188,6 +216,34 @@ pub trait CnvOps<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     );
 
+    /// Adds the convolutions of `cols` consecutive columns of `a` by the constant `b[b_col]` into `res`.
+    ///
+    /// ```text
+    /// op         cnv_by_const_apply_columns_add(cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
+    /// class      derived
+    /// mutation   accumulate
+    /// definition cnv_by_const_apply_add(cnv_offset, res, res_col + c, a, a_col + c, b, b_col, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for cnv_by_const_apply_add at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// requires   scratch >= cnv_by_const_apply_add_tmp_bytes(cnv_offset, res.size(), a.size(), b.size())
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: cnv_by_const_apply_add on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_convolution_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn cnv_by_const_apply_columns_add(
+        &self,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, BE, Rg>,
+        a_col: usize,
+        b: &VecZnxBackendRef<'_, BE, Rg>,
+        b_col: usize,
+        scratch: &mut ScratchArena<'_, BE>,
+    );
+
     #[allow(clippy::too_many_arguments)]
     /// Writes the convolution of `a[a_col]` and `sigma_{b_galois}(b[b_col])` into `res[res_col]`, zero-filling the remaining limbs.
     ///
@@ -211,6 +267,36 @@ pub trait CnvOps<BE: Backend, Rg: Ring = Standard> {
         a_col: usize,
         b: &CnvPVecRBackendRef<'_, BE, Rg>,
         b_col: usize,
+        b_galois: i64,
+        scratch: &mut ScratchArena<'_, BE>,
+    );
+
+    /// Writes the convolutions of `cols` consecutive columns of `a` by the columns of `b` `b_step` apart from `b_col` into `res`: one right operand for every column with `b_step = 0`.
+    ///
+    /// ```text
+    /// op         cnv_apply_dft_columns(cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition cnv_apply_dft(cnv_offset, res, res_col + c, a, a_col + c, b, b_col + c * b_step, b_galois, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for cnv_apply_dft at every c; res_col + c < res.cols(), a_col + c < a.cols(), b_col + c * b_step < b.cols()
+    /// requires   scratch >= cnv_apply_dft_tmp_bytes(cnv_offset, res.size(), a.size(), b.size())
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: cnv_apply_dft on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_convolution_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn cnv_apply_dft_columns(
+        &self,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        res_col: usize,
+        a: &CnvPVecLBackendRef<'_, BE, Rg>,
+        a_col: usize,
+        b: &CnvPVecRBackendRef<'_, BE, Rg>,
+        b_col: usize,
+        b_step: usize,
         b_galois: i64,
         scratch: &mut ScratchArena<'_, BE>,
     );
@@ -256,6 +342,36 @@ pub trait CnvOps<BE: Backend, Rg: Ring = Standard> {
         scratch: &mut ScratchArena<'_, BE>,
     );
 
+    /// Adds the convolutions of `cols` consecutive columns of `a` by the columns of `b` `b_step` apart from `b_col` into `res`: one right operand for every column with `b_step = 0`.
+    ///
+    /// ```text
+    /// op         cnv_apply_dft_columns_add(cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch)
+    /// class      derived
+    /// mutation   accumulate
+    /// definition cnv_apply_dft_add(cnv_offset, res, res_col + c, a, a_col + c, b, b_col + c * b_step, b_galois, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for cnv_apply_dft_add at every c; res_col + c < res.cols(), a_col + c < a.cols(), b_col + c * b_step < b.cols()
+    /// requires   scratch >= cnv_apply_dft_add_tmp_bytes(cnv_offset, res.size(), a.size(), b.size())
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: cnv_apply_dft_add on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_convolution_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn cnv_apply_dft_columns_add(
+        &self,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        res_col: usize,
+        a: &CnvPVecLBackendRef<'_, BE, Rg>,
+        a_col: usize,
+        b: &CnvPVecRBackendRef<'_, BE, Rg>,
+        b_col: usize,
+        b_step: usize,
+        b_galois: i64,
+        scratch: &mut ScratchArena<'_, BE>,
+    );
+
     /// Returns the scratch bytes [`cnv_apply_dft_sum`](CnvOps::cnv_apply_dft_sum) requires for those sizes.
     ///
     /// ```text
@@ -289,6 +405,30 @@ pub trait CnvOps<BE: Backend, Rg: Ring = Standard> {
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
         res_col: usize,
         terms: &[CnvDftAccTerm<'_, BE, Rg>],
+        scratch: &mut ScratchArena<'_, BE>,
+    );
+
+    /// Writes the sums of the convolutions of the `terms` into `cols` consecutive columns of `res`, each term reading the next column of its left operand for each column.
+    ///
+    /// ```text
+    /// op         cnv_apply_dft_sum_columns(cols, cnv_offset, res, res_col, terms, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition cnv_apply_dft_sum(cnv_offset, res, res_col + c, terms_c, scratch) for c = 0, 1, ..., cols - 1, where terms_c is terms with terms[t].a_col + c in place of every terms[t].a_col
+    /// domain     as for cnv_apply_dft_sum at every c; res_col + c < res.cols(), terms[t].a_col + c < terms[t].a.cols()
+    /// requires   scratch >= cnv_apply_dft_sum_tmp_bytes for the sizes of cnv_apply_dft_sum
+    /// ensures    cols = 0 changes nothing; terms holds its old value on return
+    /// fallback   default body: cnv_apply_dft_sum on each column in increasing order, the columns of the left operands advanced in terms
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_convolution_columns
+    /// ```
+    fn cnv_apply_dft_sum_columns(
+        &self,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        res_col: usize,
+        terms: &mut [CnvDftAccTerm<'_, BE, Rg>],
         scratch: &mut ScratchArena<'_, BE>,
     );
 
@@ -329,6 +469,33 @@ pub trait CnvOps<BE: Backend, Rg: Ring = Standard> {
         b: &CnvPVecRBackendRef<'_, BE, Rg>,
         i: usize,
         j: usize,
+        scratch: &mut ScratchArena<'_, BE>,
+    );
+
+    /// Writes [`cnv_pairwise_apply_dft`](CnvOps::cnv_pairwise_apply_dft) of every pair of `cols` consecutive columns of `a` and `b` into `res`.
+    ///
+    /// ```text
+    /// op         cnv_pairwise_apply_dft_pairs(cols, cnv_offset, res, res_col, a, b, col, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition cnv_pairwise_apply_dft(cnv_offset, res, res_col + c, a, b, col + i, col + j, scratch) for every pair (i, j), 0 <= i < j < cols, of rank c in the order (0,1), (0,2), ..., (1,2), ...
+    /// domain     as for cnv_pairwise_apply_dft at every pair; res_col + c < res.cols(), col + j < a.cols(), col + j < b.cols()
+    /// requires   scratch >= cnv_pairwise_apply_dft_tmp_bytes(cnv_offset, res.size(), a.size(), b.size())
+    /// ensures    cols < 2 changes nothing
+    /// fallback   default body: the calls of the definition
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_convolution_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn cnv_pairwise_apply_dft_pairs(
+        &self,
+        cols: usize,
+        cnv_offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+        res_col: usize,
+        a: &CnvPVecLBackendRef<'_, BE, Rg>,
+        b: &CnvPVecRBackendRef<'_, BE, Rg>,
+        col: usize,
         scratch: &mut ScratchArena<'_, BE>,
     );
 

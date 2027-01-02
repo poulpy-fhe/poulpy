@@ -93,7 +93,7 @@ where
 {
     // The lazy prepared evaluator keeps PROD, giant rotations, and the
     // cross-giant accumulator in DFT; incompatible bases normalize through a
-    // one-column BIG scratch before regular GLWE automorphism. Size both routes
+    // BIG scratch before regular GLWE automorphism. Size both routes
     // and take the larger budget.
     let cols = a.rank().as_usize() + 1;
     if pt.rank().as_usize() > 0 {
@@ -203,7 +203,7 @@ where
     K: GGLWEInfos,
 {
     let n = res.n().as_usize();
-    let prod_col_big = module.vec_znx_big_bytes_of(n, 1, prod_size);
+    let prod_big = module.vec_znx_big_bytes_of(n, cols, prod_size);
     let prod_dft = module.vec_znx_dft_bytes_of(n, cols, prod_size);
     let lazy_size = key.size().max(prod_size);
     let lazy_acc_dft = module.vec_znx_dft_bytes_of(n, cols, lazy_size);
@@ -219,7 +219,7 @@ where
         ..res.glwe_layout()
     });
     let fallback_path =
-        BE::scratch_aligned(prod_dft) + BE::scratch_aligned(prod_col_big) + BE::scratch_aligned(fallback_acc) + fallback_work;
+        BE::scratch_aligned(prod_dft) + BE::scratch_aligned(prod_big) + BE::scratch_aligned(fallback_acc) + fallback_work;
     let lazy_final = module.vec_znx_idft_normalize_tmp_bytes(res.max_size(), lazy_size);
     let lazy_dft_path =
         batch * BE::scratch_aligned(prod_dft) + BE::scratch_aligned(lazy_acc_dft) + products_bytes.max(lazy_dft).max(lazy_final);

@@ -1,7 +1,7 @@
 //! Gadget digit layout of a column, see
 //! [`VecZnxGadgetDecompose`](poulpy_hal::api::VecZnxGadgetDecompose).
 //!
-//! Each thread owns one coefficient and follows the portable kernel: the input
+//! Each thread owns one coefficient of a column and follows the portable kernel: the input
 //! is rounded at the gadget precision, ties to even, then the limbs of the
 //! digit grid are emitted from the bottom up through a carry. A digit's lower
 //! limbs are centered at `base2k` bits; its top limb is centered at its own
@@ -10,7 +10,7 @@
 
 use cubecl::prelude::*;
 
-use super::Column;
+use super::Span;
 use crate::runtime::{GpuRuntime, Label, launch};
 
 /// `x >> s` on the two's complement `x`, for `s` in `0..64`, with the sign
@@ -30,9 +30,12 @@ fn gadget_decompose_kernel(
     res: &mut [u64],
     a: &[u64],
     n: u32,
+    cols: u32,
     res_base: u32,
+    res_step: u32,
     res_stride: u32,
     a_base: u32,
+    a_step: u32,
     a_stride: u32,
     a_size: u32,
     base2k: u32,
@@ -46,8 +49,16 @@ fn gadget_decompose_kernel(
     low: u32,
 ) {
     // Every value is two's complement in unsigned registers.
-    let i = ABSOLUTE_POS as u32;
-    if i < n {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < n * cols {
+        let mut i = pos;
+        let mut col = 0u32;
+        if cols != 1u32 {
+            col = pos / n;
+            i = pos - col * n;
+        }
+        let res_base = res_base + col * res_step;
+        let a_base = a_base + col * a_step;
         let b = base2k as u64;
 
         // Rounding at `gadget_k`: half up, the low bit cleared when every dropped bit,
@@ -129,11 +140,21 @@ fn gadget_decompose_kernel(
     }
 }
 
-/// Lays `a` out on the digit grid of `k_digit`-bit digits in base `2^base2k`,
+/// Lays every column of `a` out on the digit grid of `k_digit`-bit digits in base `2^base2k`,
 /// into the `size` limbs of `res`, a nonzero multiple of `ceil(k_digit / base2k)`.
-pub(crate) fn gadget_decompose<RT: GpuRuntime>(res: &Column, a: &Column, base2k: usize, k_digit: usize, r: usize) {
+pub(crate) fn gadget_decompose<'a, RT: GpuRuntime>(
+    res: impl Into<Span<'a>>,
+    a: impl Into<Span<'a>>,
+    base2k: usize,
+    k_digit: usize,
+    r: usize,
+) {
+    let (res, a) = (res.into(), a.into());
+    let (cols, res_step, a_step) = (res.count, res.step, a.step);
+    assert!(a.count == cols, "gadget layout between different column counts");
+    let (res, a) = (res.first, a.first);
     let rem = k_digit - (r - 1) * base2k;
-    if res.n == 0 {
+    if res.n == 0 || cols == 0 {
         return;
     }
     let dnum = res.size / r;
@@ -141,16 +162,19 @@ pub(crate) fn gadget_decompose<RT: GpuRuntime>(res: &Column, a: &Column, base2k:
     let j0 = gadget_k.div_ceil(base2k) - 1;
     let low = (j0 + 1) * base2k - gadget_k;
     launch!(
-        RT, Label::GadgetDecompose, res.n * 8 * (res.size + a.size), gadget_decompose_kernel, (res.n, RT::GROUP, RT::GROUP);
+        RT, Label::GadgetDecompose, cols * res.n * 8 * (res.size + a.size), gadget_decompose_kernel, (cols * res.n, RT::GROUP, RT::GROUP);
         [
             res.binding => u64,
             a.binding => u64,
         ];
         [
             res.n as u32,
+            cols as u32,
             res.base,
+            res_step,
             res.stride,
             a.base,
+            a_step,
             a.stride,
             a.size as u32,
             base2k as u32,

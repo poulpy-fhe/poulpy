@@ -224,7 +224,7 @@ pub(crate) fn product_runs_inverse_head<RT: GpuRuntime>(n: usize, cols: usize) -
 /// [`gglwe_product_fused`] without an automorphism into a fresh `res`, with
 /// the first launch of the inverse transform of `res` run by the product
 /// itself: `res` is then completed by [`super::idft_tail`] and normalized by
-/// [`super::idft_normalize_after_tail`] column by column. Returns `false`,
+/// [`super::idft_normalize_columns_after_inverse`]. Returns `false`,
 /// having done nothing, when the degree has no such launch to take over or the
 /// key has other than two output columns.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]

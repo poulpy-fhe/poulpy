@@ -4,7 +4,7 @@ use crate::{
         VecZnxBigBackendMut, VecZnxBigBackendRef, VecZnxBigOwned,
     },
     sampling::Noise,
-    source::PrivateSeed,
+    source::{PrivateSeed, Source},
 };
 
 /// Conversion of a coefficient-domain vector column into a big-word vector column.
@@ -106,6 +106,50 @@ pub trait VecZnxBigAddAssign<B: Backend, Rg: Ring = Standard> {
         a: &VecZnxBigBackendRef<'_, B, Rg>,
         a_col: usize,
     );
+
+    /// Adds `cols` consecutive columns of `a` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_big_add_columns_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_big_add_assign(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_add_assign at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_add_assign on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_big_columns
+    /// ```
+    fn vec_znx_big_add_columns_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Adds the sum of `cols` consecutive columns of `a` into column `res_col` of `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_big_sum_columns_add_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   accumulate
+    /// definition vec_znx_big_add_assign(res, res_col, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_add_assign at every c; a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_add_assign of each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_big_columns
+    /// ```
+    fn vec_znx_big_sum_columns_add_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
 }
 
 /// Sum of a big-word vector and a coefficient-domain vector.
@@ -133,6 +177,31 @@ pub trait VecZnxBigAddSmall<B: Backend, Rg: Ring = Standard> {
         b: &VecZnxBackendRef<'_, B, Rg>,
         b_col: usize,
     );
+
+    /// Writes the sums of `cols` consecutive columns of `a` and of the small `b` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_big_add_small_columns(cols, res, res_col, a, a_col, b, b_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_big_add_small(res, res_col + c, a, a_col + c, b, b_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_add_small at every c; res_col + c < res.cols(), a_col + c < a.cols(), b_col + c < b.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_add_small on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_big_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_big_add_small_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, B, Rg>,
+        a_col: usize,
+        b: &VecZnxBackendRef<'_, B, Rg>,
+        b_col: usize,
+    );
 }
 
 /// In-place sum of a coefficient-domain vector into a big-word vector.
@@ -151,6 +220,28 @@ pub trait VecZnxBigAddSmallAssign<B: Backend, Rg: Ring = Standard> {
     /// Adds the coefficient-domain `a` into `res`.
     fn vec_znx_big_add_small_assign(
         &self,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Adds `cols` consecutive columns of the small `a` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_big_add_small_columns_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_big_add_small_assign(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_add_small_assign at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_add_small_assign on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_big_columns
+    /// ```
+    fn vec_znx_big_add_small_columns_assign(
+        &self,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -254,6 +345,31 @@ pub trait VecZnxBigSubSmallA<B: Backend, Rg: Ring = Standard> {
         b: &VecZnxBigBackendRef<'_, B, Rg>,
         b_col: usize,
     );
+
+    /// Writes the differences of `cols` consecutive columns of the small `a` and of `b` into `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_big_sub_small_a_columns(cols, res, res_col, a, a_col, b, b_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_big_sub_small_a(res, res_col + c, a, a_col + c, b, b_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_sub_small_a at every c; res_col + c < res.cols(), a_col + c < a.cols(), b_col + c < b.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_sub_small_a on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_big_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_big_sub_small_a_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+        b: &VecZnxBigBackendRef<'_, B, Rg>,
+        b_col: usize,
+    );
 }
 
 /// In-place difference of a big-word vector and a coefficient-domain vector, the destination as the minuend.
@@ -272,6 +388,28 @@ pub trait VecZnxBigSubSmallAssign<B: Backend, Rg: Ring = Standard> {
     /// Subtracts the coefficient-domain `a` from `res`.
     fn vec_znx_big_sub_small_assign(
         &self,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Subtracts `cols` consecutive columns of the small `a` from `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_big_sub_small_columns_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_big_sub_small_assign(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_sub_small_assign at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_sub_small_assign on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_big_columns
+    /// ```
+    fn vec_znx_big_sub_small_columns_assign(
+        &self,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -322,6 +460,28 @@ pub trait VecZnxBigSubSmallNegateAssign<B: Backend, Rg: Ring = Standard> {
     /// Writes the difference of the coefficient-domain `a` and `res` into `res`.
     fn vec_znx_big_sub_small_negate_assign(
         &self,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Replaces `cols` consecutive columns of `res` by the small `a` minus them.
+    ///
+    /// ```text
+    /// op         vec_znx_big_sub_small_negate_columns_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_big_sub_small_negate_assign(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_sub_small_negate_assign at every c; res_col + c < res.cols(), a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_sub_small_negate_assign on each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_big_columns
+    /// ```
+    fn vec_znx_big_sub_small_negate_columns_assign(
+        &self,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -504,6 +664,36 @@ pub trait VecZnxBigNormalize<B: Backend, Rg: Ring = Standard> {
         witness: Option<RoundingWitness<'_, B, Rg>>,
         scratch: &mut ScratchArena<'_, B>,
     );
+
+    /// Normalizes `cols` consecutive columns of `a` into `res`, each with the witness of its rank in `witnesses`, which is empty for none.
+    ///
+    /// ```text
+    /// op         vec_znx_big_normalize_columns(cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witnesses, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_big_normalize(res, res_base2k, res_k, res_offset, res_col + c, a, a_base2k, a_col + c, witnesses.get(c), scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_normalize at every c; res_col + c < res.cols(), a_col + c < a.cols(); witnesses is empty or of cols elements, which overlap no other operand
+    /// requires   scratch >= what vec_znx_big_normalize requires at each c
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_normalize on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_big_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_big_normalize_columns(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        a: &VecZnxBigBackendRef<'_, B, Rg>,
+        a_base2k: usize,
+        a_col: usize,
+        witnesses: &mut [RoundingWitness<'_, B, Rg>],
+        scratch: &mut ScratchArena<'_, B>,
+    );
 }
 
 /// Scratch size of the normalization of a big-word vector that hands over its carry.
@@ -582,6 +772,29 @@ pub trait VecZnxBigAutomorphismAssign<B: Backend, Rg: Ring = Standard> {
         res_col: usize,
         scratch: &mut ScratchArena<'_, B>,
     );
+
+    /// Applies the automorphism `X -> X^p` to `cols` consecutive columns in place.
+    ///
+    /// ```text
+    /// op         vec_znx_big_automorphism_columns_assign(cols, p, res, res_col, scratch)
+    /// class      derived
+    /// mutation   in-place
+    /// definition vec_znx_big_automorphism_assign(p, res, res_col + c, scratch) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_big_automorphism_assign at every c; res_col + c < res.cols()
+    /// requires   scratch >= vec_znx_big_automorphism_assign_tmp_bytes()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_automorphism_assign on each column in increasing order
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_big_columns
+    /// ```
+    fn vec_znx_big_automorphism_columns_assign(
+        &self,
+        cols: usize,
+        p: i64,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    );
 }
 
 /// Addition to a big-word column of a noise drawn from a seed, scaled by `2^-k`.
@@ -605,5 +818,30 @@ pub trait VecZnxBigAddNoise<B: Backend, Rg: Ring = Standard> {
         res_col: usize,
         noise: Noise,
         seed: &PrivateSeed,
+    );
+
+    /// Adds independent draws of `noise` to `cols` consecutive columns of `res`, their seeds drawn from `source`.
+    ///
+    /// ```text
+    /// op         vec_znx_big_add_noise_columns(cols, base2k, k, res, res_col, noise, source)
+    /// class      derived
+    /// mutation   accumulate
+    /// definition vec_znx_big_add_noise(base2k, k, res, res_col + c, noise, source.new_private_seed()) for c = 0, 1, ..., cols - 1, in that order
+    /// domain     as for vec_znx_big_add_noise at every c; res_col + c < res.cols()
+    /// ensures    source advances by the 32 bytes of cols seeds, column res_col first; cols = 0 changes nothing
+    /// fallback   default body: vec_znx_big_add_noise on each column in increasing order
+    /// override   allowed, drawing the same values
+    /// test       test_sampling_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_big_add_noise_columns(
+        &self,
+        cols: usize,
+        base2k: usize,
+        k: usize,
+        res: &mut VecZnxBigBackendMut<'_, B, Rg>,
+        res_col: usize,
+        noise: Noise,
+        source: &mut Source,
     );
 }

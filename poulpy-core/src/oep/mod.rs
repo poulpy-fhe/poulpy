@@ -183,10 +183,12 @@ pub use conversion::*;
 pub use decompression::*;
 pub use decryption::*;
 #[doc(hidden)]
+pub use derived::ci_conversion::glwe_switch_degree_derived;
+#[doc(hidden)]
 pub use derived::factored_evaluation::glwe_eval_factored_derived;
 #[doc(hidden)]
 pub use derived::keyswitching::{
-    gglwe_gadget_operands_from_dft_derived, gglwe_product_idft_normalize_automorphism_derived,
+    body_of, gglwe_gadget_operands_from_dft_derived, gglwe_product_idft_normalize_automorphism_derived,
     gglwe_product_idft_normalize_automorphism_tmp_bytes_derived, gglwe_product_idft_normalize_witnessed_derived,
     gglwe_products_sum_derived, gglwe_products_sum_tmp_bytes_derived,
 };

@@ -149,7 +149,7 @@ where
     let hoisted =
         hoisted_a_dft
             + (scratch_workers::<BE::TaskExecutor>(BABY_ROTATION_WORKERS) * hoisted_worker).max(
-                gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, base2k, k_digit, dnum, a_infos.k(), a_size),
+                gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, cols - 1, base2k, k_digit, dnum, a_infos.k(), a_size),
             );
 
     let fallback = baby + module.glwe_automorphism_tmp_bytes(a_infos, a_infos, key_infos).max(prepare);
@@ -327,20 +327,19 @@ pub(super) fn glwe_linear_transformation_baby_steps_prepare<BE, A, H, L, Rg: Rin
             let scratch = scratch.borrow();
             let operand_size = gglwe_gadget_input_size(a.base2k(), k_digit, dnum, a.k(), a_size);
             let (mut a_dft, mut loop_scratch) = scratch.take_vec_znx_dft_scratch(a.n().as_usize(), cols - 1, operand_size);
-            for col_i in 0..cols - 1 {
-                gglwe_gadget_dft_apply(
-                    module,
-                    &mut a_dft,
-                    col_i,
-                    &a_ref.data,
-                    col_i + 1,
-                    a.base2k(),
-                    k_digit,
-                    dnum,
-                    a.k(),
-                    &mut loop_scratch.borrow(),
-                );
-            }
+            gglwe_gadget_dft_apply(
+                module,
+                cols - 1,
+                &mut a_dft,
+                0,
+                &a_ref.data,
+                1,
+                a.base2k(),
+                k_digit,
+                dnum,
+                a.k(),
+                &mut loop_scratch.borrow(),
+            );
             let a_dft_ref = a_dft.to_backend_ref();
             let workers = worker_count::<BE::TaskExecutor>(BABY_ROTATION_WORKERS, tasks.len());
             // Sized exactly as the per-key scratch query sizes one rotation, so the
@@ -553,20 +552,19 @@ fn glwe_prepare_baby_steps_doubling<'h, BE, H, L, Rg: Ring>(
             let layout = |operand: &mut VecZnxDftBackendMut<'_, BE, Rg>,
                           source: &GLWEBackendRef<'_, BE, Rg>,
                           scratch: &mut ScratchArena<'_, BE>| {
-                for col_i in 0..cols - 1 {
-                    gglwe_gadget_dft_apply(
-                        module,
-                        operand,
-                        col_i,
-                        &source.data,
-                        col_i + 1,
-                        a.base2k(),
-                        k_digit,
-                        dnum,
-                        a.k(),
-                        &mut scratch.borrow(),
-                    );
-                }
+                gglwe_gadget_dft_apply(
+                    module,
+                    cols - 1,
+                    operand,
+                    0,
+                    &source.data,
+                    1,
+                    a.base2k(),
+                    k_digit,
+                    dnum,
+                    a.k(),
+                    scratch,
+                );
             };
             let switch = |normalized: &mut [poulpy_hal::layouts::VecZnxBackendMut<'_, BE, Rg>],
                           products: &mut [VecZnxDftBackendMut<'_, BE, Rg>],
@@ -590,7 +588,7 @@ fn glwe_prepare_baby_steps_doubling<'h, BE, H, L, Rg: Ring>(
                 );
             };
             let task_bytes = worker_scratch_bytes::<BE>(
-                gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, a.base2k(), k_digit, dnum, a.k(), a_size).max(
+                gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(module, cols - 1, a.base2k(), k_digit, dnum, a.k(), a_size).max(
                     BE::gglwe_product_idft_normalize_tmp_bytes(module, a_size, key_size, operand_size, key),
                 ),
             );
@@ -644,9 +642,7 @@ fn glwe_prepare_baby_steps_doubling<'h, BE, H, L, Rg: Ring>(
         for (normalized, &(_, target)) in normalized.iter().zip(pairs) {
             let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(normalized);
             let mut target = rotated[index(target)].to_backend_mut();
-            for col in 0..cols {
-                module.vec_znx_automorphism(key.p, &mut target.data, col, &normalized, col);
-            }
+            module.vec_znx_automorphism_columns(cols, key.p, &mut target.data, 0, &normalized, 0);
         }
     }
     // The prepared cache, a task per baby step on a parallel executor, in the cache's order.
