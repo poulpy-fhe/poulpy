@@ -10,7 +10,7 @@ use poulpy_hal::layouts::*;
 /// element `0` of the vector encrypts the input element whose index equals the
 /// encrypted selector.
 ///
-/// The rearrangement uses conditional-swap ([`GLWECswap`](crate::api::GLWECswap)(crate::api::GLWECswap)) operations, one per bit
+/// The rearrangement uses conditional-swap ([`GLWECswap`](crate::api::GLWECswap)) operations, one per bit
 /// of the selector sub-field.  The `_rev` variant applies the operations in
 /// reverse, useful for undoing the permutation.
 pub trait GLWEBlindRetrieval<BE: Backend> {
@@ -25,7 +25,7 @@ pub trait GLWEBlindRetrieval<BE: Backend> {
     /// Rearranges `res` in-place so that `res[0]` encrypts the element at the
     /// encrypted index `(bits >> bit_rsh) % 2^bit_mask`.
     ///
-    /// Uses a butterfly network of [`GLWECswap`](crate::api::GLWECswap)(crate::api::GLWECswap) gates, iterating from the
+    /// Uses a butterfly network of [`GLWECswap`](crate::api::GLWECswap) gates, iterating from the
     /// most-significant to the least-significant bit of the selector sub-field.
     fn glwe_blind_retrieval_stateful_assign<R, K>(
         &self,

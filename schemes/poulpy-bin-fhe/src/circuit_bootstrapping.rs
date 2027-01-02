@@ -3,7 +3,7 @@
 //! Circuit bootstrapping transforms an LWE ciphertext that encrypts a small
 //! plaintext value (typically a single bit) into a GGSW ciphertext.  The
 //! output GGSW can be used as a CMux selector, enabling the evaluation of
-//! arbitrary Boolean circuits on ciphertexts on encrypted bits.
+//! arbitrary Boolean circuits on encrypted bits.
 //!
 //! ## User-facing API
 //!

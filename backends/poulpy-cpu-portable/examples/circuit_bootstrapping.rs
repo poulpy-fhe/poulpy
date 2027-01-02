@@ -21,10 +21,9 @@ use poulpy_hal::{
 };
 
 use poulpy_bin_fhe::{
-    blind_rotation::{BlindRotationKeyLayout, CGGI},
-    circuit_bootstrapping::{
-        CircuitBootstrappingKey, CircuitBootstrappingKeyEncryptSk, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared,
-    },
+    api::CircuitBootstrappingKeyEncryptSk,
+    bootstrapping::CGGI,
+    layouts::{BlindRotationKeyLayout, CircuitBootstrappingKey, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared},
 };
 use poulpy_core::layouts::prepared::GGSWPreparedToBackendRef;
 

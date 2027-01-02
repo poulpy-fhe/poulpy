@@ -2,12 +2,14 @@ use poulpy_hal::AlignedBuf;
 use std::collections::HashMap;
 
 use poulpy_bin_fhe::{
-    bdd_arithmetic::{
-        BDDCircuitExecute2WTo1W, BDDKey, BDDKeyEncryptSk, BDDKeyLayout, BDDKeyPrepared, BDDKeyPreparedFactory, FheUint,
-        FheUintAdd, FheUintPrepare, FheUintPrepared, FheUintXor, GLWEBlindSelection,
+    api::{
+        BDDCircuitExecute2WTo1W, BDDKeyEncryptSk, BDDKeyPreparedFactory, BlindRotationKeyPreparedFactory,
+        CircuitBootstrappingKeyPreparedFactory, FheUintAdd, FheUintPrepare, FheUintXor, GLWEBlindSelection,
     },
-    blind_rotation::{BlindRotationAlgo, BlindRotationKeyLayout, BlindRotationKeyPreparedFactory, CGGI},
-    circuit_bootstrapping::{CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPreparedFactory},
+    bootstrapping::{BlindRotationAlgo, CGGI},
+    layouts::{
+        BDDKey, BDDKeyLayout, BDDKeyPrepared, BlindRotationKeyLayout, CircuitBootstrappingKeyLayout, FheUint, FheUintPrepared,
+    },
 };
 use poulpy_core::{
     GLWEDecrypt, GLWEEncryptSk,

@@ -1,11 +1,11 @@
 use crate::{encoding::UnsignedInteger, layouts::GetGGSWBit};
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
-/// Extends [`GLWEBlindRotation`](crate::api::GLWEBlindRotation)(crate::api::GLWEBlindRotation) to lift blind rotation to GGSW matrices and
+/// Extends [`GLWEBlindRotation`](crate::api::GLWEBlindRotation) to lift blind rotation to GGSW matrices and
 /// to construct a GGSW from a scalar test-vector via blind rotation.
 ///
 /// A GGSW matrix is a `(dnum × (rank+1))` array of GLWE ciphertexts.  The two
-/// methods in this trait apply [`GLWEBlindRotation`](crate::api::GLWEBlindRotation)(crate::api::GLWEBlindRotation) row-by-row:
+/// methods in this trait apply [`GLWEBlindRotation`](crate::api::GLWEBlindRotation) row-by-row:
 ///
 /// - `ggsw_blind_rotation`: rotates each GLWE row of an existing GGSW by the
 ///   encrypted exponent derived from `fhe_uint`.
