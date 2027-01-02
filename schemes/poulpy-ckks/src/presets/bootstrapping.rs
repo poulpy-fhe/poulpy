@@ -830,7 +830,7 @@ impl BootstrappingPreset {
     }
 
     /// Circuit plan for independently sized keys. To use the preset's range of output widths,
-    /// pass the preset itself to [`compile`](crate::layouts::BootstrappingContextPrepared::compile).
+    /// pass the preset itself to [`compile_preset`](crate::layouts::BootstrappingContextPrepared::compile_preset).
     pub fn plan(&self) -> &BootstrappingPlan {
         &self.plan
     }
@@ -854,10 +854,10 @@ impl BootstrappingPreset {
     }
 
     /// Destination layout for one bootstrap leaving `output_k` bits at the input scale.
-    /// Compile the context with the preset and use its input scale. Allocate this layout
-    /// or set an existing destination's `k` to its `k` before calling
-    /// [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap). The context,
-    /// keys and scratch sized for [`Self::bootstrap_layout`] serve every supported width.
+    /// Compile the context with the preset and use its input scale. Allocate this layout for one width
+    /// or [`Self::bootstrap_layout`] for the full range. Set the destination's `k` to the returned layout's
+    /// `k` before querying scratch and calling [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap).
+    /// The selected width must fit the allocation. To reuse scratch, take the largest query over the widths used.
     ///
     /// # Errors
     ///

@@ -85,6 +85,7 @@ thread_local! {
  /// whole bootstrap.
  static EVAL_MOD_FORWARD: Cell<bool> = const { Cell::new(false) };
  static MAX_COPY_CAPACITY: Cell<usize> = const { Cell::new(0) };
+ static NARROW_COPY_CALLS: Cell<Option<usize>> = const { Cell::new(None) };
  static COPY_CALLS: Cell<usize> = const { Cell::new(0) };
  static ROUND_CALLS: Cell<usize> = const { Cell::new(0) };
  static ROUND_EXTRA: Cell<usize> = const { Cell::new(ROUND_EXTRA_DEFAULT) };
@@ -96,9 +97,18 @@ const DOT_PT_EXTRA_RUN: usize = 416;
 const POLY_EXTRA_DEFAULT: usize = 192;
 poulpy_ckks::impl_ckks_plaintext_vec_reference_full!(OverrideBackend);
 const COPY_WORKSPACE: usize = 1 << 20;
+
+fn copy_workspace(dst: &impl CKKSCtBounds, src: &impl CKKSCtBounds) -> usize {
+    // EvalRound+ copies the sum back after both paths have narrowed.
+    if NARROW_COPY_CALLS.get().is_some() && dst.k() == src.k() && dst.size() < dst.max_size() && src.size() < src.max_size() {
+        return 64 * COPY_WORKSPACE;
+    }
+    COPY_WORKSPACE * dst.max_size()
+}
+
 unsafe impl CKKSCopyImpl<Standard> for OverrideBackend {
     fn ckks_copy_tmp_bytes<Dst: CKKSCtBounds, Src: CKKSCtBounds>(module: &Module<Self>, dst: &Dst, src: &Src) -> usize {
-        COPY_WORKSPACE * dst.max_size() + <_ as CKKSCopyReference<_, Standard>>::ckks_copy_tmp_bytes_reference(module, dst, src)
+        copy_workspace(dst, src) + <_ as CKKSCopyReference<_, Standard>>::ckks_copy_tmp_bytes_reference(module, dst, src)
     }
     fn ckks_copy<Dst, Src>(
         module: &Module<Self>,
@@ -112,7 +122,10 @@ unsafe impl CKKSCopyImpl<Standard> for OverrideBackend {
     {
         COPY_CALLS.set(COPY_CALLS.get() + 1);
         MAX_COPY_CAPACITY.with(|capacity| capacity.set(capacity.get().max(dst.max_size())));
-        let workspace = COPY_WORKSPACE * dst.max_size();
+        let workspace = copy_workspace(dst, src);
+        if workspace > COPY_WORKSPACE * dst.max_size() {
+            NARROW_COPY_CALLS.set(NARROW_COPY_CALLS.get().map(|n| n + 1));
+        }
         // The reference refuses before any scratch use, so an arena short of the workspace goes to it and must refuse.
         if scratch.available() < workspace {
             let result = CKKSCopyReference::ckks_copy_reference(module, dst, src, scratch);

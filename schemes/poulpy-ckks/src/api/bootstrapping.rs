@@ -47,7 +47,8 @@ use crate::{
 /// - `CKKSError::Internal`: an arena under the query of the call, when the keys report their layout.
 pub trait CKKSBootstrappingOps<BE: Backend> {
     /// Scratch upper bound for [`Self::ckks_bootstrap`], whose arguments it takes, `keys_layout` sizing the
-    /// key-dependent stages. One arena serves both rings.
+    /// key-dependent stages. One arena serves both rings. Query with the destination set to the selected
+    /// working width. To reuse an arena across widths, take the maximum of their queries.
     fn ckks_bootstrap_tmp_bytes<C1, C2, F>(
         &self,
         ct_out: &C1,
@@ -60,7 +61,7 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
         C2: CKKSCtBounds;
 
     /// Scratch upper bound for [`Self::ckks_functional_bootstrap`], which grows with the number of LUTs only through
-    /// [`Self::ckks_eval_lut_tmp_bytes`].
+    /// [`Self::ckks_eval_lut_tmp_bytes`]. Query at the selected working width as for [`Self::ckks_bootstrap_tmp_bytes`].
     fn ckks_functional_bootstrap_tmp_bytes<C1, C2, F>(
         &self,
         ct_out: &C1,
@@ -221,7 +222,8 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
     ///
     /// # Errors
     ///
-    /// A preset rejects a different input scale or unsupported working width with
+    /// A working width beyond the destination allocation, or a preset with a different input scale
+    /// or unsupported working width, returns
     /// [`InvalidOperand`](crate::CKKSCompositionError::InvalidOperand) before key lookup, leaving `ct_out`
     /// unchanged. See [refusals](CKKSBootstrappingOps#refusals).
     ///
@@ -250,6 +252,8 @@ pub trait CKKSBootstrappingOps<BE: Backend> {
     ///
     /// # Errors
     ///
+    /// Each destination must hold the shared working width. A preset enforces the same input scale
+    /// and working width range as [`Self::ckks_bootstrap`]. The output width depends on each LUT.
     /// See [refusals](CKKSBootstrappingOps#refusals), and the batch of [`Self::ckks_eval_lut`].
     fn ckks_functional_bootstrap<F, K>(
         &self,

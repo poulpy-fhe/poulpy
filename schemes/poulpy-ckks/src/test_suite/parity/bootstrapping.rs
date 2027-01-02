@@ -698,7 +698,13 @@ where
 {
     CASES
         .into_iter()
-        .map(|shape| whole_bootstrap(module, &fixture_case::<BE, F>(params, module, shape)))
+        .map(|shape| {
+            let mut case = fixture_case::<BE, F>(params, module, shape);
+            if let Some(widths) = case.ctx.preset_widths {
+                case.out_layout.glwe_layout.k = (widths.min + 1).into();
+            }
+            whole_bootstrap(module, &case)
+        })
         .collect()
 }
 

@@ -370,6 +370,7 @@ thread_local! {
     static DFT_QUERIES: Cell<usize> = const { Cell::new(0) };
     /// Transform kind, destination width and source width of each query, in bits.
     static DFT_QUERY_LAYOUTS: RefCell<Vec<(poulpy_ckks::layouts::DFTType, usize, usize)>> = const { RefCell::new(Vec::new()) };
+    static NARROW_DFT_CALLS: Cell<usize> = const { Cell::new(0) };
     static DFT_CALLS: Cell<usize> = const { Cell::new(0) };
     /// Whether the evaluation hook counts and runs the reference instead of failing.
     static DFT_FORWARD: Cell<bool> = const { Cell::new(false) };
@@ -380,6 +381,15 @@ thread_local! {
     static BOOTSTRAP_EVAL_MOD_EXTRA: Cell<usize> = const { Cell::new(BOOTSTRAP_EVAL_MOD_EXTRA_DEFAULT) };
     static EVAL_LUT_EXTRA: Cell<usize> = const { Cell::new(EVAL_LUT_EXTRA_DEFAULT) };
 }
+// A narrow CoeffsToSlots can need more scratch than a full-width one.
+fn dft_extra(kind: DFTType, ct: &impl CKKSCtBounds) -> usize {
+    if kind == DFTType::Encode && ct.size() < ct.max_size() {
+        DFT_EXTRA_DEFAULT
+    } else {
+        DFT_EXTRA.get()
+    }
+}
+
 unsafe impl CKKSDFTImpl for OverrideBackend {
     fn ckks_dft_matrix_prepare_tmp_bytes<Dir, Fmt, P>(
         module: &Module<Self>,
@@ -401,7 +411,8 @@ unsafe impl CKKSDFTImpl for OverrideBackend {
         DFT_QUERIES.set(DFT_QUERIES.get() + 1);
         DFT_QUERY_LAYOUTS
             .with_borrow_mut(|layouts| layouts.push((dft.dft_plan().kind(), dst.max_k().as_usize(), src.max_k().as_usize())));
-        poulpy_ckks::reference::dft::ckks_dft_tmp_bytes_reference(module, dst, src, dft, key) + DFT_EXTRA.get()
+        poulpy_ckks::reference::dft::ckks_dft_tmp_bytes_reference(module, dst, src, dft, key)
+            + dft_extra(dft.dft_plan().kind(), dst)
     }
 
     fn ckks_dft_matrix_prepare<Dir, Fmt, P>(
@@ -432,7 +443,11 @@ unsafe impl CKKSDFTImpl for OverrideBackend {
     {
         if DFT_FORWARD.get() {
             DFT_CALLS.set(DFT_CALLS.get() + 1);
-            return super::carry::with_marked_bytes(DFT_EXTRA.get(), scratch, |rest| {
+            let extra = dft_extra(dft.dft_plan().kind(), ct);
+            if extra > DFT_EXTRA.get() {
+                NARROW_DFT_CALLS.set(NARROW_DFT_CALLS.get() + 1);
+            }
+            return super::carry::with_marked_bytes(extra, scratch, |rest| {
                 CKKSDFTReference::ckks_dft_matrix_eval_assign_reference(module, ct, dft, keys, rest)
             });
         }
@@ -964,7 +979,11 @@ fn bootstrap_enters_each_step_hook() {
     DFT_FORWARD.set(true);
     DFT_EXTRA.set(PROBE_DFT_EXTRA);
     super::EVAL_MOD_FORWARD.set(true);
+    NARROW_DFT_CALLS.set(0);
+    super::NARROW_COPY_CALLS.set(Some(0));
     let got = run_bootstrap::<_, f64>(params, &module);
+    assert_eq!(NARROW_DFT_CALLS.get(), 1);
+    assert_eq!(super::NARROW_COPY_CALLS.take(), Some(2));
     // Seven raises, five EvalMod steps and two LUT steps; two transforms each, a third under EvalRound+ (two cases);
     // EvalMod per half, once on real slots without a bypass, and none under the binary LUT.
     // Twelve polynomials on the standard ring, each through the polynomial, factored and core hooks.

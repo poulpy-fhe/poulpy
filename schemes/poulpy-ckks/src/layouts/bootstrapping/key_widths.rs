@@ -49,8 +49,10 @@ pub(crate) struct RotationKeyOffsets {
 /// The widths the stages of a bootstrap start at.
 pub(crate) struct StageStarts {
     raised: usize,
-    slots_to_coeffs: usize,
-    after_c2s: usize,
+    pub(crate) slots_to_coeffs: usize,
+    pub(crate) after_c2s: usize,
+    pub(crate) after_eval: usize,
+    pub(crate) after_step: usize,
 }
 
 impl StageStarts {
@@ -138,7 +140,8 @@ impl StageWidths<'_> {
         if self.slots_to_coeffs.slot_layout() != SlotLayout::Full {
             after_c2s.checked_sub(self.working_bits + self.eval_mod.consumed_bits())?;
         }
-        let mut after_step = after_c2s.checked_sub(after_c2s_bits)?;
+        let after_eval = after_c2s.checked_sub(after_c2s_bits)?;
+        let mut after_step = after_eval;
         if let Some(bypass) = self.coeffs_to_slots_bypass {
             after_step = after_step.min(bootstrap_k.checked_sub(bypass.consumed_bits())?);
         }
@@ -155,6 +158,8 @@ impl StageWidths<'_> {
             raised: bootstrap_k,
             slots_to_coeffs,
             after_c2s,
+            after_eval,
+            after_step,
         })
     }
 

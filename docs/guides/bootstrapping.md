@@ -319,18 +319,22 @@ let bootstrap_layout = preset.bootstrap_layout();
 
 Generate the keys once and pass `&preset` to `BootstrappingContextPrepared::compile_preset` or `compile_preset_unprepared`.
 The context checks the preset's input scale and working width before looking up keys.
-Size the destination and scratch with `preset.bootstrap_layout()`.
+Allocate the destination with `preset.bootstrap_layout()` to cover the full range.
 Each call can leave any number of bits from `preset.input_k()` through `preset.max_output_k()`, inclusive.
 Set the destination's working width before every call because the bootstrap leaves it at the output width.
+Query scratch at each selected width. To reuse one arena, allocate the largest of those queries.
 
 ```rust
 use poulpy_core::layouts::{LWEInfos, SetK};
+use poulpy_hal::{api::{ScratchOwnedAlloc, ScratchOwnedBorrow}, layouts::ScratchOwned};
 
 let ctx = BootstrappingContextPrepared::<_, f64>::compile_preset(&module, &preset, &mut setup_scratch)?;
 for output_k in [preset.input_k() + 2 * preset.log_delta(), preset.max_output_k()] {
     let layout = preset.bootstrap_layout_for_output_k(output_k)?;
     ct_out.set_k(layout.k());
-    module.ckks_bootstrap(&mut ct_out, &ct_in, &ctx, &keys, &mut scratch)?;
+    let bytes = module.ckks_bootstrap_tmp_bytes(&ct_out, &ct_in, &ctx, keys_layout);
+    let mut scratch = ScratchOwned::alloc(bytes);
+    module.ckks_bootstrap(&mut ct_out, &ct_in, &ctx, &keys, &mut scratch.borrow())?;
     assert_eq!(ct_out.k().as_usize(), output_k);
 }
 ```

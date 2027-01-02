@@ -46,7 +46,7 @@ use crate::{
         BootstrappingLinearKeys, BootstrappingPipeline, BootstrappingPlan, CIConversion, CKKSCiphertextAlloc,
         CKKSCiphertextOwned, CKKSDFTFactors, CKKSModRaiseInfos, CKKSPlaintextAlloc, CKKSPlaintextOwned, CKKSRightOperandPrepared,
         CoeffsMaskPrepared, DFTOutputFormat, DFTPlan, DFTType, Decode, EncapsulationKeysLayout, Encode, EncodedLut, EvalModPlan,
-        EvalModRing, ModRaisePlan, ModRaisePrepared, Split,
+        EvalModRing, ModRaisePlan, ModRaisePrepared, Split, ciphertext::CKKSWorkLayout,
     },
     oep::CKKSModUpFirstFactorImpl,
     polynomial::SplitStrategy,
@@ -225,7 +225,15 @@ where
         let (log_n, max_k) = (preset.log_n(), preset.bootstrap_k());
         let widths = plan.key_widths(log_n, max_k, preset.input_k(), preset.log_delta());
         let label = preset_label(&preset);
-        let bytes = module.ckks_bootstrap_tmp_bytes(&layout, &input_layout, &context, keys_layout);
+        let bytes = Self::output_widths(&preset)
+            .into_iter()
+            .map(|k| {
+                let active = preset.bootstrap_layout_for_output_k(k).unwrap();
+                let dst = CKKSWorkLayout::at(&layout, active.k().as_usize());
+                module.ckks_bootstrap_tmp_bytes(&dst, &input_layout, &context, keys_layout)
+            })
+            .max()
+            .unwrap();
         let bootstrap: Bootstrap<BE> = Box::new(move |module, output, input, scratch| {
             let logged = LoggedBootstrappingKeys::new::<BE>(&keys);
             let working_k = output.k().as_usize();
@@ -504,6 +512,96 @@ where
         )
     }
 
+    fn check_functional_widths(preset: BootstrappingPreset)
+    where
+        Module<BE>: GLWECIKeyPreparedFactory<BE>
+            + CKKSEncodingOps<BE, f64, ConjugateInvariant>
+            + GLWETensorKeyPreparedFactory<BE, ConjugateInvariant>,
+        Module<BC>: GLWECIKeyEncryptSk<BC> + TestContextSharedModule<BC, ConjugateInvariant>,
+    {
+        let n = preset.n() as u64;
+        let (module, client) = (Module::<BE>::new(n), Module::<BC>::new(n));
+        let (sk, _) = dense_secret(&client, &preset);
+        let (ctx, keys) = Self::compile_with_keys(&module, &client, &preset, &sk, false);
+        let lut = EncodedLut::binary(
+            &Module::<HostBytesBackend>::new(n),
+            3.0f64,
+            1.0,
+            8,
+            4,
+            1,
+            preset.base2k().into(),
+            CoeffsMeta::from_delta_budget(16, preset.base2k()),
+            SplitStrategy::MinDepth,
+        )
+        .unwrap();
+        let luts = [lut.transfer_to(&module), lut.transfer_to(&module)];
+        let mut layout = preset.input_layout();
+        layout.glwe_layout.k = preset.plan().input_k(preset.log_delta() + lut.log_msg_ratio()).into();
+        let fixture = |layout: &CKKSLayout, seed| {
+            let ct = fixture_ciphertext::<BC, Standard>(&client, layout, seed);
+            let mut out = module.ckks_ciphertext_alloc_from_infos::<_, Standard>(layout);
+            ct.inner.transfer_into(&mut out.inner);
+            out
+        };
+        let input = fixture(&layout, 89);
+        let min = preset.bootstrap_layout_for_output_k(preset.input_k()).unwrap();
+        let mut outs = [fixture(&preset.bootstrap_layout(), 91), fixture(&min, 93)];
+        let wide = outs[0].k();
+        outs[1].set_k(wide);
+        let before = snapshot::<BE, _, Standard>(&outs[1]);
+        let err = with_scratch::<BE, _>(0, |s| module.ckks_bootstrap(&mut outs[1], &input, &ctx, &keys, s)).unwrap_err();
+        assert_invalid_operand("short output", &err, "ckks_bootstrap", "destination allocation");
+        assert_eq!(snapshot::<BE, _, Standard>(&outs[1]), before);
+
+        let refuse = |outs: &mut [CKKSCiphertextOwned<BE>; 2], input: &CKKSCiphertextOwned<BE>, k, reason| {
+            for out in &mut *outs {
+                out.set_k(k);
+            }
+            let before = outs.each_ref().map(snapshot::<BE, _, Standard>);
+            let err =
+                with_scratch::<BE, _>(0, |s| module.ckks_functional_bootstrap(outs, input, &ctx, &luts, &keys, s)).unwrap_err();
+            assert_invalid_operand(reason, &err, "ckks_functional_bootstrap", reason);
+            assert_eq!(outs.each_ref().map(snapshot::<BE, _, Standard>), before);
+        };
+        refuse(&mut outs, &input, wide, "destination allocation");
+        refuse(&mut outs, &input, (min.k().as_usize() - 1).into(), "outside the preset range");
+        layout.glwe_layout.k = (input.k().as_usize() + 1).into();
+        layout.meta.scale = Scale::Log(preset.log_delta() + 1);
+        let finer = fixture(&layout, 95);
+        refuse(&mut outs, &finer, min.k(), "input scale");
+
+        let before = snapshot::<BE, _, Standard>(&input);
+        for k in [preset.input_k(), preset.input_k() + 10] {
+            let dst = preset.bootstrap_layout_for_output_k(k).unwrap();
+            let mut out = fixture(&dst, 97);
+            let bytes = module.ckks_functional_bootstrap_tmp_bytes(&out, &input, &ctx, &luts[..1], preset.keys_layout());
+            let run = |out: &mut CKKSCiphertextOwned<BE>, available| {
+                with_scratch::<BE, _>(bytes, |s| {
+                    let (mut scratch, _) = s.borrow().split_at(available);
+                    module.ckks_functional_bootstrap(std::slice::from_mut(out), &input, &ctx, &luts[..1], &keys, &mut scratch)
+                })
+            };
+            let initial = snapshot::<BE, _, Standard>(&out);
+            let err = run(&mut out, bytes - 1).unwrap_err();
+            assert!(matches!(err, CKKSError::Internal(_)), "{err}");
+            assert_eq!(snapshot::<BE, _, Standard>(&out), initial);
+            run(&mut out, bytes).unwrap();
+            let working = preset
+                .plan()
+                .functional_bootstrap_k(out.k().as_usize(), input.log_delta(), &luts[0])
+                .unwrap();
+            assert_eq!(working, dst.k().as_usize());
+            assert_eq!(out.log_delta(), input.log_delta() + lut.log_msg_ratio());
+        }
+        assert_eq!(snapshot::<BE, _, Standard>(&input), before);
+    }
+
+    fn output_widths(preset: &BootstrappingPreset) -> [usize; 3] {
+        let (min, max) = (preset.input_k(), preset.max_output_k());
+        [min, (max - 1).max(min), max]
+    }
+
     fn check_output_widths(&mut self, backend: &str) {
         self.check(backend);
         let mut finer = self.preset.input_layout();
@@ -524,8 +622,7 @@ where
             "{err}"
         );
         assert_eq!(snapshot::<BE, _, Standard>(&self.output), before);
-        let (min, max) = (self.preset.input_k(), self.preset.max_output_k());
-        for k in [min, max - 1, max] {
+        for k in Self::output_widths(&self.preset) {
             self.bootstrap_at(k);
             self.synchronize();
             assert_eq!(self.output.k().as_usize(), k);
@@ -853,6 +950,7 @@ where
 
     let backend = std::any::type_name::<BE>().rsplit("::").next().unwrap();
     BootstrappingPresetRun::<BE>::setup(preset.clone()).check_output_widths(backend);
+    BootstrappingPresetRun::<BE>::check_functional_widths(preset.with_output_k(399).unwrap());
     // Narrower CoeffsToSlots factors, a re-derivation without a name or an advertised precision.
     let scales = PresetScales {
         c2s_log_delta: preset.scales().c2s_log_delta - 2,
@@ -1034,6 +1132,7 @@ where
     let backend = std::any::type_name::<BE>().rsplit("::").next().unwrap();
     let preset = crate::presets::bootstrapping::insecure_n11_d35_k180_p20_s2c().unwrap();
     BootstrappingPresetRun::<BE, BC>::setup(preset.clone()).check_output_widths(backend);
+    BootstrappingPresetRun::<BE, BC>::check_functional_widths(preset.with_output_k(399).unwrap());
     let ci = EvalModRing::ConjugateInvariant {
         pre: CIConversion::Folded,
         post: CIConversion::Product { log_delta: 38 },
@@ -1850,7 +1949,7 @@ where
     let mut input = module.ckks_ciphertext_alloc_from_glwe_infos(&preset.input_layout());
     input.set_meta(preset.input_layout().meta());
     let mut output = module.ckks_ciphertext_alloc_from_glwe_infos(&preset.bootstrap_layout());
-    // The bootstrap runs on exactly its query, and refuses an arena one alignment unit short.
+    // The bootstrap runs on exactly its query, and refuses an arena one byte short.
     let bytes = module.ckks_bootstrap_tmp_bytes(
         &preset.bootstrap_layout(),
         &preset.input_layout(),
@@ -1874,7 +1973,7 @@ where
         }
         result
     };
-    let err = bootstrap_on(&module, &context, &keys, bytes - BE::SCRATCH_ALIGN).unwrap_err();
+    let err = bootstrap_on(&module, &context, &keys, bytes - 1).unwrap_err();
     assert!(matches!(err, crate::CKKSError::Internal(_)), "short arena: {err}");
     let mut bootstrap = |module: &Module<BE>,
                          context: &BootstrappingContextPrepared<BE, f64>,
@@ -1919,7 +2018,7 @@ where
     let mut selected = fixture_ciphertext(&module, &min, 31);
     let selected_bytes = module.ckks_bootstrap_tmp_bytes(&min, &input, &context, preset.keys_layout());
     let before = snapshot::<BE, _, Standard>(&selected);
-    let err = with_scratch::<BE, _>(selected_bytes - BE::SCRATCH_ALIGN, |s| {
+    let err = with_scratch::<BE, _>(selected_bytes - 1, |s| {
         module.ckks_bootstrap(&mut selected, &input, &context, &keys, s)
     })
     .unwrap_err();

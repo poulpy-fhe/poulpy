@@ -19,9 +19,65 @@ use poulpy_core::layouts::{
 use poulpy_core::{ComponentNoise, ScratchArenaTakeGLWE, ScratchArenaTakeGLWEPlaintext};
 use poulpy_hal::layouts::{Backend, Data, HostDataMut, HostDataRef, ReaderFrom, Ring, ScratchArena, Standard, WriterTo, ZnxWord};
 
-use crate::{CKKSInfos, SetCKKSInfos, ckks_log_delta, error::CKKSCompositionError};
+use crate::{CKKSCtBounds, CKKSInfos, SetCKKSInfos, ckks_log_delta, error::CKKSCompositionError};
 
 use super::{CKKSEncodingBuffer, CKKSEncodingBufferViewMut, CKKSPlaintextViewMut};
+
+/// Layout of an intermediate whose active width can differ from its allocation.
+#[derive(Clone, Copy)]
+pub(crate) struct CKKSWorkLayout {
+    pub(crate) n: Degree,
+    pub(crate) base2k: Base2K,
+    pub(crate) rank: Rank,
+    pub(crate) max_size: usize,
+    pub(crate) k: TorusPrecision,
+    pub(crate) meta: GLWEPlaintextMeta,
+}
+
+impl LWEInfos for CKKSWorkLayout {
+    fn base2k(&self) -> Base2K {
+        self.base2k
+    }
+
+    fn n(&self) -> Degree {
+        self.n
+    }
+
+    fn max_size(&self) -> usize {
+        self.max_size
+    }
+
+    fn k(&self) -> TorusPrecision {
+        self.k
+    }
+}
+
+impl GLWEInfos for CKKSWorkLayout {
+    fn rank(&self) -> Rank {
+        self.rank
+    }
+}
+
+impl GLWEPlaintextInfos for CKKSWorkLayout {
+    fn plaintext_meta(&self) -> Option<GLWEPlaintextMeta> {
+        Some(self.meta)
+    }
+}
+
+impl CKKSInfos for CKKSWorkLayout {}
+
+impl CKKSWorkLayout {
+    pub(crate) fn at(ct: &impl CKKSCtBounds, k: usize) -> Self {
+        Self {
+            n: ct.n(),
+            base2k: ct.base2k(),
+            rank: ct.rank(),
+            max_size: ct.max_size(),
+            k: k.into(),
+            meta: ct.meta(),
+        }
+    }
+}
 
 /// CKKS ciphertext: a GLWE whose plaintext metadata holds the CKKS scale,
 /// slot kind and sparsity.
